@@ -307,48 +307,89 @@ def kept_mark(root: Path, base: str, current: Record) -> list[str] | None:
     return [KEPT.format(current.pending)]
 
 
-def _can_skip_foreign_mark(root: Path, target: str) -> bool:
-    """Skip probing merged records on an ordinary debt-free linear branch that cannot drop a foreign waiting mark."""
+def _resolve_target(root: Path, base: str | None) -> str | None:
+    if base is None:
+        from plans import default_branch_point
+
+        base = default_branch_point(root)
+    return join_target(root, base)
+
+
+def _has_branch_merge(root: Path, target: str) -> bool:
+    """Whether this checkout can carry a merged branch: always possible in CI PR/push, else only with `MERGE_HEAD` or a merge commit over the shipping branch point."""
     if pr_head(root) != "HEAD" or _is_push_ci():
-        return False
-    from change_size import SHIPPED
-    from gate_config import changed_files
+        return True
+    from generated_marks import pre_push_snapshot
+    from plans import default_branch_point
+    from project_files import is_ci_env
     from ship_record import branch_history, has_merge_head
 
+    if not (pre_push_snapshot(root) or is_ci_env()) and has_merge_head(root):
+        return True
+    point = default_branch_point(root) or target
+    lines = branch_history(root, point)
+    return lines is None or any(len(line.split()) > 2 for line in lines)
+
+
+def _deleted_debt(root: Path, target: str) -> bool:
+    from gate_config import changed_files
+
     changed = changed_files(root, target)
-    if changed is None or ({DEBT_FILE, SOURCE_FILE} & changed) or has_merge_head(root):
-        return False
-    lines = branch_history(root, target, SHIPPED)
-    return lines is not None and not any(len(line.split()) > 2 for line in lines)
+    return changed is None or DEBT_FILE in changed
+
+
+def _branch_tip(root: Path, branch: str) -> str | None:
+    from plans import _git_output
+    from ship_record import _remote_tip
+
+    if (tip := _remote_tip(root, branch)) is not None:
+        return tip
+    try:
+        ref = f"refs/heads/{branch}^{{commit}}"
+        return _git_output(root, "rev-parse", "--verify", ref).strip()
+    except subprocess.CalledProcessError:
+        return None
 
 
 def _foreign_mark_cleared(
-    root: Path, target: str, found: tuple[str, Record] | None
+    root: Path, target: str, mark_branch: str, found: tuple[str, Record] | None
 ) -> bool:
-    if found is not None:
-        return True
-    if (tip := join_source(root, target)) is None:
+    """Only a merge from the branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
+    from ship_record import _contains
+
+    owner = _branch_tip(root, mark_branch)
+    if owner is None:
         return False
-    tip_rec = base_record(root, tip)
-    return tip_rec is None or not foreign(root, target, tip_rec)
+    owner_rec = base_record(root, owner)
+    if owner_rec is not None and foreign(root, target, owner_rec):
+        return False
+    if (tip := join_source(root, target)) is not None and _contains(root, tip, owner):
+        tip_rec = base_record(root, tip)
+        return tip_rec is None or not foreign(root, target, tip_rec)
+    if found is None or not _contains(root, found[0], owner):
+        return False
+    meet = _merge_base(root, target, found[0])
+    if meet is not None and foreign(root, target, base_record(root, meet)):
+        return True
+    return git_file(root, found[0], SOURCE_FILE) == git_file(root, target, SOURCE_FILE)
 
 
 def dropped_foreign_mark(
     root: Path, base: str | None, current: Record | None, full: bool
 ) -> list[str]:
-    """Refuse deleting or overwriting a foreign waiting mark unless a merge brought a non-foreign record or a join cleared it."""
-    if not full or base is None:
+    """Refuse deleting or overwriting a foreign waiting mark unless the branch that owns the mark cleared it."""
+    if not full or (target := _resolve_target(root, base)) is None:
         return []
-    target = join_target(root, base) or base
-    if current is None and _can_skip_foreign_mark(root, target):
+    has_merge = _has_branch_merge(root, target)
+    if current is None and not has_merge and not _deleted_debt(root, target):
         return []
-    found = merged_record(root, target)
+    found = merged_record(root, target) if has_merge else None
     if found is not None and foreign(root, target, found[1]):
         return [KEPT.format(found[1].pending)]
     before = base_record(root, target)
     if before is None or not foreign(root, target, before):
         return []
-    if _foreign_mark_cleared(root, target, found):
+    if _foreign_mark_cleared(root, target, before.pending, found):
         return []
     return [KEPT.format(before.pending)]
 

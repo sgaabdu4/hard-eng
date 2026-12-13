@@ -291,13 +291,7 @@ def setup_main_reset_then_update(root: Path) -> str:
 
 def setup_main_reset_equal_total(root: Path) -> str:
     """Both branches share a 1-line schedule; main clears debt and later adopts one different finding with the same starting total."""
-    todos(root, 0)
-    (root / "src/many.py").write_text("value0 = 0\n")
-    (root / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
-    (root / ".hooks").mkdir(exist_ok=True)
-    pins(root, "1.0", "1.0")
-    write_gates(root, "main")
-    commit(root, "clean base")
+    init_clean_fork(root, "main", "clean base")
     install(root, NEW)
     pins(root, "2.0", "1.0")
     commit(root, "shared update with one finding")
@@ -444,7 +438,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         "main-later-update": [(14, 1), (1, 0)],
         "independent-diff": [(16, 0), (1, 0)],
         "independent-same": [(15, 0), (1, 0)],
-        "independent-shrunk": [(15, 1), (1, 0)],
+        "independent-shrunk": [(1, 0), (15, 1)],
         "main-reset-then-update": [(1, 0), (1, 0)],
         "main-reset-equal-total": [(1, 0)],
     }[scenario]
@@ -881,13 +875,25 @@ def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_pro
         )
 
     git(project, "switch", "-qc", "debt-free-base", "origin/develop")
+    prev_dev = git(project, "rev-parse", "HEAD")
+    (project / "src/many.py").write_text("value0 = 0\n")
+    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    commit(project, "develop fixes all debt findings")
+    assert debt.record(project, GROUPS, set(), {}) == 0
+    assert not (project / debt.DEBT_FILE).exists()
+    debt.require_shrink(project, prev_dev, full=True)
+    assert rule_blocks(project, prev_dev) == []
+    update_origin(project, "develop", commit(project, "develop clears debt"))
     install(project, "c" * 40)
-    (project / debt.DEBT_FILE).unlink()
-    clean_base = commit(project, "develop installs same release and clears debt")
+    clean_base = commit(project, "develop installs same release cleanly")
+    debt.require_shrink(project, "origin/develop", full=True)
+    assert rule_blocks(project, "origin/develop") == []
     update_origin(project, "develop", clean_base)
     merge_discarding_foreign_mark(
         project, "chore/drop-same-rev-mark", clean_base, keep_base_debt=False
     )
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt.require_shrink(project, None, full=True)
 
     git(project, "switch", "-qc", "feature/debt-free", clean_base)
     (project / "ok.py").write_text("ok = 1\n")
@@ -901,16 +907,20 @@ def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_pro
     debt.require_shrink(project, clean_base, full=True)
 
 
+def init_clean_fork(root: Path, base_branch: str, message: str = "clean fork") -> str:
+    todos(root, 0)
+    (root / "src/many.py").write_text("value0 = 0\n")
+    (root / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    (root / ".hooks").mkdir(exist_ok=True)
+    pins(root, "1.0", "1.0")
+    write_gates(root, base_branch)
+    return commit(root, message)
+
+
 def test_gitlab_merged_result_uses_target_parent_for_waiting_marks_and_rules(
     project: Path, tmp_path: Path
 ) -> None:
-    todos(project, 0)
-    (project / "src/many.py").write_text("value0 = 0\n")
-    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
-    (project / ".hooks").mkdir(exist_ok=True)
-    pins(project, "1.0", "1.0")
-    write_gates(project, "develop")
-    fork = commit(project, "shared fork")
+    fork = init_clean_fork(project, "develop", "shared fork")
     git(project, "branch", "-f", "develop", fork)
 
     git(project, "switch", "-q", "develop")

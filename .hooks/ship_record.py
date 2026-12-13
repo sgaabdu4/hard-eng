@@ -253,22 +253,23 @@ def has_merge_head(root: Path) -> bool:
     return False
 
 
-def branch_history(
-    root: Path, point: str, extra: tuple[str, ...] = ()
-) -> list[str] | None:
-    """`rev-list --parents` lines of `point..HEAD` with `extra` flags, cached while `references` is kept."""
+SHIPPED_REV_FILTER = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
+
+
+def branch_history(root: Path, point: str) -> list[str] | None:
+    """`rev-list --parents` lines of `point..HEAD` excluding `origin/HEAD`, cached while `references` is kept."""
     from plans import _git_output
     from project_files import keep
 
     def read() -> list[str] | None:
         try:
             return _git_output(
-                root, "rev-list", "--parents", f"{point}..HEAD", *extra
+                root, "rev-list", "--parents", f"{point}..HEAD", *SHIPPED_REV_FILTER
             ).splitlines()
         except (subprocess.CalledProcessError, OSError):
             return None
 
-    return keep("references", ("branch_history", str(root), point, *extra), read)
+    return keep("references", ("branch_history", str(root), point), read)
 
 
 def forget_ship(root: Path, number: int) -> None:

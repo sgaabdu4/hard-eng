@@ -262,6 +262,31 @@ def _join_diff(
     return extra, missing
 
 
+def _unrecordable_problems(
+    root: Path,
+    refused: list[str],
+    left_out: Counter[str],
+    scan_rules: bool,
+) -> list[str]:
+    problems = [
+        f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
+        for key in refused
+    ]
+    counts = Counter(left_out)
+    if scan_rules:
+        from debt_rules import unrecordable_rules
+
+        rule_counts, notes = unrecordable_rules(root)
+        counts.update(rule_counts)
+        problems.extend(notes)
+    problems.extend(
+        f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
+        for key, count in sorted(counts.items())
+        if count
+    )
+    return problems
+
+
 def _judge_join_or_merged(
     root: Path,
     base: str,
@@ -292,14 +317,7 @@ def _judge_join_or_merged(
     ):
         require_shrink(root, base)
         fresh, refused, left_out = derived(root, base, run, found, None, None, not only)
-        problems = [
-            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
-            for key in refused
-        ] + [
-            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
-            for key, count in sorted(left_out.items())
-            if count
-        ]
+        problems = _unrecordable_problems(root, refused, left_out, not only)
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
@@ -372,7 +390,7 @@ def judge_update(
             }
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
-        fresh, refused, _ = derived(root, base, run, found, held, None, not only)
+        fresh, refused, left_out = derived(root, base, run, found, held, None, not only)
         mine = gate_keys(language_groups(run[0], languages))
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
@@ -381,10 +399,7 @@ def judge_update(
         }
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
-        problems = [
-            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
-            for key in refused
-        ]
+        problems = _unrecordable_problems(root, refused, left_out, not only)
         extra = (flat(current) - flat(fresh)).total()
         missing = (flat(fresh) - flat(current)).total()
         if extra or missing:
@@ -451,46 +466,120 @@ def _independent_lines(
     return lines
 
 
-def _table_overlap(
-    ours: dict[str, Counter[str]],
-    theirs: dict[str, Counter[str]],
-    start: dict[str, Counter[str]],
-    kept: tuple[bool, bool],
+type ExtraSchedule = tuple[int, int, dict[str, Counter[str]], dict[str, Counter[str]]]
+
+
+def _subtract_table(
+    current: dict[str, Counter[str]], baseline: dict[str, Counter[str]]
+) -> dict[str, Counter[str]]:
+    out: dict[str, Counter[str]] = {}
+    for key, lines in current.items():
+        if diff := lines - baseline.get(key, Counter()):
+            out[key] = diff
+    return out
+
+
+def _attribute_table(
+    rec_table: dict[str, Counter[str]],
+    seen: dict[str, Counter[str]],
+    bucket: dict[str, Counter[str]],
+) -> None:
+    for key, lines in rec_table.items():
+        if added := lines - seen.get(key, Counter()):
+            bucket[key] = bucket.get(key, Counter()) + added
+            seen[key] = seen.get(key, Counter()) + added
+
+
+def _extra_schedules(
+    root: Path,
+    span: tuple[str | None, str],
+    current: Record,
+    start: Record | None,
+    kept_start: bool,
+) -> list[ExtraSchedule]:
+    """Attribute each extra schedule on `commit` to the findings it originally recorded, using git history when multiple extra schedules exist or any lines were fixed."""
+    start_depth = len(start.schedules) if kept_start and start is not None else 0
+    extra = current.schedules[start_depth:]
+    if not extra:
+        return []
+    start_gates = start.gates if kept_start and start is not None else {}
+    start_rules = start.rules if kept_start and start is not None else {}
+    cur_gates = _subtract_table(current.gates, start_gates)
+    cur_rules = _subtract_table(current.rules, start_rules)
+    cur_count = sum(
+        lines.total() for lines in (*cur_gates.values(), *cur_rules.values())
+    )
+    if len(extra) == 1 and extra[0][0] <= cur_count:
+        return [(extra[0][0], extra[0][1], cur_gates, cur_rules)]
+    from plans import _git_output
+
+    point, commit = span
+    revs = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--format=%H",
+        f"{point}..{commit}" if point is not None else commit,
+        "--",
+        DEBT_FILE,
+    ).splitlines()
+    history: list[Record] = []
+    for rev in revs:
+        rec = base_record(root, rev)
+        if rec is None or (start_depth and len(rec.schedules) <= start_depth):
+            break
+        history.append(rec)
+    seen_gates = {key: Counter(lines) for key, lines in start_gates.items()}
+    seen_rules = {key: Counter(lines) for key, lines in start_rules.items()}
+    buckets: list[ExtraSchedule] = [(total, prs, {}, {}) for total, prs in extra]
+    for rec in reversed(history):
+        idx = min(len(buckets) - 1, max(0, len(rec.schedules) - 1 - start_depth))
+        _attribute_table(rec.gates, seen_gates, buckets[idx][2])
+        _attribute_table(rec.rules, seen_rules, buckets[idx][3])
+    _attribute_table(cur_gates, seen_gates, buckets[-1][2])
+    _attribute_table(cur_rules, seen_rules, buckets[-1][3])
+    return buckets
+
+
+def _consume_overlap(
+    left: dict[str, Counter[str]], right: dict[str, Counter[str]]
 ) -> int:
-    """Findings added independently on both sides since `start` that overlap."""
-    left_keeps, right_keeps = kept
     total = 0
-    for key in ours.keys() & theirs.keys():
-        old = start.get(key, Counter())
-        left_added = ours[key] - (old if left_keeps else Counter())
-        right_added = theirs[key] - (old if right_keeps else Counter())
-        total += (left_added & right_added).total()
+    for key in left.keys() & right.keys():
+        if common := left[key] & right[key]:
+            total += common.total()
+            left[key] -= common
+            right[key] -= common
     return total
 
 
-def _trim_schedules(
-    schedules: list[tuple[int, int]], drop: int
+def _pair_extra_schedules(
+    ours: list[ExtraSchedule], theirs: list[ExtraSchedule]
 ) -> list[tuple[int, int]]:
-    """Reduce independent schedule totals by `drop` so overlapping additions count once."""
-    trimmed: list[tuple[int, int]] = []
-    for total, prs in schedules:
-        cut = min(total, drop)
-        drop -= cut
-        if total > cut:
-            trimmed.append((total - cut, prs))
-    return trimmed
-
-
-def _merged_extras(
-    ours: list[tuple[int, int]], theirs: list[tuple[int, int]], overlap: int
-) -> list[tuple[int, int]]:
-    if not overlap:
-        return theirs + ours
-    ours_prs = max((prs for _, prs in ours), default=0)
-    theirs_prs = max((prs for _, prs in theirs), default=0)
-    if theirs_prs >= ours_prs:
-        return theirs + _trim_schedules(ours, overlap)
-    return ours + _trim_schedules(theirs, overlap)
+    """Subtract each pair's shared findings from the schedule with lower PR count so overlapping independent additions count once."""
+    o_totals = [total for total, _, _, _ in ours]
+    t_totals = [total for total, _, _, _ in theirs]
+    for t_idx, (_, t_prs, t_gates, t_rules) in enumerate(theirs):
+        for o_idx, (_, o_prs, o_gates, o_rules) in enumerate(ours):
+            overlap = _consume_overlap(o_gates, t_gates) + _consume_overlap(
+                o_rules, t_rules
+            )
+            if not overlap:
+                continue
+            if t_prs >= o_prs:
+                o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
+            else:
+                t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
+    return [
+        (total, prs)
+        for total, (_, prs, _, _) in zip(t_totals, theirs, strict=True)
+        if total
+    ] + [
+        (total, prs)
+        for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)
+        if total
+    ]
 
 
 def _shared_only_join(
@@ -507,78 +596,6 @@ def _shared_only_join(
     since = start if ours_extra or theirs_extra else None
     return _shared_record(
         before, received, side, since, shared_schedules + theirs_extra + ours_extra
-    )
-
-
-def _extra_peak(
-    root: Path,
-    span: tuple[str | None, str],
-    current: Record,
-    extra: list[tuple[int, int]],
-    start_depth: int,
-) -> Record:
-    """Recover the union of recorded lines from when `extra` schedules began on `commit`, stopping at any debt reset or before `start_depth`."""
-    if not any(prs > 0 for _, prs in extra):
-        return current
-    from plans import _git_output
-
-    point, commit = span
-    revs = _git_output(
-        root,
-        "log",
-        "-m",
-        "--first-parent",
-        "--format=%H",
-        f"{point}..{commit}" if point is not None else commit,
-        "--",
-        DEBT_FILE,
-    ).splitlines()
-    gates = {key: Counter(lines) for key, lines in current.gates.items()}
-    rules = {key: Counter(lines) for key, lines in current.rules.items()}
-    for rev in revs:
-        rec = base_record(root, rev)
-        if rec is None or (start_depth and len(rec.schedules) <= start_depth):
-            break
-        for key, lines in rec.gates.items():
-            gates[key] = gates.get(key, Counter()) | lines
-        for key, lines in rec.rules.items():
-            rules[key] = rules.get(key, Counter()) | lines
-    return Record(gates, rules, current.schedules)
-
-
-def join_combined(
-    before: Record,
-    received: Record,
-    start: Record | None,
-    kept: tuple[bool, bool],
-    peaks: tuple[Record, Record] | None = None,
-) -> Record:
-    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping retained shared schedules at the larger PR count and counting overlapping independent additions once."""
-    left_keeps, right_keeps = kept
-    n = 0 if start is None else len(start.schedules)
-    shared = n if left_keeps and right_keeps else 0
-    shared_schedules = [
-        (total, max(ours, theirs))
-        for (total, ours), (_, theirs) in zip(
-            before.schedules[:shared], received.schedules[:shared], strict=True
-        )
-    ]
-    ours_extra = before.schedules[n:] if left_keeps else before.schedules
-    theirs_extra = received.schedules[n:] if right_keeps else received.schedules
-    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
-        return _shared_only_join(
-            before, received, start, shared_schedules, (ours_extra, theirs_extra)
-        )
-    start_gates = {} if start is None else start.gates
-    start_rules = {} if start is None else start.rules
-    peak_before, peak_received = (before, received) if peaks is None else peaks
-    overlap = _table_overlap(
-        peak_before.gates, peak_received.gates, start_gates, kept
-    ) + _table_overlap(peak_before.rules, peak_received.rules, start_rules, kept)
-    return Record(
-        _independent_lines(before.gates, received.gates, start_gates, kept),
-        _independent_lines(before.rules, received.rules, start_rules, kept),
-        shared_schedules + _merged_extras(ours_extra, theirs_extra, overlap),
     )
 
 
@@ -599,18 +616,26 @@ def combine_join_records(
         else (False, False)
     )
     n = 0 if start is None else len(start.schedules)
+    shared = n if left_keeps and right_keeps else 0
+    shared_schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ]
     ours_extra = before.schedules[n:] if left_keeps else before.schedules
     theirs_extra = received.schedules[n:] if right_keeps else received.schedules
-    peaks = (
-        (
-            _extra_peak(
-                root, (point, target), before, ours_extra, n if left_keeps else 0
-            ),
-            _extra_peak(
-                root, (point, tip), received, theirs_extra, n if right_keeps else 0
-            ),
+    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
+        return _shared_only_join(
+            before, received, start, shared_schedules, (ours_extra, theirs_extra)
         )
-        if ours_extra and theirs_extra
-        else None
+    ours_entries = _extra_schedules(root, (point, target), before, start, left_keeps)
+    theirs_entries = _extra_schedules(root, (point, tip), received, start, right_keeps)
+    start_gates = {} if start is None else start.gates
+    start_rules = {} if start is None else start.rules
+    kept = (left_keeps, right_keeps)
+    return Record(
+        _independent_lines(before.gates, received.gates, start_gates, kept),
+        _independent_lines(before.rules, received.rules, start_rules, kept),
+        shared_schedules + _pair_extra_schedules(ours_entries, theirs_entries),
     )
-    return join_combined(before, received, start, (left_keeps, right_keeps), peaks)
