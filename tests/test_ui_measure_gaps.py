@@ -196,3 +196,36 @@ def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
     assert finding["at"].startswith("Row 1")
     assert finding["hidden"] == 400
     assert finding["viewport"] == [1280, 900]
+
+
+EMPTY_PANEL = (
+    "<style>main{min-height:800px}button{min-height:48px;padding:0 16px;font:inherit}"
+    "button:active{opacity:.8}.hint{font-size:15px;color:#374151;margin:8px 0 16px}</style>"
+    "<section><h2>Invoices</h2><p class=hint>No invoices yet. Create one to bill a client.</p>"
+    "<button>Create invoice</button></section>"
+)
+
+
+def test_an_empty_panel_that_passes_measure_is_the_pattern_look_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    import look
+    from look_facts import measured_text
+    from ui_measure import LIMITS
+
+    found = rules(tmp_path, site, browser, EMPTY_PANEL)
+    assert {width: sorted(found[width].elements()) for width in WIDTHS} == {
+        width: [] for width in WIDTHS
+    }
+    record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
+    values = measured_text(record["measured"])
+    assert "empty area:" in values
+    prompt = look.prompt_for(["image-1.png"], values={"image-1.png": values})
+    assert (
+        f"one line of at most {LIMITS['secondary_words']} words that says the next step"
+        in prompt
+    )
+    assert (
+        "A blank panel, or an empty state with no next step or no action, fails States"
+        in prompt
+    )
