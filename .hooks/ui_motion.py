@@ -172,13 +172,15 @@ if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryT
     obs.disconnect();
   } catch {}
   const lastStep = taken.length ? taken[taken.length - 1].t : 0;
+  let worst = 0;
   for (const entry of after.filter((e) => e.hadRecentInput && e.startTime >= lastStep)) {
     for (const source of entry.sources || []) {
       const node = source.node && (source.node.nodeType === 1 ? source.node : source.node.parentElement);
       const px = source.currentRect.top - source.previousRect.top;
-      if (node && node.contains(pressed) && !pinned(node) && Math.abs(px) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(px * 10) / 10 });
+      if (node && node.contains(pressed) && !pinned(node) && Math.abs(px) > Math.abs(worst)) worst = px;
     }
   }
+  if (Math.abs(worst) > MO.press_px) report({ rule: "pressed-shift", at: gist(pressed), px: Math.round(worst * 10) / 10 });
 }
 const main = document.querySelector("main,[role=main]");
 const area = main && main.getBoundingClientRect();

@@ -37,7 +37,9 @@ def test_a_session_opened_with_the_old_hold_script_is_refused(
 
 ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))
 SPA_STYLE = (
-    "body{margin:0;padding:0 16px;font:16px sans-serif}"
+    "body{margin:0;padding:32px 16px 0;font:16px sans-serif}"
+    "header{position:fixed;top:0;left:16px}"
+    "main{margin-top:16px}"
     "button{min-height:44px;min-width:120px;font-size:16px}"
     f"{PRESS_STYLE}"
 )
@@ -46,8 +48,9 @@ SPA_STYLE = (
 def spa(tmp_path: Path, name: str, script: str, body: str = "", head: str = "") -> None:
     (tmp_path / f"pages/{name}.html").write_text(
         f"<!doctype html><html lang=en><title>Flash</title><style>{SPA_STYLE}</style>"
-        f"<body>{head}<main id=app><h1 style='font-size:24px;font-weight:700'>Board</h1>"
-        f"{ROWS}</main><button id=go>Go</button>{body}"
+        f"<body>{head}<div><button id=go>Go</button>{body}</div>"
+        f"<main id=app><h1 style='font-size:24px;font-weight:700'>Board</h1>"
+        f"{ROWS}</main>"
         f"<script>const app = document.getElementById('app'); {script}</script></body>"
     )
 
