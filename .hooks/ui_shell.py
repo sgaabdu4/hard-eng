@@ -2,9 +2,8 @@
 
 import json
 import re
-from html.parser import HTMLParser
+from html import unescape
 from pathlib import Path, PurePosixPath
-from typing import override
 
 EARLY_SHELL = "[data-early-shell]"
 BLANK_ENTRY = (
@@ -87,65 +86,75 @@ def prerendered(texts: dict[str, str], folder: PurePosixPath) -> bool:
     return False
 
 
-class Entry(HTMLParser):
-    """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; and whether a script loads an app."""
+TOKEN = re.compile(
+    r"<!--(?P<comment>.*?)-->"
+    r"|<[!?][^>]*>"
+    r"|<(?P<raw>script|style)\b(?P<raw_attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*)>.*?(?:</(?P=raw)\s*>|\Z)"
+    r"|<(?P<close>/)?(?P<tag>[A-Za-z][\w:-]*)(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*)>"
+    r"|(?P<text>[^<]+)",
+    re.DOTALL | re.IGNORECASE,
+)
+ATTRIBUTE = re.compile(
+    r"""([^\s="'/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"""
+)
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.app = self.shown = False
-        self.body_line = 1
-        self.open: list[tuple[str, bool]] = []
 
-    def quiet(self) -> bool:
-        return any(hidden for _, hidden in self.open)
+def attributes(text: str) -> dict[str, str]:
+    return {
+        name.lower(): unescape(double or single or bare)
+        for name, double, single, bare in ATTRIBUTE.findall(text)
+    }
 
-    @override
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = dict(attrs)
-        if tag == "script":
-            src = values.get("src") or ""
-            self.app |= values.get("type") == "module" or bool(
-                FLUTTER_LOADER.search(src)
+
+def entry_facts(text: str) -> tuple[bool, bool, int]:
+    """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; whether a script loads an app; and the line of its body tag."""
+    app = shown = False
+    body_line = 1
+    open_tags: list[tuple[str, bool]] = []
+    for token in TOKEN.finditer(text):
+        quiet = any(hidden for _, hidden in open_tags)
+        if (raw := token["raw"]) is not None:
+            values = attributes(token["raw_attrs"])
+            app |= raw.lower() == "script" and (
+                values.get("type") == "module"
+                or bool(FLUTTER_LOADER.search(values.get("src", "")))
             )
-        if tag == "body":
-            self.body_line = self.getpos()[0]
-        hidden = (
-            tag in UNSHOWN
-            or "hidden" in values
-            or (tag == "input" and (values.get("type") or "").lower() == "hidden")
-        )
-        if tag in DRAWN and not hidden and not self.quiet():
-            self.shown = True
-        if tag not in VOID:
-            self.open.append((tag, hidden))
-
-    @override
-    def handle_endtag(self, tag: str) -> None:
-        names = [name for name, _ in self.open]
-        if tag in names:
-            del self.open[len(names) - 1 - names[::-1].index(tag) :]
-
-    @override
-    def handle_data(self, data: str) -> None:
-        self.shown |= bool(data.strip()) and not self.quiet()
-
-    @override
-    def handle_comment(self, data: str) -> None:
-        self.shown |= bool(SERVER_OUTLET.fullmatch(data)) and not self.quiet()
+        elif token["comment"] is not None:
+            shown |= bool(SERVER_OUTLET.fullmatch(token["comment"])) and not quiet
+        elif token["text"] is not None:
+            shown |= bool(unescape(token["text"]).strip()) and not quiet
+        elif token["tag"] is None:
+            continue
+        elif token["close"]:
+            names = [name for name, _ in open_tags]
+            if (tag := token["tag"].lower()) in names:
+                del open_tags[len(names) - 1 - names[::-1].index(tag) :]
+        else:
+            tag, attrs = token["tag"].lower(), token["attrs"]
+            values = attributes(attrs)
+            if tag == "body":
+                body_line = text.count("\n", 0, token.start()) + 1
+            hidden = (
+                tag in UNSHOWN
+                or "hidden" in values
+                or (tag == "input" and values.get("type", "").lower() == "hidden")
+            )
+            shown |= tag in DRAWN and not hidden and not quiet
+            if tag not in VOID and not attrs.rstrip().endswith("/"):
+                open_tags.append((tag, hidden))
+    return app, shown, body_line
 
 
 def shell_findings(texts: dict[str, str]) -> list[str]:
-    """One finding for each HTML entry of an app that shows nothing before its code runs (`Entry`); the caller passes no test files."""
+    """One finding for each HTML entry of an app that shows nothing before its code runs (`entry_facts`); the caller passes no test files."""
     found: list[str] = []
     for name, text in texts.items():
         path = PurePosixPath(name)
         if path.suffix != ".html" or SKIPPED_FOLDERS & set(path.parts[:-1]):
             continue
-        entry = Entry()
-        entry.feed(text)
-        entry.close()
-        if entry.app and not entry.shown and not prerendered(texts, path.parent):
-            found.append(f"{name}:{entry.body_line}: {BLANK_ENTRY}")
+        app, shown, body_line = entry_facts(text)
+        if app and not shown and not prerendered(texts, path.parent):
+            found.append(f"{name}:{body_line}: {BLANK_ENTRY}")
     return found
 
 
