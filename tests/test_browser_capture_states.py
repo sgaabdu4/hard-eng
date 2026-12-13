@@ -66,6 +66,7 @@ def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
         ({"name": "form", "steps": [["fill", "#q", "typed"]]}, "click or wait"),
         ({"name": "../up", "steps": []}, "name"),
         ({"name": "long", "steps": [["wait", "100"]] * 9}, "at most 8 steps"),
+        ({"name": "bare"}, "steps must be a list"),
     ],
 )
 def test_a_states_file_takes_only_click_and_wait_steps(
@@ -80,6 +81,35 @@ def test_a_states_file_takes_only_click_and_wait_steps(
 
     assert capture(browser, tmp_path, "--states", str(states)) == 1
     assert reason in capsys.readouterr().err
+
+
+def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
+    tmp_path: Path, browser: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from browser_states import read_steps
+
+    assert read_steps([["wait", 600], ["click", "#a"]], "x") == [
+        ["wait", "600"],
+        ["click", "#a"],
+    ]
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "a", "url": "http://x/", "steps": []}]))
+    assert capture(browser, tmp_path, "--states", str(states), "--name", "b") == 1
+    assert "--name works only with a url" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "url", ["https://user:pass@example.com/", "https://example.com/?token=abc123"]
+)
+def test_a_url_with_a_password_or_a_secret_keeps_no_replay(
+    tmp_path: Path, url: str
+) -> None:
+    from browser_states import Page, keep_replay
+
+    image = tmp_path / "a-390.png"
+    image.with_suffix(".json").write_text("{}")
+    keep_replay([image], Page("a", url, []))
+    assert json.loads(image.with_suffix(".json").read_text()) == {}
 
 
 def test_again_refuses_a_record_with_no_replay(
@@ -122,6 +152,18 @@ def test_the_page_line_names_findings_by_rule_the_commit_and_screen_changes(
         True,
     )
     assert page_line("home", images[1:])[1] is False
+
+
+def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
+    from ui_regress import _same_screen
+
+    shared = {"route": "/team", "width": 390, "steps": ["click"]}
+    invite = {**shared, "replay": {"url": "u", "steps": [["click", "#invite"]]}}
+    edit = {**shared, "replay": {"url": "u", "steps": [["click", "#edit"]]}}
+
+    assert not _same_screen(invite, edit)
+    assert _same_screen(invite, {**invite})
+    assert _same_screen(shared, edit)
 
 
 def test_each_tool_step_runs_in_its_own_process_group(
