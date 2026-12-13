@@ -48,20 +48,8 @@ from project_files import (
 NO_CHANGE = "no change"
 MAX_SMALL_LINES = 20
 MAX_SMALL_FILES = 3
-PROTECTED_NAMES = {
-    "pyproject.toml",
-    "uv.lock",
-    "poetry.lock",
-    "package.json",
-    "pnpm-lock.yaml",
-    "package-lock.json",
-    "yarn.lock",
-    "pubspec.yaml",
-    "pubspec.lock",
-    "Cargo.toml",
-    "Cargo.lock",
+PROTECTED_NAMES = VERSION_READ_FILES | {
     "go.mod",
-    "go.sum",
     "hard-eng.gates.json",
     "AGENTS.md",
     "AGENTS.override.md",
