@@ -13,7 +13,6 @@ import shipping
 from gate_config import JsonValue
 from shipping import (
     _SHA,
-    FailedCheck,
     PendingCheck,
     ShippingError,
     ShippingPolicy,
@@ -25,6 +24,15 @@ from shipping import (
 
 CHECK_POLL_SECONDS = 15
 _DELIVERY_TIMEOUT = 120.0
+
+
+class FailedCheck(ShippingError):
+    """A required check ended without success."""
+
+    def __init__(self, check: str) -> None:
+        super().__init__(f"required check is not successful: {check}")
+        self.check = check
+        self.running: PendingCheck | None = None
 
 
 class MissingCheck(PendingCheck):
