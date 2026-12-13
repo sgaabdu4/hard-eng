@@ -480,7 +480,12 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
             "l-doing",
             id="c12-open",
             shortLink="sl12open",
-            desc="Ref https://docs.example/#contact and https://search.example/?q=receipt*",
+            desc=(
+                "Ref https://docs.example/#contact, https://search.example/?q=receipt*, "
+                "**[Order details](https://example.com/orders/42)**, "
+                "**https://example.com/orders/43**, and "
+                "[Wiki](https://en.wikipedia.org/wiki/Order_(business))"
+            ),
         ),
         make_card(
             12,
@@ -539,6 +544,24 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
         ).code
         == 0
     )
+
+    for dup_desc in (
+        "See https://example.com/orders/42",
+        "See https://example.com/orders/43",
+        "See https://en.wikipedia.org/wiki/Order_(business).",
+        "**[Search](https://search.example/?q=receipt*)**",
+    ):
+        desc.write_text(dup_desc)
+        dup_link = project.run(
+            "new",
+            "todo",
+            "Unrelated summary label",
+            "--description-file",
+            str(desc),
+            *run,
+        )
+        assert dup_link.code == 1, dup_desc
+        assert "--not-duplicate-of sl12open" in str(dup_link.payload["error"]), dup_desc
 
     desc.write_text(
         "**Sam, did you check [the order page](https://example.com/orders)?**"

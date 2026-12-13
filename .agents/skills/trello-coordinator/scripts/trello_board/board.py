@@ -17,9 +17,9 @@ CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 WORD = re.compile(r"[^\W_]+")
 QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
 HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
-MD_LINK = re.compile(r"\[([^\]\n]*)\]\(https?://(?:[^\s()]|\([^\s()]*\))+\)")
-TRAILING_PUNCT = ".,;:!?)\"'`]"
-STRIP_TRAILING = TRAILING_PUNCT + "*~_"
+MD_LINK = re.compile(r"\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
+TRAILING_PUNCT = ".,;:!?\"'`]"
+STRIP_TRAILING = TRAILING_PUNCT + ")*~_"
 STOP_WORDS = frozenset(
     {
         "a",
@@ -208,25 +208,73 @@ def strip_links(value: str) -> str:
     )
 
 
+def normalize_url(raw: str) -> str:
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return ""
+    path = parts.path.rstrip("/")
+    if not parts.netloc or not (path or parts.query):
+        return ""
+    parts_out: tuple[str, str, str, str, str] = (
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        path,
+        parts.query,
+        parts.fragment,
+    )
+    return urllib.parse.urlunsplit(parts_out)
+
+
+def strip_emphasis(line_before: str, raw: str, closed: set[str]) -> str:
+    for mark in ("***", "**", "~~", "__"):
+        if (
+            mark[0] not in closed
+            and raw.endswith(mark)
+            and line_before.count(mark) % 2 == 1
+        ):
+            closed.add(mark[0])
+            return raw[: -len(mark)]
+    last = raw[-1]
+    if (
+        last in "*~_"
+        and last not in closed
+        and line_before.endswith(last)
+        and not line_before.endswith(last * 2)
+    ):
+        closed.add(last)
+        return raw[:-1]
+    return raw
+
+
+def trim_bare_url(line_before: str, raw: str) -> str:
+    closed: set[str] = set()
+    while raw:
+        if raw[-1] in TRAILING_PUNCT:
+            raw = raw[:-1]
+            continue
+        if raw[-1] == ")" and raw.count(")") > raw.count("("):
+            raw = raw[:-1]
+            continue
+        trimmed = strip_emphasis(line_before, raw, closed)
+        if trimmed == raw:
+            break
+        raw = trimmed
+    return raw
+
+
 def source_links(*pieces: str) -> set[str]:
     found: set[str] = set()
     for piece in pieces:
-        for raw in LINK.findall(piece):
-            try:
-                parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
-            except ValueError:
-                continue
-            path = parts.path.rstrip("/")
-            if not parts.netloc or not (path or parts.query):
-                continue
-            parts_out: tuple[str, str, str, str, str] = (
-                parts.scheme.lower(),
-                parts.netloc.lower(),
-                path,
-                parts.query,
-                parts.fragment,
-            )
-            found.add(urllib.parse.urlunsplit(parts_out))
+        for match in MD_LINK.finditer(piece):
+            if normalized := normalize_url(match.group(2)):
+                found.add(normalized)
+        plain = MD_LINK.sub(" ", piece)
+        for match in LINK.finditer(plain):
+            line_start = plain.rfind("\n", 0, match.start()) + 1
+            raw = trim_bare_url(plain[line_start : match.start()], match.group(0))
+            if normalized := normalize_url(raw):
+                found.add(normalized)
     return found
 
 
