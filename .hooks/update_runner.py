@@ -834,9 +834,7 @@ def refuse_untracked_overlap(
         raise error
 
 
-def current_commits(
-    root: Path, tip: str, *marks: str
-) -> list[tuple[str, str, list[str]]] | None:
+def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | None:
     """The update branch's commits when it sits on `tip` with only update commits and holds the newest verified release, else None."""
     from update import latest_verified
     from update_pr import branch_commits, generated, holds
@@ -850,7 +848,7 @@ def current_commits(
         and waiting == (latest_verified(current) or current)
         and (waiting != current or update_branch_tip(root) != tip)
     )
-    commits = branch_commits(root, tip, UPDATE_REF, *marks) if ready else None
+    commits = branch_commits(root, tip, UPDATE_REF) if ready else None
     if commits is not None and all(generated(s, f) for _, s, f in commits):
         return commits
     return None

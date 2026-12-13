@@ -891,7 +891,7 @@ def publish(root: Path, merge: bool = True) -> int:
         or (
             revision != current
             and not unfinished_update(root, tip)
-            and (listed := current_commits(root, tip, "--cherry-mark")) is None
+            and (listed := current_commits(root, tip)) is None
         )
     ):
         outcome = locked_update(root)
@@ -901,7 +901,7 @@ def publish(root: Path, merge: bool = True) -> int:
         revision = revision_at(root, UPDATE_REF)
         if revision is not None and not (
             unfinished_update(root, tip)
-            or (listed := current_commits(root, tip, "--cherry-mark")) is not None
+            or (listed := current_commits(root, tip)) is not None
         ):
             revision = None
     if listed is None:
