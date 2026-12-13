@@ -97,8 +97,12 @@ def test_the_page_line_names_findings_by_rule_the_commit_and_screen_changes(
 ) -> None:
     from browser_states import page_line
 
-    images = []
-    for width, findings in ((390, [{"rule": "overflow"}] * 2), (768, [])):
+    images: list[Path] = []
+    pages: list[tuple[int, list[dict[str, str]]]] = [
+        (390, [{"rule": "overflow"}] * 2),
+        (768, []),
+    ]
+    for width, findings in pages:
         image = tmp_path / f"home-{width}.png"
         image.with_suffix(".json").write_text(
             json.dumps(

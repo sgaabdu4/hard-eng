@@ -124,8 +124,11 @@ def test_look_prepare_takes_every_capture_when_a_page_has_findings(
     root = three_route_plans(tmp_path / "work")
     fake_reviewer(tmp_path, monkeypatch, 9)
     opened = fake_browser(tmp_path, monkeypatch)
-    found = functools.partial(fake_capture, opened=opened)
-    monkeypatch.setattr(browser, "capture", lambda *given: found(*given) or 1)
+
+    def found(given_root: Path, argv: list[str]) -> int:
+        return fake_capture(given_root, argv, opened) or 1
+
+    monkeypatch.setattr(browser, "capture", found)
     command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
 
     assert look.look_main(root, [*command, "--route", "/c/[id]=/c/abc"]) == 0
