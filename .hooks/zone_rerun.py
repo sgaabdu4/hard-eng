@@ -121,6 +121,17 @@ def without(words: list[str], options: dict[str, bool], dotted: str = "") -> lis
     return kept
 
 
+def ignored_paths(words: list[str], directory: Path) -> list[Path]:
+    """The folders and files that pytest's `--ignore` leaves out of its folder walk; a file named on the command line still runs."""
+    found: list[str] = []
+    for before, word in zip(["", *words], words, strict=False):
+        if word.startswith("--ignore="):
+            found.append(word.removeprefix("--ignore="))
+        elif before == "--ignore":
+            found.append(word)
+    return [(directory / value).resolve() for value in found]
+
+
 def pytest_rerun(
     ran: list[str], files: list[str], directory: Path, report: Path
 ) -> Narrowed | None:
@@ -131,17 +142,28 @@ def pytest_rerun(
         runner_arguments(ran)
     except ValueError:
         return None
-    if named_path(directory, pytest_addopts(directory)[1]):
+    settings = pytest_addopts(directory)[1]
+    if named_path(directory, settings):
         return None
     kept = without(
         [word for word in ran if named_path(directory, [word]) is None],
         {"--junitxml": True},
     )
+    ignored = ignored_paths([*settings, *kept], directory)
+    chosen = [
+        name
+        for name in files
+        if not any(
+            (directory / name).resolve().is_relative_to(path) for path in ignored
+        )
+    ]
+    if not chosen:
+        return [], directory
     return [
         *kept,
         f"--junitxml={report}",
         *(["--no-cov"] if uses_coverage(directory, ran) else []),
-        *files,
+        *chosen,
     ], directory
 
 
