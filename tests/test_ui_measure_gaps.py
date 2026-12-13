@@ -224,6 +224,15 @@ def test_a_page_with_no_fold_candidate_runs_no_probe(
 
 EVERY = [1, 1, 1]
 LIST = f"<ul style='height:300px;overflow-y:auto'>{ROWS}</ul>"
+CARDS = (
+    "<div style='display:flex;overflow-x:auto;width:340px'>"
+    + "<span style='flex:none;width:300px'>Card</span>" * 8
+    + "</div>"
+)
+LONG = (
+    "Every invoice that the client has not paid within thirty days moves to the overdue list. "
+    * 4
+)
 SCROLLS = {
     "a-vertical-scroll-area-inside-a-vertical-one": (
         f"<div style='height:400px;overflow-y:auto'><section style='height:300px'>Summary</section>{LIST}</div>",
@@ -267,6 +276,47 @@ SCROLLS = {
         "nested-scroll",
         NONE,
     ),
+    "a-sideways-scroll-area-inside-a-sideways-one": (
+        f"<div style='overflow-x:auto'><div style='width:2000px'>{CARDS}</div></div>",
+        "nested-scroll",
+        EVERY,
+    ),
+    "a-box-that-clips-its-rows": (
+        f"<ul style='height:120px;overflow:hidden'>{ROWS}</ul>",
+        "clipped-box",
+        EVERY,
+    ),
+    "a-one-line-ellipsis": (
+        f"<p style='width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>{LONG}</p>",
+        "clipped-box",
+        NONE,
+    ),
+    "a-line-clamped-text": (
+        f"<p style='display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden'>{LONG}</p>",
+        "clipped-box",
+        NONE,
+    ),
+    "a-closed-fold-panel": (
+        f"<div style='height:0;overflow:hidden'><ul>{ROWS}</ul></div>",
+        "clipped-box",
+        NONE,
+    ),
+    "a-card-with-a-decorative-shape": (
+        (
+            "<div style='position:relative;height:200px;overflow:hidden'><p>Plan</p>"
+            "<div aria-hidden=true style='position:absolute;top:120px;width:200px;height:300px;background:#eef'></div></div>"
+        ),
+        "clipped-box",
+        NONE,
+    ),
+    "a-box-with-a-show-more-control": (
+        (
+            f"<div><div style='max-height:120px;overflow:hidden'><ul>{ROWS}</ul></div>"
+            "<button aria-expanded=false>Show more</button></div>"
+        ),
+        "clipped-box",
+        NONE,
+    ),
 }
 
 
@@ -292,6 +342,36 @@ def test_a_cut_scroll_area_names_the_box_the_hidden_height_and_the_window(
     assert finding["at"].startswith("Row 1")
     assert finding["hidden"] == 400
     assert finding["viewport"] == [1280, 900]
+
+
+@pytest.mark.parametrize(
+    ("name", "fields"),
+    [
+        (
+            "a-vertical-scroll-area-inside-a-vertical-one",
+            {"at": "Row 1", "outer": "Summary", "axis": "y"},
+        ),
+        (
+            "a-sideways-scroll-area-inside-a-sideways-one",
+            {"at": "Card", "outer": "Card", "axis": "x"},
+        ),
+        ("a-box-that-clips-its-rows", {"at": "Row 1", "hidden": 612}),
+    ],
+)
+def test_a_scroll_finding_names_the_boxes_and_the_window(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, fields: dict[str, object]
+) -> None:
+    body, rule, _ = SCROLLS[name]
+    counts(tmp_path, site, browser, body, rule)
+    record = json.loads((tmp_path / ".hard-eng/browser/gap-1280.json").read_text())
+    [finding] = [item for item in record["findings"] if item["rule"] == rule]
+    shown = {
+        key: str(finding[key])[: len(str(value))]
+        if isinstance(value, str)
+        else finding[key]
+        for key, value in fields.items()
+    }
+    assert (shown, finding["viewport"]) == (fields, [1280, 900])
 
 
 EMPTY_PANEL = (
