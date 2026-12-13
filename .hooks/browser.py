@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import GateConfig, parse_config
-from ui_fold import CANDIDATES_JS
 
 TOOL = "agent-browser"
 INIT_SCRIPTS = "AGENT_BROWSER_INIT_SCRIPTS"
@@ -60,6 +59,30 @@ const hide = (text) => text
   .replace(/EMAIL/g, "[hidden]")
   .replace(phone, (found) => (found.replace(/\D/g, "").length >= 9 ? "[hidden]" : found));
 """.replace("EMAIL", EMAIL)
+CANDIDATES_JS = r"""const foldCandidates = () => {
+const CONTROLS = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex='-1'])";
+const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 0;
+const ownText = (e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+const out = [];
+for (const toggle of document.querySelectorAll("[aria-expanded]")) {
+  if (out.length >= 12) break;
+  if (!shown(toggle) || toggle.matches("[aria-haspopup]:not([aria-haspopup=false]),[role=combobox]") || toggle.closest("tr,[role=row],[role=treeitem],[role=gridcell],[role=option]")) continue;
+  const box = toggle.getBoundingClientRect();
+  const beside = (t) => { const r = t.getBoundingClientRect(); return r.top < box.bottom && r.bottom > box.top; };
+  let title = null, row = toggle.parentElement;
+  for (let n = 0; row && row !== document.body && n < 3; row = row.parentElement, n++) {
+    if (row.getBoundingClientRect().height > 120) break;
+    title = [...row.querySelectorAll("*")].find((t) => !toggle.contains(t) && !t.closest(CONTROLS) && shown(t) && ownText(t) && beside(t)) || null;
+    if (title) break;
+  }
+  if (!title) continue;
+  const named = (toggle.getAttribute("aria-controls") || "").split(/\s+/).filter(Boolean)[0];
+  const region = named ? document.getElementById(named) : row.nextElementSibling;
+  if (region && !region.contains(row) && !region.matches("nav,[role=navigation],dialog,[role=dialog],[role=menu],[role=listbox],[popover]") && !/^(absolute|fixed)$/.test(getComputedStyle(region).position)) out.push({ toggle, title, region });
+}
+return out;
+};
+"""
 PAGE_SCRIPT = (
     "(async () => {\n"
     + HIDE_JS
