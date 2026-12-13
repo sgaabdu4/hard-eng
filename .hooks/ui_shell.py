@@ -2,7 +2,9 @@
 
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
+from typing import override
 
 EARLY_SHELL = "[data-early-shell]"
 BLANK_ENTRY = (
@@ -11,19 +13,41 @@ BLANK_ENTRY = (
     "title) in the body as a build-time shell, and mark it with `data-early-shell`, which the app removes "
     "when it takes over"
 )
-COMMENT = re.compile(r"<!--(?!\s*(?:ssr-outlet|app-html)\s*-->).*?-->", re.DOTALL)
-APP_SCRIPT = re.compile(
-    r"<script\b[^>]*\btype\s*=\s*[\"']?module\b|<script\b[^>]*\bsrc\s*=\s*[\"']?[^\"'>]*flutter(?:_bootstrap)?\.js",
-    re.IGNORECASE,
+SERVER_OUTLET = re.compile(r"\s*(?:ssr-outlet|app-html)\s*")
+FLUTTER_LOADER = re.compile(r"(?:^|/)flutter(?:_bootstrap)?\.js(?:$|\?)")
+UNSHOWN = frozenset({"head", "title", "script", "style", "template", "noscript"})
+DRAWN = frozenset(
+    {
+        "img",
+        "svg",
+        "canvas",
+        "video",
+        "picture",
+        "input",
+        "select",
+        "textarea",
+        "iframe",
+        "object",
+        "embed",
+    }
 )
-BODY = re.compile(r"<body\b[^>]*>(.*?)(?:</body>|$)", re.IGNORECASE | re.DOTALL)
-HIDDEN = re.compile(
-    r"<(script|noscript|style|template)\b.*?</\1\s*>"
-    r"|<([\w-]+)\b[^>]*\shidden(?=[\s=>/])[^>]*>.*?</\2\s*>"
-    r"|<input\b[^>]*\btype\s*=\s*[\"']?hidden\b[^>]*>",
-    re.IGNORECASE | re.DOTALL,
+VOID = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
 )
-EMPTY_TAG = re.compile(r"<([\w-]+)\b[^>]*>\s*</\1\s*>", re.DOTALL)
 SKIPPED_FOLDERS = frozenset(
     {"public", "dist", "build", "out", ".output", "node_modules"}
 )
@@ -63,27 +87,65 @@ def prerendered(texts: dict[str, str], folder: PurePosixPath) -> bool:
     return False
 
 
-def shell_findings(texts: dict[str, str]) -> list[str]:
-    """One finding for each HTML entry of an app whose body, without scripts, styles, templates, comments and hidden markup, shows no text and no element but empty ones; a server outlet comment counts as content."""
-    from plans import _is_test as is_test_path
+class Entry(HTMLParser):
+    """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; and whether a script loads an app."""
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.app = self.shown = False
+        self.body_line = 1
+        self.open: list[tuple[str, bool]] = []
+
+    def quiet(self) -> bool:
+        return any(hidden for _, hidden in self.open)
+
+    @override
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "script":
+            src = values.get("src") or ""
+            self.app |= values.get("type") == "module" or bool(
+                FLUTTER_LOADER.search(src)
+            )
+        if tag == "body":
+            self.body_line = self.getpos()[0]
+        hidden = (
+            tag in UNSHOWN
+            or "hidden" in values
+            or (tag == "input" and (values.get("type") or "").lower() == "hidden")
+        )
+        if tag in DRAWN and not hidden and not self.quiet():
+            self.shown = True
+        if tag not in VOID:
+            self.open.append((tag, hidden))
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        names = [name for name, _ in self.open]
+        if tag in names:
+            del self.open[len(names) - 1 - names[::-1].index(tag) :]
+
+    @override
+    def handle_data(self, data: str) -> None:
+        self.shown |= bool(data.strip()) and not self.quiet()
+
+    @override
+    def handle_comment(self, data: str) -> None:
+        self.shown |= bool(SERVER_OUTLET.fullmatch(data)) and not self.quiet()
+
+
+def shell_findings(texts: dict[str, str]) -> list[str]:
+    """One finding for each HTML entry of an app that shows nothing before its code runs (`Entry`); the caller passes no test files."""
     found: list[str] = []
     for name, text in texts.items():
         path = PurePosixPath(name)
-        if (
-            path.suffix != ".html"
-            or SKIPPED_FOLDERS & set(path.parts[:-1])
-            or is_test_path(path)
-            or not APP_SCRIPT.search(COMMENT.sub("", text))
-            or not (body := BODY.search(text))
-        ):
+        if path.suffix != ".html" or SKIPPED_FOLDERS & set(path.parts[:-1]):
             continue
-        shown = HIDDEN.sub("", COMMENT.sub("", body[1]))
-        while (smaller := EMPTY_TAG.sub("", shown)) != shown:
-            shown = smaller
-        if not shown.strip() and not prerendered(texts, path.parent):
-            line = text.count("\n", 0, body.start()) + 1
-            found.append(f"{name}:{line}: {BLANK_ENTRY}")
+        entry = Entry()
+        entry.feed(text)
+        entry.close()
+        if entry.app and not entry.shown and not prerendered(texts, path.parent):
+            found.append(f"{name}:{entry.body_line}: {BLANK_ENTRY}")
     return found
 
 
