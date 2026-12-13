@@ -334,7 +334,8 @@ MOVE = (
     "on the forge, on its web page or with its API, as a local push runs this check; "
     "2. on a branch `hotfix/release-flow` from `main`, "
     "set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `main`, "
-    "add `develop` to the push branches of each workflow that runs a check named in `shipping.checks`, "
+    "make every check named in `shipping.checks` run on `develop` pushes "
+    "(workflow push branches and job conditions), "
     "add the PR check on `main` (.agents/skills/he/references/integrations.md, Release flow), "
     "and merge it into `main`; 3. join `main` into `develop` with a PR, then merge work into `develop` "
     "and release with a PR from `develop` into `main`, merged with `ship --stage merge`"
@@ -489,6 +490,16 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
             ["a pull request"],
         ),
         (
+            "  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n",
+            "${{ ! (github.event_name == 'workflow_dispatch') }}",
+            ["a pull request"],
+        ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            "${{ ! (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}",
+            ["a pull request"],
+        ),
+        (
             "  push:\n    branches: [main]\n  pull_request:\n",
             "${{ github.event_name == 'push' && !(github.event.deleted) }}",
             [],
@@ -554,3 +565,14 @@ def test_a_quoted_job_name_keeps_its_colon(released: Path) -> None:
     assert release_hits(released, {".gitlab-ci.yml": text}) == [
         ".gitlab-ci.yml: job `deploy: production` deploys to production on a push to `develop`; only a push to `main` may start it"
     ]
+
+
+def test_split_pr_guards_across_needed_and_deploy_jobs_pass(released: Path) -> None:
+    text = (
+        "on:\n  push:\n    branches: [main]\n  pull_request:\n  pull_request_target:\n"
+        "jobs:\n"
+        "  test:\n    if: github.event_name != 'pull_request_target'\n"
+        "  ship:\n    needs: test\n    environment: production\n"
+        "    if: github.event_name != 'pull_request'\n"
+    )
+    assert release_hits(released, {WORKFLOW: text}) == []
