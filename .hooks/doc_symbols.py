@@ -9,18 +9,13 @@ from source_scan import JAVASCRIPT
 
 CLI_FLAG = re.compile(r"(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]{2,})(?![A-Za-z0-9_-])")
 PY_BINDING = re.compile(r"^([A-Za-z][A-Za-z0-9_]{2,})\s*(?::[^=]+)?=(?!=)")
-PY_FROM_IMPORT = re.compile(r"^from\s+\S+\s+import\s+(.+)")
 JS_REEXPORT = re.compile(r"^export\s+(?:type\s+)?\{([^}]+)\}")
-JS_AS_ALIAS = re.compile(
-    r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+as\s+([A-Za-z][A-Za-z0-9_]{2,})\s*,?\s*$"
-)
 TOP_FUNC = re.compile(
     r"^(?:(?:public|open)\s+)?(?:func|type|const|var)\s+([A-Za-z]\w*)\b"
 )
 JSON_KEY = re.compile(r'"([A-Za-z][A-Za-z0-9_-]{2,})"\s*:')
 TOML_TABLE = re.compile(r"^\s*\[+([^\]]+)\]+")
 TOML_ASSIGN = re.compile(r"""^\s*([A-Za-z0-9_."' -]+?)\s*=""")
-TOML_SEGMENT = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 YAML_KEY = re.compile(r"""^\s*["']?([A-Za-z][A-Za-z0-9_-]{2,})["']?\s*:""")
 IDENT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,}")
 SCRIPT_PREFIX = re.compile(r"^(?:(?:npm|pnpm|yarn|bun)\s+run|make)\s+\S+\s*")
@@ -64,10 +59,12 @@ def _js_reexports(line: str) -> list[str]:
 
 
 def _py_reexports(line: str, is_init: bool) -> list[str]:
-    match = PY_FROM_IMPORT.match(line)
-    if not match:
+    if not line.startswith("from "):
         return []
-    body = match[1].split("#", 1)[0].strip().strip("()")
+    head, found_import, rest = line.partition(" import ")
+    if not found_import or len(head.split()) != 2:
+        return []
+    body = rest.split("#", 1)[0].strip().strip("()")
     found: list[str] = []
     for item in body.split(","):
         part = item.strip()
@@ -88,9 +85,7 @@ def _go_or_swift_names(suffix: str, line: str) -> list[str]:
     return _public_defined(line) if suffix == ".swift" else []
 
 
-def _exported_names(suffix: str, line: str, is_init: bool = False) -> list[str]:
-    if suffix in JAVASCRIPT and (alias := JS_AS_ALIAS.match(line)):
-        return [alias[1]]
+def _exported_names(suffix: str, line: str, is_init: bool) -> list[str]:
     if not line or line[0].isspace() or line.startswith(("#", "//", "/*", "*")):
         return []
     if suffix in {".py", ".pyi"}:
@@ -105,17 +100,26 @@ def _exported_names(suffix: str, line: str, is_init: bool = False) -> list[str]:
     return _go_or_swift_names(suffix, line) if suffix in {".go", ".swift"} else []
 
 
+def _is_toml_segment(part: str) -> bool:
+    return (
+        bool(part)
+        and part[0].isascii()
+        and part[0].isalpha()
+        and all(ch.isascii() and (ch.isalnum() or ch in "_-") for ch in part)
+    )
+
+
 def _toml_parts(raw: str) -> list[str]:
     parts = [part.strip().strip("\"'") for part in raw.split(".")]
-    return (
-        parts if parts and all(TOML_SEGMENT.fullmatch(part) for part in parts) else []
-    )
+    return parts if parts and all(_is_toml_segment(part) for part in parts) else []
 
 
 def _toml_keys(line: str) -> list[str]:
     if match := TOML_TABLE.match(line):
         parts = _toml_parts(match[1])
-        return [parts[-1]] if parts and IDENT_TOKEN.fullmatch(parts[-1]) else []
+        if not parts or not IDENT_TOKEN.fullmatch(parts[-1]):
+            return []
+        return [".".join(parts), parts[-1]] if len(parts) > 1 else [parts[0]]
     if match := TOML_ASSIGN.match(line):
         parts = _toml_parts(match[1])
         if not parts or not IDENT_TOKEN.fullmatch(parts[-1]):
@@ -124,19 +128,45 @@ def _toml_keys(line: str) -> list[str]:
     return []
 
 
-def _toml_present_keys(text: str) -> set[str]:
+def _walk_toml(value: object, prefix: str, out: set[str]) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            full = f"{prefix}.{key}" if prefix else str(key)
+            out.add(full)
+            _walk_toml(child, full, out)
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                _walk_toml(item, prefix, out)
+
+
+def _toml_present_keys(text: str) -> set[str] | None:
+    import tomllib
+
+    try:
+        loaded = tomllib.loads(text)
+    except ValueError:
+        return None
     present: set[str] = set()
-    section = ""
-    for line in text.splitlines():
-        if match := TOML_TABLE.match(line):
-            parts = _toml_parts(match[1])
-            section = ".".join(parts) if parts else ""
-        elif match := TOML_ASSIGN.match(line):
-            parts = _toml_parts(match[1])
-            if parts:
-                key = ".".join(parts)
-                present.add(f"{section}.{key}" if section else key)
+    _walk_toml(loaded, "", present)
     return present
+
+
+def _is_key_char(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch in "_-.")
+
+
+def _contains_dotted(text: str, item: str) -> bool:
+    start = 0
+    size = len(item)
+    limit = len(text)
+    while (pos := text.find(item, start)) != -1:
+        before_ok = pos == 0 or not _is_key_char(text[pos - 1])
+        after_ok = pos + size == limit or not _is_key_char(text[pos + size])
+        if before_ok and after_ok:
+            return True
+        start = pos + 1
+    return False
 
 
 def _config_keys(suffix: str, line: str) -> list[str]:
@@ -186,11 +216,16 @@ def _filter_still_present(
         if remaining_plain:
             remaining_plain.difference_update(IDENT_TOKEN.findall(text))
         if remaining_dotted:
-            if path.lower().endswith(".toml"):
-                remaining_dotted.difference_update(_toml_present_keys(text))
-            if "." in text:
+            if (
+                path.lower().endswith(".toml")
+                and (present := _toml_present_keys(text)) is not None
+            ):
+                remaining_dotted.difference_update(present)
+            elif "." in text:
                 remaining_dotted = {
-                    item for item in remaining_dotted if item not in text
+                    item
+                    for item in remaining_dotted
+                    if not _contains_dotted(text, item)
                 }
     return remaining_flags, remaining_plain | remaining_dotted
 
@@ -204,7 +239,9 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
         dotted = [name for name in names if "." in name]
         for span in line.split("`")[1::2]:
             stripped = SCRIPT_PREFIX.sub("", span.strip())
-            matched_dotted = [item for item in dotted if item in stripped]
+            matched_dotted = [
+                item for item in dotted if _contains_dotted(stripped, item)
+            ]
             found.update(matched_dotted)
             leaves = {item.rsplit(".", 1)[-1] for item in matched_dotted}
             found.update(plain.intersection(IDENT_TOKEN.findall(stripped)) - leaves)
