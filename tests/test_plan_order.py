@@ -776,3 +776,90 @@ def test_a_test_in_another_file_does_not_hide_an_earlier_fix(
     commit(repository, "fee fix")
     with pytest.raises(ValueError, match="regression first — `src/lib.rs::test_tax`"):
         order_problem(repository, base)
+
+
+PIN = f"- [ ] Pin: total keeps its shape; `{FIX}` → `{TEST}::test_tax_pin`"
+
+
+def pin_plan(row: str = PIN) -> str:
+    return plan().replace(ROW, f"{ROW}\n{row}")
+
+
+def test_a_pin_row_without_a_test_or_file_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    for row in (
+        f"- [ ] Pin: preserve total → `{TEST}::test_tax_pin`",
+        f"- [ ] Pin: preserve total in `{FIX}`",
+    ):
+        write(repository, PLAN, pin_plan(row))
+        commit(repository, "pin plan")
+        with pytest.raises(ValueError, match=f"{PLAN}: .*`- \\[ \\] Pin:`"):
+            order_problem(repository, base)
+
+
+def test_a_pin_test_added_with_or_after_the_refactor_fails(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    together = commit(repository, "pin and refactor together")
+    with pytest.raises(
+        ValueError, match=f"pin first — `{TEST}::test_tax_pin`.*{together[:12]}"
+    ):
+        order_problem(repository, base)
+    git(repository, "switch", "-q", "-c", "pin-later", base)
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "refactor")
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    commit(repository, "pin after the refactor")
+    with pytest.raises(ValueError, match="pin first"):
+        order_problem(repository, base)
+
+
+def test_a_pin_test_added_before_the_refactor_passes(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n")
+    base = commit(repository, "crate")
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan first")
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    commit(repository, "pin test")
+    write(repository, FIX, "TOTAL = 1\n")
+    commit(repository, "refactor")
+    reads: list[set[str]] = []
+    real = plan_order.read_history
+
+    def counted(root: Path, point: str, paths: set[str]) -> list[plan_order.Commit]:
+        reads.append(paths)
+        return real(root, point, paths)
+
+    monkeypatch.setattr(plan_order, "read_history", counted)
+    order_problem(repository, base)
+    assert len(reads) == 1
+    assert {PLAN, TEST, FIX} <= reads[0]
+
+    git(repository, "switch", "-q", "-c", "pin-rust", base)
+    rust_pin = "- [ ] Pin: rust total → `src/lib.rs` → `src/lib.rs::test_pin`"
+    write(repository, PLAN, pin_plan(rust_pin))
+    commit(repository, "plan first")
+    tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_pin() {}\n}\n"
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 0;\n" + tests)
+    commit(repository, "rust pin")
+    write(repository, "src/lib.rs", "pub const TOTAL: u32 = 1;\n" + tests)
+    commit(repository, "rust refactor")
+    order_problem(repository, base)
+
+    git(repository, "switch", "-q", "-c", "pin-base", base)
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    base_with_pin = commit(repository, "existing pin on base")
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 2\n")
+    commit(repository, "refactor")
+    order_problem(repository, base_with_pin)
