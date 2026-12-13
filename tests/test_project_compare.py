@@ -74,6 +74,8 @@ def main() -> int:
             "pack_seen": (tmp / "hard-eng-packs/p/ok.json").is_file(),
             "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
             "shared_data_seen": (tmp / "hard-eng-tools/shared/mise/data/ok").is_file(),
+            "shared_uv_seen": (tmp / "hard-eng-tools/shared/mise/data/installs/uv/0.13.14/ok").is_file(),
+            "shared_native_seen": (tmp / "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok").is_file(),
             "shared_launcher_seen": (tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok").is_file(),
             "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/data/ok").is_file(),
             "launcher_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise-launcher/1.0.0/ok").is_file(),
@@ -97,7 +99,7 @@ def main() -> int:
         }}
         with open(record_path, "a") as out: out.write(json.dumps(entry) + "\\n")
         if os.environ.get("FAKE_PRUNE_CACHE") == "1":
-            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
+            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/shared/mise/data/installs/uv/0.13.14/ok", "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
                 v = tmp / rel
                 shutil.rmtree(v, ignore_errors=True) if v.is_dir() and not v.is_symlink() else v.unlink(missing_ok=True)
     if os.environ.get("FAKE_BUN_OK") == "1":
@@ -758,23 +760,26 @@ def check_runner_and_hidden_caches(
 ) -> None:
     rt = tmp_path / "runner-tmp"
     tools = rt / "hard-eng-tools"
-    r_sentinels = [tools / "pinned-mise-launcher/1.0.0/ok", tools / "mise/data/ok"]
+    r_sentinels = [
+        tools / "pinned-mise-launcher/1.0.0/ok",
+        tools / "mise/data/installs/uv/0.13.14/ok",
+        tools / "native/mise/data/installs/gitleaks/1.0.0/ok",
+    ]
     for path in r_sentinels:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("ok\n")
     for k, v in (
         ("RUNNER_TEMP", str(rt)),
+        ("HARD_ENG_NATIVE_DATA_DIR", str(tools / "native/mise/data")),
         ("MISE_DATA_DIR", str(tools / "mise/data")),
         ("MISE_CACHE_DIR", str(tools / "mise/cache")),
         ("MISE_STATE_DIR", str(tools / "mise/state")),
     ):
         monkeypatch.setenv(k, v)
     check_log.write_text("")
+    out_r = tmp_path / "out-runner"
     assert (
-        project_compare.main(
-            cli_args(base, head, projects, tmp_path / "out-runner"), source=source
-        )
-        == 0
+        project_compare.main(cli_args(base, head, projects, out_r), source=source) == 0
     )
     r_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
     assert len(r_recs) == 2 and all(s.is_file() for s in r_sentinels)
@@ -782,7 +787,8 @@ def check_runner_and_hidden_caches(
         r["runner_temp"] is None
         and r["mise_state"] is None
         and r["shared_launcher_seen"]
-        and r["shared_data_seen"]
+        and r["shared_uv_seen"]
+        and r["shared_native_seen"]
         and r["launcher_seen"]
         for r in r_recs
     )
@@ -828,6 +834,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     for key in (
         "RUNNER_TEMP",
         "HARD_ENG_TOOLS_DIR",
+        "HARD_ENG_NATIVE_DATA_DIR",
         "MISE_STATE_DIR",
         "MISE_DATA_DIR",
         "MISE_CACHE_DIR",
