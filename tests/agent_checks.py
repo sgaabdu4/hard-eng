@@ -837,11 +837,10 @@ def judge_grade(
     return verdict if isinstance(verdict, dict) else None
 
 
-def calibration(client_name: str, used: str, effort: str) -> Calibrated:
+def calibration(options: argparse.Namespace, used: str) -> Calibrated:
     common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
-    return Calibrated(
-        common / "hard-eng/judge-calibration", (client_name, used, effort)
-    )
+    who = (options.client, used, options.effort)
+    return Calibrated(common / "hard-eng/judge-calibration", who)
 
 
 def execute(
