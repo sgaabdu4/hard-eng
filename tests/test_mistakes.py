@@ -126,6 +126,20 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
     assert not any("ignored scratch cause" in line for line in lines), lines
 
 
+def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -> None:
+    root = _setup_repo(tmp_path)
+    output = (
+        "Would reformat: app.py\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+        "Failed gates: format\n"
+    )
+    failures.repeat_note(root, output)
+    (root / "app.py").write_text("x = 2\n")
+    failures.repeat_note(root, output)
+    lines = _run_mistakes(root)
+    assert any("2" in line and "format" in line for line in lines), lines
+
+
 def test_mistakes_help_succeeds() -> None:
     result = subprocess.run(
         [sys.executable, SCRIPT, "mistakes", "--help"],
