@@ -85,7 +85,7 @@ def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
 
 
 def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
-    """#1135: after the hotfix plan's first commit, a commit that adds or changes a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
+    """#1135: after the hotfix plan's first commit, a commit that adds a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
     commits = f"{point}..HEAD"
     log = subprocess.run(
         [*UNQUOTED, "log", "--reverse", "--no-renames", "--format=%x00%H"]
@@ -100,7 +100,7 @@ def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
         commit, *entries = [line for line in block.splitlines() if line]
         names = [entry.split("\t", 1) for entry in entries]
         if started and any(
-            state in {"A", "M"} and name not in own and is_plan_path(Path(name))
+            state == "A" and name not in own and is_plan_path(Path(name))
             for state, name in names
         ):
             return commit
