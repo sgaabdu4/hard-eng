@@ -35,14 +35,7 @@ SECRET_ENV_PARTS = (
     "CREDENTIALS",
 )
 SECRET_HEADERS = frozenset(
-    {
-        "authorization",
-        "x-api-key",
-        "apikey",
-        "x-auth-token",
-        "cookie",
-        "proxy-authorization",
-    }
+    {"authorization", "x-api-key", "apikey", "x-auth-token", "cookie"}
 )
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 
@@ -352,22 +345,6 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return hits
 
 
-def plugin_bundle_names(root: Path, texts: dict[str, str]) -> set[str]:
-    prefix = f"{PLUGINS_ROOT}/"
-    names: set[str] = set()
-    for path in texts:
-        if not path.startswith(prefix):
-            continue
-        folder, sep, tail = path[len(prefix) :].partition("/")
-        if sep and folder and tail in MANIFEST_NAMES:
-            rel_cfg = f"{PLUGINS_ROOT}/{folder}/mcp_config.json"
-            if not is_git_ignored(root, rel_cfg) and not is_symlink_destination(
-                root, rel_cfg
-            ):
-                names.add(folder.lower())
-    return names
-
-
 def nonempty_str(value: JsonValue) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
@@ -555,22 +532,23 @@ def _mirrored_for_plugin(
     from mcp_setup import retired_server
     from mcp_sync import entries_disagree
 
-    if (
-        service in claude_servers
-        and not retired_server(service, claude_servers[service])
-        and (mirrored := agy_server_from_claude(claude_servers[service])) is not None
-    ):
+    claude_entry = claude_servers.get(service)
+    if claude_entry is not None and not retired_server(service, claude_entry):
+        mirrored = agy_server_from_claude(claude_entry)
+        if mirrored is None:
+            return None
         codex_entry = codex_servers.get(service)
         if codex_entry is not None and not retired_server(service, codex_entry):
             if (
-                entries_disagree(claude_servers[service], codex_entry)
+                entries_disagree(claude_entry, codex_entry)
                 and agy_server_from_codex(codex_entry) is not None
             ):
                 return None
             merge_codex_tool_filters(mirrored, codex_entry)
         return mirrored
-    if service in codex_servers and not retired_server(service, codex_servers[service]):
-        return agy_server_from_codex(codex_servers[service])
+    codex_entry = codex_servers.get(service)
+    if codex_entry is not None and not retired_server(service, codex_entry):
+        return agy_server_from_codex(codex_entry)
     return None
 
 
@@ -649,11 +627,8 @@ def _existing_bundle_servers(root: Path, folders: list[Path]) -> set[str]:
 
     found: set[str] = set()
     for folder in folders:
-        rel_cfg = f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
-        if is_git_ignored(root, rel_cfg) or is_symlink_destination(root, rel_cfg):
-            continue
         cfg = folder / "mcp_config.json"
-        if not cfg.is_file() or cfg.is_symlink():
+        if not cfg.is_file():
             continue
         servers, _ = _parse_mcp_config(root, cfg)
         if servers is not None:
@@ -671,19 +646,23 @@ def sync_agy_plugins(
     agy_existing: set[str],
 ) -> tuple[list[str], set[str]]:
     """Validate, retire and sync Antigravity plugin MCP bundles during setup."""
-    folders = plugin_dirs(root)
-    if not folders:
+    eligible = [
+        folder
+        for folder in plugin_dirs(root)
+        if not is_git_ignored(root, f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json")
+        and not is_symlink_destination(
+            root, f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
+        )
+    ]
+    if not eligible:
         return [], set()
     peer_launchers = _peer_launchers_from_maps(
         root, detected, claude_servers, codex_servers
     )
-    all_bundle_servers = _existing_bundle_servers(root, folders)
+    all_bundle_servers = _existing_bundle_servers(root, eligible)
     retired: list[str] = []
     covered: set[str] = set()
-    for folder in folders:
-        rel_cfg = f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
-        if is_git_ignored(root, rel_cfg) or is_symlink_destination(root, rel_cfg):
-            continue
+    for folder in eligible:
         if _find_manifest(folder) is None and not (folder / "mcp_config.json").exists():
             continue
         plugin_retired, plugin_servers = _sync_one_plugin(

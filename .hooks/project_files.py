@@ -42,6 +42,17 @@ MCP_FILES = (
     ".codex/config.toml",
     ".agents/mcp_config.json",
 )
+
+
+def is_plugin_mcp_path(name: str) -> bool:
+    return (
+        name[-16:] == "/mcp_config.json"
+        and name[:16] == ".agents/plugins/"
+        and len(name) > 32
+        and name.count("/") == 3
+    )
+
+
 SKILL_SUBMODULES = ".agents/skill-sources/"
 PIN_TABLE = ".hooks/tool_setup.py"
 DEPENDENCY_LOCKS = frozenset(

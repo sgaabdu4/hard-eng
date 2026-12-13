@@ -778,9 +778,9 @@ def configure_agy_mcp(
     detected: dict[str, JsonObject],
     claude_servers: JsonObject,
     codex_config: str,
-    pending: set[str] | None = None,
-    claude_ignored: bool | None = None,
-    codex_ignored: bool | None = None,
+    pending: set[str] | None,
+    claude_ignored: bool,
+    codex_ignored: bool,
 ) -> list[str]:
     name = ".agents/mcp_config.json"
     target = root / name
@@ -799,18 +799,8 @@ def configure_agy_mcp(
         tomllib.loads(codex_config).get("mcp_servers") if codex_config else None
     )
     codex_servers: JsonObject = parsed_codex if isinstance(parsed_codex, dict) else {}
-    skip_claude = (
-        claude_ignored
-        if claude_ignored is not None
-        else bool(claude_servers and is_git_ignored(root, ".mcp.json"))
-    )
-    skip_codex = (
-        codex_ignored
-        if codex_ignored is not None
-        else bool(codex_servers and is_git_ignored(root, ".codex/config.toml"))
-    )
-    mirrored_claude = {} if skip_claude else claude_servers
-    mirrored_codex = {} if skip_codex else codex_servers
+    mirrored_claude = {} if claude_ignored else claude_servers
+    mirrored_codex = {} if codex_ignored else codex_servers
     agy_ignored = is_git_ignored(root, name)
     plugin_retired, plugin_covered = sync_agy_plugins(
         root,
