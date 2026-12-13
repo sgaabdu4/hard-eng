@@ -454,6 +454,7 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
         f"cat handoff/testing.md; head -n 1 {TESTING_RULE}",
         f"cat handoff/testing.md {TESTING_RULE}",
         f"rg -n --glob 'handoff/testing.md' 'Waits \\+ timeouts'; head -n 1 {TESTING_RULE}",
+        f"head -n 1 {TESTING_RULE} | sed 'r handoff/testing.md'",
         f"python3 -c 'import os; os.path.exists({TESTING_RULE!r})'",
     ):
         child = (
@@ -527,6 +528,16 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
             Action(
                 "command",
                 f"rg -n --context 1 'Waits \\+ timeouts' {TESTING_RULE}",
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+            Action("edit", "e2e/idle.spec.ts", True),
+        ),
+        (
+            Action(
+                "command",
+                f"head -n 1 {TESTING_RULE}; rg --regexp='Waits \\+ timeouts' {TESTING_RULE}",
                 True,
                 rule_text[-2000:],
                 rule_text,
