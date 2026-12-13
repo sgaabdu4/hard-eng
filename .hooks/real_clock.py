@@ -84,19 +84,24 @@ POSITIONAL_SELECTOR_HEADER = (
     "accessible name, label or data attribute, not by DOM position, hashed CSS-module "
     "class name or screen coordinates. Replace it; never suppress it."
 )
-POSITIONAL_TAIL = "use a role and accessible name, a label or a data attribute"
-SELECTOR_MARKS = (":nth-child", ":nth-of-type", "xpath=", "//", "__", "._", "mouse")
-CSS_BLOCK = re.compile(r"(?<!\$)\{")
-NTH_SELECTOR = re.compile(r":(nth-child|nth-of-type)\s*\(")
-INDEXED_XPATH = re.compile(
-    r"(?:\(\s*)?(?:xpath=|(?<!:)//[A-Za-z_*][\w:-]*)[^\n]*\[\s*(?:\d+|last\s*\(\s*\))\s*\]"
+SELECTOR_VALUE_MARKS = (":nth-", "xpath=", "//", "__", "._")
+SELECTOR_CALL_HINTS = (
+    "locator",
+    "frameLocator",
+    "querySelector",
+    "query_selector",
+    "waitForSelector",
+    "wait_for_selector",
+    "find_element",
+    "findElement",
+    "cssSelector",
+    "xpath",
+    "cy",
+    "closest",
+    "matches",
+    ".find",
+    "$",
 )
-HASHED_CSS_MODULE = re.compile(
-    r"(?:^|[\s>+~,(])(?:\.[A-Za-z_][\w-]*___?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{5,}\b"
-    r"|\._[a-z][\w-]*_(?=[a-z0-9]*\d)[a-z0-9]{5,}_\d+\b)"
-)
-MOUSE_CLICK = re.compile(r"\.\s*mouse\s*\.\s*click\s*\(")
-TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 PLAYWRIGHT_TAIL = (
     "wait for the element, the network call or the state instead; for a set length, "
     "install a fake clock (`page.clock.install()`, then `page.clock.{}(ms)`)"
@@ -602,58 +607,22 @@ def shared_fixtures(texts: dict[str, str], name: str) -> dict[str, "Fixture"]:
     return found
 
 
-def _literal_selector_hits(literal: str, offset: int) -> list[tuple[int, str]]:
-    if CSS_BLOCK.search(literal):
-        return []
-    found: list[tuple[int, str]] = [
-        (offset + match.start(), match[1]) for match in NTH_SELECTOR.finditer(literal)
-    ]
-    found.extend(
-        (offset + match.start(), "indexed XPath")
-        for match in INDEXED_XPATH.finditer(literal)
-    )
-    found.extend(
-        (offset + match.start(), "hashed CSS-module class")
-        for match in HASHED_CSS_MODULE.finditer(literal)
-    )
-    return found
-
-
 def positional_selector_hits(name: str, text: str) -> list[str]:
     """Each line where a UI or E2E test uses a positional selector or coordinate click."""
     kind = language(name)
-    if not ui_test(kind, name, text):
-        return []
-    if kind == "dart":
-        if "tapAt" not in text:
-            return []
-        raw = [(m.start(), "tapAt(Offset)") for m in TAP_AT_OFFSET.finditer(text)]
-        if not raw:
-            return []
-        spans = hidden_spans(name, text, raw[-1][0])
-        hits = [(at, label) for at, label in raw if not covered(spans, at, False)]
-    else:
-        if not any(mark in text for mark in SELECTOR_MARKS):
-            return []
-        spans = hidden_spans(name, text, len(text))
-        hits = [
-            (m.start(), "mouse.click")
-            for m in MOUSE_CLICK.finditer(text)
-            if not covered(spans, m.start(), False)
-        ]
-        for start, close, comment in spans:
-            if not comment:
-                hits.extend(_literal_selector_hits(text[start:close], start))
-    if not hits:
-        return []
-    lines = newline_offsets(text)
-    found = dict.fromkeys(
-        (bisect_left(lines, at) + 1, label) for at, label in sorted(hits)
+    has_click = (
+        ("tapAt" in text and "Offset" in text)
+        if kind == "dart"
+        else ("mouse" in text and "click" in text)
     )
-    return [
-        f"{name}:{line} uses a positional selector ({label}): {POSITIONAL_TAIL}"
-        for line, label in found
-    ]
+    has_selector = any(mark in text for mark in SELECTOR_VALUE_MARKS) and any(
+        hint in text for hint in SELECTOR_CALL_HINTS
+    )
+    if not has_click and not has_selector:
+        return []
+    from positional_selectors import positional_selector_hits as find_hits
+
+    return find_hits(name, text, kind, has_click, has_selector)
 
 
 def real_clock_kinds(

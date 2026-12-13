@@ -23,7 +23,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/real_clock.py` (`real_clock_kinds`, `ui_test`, `hidden_spans`, `covered`), already wired into `.hooks/whole_project.py::whole_kinds` and debt-filtered by `.hooks/debt_rules.py::recorded_rules`. Adding `positional_selector_hits` directly inside `real_clock.py` requires zero changes to `whole_project.py` and zero imports in Stop, pre-push, session, or guard hooks.
+Owners: `.hooks/real_clock.py` (`real_clock_kinds`, `positional_selector_hits`, `ui_test`, `hidden_spans`, `covered`) lazily imports `.hooks/positional_selectors.py` only when a test file matches both a selector trigger and call hint (or coordinate click trigger), already wired into `.hooks/whole_project.py::whole_kinds` and debt-filtered by `.hooks/debt_rules.py::recorded_rules`. Adding the lazy module requires zero changes to `whole_project.py`, zero new module-level regexes in `real_clock.py`, and zero extra work on non-matching test files even when local pre-push reaches `whole_blocks`.
 Same cause: N/A — new static test-hygiene check extending `#924`; fixed-time waits already live in `.hooks/real_clock.py`.
 Single source: All UI/E2E test detection (`ui_test`) and comment/literal span scanning (`hidden_spans`, `covered`) stay in `.hooks/real_clock.py`.
 
@@ -33,7 +33,8 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — active `/goal` Phase 1 mandate to fix all open Hard Eng issues before Phase 2.
 
-Decision: Gate positional-selector checks on `ui_test(kind, name, text)` (plus `is_e2e_test(name)`), matching `wait_hits`. Ignore string literals containing `{` or `}` so inline CSS stylesheet fixtures (such as `<style>td:nth-child(2){padding:2px}</style>`) pass. Require a digit in the hash suffix of CSS-module class selectors anchored at selector boundaries (`^|[\s>+~,(]`) so BEM class names (`.block__element`) and dotted property chains (`a.b__c_1`) pass. Require `(?<!:)` before `//` in XPath detection so `https://...` URLs with brackets pass.
+Decision: Narrow positional-selector string scanning to direct string, template, raw, and f-string arguments of standard browser/DOM/E2E selector calls (`locator`, `frameLocator`, `frame_locator`, `querySelector`, `querySelectorAll`, `query_selector`, `query_selector_all`, `waitForSelector`, `wait_for_selector`, `find_element`, `find_elements`, `findElement`, `findElements`, `cssSelector`, `xpath`, `cy.get`, `cy.find`, plus `closest`/`matches`/`find`/`$`/`$$` in JS/TS UI tests) so fixture-driven tests without direct imports (such as pytest-playwright `page` fixtures and Dart `web.document.querySelector`) are checked while non-selector calls (`fill`, `goto`), options (`hasText`, `has_text`), and `<style>` fixtures pass. Blank quoted values inside selector arguments before matching multiline indexed XPath and Webpack/Vite hashed CSS-module class tokens (including compound selectors). Match both dotted and destructured `mouse.click(` and Flutter `tapAt(Offset(`, reporting the `.click(` / `Offset(` line so edits on continuation lines cannot hide behind recorded receiver-line debt. Keep positional-selector regexes in lazily imported `.hooks/positional_selectors.py` so `real_clock.py` adds zero import-time regexes when local pre-push reaches `whole_blocks`.
+Review declined: `tests/test_ui_chosen_row.py:250` — `plain_step` is an internal Hard Eng CLI helper in Hard Eng's own test suite, not a browser/DOM/Playwright/Cypress/Selenium/Flutter selector API; scanning arbitrary helper arguments would bring back non-selector false positives. Standard browser/DOM selector calls in fixture-only tests are checked without needing a direct UI import.
 
 ## Acceptance + steps
 
@@ -62,7 +63,7 @@ N/A — no visual or screen changes; static test-file check only.
 ## Verification
 
 Result: Passed
-Evidence: All 5 tests in `tests/test_positional_selectors.py` failed red at `eb3a23503` before the fix and 46/46 tests pass across `tests/test_positional_selectors.py`, `tests/test_real_clock.py`, and `tests/test_real_clock_messages.py` after the fix. Proved across Hard Eng (834 files: 0 hits) and three real installed projects spanning Python/JS/TS and Flutter/Dart (194 files: 0 hits; 739 files: 5 real hits — 2 `nth-child`, 3 indexed XPath, 0 false positives across 325 BEM class names; 1,025 Flutter/Dart files: 0 hits). `real_clock.py` is lazily imported only in `whole_project.py` (never in Stop, pre-push, session, or guard hooks), confirmed by `hook_work.py --base origin/develop` on an installed project (`counts head <= base: yes`).
+Evidence: All 5 tests in `tests/test_positional_selectors.py` failed red at `eb3a23503` (and round-1 regression additions failed red at `04b9eb071`) before the fix; 46/46 tests pass across `tests/test_positional_selectors.py`, `tests/test_real_clock.py`, and `tests/test_real_clock_messages.py` after the fix. Proved across Hard Eng (3,888 files: 0 hits) and five real installed repositories (0 false positives across 3,907 files; every reported hit is a real `nth-child` or indexed XPath selector). `.hooks/real_clock.py` adds zero module-level regexes and imports `.hooks/positional_selectors.py` only when a test file contains matching selector or coordinate-click substrings; `hook_work.py --base origin/develop` on an installed project passes (`counts head <= base: yes`).
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
