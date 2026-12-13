@@ -554,6 +554,7 @@ def shoot_page(
     name: str,
     width: int,
     settle_limit: bool = False,
+    tap: bool = False,
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record."""
     from browser_notes import pointer_held, session_actions
@@ -586,7 +587,7 @@ def shoot_page(
         )
         from ui_fold import fold_findings
 
-        if page_result.get("folds"):
+        if tap and page_result.get("folds"):
             findings += fold_findings(tool, folder, session)
         steps = [
             verb
@@ -662,7 +663,14 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
         )
     pointer_file(folder, args.session).unlink(missing_ok=True)
     return shoot_page(
-        tool, root, args.session, args.ring, args.name, width, settle_limit=limited
+        tool,
+        root,
+        args.session,
+        args.ring,
+        args.name,
+        width,
+        settle_limit=limited,
+        tap=True,
     )
 
 
