@@ -29,8 +29,9 @@ def install_revision(root: Path, source: Path, old: Path, revision: str) -> str:
     if FAIL_INSTALL: raise RuntimeError(f"install failed on {{LABEL}}")
     hooks = root / ".hooks"
     hooks.mkdir(parents=True, exist_ok=True)
-    for name in ("hard-eng.py", "update.py"):
-        (hooks / name).write_text((source / ".hooks" / name).read_text())
+    for name in ("hard-eng.py", "update.py", "tool_setup.py"):
+        if (source / ".hooks" / name).is_file():
+            (hooks / name).write_text((source / ".hooks" / name).read_text())
     (hooks / "hard-eng-source.json").write_text(json.dumps({{"revision": SYNTHETIC_REV, "label": LABEL}}, indent=4) + "\\n")
     if WRITE_DEBT: (root / "hard-eng.debt.json").write_text('{{"pending": "develop"}}\\n')
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
@@ -60,12 +61,22 @@ def main() -> int:
         ch = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
         sub_url = subprocess.run(["git", "config", "--get", "submodule.libs/mod.url"], cwd=root, capture_output=True, text=True, check=False).stdout.strip()
         read = lambda p: (root / p).read_text().strip() if (root / p).is_file() else ""
+        uv_from_mise = False
+        if real_hooks := os.environ.get("FAKE_REAL_HOOKS"):
+            sys.path.insert(0, real_hooks)
+            import tool_setup as _ts
+            uv_from_mise = bool(_ts._uv_from_mise())
         entry = {{
             "label": LABEL, "cwd": str(root), "tmpdir": str(tmp),
             "runner_temp": os.environ.get("RUNNER_TEMP"),
             "mise_state": os.environ.get("MISE_STATE_DIR"),
+            "mise_data": os.environ.get("MISE_DATA_DIR"),
+            "native_data": os.environ.get("HARD_ENG_NATIVE_DATA_DIR"),
+            "uv_from_mise": uv_from_mise,
             "uv_offline": os.environ.get("UV_OFFLINE"),
             "uv_cache": os.environ.get("UV_CACHE_DIR"),
+            "scanner_uv": os.environ.get("HE_COMPARE_SCANNER_UV_CACHE"),
+            "bun_cache": os.environ.get("BUN_INSTALL_CACHE_DIR"),
             "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"), "virtual_env": os.environ.get("VIRTUAL_ENV"),
             "git_tpl": os.environ.get("GIT_TEMPLATE_DIR"), "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
             "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"), "git_prompt": os.environ.get("GIT_TERMINAL_PROMPT"),
@@ -73,8 +84,8 @@ def main() -> int:
             "leaked_secret": any("secret-tok" in v for v in os.environ.values()),
             "pack_seen": (tmp / "hard-eng-packs/p/ok.json").is_file(),
             "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
+            "bun_seen": (tmp / "hard-eng-tools/bun/cache/ok").is_file(),
             "shared_data_seen": (tmp / "hard-eng-tools/shared/mise/data/ok").is_file(),
-            "shared_uv_seen": (tmp / "hard-eng-tools/shared/mise/data/installs/uv/0.13.14/ok").is_file(),
             "shared_native_seen": (tmp / "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok").is_file(),
             "shared_launcher_seen": (tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok").is_file(),
             "legacy_seen": (tmp / "hard-eng-tools/checkouts" / ch / "mise/data/ok").is_file(),
@@ -99,7 +110,7 @@ def main() -> int:
         }}
         with open(record_path, "a") as out: out.write(json.dumps(entry) + "\\n")
         if os.environ.get("FAKE_PRUNE_CACHE") == "1":
-            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/shared/mise/data/installs/uv/0.13.14/ok", "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
+            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok", "hard-eng-tools/bun/cache/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
                 v = tmp / rel
                 shutil.rmtree(v, ignore_errors=True) if v.is_dir() and not v.is_symlink() else v.unlink(missing_ok=True)
     if os.environ.get("FAKE_BUN_OK") == "1":
@@ -121,6 +132,7 @@ def write_he_revision(
     fail_install: bool = False,
     sleep_seconds: float = 0.0,
     write_debt: bool = False,
+    legacy_layout: bool = False,
 ) -> str:
     hooks = repo / ".hooks"
     hooks.mkdir(parents=True, exist_ok=True)
@@ -145,6 +157,12 @@ def write_he_revision(
             sleep_seconds=sleep_seconds,
         )
     )
+    marker = (
+        "mise-launcher\n"
+        if legacy_layout
+        else "pinned-mise-launcher\nHARD_ENG_NATIVE_DATA_DIR\n"
+    )
+    (hooks / "tool_setup.py").write_text(f'"""{marker}"""\n')
     return commit(repo, f"revision {label}")
 
 
@@ -208,6 +226,23 @@ def single_setup(tmp_path: Path) -> tuple[Path, Path, str, str, Path, Path, str]
     proj, sha = make_project(tmp_path, "proj-a", prev)
     projects = write_list(tmp_path / "projects.tsv", [(proj, "develop")])
     return source, proj, base, head, projects, tmp_path / "out", sha
+
+
+def add_submodule(repo: Path, target: Path, rel: str) -> None:
+    git(
+        repo,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(target),
+        rel,
+    )
+
+
+def run_cli(base: str, head: str, projects: Path, out: Path, source: Path) -> int:
+    return project_compare.main(cli_args(base, head, projects, out), source=source)
 
 
 def project_key(repo: Path, branch: str = "develop") -> str:
@@ -324,16 +359,7 @@ def test_a_tree_is_built_once_per_tree_hash(
     (skill / "skills/demo").mkdir(parents=True)
     (skill / "skills/demo/SKILL.md").write_text("# demo\n")
     commit(skill, "skill v1")
-    git(
-        source,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        str(skill),
-        ".agents/skill-sources/demo",
-    )
+    add_submodule(source, skill, ".agents/skill-sources/demo")
     head_with_sub = commit(source, "add skill submodule")
     git(source, "commit", "--allow-empty", "-q", "-m", "same tree as head_with_sub")
     head_same_tree = git(source, "rev-parse", "HEAD")
@@ -347,28 +373,17 @@ def test_a_tree_is_built_once_per_tree_hash(
     out = tmp_path / "out"
     spy = mock.Mock(wraps=project_compare.build_tree)
     monkeypatch.setattr(project_compare, "build_tree", spy)
-    assert (
-        project_compare.main(
-            cli_args(base, head_with_sub, projects, out), source=source
-        )
-        == 0
-    )
+    assert run_cli(base, head_with_sub, projects, out, source) == 0
     assert spy.call_count == 3
     bt, ht = tree_of(source, base), tree_of(source, head_with_sub)
     cached_head = out / "trees" / ht
     assert (
         cached_head / ".agents/skill-sources/demo/skills/demo/SKILL.md"
     ).read_text() == "# demo\n"
-    assert (
-        project_compare.main(
-            cli_args(base, head_same_tree, projects, out), source=source
-        )
-        == 0
-    )
+    assert run_cli(base, head_same_tree, projects, out, source) == 0
     assert spy.call_count == 3
     saved = json.loads(result_path(out, proj_a, bt, ht, sha_a).read_text())
-    assert saved["head"] == head_same_tree
-    assert head1 != head_with_sub
+    assert saved["head"] == head_same_tree and head1 != head_with_sub
 
 
 def test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run(
@@ -382,65 +397,30 @@ def test_missing_revisions_stop_on_cli_refs_and_mark_project_not_run(
         tmp_path / "projects.tsv", [(proj_missing, "develop"), (proj_ok, "develop")]
     )
     out_cli = tmp_path / "out-cli"
-    assert (
-        project_compare.main(
-            cli_args(base, missing_cli, projects, out_cli), source=source
-        )
-        != 0
-    )
+    assert run_cli(base, missing_cli, projects, out_cli, source) != 0
     assert missing_cli in capsys.readouterr().err
-    assert not (out_cli / "done.json").exists()
-    assert not (out_cli / "trees").exists()
-
+    assert not (out_cli / "done.json").exists() and not (out_cli / "trees").exists()
     bad_list = tmp_path / "bad.tsv"
     bad_list.write_text(f"# comment\n{proj_ok}\tdevelop\n")
-    assert (
-        project_compare.main(
-            cli_args(base, head, bad_list, tmp_path / "out-bad"), source=source
-        )
-        != 0
-    )
+    assert run_cli(base, head, bad_list, tmp_path / "out-bad", source) != 0
     missing_dir_list = write_list(
         tmp_path / "missing-dir.tsv", [(tmp_path / "no-such-repo", "develop")]
     )
-    assert (
-        project_compare.main(
-            cli_args(base, head, missing_dir_list, tmp_path / "out-nodir"),
-            source=source,
-        )
-        != 0
-    )
+    assert run_cli(base, head, missing_dir_list, tmp_path / "out-nodir", source) != 0
     assert not (tmp_path / "out-nodir" / "done.json").exists()
-
     skill = tmp_path / "skill-missing"
     init(skill)
     (skill / "README.md").write_text("v1\n")
     commit(skill, "v1")
-    git(
-        source,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        str(skill),
-        ".agents/skill-sources/sub",
-    )
+    add_submodule(source, skill, ".agents/skill-sources/sub")
     head_sub = commit(source, "pin sub")
     shutil.rmtree(source / ".agents/skill-sources/sub")
     out_sub = tmp_path / "out-sub"
-    assert (
-        project_compare.main(cli_args(base, head_sub, projects, out_sub), source=source)
-        != 0
-    )
+    assert run_cli(base, head_sub, projects, out_sub, source) != 0
     assert ".agents/skill-sources/sub" in capsys.readouterr().err
     assert not (out_sub / "done.json").exists()
-
     out_proj = tmp_path / "out-proj"
-    assert (
-        project_compare.main(cli_args(base, head, projects, out_proj), source=source)
-        == 0
-    )
+    assert run_cli(base, head, projects, out_proj, source) == 0
     bt, ht = tree_of(source, base), tree_of(source, head)
     miss_res = json.loads(
         result_path(out_proj, proj_missing, bt, ht, sha_missing).read_text()
@@ -581,11 +561,12 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     saved = json.loads(res_path.read_text())
     assert saved["row"] == expected_row
     if name == "not-run-missing-bun":
-        assert saved["complete"] is False
+        assert saved["complete"] is False and not (out / "done.json").exists()
         monkeypatch.setenv("FAKE_BUN_OK", "1")
         assert project_compare.main(args, source=repo, timeout=limit) == 0
         recovered = json.loads(res_path.read_text())
         assert recovered["row"] == "same" and recovered["complete"] is True
+        assert (out / "done.json").is_file()
 
 
 def test_a_second_run_starts_at_the_first_missing_result(
@@ -760,20 +741,26 @@ def check_runner_and_hidden_caches(
 ) -> None:
     rt = tmp_path / "runner-tmp"
     tools = rt / "hard-eng-tools"
+    fake_uv = tools / "mise/data/installs/uv/0.12.0/bin/uv"
     r_sentinels = [
         tools / "pinned-mise-launcher/1.0.0/ok",
-        tools / "mise/data/installs/uv/0.13.14/ok",
         tools / "native/mise/data/installs/gitleaks/1.0.0/ok",
+        tools / "bun/cache/ok",
+        fake_uv,
     ]
     for path in r_sentinels:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("ok\n")
+        path.write_text("#!/bin/sh\nexit 0\n")
+    fake_uv.chmod(0o755)
     for k, v in (
+        ("CI", "true"),
+        ("PATH", f"{fake_uv.parent}{os.pathsep}{os.environ.get('PATH', '')}"),
         ("RUNNER_TEMP", str(rt)),
         ("HARD_ENG_NATIVE_DATA_DIR", str(tools / "native/mise/data")),
         ("MISE_DATA_DIR", str(tools / "mise/data")),
         ("MISE_CACHE_DIR", str(tools / "mise/cache")),
         ("MISE_STATE_DIR", str(tools / "mise/state")),
+        ("BUN_INSTALL_CACHE_DIR", str(tools / "bun/cache")),
     ):
         monkeypatch.setenv(k, v)
     check_log.write_text("")
@@ -781,30 +768,29 @@ def check_runner_and_hidden_caches(
     assert (
         project_compare.main(cli_args(base, head, projects, out_r), source=source) == 0
     )
-    r_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert len(r_recs) == 2 and all(s.is_file() for s in r_sentinels)
-    assert all(
-        r["runner_temp"] is None
-        and r["mise_state"] is None
-        and r["shared_launcher_seen"]
-        and r["shared_uv_seen"]
-        and r["shared_native_seen"]
-        and r["launcher_seen"]
-        for r in r_recs
-    )
+    rb, rh = [json.loads(line) for line in check_log.read_text().splitlines()]
+    th = Path(rh["tmpdir"]) / "hard-eng-tools"
+    assert all(s.is_file() for s in r_sentinels)
+    assert rb["runner_temp"] is None and rb["mise_data"] is None
+    assert rb["launcher_seen"] and not rb["shared_launcher_seen"]
+    assert rh["runner_temp"] is None and rh["mise_state"] is None
+    assert rh["mise_data"] == str(tools / "mise/data") and rh["uv_from_mise"]
+    assert rh["native_data"] == str(th / "shared/mise/data")
+    assert rh["shared_launcher_seen"] and rh["shared_native_seen"]
+    assert not rh["launcher_seen"]
+    assert rh["bun_seen"] and rh["bun_cache"] == str(th / "bun/cache")
     hidden_tmp = tmp_path / ".hidden/tmp"
     hidden_tmp.mkdir(parents=True)
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
     monkeypatch.setenv("TMPDIR", str(hidden_tmp))
     check_log.write_text("")
+    out_h = tmp_path / "out-hidden"
     assert (
-        project_compare.main(
-            cli_args(base, head, projects, tmp_path / "out-hidden"), source=source
-        )
-        == 0
+        project_compare.main(cli_args(base, head, projects, out_h), source=source) == 0
     )
     h_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert len(h_recs) == 2 and all(
+    assert len(h_recs) == 2
+    assert all(
         not any(p.startswith(".") for p in Path(r["tmpdir"]).resolve().parts)
         for r in h_recs
     )
@@ -813,75 +799,82 @@ def check_runner_and_hidden_caches(
 def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, proj, base, head, projects, out, _ = single_setup(tmp_path)
+    source = tmp_path / "hard-eng-src"
+    init(source)
+    prev = write_he_revision(source, "prev", legacy_layout=True)
+    base = write_he_revision(source, "base", legacy_layout=True)
+    head = write_he_revision(source, "head", legacy_layout=False)
+    proj, _ = make_project(tmp_path, "proj-a", prev)
+    projects = write_list(tmp_path / "projects.tsv", [(proj, "develop")])
     check_log = tmp_path / "sealed.jsonl"
     tpl_hooks = tmp_path / "bad-template/hooks"
     tpl_hooks.mkdir(parents=True)
     hook_file = tpl_hooks / "post-checkout"
     hook_file.write_text("#!/bin/sh\necho leaked-template-hook >&2\nexit 9\n")
     hook_file.chmod(0o755)
+    dep_uv = tmp_path / "dep-uv-cache"
+    dep_uv.mkdir()
     for key, value in (
         ("FAKE_CHECK_LOG", str(check_log)),
+        ("FAKE_REAL_HOOKS", str(SOURCE / ".hooks")),
         ("FAKE_PRUNE_CACHE", "1"),
         ("GH_TOKEN", "sealed-test-token"),
         ("GITHUB_TOKEN", "sealed-test-token"),
         ("NO_PROXY", "github.com"),
+        ("UV_CACHE_DIR", str(dep_uv)),
         ("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv")),
         ("VIRTUAL_ENV", str(tmp_path / "caller-venv")),
         ("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template")),
     ):
         monkeypatch.setenv(key, value)
-    for key in (
-        "RUNNER_TEMP",
-        "HARD_ENG_TOOLS_DIR",
-        "HARD_ENG_NATIVE_DATA_DIR",
-        "MISE_STATE_DIR",
-        "MISE_DATA_DIR",
-        "MISE_CACHE_DIR",
-        "UV_CACHE_DIR",
-    ):
+    cleared = "RUNNER_TEMP HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR MISE_STATE_DIR MISE_DATA_DIR MISE_CACHE_DIR BUN_INSTALL_CACHE_DIR CI __MISE_DIFF"
+    for key in cleared.split():
         monkeypatch.delenv(key, raising=False)
     host_tmp = tmp_path / "host-tmp"
-    donor_hash = hashlib.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
+    dh = hashlib.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
     sentinels = [
         host_tmp / "hard-eng-packs/p/ok.json",
         host_tmp / "hard-eng-tools/uv-cache/ok",
+        host_tmp / "hard-eng-tools/bun/cache/ok",
         host_tmp / "hard-eng-tools/shared/mise/data/ok",
         host_tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok",
-        host_tmp / "hard-eng-tools/checkouts" / donor_hash / "mise/data/ok",
+        host_tmp / "hard-eng-tools/checkouts" / dh / "mise/data/ok",
     ]
-    for sentinel in sentinels:
-        sentinel.parent.mkdir(parents=True, exist_ok=True)
-        sentinel.write_text("ok\n")
+    for s in sentinels:
+        s.parent.mkdir(parents=True, exist_ok=True)
+        s.write_text("ok\n")
     monkeypatch.setenv("TMPDIR", str(host_tmp))
-    assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
-    records = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert len(records) == 2
-    base_rec, head_rec = records
-    assert head_rec["prev_removed"] is True
     assert (
-        base_rec["cwd"] != head_rec["cwd"] and base_rec["tmpdir"] != head_rec["tmpdir"]
-    )
-    for record in records:
-        assert record["remotes"] == ""
-        assert record["gh_token"] is None and record["github_token"] is None
-        assert record["no_proxy"] is None and record["uv_env"] is None
-        assert record["virtual_env"] is None and record["git_tpl"] is None
-        assert record["uv_offline"] == "1"
-        assert record["uv_cache"] == str(
-            Path(record["tmpdir"]) / "hard-eng-tools/uv-cache"
+        project_compare.main(
+            cli_args(base, head, projects, tmp_path / "out"), source=source
         )
-        assert record["pack_seen"] and record["uv_seen"]
-        assert record["shared_data_seen"] and record["shared_launcher_seen"]
-        assert record["legacy_seen"] and record["launcher_seen"]
-        assert record["git_ssh"] == "false"
-        assert record["git_proto"] == "file" and record["git_prompt"] == "0"
-        assert all(v == project_compare.DEAD_PORT for v in record["proxies"].values())
+        == 0
+    )
+    b, h = [json.loads(line) for line in check_log.read_text().splitlines()]
+    assert h["prev_removed"] and b["cwd"] != h["cwd"] and b["tmpdir"] != h["tmpdir"]
+    assert b["legacy_seen"] and b["launcher_seen"]
+    assert not b["shared_data_seen"] and not b["shared_launcher_seen"]
+    assert h["shared_data_seen"] and h["shared_launcher_seen"]
+    assert not h["legacy_seen"] and not h["launcher_seen"]
+    for r in (b, h):
+        t = Path(r["tmpdir"]) / "hard-eng-tools"
+        assert (
+            r["remotes"] == "" and r["gh_token"] is None and r["github_token"] is None
+        )
+        assert r["no_proxy"] is None and r["uv_env"] is None
+        assert r["virtual_env"] is None and r["git_tpl"] is None
+        assert r["uv_offline"] is None and r["uv_cache"] == str(dep_uv)
+        assert r["scanner_uv"] == str(t / "uv-cache")
+        assert r["bun_cache"] == str(t / "bun/cache")
+        assert r["pack_seen"] and r["uv_seen"] and r["bun_seen"]
+        assert r["git_ssh"] == "false" and r["git_proto"] == "file"
+        assert r["git_prompt"] == "0"
+        assert all(v == project_compare.DEAD_PORT for v in r["proxies"].values())
         for tool in project_compare.STUBS:
-            assert record["stubs"][tool]["rc"] == 1
-            assert "stub in a sealed copy" in record["stubs"][tool]["stderr"]
-        assert not Path(record["cwd"]).exists() and not Path(record["tmpdir"]).exists()
-    assert all(sentinel.is_file() for sentinel in sentinels)
+            assert r["stubs"][tool]["rc"] == 1
+            assert "stub in a sealed copy" in r["stubs"][tool]["stderr"]
+        assert not Path(r["cwd"]).exists() and not Path(r["tmpdir"]).exists()
+    assert all(s.is_file() for s in sentinels)
     check_runner_and_hidden_caches(
         tmp_path, monkeypatch, source, base, head, projects, check_log
     )
@@ -903,75 +896,73 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
         "https://user:secret-tok@gitlab.example.com/team/app.git",
     )
     projects = write_list(tmp_path / "projects.tsv", [(proj, "develop")])
-    out = tmp_path / "out"
     install_log, check_log = tmp_path / "install.jsonl", tmp_path / "check.jsonl"
     monkeypatch.setenv("FAKE_INSTALL_LOG", str(install_log))
     monkeypatch.setenv("FAKE_CHECK_LOG", str(check_log))
-    assert project_compare.main(cli_args(base, head, projects, out), source=source) == 0
+    assert (
+        project_compare.main(
+            cli_args(base, head, projects, tmp_path / "out"), source=source
+        )
+        == 0
+    )
     installs = [json.loads(line) for line in install_log.read_text().splitlines()]
     checks = [json.loads(line) for line in check_log.read_text().splitlines()]
-    assert [entry["label"] for entry in installs] == ["base", "head"]
-    assert all(entry["pid"] != os.getpid() for entry in installs)
+    assert [e["label"] for e in installs] == ["base", "head"]
+    assert all(e["pid"] != os.getpid() for e in installs)
     assert installs[0]["source"] != installs[1]["source"]
-    assert [entry["recorded_revision"] for entry in checks] == [base, head]
-    assert checks[0]["has_debt"] is False
-    assert checks[1]["has_debt"] is True
+    assert [e["recorded_revision"] for e in checks] == [base, head]
+    assert checks[0]["has_debt"] is False and checks[1]["has_debt"] is True
     assert checks[1]["indent_preserved"] is True
     assert all(
-        entry["forge_host"] == "gitlab.example.com" and not entry["leaked_secret"]
-        for entry in checks
+        e["forge_host"] == "gitlab.example.com" and not e["leaked_secret"]
+        for e in checks
     )
-    assert all(entry["status"] == "" for entry in checks)
-    assert all(entry["verified_true"] for entry in checks)
-    assert all(entry["repository"] == source.resolve().as_uri() for entry in checks)
-
+    assert all(e["status"] == "" and e["verified_true"] for e in checks)
+    assert all(e["repository"] == source.resolve().as_uri() for e in checks)
     site_dir = tmp_path / "real-site"
     site_dir.mkdir()
     project_compare.write_sitecustomize(site_dir)
     isolated_cfg = tmp_path / "isolated-gitconfig"
     isolated_cfg.write_text(project_compare.GITCONFIG_BODY)
+    sc_uv, dep_uv = str(tmp_path / "sc-uv"), str(tmp_path / "dep-uv")
+    probe = f"""import os, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, {str(SOURCE / ".hooks")!r})
+import forge, tool_setup as real_ts, update
+assert update.verified_revision('deadbeef' * 5) is True
+assert update.REPOSITORY == {source.resolve().as_uri()!r}
+assert real_ts.managed_command(['ruff', 'check', '.'])[:4] == ['uvx', '--offline', '--cache-dir', {sc_uv!r}]
+assert real_ts.managed_command(['uv', 'sync', '--locked']) == ['uv', 'sync', '--locked']
+assert real_ts.scanner_uv_env()['UV_CACHE_DIR'] == {sc_uv!r} and real_ts.scanner_uv_env()['UV_OFFLINE'] == '1'
+assert os.environ['UV_CACHE_DIR'] == {dep_uv!r}
+with tempfile.TemporaryDirectory() as td:
+    p = Path(td)
+    (p / '.gitlab-ci.yml').write_text('stages: [test]\\n')
+    (p / '.github/workflows').mkdir(parents=True)
+    (p / '.github/workflows/README.md').write_text('migrated\\n')
+    assert forge.detect_forge(p) == 'gitlab'
+    s, o = update.fetch_sources(p, {head!r}, {base!r})
+    assert (s / '.hooks/update.py').is_file() and (o / '.hooks/update.py').is_file()
+    assert os.environ['GIT_CONFIG_GLOBAL'] == {str(isolated_cfg)!r}
+    (p / 'tool_setup.py').write_text('called = []\\ndef use_installed_tools(b, s, e, t): called.append(b); return True\\ndef provision_latest(b, s, e, t): raise RuntimeError("bun")\\n')
+    sys.modules.pop('tool_setup', None); sys.path.insert(0, td)
+    import tool_setup
+    tool_setup.provision_latest(['gitleaks'], p, {{}}, 5.0)
+    assert tool_setup.called == [['gitleaks']]
+"""
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(site_dir),
+        "HE_COMPARE_MIRROR": str(source.resolve()),
+        "HE_COMPARE_FORGE_HOST": "git.custom.example",
+        "HE_COMPARE_SCANNER_UV_CACHE": sc_uv,
+        "UV_CACHE_DIR": dep_uv,
+        "GIT_CONFIG_GLOBAL": str(isolated_cfg),
+        **dict.fromkeys(project_compare.PROXIES, project_compare.DEAD_PORT),
+    }
     real_check = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "\n".join(
-                [
-                    "import os, sys, tempfile",
-                    "from pathlib import Path",
-                    f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})",
-                    "import forge, update",
-                    "assert update.verified_revision('deadbeef' * 5) is True",
-                    f"assert update.REPOSITORY == {source.resolve().as_uri()!r}",
-                    "with tempfile.TemporaryDirectory() as td:",
-                    "    p = Path(td)",
-                    "    (p / '.gitlab-ci.yml').write_text('stages: [test]\\n')",
-                    "    (p / '.github/workflows').mkdir(parents=True)",
-                    "    (p / '.github/workflows/README.md').write_text('migrated\\n')",
-                    "    assert forge.detect_forge(p) == 'gitlab'",
-                    f"    s, o = update.fetch_sources(p, {head!r}, {base!r})",
-                    "    assert (s / '.hooks/update.py').is_file()",
-                    "    assert (o / '.hooks/update.py').is_file()",
-                    f"    assert os.environ['GIT_CONFIG_GLOBAL'] == {str(isolated_cfg)!r}",
-                    "    (p / 'tool_setup.py').write_text(",
-                    "        'called = []\\n'",
-                    "        'def use_installed_tools(b, s, e, t): called.append(b); return True\\n'",
-                    "        'def provision_latest(b, s, e, t): raise RuntimeError(\"bun pm view\")\\n'",
-                    "    )",
-                    "    sys.path.insert(0, td)",
-                    "    import tool_setup",
-                    "    tool_setup.provision_latest(['gitleaks'], p, {}, 5.0)",
-                    "    assert tool_setup.called == [['gitleaks']]",
-                ]
-            ),
-        ],
-        env={
-            **os.environ,
-            "PYTHONPATH": str(site_dir),
-            "HE_COMPARE_MIRROR": str(source.resolve()),
-            "HE_COMPARE_FORGE_HOST": "git.custom.example",
-            "GIT_CONFIG_GLOBAL": str(isolated_cfg),
-            **dict.fromkeys(project_compare.PROXIES, project_compare.DEAD_PORT),
-        },
+        [sys.executable, "-c", probe],
+        env=env,
         capture_output=True,
         text=True,
         check=False,
