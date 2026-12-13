@@ -206,16 +206,18 @@ def base_answers(
     *more: dict[str, str],
     into: str = "main",
     task: str = "main",
+    lint: str = "success",
 ) -> Mock:
-    """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; the base tip's `ci` run, on the second page of runs, ends with `base_conclusion`."""
+    """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; on the base tip `lint` ends with `lint` on the first page of runs, and `ci` ends with `base_conclusion` on the second page, which only a paged read gets."""
 
     def answer(_root: Path, *args: str) -> str:
         if args[:2] == ("pr", "view"):
             return json.dumps({"baseRefName": task})
         if args[0] == "api":
             run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
-            other = {"name": "lint", "status": "completed", "conclusion": "success"}
-            return json.dumps([{"check_runs": [other]}, {"check_runs": [run]}])
+            other = {"name": "lint", "status": "completed", "conclusion": lint}
+            pages = [{"check_runs": [other]}, {"check_runs": [run]}]
+            return json.dumps(pages if "--paginate" in args else pages[0])
         failed = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
         pulls = json.loads(update_pull(failed, *more))
         pulls[0]["baseRefName"] = into
@@ -238,6 +240,12 @@ REFUSALS: dict[str, Callable[[pytest.MonkeyPatch], Mock]] = {
             update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
         )
         or base_answers("failure", SKIPPED_LINT)
+    ),
+    "a required check is skipped and fails on the base": lambda monkeypatch: (
+        monkeypatch.setattr(
+            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+        )
+        or base_answers("failure", SKIPPED_LINT, lint="failure")
     ),
 }
 
