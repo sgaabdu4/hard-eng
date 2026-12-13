@@ -111,11 +111,6 @@ def _definition_span(line: str) -> tuple[int, str, int] | None:
     return None
 
 
-def _definition_target(line: str) -> str | None:
-    found = _definition_span(line)
-    return found[1] if found else None
-
-
 def link_targets(line: str) -> list[str]:
     """The destinations of the links of a line outside its code spans, also of an image in a label, and of a reference definition; a link title may follow a destination. A reference definition is read from the whole line, since its label may hold a code span, and it ends with its destination or a title, so a `[Note]: ...` sentence is none."""
     shown = CODE_SPAN.sub("", line)
@@ -128,8 +123,8 @@ def link_targets(line: str) -> list[str]:
         for target, end in filter(None, found)
         if target and LINK_END.match(shown, end)
     ]
-    if defined := _definition_target(line):
-        targets.append(defined)
+    if defined := _definition_span(line):
+        targets.append(defined[1])
     return [target for target in targets if target]
 
 
@@ -491,10 +486,15 @@ def skill_size(root: Path, name: str, size: int) -> list[str]:
     return []
 
 
-def _is_skill_reference(known: set[str] | dict[str, str], name: str) -> bool:
+def _is_skill_reference(known: set[str], name: str) -> bool:
     if not name.endswith(".md") or name.startswith(".agents/skill-sources/"):
         return False
-    skill, found, _ = f"/{name}".partition("/references/")
+    skill, found, rest = f"/{name}".partition("/references/")
+    if rest.startswith("official/") and (
+        f"{skill[1:]}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
+        in known
+    ):
+        return False
     return bool(found) and f"{skill[1:]}/SKILL.md" in known
 
 
@@ -523,15 +523,15 @@ def _reconstruct_old_text(
 def long_reference_hits(
     texts: dict[str, str],
     changed: set[str] | None,
-    added: dict[str, list[tuple[int, str]]] | None = None,
-    removed: dict[str, list[tuple[int, str]]] | None = None,
-    names: list[str] | None = None,
-    installed_names: set[str] | None = None,
+    added: dict[str, list[tuple[int, str]]] | None,
+    removed: dict[str, list[tuple[int, str]]] | None,
+    names: list[str],
+    installed_names: set[str],
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
     if not changed or added is None:
         return []
-    known: set[str] | dict[str, str] = set(names) if names is not None else texts
+    known = set(names)
     candidates = [
         name
         for name in sorted(changed)
@@ -539,10 +539,6 @@ def long_reference_hits(
     ]
     if not candidates:
         return []
-    if installed_names is None:
-        from doc_checks import installed_skills
-
-        installed_names = installed_skills(texts)
     installed = tuple(
         f".agents/skills/{skill}/" for skill in installed_names if "/" not in skill
     )
