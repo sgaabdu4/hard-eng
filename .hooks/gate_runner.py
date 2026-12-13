@@ -913,11 +913,11 @@ def main() -> int:
     import argparse
 
     if sys.argv[1:2] in (["problem"], ["fold"]):
-        from failures import problem_command
-        from fold import fold_command
+        from importlib import import_module
 
-        command = problem_command if sys.argv[1] == "problem" else fold_command
-        return command(ROOT, sys.argv[2:])
+        mod = "failures" if sys.argv[1] == "problem" else "fold"
+        fn = getattr(import_module(mod), f"{sys.argv[1]}_command")
+        return int(fn(ROOT, sys.argv[2:]))
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",

@@ -68,10 +68,12 @@ def _rules(root: Path) -> Rules:
     """What a plan file is, and each file that a Regression row of any plan names, its test file too."""
     from plan_order import _judged
     from plans import is_plan_capture, is_plan_path, plan_files, plan_folders
+    from project_files import keeping
 
-    folders = plan_folders(root)
-    plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
-    _, fixes = _judged(root, plans)
+    with keeping("listings"):
+        folders = plan_folders(root)
+        plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
+        _, fixes = _judged(root, plans)
     fixed = {
         name
         for rows in fixes.values()
