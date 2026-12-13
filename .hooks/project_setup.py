@@ -250,6 +250,12 @@ def package_script_invocation(
         ):
             arguments = [arguments[0], "run", *arguments[1:]]
         if (
+            executable == "npm"
+            and arguments[1:2] in (["test"], ["t"], ["tst"])
+            and "test" in project_scripts(directory)
+        ):
+            arguments = ["npm", "run", "test", *arguments[2:]]
+        if (
             executable not in {"npm", "pnpm", "yarn", "bun"}
             or len(arguments) <= 2
             or arguments[1] not in {"run", "run-script"}
