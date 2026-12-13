@@ -368,6 +368,9 @@ def test_malformed_surface_with_candidate_only_swift_file_is_refused(
 def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from pathlib import PurePosixPath
+
+    import native_ui
     import ui_needs
 
     root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
@@ -389,7 +392,9 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
     assert context is not None
     gates = root / "hard-eng.gates.json"
     reads = 0
+    parses = 0
     real_read_text = Path.read_text
+    real_parse = native_ui._parse_gate_ui_context
 
     def count_gates_read(
         self: Path, encoding: str | None = None, errors: str | None = None
@@ -399,9 +404,28 @@ def test_mixed_multi_native_plan_branch_reads_gates_config_at_most_once(
             reads += 1
         return real_read_text(self, encoding=encoding, errors=errors)
 
+    def count_parse(
+        text: str | None,
+    ) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
+        nonlocal parses
+        parses += 1
+        return real_parse(text)
+
     monkeypatch.setattr(Path, "read_text", count_gates_read)
+    monkeypatch.setattr(native_ui, "_parse_gate_ui_context", count_parse)
     ui_needs.ui_evidence(root, "origin/main", context)
-    assert reads <= 1
+    assert parses == 1
+    active = local_ui_proof._active_plan_texts(root, "origin/main", context[3])
+    plan_routes, problem = ui_needs._plan_routes(active, context[4])
+    assert problem is None
+    reads = parses = 0
+    web_routes, route_problem = ui_needs._web_plan_routes(
+        root, active, plan_routes, context[4], context[5]
+    )
+    assert route_problem is None and web_routes == {
+        "features/web/PLAN.md": ("/settings",)
+    }
+    assert reads == 1 and parses == 1
 
 
 def test_routed_multi_plan_web_branch_skips_per_file_native_checks(

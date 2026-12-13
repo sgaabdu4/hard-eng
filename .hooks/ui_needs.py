@@ -19,11 +19,12 @@ from local_ui_proof import (
     evidence_root,
     local_visible_context,
 )
+from project_files import keeping
 from ui_plan_owner import (
     owner_lines,
     plans_reference_problem,
     surface_line,
-    surface_routes,
+    surface_routes_or_problem,
 )
 from ui_proof import (
     ROUTE_PARAM,
@@ -194,7 +195,7 @@ def _native_only_plan(
 ) -> bool:
     if not vis_owners:
         return False
-    owned = list(dict.fromkeys((*vis_owners[name], *owner_lines(text, candidates))))
+    owned = vis_owners[name] or list(owner_lines(text, candidates))
     if not owned or not is_native(owned, root):
         return False
     covered = {
@@ -220,14 +221,15 @@ def _web_plan_routes(
     )
     web: dict[str, tuple[str, ...]] = {}
     unread: list[str] = []
-    for name, routes in plan_routes.items():
-        if not routes and _native_only_plan(
-            root, name, active[name], vis_owners, visible, candidates
-        ):
-            continue
-        web[name] = routes
-        if not routes and (line := surface_line(active[name])) is not None:
-            unread.append(f"{name}: `{line}`")
+    with keeping("records"):
+        for name, routes in plan_routes.items():
+            if not routes and _native_only_plan(
+                root, name, active[name], vis_owners, visible, candidates
+            ):
+                continue
+            web[name] = routes
+            if not routes and (line := surface_line(active[name])) is not None:
+                unread.append(f"{name}: `{line}`")
     if not unread:
         return web, None
     return (
@@ -295,12 +297,36 @@ def _web_evidence(
     return None, groups, web_routes
 
 
+def _plan_routes(
+    active: dict[str, str], visible: list[str]
+) -> tuple[dict[str, tuple[str, ...]], str | None]:
+    plan_routes: dict[str, tuple[str, ...]] = {}
+    for name, text in active.items():
+        if (
+            reference_section(text)
+            and not UNCHANGED_LINE.match(reference_section(text))
+            and reference_problem(text, visible, "", False) is None
+        ):
+            routes, problem = surface_routes_or_problem(text)
+            if problem:
+                return {}, f"{name}: {problem}"
+            plan_routes[name] = tuple(routes)
+    return plan_routes, None
+
+
 def ui_evidence(
     root: Path, base: str | None, context: VisibleContext | None
 ) -> UiEvidence | str | None:
     """What the visible UI change still needs: None when nothing, a text for a problem that no capture fixes, else the route groups and the drift and look problems."""
     if context is None:
         return None
+    with keeping("records"):
+        return _ui_evidence_kept(root, base, context)
+
+
+def _ui_evidence_kept(
+    root: Path, base: str | None, context: VisibleContext
+) -> UiEvidence | str | None:
     head, base_branch, patterns, changed, visible, candidates = context
     active = _active_plan_texts(root, base, changed)
     if problem := plans_reference_problem(active, visible):
@@ -316,13 +342,9 @@ def ui_evidence(
         for text in active.values()
         if UNCHANGED_LINE.match(ref := reference_section(text))
     ]
-    plan_routes = {
-        name: tuple(surface_routes(text))
-        for name, text in active.items()
-        if reference_section(text)
-        and not UNCHANGED_LINE.match(reference_section(text))
-        and reference_problem(text, visible, "", False) is None
-    }
+    plan_routes, syntax_problem = _plan_routes(active, visible)
+    if syntax_problem:
+        return syntax_problem
     if unchanged:
         if problem := _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
