@@ -512,7 +512,11 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
             and not base.endswith("_test.py")
         ):
             return True
-        if "@playwright/test" in text:
+        if "@playwright/test" in text and not low.endswith(".py"):
+            return True
+        if low.endswith(".py") and (
+            "import playwright" in text or "from playwright" in text
+        ):
             return True
     return False
 
