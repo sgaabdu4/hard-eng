@@ -712,7 +712,7 @@ def setup_written(
     from project_files import keep
 
     hooks = tracked_hooks_path(root, base, names)
-    key = ("base_plan", str(root), base, *map(str, sources), hooks)
+    key = ("base_plan", str(root), base, *map(str, sources), hooks or "")
     planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
     return {
         name

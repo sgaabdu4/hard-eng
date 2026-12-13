@@ -583,7 +583,7 @@ VALID_CASES = {
     "nested-dir": ("scripts/hooks", OLD_L),
     "husky": (".husky", HUSKY_MARKER),
 }
-TAMPER_CASES = {
+TAMPER_CASES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "untracked-dir": ({"fake/other.txt": "note\n"}, {"fake/post-checkout": NEW_L}),
     "unrelated-file": ({}, {"fake/other.txt": "extra\n"}),
     "multiple-dirs": (
@@ -634,7 +634,8 @@ def test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_upd
         ["git", "config", "core.hooksPath"], cwd=ci, check=False
     ).returncode
     assert hooks != ".husky" or not (ci / ".husky/_").exists()
-    assert (found := update.update_since(ci, base)) is not None
+    found = update.update_since(ci, base)
+    assert found is not None
     sources = update.shared_sources(*found)
     with keeping("references", "listings"):
         ci_setup.setup_written(ci, base, {"hard-eng.gates.json"}, sources)
