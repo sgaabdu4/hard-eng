@@ -824,19 +824,13 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
 
     if (output := paused_turn(payload)) == {}:
         return output
-    later: set[str] = set()
     if output is None:
         seen: list[tuple[str, list[str]]] = []
-        output = checked_session(root, payload, agent, seen, later)
+        output = checked_session(root, payload, agent, seen)
         output = with_turn_problems(payload, output, root, seen[0] if seen else None)
-    note = (problem_note(root) or "").rstrip("\n")
-    if later:
-        from shared_checkout import later_note
-
-        note = f"{later_note(later)}\n{note}".rstrip("\n")
-    if not note:
+    if not (note := problem_note(root)):
         return output
-    shown = output.get("systemMessage")
+    note, shown = note.rstrip("\n"), output.get("systemMessage")
     return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 
@@ -845,7 +839,6 @@ def checked_session(
     payload: JsonObject,
     agent: str | None,
     seen: list[tuple[str, list[str]]],
-    later: set[str],
 ) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
@@ -867,10 +860,11 @@ def checked_session(
         current = dirty_files(root, base, others)
         names = [name for name, digest in current.items() if before.get(name) != digest]
         if recorded and state and (siblings := live_siblings(state)):
-            from shared_checkout import later_files
+            from shared_checkout import later_notice
 
-            later |= later_files(state, siblings, names, set(others()) - set(before))
-            names = [name for name in names if name not in later]
+            new = set(others()) - set(before)
+            if note := later_notice(state, siblings, names, new):
+                return with_freshness(root, {"systemMessage": note})
         seen.append((base, names))
         notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
