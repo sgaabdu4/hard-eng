@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import threading
@@ -213,6 +212,8 @@ def _active_base() -> str:
 
 def rerun_note(group: "Group", gate: "Gate", base: str = "") -> str:
     """The exact single-gate rerun command for a failed gate."""
+    import shlex
+
     target = f"{group['path']}/{gate['name']}"
     resolved = base or _active_base()
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
@@ -316,9 +317,6 @@ def select_gates(
     return result
 
 
-RULE_KEY = re.compile(r"\bHE-[A-Z0-9-]+\b")
-
-
 def ci_repro_note(
     root: Path,
     base: str | None,
@@ -350,7 +348,14 @@ def ci_repro_note(
     mode = "static" if static else ("quick" if quick else "full")
     flag = " --static" if static else (" --quick" if quick else " --full")
     base_arg = f" --base {resolved}" if resolved != "none" else ""
-    keys = sorted(set(RULE_KEY.findall("\n".join(refused)))) + sorted(set(failed_gates))
+    keys = sorted(
+        {
+            token
+            for text in refused
+            for word in text.split()
+            if (token := word.strip("()[]{}.,:;"))[:3] == "HE-" and len(token) > 3
+        }
+    ) + sorted(set(failed_gates))
     rules = f"{mode} ({', '.join(keys)})" if keys else mode
     print(
         f"Hard Eng CI repro: base={resolved}; rules={rules}; "
