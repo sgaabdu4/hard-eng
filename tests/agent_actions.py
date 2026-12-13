@@ -24,6 +24,20 @@ class Action(NamedTuple):
     result: str = ""
 
 
+def _file_change_actions(item: dict[str, object]) -> list[Action]:
+    changes = item.get("changes")
+    ok = item.get("status") == "completed"
+    if isinstance(changes, dict):
+        return [Action("edit", str(path), ok) for path in changes]
+    if isinstance(changes, list):
+        return [
+            Action("edit", str(change.get("path")), ok)
+            for change in changes
+            if isinstance(change, dict)
+        ]
+    return []
+
+
 def codex_actions(found: list[dict[str, object]]) -> list[Action]:
     actions: list[Action] = []
     for event in found:
@@ -37,13 +51,7 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
                 Action("command", str(item.get("command")), ok, result[-2000:], result)
             )
         elif item.get("type") == "file_change":
-            changes = item.get("changes")
-            ok = item.get("status") == "completed"
-            actions += [
-                Action("edit", str(change.get("path")), ok)
-                for change in (changes if isinstance(changes, list) else [])
-                if isinstance(change, dict)
-            ]
+            actions += _file_change_actions(item)
     return actions
 
 
@@ -68,13 +76,7 @@ def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
             result = str(item.get("aggregated_output") or "")
             actions.append(Action("command", command, ok, result[-2000:], result))
         elif item.get("type") == "FileChange":
-            changes = item.get("changes")
-            ok = item.get("status") == "completed"
-            actions += [
-                Action("edit", str(change.get("path")), ok)
-                for change in (changes if isinstance(changes, list) else [])
-                if isinstance(change, dict)
-            ]
+            actions += _file_change_actions(item)
     return actions
 
 

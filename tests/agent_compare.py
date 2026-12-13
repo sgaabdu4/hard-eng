@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from agent_clients import Client
-from agent_results import other_client, same_runs
+from agent_results import matching_runs, other_client, same_runs
 from judge_cache import Calibrated
 
 
@@ -67,6 +67,8 @@ def parse_options(
         parser.error("--repeat must be at least 1")
     if options.prune is not None and not (0.0 < options.prune <= 1.0):
         parser.error("--prune must be in (0, 1]")
+    if options.compare and options.source:
+        parser.error("--compare cannot be combined with --source")
     if options.compare and options.repeat < 2:
         parser.error("--compare requires --repeat of at least 2")
     if options.compare and options.prune is None:
@@ -174,25 +176,11 @@ def fallback_runs(
     remaining = [name for name in cases if name not in found]
     if not remaining or not fallback_client:
         return found
-    for path in sorted(
-        results.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True
-    ):
-        try:
-            earlier = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(earlier, dict) or not _matches_other_client(
-            earlier, key, fallback_client
-        ):
-            continue
-        for row in reversed(earlier.get("runs", [])):
-            name = row.get("case")
-            if (
-                name in remaining
-                and name not in found
-                and row.get("status") != "blocked"
-            ):
-                found[name] = row
+
+    def matches_partner(earlier: dict[str, object]) -> bool:
+        return _matches_other_client(earlier, key, fallback_client)
+
+    found.update(matching_runs(results, matches_partner, remaining))
     return found
 
 
