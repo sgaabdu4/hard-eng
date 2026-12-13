@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -79,45 +78,25 @@ def setup_conflicting_trello(
     return source, target, old
 
 
-def patched_python_env(tmp_path: Path, revision: str) -> dict[str, str]:
-    """Inject a `latest_verified` stub via `sitecustomize` so real `hard-eng.py update` runs offline."""
-    stub_dir = tmp_path / "stub_site"
-    stub_dir.mkdir(exist_ok=True)
-    (stub_dir / "sitecustomize.py").write_text(
-        "import importlib.abc, importlib.machinery, sys\n"
-        f"REV = {revision!r}\n"
-        "class _Hook(importlib.abc.MetaPathFinder):\n"
-        "    def find_spec(self, name, path, target=None):\n"
-        "        if name != 'update':\n"
-        "            return None\n"
-        "        sys.meta_path.remove(self)\n"
-        "        spec = importlib.machinery.PathFinder.find_spec(name, path, target)\n"
-        "        if spec and spec.loader:\n"
-        "            orig = spec.loader.exec_module\n"
-        "            def wrapped(mod):\n"
-        "                orig(mod)\n"
-        "                mod.latest_verified = lambda _prev: REV\n"
-        "            spec.loader.exec_module = wrapped\n"
-        "        return spec\n"
-        "sys.meta_path.insert(0, _Hook())\n"
-    )
-    env = dict(os.environ)
-    prior = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{stub_dir}{os.pathsep}{prior}" if prior else str(stub_dir)
-    return env
-
-
 def run_update_cli(
-    target: Path, tmp_path: Path, revision: str, *extra: str
+    target: Path, revision: str, *extra: str
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(target / ".hooks/hard-eng.py"), "update", *extra],
-        cwd=target,
-        env=patched_python_env(tmp_path, revision),
-        capture_output=True,
-        text=True,
-        check=False,
+    """Run `target`'s installed `hard-eng.py update` against `revision` offline, then restore."""
+    module = target / ".hooks/update.py"
+    original = module.read_bytes()
+    module.write_text(
+        original.decode() + f"\nlatest_verified = lambda _prev: {revision!r}\n"
     )
+    try:
+        return subprocess.run(
+            [sys.executable, str(target / ".hooks/hard-eng.py"), "update", *extra],
+            cwd=target,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        module.write_bytes(original)
 
 
 def test_default_update_still_refuses_merged_skill_conflict_and_names_take_update(
@@ -142,6 +121,7 @@ def test_default_update_still_refuses_merged_skill_conflict_and_names_take_updat
         )
     direct_msg = str(direct.value)
     assert SETUP_TAKE_CMD in direct_msg
+    assert "once this release is installed" in direct_msg
     assert CLI_TAKE_CMD in direct_msg
     assert direct_msg.count("\n") <= 45
 
@@ -158,10 +138,49 @@ def test_default_update_still_refuses_merged_skill_conflict_and_names_take_updat
     assert SETUP_TAKE_CMD in str(manual.value)
     assert CLI_TAKE_CMD in str(manual.value)
 
-    cli = run_update_cli(target, tmp_path, revision)
+    cli = run_update_cli(target, revision)
     assert cli.returncode == 1
     assert SETUP_TAKE_CMD in cli.stdout
     assert CLI_TAKE_CMD in cli.stdout
+
+
+def verify_shell_take_update_rollout(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older installed CLI without `--take-update` still recovers via `setup.sh --take-update`."""
+    git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
+    git(source, "branch", "-M", "main")
+    module = source / ".hooks/update.py"
+    module.write_text(
+        module.read_text()
+        + '\nlatest_verified = lambda previous: subprocess.check_output(["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"], text=True).strip()\n'
+    )
+    shell_rev = commit(source, "verified shell release")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    deliver_path = target / ".hooks/deliver.py"
+    original_deliver = deliver_path.read_bytes()
+    deliver_path.write_text(
+        original_deliver.decode().replace('"--take-update"', '"--unsupported-old-flag"')
+    )
+    try:
+        old_cli = run_update_cli(target, shell_rev, "--take-update")
+        assert old_cli.returncode == 2
+        for argv in (
+            ["sh", str(source / "setup.sh"), str(source), "--take-update"],
+            ["sh", str(source / "setup.sh"), "--take-update"],
+        ):
+            run = subprocess.run(
+                argv, cwd=target, capture_output=True, text=True, check=False
+            )
+            assert run.returncode == 0, run.stderr
+            assert (
+                f"Hard Eng update {shell_rev} ready on {update_runner.UPDATE_BRANCH}"
+                in run.stdout
+            )
+            assert "local replaced line 49" in run.stdout
+            git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
+    finally:
+        deliver_path.write_bytes(original_deliver)
 
 
 def test_take_update_resolves_overlapping_hunks_preserves_other_local_edits_and_reports_replaced_lines(
@@ -183,7 +202,7 @@ def test_take_update_resolves_overlapping_hunks_preserves_other_local_edits_and_
     assert (target / update_runner.FAILURE_FILE).is_file()
     assert not update_runner.update_branch_tip(target)
 
-    cli = run_update_cli(target, tmp_path, revision, "--take-update")
+    cli = run_update_cli(target, revision, "--take-update")
     assert cli.returncode == 0, cli.stdout + cli.stderr
     assert (
         f"Hard Eng update {revision} ready on {update_runner.UPDATE_BRANCH}"
@@ -192,6 +211,12 @@ def test_take_update_resolves_overlapping_hunks_preserves_other_local_edits_and_
     assert SKILL in cli.stdout
     assert "local replaced line 0" in cli.stdout
     assert "local replaced line 49" in cli.stdout
+
+    rerun = run_update_cli(target, revision, "--take-update")
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert "local replaced line 49" in rerun.stdout
+    assert update_runner.apply_update(target) == 0
+    assert "local replaced line 49" in (target / update_runner.RESULT_FILE).read_text()
 
     merged_skill = git(target, "show", f"{update_runner.UPDATE_BRANCH}:{SKILL}")
     assert "Local custom rule kept across updates." in merged_skill
@@ -221,33 +246,11 @@ def test_take_update_resolves_overlapping_hunks_preserves_other_local_edits_and_
     finally:
         git(source, "worktree", "remove", "--force", str(prev_tree))
     assert plan_run.returncode == 0, plan_run.stderr
-    plan_json = json.loads(plan_run.stdout)
-    assert "local replaced line 49" in plan_json["replaced"][SKILL]
+    assert "local replaced line 49" in json.loads(plan_run.stdout)["replaced"][SKILL]
+    with pytest.raises(TypeError, match="replaced"):
+        local_edits.collect_replaced({"replaced": {SKILL: 123}}, {})
 
-    git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
-    git(source, "branch", "-M", "main")
-    module = source / ".hooks/update.py"
-    module.write_text(
-        module.read_text()
-        + '\nlatest_verified = lambda previous: subprocess.check_output(["git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD"], text=True).strip()\n'
-    )
-    shell_rev = commit(source, "verified shell release")
-    monkeypatch.setenv("UV_OFFLINE", "1")
-
-    for argv in (
-        ["sh", str(source / "setup.sh"), str(source), "--take-update"],
-        ["sh", str(source / "setup.sh"), "--take-update"],
-    ):
-        run = subprocess.run(
-            argv, cwd=target, capture_output=True, text=True, check=False
-        )
-        assert run.returncode == 0, run.stderr
-        assert (
-            f"Hard Eng update {shell_rev} ready on {update_runner.UPDATE_BRANCH}"
-            in run.stdout
-        )
-        assert "local replaced line 49" in run.stdout
-        git(target, "branch", "-D", update_runner.UPDATE_BRANCH)
+    verify_shell_take_update_rollout(source, target, monkeypatch)
 
 
 def test_take_update_handles_multiple_merged_skill_files_and_validates_python_syntax(
@@ -272,6 +275,24 @@ def test_take_update_handles_multiple_merged_skill_files_and_validates_python_sy
     assert "upstream updated wording" in skill_out
     assert "Local run reference kept." in ref_out
     assert "upstream run updated line" in ref_out
+
+    crlf_old = tmp_path / "crlf_old.md"
+    crlf_local = tmp_path / "crlf_local.md"
+    crlf_old.write_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n")
+    crlf_local.write_bytes(b"local line 1\r\nline 2\r\nlocal line 3\r\nline 4\r\n")
+    crlf_replaced: dict[str, str] = {}
+    crlf_merged = local_edits.merge_local_edits(
+        SKILL,
+        crlf_local,
+        crlf_old,
+        "line 1\nline 2\nupstream line 3\nline 4\n",
+        take_update=True,
+        replaced=crlf_replaced,
+    )
+    assert "local line 1\n" in crlf_merged
+    assert "upstream line 3\n" in crlf_merged
+    assert "local line 3" in crlf_replaced[SKILL]
+    assert "local line 1" not in crlf_replaced[SKILL]
 
     old_py = tmp_path / "old.py"
     local_py = tmp_path / "local.py"
@@ -300,15 +321,16 @@ def test_take_update_handles_multiple_merged_skill_files_and_validates_python_sy
             take_update=True,
         )
 
-    missing_old = tmp_path / "missing.py"
-    with pytest.raises(ValueError, match="could not resolve conflicts"):
-        local_edits.merge_local_edits(
-            TRELLO_SCRIPT,
-            local_py,
-            missing_old,
-            "a = 1\n",
-            take_update=True,
-        )
+    bin_old = tmp_path / "bin_old.md"
+    bin_local = tmp_path / "bin_local.md"
+    bin_old.write_bytes(b"line 1\n\x00line 2\n")
+    bin_local.write_bytes(b"local 1\n\x00line 2\n")
+    for opt_in in (False, True):
+        with pytest.raises(ValueError, match="could not merge local edits") as err:
+            local_edits.merge_local_edits(
+                SKILL, bin_local, bin_old, "up 1\n\x00line 2\n", take_update=opt_in
+            )
+        assert "--take-update" not in str(err.value)
 
 
 def test_take_update_still_refuses_non_merged_skill_local_edits(
@@ -345,7 +367,7 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
     source, target, old = setup_conflicting_trello(
         release,
         local_lines=[
-            "When a step failed, stop.\n",
+            "Hard Eng update failed: local note.\n",
             f"{update_runner.NOT_PUBLISHED}\n",
         ],
     )
@@ -362,10 +384,10 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
     select_release(source, monkeypatch)
     revision = git(source, "rev-parse", "HEAD")
     monkeypatch.setattr(update_runner.signal, "signal", Mock())
-    cli = run_update_cli(target, tmp_path, revision, "--take-update")
+    cli = run_update_cli(target, revision, "--take-update")
     assert cli.returncode == 0, cli.stdout + cli.stderr
     result_text = (target / update_runner.RESULT_FILE).read_text()
-    assert "When a step failed, stop." in result_text
+    assert "Hard Eng update failed: local note." in result_text
     assert update_runner.NOT_PUBLISHED in result_text
 
     worktree = tmp_path / "ci-checkout"

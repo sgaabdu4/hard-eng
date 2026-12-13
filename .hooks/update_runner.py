@@ -668,7 +668,7 @@ def prepare_update(
         if not note:
             raise
         raise failure_kind(error)(f"{str(error).rstrip('.')}. {note}") from error
-    head, sep, tail = f"{built}".partition("\n")
+    head, sep, tail = built.partition("\n")
     return f"{head} {note}".strip() + sep + tail
 
 
@@ -776,7 +776,9 @@ def build_update(
 
         return UNFINISHED
     if branch_current(root, tip):
-        return ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
+        ready = ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
+        first, sep, tail = last_result(root).partition("\n")
+        return ready + sep + tail if sep and ready in first else ready
     if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
         root, worktree, tip
     ):
@@ -790,12 +792,11 @@ def build_update(
         for name in LOCAL_INPUTS:
             if (candidate / name).is_symlink():
                 (candidate / name).unlink()
-        extra = {"take_update": True} if take_update else {}
         outcome = update(
             candidate,
             repair,
             remember=None if (repair or take_update) else root,
-            **extra,
+            take_update=take_update,
         )
         revision = installed_revision(candidate)
         landed = built_commit(candidate, tip)
@@ -810,9 +811,7 @@ def build_update(
             f"{UPDATE_BRANCH} changed while the update was prepared, so it was kept; "
             f"rerun `python3 .hooks/hard-eng.py update` once that work is finished."
         )
-    _, sep, detail = (
-        outcome.partition("\n") if isinstance(outcome, str) else ("", "", "")
-    )
+    _, sep, detail = outcome.partition("\n")
     return ready_message(revision) + sep + detail
 
 

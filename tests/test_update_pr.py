@@ -200,10 +200,14 @@ def second_update_after(
     original = update.update
 
     def update_with(
-        root: Path, repair: bool = False, *, remember: Path | None = None
+        root: Path,
+        repair: bool = False,
+        *,
+        remember: Path | None = None,
+        take_update: bool = False,
     ) -> str:
         during(target)
-        return original(root, repair, remember=remember)
+        return original(root, repair, remember=remember, take_update=take_update)
 
     monkeypatch.setattr(update, "update", update_with)
     newer_release(source, monkeypatch, "second update")

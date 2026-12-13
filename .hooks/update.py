@@ -15,13 +15,10 @@ import hook_chain
 import source_trees
 from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
 from local_edits import (
-    LOCAL_IMPORT,
     collect_replaced,
     exclude_block,
     old_generation_files,
-    read_lines,
     refusal_reason,
-    retire_local_import,
     with_replaced_note,
 )
 from mcp_setup import retired_settings
@@ -527,6 +524,26 @@ def local_generation(root: Path) -> bool:
     )
 
 
+def read_lines(path: Path) -> list[str]:
+    if not path.is_file() or path.is_symlink():
+        return []
+    return [line.strip() for line in path.read_text().splitlines()]
+
+
+LOCAL_IMPORT = "@.agents/hard-eng/current/AGENTS.md"
+
+
+def retire_local_import(local: Path) -> None:
+    if not local.is_file() or local.is_symlink():
+        return
+    lines = local.read_text().splitlines(keepends=True)
+    kept = [line for line in lines if line.strip() != LOCAL_IMPORT]
+    if not "".join(kept).strip():
+        local.unlink()
+    elif kept != lines:
+        local.write_text("".join(kept))
+
+
 def local_state(root: Path, names: list[str]) -> list[str]:
     return subprocess.check_output(
         [
@@ -709,11 +726,7 @@ def update(
             return repair_installation(root, previous)
         return repair_current_hook(root, previous)
     source_trees.VERIFIED.add(revision)
-    attempt = (
-        update_attempt(current_head(root), revision)
-        if remember and not take_update
-        else None
-    )
+    attempt = update_attempt(current_head(root), revision) if remember else None
     if attempt is not None and remember and (known := known_failure(remember, attempt)):
         return known
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
