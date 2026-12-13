@@ -564,6 +564,11 @@ LOCK_MISSES: dict[str, tuple[str, str, str]] = {
         npm_lock("1.3.0"),
         npm_locks(npm_entry("1.3.1", digest="BBBB", path="@evil/left-pad")),
     ),
+    "uv index host with a bump": (
+        "uv.lock",
+        uv_lock("0.28.0"),
+        uv_lock("0.28.1", digest="b", index="pypi.example.invalid"),
+    ),
     "uv sdist host with a bump": (
         "uv.lock",
         uv_lock("0.28.0"),
