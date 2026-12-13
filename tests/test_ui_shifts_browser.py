@@ -18,6 +18,11 @@ FIXED = (
     "<button id=fab style=position:fixed;bottom:20px;right:20px>Add note</button></article>"
     "<script>fab.onclick = () => { note.hidden = false; };</script>"
 )
+CONTAINED = (
+    "<div id=note class=banner hidden>Note</div><article style=contain:layout><p>Article text</p>"
+    "<button id=fab style=position:fixed;bottom:20px;right:20px>Contained note</button></article>"
+    "<script>fab.onclick = () => { note.hidden = false; };</script>"
+)
 BANNER = ".banner{height:80px;background:#eee}article{background:#f6f6f6;height:300px}"
 
 
@@ -42,6 +47,18 @@ def test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found(
         tmp_path, site, browser, FIXED, BANNER, name="fixed", steps=[("click", "#fab")]
     )
     assert found(fixed, "pressed-shift") == []
+    contained = measure_html(
+        tmp_path,
+        site,
+        browser,
+        CONTAINED,
+        BANNER,
+        name="contained",
+        steps=[("click", "#fab")],
+    )
+    assert [item["at"] for item in found(contained, "pressed-shift")] == [
+        "Contained note"
+    ]
 
 
 def test_content_visibility_auto_with_no_intrinsic_size_is_found(
