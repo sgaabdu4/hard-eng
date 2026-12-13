@@ -204,10 +204,10 @@ def render_gitlab_ci(
     )
     fallow = (
         "  artifacts:\n"
-        "    when: on_failure\n"
+        "    when: always\n"
         "    expire_in: 3 days\n"
-        "    paths:\n"
-        '      - "**/fallow.json"\n'
+        '    paths:\n      - "**/fallow.json"\n'
+        "      - .git/hard-eng/gate-cache\n"
     )
     if not shards:
         job = (

@@ -380,6 +380,15 @@ def gitlab_reused_pull_request(
         ):
             return None
         gitlab_checks(root, host, project, head, policy, mr_iid=iid)
+        from project_files import KEPT
+
+        if "references" in KEPT:
+            KEPT["references"][("proven_gitlab", str(root))] = (
+                host,
+                project,
+                iid,
+                head,
+            )
         return head
     except ShippingError as error:
         print(
@@ -387,6 +396,70 @@ def gitlab_reused_pull_request(
             flush=True,
         )
         return None
+
+
+def _extract_gate_cache(archive: bytes, target: Path) -> bool:
+    import io
+    import stat
+    import zipfile
+    from pathlib import PurePosixPath
+
+    prefix = (".git", "hard-eng", "gate-cache")
+    wrote = False
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        for info in bundle.infolist():
+            if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                continue
+            parts = PurePosixPath(info.filename).parts
+            if len(parts) <= len(prefix) or parts[: len(prefix)] != prefix:
+                continue
+            relative = parts[len(prefix) :]
+            if any(part in {"", ".", ".."} for part in relative):
+                continue
+            destination = target.joinpath(*relative)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(bundle.read(info))
+            wrote = True
+    return wrote
+
+
+def carry_gitlab_gate_cache(
+    root: Path, host: str, project: str, iid: int, head: str
+) -> bool:
+    """Download the covering MR job's gate-cache artifact into this checkout's store so GitLab saves it on the base branch."""
+    import zipfile
+
+    from forge import gitlab_ci_api_bytes
+    from gate_times import gate_store
+    from gitlab_ship import matching_mr_pipelines
+
+    enc = project_api_path(project)
+    try:
+        matched, _ = matching_mr_pipelines(root, host, project, iid, head)
+        if not matched:
+            return False
+        newest = max(matched, key=_numeric_id)
+        jobs = glab_api_items(
+            root,
+            f"projects/{enc}/pipelines/{newest['id']}/jobs?include_retried=true",
+            "MR pipeline jobs",
+            hostname=host,
+        )
+        passed = [job for job in jobs if job.get("status") == "success"]
+        candidates = [
+            job for job in passed if job.get("name") == "hard-eng-checks"
+        ] or [job for job in passed if job.get("name") == "hard-eng"]
+        if not candidates or not (
+            job_id := _numeric_id(max(candidates, key=_numeric_id))
+        ):
+            return False
+        archive = gitlab_ci_api_bytes(
+            f"projects/{enc}/jobs/{job_id}/artifacts", "MR gate cache artifact"
+        )
+        return bool(archive) and _extract_gate_cache(archive, gate_store(root))
+    except (ShippingError, zipfile.BadZipFile, OSError) as error:
+        print(f"Skipping GitLab base gate cache carry: {error}", flush=True)
+        return False
 
 
 def event_mr_fields() -> tuple[str, str, str, str, bool]:
