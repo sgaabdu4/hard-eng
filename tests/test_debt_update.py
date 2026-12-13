@@ -660,7 +660,6 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         },
         {
             "path": "mobile",
-            "language": "dart",
             "depends_on": [],
             "checks": [install, generated],
         },
@@ -682,39 +681,56 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
     )
     ws_tip = commit(repository, "bump workspace decimate")
-    ws_run = debt_update.update_run(repository, ws_groups, ws_base)
+    from ci_jobs import LanguageFilter, language_groups
     from dependency_graph import reachable
+    from gate_config import affected_groups
     from gate_schedule import gate_order
 
+    dart_only = LanguageFilter(("dart",), ())
+    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
     ordered = gate_order(
         [(group, gate) for group in ws_run for gate in group["checks"]],
         reachable([group for group in ws_run if "depends_on" in group]),
     )
-    assert [f"{group['path']}/{gate['name']}" for group, gate in ordered] == [
+    expected_ws = [
         "mobile/lockfile",
         "mobile/generate-code",
         "mobile/app/tests",
         "mobile/app/dead-code",
     ]
-    from gate_config import affected_groups
-
+    assert [f"{group['path']}/{gate['name']}" for group, gate in ordered] == expected_ws
     (repository / DEBT_FILE).write_text(
         Record({"mobile/app/dead-code": Counter({"x": 1})}, {}, [(1, 0)]).text()
     )
-    first_pass = affected_groups(
-        repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip
+    first_pass = language_groups(
+        affected_groups(repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip),
+        dart_only,
     )
     first_ordered = gate_order(
         [(group, gate) for group in first_pass for gate in group["checks"]],
         reachable([group for group in first_pass if "depends_on" in group]),
     )
-    assert [f"{group['path']}/{gate['name']}" for group, gate in first_ordered] == [
-        "mobile/lockfile",
-        "mobile/generate-code",
-        "mobile/app/tests",
-        "mobile/app/dead-code",
-    ]
+    assert [
+        f"{group['path']}/{gate['name']}" for group, gate in first_ordered
+    ] == expected_ws
     (repository / DEBT_FILE).unlink()
+    (repository / "environments").mkdir(exist_ok=True)
+    (repository / "environments/production.json").write_text("{}\n")
+    all_pass = language_groups(
+        affected_groups(repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip),
+        dart_only,
+    )
+    all_ordered = [
+        f"{g['path']}/{c['name']}"
+        for g, c in gate_order(
+            [(group, gate) for group in all_pass for gate in group["checks"]],
+            reachable([group for group in all_pass if "depends_on" in group]),
+        )
+    ]
+    assert all_ordered.index("mobile/generate-code") < all_ordered.index(
+        "mobile/app/tests"
+    )
+    (repository / "environments/production.json").unlink()
     _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
 
 
@@ -819,7 +835,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                         "command": [
                             "sh",
                             "-c",
-                            "set -e\ndart analyze --fatal-infos lib",
+                            'echo "line 1\n# line 2"\ndart analyze --fatal-infos lib',
                         ],
                     },
                     {
@@ -964,3 +980,14 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     )
     commit(repository, "bump nested path matching gate name prefix")
     assert debt_update.changed_gate_keys(repository, base3) == set()
+    from unittest import mock
+
+    with mock.patch.object(
+        debt_update, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
+    ):
+        assert not debt_update.changed(
+            {"name": "sh", "role": "lint", "command": ["sh", "-c", "dart analyze ."]},
+            set(),
+            {"README.md"},
+            ".",
+        )

@@ -725,20 +725,21 @@ def _integration_tip(root: Path, base: str, current: Record) -> str | None:
         return None
     from debt import growth
 
-    same = len(current.schedules) == len(held.schedules) and all(
-        t == w and p >= m
-        for (t, p), (w, m) in zip(current.schedules, held.schedules, strict=True)
-    )
-    return ref if same and not (held.pending or growth(current, held)) else None
+    if held.pending or growth(current, held) or current.schedules != held.schedules:
+        return None
+    return ref
 
 
 def _counted_history(root: Path, base: str, current: Record) -> bool:
-    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and matching schedules for `current`."""
+    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and the exact counted schedules of `current`."""
     from plans import _git_output
 
     if not current.schedules or any(not total for total, _ in current.schedules):
         return False
-    if (tip := _integration_tip(root, base, current)) is None:
+    if (
+        current.schedules[0][1] < 1
+        or (tip := _integration_tip(root, base, current)) is None
+    ):
         return False
     try:
         commits = _git_output(
@@ -748,11 +749,11 @@ def _counted_history(root: Path, base: str, current: Record) -> bool:
         return False
     parsed = (_parse_record(git_file(root, sha, DEBT_FILE)) for sha in commits)
     first = next((rec for rec in parsed if rec and not rec.pending), None)
-    if first is None or first.schedules != [(first.lines(), 0)]:
-        return False
-    if len(commits) < 2 and current.text() == first.text():
-        return False
-    return current.schedules[0][0] == first.lines() and current.schedules[0][1] >= 1
+    return (
+        first is not None
+        and first.schedules == [(first.lines(), 0)]
+        and current.schedules[0][0] == first.lines()
+    )
 
 
 def beside_other_work(

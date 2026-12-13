@@ -18,7 +18,7 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
-from generated_marks import ONE_COMMIT
+from generated_marks import GENERATOR_SUFFIXES, ONE_COMMIT
 from merge_landing import (
     SENT,
     authorize_merge,
@@ -166,9 +166,20 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def _local_files(root: Path) -> tuple[list[tuple[str, bool]], bool]:
-    flags = ("ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-    ignored = git(root, *flags, "--directory")
+def _local_files(
+    root: Path, need_hook: bool = True
+) -> tuple[list[tuple[str, bool]], bool]:
+    args = (
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+    )
+    ignored = git(root, *args)
+    if not ignored and not need_hook:
+        return [], False
     hooks_dir = git(
         root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"
     ).strip()
@@ -206,6 +217,7 @@ PACKAGE_NAME = re.compile(r"""^name:\s*["']?([^\s"']+)""", re.MULTILINE)
 
 
 type LocalizationOutput = tuple[PurePosixPath | None, str] | None
+type HookDiff = tuple[bool, set[str], set[str]]
 
 
 def written_by_generator(
@@ -214,8 +226,7 @@ def written_by_generator(
     """A file that a tool of the project writes again; a link would let that tool write into the main checkout. `mains` holds each package's main gen-l10n file, read once."""
     path = PurePosixPath(name)
     if path.name.count(".") > 1 and not (
-        path.name.startswith(".env")
-        and not path.name.endswith((".g.dart", ".freezed.dart"))
+        path.name.startswith(".env") and not path.name.endswith(GENERATOR_SUFFIXES)
     ):
         return True
     for folder in path.parents:
@@ -267,18 +278,17 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
 
     def package_of(folder: str) -> tuple[str, str] | None:
         if folder not in packages:
-            pubspec = checkout / folder / "pubspec.yaml"
-            match = (
-                PACKAGE_NAME.search(pubspec.read_text()) if pubspec.is_file() else None
-            )
-            if match:
-                packages[folder] = (folder, match.group(1))
-            else:
-                packages[folder] = (
+            pub = checkout / folder / "pubspec.yaml"
+            hit = PACKAGE_NAME.search(pub.read_text()) if pub.is_file() else None
+            packages[folder] = (
+                (folder, hit.group(1))
+                if hit
+                else (
                     None
                     if folder == "."
                     else package_of(posixpath.dirname(folder) or ".")
                 )
+            )
         return packages[folder]
 
     found: set[str] = set()
@@ -353,21 +363,53 @@ def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
     return None
 
 
+def _run_checkout_hook(checkout: Path, rev: str, env: dict[str, str]) -> HookDiff:
+    hooks = git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hook = Path(hooks.strip()) / "post-checkout"
+    if not (hook.is_file() and os.access(hook, os.X_OK)):
+        return False, set(), set()
+    b_links, b_envs = _snapshot_dart(checkout)
+    subprocess.run([str(hook), "0" * 40, rev, "1"], cwd=checkout, env=env, check=False)
+    a_links, a_envs = _snapshot_dart(checkout)
+    return True, a_links - b_links, a_envs - b_envs
+
+
+def _can_copy(
+    root: Path,
+    source: Path,
+    name: str,
+    resolved: Path,
+    cache: list[set[Path]],
+) -> bool:
+    if within_root(source, resolved):
+        return True
+    if not (name.endswith(".dart") and source.is_symlink()):
+        return False
+    main = _main_roots(root, cache)
+    return source.readlink() in {r / name for r in main} and any(
+        within_root(source, r) for r in main
+    )
+
+
 def _strip_legacy_dart_links(
     root: Path,
     checkout: Path,
     wanted: list[tuple[str, bool]],
     cache: list[set[Path]],
     has_hook: bool,
+    hook: HookDiff | None = None,
 ) -> dict[str, Path]:
-    linked = has_hook and os.path.isfile(f"{root}/.git")
+    if hook is None:
+        linked = has_hook and os.path.isfile(f"{root}/.git")
+        snap_links, snap_envs = _snapshot_dart(checkout) if linked else (set(), set())
+    else:
+        linked, snap_links, snap_envs = hook
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
-    snap_links, snap_envs = _snapshot_dart(checkout) if linked else (set(), set())
     links = {n for n in dart if (checkout / n).is_symlink()} | snap_links
     pre = [
         n
         for n in dart
-        if linked and (checkout / n).is_file() and not (checkout / n).is_symlink()
+        if linked and not (checkout / n).is_symlink() and (checkout / n).is_file()
     ]
     main_envs = [n for n in snap_envs if n not in dart]
     if not (links or pre or main_envs):
@@ -391,12 +433,12 @@ def _strip_legacy_dart_links(
             extra[name] = target
     resolved = root.resolve() if pre else None
     for name in (n for n in (*pre, *main_envs) if n in untracked):
-        dest = checkout / name
-        raw = dest.read_bytes()
-        if name in dart:
-            own = root / name
-            if not (resolved and within_root(own, resolved)) or raw == own.read_bytes():
-                continue
+        dest, raw = checkout / name, (checkout / name).read_bytes()
+        if name in dart and (
+            not (resolved and within_root(root / name, resolved))
+            or raw == (root / name).read_bytes()
+        ):
+            continue
         if src := _main_match(main, name, raw):
             dest.unlink()
             if name not in dart:
@@ -404,30 +446,32 @@ def _strip_legacy_dart_links(
     return extra
 
 
-def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
+def link_local_files(
+    root: Path,
+    checkout: Path,
+    replace_legacy: bool = False,
+    hook: HookDiff | None = None,
+) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted, has_hook = _local_files(root)
+    wanted, has_hook = _local_files(root, need_hook=hook is None)
     main_cache: list[set[Path]] = []
     extra = (
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook)
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook, hook)
         if replace_legacy
         else {}
     )
     wanted.extend((name, True) for name in sorted(extra))
     if not wanted:
         return
-    dart = {
-        n
-        for n, _ in wanted
-        if n.endswith(".dart")
-        and (n in extra or not n.rsplit("/", 1)[-1].startswith(".env"))
+    dart = {n for n, _ in wanted if n.endswith(".dart")}
+    dart -= {
+        n for n in dart if n not in extra and n.rsplit("/", 1)[-1].startswith(".env")
     }
     mains: dict[Path, LocalizationOutput] = {}
     missing = {
         n
         for n in dart
-        if not (checkout / n).exists()
-        and not (checkout / n).is_symlink()
+        if not ((p := checkout / n).exists() or p.is_symlink())
         and not written_by_generator(checkout, n, mains)
     }
     imported = imported_files(checkout, missing) if missing else set()
@@ -440,18 +484,12 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            can_copy = name in extra or within_root(source, resolved)
-            if not can_copy and name.endswith(".dart") and source.is_symlink():
-                main = _main_roots(root, main_cache)
-                can_copy = source.readlink() in {r / name for r in main} and any(
-                    within_root(source, r) for r in main
-                )
-            if can_copy and _safe_parents(checkout, target, submodules):
+            ok = name in extra or _can_copy(root, source, name, resolved, main_cache)
+            if ok and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
-        elif target.parent.is_dir() and not (
-            submodules
-            and any(p in submodules for p in target.relative_to(checkout).parents)
+        elif target.parent.is_dir() and not any(
+            p in submodules for p in target.relative_to(checkout).parents
         ):
             if copied:
                 shutil.copytree(source, target, symlinks=True)
@@ -464,9 +502,10 @@ def prepare_checkout(
     checkout: Path,
     environment: dict[str, str],
     replace_legacy: bool = False,
+    hook: HookDiff | None = None,
 ) -> None:
     update_submodules(checkout, root, environment)
-    link_local_files(root, checkout, replace_legacy=replace_legacy)
+    link_local_files(root, checkout, replace_legacy=replace_legacy, hook=hook)
 
 
 def post_checkout(checkout: Path) -> int:
@@ -491,39 +530,32 @@ def snapshot(
     """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs; `ref` is the local ref that the push names."""
     from tidy_guards import copies_folder, owned
 
-    with (
-        tempfile.TemporaryDirectory(
-            prefix="hard-eng-push-", dir=copies_folder(root, environment)
-        ) as temporary,
-        owned(Path(temporary)),
-    ):
+    tmp = tempfile.TemporaryDirectory(
+        prefix="hard-eng-push-", dir=copies_folder(root, environment)
+    )
+    with tmp as temporary, owned(Path(temporary)):
         checkout = Path(temporary) / "project"
-        hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
-        subprocess.run(
-            ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision],
-            cwd=root,
-            env=environment,
-            check=True,
-        )
+        linked = prepare and os.path.isfile(f"{root}/.git")
+        hooks = [] if prepare and not linked else ["-c", "core.hooksPath=/dev/null"]
+        add = ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision]
+        subprocess.run(add, cwd=root, env=environment, check=True)
         try:
-            environment[TOOL_OWNER] = os.pathsep.join(
-                [str(checkout.resolve()), str(root.resolve())]
+            hook = (
+                _run_checkout_hook(checkout, revision, environment) if linked else None
             )
-            environment[PUSH_REF] = ref
-            environment[ONE_COMMIT] = str(checkout.resolve())
-            dart_cache = str(Path(temporary) / "dart-cache")
-            environment[DART_CACHE] = dart_cache
-            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
+            res = str(checkout.resolve())
+            cache = str(Path(temporary) / "dart-cache")
+            environment[TOOL_OWNER] = f"{res}{os.pathsep}{root.resolve()}"
+            environment[PUSH_REF], environment[ONE_COMMIT] = ref, res
+            environment[DART_CACHE] = environment[
+                "ANALYZER_STATE_LOCATION_OVERRIDE"
+            ] = cache
             if prepare:
-                prepare_checkout(root, checkout, environment, replace_legacy=True)
+                prepare_checkout(root, checkout, environment, True, hook)
             yield checkout
         finally:
-            subprocess.run(
-                ["git", "worktree", "remove", "--force", str(checkout)],
-                cwd=root,
-                env=environment,
-                check=True,
-            )
+            cmd = ["git", "worktree", "remove", "--force", str(checkout)]
+            subprocess.run(cmd, cwd=root, env=environment, check=True)
             if prepare:
                 drop_derived_data(checkout)
 
@@ -533,10 +565,8 @@ def drop_derived_data(checkout: Path) -> None:
     roots = {checkout, checkout.resolve()}
     for info in DERIVED_DATA.glob("*/info.plist"):
         with suppress(OSError, ValueError, ExpatError):
-            workspace = plistlib.loads(info.read_bytes()).get("WorkspacePath")
-            if isinstance(workspace, str) and any(
-                Path(workspace).is_relative_to(root) for root in roots
-            ):
+            ws = plistlib.loads(info.read_bytes()).get("WorkspacePath")
+            if isinstance(ws, str) and any(Path(ws).is_relative_to(r) for r in roots):
                 shutil.rmtree(info.parent, ignore_errors=True)
 
 
@@ -725,13 +755,9 @@ def check_pushes(root: Path) -> int:
         with snapshot(
             root, revision, environment, not scan_only, fields[0]
         ) as checkout:
+            target_tip = remote_tips.get(policy["base"]) if ci else None
             if returncode := push_checks(
-                checkout,
-                environment,
-                base,
-                ci,
-                passed,
-                remote_tips.get(policy["base"]) if ci else None,
+                checkout, environment, base, ci, passed, target_tip
             ):
                 if (number := stop_number(returncode)) is not None:
                     print(stopped_line(number), flush=True)
@@ -739,10 +765,15 @@ def check_pushes(root: Path) -> int:
             if mutates and base is not None:
                 limit = policy["pre_push_mutation_seconds"]
                 began = time.monotonic()
-                arguments = ["mutation", "--base", base, "--in-place"]
-                run_hard_eng(
-                    checkout, [*arguments, "--seconds", str(limit)], environment
-                )
+                cmd = [
+                    "mutation",
+                    "--base",
+                    base,
+                    "--in-place",
+                    "--seconds",
+                    str(limit),
+                ]
+                run_hard_eng(checkout, cmd, environment)
                 mutating += time.monotonic() - began
         warn_push_budget(time.monotonic() - started - mutating, policy)
     print(f"Pre-push verification: {time.monotonic() - started:.2f}s")
@@ -750,11 +781,10 @@ def check_pushes(root: Path) -> int:
 
 
 def worktrees(root: Path) -> list[dict[str, str]]:
-    records = git(root, "worktree", "list", "--porcelain", "-z")
     return [
-        {(p := f.partition(" "))[0]: p[2] for f in rec.split("\0") if f}
-        for rec in records.split("\0\0")
-        if rec
+        {(p := f.partition(" "))[0]: p[2] for f in r.split("\0") if f}
+        for r in git(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+        if r
     ]
 
 
@@ -789,9 +819,7 @@ def cleanup_guard(coordinator: Path, shipment: Shipment) -> None:
     records = worktrees(coordinator)
     if not records or Path(records[0]["worktree"]).resolve() == target:
         raise ValueError("The main worktree must be preserved")
-    matches = [
-        record for record in records if Path(record["worktree"]).resolve() == target
-    ]
+    matches = [r for r in records if Path(r["worktree"]).resolve() == target]
     if len(matches) != 1 or "locked" in matches[0] or "prunable" in matches[0]:
         raise ValueError("Cleanup needs one available, unlocked task worktree")
     branch = f"refs/heads/{shipment.branch}"
@@ -823,34 +851,22 @@ def remote_branch(root: Path, remote: str, branch: str) -> str | None:
 
 def cleanup(coordinator: Path, shipment: Shipment) -> None:
     cleanup_guard(coordinator, shipment)
-    if (
-        git(shipment.root, "remote", "get-url", shipment.remote).strip()
-        != shipment.remote_url
-    ):
+    url = git(shipment.root, "remote", "get-url", shipment.remote).strip()
+    if url != shipment.remote_url:
         raise ValueError(
             "Cleanup preserves a task whose remote changed after verification"
         )
-    push_urls = git(
-        shipment.root, "remote", "get-url", "--push", "--all", shipment.remote
-    ).splitlines()
-    if push_urls != [shipment.remote_url]:
+    push_cmd = ("remote", "get-url", "--push", "--all", shipment.remote)
+    if git(shipment.root, *push_cmd).splitlines() != [shipment.remote_url]:
         raise ValueError("Cleanup preserves a task with a different push endpoint")
     remote_head = remote_branch(shipment.root, shipment.remote_url, shipment.branch)
     if remote_head not in (None, shipment.head_sha):
         raise ValueError("Cleanup preserves a remote branch with additional work")
+    ref = f"refs/heads/{shipment.branch}"
     if remote_head is not None:
-        reference = f"refs/heads/{shipment.branch}"
-        git(
-            shipment.root,
-            "push",
-            f"--force-with-lease={reference}:{shipment.head_sha}",
-            shipment.remote_url,
-            f":{reference}",
-        )
-        if (
-            remote_branch(shipment.root, shipment.remote_url, shipment.branch)
-            is not None
-        ):
+        lease = f"--force-with-lease={ref}:{shipment.head_sha}"
+        git(shipment.root, "push", lease, shipment.remote_url, f":{ref}")
+        if remote_branch(shipment.root, shipment.remote_url, shipment.branch):
             raise ValueError("Remote branch still exists; local worktree retained")
         print(f"Removed remote task branch {shipment.branch}", flush=True)
     tracking = f"refs/remotes/{shipment.remote}/{shipment.branch}"
@@ -863,13 +879,7 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     used = stop_stack(shipment.root, coordinator)
     git(coordinator, *removal_command(shipment.root)[1:])
     print(f"Removed task worktree {shipment.root}", flush=True)
-    git(
-        coordinator,
-        "update-ref",
-        "-d",
-        f"refs/heads/{shipment.branch}",
-        shipment.head_sha,
-    )
+    git(coordinator, "update-ref", "-d", ref, shipment.head_sha)
     print(f"Removed local task branch {shipment.branch}", flush=True)
     tidy(coordinator, shipment.merged_sha or shipment.base, used)
     from temp_budget import remove_old_test_folders
@@ -894,20 +904,11 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
 
             merge_join(shipment)
         else:
+            admin = ["--admin"] if shipment.review_bypass else []
+            args = ("pr", "merge", shipment.pr_url, f"--{method}", *admin)
+            tail = ("--match-head-commit", shipment.head_sha)
             how = send_merge(
-                target,
-                found,
-                shipment.head_sha,
-                lambda: gh(
-                    target,
-                    "pr",
-                    "merge",
-                    shipment.pr_url,
-                    f"--{method}",
-                    *(["--admin"] if shipment.review_bypass else []),
-                    "--match-head-commit",
-                    shipment.head_sha,
-                ),
+                target, found, shipment.head_sha, lambda: gh(target, *args, *tail)
             )
     except ShippingError as failure:
         from ship_scope import rebase_problem

@@ -253,14 +253,39 @@ def _op_continuation_cut(line: str) -> tuple[int, str] | None:
     return (cut, last_op) if last_op in CONT_OPS else None
 
 
+def _has_open_quote(line: str) -> bool:
+    quote, index = "", 0
+    while index < len(line):
+        char = line[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif quote == '"':
+            if char == "\\" and index + 1 < len(line):
+                index += 2
+                continue
+            quote = "" if char == '"' else quote
+        elif char == "\\" and index + 1 < len(line):
+            index += 2
+            continue
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            nl = line.find("\n", index)
+            index = len(line) if nl < 0 else nl + 1
+            continue
+        elif char in {"'", '"'}:
+            quote = char
+        index += 1
+    return bool(quote)
+
+
 def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
     parts = [raw[index]]
     while index + 1 < len(raw):
+        joined = "".join(parts)
         if _has_line_continuation(parts[-1]):
             parts[-1] = parts[-1][:-1]
             index += 1
             parts.append(raw[index])
-        elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
+        elif _has_open_quote(joined) or _unclosed_cmd_subst_depth(joined) > 0:
             index += 1
             parts.append("\n" + raw[index])
         elif (
