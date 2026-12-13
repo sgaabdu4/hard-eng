@@ -715,20 +715,17 @@ def evaluate_cors_response(
 
 
 def _no_redirect_https_opener() -> urllib.request.OpenerDirector:
+    proxies = urllib.request.getproxies()
+    https_proxy = {"https": proxies["https"]} if "https" in proxies else {}
     opener = urllib.request.OpenerDirector()
-    secure = {
-        scheme: proxy
-        for scheme, proxy in urllib.request.getproxies().items()
-        if scheme == "https"
-    }
-    opener.add_handler(urllib.request.ProxyHandler(secure))
-    for handler in (
-        urllib.request.HTTPSHandler,
-        urllib.request.HTTPDefaultErrorHandler,
-        urllib.request.HTTPErrorProcessor,
-        urllib.request.UnknownHandler,
+    for h in (
+        urllib.request.ProxyHandler(https_proxy),
+        urllib.request.HTTPSHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+        urllib.request.UnknownHandler(),
     ):
-        opener.add_handler(handler())
+        opener.add_handler(h)
     return opener
 
 
