@@ -16,10 +16,6 @@ SKIP_TEST_DIRS = frozenset(
 )
 COLLECTION_FLAGS = frozenset(
     {
-        "-k",
-        "-m",
-        "--ignore-glob",
-        "--deselect",
         "--doctest-modules",
         "--doctest-glob",
         "--pyargs",
@@ -37,6 +33,13 @@ COLLECTION_INI = frozenset(
         "python_functions",
         "doctest_modules",
     }
+)
+CONFTEST_COLLECT_HOOKS = (
+    "collect_ignore",
+    "pytest_ignore_collect",
+    "pytest_collect_file",
+    "pytest_collect_directory",
+    "pytest_pycollect_makemodule",
 )
 
 
@@ -75,6 +78,15 @@ def _string_list(value: object, default: list[str]) -> list[str]:
     return default
 
 
+def _addopts_from_table(table: dict[str, object]) -> list[str]:
+    value = table.get("addopts", [])
+    return (
+        [str(item) for item in value]
+        if isinstance(value, list)
+        else shlex.split(str(value))
+    )
+
+
 def pytest_config(directory: Path) -> tuple[Path, str, dict[str, object]]:
     folder = directory.resolve()
     for base in (folder, *folder.parents):
@@ -94,13 +106,7 @@ def pytest_addopts(directory: Path) -> tuple[str, list[str]]:
     _, name, table = pytest_config(directory)
     if not name:
         return "", []
-    value = table.get("addopts", [])
-    return (
-        name,
-        [str(item) for item in value]
-        if isinstance(value, list)
-        else shlex.split(str(value)),
-    )
+    return name, _addopts_from_table(table)
 
 
 def _testpath_starts(base: Path, entry: str) -> list[Path]:
@@ -116,21 +122,119 @@ def _testpath_starts(base: Path, entry: str) -> list[Path]:
     ]
 
 
-def _testpath_files(start: Path, patterns: list[str]) -> tuple[list[Path], bool]:
-    if start.is_file():
-        if start.suffix != ".py" or start.name in {"conftest.py", "__init__.py"}:
-            return [], False
-        matches_pattern = any(fnmatchcase(start.name, pattern) for pattern in patterns)
-        return [start], not matches_pattern
+def _pruned_dir(
+    dirname: str,
+    child_dir: Path,
+    children: list[Path],
+    *,
+    skip_fixtures: bool,
+) -> bool:
     return (
-        [
-            path
-            for path in sorted(start.rglob("*.py"))
-            if path.is_file()
-            and any(fnmatchcase(path.name, pattern) for pattern in patterns)
-        ],
-        False,
+        dirname in SKIP_TEST_DIRS
+        or (skip_fixtures and dirname == "fixtures")
+        or dirname.startswith(".")
+        or dirname.endswith(".egg")
+        or any(child_dir.is_relative_to(child) for child in children)
     )
+
+
+def _record_ancestors(base: Path, folder: Path, conftests: set[Path]) -> None:
+    current = folder
+    while current.is_relative_to(base):
+        candidate = current / "conftest.py"
+        if candidate.is_file():
+            conftests.add(candidate)
+        if current == base:
+            break
+        current = current.parent
+
+
+def _scan_file(
+    base: Path,
+    start: Path,
+    patterns: list[str],
+    *,
+    skip_fixtures: bool,
+    sizes: dict[str, int],
+) -> bool:
+    if start.suffix != ".py" or start.name in {"conftest.py", "__init__.py"}:
+        return False
+    rel = start.relative_to(base)
+    if "fixtures" in rel.parts[:-1]:
+        return not skip_fixtures
+    sizes[rel.as_posix()] = start.stat().st_size
+    return not any(fnmatchcase(start.name, pattern) for pattern in patterns)
+
+
+def _scan_start(
+    base: Path,
+    start: Path,
+    patterns: list[str],
+    children: list[Path],
+    *,
+    skip_fixtures: bool,
+    sizes: dict[str, int],
+    conftests: set[Path],
+) -> bool:
+    if any(start.is_relative_to(child) for child in children):
+        return False
+    _record_ancestors(base, start.parent if start.is_file() else start, conftests)
+    if start.is_file():
+        return _scan_file(
+            base, start, patterns, skip_fixtures=skip_fixtures, sizes=sizes
+        )
+    ambiguous = False
+    for root_str, dirnames, filenames in os.walk(start):
+        current = Path(root_str)
+        dirnames[:] = [
+            dirname
+            for dirname in sorted(dirnames)
+            if not _pruned_dir(
+                dirname, current / dirname, children, skip_fixtures=skip_fixtures
+            )
+        ]
+        if "conftest.py" in filenames:
+            conftests.add(current / "conftest.py")
+        in_fixtures = "fixtures" in current.relative_to(base).parts
+        for filename in sorted(filenames):
+            if not filename.endswith(".py") or not any(
+                fnmatchcase(filename, pattern) for pattern in patterns
+            ):
+                continue
+            if in_fixtures:
+                ambiguous = True
+                continue
+            path = current / filename
+            if path.is_file():
+                sizes[path.relative_to(base).as_posix()] = path.stat().st_size
+    return ambiguous
+
+
+def _scan_testpaths(
+    base: Path,
+    table: dict[str, object],
+    children: list[Path],
+    *,
+    skip_fixtures: bool,
+) -> tuple[dict[str, int], bool, set[Path]]:
+    testpaths = _string_list(table.get("testpaths"), ["."])
+    patterns = _string_list(table.get("python_files"), ["test_*.py", "*_test.py"])
+    sizes: dict[str, int] = {}
+    conftests: set[Path] = set()
+    ambiguous = False
+    for entry in testpaths:
+        for start in _testpath_starts(base, entry):
+            if _scan_start(
+                base,
+                start,
+                patterns,
+                children,
+                skip_fixtures=skip_fixtures,
+                sizes=sizes,
+                conftests=conftests,
+            ):
+                ambiguous = True
+    return sizes, ambiguous, conftests
 
 
 def discover_files(
@@ -138,104 +242,60 @@ def discover_files(
 ) -> tuple[Path, dict[str, int], bool]:
     directory = (root / group["path"]).resolve()
     base, _, table = pytest_config(directory)
-    testpaths = _string_list(table.get("testpaths"), ["."])
-    patterns = _string_list(table.get("python_files"), ["test_*.py", "*_test.py"])
     children = [
         (root / child["path"]).resolve()
         for child in (every or [])
         if (root / child["path"]).resolve() != directory
         and (root / child["path"]).resolve().is_relative_to(directory)
     ]
-    sizes: dict[str, int] = {}
-    ambiguous = False
-    for entry in testpaths:
-        for start in _testpath_starts(base, entry):
-            files, file_ambiguous = _testpath_files(start, patterns)
-            for path in files:
-                rel = path.relative_to(base)
-                parents = rel.parts[:-1]
-                if "fixtures" in parents:
-                    ambiguous = True
-                    continue
-                if (
-                    not SKIP_TEST_DIRS.isdisjoint(parents)
-                    or any(
-                        part.startswith(".") or part.endswith(".egg")
-                        for part in parents
-                    )
-                    or any(path.is_relative_to(child) for child in children)
-                ):
-                    continue
-                sizes[rel.as_posix()] = path.stat().st_size
-                if file_ambiguous:
-                    ambiguous = True
+    sizes, ambiguous, _ = _scan_testpaths(base, table, children, skip_fixtures=True)
     return base, sizes, ambiguous
 
 
 def _collection_ignores(directory: Path, arguments: list[str]) -> list[Path] | None:
-    """Resolved `--ignore` paths from pytest args, or None when any option alters collection."""
+    """Resolved `--ignore=` paths from pytest args, or None when an option alters collection."""
     ignores: list[Path] = []
-    index = 0
-    while index < len(arguments):
-        arg = arguments[index]
-        if arg == "--ignore":
-            if index + 1 >= len(arguments):
-                return None
-            ignores.append((directory / arguments[index + 1]).resolve())
-            index += 2
-            continue
+    for index, arg in enumerate(arguments):
         if arg.startswith("--ignore="):
             ignores.append((directory / arg.partition("=")[2]).resolve())
-        elif (
-            arg.partition("=")[0] in COLLECTION_FLAGS
-            or (arg.startswith(("-k", "-m")) and not arg.startswith("--"))
-            or (
-                (ov := override_given(arguments, index)) is not None
-                and ov[1].partition("=")[0] in COLLECTION_INI
-            )
+        elif arg.partition("=")[0] in COLLECTION_FLAGS or (
+            (ov := override_given(arguments, index)) is not None
+            and ov[1].partition("=")[0] in COLLECTION_INI
         ):
             return None
-        index += 1
     return ignores
 
 
-def _has_conftest_ignore(base: Path, sizes: dict[str, int]) -> bool:
-    folders = {base}
-    for name in sizes:
-        folder = (base / name).parent
-        while folder != base and folder.is_relative_to(base):
-            folders.add(folder)
-            folder = folder.parent
+def _has_conftest_hook(conftests: set[Path]) -> bool:
     return any(
-        (path := folder / "conftest.py").is_file()
-        and (
-            "collect_ignore" in (text := path.read_text(errors="replace"))
-            or "pytest_ignore_collect" in text
-        )
-        for folder in folders
+        any(hook in text for hook in CONFTEST_COLLECT_HOOKS)
+        for path in conftests
+        if (text := path.read_text(errors="replace"))
     )
 
 
 def discovered_files(
-    root: Path,
-    group: Group,
-    command: list[str],
-    every: list[Group] | None = None,
+    root: Path, group: Group, command: list[str]
 ) -> tuple[Path, dict[str, int]] | None:
     """Stdlib test discovery matching `collected()`, or None when pytest collection is needed."""
     directory = (root / group["path"]).resolve()
     base, _, table = pytest_config(directory)
-    if table.keys() & (COLLECTION_INI - {"testpaths", "python_files"}) or (
-        base != directory and "testpaths" not in table
+    if base != directory or table.keys() & (
+        COLLECTION_INI - {"testpaths", "python_files"}
     ):
         return None
+    patterns = _string_list(table.get("python_files"), ["test_*.py", "*_test.py"])
+    if any("/" in pattern or "\\" in pattern for pattern in patterns):
+        return None
     ignores = _collection_ignores(
-        directory, [*pytest_addopts(directory)[1], *runner_arguments(command)]
+        directory, [*_addopts_from_table(table), *runner_arguments(command)]
     )
     if ignores is None:
         return None
-    base, sizes, ambiguous = discover_files(root, group, every)
-    if ambiguous or not sizes or _has_conftest_ignore(base, sizes):
+    sizes, ambiguous, conftests = _scan_testpaths(
+        base, table, ignores, skip_fixtures=False
+    )
+    if ambiguous or not sizes or _has_conftest_hook(conftests):
         return None
     if ignores:
         sizes = {
@@ -245,5 +305,4 @@ def discovered_files(
         }
     if not sizes:
         return None
-    shown_base = root / group["path"] if base == directory else base
-    return shown_base, sizes
+    return root / group["path"], sizes

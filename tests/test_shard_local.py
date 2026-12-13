@@ -3,6 +3,7 @@
 import sys
 import threading
 from argparse import Namespace
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -216,11 +217,27 @@ def test_a_numeric_shard_skips_rule_and_settings_checks_while_rest_runs_them(
 def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguous(
     shard_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import shard_discovery
     import shards
 
     group = pytest_group(".", [shard_gate(2)])
     child = pytest_group("tests/child", [shard_gate(None)])
     every = [group, child]
+    (shard_project / "web/integration").mkdir(parents=True)
+    (shard_project / "web/integration/test_api.py").write_text(
+        "def test_api():\n    assert True\n"
+    )
+    (shard_project / ".ci/tests").mkdir(parents=True)
+    (shard_project / ".ci/tests/test_ci.py").write_text(
+        "def test_ci():\n    assert True\n"
+    )
+    orig_pyproject = (shard_project / "pyproject.toml").read_text()
+    (shard_project / "pyproject.toml").write_text(
+        orig_pyproject.replace(
+            'testpaths = ["tests"]',
+            'testpaths = ["tests", "web/integration", ".ci/tests"]',
+        )
+    )
     base_cmd = [
         sys.executable,
         "-m",
@@ -231,6 +248,8 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     old_base, old_sizes = shards.collected(
         shard_project, group, group["checks"][0], base_cmd, 300
     )
+    assert "web/integration/test_api.py" in old_sizes
+    assert ".ci/tests/test_ci.py" in old_sizes
     assert log_lines(shard_project) == ["collect"]
     old_split = shards.split(
         shards.shard_weights(shard_project, group, old_base, old_sizes), 2
@@ -245,7 +264,7 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
         for part in ("1", "2"):
             chosen = shards.shard_groups(every, part)[0]
             run_cmd, _ = shards.part_command(
-                shard_project, chosen, chosen["checks"][0], base_cmd, None, 300, every
+                shard_project, chosen, chosen["checks"][0], base_cmd, None, 300
             )
             listed = (
                 shard_project / "coverage/shards" / part / "shard-files.txt"
@@ -257,24 +276,83 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     assert new_split == old_split
     assert log_lines(shard_project) == []
 
+    (shard_project / "pyproject.toml").write_text(orig_pyproject)
     chosen_1 = shards.shard_groups(every, "1")[0]
     fallback_cases: list[tuple[list[str], str, str]] = [
-        ([*base_cmd, "-k", "test_it"], "", ""),
-        (base_cmd, 'norecursedirs = ["extra"]\n', ""),
-        (base_cmd, "", 'collect_ignore = ["tests/check_c.py"]\n'),
-        ([*base_cmd, "-o", "python_files=test_*.py"], "", ""),
+        ([*base_cmd, "--doctest-modules"], orig_pyproject, ""),
+        (base_cmd, orig_pyproject + 'norecursedirs = ["extra"]\n', ""),
+        (
+            base_cmd,
+            orig_pyproject.replace('"check_*.py"', '"sub/spec_*.py"'),
+            "",
+        ),
+        (base_cmd, orig_pyproject, 'collect_ignore = ["tests/check_c.py"]\n'),
+        (
+            base_cmd,
+            orig_pyproject,
+            "def pytest_collect_file(file_path, parent): return None\n",
+        ),
+        ([*base_cmd, "-o", "python_files=test_*.py"], orig_pyproject, ""),
     ]
-    orig_pyproject = (shard_project / "pyproject.toml").read_text()
     orig_conftest = (shard_project / "conftest.py").read_text()
-    for cmd, extra_toml, extra_conftest in fallback_cases:
-        (shard_project / "pyproject.toml").write_text(orig_pyproject + extra_toml)
+    for cmd, toml_text, extra_conftest in fallback_cases:
+        (shard_project / "pyproject.toml").write_text(toml_text)
         (shard_project / "conftest.py").write_text(orig_conftest + extra_conftest)
         shards.part_command(
-            shard_project, chosen_1, chosen_1["checks"][0], cmd, None, 300, every
+            shard_project, chosen_1, chosen_1["checks"][0], cmd, None, 300
         )
         assert log_lines(shard_project) == ["collect"]
     (shard_project / "pyproject.toml").write_text(orig_pyproject)
     (shard_project / "conftest.py").write_text(orig_conftest)
+
+    nested = shard_project / "packages/api"
+    (nested / "tests").mkdir(parents=True)
+    (nested / "tests/test_nested.py").write_text("def test_nested():\n    assert 1\n")
+    assert (
+        shard_discovery.discovered_files(
+            shard_project, pytest_group("packages/api", [shard_gate(2)]), base_cmd
+        )
+        is None
+    )
+
+    (shard_project / "tests/fixtures").mkdir()
+    (shard_project / "tests/fixtures/test_sample.py").write_text(
+        "def test_sample():\n    assert 1\n"
+    )
+    _, dart_sizes, dart_ambiguous = shard_discovery.discover_files(shard_project, group)
+    assert not dart_ambiguous
+    assert "tests/fixtures/test_sample.py" not in dart_sizes
+    assert shard_discovery.discovered_files(shard_project, group, base_cmd) is None
+
+
+def test_stdlib_discovery_prunes_excluded_dirs_before_descending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    import shard_discovery
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_a.py").write_text("def test_a():\n    assert True\n")
+    (tmp_path / ".venv/lib/site-packages").mkdir(parents=True)
+    (tmp_path / ".venv/lib/site-packages/test_pkg.py").write_text(
+        "def test_pkg():\n    assert True\n"
+    )
+    visited: list[Path] = []
+    real_walk = os.walk
+
+    def track_walk(top: Path) -> Iterator[tuple[str, list[str], list[str]]]:
+        for root_str, dirnames, filenames in real_walk(top):
+            visited.append(Path(root_str))
+            yield root_str, dirnames, filenames
+
+    monkeypatch.setattr(os, "walk", track_walk)
+    found = shard_discovery.discovered_files(
+        tmp_path, pytest_group(".", [shard_gate(2)]), ["pytest"]
+    )
+    assert found is not None
+    assert list(found[1]) == ["tests/test_a.py"]
+    assert not any(".venv" in path.parts for path in visited)
 
 
 def test_hard_eng_tests_gate_uses_locked_pytest_environment() -> None:
