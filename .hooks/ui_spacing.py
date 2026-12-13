@@ -164,7 +164,7 @@ for (const [parent, own] of kids) {
           let lo = 0, hi = 0;
           for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
           const at = gist(kind[0]), roundedGaps = gaps.map((g) => Math.round(g));
-          report({ rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: pairSelectors(kind[lo + 1], kind[hi + 1], kind), axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
+          report({ rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: [locateOf(kind[lo + 1]), locateOf(kind[hi + 1])], axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
         }
       }
       start = i;
@@ -220,7 +220,7 @@ const linesOf = (el) => {
   const vertical = ["borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
   return Math.max(1, Math.round((b.height - vertical) / (parseFloat(t.s.lineHeight) || parseFloat(t.s.fontSize) * 1.2)));
 };
-const seenParts = new Set(), partCollision = new Map(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
+const seenParts = new Set(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
 const rounded = (v) => (v === null ? null : Math.round(v));
 const shownRect = (node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()].some((q) => q.width > 0); };
 const pictureLead = (el) => {
@@ -245,7 +245,7 @@ const largestText = (el) => {
 };
 for (const group of repeated) {
   for (const el of group) {
-    if (inline(info.get(el).s)) continue;
+    if (inline(info.get(el).s)) { noteSkip(el, "part-drift: inline element"); continue; }
     if (screenParts.length >= 60) { noteSkip(el, "part-drift: 60-part capture limit"); continue; }
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
     if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) { noteSkip(el, "part-drift: empty repeated part"); continue; }
@@ -254,9 +254,7 @@ for (const group of repeated) {
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;
     seenParts.add(sign);
-    const part = { key, at: gist(el), selector: selectorOf(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) };
-    disambiguate(partCollision, el, part);
-    screenParts.push(part);
+    screenParts.push({ key, at: gist(el), selector: ownPath(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
   }
 }
 const atRowEdge = (part, parts, side) => {
@@ -271,10 +269,18 @@ const byRowEdge = (parts, spec) => {
   const edge = parts.filter((part) => spec.of(part) <= LIMITS.scale_px && atRowEdge(part, parts, spec.side));
   return [edge, parts.filter((part) => !edge.includes(part))];
 };
-const driftOf = (parts, exact) => {
+const hasDrift = (parts) => {
+  for (const spec of PART_VALUES) {
+    let lo = Infinity, hi = -Infinity, count = 0;
+    for (const el of parts) { const v = spec.of(el); if (v !== null) { count++; if (v < lo) lo = v; if (v > hi) hi = v; } }
+    if (count > 1 && hi - lo > LIMITS.scale_px) return true;
+  }
+  return false;
+};
+const driftOf = (parts) => {
   const best = new Map();
   for (const spec of PART_VALUES) {
-    const read = exact && spec.exact ? spec.exact : spec.of;
+    const read = spec.exact || spec.of;
     let lo = Infinity, hi = -Infinity, count = 0;
     for (const el of parts) { const v = read(el); if (v !== null) { count++; if (v < lo) lo = v; if (v > hi) hi = v; } }
     if (count < 2 || hi - lo <= LIMITS.scale_px) continue;
@@ -299,14 +305,14 @@ for (const group of repeated) {
   const bySign = new Map();
   for (const part of group) if (!inline(info.get(part).s)) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);
   for (const built of bySign.values()) {
-    if (built.length < 2 || !driftOf(built).size) continue;
+    if (built.length < 2 || !hasDrift(built)) continue;
     const byShape = new Map();
     for (const part of built) byShape.set(kindOf(part), [...(byShape.get(kindOf(part)) || []), part]);
     for (const parts of byShape.values()) {
       if (parts.length < 2) continue;
-      for (const [what, hit] of driftOf(parts, true)) {
+      for (const [what, hit] of driftOf(parts)) {
         const at = gist(parts[0]), sideObj = hit.side ? { side: hit.side } : {};
-        report({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: pairSelectors(hit.loEl, hit.hiEl, parts), what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "part-drift", at, what, ...sideObj, values: hit.values });
+        report({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: [locateOf(hit.loEl), locateOf(hit.hiEl)], what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }, { rule: "part-drift", at, what, ...sideObj, values: hit.values });
       }
     }
   }
