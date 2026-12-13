@@ -54,16 +54,38 @@ SWIFT_XCODE_FORMS = [
         'let a = 1\nskipped = "YES"\n',
     ),
     ("ios/Runner.xctestplan", 'let a = 1\n"skippedTests" : [\n'),
+    ("ios/RunnerTests/Basic.swift", "@Test(.dis" + "abled())\nfunc a() {}\n"),
     ("ios/RunnerTests/Suite.swift", "@Suite(.dis" + "abled(if: ready))\nstruct A {}\n"),
+    (
+        "ios/RunnerTests/Closes.swift",
+        '@Test("closes )", .dis' + 'abled("later"))\nfunc a() {}\n',
+    ),
     ("ios/Runner/Comments.swift", "// first\n// second\nlet a = 1\n"),
+    ("ios/Runner/Docs.swift", "/// Opens.\n/// Twice.\nlet a = 1\n"),
 ]
 
 EXTRA_FORMS = [
     ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore\n"),
     ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore[16]\n"),
     ("app.py", "ok = 1\nx = 1  # pyre-fix" + "me[16]\n"),
-    ("pytest.ini", "[pytest]\nre" + "tries = 2\n"),
+    *(
+        (name, f"{table}\nminversion = '8'\nre" + f"tries{sign}2\n")
+        for name, table, sign in (
+            ("pyproject.toml", "[tool.pytest.ini_options]", " = "),
+            ("pyproject.toml", "[tool.pytest]", " = "),
+            ("pyproject.toml", "[ tool.pytest.ini_options ]", " = "),
+            ("pytest.ini", "[pytest]", " = "),
+            ("pytest.ini", "[pytest]", ": "),
+            ("setup.cfg", "[tool:pytest]", " = "),
+            ("pytest.toml", "[pytest]", " = "),
+            (".pytest.toml", "[pytest]", " = "),
+            (".pytest.ini", "[pytest]", " = "),
+        )
+    ),
     ("pyproject.toml", "[tool.pytest.ini_options]\nre" + "runs = 2\n"),
+    ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
+    ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
+    ("test/page_test.dart", "test('t', () {}, ski" + "p: offset);\n"),
     *(
         ("a.test.ts", f"{caller}.{form}(cond)('s', () => {{}});\n")
         for caller in ("it", "test", "describe")
