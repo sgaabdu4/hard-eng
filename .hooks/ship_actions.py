@@ -829,7 +829,12 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     print(f"Removed task worktree {shipment.root}", flush=True)
     git(coordinator, "update-ref", "-d", ref, shipment.head_sha)
     print(f"Removed local task branch {shipment.branch}", flush=True)
-    tidy(coordinator, shipment.merged_sha or shipment.base, used)
+    tidy(
+        coordinator,
+        shipment.merged_sha or shipment.base,
+        used,
+        removed=(shipment.root,),
+    )
     from temp_budget import remove_old_test_folders
 
     if note := remove_old_test_folders():
