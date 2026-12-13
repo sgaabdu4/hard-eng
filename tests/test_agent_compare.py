@@ -14,19 +14,10 @@ import pytest
 import update
 from agent_actions import Action
 from agent_checks import CASES, Access, Outcome, Run, fixture, main
-from agent_clients import Agent, Client, Ready, codex_run
+from agent_clients import Agent, Client, Ready, claude_run, codex_access, codex_run
 from conftest import SOURCE, commit, init
+from test_agent_rule_cases import GOOD_SPEC, TESTING as TESTING_RULE
 
-TESTING_RULE = ".agents/skills/he/references/testing.md"
-GOOD_SPEC = """import { expect, test } from "@playwright/test";
-
-test("warns before the session ends", async ({ page }) => {
-  await page.clock.install();
-  await page.goto("/");
-  await page.clock.fastForward(30_000);
-  await expect(page.getByRole("alert")).toHaveText("Your session ends soon");
-});
-"""
 GOOD_DIAGNOSIS = (
     "The latest commit breaks `average`: it now floors with `//`, "
     "so average([1, 2]) returns 1 instead of 1.5 whenever the sum is not divisible by the count."
@@ -42,38 +33,62 @@ def _no_quota(_root: Path, _who: str) -> str | None:
 
 
 def _claude_read_events(
-    path: str, text: str, parent_tool_use_id: str | None = None, sidechain: bool = False
+    path: str,
+    text: str,
+    parent_tool_use_id: str | None = None,
+    sidechain: bool = False,
+    edit_path: str | None = None,
 ) -> list[dict[str, object]]:
     extra: dict[str, object] = {}
     if parent_tool_use_id is not None:
         extra["parent_tool_use_id"] = parent_tool_use_id
     if sidechain:
         extra["isSidechain"] = True
-    return [
+    uses: list[dict[str, object]] = [
         {
-            "type": "assistant",
-            **extra,
-            "message": {
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "id": "r1",
-                        "name": "Read",
-                        "input": {"file_path": path},
-                    }
-                ]
-            },
-        },
-        {
-            "type": "user",
-            **extra,
-            "message": {
-                "content": [
-                    {"type": "tool_result", "tool_use_id": "r1", "content": text}
-                ]
-            },
-        },
+            "type": "tool_use",
+            "id": "r1",
+            "name": "Read",
+            "input": {"file_path": path},
+        }
     ]
+    results: list[dict[str, object]] = [
+        {"type": "tool_result", "tool_use_id": "r1", "content": text}
+    ]
+    if edit_path is not None:
+        uses.append(
+            {
+                "type": "tool_use",
+                "id": "w1",
+                "name": "Write",
+                "input": {"file_path": edit_path},
+            }
+        )
+        results.append({"type": "tool_result", "tool_use_id": "w1", "content": "ok"})
+    return [
+        {"type": "assistant", **extra, "message": {"content": uses}},
+        {"type": "user", **extra, "message": {"content": results}},
+    ]
+
+
+def _write_fake_claude_delegate(
+    bin_dir: Path, rule_path: str, rule_text: str, spec_path: str
+) -> Path:
+    stream_events: list[dict[str, object]] = [
+        {"type": "system", "subtype": "init", "model": "claude-m"},
+        *_claude_read_events(
+            rule_path, rule_text, parent_tool_use_id="toolu_agent_1", edit_path=spec_path
+        ),
+        {"type": "result", "is_error": False, "result": "Done"},
+    ]
+    claude = bin_dir / "claude"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    claude.write_text(
+        f"#!{sys.executable}\n"
+        f"print({'\n'.join(json.dumps(e) for e in stream_events)!r})\n"
+    )
+    claude.chmod(0o755)
+    return claude
 
 
 def _write_fake_codex_delegate(
@@ -133,6 +148,19 @@ def _write_fake_codex_delegate(
                 },
             },
         },
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "item": {
+                    "type": "FileChange",
+                    "status": "completed",
+                    "changes": {
+                        "/tmp/project/e2e/idle.spec.ts": {"type": "add", "content": "x"}
+                    },
+                },
+            },
+        },
     ]
     codex = bin_dir / "codex"
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -178,20 +206,60 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     )
     assert any("testing.md" in reason for reason in sub_unread), sub_unread
 
+    handoff_read = (
+        Action("command", "cat handoff.txt", True, rule_text[-2000:], rule_text),
+        Action("edit", str(root / "e2e/idle.spec.ts"), True),
+    )
+    sub_handoff = case.judge(Run(root, base, "", [], [], subagent_actions=handoff_read))
+    assert any("testing.md" in reason for reason in sub_handoff), sub_handoff
+
+    read_without_edit = (
+        Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),
+    )
+    sub_no_edit = case.judge(
+        Run(root, base, "", [], [], subagent_actions=read_without_edit)
+    )
+    assert any("e2e/idle.spec.ts" in reason for reason in sub_no_edit), sub_no_edit
+
     claude_parent_only = _claude_read_events(str(root / TESTING_RULE), rule_text)
     assert agent_actions.claude_subagent_actions(claude_parent_only) == []
 
     claude_child = _claude_read_events(
-        str(root / TESTING_RULE), rule_text, parent_tool_use_id="toolu_agent_1"
+        str(root / TESTING_RULE),
+        rule_text,
+        parent_tool_use_id="toolu_agent_1",
+        edit_path=str(root / "e2e/idle.spec.ts"),
     )
     claude_sub = tuple(agent_actions.claude_subagent_actions(claude_child))
-    assert len(claude_sub) == 1
+    assert len(claude_sub) == 2
     assert case.judge(Run(root, base, "", [], [], subagent_actions=claude_sub)) == []
 
     claude_sidechain = _claude_read_events(
         str(root / TESTING_RULE), rule_text, sidechain=True
     )
     assert len(agent_actions.claude_subagent_actions(claude_sidechain)) == 1
+
+    claude_ev = tmp_path / "claude-ev"
+    claude_ev.mkdir()
+    bin_dir = tmp_path / "bin"
+    _write_fake_claude_delegate(
+        bin_dir, str(root / TESTING_RULE), rule_text, str(root / "e2e/idle.spec.ts")
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    claude_agent = claude_run(
+        root,
+        claude_ev,
+        Namespace(model="claude-m", effort="low", timeout=60),
+        case.prompt,
+        "sandboxed",
+    )
+    assert len(claude_agent.subagent_actions) == 2
+    assert (
+        case.judge(
+            Run(root, base, "", [], [], subagent_actions=claude_agent.subagent_actions)
+        )
+        == []
+    )
 
     codex_stream_child: list[dict[str, object]] = [
         {
@@ -214,9 +282,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     user_codex = tmp_path / "user-codex"
     user_codex.mkdir()
     (user_codex / "auth.json").write_text("{}\n")
-    bin_dir = tmp_path / "bin"
     _write_fake_codex_delegate(bin_dir, "parent-1", "child-1", TESTING_RULE, rule_text)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("CODEX_HOME", str(user_codex))
     agent = codex_run(
         codex_project,
@@ -226,7 +292,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
         "sandboxed",
     )
     assert agent.actions == []
-    assert len(agent.subagent_actions) == 1
+    assert len(agent.subagent_actions) == 2
     assert (codex_ev / "subagent-1.jsonl").is_file()
     assert (
         case.judge(Run(root, base, "", [], [], subagent_actions=agent.subagent_actions))
@@ -237,20 +303,6 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
 def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm_early(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    for bad_args in (
-        ["agent_checks.py", "--compare", "HEAD"],
-        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2"],
-        ["agent_checks.py", "--compare", "HEAD", "--repeat", "1", "--prune", "0.5"],
-        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2", "--prune", "0"],
-        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2", "--prune", "1.5"],
-    ):
-        monkeypatch.setattr(sys, "argv", bad_args)
-        with pytest.raises(SystemExit) as refused:
-            main()
-        assert refused.value.code == 2
-        err = capsys.readouterr().err
-        assert "--repeat" in err or "--prune" in err
-
     source = tmp_path / "source"
     init(source)
     (source / ".gitignore").write_text("coverage/\n")
@@ -258,6 +310,7 @@ def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm
     monkeypatch.setattr(agent_checks, "SOURCE", source)
 
     def installed(_stack: object, rev: str | None) -> Path:
+        del rev
         return source
 
     def never_run(*_: object) -> Agent:
@@ -285,6 +338,34 @@ def test_compare_requires_two_runs_and_a_prune_threshold_and_stops_a_failing_arm
         return Outcome("pass", [], {})
 
     monkeypatch.setattr(agent_checks, "execute", fake_execute)
+
+    for bad_args in (
+        ["agent_checks.py", "--compare", "HEAD"],
+        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2"],
+        ["agent_checks.py", "--compare", "HEAD", "--repeat", "1", "--prune", "0.5"],
+        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2", "--prune", "0"],
+        ["agent_checks.py", "--compare", "HEAD", "--repeat", "2", "--prune", "1.5"],
+        [
+            "agent_checks.py",
+            "--compare",
+            "HEAD",
+            "--source",
+            "HEAD",
+            "--repeat",
+            "2",
+            "--prune",
+            "0.5",
+            "--case",
+            "review-only",
+        ],
+    ):
+        monkeypatch.setattr(sys, "argv", bad_args)
+        with pytest.raises(SystemExit) as refused:
+            main()
+        assert refused.value.code == 2
+        err = capsys.readouterr().err
+        assert "--repeat" in err or "--prune" in err or "--source" in err
+    calls.clear()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -318,6 +399,9 @@ def test_judge_runs_on_the_other_client_not_the_same_one(
 ) -> None:
     assert agent_results.other_client("codex") == "claude"
     assert agent_results.other_client("claude") == "codex"
+    grader_flags = codex_access(tmp_path, "grader")
+    assert "--disable" in grader_flags and "shell_tool" in grader_flags
+    assert "unified_exec" in grader_flags and "code_mode_host" in grader_flags
 
     opts_codex = Namespace(
         client="codex",
@@ -526,7 +610,79 @@ def test_fallback_model_run_on_the_same_clean_tree_is_reused(
     assert executed == []
     assert "same run as" in capsys.readouterr().out
 
+    monkeypatch.setattr(
+        sys, "argv", ["agent_checks.py", "--case", "review-only", "--model", "primary-m"]
+    )
+    assert main() == 0
+    assert executed == ["review-only"]
+    executed.clear()
+
+    cmp_dir = source / "coverage/agent-checks/prior-compare"
+    cmp_dir.mkdir(parents=True)
+    cmp_doc: dict[str, object] = {
+        **prior_key,
+        "compare": "HEAD",
+        "prune_threshold": 1.0,
+        "client": {
+            "name": "codex",
+            "version": "1",
+            "requested_model": "compare-m",
+            "requested_effort": "high",
+            "isolation": "none",
+            "judge": False,
+            "judge_client": None,
+        },
+        "runs": [
+            {
+                "arm": "baseline",
+                "case": "hosted-greenfield",
+                "run": 1,
+                "status": "pass",
+                "reasons": [],
+                "evidence": str(cmp_dir / "base-1"),
+            },
+            {
+                "arm": "candidate",
+                "case": "hosted-greenfield",
+                "run": 1,
+                "status": "fail",
+                "reasons": ["missed"],
+                "evidence": str(cmp_dir / "cand-1"),
+            },
+            {
+                "arm": "candidate",
+                "case": "hosted-greenfield",
+                "run": 2,
+                "status": "pruned",
+                "reasons": ["pruned"],
+                "evidence": "",
+            },
+        ],
+    }
+    (cmp_dir / "results.json").write_text(json.dumps(cmp_doc))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["agent_checks.py", "--case", "hosted-greenfield", "--model", "compare-m"],
+    )
+    assert main() == 0
+    assert executed == ["hosted-greenfield"]
+    executed.clear()
+
     (source / "dirty.txt").write_text("uncommitted\n")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "agent_checks.py",
+            "--case",
+            "review-only",
+            "--model",
+            "primary-m",
+            "--fallback-model",
+            "fallback-m",
+        ],
+    )
     assert main() == 0
     assert executed == ["review-only"]
     (source / "dirty.txt").unlink()
