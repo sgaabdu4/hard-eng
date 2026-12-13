@@ -80,6 +80,7 @@ def name_reads(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     body: str,
+    css: str = "",
 ) -> int:
     seen: list[str] = []
 
@@ -87,7 +88,7 @@ def name_reads(
         seen.append(str(args[0]))
 
     monkeypatch.setattr(Site, "log_message", record)
-    measure_html(tmp_path, site, browser, COUNT_NAME_READS + body)
+    measure_html(tmp_path, site, browser, COUNT_NAME_READS + body, css)
     return sum("/read-name" in line for line in seen)
 
 
@@ -117,3 +118,174 @@ def test_an_accent_colours_finding_names_at_most_eight_of_its_colours(
     [finding] = found(measure_html(tmp_path, site, browser, body), "accent-colours")
     assert finding["colours"] == 11
     assert len(cast(list[object], finding["which"])) == 8
+
+
+TABLE_CSS = (
+    "table{border-collapse:collapse;table-layout:fixed;width:600px}"
+    "th,td{text-align:left;padding:4px 0;font-weight:400;vertical-align:top}"
+)
+LIST_CSS = (
+    ".head,.rows li{display:flex}.head span,.rows li>div{width:200px}"
+    ".rows{list-style:none;margin:0;padding:0}.cell{display:flex;align-items:center;gap:12px}"
+    ".icon{width:24px;height:24px;background:#ccc;flex:none}"
+)
+LEAD_CSS = (
+    ".item{display:flex;gap:12px}.tile{flex:none;width:32px;height:32px;background:#c9d6ea}"
+    ".text{line-height:24px}"
+)
+CARD_CSS = (
+    ".card{border:1px solid #ccc;border-radius:8px;padding:16px;min-height:80px;"
+    "margin-bottom:12px;background:#fff}.fit{width:260px}"
+)
+
+
+ALIGNMENT_CASES = {
+    "cell-baseline": (
+        (
+            "<table><tr><th>Name</th><th>Owner</th></tr>"
+            '<tr><td name="left-cell">Ann</td><td name="right-cell">Bo</td></tr></table>'
+        ),
+        TABLE_CSS + "td:nth-child(2){padding-top:7px}",
+    ),
+    "column-edge": (
+        (
+            '<table><tr><th>Name</th><th name="col-head">Owner</th></tr>'
+            '<tr><td>Ann</td><td name="col-cell">Bo</td></tr></table>'
+        ),
+        TABLE_CSS + "td:nth-child(2){padding-left:4px}",
+    ),
+    "column-edge-align": (
+        (
+            '<table><tr><th>Name</th><th name="col-head">Total</th></tr>'
+            '<tr><td>Ann</td><td name="col-cell">9</td></tr></table>'
+        ),
+        TABLE_CSS + "td:nth-child(2){text-align:right}",
+    ),
+    "list-header-edge": (
+        (
+            '<div class=head><span name="head-col">Name</span><span>Role</span></div>'
+            '<ul class=rows><li><div name="row-col" class=cell><span class=icon></span>'
+            "<span>Ann</span></div><div>Admin</div></li>"
+            "<li><div class=cell><span class=icon></span><span>Bo</span></div>"
+            "<div>Lead</div></li></ul>"
+        ),
+        LIST_CSS,
+    ),
+    "leading-align": (
+        (
+            '<div class=item><span name="lead-tile" class=tile style="margin-top:14px" '
+            'aria-hidden=true></span><div name="lead-copy" class=text>'
+            "<div>Fix the build</div><div>Due Monday</div><div>Owned by Ann</div></div></div>"
+        ),
+        LEAD_CSS,
+    ),
+    "stacked-card-edges": (
+        (
+            '<div name="top-card" class="card fit">Short summary</div>'
+            '<div name="bottom-card" class="card">Full width card</div>'
+        ),
+        CARD_CSS,
+    ),
+}
+
+ALIGNMENT_PAIR = {
+    "cell-baseline": (
+        "Bo",
+        'td[name="right-cell"]',
+        "with",
+        "Ann",
+        'td[name="left-cell"]',
+        1,
+    ),
+    "column-edge": (
+        "Bo",
+        'td[name="col-cell"]',
+        "with",
+        "Owner",
+        'th[name="col-head"]',
+        1,
+    ),
+    "column-edge-align": (
+        "9",
+        'td[name="col-cell"]',
+        "with",
+        "Total",
+        'th[name="col-head"]',
+        1,
+    ),
+    "list-header-edge": (
+        "Name",
+        'span[name="head-col"]',
+        "with",
+        "Ann",
+        'div[name="row-col"]',
+        1,
+    ),
+    "leading-align": (
+        "Fix the build",
+        'div[name="lead-copy"]',
+        "lead",
+        "span",
+        'span[name="lead-tile"]',
+        2,
+    ),
+    "stacked-card-edges": (
+        "Full width card",
+        'div[name="bottom-card"]',
+        "above",
+        "Short summary",
+        'div[name="top-card"]',
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ALIGNMENT_CASES)
+def test_paired_alignment_findings_name_both_elements_selectors_values_and_limit(
+    tmp_path: Path, site: str, browser: ModuleType, case: str
+) -> None:
+    body, css = ALIGNMENT_CASES[case]
+    rule = "column-edge" if case.startswith("column-edge") else case
+    [item] = found(measure_html(tmp_path, site, browser, body, css), rule)
+    at, sel, other_key, other, other_sel, limit = ALIGNMENT_PAIR[case]
+    assert (item["at"], item["selector"]) == (at, sel)
+    assert (item[other_key], item[f"{other_key}_selector"]) == (other, other_sel)
+    assert item["limit"] == limit
+    if case == "cell-baseline":
+        lo, hi = cast(list[float], item["baselines"])
+        assert 2.5 < hi - lo < 3.5
+    elif case.startswith("column-edge"):
+        lo, hi = cast(list[int], item["values"])
+        assert hi - lo == 4 if case == "column-edge" else hi > lo
+    elif case == "list-header-edge":
+        assert cast(int, item["row"]) - cast(int, item["header"]) > 1
+    elif case == "leading-align":
+        lead_top, line_top = cast(list[int], item["values"])
+        assert lead_top - line_top == item["top"]
+    else:
+        left_edges = cast(list[int], item["left_edges"])
+        right_edges = cast(list[int], item["right_edges"])
+        assert abs(left_edges[0] - left_edges[1]) == item["left"]
+        assert abs(right_edges[0] - right_edges[1]) == item["right"]
+
+
+def test_clean_aligned_and_spaced_pages_compute_no_selector(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = (
+        "<table><tr><th>Name</th><th>Owner</th></tr>"
+        "<tr><td>Ann</td><td>Bo</td></tr></table>"
+        "<div class=head><span>Name</span><span>Role</span></div>"
+        "<ul class=rows><li><div>Ann</div><div>Admin</div></li>"
+        "<li><div>Bo</div><div>Lead</div></li></ul>"
+        "<div class=item><span class=tile aria-hidden=true></span>"
+        "<div class=text><div>Fix the build</div><div>Due Monday</div>"
+        "<div>Owned by Ann</div></div></div>"
+        '<div class="card">Card one</div><div class="card">Card two</div>'
+        '<section style="margin-top:16px">'
+        '<div style="height:20px;background:#eee">A</div>'
+        '<div style="margin-top:8px;height:20px;background:#eee">B</div>'
+        '<div style="margin-top:8px;height:20px;background:#eee">C</div></section>'
+    )
+    css = TABLE_CSS + LIST_CSS + LEAD_CSS + CARD_CSS
+    assert name_reads(tmp_path, site, browser, monkeypatch, body, css) == 0
