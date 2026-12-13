@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, json_record, keep
+from project_files import GIT_LISTING, KEPT, json_record, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -570,11 +570,10 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
 
 
 def _has_shipping_policy(root: Path) -> bool:
-    def read() -> bool:
-        record = json_record(root / "hard-eng.gates.json")
-        return isinstance(record.get("shipping"), dict) if record else False
-
-    return keep("records", ("has_shipping", str(root)), read)
+    if "records" in KEPT and (key := ("has_shipping", str(root))) in KEPT["records"]:
+        return bool(KEPT["records"][key])
+    record = json_record(root / "hard-eng.gates.json")
+    return isinstance(record.get("shipping"), dict) if record else False
 
 
 def _validate_shipping(

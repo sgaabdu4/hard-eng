@@ -20,6 +20,7 @@ from dependency_graph import (
 from generated_marks import LISTED, generated_sources, line_counts, listed_with_blobs
 from project_files import (
     GIT_LISTING,
+    KEPT,
     SOURCE_FILE,
     biome_formatters,
     group_locks,
@@ -924,8 +925,8 @@ def load_groups(
 
     validate_documents(root)
     config = parse_config(kept_text(root / "hard-eng.gates.json"))
-    has_shipping = isinstance(config.get("shipping"), dict)
-    keep("records", ("has_shipping", str(root)), lambda: has_shipping)
+    if "records" in KEPT:
+        KEPT["records"][("has_shipping", str(root))] = "shipping" in config
     if config.get("scan_git_history", True) is not True:
         raise ValueError(
             "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "
