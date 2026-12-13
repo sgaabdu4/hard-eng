@@ -355,6 +355,20 @@ def shard_command(
     return part_command(ROOT, group, gate, command, coverage, timeout)
 
 
+def after_run(
+    group: Group, gate: Gate, command: list[str], timeout: float, rerun: bool
+) -> None:
+    """Keep a shard part's reports, and run the changed test files of a passing full tests run again behind UTC."""
+    if gate.get("part"):
+        from shards import keep_reports
+
+        keep_reports(ROOT, group, gate)
+    if rerun:
+        from zone_rerun import rerun_behind_utc
+
+        rerun_behind_utc(ROOT, group, gate, command, timeout)
+
+
 def prepared_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> list[str]:
@@ -527,10 +541,13 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        if gate.get("part"):
-            from shards import keep_reports
-
-            keep_reports(ROOT, group, gate)
+        after_run(
+            group,
+            gate,
+            command,
+            timeout,
+            tests and not (result.returncode or related_base),
+        )
         unfixed = bool(
             scanner
             and report_path is not None
@@ -548,10 +565,6 @@ def run_limited_gate(
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
-        if tests and not result.returncode and not related_base:
-            from zone_rerun import rerun_behind_utc
-
-            rerun_behind_utc(ROOT, group, gate, command, timeout)
         line = gate_status_line(
             (group, gate),
             (result.returncode, unfixed),
