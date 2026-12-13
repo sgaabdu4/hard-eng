@@ -477,6 +477,8 @@ def generated_tools(
         ["bash", "-c", 'bun() { printf "%s\\n" "$*"; }\n' + checks["run"]],
         env={
             **os.environ,
+            "MISE_CACHE_HIT": "",
+            "NATIVE_CACHE_HIT": "",
             "SDK_TOOLS": " ".join(impact_tools(root, selected))
             if selected is not None
             else fallback,
@@ -980,8 +982,10 @@ def test_generated_tools_ignores_hosting_mise_cache_hit_env(
         [
             sys.executable,
             "-c",
-            "import os, sys; sys.path.insert(0, sys.argv[1]); import conftest; "
-            "print([k for k in ('MISE_CACHE_HIT', 'NATIVE_CACHE_HIT', 'HARD_ENG_NATIVE_DATA_DIR') if k in os.environ])",
+            (
+                "import os, sys; sys.path.insert(0, sys.argv[1]); import conftest; "
+                "print([k for k in ('MISE_CACHE_HIT', 'NATIVE_CACHE_HIT', 'HARD_ENG_NATIVE_DATA_DIR') if k in os.environ])"
+            ),
             str(SOURCE / "tests"),
         ],
         env={
