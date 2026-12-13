@@ -10,6 +10,7 @@ from conftest import commit, git, init
 from switch_off_forms import (
     ASSERTS,
     COMMENT_BLOCKS,
+    DART_SKIP_ARG_REFUSAL,
     JS_CHAINED_FORMS,
     JS_CONDITIONAL_CALLERS,
     JS_CONDITIONAL_FORMS,
@@ -22,6 +23,7 @@ from switch_off_forms import (
     SWIFT_SWITCH_OFFS,
     SWITCHES,
     TEST_FLAGS,
+    TS_SKIP_REFUSALS,
 )
 
 FINDING = re.compile(r"([^\s;]+:\d+) (?:adds|holds) ([^;\n]+)")
@@ -43,9 +45,8 @@ FORMS = [
 
 EXTRA_FORMS = [
     ("pyproject.toml", "[tool.pytest.ini_options]\nre" + "runs = 2\n"),
-    ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
-    ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
-    ("test/page_test.dart", "test('t', () {}, ski" + "p: offset);\n"),
+    *TS_SKIP_REFUSALS,
+    DART_SKIP_ARG_REFUSAL,
     ("ios/Runner/Comments.swift", "// first\n// second\nlet a = 1\n"),
     ("ios/Runner/Docs.swift", "/// Opens.\n/// Twice.\nlet a = 1\n"),
 ]

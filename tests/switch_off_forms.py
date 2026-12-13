@@ -492,3 +492,12 @@ SWIFT_DISABLED_CASES = [
     ('@Test("opens (")\nfunc a() {}\nButton(a).disabled(busy)\n', False),
     ('@Test(".dis' + 'abled(true) blocks")\nfunc a() {}\n', False),
 ]
+
+TS_SKIP_REFUSALS = (
+    ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
+    ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
+)
+DART_SKIP_ARG_REFUSAL = (
+    "test/page_test.dart",
+    "test('t', () {}, ski" + "p: offset);\n",
+)

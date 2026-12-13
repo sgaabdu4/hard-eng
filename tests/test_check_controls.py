@@ -298,7 +298,7 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
                     "-c",
                     "print('ran-docs')",
                     "--project",
-                    "pkg",
+                    "./pkg",
                 ],
             },
             {
