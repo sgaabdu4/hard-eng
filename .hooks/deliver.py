@@ -76,6 +76,11 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     updating.add_argument(
         "--apply", action="store_true", help="Run inside the supervising update process"
     )
+    updating.add_argument(
+        "--take-update",
+        action="store_true",
+        help="Take the update's lines on overlapping merged-skill conflicts",
+    )
     add_parser(
         "update-pr",
         help="Push the prepared Hard Eng update branch, open its PR and merge it once its checks pass; --no-merge prints the merge command instead",

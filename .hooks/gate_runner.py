@@ -923,7 +923,7 @@ def main() -> int:
     } & set(sys.argv[1:]):
         return pre_push()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(apply=False, merge=True)
+    parser.set_defaults(apply=False, merge=True, take_update=False)
     commands = parser.add_subparsers(dest="command", required=True)
     checks = add_shard_option(
         add_language_filters(
@@ -963,7 +963,7 @@ def main() -> int:
     if args.command in {"update", "update-pr"}:
         from update_runner import update_main
 
-        return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
+        return update_main(ROOT, args)
     from deliver import DELIVER_COMMANDS
 
     if args.command in DELIVER_COMMANDS:

@@ -483,26 +483,6 @@ def prepare_hook(root: Path) -> tuple[Path, str]:
     return target, launcher
 
 
-def validate_destinations(root: Path, changes: dict[str, str], hook: Path) -> None:
-    from update import retired_link
-
-    for name in (*changes, os.path.relpath(hook, root)):
-        target = root / name
-        for path in (target, *target.parents):
-            if path == root:
-                break
-            if (path == hook and path.is_symlink()) or retired_link(root, path):
-                continue
-            if path.is_symlink():
-                raise ValueError(
-                    f"{path.relative_to(root)} is a symlink; preserve it and ask before changing it"
-                )
-            if path.exists() and (
-                not path.is_file() if path == target else not path.is_dir()
-            ):
-                raise ValueError(f"Conflicting destination {path.relative_to(root)}")
-
-
 def configure_workflows(root: Path, config: GateConfig) -> None:
     from ci_setup import add_workflow_checks
 
@@ -620,7 +600,12 @@ STACK_SKILLS = {
 
 
 def scaffold_changes(
-    root: Path, previous: Path | None, unused: set[str], replace: bool = False
+    root: Path,
+    previous: Path | None,
+    unused: set[str],
+    replace: bool = False,
+    take_update: bool = False,
+    replaced: dict[str, str] | None = None,
 ) -> dict[str, str]:
     from local_edits import resolve_scaffold_edit
     from update import retired_parent, scaffold_files, without_skills
@@ -632,7 +617,15 @@ def scaffold_changes(
     for name, content in list(changes.items()):
         target = root / name
         if not replace and not retired_parent(root, name) and target.exists():
-            changes[name] = resolve_scaffold_edit(root, name, target, previous, content)
+            changes[name] = resolve_scaffold_edit(
+                root,
+                name,
+                target,
+                previous,
+                content,
+                take_update=take_update,
+                replaced=replaced,
+            )
     return changes
 
 
@@ -659,31 +652,6 @@ def prepare_skill_links(root: Path, unused: set[str]) -> dict[str, str]:
                 raise ValueError(f"Conflicting skills directory: {parent}")
         links[name] = os.path.relpath(target, link.parent)
     return links
-
-
-def configure_ignores(root: Path, changes: dict[str, str]) -> None:
-    ignores = (
-        (root / ".gitignore").read_text() if (root / ".gitignore").exists() else ""
-    )
-    ignores = "".join(
-        line
-        for line in ignores.splitlines(keepends=True)
-        if line.strip().strip("/") not in {".codebase-memory", ".context-mode"}
-    )
-    for pattern in (
-        ".git/",
-        "__pycache__/",
-        ".hard-eng/",
-        ".claude/worktrees/",
-        "coverage/",
-        ".coverage",
-        ".coverage.*",
-    ):
-        if pattern not in ignores.splitlines():
-            ignores += (
-                ("" if not ignores or ignores.endswith("\n") else "\n") + pattern + "\n"
-            )
-    changes[".gitignore"] = ignores
 
 
 def retired_config(root: Path) -> GateConfig | None:
@@ -764,7 +732,11 @@ def install_record(root: Path, unused: set[str], changes: dict[str, str]) -> Non
 
 
 def plan_install(
-    root: Path, previous: Path | None = None, replace: bool = False
+    root: Path,
+    previous: Path | None = None,
+    replace: bool = False,
+    take_update: bool = False,
+    replaced: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], Path, str, list[str]]:
     if root == SOURCE:
         raise ValueError(
@@ -782,14 +754,18 @@ def plan_install(
     retired = retire_appwrite_cli(root, SOURCE, previous)
     services = integrated_services(root, files := repository_files(root))
     unused = {skill for skill, name in STACK_SKILLS.items() if name not in services}
-    changes = scaffold_changes(root, previous, unused, replace)
-    retired += configure_instructions(root, SOURCE, previous, changes)
-    retired += configure_hooks(root, changes)
+    changes = scaffold_changes(root, previous, unused, replace, take_update, replaced)
+    retired += configure_instructions(
+        root, SOURCE, previous, changes
+    ) + configure_hooks(root, changes)
     from update import local_settings, old_generation
 
     local_settings(root)
-    retired += old_generation(root, changes)
-    retired += configure_mcp(root, changes, services, files)
+    from local_edits import configure_ignores, validate_destinations
+
+    retired += old_generation(root, changes) + configure_mcp(
+        root, changes, services, files
+    )
     configure_ignores(root, changes)
     install_record(root, unused, changes)
     generated = (
@@ -945,6 +921,11 @@ if __name__ == "__main__":
         help="With --plan, plan as if every differing scaffold file were replaced",
     )
     parser.add_argument(
+        "--take-update",
+        action="store_true",
+        help="With --plan, take the update's lines on overlapping merged-skill conflicts",
+    )
+    parser.add_argument(
         "--plan",
         action="store_true",
         help="Print the installation plan without writing files",
@@ -955,8 +936,13 @@ if __name__ == "__main__":
     try:
         args = parser.parse_args()
         if args.plan:
+            replaced: dict[str, str] = {}
             changes, links, hook, launcher, retired = plan_install(
-                args.repository.resolve(), args.previous_source, args.replace_scaffold
+                args.repository.resolve(),
+                args.previous_source,
+                args.replace_scaffold,
+                args.take_update,
+                replaced,
             )
             hook_plan = {
                 "path": os.path.relpath(hook, args.repository.resolve()),
@@ -971,16 +957,19 @@ if __name__ == "__main__":
                     args.repository.resolve(), args.previous_source
                 )
             )
-            print(
-                json.dumps(
-                    {
-                        "files": {**changes, **dict.fromkeys(retired), **chain},
-                        "links": links,
-                        "hook": hook_plan,
-                    }
-                )
-            )
+            payload: dict[str, object] = {
+                "files": {**changes, **dict.fromkeys(retired), **chain},
+                "links": links,
+                "hook": hook_plan,
+            }
+            if replaced:
+                payload["replaced"] = replaced
+            print(json.dumps(payload))
         else:
+            if args.take_update:
+                raise ValueError(
+                    "--take-update can only be used with --plan on an installed repository"
+                )
             if args.new:
                 from new_project import create
 
