@@ -3,6 +3,7 @@
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, cast
 
@@ -55,6 +56,36 @@ def _worktrees(repo: Path) -> list[str]:
         for line in git(repo, "worktree", "list", "--porcelain").splitlines()
         if line.startswith("worktree ")
     ]
+
+
+def _wrap_run_in_group(
+    monkeypatch: pytest.MonkeyPatch,
+    on_call: Callable[[list[str], Path | str | None], None],
+) -> None:
+    real_run = regression_red.run_in_group
+
+    def wrapped(
+        cmd: list[str],
+        *,
+        timeout: float | None,
+        cwd: Path | str | None = None,
+        env: dict[str, str] | None = None,
+        stdout: int | IO[str] | None = None,
+        stderr: int | IO[str] | None = None,
+        errors: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        on_call(cmd, cwd)
+        return real_run(
+            cmd,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            stdout=stdout,
+            stderr=stderr,
+            errors=errors,
+        )
+
+    monkeypatch.setattr(regression_red, "run_in_group", wrapped)
 
 
 def _setup_calc_fix(
@@ -161,30 +192,7 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x * 2\n")
     commit(repository, "param fix")
     ran_cmds: list[list[str]] = []
-    real_run = regression_red.run_in_group
-
-    def spy_run(
-        cmd: list[str],
-        *,
-        timeout: float | None,
-        cwd: Path | str | None = None,
-        env: dict[str, str] | None = None,
-        stdout: int | IO[str] | None = None,
-        stderr: int | IO[str] | None = None,
-        errors: str | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        ran_cmds.append(cmd)
-        return real_run(
-            cmd,
-            timeout=timeout,
-            cwd=cwd,
-            env=env,
-            stdout=stdout,
-            stderr=stderr,
-            errors=errors,
-        )
-
-    monkeypatch.setattr(regression_red, "run_in_group", spy_run)
+    _wrap_run_in_group(monkeypatch, lambda cmd, _cwd: ran_cmds.append(cmd))
     param_problems = regression_red.regression_red_problems(
         repository, base, groups, ran=RAN_ROOT
     )
@@ -244,28 +252,14 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
 
     vendor_seen: list[str] = []
     real_run = regression_red.run_in_group
-
-    def inspect_run(
-        cmd: list[str],
-        *,
-        timeout: float | None,
-        cwd: Path | str | None = None,
-        env: dict[str, str] | None = None,
-        stdout: int | IO[str] | None = None,
-        stderr: int | IO[str] | None = None,
-        errors: str | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        if cwd is not None and (Path(cwd) / "vendor/lib.py").is_file():
+    _wrap_run_in_group(
+        monkeypatch,
+        lambda _cmd, cwd: (
             vendor_seen.append((Path(cwd) / "vendor/lib.py").read_text())
-        return real_run(
-            cmd,
-            timeout=timeout,
-            cwd=cwd,
-            env=env,
-            stdout=stdout,
-            stderr=stderr,
-            errors=errors,
-        )
+            if cwd is not None and (Path(cwd) / "vendor/lib.py").is_file()
+            else None
+        ),
+    )
 
     reads: list[set[str]] = []
     real_history = plan_order.read_history
@@ -277,7 +271,6 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         return real_history(root, point, paths)
 
     monkeypatch.setattr(plan_order, "read_history", counted_history)
-    monkeypatch.setattr(regression_red, "run_in_group", inspect_run)
     with project_files.keeping("references"):
         plan_order.order_problem(repository, base)
         assert len(reads) == 1
@@ -464,7 +457,7 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "testTax",
     )
     assert spm_built is not None
-    assert spm_built[0][-3:] == ["test", "--filter", "CartTaxTests/testTax"]
+    assert spm_built[0][-3:] == ["test", "--filter", r"CartTaxTests/testTax(\(\))?$"]
 
     ios_group = cast(Group, {"path": "ios", "language": "swift", "checks": []})
     ios_gate = cast(
@@ -709,17 +702,6 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
         ) in (
             (True, False, None, None, True, none_late, None, False, {"./tests": False}),
             (False, True, None, None, True, none_late, None, False, {"./tests": False}),
-            (
-                False,
-                False,
-                "2",
-                None,
-                True,
-                none_late,
-                None,
-                True,
-                {"./tests@shard": False},
-            ),
             (False, False, "merge", None, True, none_late, None, True, empty_settled),
             (
                 False,
@@ -761,7 +743,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
                 None,
                 True,
                 none_late,
-                str(repository),
+                "refs/heads/fix/test",
                 False,
                 {"./tests": False},
             ),
@@ -778,9 +760,9 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             ),
         ):
             if env_val is None:
-                monkeypatch.delenv("HARD_ENG_ONE_COMMIT", raising=False)
+                monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
             else:
-                monkeypatch.setenv("HARD_ENG_ONE_COMMIT", env_val)
+                monkeypatch.setenv("HARD_ENG_PUSH_REF", env_val)
             monkeypatch.delenv("CI", raising=False)
             process_group.clean_start(lock_file, repository, base, "Complete", partial)
             process_group.SETTLED.clear()
@@ -797,8 +779,8 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             assert calls == [], (quick, static, shard, gate, verify_plan, late, env_val)
             assert not failed
 
-        monkeypatch.delenv("HARD_ENG_ONE_COMMIT", raising=False)
-        for shard in (None, "rest", "1"):
+        monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+        for shard in (None, "rest", "1", "2"):
             if shard is None:
                 monkeypatch.delenv("CI", raising=False)
             else:
