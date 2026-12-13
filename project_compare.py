@@ -42,7 +42,8 @@ STRIPPED_ENV = _parts(
     "GITLAB_CI GITLAB_TOKEN GL_TOKEN CI_JOB_TOKEN HARD_ENG_GATE_STORE "
     "HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR RUNNER_TEMP "
     "MISE_DATA_DIR MISE_CACHE_DIR MISE_STATE_DIR BUN_INSTALL_CACHE_DIR "
-    "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy"
+    "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy "
+    "HE_COMPARE_FORGE_HOST HE_COMPARE_SCANNER_UV_CACHE HE_COMPARE_SDK_UV"
 )
 DEAD_PORT = "http://127.0.0.1:9"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
@@ -85,9 +86,8 @@ TREE_GIT_OPTS = [a for kv in _TREE_CFG for a in ("-c", kv)]
 INSTALL_SCRIPT = "import sys\nfrom pathlib import Path\ncopy, target, previous = map(Path, sys.argv[1:4])\nsys.path.insert(0, str(target / '.hooks')); import update\nprint(update.install_revision(copy, target, previous, sys.argv[4]))\n"
 SITECUSTOMIZE_SCRIPT = """import importlib.abc, importlib.machinery, os, subprocess, sys
 from pathlib import Path
-_MIRROR = os.environ.get("HE_COMPARE_MIRROR", "")
-_HOST = os.environ.get("HE_COMPARE_FORGE_HOST", "")
-_SC_UV = os.environ.get("HE_COMPARE_SCANNER_UV_CACHE", "")
+_MIRROR, _HOST = os.environ.get("HE_COMPARE_MIRROR", ""), os.environ.get("HE_COMPARE_FORGE_HOST", "")
+_SC_UV, _SDK_UV = os.environ.get("HE_COMPARE_SCANNER_UV_CACHE", ""), os.environ.get("HE_COMPARE_SDK_UV") == "1"
 _STRIP_GIT = set("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_SUPER_PREFIX GIT_SHALLOW_FILE GIT_NAMESPACE GIT_TEMPLATE_DIR GIT_CONFIG_SYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT".split())
 def _git(cwd, env, *args, check=True, timeout=120):
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=check, timeout=timeout)
@@ -134,6 +134,8 @@ class _Patch(importlib.abc.MetaPathFinder):
                 orig_url = module.remote_origin_url
                 module.remote_origin_url = lambda root: orig_url(root) or f"https://{_HOST}/a/b.git"
             elif name == "tool_setup":
+                if _SDK_UV and hasattr(module, "_uv_from_mise"):
+                    module._uv_from_mise = lambda: True
                 if hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
                     prev = module.provision_latest
                     module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
@@ -514,9 +516,8 @@ def prepare_side_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> dict[str
         src = first_dir([env_dir(ek), host / "shared" / r, host / r, ddir / r])
         clone_dir(src, store / r)
     extra: dict[str, str] = {}
-    if (sdk := active_mise_sdk()) is not None and "HARD_ENG_NATIVE_DATA_DIR" in txt:
-        extra["MISE_DATA_DIR"] = str(sdk)
-        extra["HARD_ENG_NATIVE_DATA_DIR"] = str(store / m)
+    if active_mise_sdk() is not None:
+        extra["HE_COMPARE_SDK_UV"] = "1"
     if bun := first_dir([env_dir("BUN_INSTALL_CACHE_DIR"), host / "bun/cache"]):
         clone_dir(bun, side / "bun/cache")
         extra["BUN_INSTALL_CACHE_DIR"] = str(side / "bun/cache")
@@ -535,8 +536,6 @@ def sealed_env(
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     env = {k: v for k, v in clean_git_env().items() if k not in STRIPPED_ENV}
-    for key in ("HE_COMPARE_FORGE_HOST", "HE_COMPARE_SCANNER_UV_CACHE"):
-        env.pop(key, None)
     site = [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
     extra = {
         "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
