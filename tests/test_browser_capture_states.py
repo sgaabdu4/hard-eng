@@ -202,7 +202,7 @@ def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_
         Page(
             "g",
             "https://app.example.com/invites",
-            [["click", r"a[href*=tok\65 n=hexsecret2]"]],
+            [["click", r"a[href*=tok\65 n\=hexsecret2]"]],
         ),
     )
     assert "hexsecret2" not in hex_key_img.with_suffix(".json").read_text()
@@ -213,10 +213,25 @@ def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_
         Page(
             "h",
             "https://app.example.com/invites",
-            [["click", "a[href*=tok\\65\r\nn=crlfsecret3]"]],
+            [["click", "a[href*=tok\\65\r\nn\\=crlfsecret3]"]],
         ),
     )
     assert "crlfsecret3" not in crlf_img.with_suffix(".json").read_text()
+    for name, newline, secret in (
+        ("i", "\n", "contsecret4"),
+        ("j", "\r\n", "contsecret5"),
+    ):
+        cont_img = tmp_path / f"{name}-390.png"
+        cont_img.with_suffix(".json").write_text(json.dumps({"image": cont_img.name}))
+        keep_replay(
+            [cont_img],
+            Page(
+                name,
+                "https://app.example.com/invites",
+                [["click", f'a[href*="/invite?tok\\{newline}en={secret}"]']],
+            ),
+        )
+        assert secret not in cont_img.with_suffix(".json").read_text()
 
 
 def test_again_refuses_a_record_with_no_replay(
