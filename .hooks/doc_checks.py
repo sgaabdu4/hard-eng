@@ -399,13 +399,23 @@ def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> li
 
 
 def doc_hits(
-    root: Path, names: list[str], texts: dict[str, str], changed: set[str] | None
+    root: Path,
+    names: list[str],
+    texts: dict[str, str],
+    changed: set[str] | None,
+    removed: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
+    symbol_hits: list[str] = []
+    if removed:
+        from doc_symbols import removed_symbol_hits
+
+        symbol_hits = removed_symbol_hits(texts, docs, removed)
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
+        *symbol_hits,
         *starter_hits(names, texts, docs),
         *script_hits(texts, docs),
     ]
