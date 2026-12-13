@@ -1,6 +1,6 @@
 # Treat Dart import/export URI-only rewrites as non-visible (#1282)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,9 +31,9 @@ Authority: Autonomous — coordinator assignment of 2026-12-13 ("implement Hard 
 
 ## Acceptance + steps
 
-- [ ] Logic: Pure Dart `import`/`export` URI path rewrites in `lib/` widget files are non-visible and pass `guideline_problem` (covers `package:` and relative directory moves, relative-to-`package:` moves, wrapped multi-line directives, alphabetically reordered imports across hunks, `export` barrel rewrites, preserved `as`/`show`/`hide`/`deferred`/conditional `if` clauses, and comment/blank-line edits alongside URI rewrites) → `tests/test_dart_import_visible.py::test_dart_import_only_uri_rewrites_are_non_visible_and_pass_guideline_problem`
-- [ ] Logic: Non-URI Dart edits (clauses, `part`/`part of`, single-sided imports, filename or package swaps, code edits, or triple-quoted string spoofing) stay visible (covers changed `show`/`hide`/`as`/`deferred`/conditional `if`, `import`<->`export` kind swap, `part`/`part of` edits, `library` edits, edited widget line alongside import rewrite, single-sided added or removed import, different filename or different `package:` swap, `dart:` URI change, and fake `import` lines inside triple-quoted strings or malformed/hunkless patches) → `tests/test_dart_import_visible.py::test_dart_non_uri_edits_and_spoofing_stay_visible`
-- [ ] Regression: `ui_proof.is_visible` marked pure Dart import URI rewrites in `lib/` widgets visible and triggered `guideline_problem` (#1282); `tests/test_dart_import_visible.py::test_dart_import_only_uri_rewrites_are_non_visible_and_pass_guideline_problem` fails on `origin/develop` `d99b930fc` before the fix and passes after it
+- [x] Logic: Pure Dart `import`/`export` URI path rewrites in `lib/` widget files are non-visible and pass `guideline_problem` (covers `package:` and relative directory moves, relative-to-`package:` moves, theme-path Dart files, wrapped multi-line directives, alphabetically reordered imports across hunks, `export` barrel rewrites, preserved `as`/`show`/`hide`/`deferred`/conditional `if` clauses, and comment/blank-line edits alongside URI rewrites) → `tests/test_dart_import_visible.py::test_dart_import_only_uri_rewrites_are_non_visible_and_pass_guideline_problem`
+- [x] Logic: Non-URI Dart edits (clauses, `part`/`part of`, single-sided imports, filename or package swaps, code edits, or triple-quoted string spoofing) stay visible (covers changed `show`/`hide`/`as`/`deferred`/conditional `if`, `import`<->`export` kind swap, `part`/`part of` edits, `library` edits, edited widget line alongside import rewrite, single-sided added or removed import, different filename or different `package:` swap, `dart:` URI change, and fake `import` lines inside triple-quoted strings or malformed/hunkless patches) → `tests/test_dart_import_visible.py::test_dart_non_uri_edits_and_spoofing_stay_visible`
+- [x] Regression: `ui_proof.is_visible` marked pure Dart import URI rewrites in `lib/` widgets visible and triggered `guideline_problem` (#1282); `tests/test_dart_import_visible.py::test_dart_import_only_uri_rewrites_are_non_visible_and_pass_guideline_problem` fails on `origin/develop` `d99b930fc` before the fix and passes after it
 
 ## Baseline + execution
 
@@ -51,11 +51,12 @@ N/A — command-line visibility classifier; no screen or visual UI changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — red-first test, fix verification, focused pytest, `Complete` check, `hook_work.py`, and `challenge --local` run next.
+Result: Passed
+Evidence: Red first (commit `a417a5fa8`, on `origin/develop` `d99b930fc` before the fix): all 7 positive cases in `tests/test_dart_import_visible.py::test_dart_import_only_uri_rewrites_are_non_visible_and_pass_guideline_problem` failed with `assert not True` (7 failed, 20 passed in 1.69s). Green after fix (`5bca34798`): all 28 tests in `tests/test_dart_import_visible.py` (including `lib/core/theme/app_theme.dart`) and all 65 tests in `tests/test_ui_visible.py` pass (93 passed in 22.49s); focused UI/Dart suite across 7 files (`test_dart_import_visible.py`, `test_ui_visible.py`, `test_ui_native_parts.py`, `test_ui_native_set.py`, `test_local_ui_proof.py`, `test_shipping_ui_evidence.py`, `test_ui_quality.py`): 248 passed. Static checks on `.hooks/dart_imports.py` (425 lines), `.hooks/ui_proof.py` (985 lines, leaving `.hooks/native_ui.py` at 1,000 lines and `MERGE_ROUTE` untouched), and `tests/test_dart_import_visible.py` (284 lines): `ruff check`, `ruff format --check`, `C901,PLR0912,PLR0915,ANN` clean; pinned `pyrefly 1.5.3` (`--python-version 3.12 --check-unannotated-defs=true --min-severity info`) 0 diagnostics; Semgrep `performance.yaml` + `python.yaml` 0 findings. `Complete` check, `hook_work.py`, and `challenge --local` run on the head of this plan.
 E2E: N/A — CLI diff classifier with no product user journey; tests run `ui_proof.is_visible`, `ui_proof.visible_changes`, and `native_ui.guideline_problem` directly on Flutter fixtures.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call is added or changed.
+Retro: Escaped bug on develop (#1282): `ui_proof.is_visible` had tests for Dart comments and UI symbols, but never tested pure Dart `import`/`export` URI rewrites in `lib/` widget or theme files, so `removed`, `is_dart_visible`, `STRING_LITERAL`, and `is_theme_path` marked untouched caller files visible and triggered `guideline_problem`. Added dedicated owner `.hooks/dart_imports.py` reusing `native_ui`'s diff reconstruction and Dart comment/string scanner, guarded by `tests/test_dart_import_visible.py`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
