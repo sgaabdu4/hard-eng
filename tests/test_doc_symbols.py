@@ -227,7 +227,9 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
     (root / "src/app.ts").write_text(
         'import {\n  keptImport,\n} from "./internal";\nexport const ok = keptImport;\n'
     )
-    (root / "lib/config.dart").write_text("const Duration keepTimeout = Duration(seconds: 60);\n")
+    (root / "lib/config.dart").write_text(
+        "const Duration keepTimeout = Duration(seconds: 60);\n"
+    )
     (root / "compact.json").write_text('{"quote":"\\"", "keep_json":1}\n')
     (root / "settings.toml").write_text(
         "test_db.legacy_timeout = 60\n"
