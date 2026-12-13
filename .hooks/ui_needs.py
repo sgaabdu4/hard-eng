@@ -19,10 +19,7 @@ from local_ui_proof import (
     evidence_root,
     local_visible_context,
 )
-from native_ui import is_native_metadata
-from project_files import keeping
 from ui_plan_owner import (
-    owner_lines,
     plans_reference_problem,
     surface_line,
     surface_routes_or_problem,
@@ -186,120 +183,32 @@ def _route_groups(
     return tuple(groups)
 
 
-def _native_only_plan(
-    root: Path,
-    name: str,
-    text: str,
-    vis_owners: dict[str, list[str]],
-    visible: list[str],
-    candidates: list[str],
-) -> bool:
-    if not vis_owners:
-        return False
-    owned_vis = vis_owners[name]
-    vis_set = set(owned_vis)
-    owned = list(dict.fromkeys((*owned_vis, *owner_lines(text, candidates))))
-    checked = [
-        file for file in owned if file in vis_set or not is_native_metadata(file, root)
-    ]
-    if not checked or not is_native(checked, root):
-        return False
-    covered = {
-        file for other, files in vis_owners.items() if other != name for file in files
-    }
-    uncovered = [file for file in visible if file not in covered]
-    return not uncovered or uncovered == checked or is_native(uncovered, root)
-
-
-def _web_plan_routes(
+def _unread_surface_problem(
     root: Path,
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
-    candidates: list[str],
-) -> tuple[dict[str, tuple[str, ...]], str | None]:
-    if all(plan_routes.values()):
-        return plan_routes, None
-    vis_owners = (
-        {name: list(owner_lines(text, visible)) for name, text in active.items()}
-        if len(active) > 1
-        else {}
-    )
-    web: dict[str, tuple[str, ...]] = {}
-    unread: list[str] = []
-    for name, routes in plan_routes.items():
-        if not routes and _native_only_plan(
-            root, name, active[name], vis_owners, visible, candidates
-        ):
-            continue
-        web[name] = routes
-        if not routes and (line := surface_line(active[name])) is not None:
-            unread.append(f"{name}: `{line}`")
+) -> str | None:
+    if not plan_routes or any(plan_routes.values()):
+        return None
+    unread = [
+        f"{name}: `{line}`"
+        for name in plan_routes
+        if (line := surface_line(active[name])) is not None
+    ]
     if not unread:
-        return web, None
-    return (
-        web,
+        return None
+    problem = (
         "these Surface lines name no route: "
         + "; ".join(unread)
         + "; put each route right after the surface kind, starting with `/`, "
-        "as in `Surface: Existing — /settings, rendered by ...`",
+        "as in `Surface: Existing — /settings, rendered by ...`"
     )
+    from ui_drift import library_file
 
-
-def _web_evidence(
-    root: Path,
-    evidence: Path,
-    head: str,
-    active: dict[str, str],
-    plan_routes: dict[str, tuple[str, ...]],
-    visible: list[str],
-    candidates: list[str],
-    dirty_ui: bool,
-    min_mtime_ns: int,
-    new_findings: NewFindings,
-    point: partial[str],
-) -> tuple[UiEvidence | str | None, tuple[RouteGroup, ...], dict[str, tuple[str, ...]]]:
-    from ui_drift import library_file, screens_problem
-    from ui_regress import regress_problem
-
-    web_routes, problem = _web_plan_routes(
-        root, active, plan_routes, visible, candidates
-    )
-    if problem:
-        if (library := library_file(root, visible)) is not None:
-            problem += f"; {library} is in the shared UI library, so the plan's Surface must name 2 or more routes"
-        return problem, (), web_routes
-    if not web_routes and plan_routes:
-        return None, (), web_routes
-    library = library_file(root, visible) if web_routes else None
-    groups = _route_groups(
-        root,
-        evidence,
-        head,
-        web_routes,
-        dirty_ui,
-        min_mtime_ns,
-        library is not None,
-        new_findings,
-    )
-    if any(group.problem for group in groups):
-        return (
-            UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence)),
-            groups,
-            web_routes,
-        )
-    routes = sorted({route for group in web_routes.values() for route in group})
-    screens = [(list(group.clean), group.plans) for group in groups]
-    if drift := screens_problem(
-        root,
-        head,
-        evidence,
-        library,
-        routes if web_routes else None,
-        allow_dirty=dirty_ui,
-    ) or regress_problem(root, evidence, screens, active, point):
-        return UiEvidence(head, groups, drift=drift), groups, web_routes
-    return None, groups, web_routes
+    if (library := library_file(root, visible)) is not None:
+        problem += f"; {library} is in the shared UI library, so the plan's Surface must name 2 or more routes"
+    return problem
 
 
 def _plan_routes(
@@ -319,19 +228,56 @@ def _plan_routes(
     return plan_routes, None
 
 
+def _web_evidence(
+    root: Path,
+    evidence: Path,
+    head: str,
+    active: dict[str, str],
+    plan_routes: dict[str, tuple[str, ...]],
+    visible: list[str],
+    dirty_ui: bool,
+    min_mtime_ns: int,
+    new_findings: NewFindings,
+    point: partial[str],
+) -> tuple[UiEvidence | str | None, tuple[RouteGroup, ...]]:
+    if problem := _unread_surface_problem(root, active, plan_routes, visible):
+        return problem, ()
+    from ui_drift import library_file, screens_problem
+    from ui_regress import regress_problem
+
+    library = library_file(root, visible) if plan_routes else None
+    groups = _route_groups(
+        root,
+        evidence,
+        head,
+        plan_routes,
+        dirty_ui,
+        min_mtime_ns,
+        library is not None,
+        new_findings,
+    )
+    if any(group.problem for group in groups):
+        return UiEvidence(head, groups, saved_sign_ins=saved_sign_ins(evidence)), groups
+    routes = sorted({route for group in plan_routes.values() for route in group})
+    screens = [(list(group.clean), group.plans) for group in groups]
+    if drift := screens_problem(
+        root,
+        head,
+        evidence,
+        library,
+        routes if plan_routes else None,
+        allow_dirty=dirty_ui,
+    ) or regress_problem(root, evidence, screens, active, point):
+        return UiEvidence(head, groups, drift=drift), groups
+    return None, groups
+
+
 def ui_evidence(
     root: Path, base: str | None, context: VisibleContext | None
 ) -> UiEvidence | str | None:
     """What the visible UI change still needs: None when nothing, a text for a problem that no capture fixes, else the route groups and the drift and look problems."""
     if context is None:
         return None
-    with keeping("records"):
-        return _ui_evidence_kept(root, base, context)
-
-
-def _ui_evidence_kept(
-    root: Path, base: str | None, context: VisibleContext
-) -> UiEvidence | str | None:
     head, base_branch, patterns, changed, visible, candidates = context
     active = _active_plan_texts(root, base, changed)
     if problem := plans_reference_problem(active, visible):
@@ -363,14 +309,13 @@ def _ui_evidence_kept(
     new_findings = old_finder(root, evidence, point)
     groups: tuple[RouteGroup, ...] = ()
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):
-        early, groups, plan_routes = _web_evidence(
+        early, groups = _web_evidence(
             root,
             evidence,
             head,
             active,
             plan_routes,
             visible,
-            candidates,
             dirty_ui,
             min_mtime_ns,
             new_findings,
