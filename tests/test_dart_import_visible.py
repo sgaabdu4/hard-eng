@@ -390,12 +390,51 @@ def test_hunkless_truncated_and_ordinary_dart_edit_behavior(
 
     monkeypatch.delitem(sys.modules, "dart_imports", raising=False)
     old_code = "import 'package:flutter/widgets.dart';\n" + WIDGET_BODY
-    new_code = old_code.replace("const AppSwitch()", "const Text('Hello')")
+    for old_text, new_text in (
+        (old_code, old_code.replace("const AppSwitch()", "const Text('Hello')")),
+        (
+            old_code.replace(
+                "const AppSwitch()", "const Text('An important update is ready')"
+            ),
+            old_code.replace(
+                "const AppSwitch()",
+                "const Text('An important security update is ready')",
+            ),
+        ),
+    ):
+        assert is_visible(
+            Change(
+                "lib/features/settings/settings_screen.dart",
+                _patch(old_text, new_text),
+                new_text,
+            )
+        )
+        assert "dart_imports" not in sys.modules
+
+    import dart_imports
+
+    calls = 0
+    real_strict = dart_imports._reconstruct_strict_old_lines
+    real_native = native_ui._reconstruct_old_lines
+
+    def count_strict(patch: str, new_lines: list[str]) -> list[str] | None:
+        nonlocal calls
+        calls += 1
+        return real_strict(patch, new_lines)
+
+    def count_native(patch: str, new_lines: list[str]) -> list[str] | None:
+        nonlocal calls
+        calls += 1
+        return real_native(patch, new_lines)
+
+    monkeypatch.setattr(dart_imports, "_reconstruct_strict_old_lines", count_strict)
+    monkeypatch.setattr(native_ui, "_reconstruct_old_lines", count_native)
+    old_both, new_both = VISIBLE_CASES["widget-edit-alongside-import"]
     assert is_visible(
         Change(
             "lib/features/settings/settings_screen.dart",
-            _patch(old_code, new_code),
-            new_code,
+            _patch(old_both, new_both),
+            new_both,
         )
     )
-    assert "dart_imports" not in sys.modules
+    assert calls == 1
