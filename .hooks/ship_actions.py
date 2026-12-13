@@ -174,6 +174,15 @@ def snapshot_environment(root: Path) -> dict[str, str]:
 
 
 LOCAL_FILES = {".claude/settings.local.json", "CLAUDE.local.md"}
+NATIVE_CONFIG_FILES = frozenset({"GoogleService-Info.plist", "google-services.json"})
+
+
+def within_root(source: Path, root_resolved: Path) -> bool:
+    """True when `source` exists and resolves inside `root_resolved`."""
+    try:
+        return source.resolve(strict=True).is_relative_to(root_resolved)
+    except OSError:
+        return False
 
 
 def local_files(root: Path) -> Iterator[tuple[str, bool]]:
@@ -189,15 +198,17 @@ def local_files(root: Path) -> Iterator[tuple[str, bool]]:
     )
     hooks = Path(
         git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks").strip()
-    )
+    ).resolve()
     for name in filter(None, ignored.split("\0")):
         source = root / name
+        base = name.rsplit("/", 1)[-1]
         if name in LOCAL_FILES or (
-            (Path(name).name.startswith(".env") or name.endswith(".dart"))
-            and source.is_file()
+            base.startswith(".env") and not name.endswith(".dart") and source.is_file()
         ):
             yield name, False
-        elif source.resolve() == hooks.resolve():
+        elif (
+            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES) and source.is_file()
+        ) or source.resolve() == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             yield name, True
 
@@ -298,40 +309,84 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
     return found
 
 
-def link_local_files(root: Path, checkout: Path) -> None:
-    """Builds read ignored local .env* files and ignored Dart files that tracked code imports; link them and local settings without reading them."""
+def _safe_parents(checkout: Path, target: Path) -> bool:
+    return not any(
+        (a := checkout / p).is_symlink() or (a.exists() and not a.is_dir())
+        for p in target.relative_to(checkout).parents
+        if p != Path(".")
+    )
+
+
+def _strip_legacy_dart_links(
+    root: Path, checkout: Path, wanted: list[tuple[str, bool]]
+) -> None:
+    links = [
+        n
+        for n, c in wanted
+        if c and n.endswith(".dart") and (checkout / n).is_symlink()
+    ]
+    if not links:
+        return
+    roots = {root, root.resolve()}
+    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
+    if not legacy:
+        return
+    untracked = set(
+        filter(
+            None,
+            git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0"),
+        )
+    )
+    for name in legacy:
+        if name in untracked:
+            (checkout / name).unlink()
+
+
+def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
+    """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
     wanted = list(local_files(root))
+    if replace_legacy:
+        _strip_legacy_dart_links(root, checkout, wanted)
     dart = {
-        name
-        for name, _ in wanted
-        if name.endswith(".dart") and not Path(name).name.startswith(".env")
+        n
+        for n, _ in wanted
+        if n.endswith(".dart") and not n.rsplit("/", 1)[-1].startswith(".env")
     }
     mains: dict[Path, LocalizationOutput] = {}
     missing = {
-        name
-        for name in dart
-        if not (checkout / name).exists()
-        and not (checkout / name).is_symlink()
-        and not written_by_generator(checkout, name, mains)
+        n
+        for n in dart
+        if not (checkout / n).exists()
+        and not (checkout / n).is_symlink()
+        and not written_by_generator(checkout, n, mains)
     }
     imported = imported_files(checkout, missing) if missing else set()
+    resolved: Path | None = None
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
-        source = root / name
-        target = checkout / name
-        if name in dart:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.parent.is_dir() or target.exists() or target.is_symlink():
+        source, target = root / name, checkout / name
+        if target.exists() or target.is_symlink():
             continue
-        if copied:
-            shutil.copytree(source, target, symlinks=True)
-        else:
-            target.symlink_to(source)
+        if copied and not source.is_dir():
+            resolved = resolved or root.resolve()
+            if within_root(source, resolved) and _safe_parents(checkout, target):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        elif target.parent.is_dir():
+            if copied:
+                shutil.copytree(source, target, symlinks=True)
+            else:
+                target.symlink_to(source)
 
 
-def prepare_checkout(root: Path, checkout: Path, environment: dict[str, str]) -> None:
-    link_local_files(root, checkout)
+def prepare_checkout(
+    root: Path,
+    checkout: Path,
+    environment: dict[str, str],
+    replace_legacy: bool = False,
+) -> None:
+    link_local_files(root, checkout, replace_legacy=replace_legacy)
     update_submodules(checkout, root, environment)
 
 
@@ -381,7 +436,7 @@ def snapshot(
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
             if prepare:
-                prepare_checkout(root, checkout, environment)
+                prepare_checkout(root, checkout, environment, replace_legacy=True)
             yield checkout
         finally:
             subprocess.run(

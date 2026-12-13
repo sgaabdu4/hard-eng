@@ -170,13 +170,26 @@ OUTPUT_FOLDERS = {
 
 def placed_by_hard_eng(root: Path, checkout: Path) -> set[str]:
     """Status lines for what link_local_files put in this worktree."""
-    from ship_actions import local_files
+    from ship_actions import local_files, within_root
 
-    return {
-        f"!! {name}"
-        for name, copied in local_files(root)
-        if copied or (checkout / name).resolve() == (root / name).resolve()
-    }
+    placed: set[str] = set()
+    resolved: Path | None = None
+    for name, copied in local_files(root):
+        path, source = checkout / name, root / name
+        if copied:
+            if not path.is_symlink() and (
+                path.is_dir()
+                or (
+                    path.is_file()
+                    and source.is_file()
+                    and within_root(source, (resolved := resolved or root.resolve()))
+                    and path.read_bytes() == source.read_bytes()
+                )
+            ):
+                placed.add(f"!! {name}")
+        elif path.resolve() == source.resolve():
+            placed.add(f"!! {name}")
+    return placed
 
 
 def changed_copies(root: Path, checkout: Path, folder: str) -> list[str]:
