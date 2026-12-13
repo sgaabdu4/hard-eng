@@ -6,6 +6,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from plans import plan_files
 from requirement_registry import REQUIREMENT_ID, registry_entries
 
 USAGE = (
@@ -15,18 +16,27 @@ USAGE = (
 )
 NUMBERED_ITEM = re.compile(r"(?:^|\s)\(\d+\)\s+")
 LEADING_TAG = re.compile(r"^(?:fail(?:ed)?|error|hard eng)\b[:\s-]*", re.IGNORECASE)
+FILE_LOC = re.compile(r"^[\w./-]+\.[A-Za-z0-9]+(?::#?)+:\s*")
+SUMMARY_LINE = re.compile(
+    r"^(?:failed gates:|hard eng:\s*verification failed|fail\s+\S+\s*\()", re.IGNORECASE
+)
 TEST_REF = re.compile(r"[\w./-]+\.(?:py|ts|tsx|js|jsx|dart|rs|swift|go)::[A-Za-z_]\w*")
 NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
 SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 
 
+def _diagnostic_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in lines:
+        if not SUMMARY_LINE.match(line):
+            return line
+    return lines[0] if lines else ""
+
+
 def _normalize_kind(text: str) -> str:
-    cleaned = LEADING_TAG.sub("", text.strip())
-    head, colon, _ = cleaned.partition(":")
-    base = (
-        head if colon and 2 <= len(head.strip()) <= 40 and "/" not in head else cleaned
-    )
-    compact = " ".join(NOISE.sub("", base.lower()).split()).strip(" .,:;-—–")
+    cleaned = FILE_LOC.sub("", _diagnostic_line(text))
+    cleaned = LEADING_TAG.sub("", cleaned)
+    compact = " ".join(NOISE.sub("", cleaned.lower()).split()).strip(" .,:;-—–")
     return compact[:80]
 
 
@@ -69,18 +79,22 @@ def _retro_items(text: str) -> list[str]:
     if len(parts) > 1:
         return parts
     if "; " in stripped and ("→" in stripped or "->" in stripped):
-        return [part.strip() for part in stripped.split("; ") if part.strip()]
+        merged: list[str] = []
+        for part in stripped.split("; "):
+            item = part.strip()
+            if not item:
+                continue
+            if merged and "→" not in item and "->" not in item:
+                merged[-1] = f"{merged[-1]}; {item}"
+            else:
+                merged.append(item)
+        return merged
     return [stripped]
 
 
 def _retro_sightings(root: Path, checked_ids: set[str]) -> list[tuple[str, int, bool]]:
-    plans = [
-        path
-        for path in [root / "PLAN.md", *sorted(root.glob("features/**/PLAN.md"))]
-        if path.is_file()
-    ]
     found: list[tuple[str, int, bool]] = []
-    for plan in plans:
+    for plan in plan_files(root):
         for line in plan.read_text(errors="replace").splitlines():
             if not line.startswith("Retro:"):
                 continue
