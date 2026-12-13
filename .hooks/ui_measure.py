@@ -88,7 +88,7 @@ FINDING_RULES = {
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         (
             "Widths",
-            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box nested-scroll cut-scroll-area",
+            "overflow wrapped-label clipped-control clipped-chrome short-scroll-box nested-scroll cut-scroll-area clipped-box",
         ),
         ("Performance", "fetch-waterfall"),
     )
