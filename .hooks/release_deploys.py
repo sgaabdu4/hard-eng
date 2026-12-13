@@ -217,8 +217,8 @@ def judged(condition: str, release: str) -> list[str] | None:
     return [] if limited else UNREADABLE if unknown else None
 
 
-def pushed_branches(triggers: Node | None, release: str) -> list[str]:
-    """How a workflow's triggers run it on another branch than the release branch, as a finding names each way."""
+def pushed_branches(triggers: Node | None, release: str) -> tuple[list[str], set[str]]:
+    """How a workflow's triggers run it on another branch than the release branch, and the workflow's pull request event names."""
     events = listed(triggers) or keys(triggers)
     found: list[str] = []
     if "push" in events:
@@ -232,9 +232,10 @@ def pushed_branches(triggers: Node | None, release: str) -> list[str]:
             ]
         elif child(push, "tags") is None or child(push, "branches-ignore") is not None:
             found.append(ANY)
-    if {"pull_request", "pull_request_target"} & set(events):
+    pr_events = {"pull_request", "pull_request_target"} & set(events)
+    if pr_events:
         found.append("a pull request")
-    return found
+    return found, pr_events
 
 
 def findings(name: str, job_id: str, ways: list[str], release: str) -> list[str]:
@@ -253,11 +254,7 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
 
 def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
     """The findings, and the first production job, of one workflow."""
-    triggers = child(doc, "on")
-    reached = pushed_branches(triggers, release)
-    events = {"pull_request", "pull_request_target"} & set(
-        listed(triggers) or keys(triggers)
-    )
+    reached, events = pushed_branches(child(doc, "on"), release)
     hits: list[str] = []
     jobs = child(doc, "jobs")
     deploying = [
@@ -284,23 +281,29 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
 
 
 def push_only(conditions: list[str], events: set[str]) -> bool:
-    """A condition whose every `||` arm tests for an event other than each pull request event of the workflow, so a pull request never reaches the job."""
-    texts = [" ".join(c.replace('"', "'").split()) for c in conditions]
-    return any(
-        all(not_pull_request(arm, events) for arm in text.split("||")) for text in texts
+    """True when every pull request event of the workflow is ruled out by at least one condition's every `||` arm."""
+    if not events:
+        return False
+    arms_by_cond = [
+        outside_negations(c.replace('"', "'")).split("||") for c in conditions
+    ]
+    return all(
+        any(all(excludes_event(arm, event) for arm in arms) for arms in arms_by_cond)
+        for event in events
     )
 
 
-def not_pull_request(arm: str, events: set[str]) -> bool:
-    arm = outside_negations(arm)
-    if events and all(f"event_name != '{e}'" in arm for e in events):
+def excludes_event(arm: str, event: str) -> bool:
+    if f"event_name != '{event}'" in arm:
         return True
-    _, found, event = arm.partition("event_name == '")
-    return bool(found) and not event.startswith("pull_request")
+    return any(
+        not named.startswith(f"{event}'") for named in arm.split("event_name == '")[1:]
+    )
 
 
 def outside_negations(text: str) -> str:
     """The text without its `!( ... )` groups, as an event test inside one no longer rules a pull request out."""
+    text = " ".join(text.split()).replace("! (", "!(")
     start = text.find("!(")
     while start >= 0:
         depth, end = 0, start + 1
@@ -454,7 +457,8 @@ def move_steps(where: str, release: str) -> str:
         "on the forge, on its web page or with its API, as a local push runs this check; "
         f"2. on a branch `hotfix/release-flow` from `{release}`, "
         f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
-        "add `develop` to the push branches of each workflow that runs a check named in `shipping.checks`, "
+        "make every check named in `shipping.checks` run on `develop` pushes "
+        "(workflow push branches and job conditions), "
         f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
         f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
         f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
