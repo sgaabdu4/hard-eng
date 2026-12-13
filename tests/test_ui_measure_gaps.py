@@ -43,37 +43,57 @@ FIELDS = {
     "a-14-px-text-field": (
         "<input aria-label=Name style='font-size:14px'>",
         PHONE_ONLY,
+        14.0,
     ),
     "a-14-px-select": (
         "<select aria-label=Size style='font-size:14px'><option>Small</option></select>",
         PHONE_ONLY,
+        14.0,
     ),
     "a-14-px-text-area": (
         "<textarea aria-label=Note style='font-size:14px'></textarea>",
         PHONE_ONLY,
+        14.0,
     ),
     "a-15.99-px-text-field": (
         "<input aria-label=Name style='font-size:15.99px'>",
         PHONE_ONLY,
+        15.99,
     ),
-    "a-16-px-text-field": ("<input aria-label=Name style='font-size:16px'>", NONE),
+    "a-15.9975-px-text-field": (
+        "<input aria-label=Name style='font-size:15.9975px'>",
+        PHONE_ONLY,
+        15.9975,
+    ),
+    "a-16-px-text-field": (
+        "<input aria-label=Name style='font-size:16px'>",
+        NONE,
+        None,
+    ),
     "a-small-checkbox": (
         "<label><input type=checkbox style='font-size:12px'> Agree</label>",
         NONE,
+        None,
     ),
 }
 
 
-@pytest.mark.parametrize(("body", "expected"), FIELDS.values(), ids=FIELDS)
+@pytest.mark.parametrize(("body", "expected", "size"), FIELDS.values(), ids=FIELDS)
 def test_field_text_under_16_px_fails_on_a_phone(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[int]
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    body: str,
+    expected: list[int],
+    size: float | None,
 ) -> None:
     assert counts(tmp_path, site, browser, body, "field-text") == expected
-    if expected[0]:
+    if size is not None:
         record = json.loads((tmp_path / ".hard-eng/browser/gap-390.json").read_text())
         [finding] = [
             item for item in record["findings"] if item["rule"] == "field-text"
         ]
+        assert finding["px"] == pytest.approx(size, abs=1e-4)
         assert finding["px"] < 16
 
 
@@ -102,6 +122,21 @@ FOLDS = {
             f"<div class=body><section><div class=head><h3>Alerts</h3>{CHEVRON}</div>{BODY}</section></div></section>"
             f"{TOGGLE}<script>document.querySelector('.outer').addEventListener('click', () => "
             "document.querySelector('.outer button').click());</script>"
+        ),
+        [1, 1, 1],
+    ),
+    "a-remounted-nested-chevron-only-header-inside-an-open-fold-away": (
+        (
+            f"{HEAD_CSS}<section><div class='head outer'><h2>Settings</h2>{CHEVRON}</div>"
+            "<div class=host></div></section><script>"
+            "const host = document.querySelector('.host'), btn = document.querySelector('.outer button');"
+            f"const mount = () => {{ host.innerHTML = `<div class=body><section><div class=head><h3>Alerts</h3>{CHEVRON}</div>{BODY}</section></div>`;"
+            "const inner = host.querySelector('button[aria-expanded]');"
+            "inner.addEventListener('click', (e) => { e.stopPropagation(); const open = inner.getAttribute('aria-expanded') === 'true';"
+            "inner.setAttribute('aria-expanded', String(!open)); inner.closest('section').querySelector('.body').hidden = open; }); };"
+            "mount(); btn.addEventListener('click', (e) => { e.stopPropagation(); const open = btn.getAttribute('aria-expanded') === 'true';"
+            "btn.setAttribute('aria-expanded', String(!open)); if (open) host.innerHTML = ''; else mount(); });"
+            "document.querySelector('.outer').addEventListener('click', () => btn.click());</script>"
         ),
         [1, 1, 1],
     ),
@@ -230,6 +265,14 @@ LABEL_TITLE = (
     "onclick=\"document.title = 'clicked'\"> Auto-save</label></h2>"
     f"{CHEVRON}</div>{BODY}</section>{TOGGLE}"
 )
+OPEN_ONLY_TITLE = (
+    f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>"
+    "<button aria-expanded=false aria-label=Expand>v</button></div>"
+    f"<div class=body hidden><p>Three items need a second look.</p></div></section>{TOGGLE}"
+    "<script>let taps = 0; document.querySelector('h2').addEventListener('click', () => {"
+    "document.title = String(++taps); const b = document.querySelector('button[aria-expanded]');"
+    "if (b.getAttribute('aria-expanded') === 'false') b.click(); });</script>"
+)
 DIALOG = (
     FOLDS["a-header-that-opens-only-from-its-chevron"][0]
     + "<dialog id=ask style='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0'>"
@@ -278,6 +321,21 @@ def test_the_probe_leaves_each_toggle_at_its_start_value(
     tmp_path: Path, site: str, browser: ModuleType, body: str, start: str
 ) -> None:
     assert after_probe(tmp_path, site, browser, body, STATES) == start
+
+
+def test_a_working_title_is_tapped_once_and_restored_through_its_toggle(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert (
+        after_probe(
+            tmp_path,
+            site,
+            browser,
+            OPEN_ONLY_TITLE,
+            f"document.title + ':' + ({STATES})",
+        )
+        == "1:false"
+    )
 
 
 @pytest.mark.parametrize(

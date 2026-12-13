@@ -116,6 +116,10 @@ def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
         ),
         ("1. [ ] Leave src/components/Button.tsx unchanged", False),
         ("```note``` inline\nOwners: src/components/", True),
+        (
+            "## Acceptance + steps\n- [ ] Keep layout\n\t```\n\t- [ ] src/components/Button.tsx\n\t```",
+            False,
+        ),
         ("```\nOwners: src/components/\n```", False),
         ("~~~\nOwners: src/components/\n~~~", False),
         ("~~~~markdown\n~~~text\nOwners: src/components/\n~~~\n~~~~", False),
@@ -125,6 +129,7 @@ def test_a_folder_in_plan_prose_owns_no_screen_file() -> None:
         "an-indented-row",
         "a-checkbox-outside-acceptance",
         "an-inline-triple-backtick-span-before-owners",
+        "a-tab-indented-fenced-example-in-acceptance",
         "a-fenced-example",
         "a-tilde-fenced-example",
         "a-fence-inside-a-longer-fence",
