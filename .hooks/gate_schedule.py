@@ -124,8 +124,9 @@ def _ancestor_dep(
     return next(
         (
             i
-            for i, (g, _) in enumerate(ordered)
-            if parent in PurePosixPath(g["path"]).parents
+            for i, (g, c) in enumerate(ordered)
+            if c.get("role") != "lockfiles"
+            and parent in PurePosixPath(g["path"]).parents
             and gp in links.get(g["path"], ())
         ),
         None,
@@ -151,8 +152,12 @@ def _promote_ancestor_generators(
         )
         if last_gen < dep:
             continue
+        gp_deps = links.get(gp, ())
         moved = [
-            x for i, x in enumerate(ordered) if x[0]["path"] == gp and i <= last_gen
+            x
+            for i, x in enumerate(ordered)
+            if i <= last_gen
+            and (x[0]["path"] == gp or (i > dep and x[0]["path"] in gp_deps))
         ]
         moved_ids = {id(x) for x in moved}
         rest = [x for x in ordered if id(x) not in moved_ids]
@@ -323,10 +328,14 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
 def feeds(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     """The later gate reads what the earlier one writes: coverage from the tests gate of its own path or of a reached package."""
     (first, a), (second, b) = earlier, later
-    same_or_dep = first["path"] == second["path"] or first["path"] in reach.get(
-        second["path"], ()
+    return (
+        reads_coverage(b)
+        and a.get("role") == "tests"
+        and (
+            first["path"] == second["path"]
+            or first["path"] in reach.get(second["path"], ())
+        )
     )
-    return reads_coverage(b) and a.get("role") == "tests" and same_or_dep
 
 
 def blocked_by(ordered: list[Check], index: int, failed: set[int]) -> str | None:

@@ -10,6 +10,7 @@ from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+from dependency_graph import ancestor_prereqs, generator_reach
 from gate_config import LANGUAGES, GateConfig, Group
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
@@ -120,19 +121,39 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
 
 
 def add_scope_options(checks: ArgumentParser) -> None:
-    flags = {
-        "--without-dependents": "Check changed packages only; CI checks their dependents",
-        "--related-tests": "Run only JavaScript tests related to the change; CI runs them all",
-        "--quick": "Run only format, lint, types and the file secret scan; the Stop hook uses it",
-        "--static": "Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests and no check that needs their coverage",
-        "--full": "Run every gate here, also the tests, security and performance gates that CI runs when the remote base leaves the full check to CI",
-        "--commit-secrets": "Run only the secret scan of the commits since --base, the plan checks and the changed-line text rules; pre-push uses it when CI runs the full check",
-    }
-    for flag, help_text in flags.items():
-        checks.add_argument(flag, action="store_true", help=help_text)
+    checks.add_argument(
+        "--without-dependents",
+        action="store_true",
+        help="Check changed packages only; CI checks their dependents",
+    )
+    checks.add_argument(
+        "--related-tests",
+        action="store_true",
+        help="Run only JavaScript tests related to the change; CI runs them all",
+    )
+    checks.add_argument(
+        "--quick",
+        action="store_true",
+        help="Run only format, lint, types and the file secret scan; the Stop hook uses it",
+    )
+    checks.add_argument(
+        "--static",
+        action="store_true",
+        help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests and no check that needs their coverage",
+    )
+    checks.add_argument(
+        "--full",
+        action="store_true",
+        help="Run every gate here, also the tests, security and performance gates that CI runs when the remote base leaves the full check to CI",
+    )
     checks.add_argument(
         "--gate",
         help="Run only the named gate (`<name>` or `<path>/<name>`) and its prerequisite installs",
+    )
+    checks.add_argument(
+        "--commit-secrets",
+        action="store_true",
+        help="Run only the secret scan of the commits since --base, the plan checks and the changed-line text rules; pre-push uses it when CI runs the full check",
     )
 
 
@@ -146,9 +167,9 @@ def language_filter(args: Namespace) -> LanguageFilter:
 def language_groups(
     groups: list[Group],
     languages: LanguageFilter,
-    deps: list[Group] | dict[str, set[str]] | None = None,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
-    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles and depended-on generated gates of folders above it."""
+    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles and depended-on generated prerequisites of folders above it."""
     only, skip = languages
     if not only and not skip:
         return groups
@@ -157,31 +178,22 @@ def language_groups(
         language = group.get("language")
         return language not in skip and (not only or language in only)
 
-    kept = [group for group in groups if chosen(group)]
-    paths = [PurePosixPath(group["path"]) for group in kept]
-    reach: dict[str, set[str]]
-    if isinstance(deps, dict):
-        reach = deps
-    elif only:
-        from dependency_graph import generator_reach
-
-        reach = generator_reach(deps or groups)
-    else:
-        reach = {}
+    paths = [(g["path"], PurePosixPath(g["path"])) for g in groups if chosen(g)]
     result: list[Group] = []
     for group in groups:
         if chosen(group):
             result.append(group)
         elif only and (
-            below := [p for p in paths if PurePosixPath(group["path"]) in p.parents]
+            below := [
+                kp for kp, p in paths if PurePosixPath(group["path"]) in p.parents
+            ]
         ):
-            gen = any(group["path"] in reach.get(str(p), ()) for p in below)
-            roles = {"lockfiles", "generated"} if gen else {"lockfiles"}
-            if prereqs := [g for g in group["checks"] if g.get("role") in roles]:
+            reach = (generator_reach(groups) or {}) if reach is None else reach
+            gen = any(group["path"] in reach.get(kp, ()) for kp in below)
+            if prereqs := ancestor_prereqs(group["checks"], {"lockfiles"}, gen):
                 result.append({**group, "checks": prereqs})
-    print(
-        "Language filter: checking " + (", ".join(g["path"] for g in result) or "none")
-    )
+    names = ", ".join(g["path"] for g in result) or "none"
+    print(f"Language filter: checking {names}")
     return result
 
 
@@ -289,8 +301,6 @@ def impact_outputs(
         {"path": ".", "checks": config["shared"]},
     ]
     with redirect_stdout(sys.stderr):
-        from dependency_graph import generator_reach
-
         reach = generator_reach(groups) if languages.only else None
         selected = affected_groups(root, groups, base, reach=reach)
         needed = language_groups(selected, languages, reach)

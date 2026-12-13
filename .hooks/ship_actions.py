@@ -52,7 +52,6 @@ from ship_record import (
     forget_ship,
     record_ship,
     require_stage_options,
-    root_hooks_dir,
 )
 from shipping import (
     FETCH_TIMEOUT,
@@ -163,15 +162,14 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def _local_files(root: Path, hooks_dir: str | None = None) -> list[tuple[str, bool]]:
+def _local_files(root: Path) -> list[tuple[str, bool]]:
     flags = ("--others", "--ignored", "--exclude-standard", "--directory")
     ignored = git(root, "ls-files", "-z", *flags)
     if not ignored:
         return []
-    if hooks_dir is None:
-        cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
-        hooks_dir = git(root, *cmd).strip()
-    hooks, root_str = os.path.realpath(hooks_dir), str(root)
+    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hooks = os.path.realpath(git(root, *cmd).strip())
+    root_str = str(root)
     found: list[tuple[str, bool]] = []
     for name in filter(None, ignored.split("\0")):
         source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
@@ -199,7 +197,6 @@ PACKAGE_NAME = re.compile(r"""^name:\s*["']?([^\s"']+)""", re.MULTILINE)
 
 
 type LocalizationOutput = tuple[PurePosixPath | None, str] | None
-type HookDiff = tuple[bool, set[str], set[str], str | None]
 
 
 def written_by_generator(
@@ -345,21 +342,6 @@ def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
     return None
 
 
-def _run_checkout_hook(
-    root: Path, checkout: Path, rev: str, env: dict[str, str]
-) -> HookDiff:
-    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
-    hooks = git(checkout, *cmd).strip()
-    root_hooks = root_hooks_dir(root, checkout, hooks)
-    hook = Path(hooks) / "post-checkout"
-    if not (hook.is_file() and os.access(hook, os.X_OK)):
-        return False, set(), set(), root_hooks
-    b_links, b_envs = _snapshot_dart(checkout)
-    subprocess.run([str(hook), "0" * 40, rev, "1"], cwd=checkout, env=env, check=True)
-    a_links, a_envs = _snapshot_dart(checkout)
-    return True, a_links - b_links, a_envs - b_envs, root_hooks
-
-
 def _can_copy(
     root: Path,
     source: Path,
@@ -382,9 +364,9 @@ def _strip_legacy_dart_links(
     checkout: Path,
     wanted: list[tuple[str, bool]],
     cache: list[set[Path]],
-    hook: HookDiff | None = None,
 ) -> dict[str, Path]:
-    linked, snap_links, snap_envs = hook[:3] if hook else (False, set(), set())
+    linked = os.path.isfile(f"{root}/.git")
+    snap_links, snap_envs = _snapshot_dart(checkout) if linked else (set(), set())
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
     links = {n for n in dart if (checkout / n).is_symlink()} | snap_links
     pre = [
@@ -395,15 +377,19 @@ def _strip_legacy_dart_links(
     main_envs = [n for n in snap_envs if n not in dart]
     if not (links or pre or main_envs):
         return {}
+    out = git(checkout, "ls-files", "-z", "--others", "--", *links, *pre, *main_envs)
+    untracked = set(out.split("\0")) - {""}
+    if not untracked:
+        return {}
     main = _main_roots(root, cache)
     roots = {root, root.resolve()} | main
-    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not (candidates := [*legacy, *pre, *main_envs]):
-        return {}
-    out = git(checkout, "ls-files", "-z", "--others", "--", *candidates)
-    untracked = set(out.split("\0")) - {""}
+    legacy = [
+        n
+        for n in links & untracked
+        if (checkout / n).readlink() in {r / n for r in roots}
+    ]
     extra: dict[str, Path] = {}
-    for name in (n for n in legacy if n in untracked):
+    for name in legacy:
         target = (checkout / name).readlink()
         (checkout / name).unlink()
         if (
@@ -431,13 +417,12 @@ def link_local_files(
     root: Path,
     checkout: Path,
     replace_legacy: bool = False,
-    hook: HookDiff | None = None,
 ) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted = _local_files(root, hook[3] if hook else None)
+    wanted = _local_files(root)
     main_cache: list[set[Path]] = []
     extra: dict[str, Path] = (
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache, hook)
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache)
         if replace_legacy
         else {}
     )
@@ -483,10 +468,9 @@ def prepare_checkout(
     checkout: Path,
     environment: dict[str, str],
     replace_legacy: bool = False,
-    hook: HookDiff | None = None,
 ) -> None:
     update_submodules(checkout, root, environment)
-    link_local_files(root, checkout, replace_legacy=replace_legacy, hook=hook)
+    link_local_files(root, checkout, replace_legacy=replace_legacy)
 
 
 def post_checkout(checkout: Path) -> int:
@@ -516,23 +500,17 @@ def snapshot(
     )
     with tmp as temporary, owned(Path(temporary)):
         checkout = Path(temporary) / "project"
-        linked = prepare and os.path.isfile(f"{root}/.git")
-        hooks = [] if prepare and not linked else ["-c", "core.hooksPath=/dev/null"]
+        hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
         add = ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision]
         subprocess.run(add, cwd=root, env=environment, check=True)
         try:
-            hook = (
-                _run_checkout_hook(root, checkout, revision, environment)
-                if linked
-                else None
-            )
             res, cache = str(checkout.resolve()), str(Path(temporary) / "dart-cache")
             environment[TOOL_OWNER] = f"{res}{os.pathsep}{root.resolve()}"
             environment[PUSH_REF], environment[ONE_COMMIT] = ref, res
             environment[DART_CACHE] = cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = cache
             if prepare:
-                prepare_checkout(root, checkout, environment, True, hook)
+                prepare_checkout(root, checkout, environment, replace_legacy=True)
             yield checkout
         finally:
             cmd = ["git", "worktree", "remove", "--force", str(checkout)]

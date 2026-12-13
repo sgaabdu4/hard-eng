@@ -866,7 +866,8 @@ def adopt(
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups = load_groups(ROOT)
         update = update or judged is not None
-        run = update_run(ROOT, groups, judged, chosen) if update else groups
+        reach = generator_reach(groups) if (judged and chosen.only) else None
+        run = update_run(ROOT, groups, judged, chosen, reach) if update else groups
         timeout = gate_times.gate_budget(ROOT)
         provision_tools(ROOT, run, timeout)
         RECORDING.set()
@@ -878,7 +879,7 @@ def adopt(
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS
         if judged:
-            return judge_update(ROOT, judged, (groups, run), found, chosen)
+            return judge_update(ROOT, judged, (groups, run), found, chosen, reach)
         return record(ROOT, groups, *found, run, update)
 
 
