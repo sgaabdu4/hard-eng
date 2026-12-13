@@ -824,6 +824,34 @@ def test_landed_push_distinguishes_direct_join_retries_from_feature_merges(
         debt.require_shrink(project, develop2, full=True)
 
 
+def merge_discarding_foreign_mark(
+    root: Path, branch: str, onto: str, *, keep_base_debt: bool
+) -> None:
+    git(root, "switch", "-qc", branch, onto)
+    merged = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", "origin/main"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if keep_base_debt:
+        git(root, "checkout", "origin/develop", "--", debt.DEBT_FILE)
+        git(root, "add", debt.DEBT_FILE)
+    else:
+        git(root, "rm", "-qf", "--", debt.DEBT_FILE)
+    git(root, "checkout", "origin/develop", "--", "hard-eng.gates.json")
+    git(root, "add", "hard-eng.gates.json")
+    git(
+        root,
+        "commit",
+        "-q",
+        *([] if merged.returncode != 0 else ["--amend"]),
+        "--no-edit",
+    )
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt.require_shrink(root, "origin/develop", full=True)
+
+
 def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_probes(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -841,22 +869,9 @@ def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_pro
     assert mark is not None and mark.pending == "main"
     update_origin(project, "main", commit(project, "main foreign waiting mark"))
 
-    git(project, "switch", "-qc", "chore/drop-foreign-mark", "origin/develop")
-    merged = subprocess.run(
-        ["git", "merge", "-q", "--no-ff", "--no-edit", "origin/main"],
-        cwd=project,
-        capture_output=True,
-        check=False,
+    merge_discarding_foreign_mark(
+        project, "chore/drop-foreign-mark", "origin/develop", keep_base_debt=True
     )
-    git(project, "checkout", "origin/develop", "--", debt.DEBT_FILE)
-    git(project, "checkout", "origin/develop", "--", "hard-eng.gates.json")
-    git(project, "add", debt.DEBT_FILE, "hard-eng.gates.json")
-    if merged.returncode != 0:
-        git(project, "commit", "-q", "--no-edit")
-    else:
-        git(project, "commit", "-q", "--amend", "--no-edit")
-    with pytest.raises(ValueError, match="waits for a PR into main"):
-        debt.require_shrink(project, "origin/develop", full=True)
     with pytest.raises(ValueError, match="waits for a PR into main"):
         debt_update.judge_update(
             project,
@@ -870,22 +885,9 @@ def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_pro
     (project / debt.DEBT_FILE).unlink()
     clean_base = commit(project, "develop installs same release and clears debt")
     update_origin(project, "develop", clean_base)
-    git(project, "switch", "-qc", "chore/drop-same-rev-mark", clean_base)
-    merged_same = subprocess.run(
-        ["git", "merge", "-q", "--no-ff", "--no-edit", "origin/main"],
-        cwd=project,
-        capture_output=True,
-        check=False,
+    merge_discarding_foreign_mark(
+        project, "chore/drop-same-rev-mark", clean_base, keep_base_debt=False
     )
-    git(project, "rm", "-qf", "--", debt.DEBT_FILE)
-    git(project, "checkout", "origin/develop", "--", "hard-eng.gates.json")
-    git(project, "add", "hard-eng.gates.json")
-    if merged_same.returncode != 0:
-        git(project, "commit", "-q", "--no-edit")
-    else:
-        git(project, "commit", "-q", "--amend", "--no-edit")
-    with pytest.raises(ValueError, match="waits for a PR into main"):
-        debt.require_shrink(project, "origin/develop", full=True)
 
     git(project, "switch", "-qc", "feature/debt-free", clean_base)
     (project / "ok.py").write_text("ok = 1\n")
