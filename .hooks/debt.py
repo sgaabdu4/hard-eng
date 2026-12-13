@@ -774,11 +774,15 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
 
 def git_file(root: Path, base: str, name: str) -> str | None:
     from plans import _git_output
+    from project_files import keep
 
-    try:
-        return _git_output(root, "show", f"{base}:{name}")
-    except subprocess.CalledProcessError:
-        return None
+    def read() -> str | None:
+        try:
+            return _git_output(root, "show", f"{base}:{name}")
+        except subprocess.CalledProcessError:
+            return None
+
+    return keep("references", ("git_file", str(root), base, name), read)
 
 
 def sole_update(root: Path, base: str) -> bool:

@@ -290,9 +290,25 @@ def test_ordinary_second_push_and_debt_holding_feature_skip_extra_probes(
     commit(project, "shrink debt on feature")
     assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
     amend_debt(project)
-    with mock.patch.object(debt_change, "merged_record", side_effect=AssertionError):
+    import plans
+    from project_files import keeping
+
+    debt_shows: list[str] = []
+    real_git_output = plans._git_output
+
+    def spy_git_output(root: Path, *args: str) -> str:
+        if args[:1] == ("show",) and len(args) > 1 and args[1].endswith(debt.DEBT_FILE):
+            debt_shows.append(args[1])
+        return real_git_output(root, *args)
+
+    with (
+        keeping("references"),
+        mock.patch.object(plans, "_git_output", side_effect=spy_git_output),
+        mock.patch.object(debt_change, "merged_record", side_effect=AssertionError),
+    ):
         debt.require_shrink(project, develop_debt, full=True)
         assert rule_blocks(project, develop_debt) == []
+    assert len(debt_shows) == 1
 
     git(project, "switch", "-qc", "clean-base", develop_debt)
     (project / "src/many.py").write_text("value0 = 0\n")
