@@ -155,10 +155,7 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
         ),
         "docs/cli.rst": "CLI\n===\nPass ``--rst-masked``.\n",
         "src/index.ts": (
-            "export {\n"
-            "  current as legacyClient,\n"
-            "  keptExport,\n"
-            '} from "./client";\n'
+            'export {\n  current as legacyClient,\n  keptExport,\n} from "./client";\n'
         ),
         "pkg/__init__.py": "from .client import Client as LegacyClient\nfrom .client import Keep\n",
         "config.py": "default_timeout = 30\nkeep_timeout = 60\nFLAGS = ['--rst-masked']\n",
