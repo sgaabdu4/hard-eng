@@ -239,8 +239,12 @@ def test_a_long_surface_line_returns_exactly_its_routes() -> None:
     [
         ("/work/a record panel, /work/b", ["/work/a", "/work/b"]),
         ("`/work/a`, `/work/b`", ["/work/a", "/work/b"]),
+        ("`/work/a`, `/work/b`.", ["/work/a", "/work/b"]),
         ("`/work/a` record panel and `/c/[id]` card", ["/work/a", "/c/[id]"]),
         ("/settings", ["/settings"]),
+        ("/settings.", ["/settings"]),
+        ("/work/a; /work/b", ["/work/a", "/work/b"]),
+        ("/api/feed.xml", ["/api/feed.xml"]),
         ("every `/console` route", []),
         ("the settings page, rendered by `/src/Settings.tsx`", []),
     ],
