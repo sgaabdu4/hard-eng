@@ -48,9 +48,6 @@ VOID = frozenset(
         "wbr",
     }
 )
-SKIPPED_FOLDERS = frozenset(
-    {"public", "dist", "build", "out", ".output", "node_modules"}
-)
 PRERENDER_TOOLS = frozenset(
     {
         "vite-ssg",
@@ -147,12 +144,14 @@ def entry_facts(text: str) -> tuple[bool, bool, int]:
 
 
 def shell_findings(texts: dict[str, str]) -> list[str]:
-    """One finding for each HTML entry of an app that shows nothing before its code runs (`entry_facts`); the caller passes no test files."""
+    """One finding for each HTML entry of an app that shows nothing before its code runs (`entry_facts`); the caller passes no test files, and `ui_whole.html_entry` names the files read."""
+    from ui_whole import html_entry
+
     found: list[str] = []
     for name, text in texts.items():
-        path = PurePosixPath(name)
-        if path.suffix != ".html" or SKIPPED_FOLDERS & set(path.parts[:-1]):
+        if not html_entry(name):
             continue
+        path = PurePosixPath(name)
         app, shown, body_line = entry_facts(text)
         if app and not shown and not prerendered(texts, path.parent):
             found.append(f"{name}:{body_line}: {BLANK_ENTRY}")
