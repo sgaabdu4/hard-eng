@@ -15,6 +15,7 @@ HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
 EMPTY_ON = ("eval", f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'empty')")
 MODE = "window.__heMode || ''"
 PAGE_TEXT = "document.body ? document.body.innerText : ''"
+REQUESTS = "(window.__heRequests || []).length"
 RETRY_WAITS = 8
 FRAME_PARTS = (
     "header,nav,h1,[role=banner],[role=navigation],"
@@ -203,14 +204,25 @@ def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bo
 def past_held(
     step: Callable[..., str], opened: tuple[bool, str] | None, held: str
 ) -> tuple[bool, str] | None:
-    """Wait while the page still shows the held page's text, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page with no text is not waited on, so a blank state page is judged as blank."""
+    """Wait while the page still shows the held page's text, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page with no text, or a page that sent no data request, is not waited on, so a blank state page is judged as blank and a static page costs no wait."""
     for _ in range(RETRY_WAITS):
-        if opened is None or not held or json.loads(step("eval", PAGE_TEXT)) != held:
+        if not still_held(step, opened, held):
             return opened
         step("wait", "1000")
         _, blank, landed, _ = settled_after_moves(step)
         opened = (blank, landed)
-    return None
+    return None if still_held(step, opened, held) else opened
+
+
+def still_held(
+    step: Callable[..., str], opened: tuple[bool, str] | None, held: str
+) -> bool:
+    return (
+        opened is not None
+        and bool(held)
+        and json.loads(step("eval", PAGE_TEXT)) == held
+        and bool(json.loads(step("eval", REQUESTS)))
+    )
 
 
 def state_pages(
