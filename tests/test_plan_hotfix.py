@@ -244,13 +244,21 @@ def test_a_follow_up_plan_added_later_does_not_end_the_hotfix(
         hotfix_problem(repository, base)
 
 
-def test_a_stacked_feature_under_a_plan_from_the_base_does_not_count(
+def test_a_hotfix_commit_that_ticks_a_parent_plan_still_counts(
     repository: Path,
 ) -> None:
-    write(repository, "features/stacked/PLAN.md", follow_up("Draft"))
-    base = hotfix_branch(repository, lines=50)
-    stack_a_feature(repository)
-    hotfix_problem(repository, base)
+    parent = "features/parent/PLAN.md"
+    write(repository, FIXED, "x = 0\n")
+    write(repository, parent, follow_up("Ready"))
+    base = commit(repository, "app and a parent plan")
+    write(repository, HOTFIX, hotfix())
+    write(repository, FOLLOW, follow_up())
+    commit(repository, "hotfix plan")
+    write(repository, parent, follow_up("Ready") + "- [x] the hotfix step\n")
+    write(repository, FIXED, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "the fix, with the parent's row ticked")
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
 
 
 def test_a_hotfix_file_with_a_non_ascii_name_counts_under_a_stack(
