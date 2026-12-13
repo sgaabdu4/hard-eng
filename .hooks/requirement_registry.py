@@ -359,7 +359,7 @@ def unproven_requirements(
     root: Path,
     entries: dict[str, tuple[str, str]],
     references: list[Reference],
-    bodies: dict[str, str] | None = None,
+    bodies: dict[str, str],
 ) -> list[str]:
     installed = (root / SOURCE_FILE).is_file() or not (root / "setup.py").is_file()
     tests = requirement_tests(root, references)
@@ -399,11 +399,11 @@ def _has_labeled_line(body: str, label: str) -> bool:
 
 
 def proof_rows(
-    entries: dict[str, tuple[str, str]], bodies: dict[str, str] | None = None
+    entries: dict[str, tuple[str, str]], bodies: dict[str, str]
 ) -> list[str]:
     """Hard Eng's own rules: each checked rule has a `RULE_PROOFS` row, whose fixture its check fails in `tests/test_rule_proofs.py`, and each guidance rule says why no check holds it and gives an example."""
     errors = []
-    for requirement, (proof, definition) in entries.items():
+    for requirement, (proof, _) in entries.items():
         if not requirement.startswith("HE-"):
             continue
         if proof == "check" and requirement not in RULE_PROOFS:
@@ -418,11 +418,7 @@ def proof_rows(
                 f"{requirement} is not a checked rule; remove its RULE_PROOFS row"
             )
         if proof == "guidance":
-            body = (
-                bodies.get(requirement, definition)
-                if bodies is not None
-                else definition
-            )
+            body = bodies.get(requirement, "")
             if not _has_labeled_line(body, NO_CHECK):
                 errors.append(
                     f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"

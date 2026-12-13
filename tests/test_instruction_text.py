@@ -411,5 +411,5 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
     (root / ".agents/skills/s/SKILL.md").write_text(
         "---\nname: s\ndescription: S skill.\n---\n\nSee [moved](references/moved.md).\n"
     )
-    renamed.write_text(f"# Guide\n\n{old_fenced}\n")
+    renamed.write_text(f"# Guide\n\n{new_prose.replace('rule ', 'edited ', 1)}\n")
     validate_rules(root, prose_base, full=True)
