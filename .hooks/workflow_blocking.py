@@ -100,6 +100,8 @@ def _valid_mise_cache_producer(job: dict[str, object]) -> bool:
             ("actions/cache@", "actions/cache/restore@")
         )
         and isinstance(params, dict)
+        and not step.get("env")
+        and not step.get("working-directory")
         and str(params.get("path", "")).strip() == "${{ env.MISE_DATA_DIR }}/installs"
         and "restore-keys" not in params
         and not params.get("lookup-only")
@@ -132,6 +134,10 @@ def step_hits(step: dict[str, object], *, valid_cache: bool = True) -> list[str]
         valid_cache
         and isinstance(env, dict)
         and str(env.get("MISE_CACHE_HIT", "")).strip() == CACHE_HIT_VALUE
+        and (
+            "SDK_TOOLS" not in env
+            or "steps.impact.outputs.tools" in str(env["SDK_TOOLS"])
+        )
     )
     for line in str(step.get("run", "")).splitlines():
         text = SPACES.sub(" ", line.strip())
