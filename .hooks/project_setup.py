@@ -40,6 +40,7 @@ REGEX_SPECIAL_CHARACTER = re.compile(r"([.\[\]()*+?{}|^$\\])")
 SHELL_SHEBANG = re.compile(rb"^#![^\n]*\b(?:bash|sh)(?:\s|$)")
 
 PACKAGE_MANAGERS = {"npm", "npx", "pnpm", "yarn", "yarnpkg", "bun", "bunx"}
+NPM_TEST = {"t": "test", "tst": "test"}
 FLUTTER_PLATFORM_ROOTS = {"android", "ios", "web", "windows", "macos", "linux"}
 
 
@@ -247,14 +248,17 @@ def package_script_invocation(
             and arguments[1] not in PACKAGE_COMMANDS
             and not arguments[1].startswith("-")
             and arguments[1] in project_scripts(directory)
-        ):
-            arguments = [arguments[0], "run", *arguments[1:]]
-        if (
+        ) or (
             executable == "npm"
             and arguments[1:2] in (["test"], ["t"], ["tst"])
             and "test" in project_scripts(directory)
         ):
-            arguments = ["npm", "run", "test", *arguments[2:]]
+            arguments = [
+                arguments[0],
+                "run",
+                NPM_TEST.get(arguments[1], arguments[1]),
+                *arguments[2:],
+            ]
         if (
             executable not in {"npm", "pnpm", "yarn", "bun"}
             or len(arguments) <= 2
