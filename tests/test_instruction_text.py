@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import rule_files
-from comments import validate_suppressions
+from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, commit, git, init
 from project_files import instruction_name
 
@@ -310,3 +310,49 @@ def test_a_document_moved_into_a_skill_or_marked_generated_keeps_the_size_and_a_
     assert ".agents/skills/s/templates/big.md has" in str(refused.value)
     assert ".agents/skills/s/templates/made.md has" in str(refused.value)
     assert ".agents/skills/README.md" not in str(refused.value)
+
+
+def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pass(
+    tmp_path: Path,
+) -> None:
+    """HE-LEAN-RULE-FILES: full check refuses growth in prose lines over 600 chars in changed non-installed skill references."""
+    old_long = "word " * 130
+    new_long = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".agents/skills/s/SKILL.md": (
+                "---\nname: s\ndescription: S skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/s/references/guide.md": f"# Guide\n\n{old_long}\n",
+        },
+    )
+    base = git(root, "rev-parse", "HEAD")
+    guide = root / ".agents/skills/s/references/guide.md"
+
+    guide.write_text(f"# Guide\n\n{old_long}\n{new_long}\n")
+    validate_rules(root, base, False, True)
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, True, True)
+    assert ".agents/skills/s/references/guide.md:4:" in str(refused.value)
+    assert "600" in str(refused.value)
+
+    guide.write_text(f"# Guide\n\n{new_long}\n")
+    validate_rules(root, base, True, True)
+
+    guide.write_text("# Guide\n\n" + ("short " * 40) + "\n" + ("short " * 40) + "\n")
+    validate_rules(root, base, True, True)
+
+    guide.write_text(f"# Guide\n\n{old_long}\n{FENCE}text\n{new_long}\n{FENCE}\n")
+    validate_rules(root, base, True, True)
+
+    (root / ".hooks").mkdir(parents=True, exist_ok=True)
+    (root / ".hooks/hard-eng-source.json").write_text('{"skills": ["installed"]}\n')
+    installed_ref = root / ".agents/skills/installed/references/rules.md"
+    installed_ref.parent.mkdir(parents=True, exist_ok=True)
+    (root / ".agents/skills/installed/SKILL.md").write_text(
+        "---\nname: installed\ndescription: Installed.\n---\n\nSee [rules](references/rules.md).\n"
+    )
+    installed_ref.write_text(f"# Rules\n\n{new_long}\n")
+    validate_rules(root, base, True, True)
