@@ -78,9 +78,7 @@ def part_for(
 
 
 def _part_label(part: Mapping[str, object]) -> str:
-    at = part.get("at")
-    selector = part.get("selector")
-    return f"{at} `{selector}`" if selector else str(at)
+    return f"{part.get('at')} `{part['selector']}`"
 
 
 def _drift_line(
@@ -91,23 +89,23 @@ def _drift_line(
     second_parts: Sequence[Mapping[str, object]],
     hits: Sequence[tuple[str, int, float, float]],
 ) -> str:
-    grouped: dict[tuple[str, float, float, str, str], list[int]] = {}
+    by_pair: dict[tuple[str, str], dict[tuple[str, float, float], list[int]]] = {}
     for kind, index, a, b in hits:
         pair = (
             _part_label(part_for(first_parts, kind, index, a)),
             _part_label(part_for(second_parts, kind, index, b)),
         )
-        grouped.setdefault((kind, a, b, *pair), []).append(index)
-    pairs = {(fl, sl) for _, _, _, fl, sl in grouped}
-    same = len(pairs) == 1
-    texts = [
-        f"{kind}{_sides_text(kind, indexes)} {a:g} against {b:g}"
-        + ("" if same else f" ({fl} and {sl})")
-        for (kind, a, b, fl, sl), indexes in grouped.items()
+        by_pair.setdefault(pair, {}).setdefault((kind, a, b), []).append(index)
+    clauses = [
+        f"({fl} and {sl}) with "
+        + " and ".join(
+            f"{kind}{_sides_text(kind, indexes)} {a:g} against {b:g}"
+            for (kind, a, b), indexes in items.items()
+        )
+        for (fl, sl), items in by_pair.items()
     ]
-    who = f" ({' and '.join(next(iter(pairs)))})" if same else ""
     return (
-        f"{first} and {second} draw the same part{who} with {' and '.join(texts)} "
+        f"{first} and {second} draw the same part {' and '.join(clauses)} "
         f"(limit {TOLERANCE_PX} px) at {width} px; "
         "use one part on both screens, or give one of them a different region, structure, border or background"
     )

@@ -26,7 +26,7 @@ GEOMETRY_RULES = (
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
-const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n ? `[name="${n}"]` : ""); };
+const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n && hide(n) === n ? `[name="${n}"]` : ""); };
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -51,27 +51,26 @@ const gist = (el) => {
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
 const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "DEFS", "TITLE", "DESC", "METADATA", "LINEARGRADIENT", "RADIALGRADIENT", "STOP", "PATTERN", "CLIPPATH", "MASK", "FILTER", "SYMBOL", "MARKER", "ANIMATE", "ANIMATETRANSFORM", "SET", "VIEW"]);
-const els = [], skipped = [], skippedByEl = new Map(), skipCollision = new Map();
-const pairPx = (a, b, limit, start = 1) => {
-  for (const scale of start === 1 ? [1, 10, 100] : [10, 100]) {
+const els = [], skipped = [], skippedByEl = new Map();
+const ownPath = (el) => {
+  const parts = [];
+  for (let n = el; n.parentElement; n = n.parentElement) {
+    let i = 1;
+    for (let p = n.previousElementSibling; p; p = p.previousElementSibling) i++;
+    parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${i})`);
+  }
+  return "html > " + parts.join(" > ");
+};
+const locateOf = (el) => {
+  const tag = el.tagName.toLowerCase(), n = el.getAttribute("name");
+  return n && hide(n) === n && document.getElementsByName(n).length === 1 ? `${tag}[name="${n}"]` : ownPath(el);
+};
+const pairPx = (a, b, limit) => {
+  for (const scale of [1, 10, 100]) {
     const ix = Math.round(a * scale), iy = Math.round(b * scale);
     if (Math.abs(iy - ix) > limit * scale) return [ix / scale, iy / scale];
   }
   return [a, b];
-};
-const pairSelectors = (a, b, group = [a, b]) => {
-  const unique = (el) => {
-    const sel = selectorOf(el), label = gist(el);
-    return group.some((o) => o !== el && gist(o) === label && selectorOf(o) === sel) ? pathOf(el) : sel;
-  };
-  return [unique(a), unique(b)];
-};
-const disambiguate = (map, el, item) => {
-  const key = item.at + "\0" + item.selector, prior = map.get(key);
-  if (prior) {
-    if (prior.item.selector === item.selector) prior.item.selector = pathOf(prior.el);
-    item.selector = pathOf(el);
-  } else map.set(key, { el, item });
 };
 const noteSkip = (el, why) => {
   const existing = skippedByEl.get(el);
@@ -82,9 +81,8 @@ const noteSkip = (el, why) => {
     }
     return;
   }
-  const item = { at: gist(el), selector: selectorOf(el), why };
-  disambiguate(skipCollision, el, item);
-  skippedByEl.set(el, { el, item, reasons: [why] });
+  const item = { at: gist(el), selector: ownPath(el), why };
+  skippedByEl.set(el, { item, reasons: [why] });
   skipped.push(item);
 };
 const skipReason = (el) => {
