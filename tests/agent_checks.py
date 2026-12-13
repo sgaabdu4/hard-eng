@@ -128,7 +128,7 @@ class Run(NamedTuple):
     events: Path | None = None
     source: Path = SOURCE
     calibrated: Calibrated | None = None
-    subagent_actions: tuple[Action, ...] = ()
+    subagent_actions: tuple[tuple[Action, ...], ...] = ()
 
 
 class Outcome(NamedTuple):
@@ -861,7 +861,7 @@ def execute(
         agent.settings["access"] = case.access
         agent.settings["read"] = rule_files_read(agent.actions, root)
         agent.settings["subagent_read"] = rule_files_read(
-            list(agent.subagent_actions), root
+            [action for child in agent.subagent_actions for action in child], root
         )
         (evidence / "actions.json").write_text(
             json.dumps(

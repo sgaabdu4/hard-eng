@@ -57,7 +57,7 @@ def matching_runs(
     matcher: Callable[[dict[str, object]], bool],
     cases: list[str],
 ) -> dict[str, dict[str, object]]:
-    """For each case, the newest originally executed graded run in a standalone results file matching `matcher`."""
+    """For each case, the newest originally executed graded standalone or candidate run matching `matcher`."""
     found: dict[str, dict[str, object]] = {}
     for path in sorted(
         results.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True
@@ -66,11 +66,7 @@ def matching_runs(
             earlier = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if (
-            not isinstance(earlier, dict)
-            or earlier.get("compare") is not None
-            or not matcher(earlier)
-        ):
+        if not isinstance(earlier, dict) or not matcher(earlier):
             continue
         for row in reversed(earlier.get("runs", [])):
             name = row.get("case")
@@ -78,6 +74,7 @@ def matching_runs(
                 name in cases
                 and name not in found
                 and "same_run" not in row
+                and row.get("arm") in (None, "candidate")
                 and row.get("status") in {"pass", "fail"}
             ):
                 found[name] = row
@@ -87,7 +84,7 @@ def matching_runs(
 def same_runs(
     results: Path, key: dict[str, object], cases: list[str]
 ) -> dict[str, dict[str, object]]:
-    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked, pruned, compare, reused or other-revision run is never reused."""
+    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked, pruned, baseline, reused or other-revision run is never reused."""
     if key["uncommitted_changes"] or key["source"] != "checkout":
         return {}
 

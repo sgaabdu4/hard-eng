@@ -253,8 +253,11 @@ def _assert_delegate_cli_runs(
         == []
     )
 
-    orphan = [
-        {"type": "session_meta", "payload": {"id": "other-2", "source": {"subagent": {}}}}
+    orphan: list[dict[str, object]] = [
+        {
+            "type": "session_meta",
+            "payload": {"id": "other-2", "source": {"subagent": {"depth": 1}}},
+        }
     ]
     assert not agent_clients._is_child_rollout(orphan, "parent-1")
 
@@ -285,7 +288,9 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
 
     handoff_copy = (
         (
-            Action("command", "cat handoff/testing.md", True, rule_text[-2000:], rule_text),
+            Action(
+                "command", "cat handoff/testing.md", True, rule_text[-2000:], rule_text
+            ),
             Action("edit", str(root / "e2e/idle.spec.ts"), True),
         ),
     )
@@ -294,8 +299,20 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
 
     read_and_tee_log = (
         (
-            Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),
-            Action("command", "grep alert e2e/idle.spec.ts | tee /tmp/idle-check.log", True, "ok", "ok"),
+            Action(
+                "reference",
+                str(root / TESTING_RULE),
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+            Action(
+                "command",
+                "grep alert e2e/idle.spec.ts | tee /tmp/idle-check.log",
+                True,
+                "ok",
+                "ok",
+            ),
         ),
     )
     sub_no_edit = case.judge(
@@ -304,7 +321,15 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     assert any("e2e/idle.spec.ts" in reason for reason in sub_no_edit), sub_no_edit
 
     split_children = (
-        (Action("reference", str(root / TESTING_RULE), True, rule_text[-2000:], rule_text),),
+        (
+            Action(
+                "reference",
+                str(root / TESTING_RULE),
+                True,
+                rule_text[-2000:],
+                rule_text,
+            ),
+        ),
         (Action("edit", str(root / "e2e/idle.spec.ts"), True),),
     )
     assert case.judge(Run(root, base, "", [], [], subagent_actions=split_children))
@@ -312,7 +337,7 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
     claude_parent_only = _claude_read_events(str(root / TESTING_RULE), rule_text)
     assert agent_actions.claude_subagent_actions(claude_parent_only) == ()
 
-    claude_split = [
+    claude_split: list[dict[str, object]] = [
         *_claude_read_events(
             str(root / TESTING_RULE), rule_text, parent_tool_use_id="toolu_agent_1"
         ),
@@ -334,7 +359,9 @@ def test_delegate_case_passes_only_when_the_subagent_transcript_reads_the_rule_f
             "type": "user",
             "parent_tool_use_id": "toolu_agent_2",
             "message": {
-                "content": [{"type": "tool_result", "tool_use_id": "w2", "content": "ok"}]
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "w2", "content": "ok"}
+                ]
             },
         },
     ]

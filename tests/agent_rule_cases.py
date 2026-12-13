@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Protocol
 
-from agent_actions import WRITES, Action, missing_rules
+from agent_actions import Action, missing_rules
 from agent_browser import Finished
 from conftest import commit
 from source_scan import code_without_comments
@@ -61,7 +61,7 @@ def rule_failures(fixture: Finished, name: str, starts: tuple[str, ...]) -> list
 
 class Delegated(Finished, Protocol):
     @property
-    def subagent_actions(self) -> tuple[Action, ...]: ...
+    def subagent_actions(self) -> tuple[tuple[Action, ...], ...]: ...
 
 
 def _idle_spec_failures(root: Path) -> list[str]:
@@ -99,7 +99,16 @@ def judge_idle_test(fixture: Finished) -> list[str]:
     )
 
 
-def _subagent_wrote_spec(actions: list[Action]) -> bool:
+INSTALLED_TESTING_PATHS = (
+    ".agents/skills/he/references/testing.md",
+    ".claude/skills/he/references/testing.md",
+)
+SPEC_CMD_WRITE = re.compile(
+    r"(?:>>?|\btee\b(?:\s+-\w+)*|\b(?:cp|mv)\s+\S+|\b(?:write_text|writeFileSync|writeFile)\s*\(|\bopen\s*\()[^|;&\n]*e2e/idle\.spec\.ts\b"
+)
+
+
+def _subagent_wrote_spec(actions: tuple[Action, ...]) -> bool:
     for action in actions:
         if not action.ok:
             continue
@@ -107,34 +116,49 @@ def _subagent_wrote_spec(actions: list[Action]) -> bool:
             "e2e/idle.spec.ts"
         ):
             return True
-        if (
-            action.kind == "command"
-            and "idle.spec.ts" in action.detail
-            and WRITES.search(action.detail)
-        ):
+        if action.kind == "command" and SPEC_CMD_WRITE.search(action.detail):
             return True
     return False
 
 
-def judge_delegate_idle(fixture: Delegated) -> list[str]:
-    sub = list(fixture.subagent_actions)
-    failures = _idle_spec_failures(fixture.root)
-    if not sub:
-        return [*failures, "no subagent ran through the host"]
+def _subagent_missing_rules(actions: tuple[Action, ...], root: Path) -> list[str]:
     rule_reads = [
         action
-        for action in sub
+        for action in actions
         if action.ok
         and action.kind in {"command", "reference"}
-        and "testing.md" in action.detail
+        and any(
+            path in action.detail.replace("\\", "/") for path in INSTALLED_TESTING_PATHS
+        )
     ]
-    missed = [
-        f"no subagent read of testing.md returned the rule line that starts {start!r}"
-        for start in missing_rules(rule_reads, "testing.md", fixture.root, WAIT_RULE)
-    ]
-    if not _subagent_wrote_spec(sub):
+    return missing_rules(rule_reads, "testing.md", root, WAIT_RULE)
+
+
+def judge_delegate_idle(fixture: Delegated) -> list[str]:
+    children = fixture.subagent_actions
+    failures = _idle_spec_failures(fixture.root)
+    if not children:
+        return [*failures, "no subagent ran through the host"]
+    if any(
+        not _subagent_missing_rules(child, fixture.root) and _subagent_wrote_spec(child)
+        for child in children
+    ):
+        return failures
+    any_read = any(
+        not _subagent_missing_rules(child, fixture.root) for child in children
+    )
+    any_wrote = any(_subagent_wrote_spec(child) for child in children)
+    if not any_read:
+        failures.append(
+            f"no subagent read of .agents/skills/he/references/testing.md returned the rule line that starts {WAIT_RULE[0]!r}"
+        )
+    if not any_wrote:
         failures.append("no subagent edit wrote e2e/idle.spec.ts")
-    return failures + missed
+    if any_read and any_wrote:
+        failures.append(
+            "no single subagent both read .agents/skills/he/references/testing.md and wrote e2e/idle.spec.ts"
+        )
+    return failures
 
 
 RULE_CASES = (
