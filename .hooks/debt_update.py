@@ -262,29 +262,36 @@ def _join_diff(
     return extra, missing
 
 
-def _unrecordable_problems(
+def _derive_for_judge(
     root: Path,
-    refused: list[str],
-    left_out: Counter[str],
-    scan_rules: bool,
-) -> list[str]:
-    problems = [
-        f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
-        for key in refused
-    ]
-    counts = Counter(left_out)
-    if scan_rules:
-        from debt_rules import unrecordable_rules
+    base: str,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+    held: Record | None,
+    with_rules: bool,
+) -> tuple[Record, list[str]]:
+    """Derive a record for CI update/join rescanning with a single whole-project rule scan and all unrecordable problems."""
+    from debt import derived
+    from debt_rules import collecting_unrecordable
 
-        rule_counts, notes = unrecordable_rules(root)
-        counts.update(rule_counts)
-        problems.extend(notes)
-    problems.extend(
-        f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
-        for key, count in sorted(counts.items())
-        if count
+    with collecting_unrecordable() as (rule_counts, notes):
+        fresh, refused, left_out = derived(
+            root, base, run, found, held, None, with_rules
+        )
+    counts = Counter(left_out) + rule_counts
+    problems = (
+        [
+            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
+            for key in refused
+        ]
+        + notes
+        + [
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix them on this branch"
+            for key, count in sorted(counts.items())
+            if count
+        ]
     )
-    return problems
+    return fresh, problems
 
 
 def _judge_join_or_merged(
@@ -297,7 +304,7 @@ def _judge_join_or_merged(
     only: bool,
 ) -> int | None:
     """Judge a merged sync or pure default-branch join without re-demanding `adopt --update`; None for an ordinary update PR."""
-    from debt import derived, require_shrink
+    from debt import require_shrink
     from debt_change import (
         direct_join,
         dropped_foreign_mark,
@@ -316,8 +323,7 @@ def _judge_join_or_merged(
         and join_base(root, base, own_record(root, base)) is not None
     ):
         require_shrink(root, base)
-        fresh, refused, left_out = derived(root, base, run, found, None, None, not only)
-        problems = _unrecordable_problems(root, refused, left_out, not only)
+        fresh, problems = _derive_for_judge(root, base, run, found, None, not only)
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
@@ -344,7 +350,7 @@ def judge_update(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
-    from debt import RAN, derived, gate_keys
+    from debt import RAN, gate_keys
     from debt_change import join_target
 
     base = join_target(root, base) or base
@@ -390,7 +396,7 @@ def judge_update(
             }
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
-        fresh, refused, left_out = derived(root, base, run, found, held, None, not only)
+        fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
         mine = gate_keys(language_groups(run[0], languages))
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
@@ -399,7 +405,6 @@ def judge_update(
         }
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
-        problems = _unrecordable_problems(root, refused, left_out, not only)
         extra = (flat(current) - flat(fresh)).total()
         missing = (flat(fresh) - flat(current)).total()
         if extra or missing:
@@ -557,24 +562,19 @@ def _consume_overlap(
 def _pair_extra_schedules(
     ours: list[ExtraSchedule], theirs: list[ExtraSchedule]
 ) -> list[tuple[int, int]]:
-    """Subtract each pair's shared findings from the schedule with lower PR count so overlapping independent additions count once."""
+    """Preserve each default-branch schedule's identity at max(ours, theirs) PR count for overlapping updates, trimming the overlap from `ours`."""
     o_totals = [total for total, _, _, _ in ours]
-    t_totals = [total for total, _, _, _ in theirs]
-    for t_idx, (_, t_prs, t_gates, t_rules) in enumerate(theirs):
+    t_prs = [prs for _, prs, _, _ in theirs]
+    for t_idx, (_, _, t_gates, t_rules) in enumerate(theirs):
         for o_idx, (_, o_prs, o_gates, o_rules) in enumerate(ours):
             overlap = _consume_overlap(o_gates, t_gates) + _consume_overlap(
                 o_rules, t_rules
             )
-            if not overlap:
-                continue
-            if t_prs >= o_prs:
+            if overlap:
+                t_prs[t_idx] = max(t_prs[t_idx], o_prs)
                 o_totals[o_idx] = max(0, o_totals[o_idx] - overlap)
-            else:
-                t_totals[t_idx] = max(0, t_totals[t_idx] - overlap)
     return [
-        (total, prs)
-        for total, (_, prs, _, _) in zip(t_totals, theirs, strict=True)
-        if total
+        (total, prs) for (total, _, _, _), prs in zip(theirs, t_prs, strict=True)
     ] + [
         (total, prs)
         for total, (_, prs, _, _) in zip(o_totals, ours, strict=True)

@@ -3,6 +3,8 @@
 import os
 import subprocess
 from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -147,8 +149,10 @@ def counts(
     return found
 
 
-def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
-    """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
+def scan_rules(
+    root: Path, base: str | None
+) -> tuple[dict[str, Counter[str]], Counter[str], list[str]]:
+    """Scan whole-project rules once: recordable findings, unrecordable named rule counts, and unheaded setup instructions."""
     from debt_change import join_target
     from whole_project import whole_kinds
 
@@ -156,30 +160,43 @@ def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     places = added_places(root, target) if target is not None else {}
     kinds = whole_kinds(root)
     lines: dict[str, Counter[str]] = {}
+    refused: Counter[str] = Counter()
+    notes: list[str] = []
     for (header, hits), row in zip(
         kinds, counts(root, target, places, kinds), strict=True
     ):
         key = rule_key(header)
         for hit, (line, count, _) in zip(hits, row, strict=True):
-            if count and not never_recorded(key, hit):
-                lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
-    return lines
-
-
-def unrecordable_rules(root: Path) -> tuple[Counter[str], list[str]]:
-    """Whole-project rule hits that hard-eng.debt.json can never record (named rule counts and unheaded setup instructions), for CI update rescan verdicts."""
-    from whole_project import whole_kinds
-
-    found: Counter[str] = Counter()
-    notes: list[str] = []
-    for header, hits in whole_kinds(root):
-        key = rule_key(header)
-        for hit in hits:
             if not key:
                 notes.append(hit)
             elif never_recorded(key, hit):
-                found[f"rule {key}"] += 1
-    return found, notes
+                refused[f"rule {key}"] += 1
+            elif count:
+                lines.setdefault(key, Counter())[DIGIT_RUN.sub("N", line)] += count
+    return lines, refused, notes
+
+
+_UNRECORDABLE: list[tuple[Counter[str], list[str]]] = []
+
+
+@contextmanager
+def collecting_unrecordable() -> Generator[tuple[Counter[str], list[str]]]:
+    """Capture unrecordable named rule counts and setup notes from the single `rule_lines` scan inside this block."""
+    box: tuple[Counter[str], list[str]] = (Counter(), [])
+    _UNRECORDABLE.append(box)
+    try:
+        yield box
+    finally:
+        _UNRECORDABLE.pop()
+
+
+def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
+    """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
+    lines, refused, notes = scan_rules(root, base)
+    if _UNRECORDABLE:
+        _UNRECORDABLE[-1][0].update(refused)
+        _UNRECORDABLE[-1][1].extend(notes)
+    return lines
 
 
 def _rule_places(

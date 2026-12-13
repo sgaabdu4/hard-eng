@@ -947,7 +947,6 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 
 
 MAX_PR_COMMITS = 100
-SHIPPED = ("--ignore-missing", "--not", "refs/remotes/origin/HEAD")
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
     "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "

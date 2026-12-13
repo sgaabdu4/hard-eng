@@ -391,6 +391,35 @@ def finish_join_merge(root: Path, conflicted_merge: bool) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+def assert_second_independent_sync(project: Path) -> None:
+    git(project, "switch", "-q", "main")
+    for count in (8, 6):
+        todos(project, count)
+        commit(project, f"main shrinks shared todos to {count}")
+        assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
+        update_origin(project, "main", amend_debt(project))
+    assert schedules(project) == [(15, 2)]
+    git(project, "switch", "-qc", "chore/join-main-2", "origin/develop")
+    merged2 = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", "origin/main"],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    git(project, "checkout", "origin/main", "--", "src/many.py")
+    git(project, "add", "src/many.py")
+    assert debt.record(project, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
+    assert schedules(project) == [(15, 2), (1, 1)]
+    head2 = finish_join_merge(project, merged2.returncode != 0)
+    debt.require_shrink(project, "origin/develop", full=True)
+    update_origin(project, "develop", head2)
+    git(project, "switch", "-qc", "feature/after-second-sync", "origin/develop")
+    (project / "next2.py").write_text("value = 2\n")
+    commit(project, "next feature after second sync")
+    with pytest.raises(ValueError, match="at most 10 lines"):
+        debt.require_shrink(project, "origin/develop", full=True)
+
+
 @pytest.mark.parametrize(
     "scenario",
     [
@@ -438,7 +467,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         "main-later-update": [(14, 1), (1, 0)],
         "independent-diff": [(16, 0), (1, 0)],
         "independent-same": [(15, 0), (1, 0)],
-        "independent-shrunk": [(1, 0), (15, 1)],
+        "independent-shrunk": [(15, 1), (1, 1)],
         "main-reset-then-update": [(1, 0), (1, 0)],
         "main-reset-equal-total": [(1, 0)],
     }[scenario]
@@ -469,6 +498,9 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         commit(project, "next feature without shrinking")
         with pytest.raises(ValueError, match=f"at most {cap} lines"):
             debt.require_shrink(project, "origin/develop", full=True)
+
+    if scenario == "independent-shrunk":
+        assert_second_independent_sync(project)
 
     if scenario == "both-moved":
         rolled = json.loads((project / debt.DEBT_FILE).read_text())

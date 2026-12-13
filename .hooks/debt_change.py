@@ -315,8 +315,28 @@ def _resolve_target(root: Path, base: str | None) -> str | None:
     return join_target(root, base)
 
 
+def _has_merge_since(lines: list[str], target: str) -> bool:
+    """Whether any commit reachable from HEAD before `target` in the cached `rev-list --parents` graph has >= 2 parents."""
+    if not lines:
+        return False
+    parents = {parts[0]: parts[1:] for line in lines if (parts := line.split())}
+    if target not in parents:
+        return any(len(node) > 1 for node in parents.values())
+    seen: set[str] = {target}
+    stack = [lines[0].split()[0]]
+    while stack:
+        commit = stack.pop()
+        if commit in seen or commit not in parents:
+            continue
+        seen.add(commit)
+        if len(node := parents[commit]) > 1:
+            return True
+        stack.extend(node)
+    return False
+
+
 def _has_branch_merge(root: Path, target: str) -> bool:
-    """Whether this checkout can carry a merged branch: always possible in CI PR/push, else only with `MERGE_HEAD` or a merge commit over the shipping branch point."""
+    """Whether this checkout can carry a merged branch: always possible in CI PR/push, else only with `MERGE_HEAD` or a merge commit since `target` in the cached shipping-branch history."""
     if pr_head(root) != "HEAD" or _is_push_ci():
         return True
     from generated_marks import pre_push_snapshot
@@ -328,7 +348,7 @@ def _has_branch_merge(root: Path, target: str) -> bool:
         return True
     point = default_branch_point(root) or target
     lines = branch_history(root, point)
-    return lines is None or any(len(line.split()) > 2 for line in lines)
+    return lines is None or _has_merge_since(lines, target)
 
 
 def _deleted_debt(root: Path, target: str) -> bool:
@@ -338,40 +358,34 @@ def _deleted_debt(root: Path, target: str) -> bool:
     return changed is None or DEBT_FILE in changed
 
 
-def _branch_tip(root: Path, branch: str) -> str | None:
+def _has_origin(root: Path) -> bool:
     from plans import _git_output
-    from ship_record import _remote_tip
 
-    if (tip := _remote_tip(root, branch)) is not None:
-        return tip
-    try:
-        ref = f"refs/heads/{branch}^{{commit}}"
-        return _git_output(root, "rev-parse", "--verify", ref).strip()
-    except subprocess.CalledProcessError:
-        return None
+    return bool(_git_output(root, "for-each-ref", "refs/remotes/origin/").strip())
 
 
 def _foreign_mark_cleared(
     root: Path, target: str, mark_branch: str, found: tuple[str, Record] | None
 ) -> bool:
     """Only a merge from the branch that owns the mark, after that branch cleared it, may clear the base's foreign mark."""
-    from ship_record import _contains
+    from forge import release_branch
+    from ship_record import _contains, _remote_tip
 
-    owner = _branch_tip(root, mark_branch)
-    if owner is None:
-        return False
-    owner_rec = base_record(root, owner)
-    if owner_rec is not None and foreign(root, target, owner_rec):
-        return False
-    if (tip := join_source(root, target)) is not None and _contains(root, tip, owner):
+    if (tip := join_source(root, target)) is not None and mark_branch == release_branch(
+        root
+    ):
         tip_rec = base_record(root, tip)
         return tip_rec is None or not foreign(root, target, tip_rec)
-    if found is None or not _contains(root, found[0], owner):
+    if found is None:
+        return False
+    owner = _remote_tip(root, mark_branch)
+    if owner is not None:
+        if not _contains(root, found[0], owner):
+            return False
+    elif _has_origin(root):
         return False
     meet = _merge_base(root, target, found[0])
-    if meet is not None and foreign(root, target, base_record(root, meet)):
-        return True
-    return git_file(root, found[0], SOURCE_FILE) == git_file(root, target, SOURCE_FILE)
+    return meet is not None and foreign(root, target, base_record(root, meet))
 
 
 def dropped_foreign_mark(
