@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import subprocess
 import sys
 import tomllib
@@ -435,7 +437,7 @@ def test_r3_bundle_codex_fallback_and_plugin_symlink(
     for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
         monkeypatch.delenv(var, raising=False)
 
-    plug = tmp_path / "bundle-sse-fallback"
+    plug = tmp_path / "bundle-sse-precedence"
     init(plug)
     write_json(
         plug / ".mcp.json",
@@ -460,32 +462,62 @@ def test_r3_bundle_codex_fallback_and_plugin_symlink(
         plug / ".agents/plugins/sse-both/plugin.json",
         {"name": "sse-both", "version": "1.0.0"},
     )
-    with pytest.raises(ValueError, match="sse-both"):
-        validate_whole_project(plug)
+    commit(plug, "sse precedence with matching plugin")
+    validate_whole_project(plug)
+    local_hits = [
+        h
+        for hdr, hs in whole_kinds(plug, {".agents/plugins/sse-both/plugin.json"})
+        if "MCP" in hdr
+        for h in hs
+    ]
+    ci_hits = [h for hdr, hs in whole_kinds(plug, None) if "MCP" in hdr for h in hs]
+    assert local_hits == ci_hits == []
     plug_changes: dict[str, str] = {}
     installer.configure_mcp(plug, plug_changes)
-    assert ".agents/plugins/sse-both/mcp_config.json" in plug_changes
+    assert ".agents/plugins/sse-both/mcp_config.json" not in plug_changes
 
-    write_json(plug / "linked-bundle.json", {"mcpServers": {}})
-    (plug / ".agents/plugins/sse-both/mcp_config.json").symlink_to(
+    codex_plug = tmp_path / "bundle-codex-only-and-symlink"
+    init(codex_plug)
+    (codex_plug / ".codex").mkdir()
+    (codex_plug / ".codex/config.toml").write_text(
+        '[mcp_servers.onlycodex]\nurl = "https://only.example.test/mcp"\n'
+        '[mcp_servers.common]\ncommand = "node"\nargs = ["c.js"]\n',
+        encoding="utf-8",
+    )
+    write_json(
+        codex_plug / ".agents/mcp_config.json",
+        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
+    )
+    write_json(
+        codex_plug / ".agents/plugins/onlycodex/plugin.json",
+        {"name": "onlycodex", "version": "1.0.0"},
+    )
+    with pytest.raises(ValueError, match="onlycodex"):
+        validate_whole_project(codex_plug)
+    only_changes: dict[str, str] = {}
+    installer.configure_mcp(codex_plug, only_changes)
+    assert ".agents/plugins/onlycodex/mcp_config.json" in only_changes
+
+    write_json(codex_plug / "linked-bundle.json", {"mcpServers": {}})
+    (codex_plug / ".agents/plugins/onlycodex/mcp_config.json").symlink_to(
         "../../../linked-bundle.json"
     )
-    commit(plug, "tracked plugin symlink")
+    commit(codex_plug, "tracked plugin symlink")
     sym_changes: dict[str, str] = {}
-    installer.configure_mcp(plug, sym_changes)
-    assert ".agents/plugins/sse-both/mcp_config.json" not in sym_changes
-    installer.validate_destinations(plug, sym_changes, plug / ".git/hooks/pre-push")
-    validate_whole_project(plug)
-
-    (plug / ".agents/plugins/sse-both/mcp_config.json").unlink()
-    (plug / ".gitignore").write_text(
-        ".agents/plugins/sse-both/mcp_config.json\n", encoding="utf-8"
+    installer.configure_mcp(codex_plug, sym_changes)
+    assert ".agents/plugins/onlycodex/mcp_config.json" not in sym_changes
+    installer.validate_destinations(
+        codex_plug, sym_changes, codex_plug / ".git/hooks/pre-push"
     )
-    commit(plug, "ignored plugin mcp config")
+
+    (codex_plug / ".agents/plugins/onlycodex/mcp_config.json").unlink()
+    (codex_plug / ".gitignore").write_text(
+        ".agents/plugins/onlycodex/mcp_config.json\n", encoding="utf-8"
+    )
+    commit(codex_plug, "ignored plugin mcp config")
     ign_bundle_changes: dict[str, str] = {}
-    installer.configure_mcp(plug, ign_bundle_changes)
-    assert ".agents/plugins/sse-both/mcp_config.json" not in ign_bundle_changes
-    validate_whole_project(plug)
+    installer.configure_mcp(codex_plug, ign_bundle_changes)
+    assert ".agents/plugins/onlycodex/mcp_config.json" not in ign_bundle_changes
 
     unrelated = tmp_path / "unrelated-bundle-sse"
     init(unrelated)
@@ -536,7 +568,15 @@ def test_r3_multiline_table_and_inline_debt(
         },
     )
     (tbl / ".codex").mkdir()
-    beta_ml = 'beta = {\n  command = "node", args = [\n    "script.js",\n    "alpha",\n  ]\n}\n'
+    beta_ml = (
+        "beta = {\n"
+        '  command = "node", args = [\n'
+        '    "script.js",\n'
+        '    "alpha",\n'
+        "  ],\n"
+        '  env = { LOG_LEVEL = "info" }\n'
+        "}\n"
+    )
     try:
         tomllib.loads(f"[mcp_servers]\n{beta_ml}")
         supports_toml11 = True
@@ -556,6 +596,19 @@ def test_r3_multiline_table_and_inline_debt(
     base = commit(tbl, "multiline table base").strip()
     assert debt.record(tbl, [], set(), {}) == 0
     commit(tbl, "record multiline table debt")
+    if supports_toml11:
+        (tbl / ".codex/config.toml").write_text(
+            toml_base.replace('"info"', '"debug"'), encoding="utf-8"
+        )
+        added_env = debt_rules.added_places(tbl, base)
+        remaining_env = debt_rules.recorded_rules(
+            tbl,
+            whole_kinds(tbl),
+            {f: [(ln, "") for ln in sorted(ls)] for f, ls in added_env.items()},
+            base,
+            {".codex/config.toml"},
+        )
+        assert not any("beta" in hit for _, hits in remaining_env for hit in hits)
     (tbl / ".codex/config.toml").write_text(
         toml_base.replace('"alpha"', '"gamma"'), encoding="utf-8"
     )
@@ -569,3 +622,174 @@ def test_r3_multiline_table_and_inline_debt(
     )
     assert any("api" in hit for _, hits in remaining for hit in hits)
     assert any("beta" in hit for _, hits in remaining for hit in hits)
+
+    if supports_toml11:
+        cmt = tmp_path / "inline-comment-debt"
+        init(cmt)
+        write_json(
+            cmt / ".mcp.json",
+            {
+                "mcpServers": {
+                    "first": {"command": "node", "args": ["a.js"]},
+                    "second": {"command": "deno", "args": ["base"]},
+                }
+            },
+        )
+        (cmt / ".codex").mkdir()
+        cmt_toml = (
+            "mcp_servers = {\n"
+            '  "first" = { command = "node", args = ["a.js"] }, # shared server\n'
+            '  "second" = { command = "deno", args = ["alpha"] },\n'
+            "}\n"
+        )
+        (cmt / ".codex/config.toml").write_text(cmt_toml, encoding="utf-8")
+        cmt_base = commit(cmt, "inline comment base").strip()
+        assert debt.record(cmt, [], set(), {}) == 0
+        commit(cmt, "record inline comment debt")
+        (cmt / ".codex/config.toml").write_text(
+            cmt_toml.replace('"alpha"', '"gamma"'), encoding="utf-8"
+        )
+        cmt_added = debt_rules.added_places(cmt, cmt_base)
+        cmt_remaining = debt_rules.recorded_rules(
+            cmt,
+            whole_kinds(cmt),
+            {f: [(ln, "") for ln in sorted(ls)] for f, ls in cmt_added.items()},
+            cmt_base,
+            {".codex/config.toml"},
+        )
+        assert any("second" in hit for _, hits in cmt_remaining for hit in hits)
+
+
+def test_r6_acyclic_signature_token_bundle_and_no_probes(
+    installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agy_plugins
+    import mcp_setup
+    import mcp_sync
+    import project_files
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+
+    assert project_files.is_plugin_mcp_path(".agents/plugins/demo/mcp_config.json")
+    assert not project_files.is_plugin_mcp_path(".agents/plugins/demo/other.json")
+    acyclic = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; sys.path.insert(0, str(sys.argv[1])); "
+                "import mcp_sync; assert 'whole_project' not in sys.modules"
+            ),
+            str(SOURCE / ".hooks"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert acyclic.returncode == 0, acyclic.stderr
+
+    sig = inspect.signature(mcp_setup.configure_agy_mcp)
+    assert sig.parameters["claude_ignored"].default is inspect.Parameter.empty
+    assert sig.parameters["codex_ignored"].default is inspect.Parameter.empty
+
+    tok = tmp_path / "sse-bundle-token-file"
+    init(tok)
+    launcher = tok / "scripts/run.sh"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    write_json(
+        tok / ".mcp.json",
+        {
+            "mcpServers": {
+                "sse-both": {"type": "sse", "url": "https://sse.example.test/sse"},
+                "common": {"command": "node", "args": ["c.js"]},
+            }
+        },
+    )
+    (tok / ".codex").mkdir()
+    (tok / ".codex/config.toml").write_text(
+        '[mcp_servers.sse-both]\ncommand = "./scripts/run.sh"\n'
+        'env = { API_TOKEN_FILE = "/run/secrets/token" }\n'
+        '[mcp_servers.common]\ncommand = "node"\nargs = ["c.js"]\n',
+        encoding="utf-8",
+    )
+    write_json(
+        tok / ".agents/mcp_config.json",
+        {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}},
+    )
+    write_json(
+        tok / ".agents/plugins/sse-both/plugin.json",
+        {"name": "sse-both", "version": "1.0.0"},
+    )
+    commit(tok, "token file bundle")
+    validate_whole_project(tok)
+    tok_changes: dict[str, str] = {}
+    installer.configure_mcp(tok, tok_changes)
+    assert tok_changes == {}
+
+    aligned_texts = {
+        ".mcp.json": json.dumps(
+            {"mcpServers": {"common": {"command": "node", "args": ["c.js"]}}}
+        ),
+        ".codex/config.toml": '[mcp_servers.common]\ncommand = "node"\nargs = ["c.js"]\n',
+        ".agents/plugins/demo/plugin.json": '{"name": "demo"}',
+    }
+
+    def _no_subprocess(*_a: object, **_kw: object) -> None:
+        raise AssertionError("unexpected subprocess")
+
+    monkeypatch.setattr(agy_plugins.subprocess, "run", _no_subprocess)
+    assert mcp_sync.mcp_drift_hits(aligned_texts) == []
+
+
+def test_r6_proxy_header_bundle_and_single_pass_sync(
+    installer: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agy_plugins
+    import mcp_sync
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+
+    proxy = tmp_path / "proxy-header-bundle"
+    init(proxy)
+    write_json(
+        proxy / ".agents/plugins/proxy/plugin.json",
+        {"name": "proxy", "version": "1.0.0"},
+    )
+    write_json(
+        proxy / ".agents/plugins/proxy/mcp_config.json",
+        {
+            "mcpServers": {
+                "proxy": {
+                    "url": "https://proxy.example.test/mcp",
+                    "headers": {"Proxy-Authorization": "Basic ${PROXY_AUTH}"},
+                }
+            }
+        },
+    )
+    commit(proxy, "proxy auth placeholder")
+    validate_whole_project(proxy)
+    calls: list[str] = []
+    real_ignored = agy_plugins.is_git_ignored
+
+    def count_ignored(root: Path, name: str) -> bool:
+        if name.startswith(".agents/plugins/"):
+            calls.append(name)
+        return real_ignored(root, name)
+
+    monkeypatch.setattr(agy_plugins, "is_git_ignored", count_ignored)
+    agy_plugins.sync_agy_plugins(proxy, {}, {}, {}, {}, set(), set())
+    assert calls == [".agents/plugins/proxy/mcp_config.json"]
+    monkeypatch.undo()
+    proxy_changes: dict[str, str] = {}
+    installer.configure_mcp(proxy, proxy_changes)
+    target = mcp_sync.canonical_target(
+        {
+            "command": "npx",
+            "args": ["mcp-remote", "Proxy-Authorization: Basic secret123"],
+        }
+    )
+    assert target is not None and "secret123" not in target[1]
