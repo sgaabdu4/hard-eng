@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .api import OPENER, TrelloError
 from .board import Snapshot
-from .config import Config
+from .config import Config, check_key_file_path
 from .secrets import TRACKER_TOKEN, Place, git
 from .shapes import Json, Obj, obj, objs, parse_time, text
 
@@ -23,15 +23,67 @@ PAGE_LIMIT = 100
 SECONDS = 120
 
 
-def base_branch(root: Path) -> str:
+def read_gates(root: Path) -> Obj:
     try:
-        policy = obj(json.loads((root / GATES).read_text()).get("shipping"))
+        return obj(json.loads((root / GATES).read_text()))
     except (OSError, ValueError, AttributeError):
-        policy = {}
+        return {}
+
+
+def base_branch(root: Path) -> str:
+    policy = obj(read_gates(root).get("shipping"))
     if base := text(policy.get("base")):
         return base
     head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     return head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
+
+
+def browser_role_env_files(gates: Obj) -> list[str]:
+    roles = obj(obj(gates.get("browser")).get("roles"))
+    files: list[str] = []
+    for entry in roles.values():
+        role = obj(entry)
+        if "env_file" in role:
+            raw = role["env_file"]
+            files.append(raw if isinstance(raw, str) else "")
+    return files
+
+
+def missing_key_files(root: Path, configured: tuple[str, ...]) -> list[str]:
+    """Report each configured key file or browser role env_file that is invalid, missing or empty in root."""
+    findings: list[str] = []
+    seen: set[str] = set()
+    base = root.resolve()
+    for raw in (*browser_role_env_files(read_gates(root)), *configured):
+        try:
+            rel = check_key_file_path(raw)
+        except ValueError:
+            label = raw or "<empty>"
+            if label not in seen:
+                seen.add(label)
+                findings.append(f"Key file: {label} must be a repo-relative path")
+            continue
+        if rel in seen:
+            continue
+        seen.add(rel)
+        target = root / rel
+        try:
+            resolved = target.resolve()
+        except OSError:
+            findings.append(f"Key file: {rel} could not be read")
+            continue
+        if not resolved.is_relative_to(base):
+            findings.append(f"Key file: {rel} points outside the repository")
+            continue
+        if not target.is_file():
+            findings.append(f"Key file: {rel} is missing")
+            continue
+        try:
+            if not target.read_bytes().strip():
+                findings.append(f"Key file: {rel} is empty")
+        except OSError:
+            findings.append(f"Key file: {rel} could not be read")
+    return findings
 
 
 def main_checkout_only(place: Place, command: str, then: str) -> None:
@@ -241,6 +293,9 @@ def health_report(
         else:
             name = f"{tracker['organization']}/{tracker['project']}"
             errors.append({"project": name, "unresolved": count, "issues": issues})
+    if key_gaps := missing_key_files(root, config.key_files):
+        unread = True
+        not_checked.extend(key_gaps)
     unresolved = sum(int(obj(row).get("unresolved") or 0) for row in errors)
     quiet = not merged and not unread and unresolved == 0
     return {

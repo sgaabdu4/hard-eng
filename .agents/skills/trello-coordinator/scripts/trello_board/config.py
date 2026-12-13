@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .api import TrelloError
 from .shapes import Json, Obj, obj
@@ -19,6 +19,7 @@ FIELDS = (
     "clientPattern",
     "checkedLabel",
     "errorTracker",
+    "keyFiles",
 )
 TRACKER_FIELDS = ("url", "organization", "project")
 REQUIRED_LISTS = ("todo", "doing", "testing", "done")
@@ -70,6 +71,7 @@ class Config:
     client: re.Pattern[str] | None = None
     checked_label: str = ""
     error_tracker: dict[str, str] = field(default_factory=dict[str, str])
+    key_files: tuple[str, ...] = ()
 
     def refuse_private(self, body: str) -> None:
         if EMAIL.search(body):
@@ -140,6 +142,39 @@ def string_map(value: Json, name: str, keys: tuple[str, ...] = ()) -> dict[str, 
     if unknown:
         raise TrelloError(f"trello.json: unknown {name} entry: {', '.join(unknown)}")
     return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def check_key_file_path(value: str) -> str:
+    cleaned = value.strip()
+    parts = PurePosixPath(cleaned).parts
+    if (
+        not cleaned
+        or cleaned != value
+        or "\\" in cleaned
+        or cleaned.startswith("/")
+        or Path(cleaned).is_absolute()
+        or not parts
+        or ".." in parts
+    ):
+        raise ValueError("must be a repo-relative path")
+    return PurePosixPath(cleaned).as_posix()
+
+
+def check_key_files(value: Json) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(i, str) for i in value):
+        raise TrelloError("trello.json: keyFiles must be a list of file paths")
+    found: list[str] = []
+    for item in value:
+        assert isinstance(item, str)
+        try:
+            found.append(check_key_file_path(item))
+        except ValueError as error:
+            raise TrelloError(
+                f"trello.json: keyFiles entry {item!r} {error}"
+            ) from error
+    return tuple(dict.fromkeys(found))
 
 
 def check_tracker(value: Json) -> dict[str, str]:
@@ -306,4 +341,5 @@ def load_config(root: Path) -> Config:
         if "checkedLabel" in data
         else "",
         error_tracker=check_tracker(data.get("errorTracker")),
+        key_files=check_key_files(data.get("keyFiles")),
     )
