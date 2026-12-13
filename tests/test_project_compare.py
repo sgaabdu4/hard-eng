@@ -62,6 +62,8 @@ def main() -> int:
         read = lambda p: (root / p).read_text().strip() if (root / p).is_file() else ""
         entry = {{
             "label": LABEL, "cwd": str(root), "tmpdir": str(tmp),
+            "runner_temp": os.environ.get("RUNNER_TEMP"),
+            "runner_launcher_seen": bool(os.environ.get("RUNNER_TEMP")) and (Path(os.environ["RUNNER_TEMP"]) / "hard-eng-tools/mise-launcher/1.0.0/ok").is_file(),
             "uv_env": os.environ.get("UV_PROJECT_ENVIRONMENT"), "virtual_env": os.environ.get("VIRTUAL_ENV"),
             "git_tpl": os.environ.get("GIT_TEMPLATE_DIR"), "git_ssh": os.environ.get("GIT_SSH_COMMAND"),
             "git_proto": os.environ.get("GIT_ALLOW_PROTOCOL"), "git_prompt": os.environ.get("GIT_TERMINAL_PROMPT"),
@@ -770,13 +772,16 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     hook_file = tpl_hooks / "post-checkout"
     hook_file.write_text("#!/bin/sh\necho leaked-template-hook >&2\nexit 9\n")
     hook_file.chmod(0o755)
-    monkeypatch.setenv("FAKE_CHECK_LOG", str(check_log))
-    monkeypatch.setenv("GH_TOKEN", "sealed-test-token")
-    monkeypatch.setenv("GITHUB_TOKEN", "sealed-test-token")
-    monkeypatch.setenv("NO_PROXY", "github.com")
-    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv"))
-    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "caller-venv"))
-    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template"))
+    for key, value in (
+        ("FAKE_CHECK_LOG", str(check_log)),
+        ("GH_TOKEN", "sealed-test-token"),
+        ("GITHUB_TOKEN", "sealed-test-token"),
+        ("NO_PROXY", "github.com"),
+        ("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv")),
+        ("VIRTUAL_ENV", str(tmp_path / "caller-venv")),
+        ("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template")),
+    ):
+        monkeypatch.setenv(key, value)
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
     host_tmp = tmp_path / "host-tmp"
     donor_hash = hashlib.sha256(str(proj.resolve()).encode()).hexdigest()[:16]
@@ -815,6 +820,23 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
             assert "stub in a sealed copy" in record["stubs"][tool]["stderr"]
         assert not Path(record["cwd"]).exists() and not Path(record["tmpdir"]).exists()
     assert all(sentinel.is_file() for sentinel in sentinels)
+    runner_tmp = tmp_path / "runner-tmp"
+    r_sentinel = runner_tmp / "hard-eng-tools/pinned-mise-launcher/1.0.0/ok"
+    r_sentinel.parent.mkdir(parents=True, exist_ok=True)
+    r_sentinel.write_text("ok\n")
+    check_log.write_text("")
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_tmp))
+    assert (
+        project_compare.main(
+            cli_args(base, head, projects, tmp_path / "out-runner"), source=source
+        )
+        == 0
+    )
+    r_recs = [json.loads(line) for line in check_log.read_text().splitlines()]
+    assert len(r_recs) == 2 and r_sentinel.is_file()
+    assert all(
+        r["runner_temp"] == r["tmpdir"] and r["runner_launcher_seen"] for r in r_recs
+    )
 
 
 def test_each_side_installs_and_checks_offline_with_its_own_tree(

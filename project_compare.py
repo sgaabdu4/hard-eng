@@ -311,10 +311,15 @@ def load_projects(list_path: Path) -> list[ProjectEntry]:
             raise ValueError(
                 f"{list_path}:{line_no}: expected '<local path>\\t<base branch>'"
             )
-        resolved = Path(parts[0].strip()).expanduser().resolve()
-        branch = parts[1].strip()
-        key = short_hash(f"{resolved}\t{branch}", 12)
-        entries.append(ProjectEntry(f"p{line_no}", key, resolved, branch))
+        resolved, branch = (
+            Path(parts[0].strip()).expanduser().resolve(),
+            parts[1].strip(),
+        )
+        entries.append(
+            ProjectEntry(
+                f"p{line_no}", short_hash(f"{resolved}\t{branch}", 12), resolved, branch
+            )
+        )
     if not entries:
         raise ValueError(f"project list is empty: {list_path}")
     return entries
@@ -446,26 +451,29 @@ def link_host_caches(side_tmp: Path, donor: Path, copy_dir: Path) -> None:
     host_packs = tmp_root / "hard-eng-packs"
     if host_packs.is_dir() and not (side_tmp / "hard-eng-packs").exists():
         (side_tmp / "hard-eng-packs").symlink_to(host_packs, target_is_directory=True)
-    base = (
-        Path("/tmp")
-        if any(p.startswith(".") for p in tmp_root.resolve().parts)
-        else tmp_root
+    hidden = any(p.startswith(".") for p in tmp_root.resolve().parts)
+    host_tools = (
+        Path(os.environ.get("RUNNER_TEMP") or (Path("/tmp") if hidden else tmp_root))
+        / "hard-eng-tools"
     )
-    host_tools = Path(os.environ.get("RUNNER_TEMP") or base) / "hard-eng-tools"
     if not host_tools.is_dir():
         return
     side_tools = side_tmp / "hard-eng-tools"
     link_children(host_tools, side_tools, frozenset({"checkouts"}))
+    alias_dirs = [side_tools]
     legacy = host_tools / "checkouts" / short_hash(str(donor.resolve()))
     legacy = legacy if legacy.is_dir() else host_tools / "shared"
     if legacy.is_dir():
         copy_store = side_tools / "checkouts" / short_hash(str(copy_dir.resolve()))
         link_children(legacy, copy_store, SKIP_LEGACY_ITEMS)
-        pinned = host_tools / "shared/pinned-mise-launcher"
-        pinned = pinned if pinned.is_dir() else host_tools / "pinned-mise-launcher"
-        if not (copy_store / "mise-launcher").exists() and pinned.is_dir():
-            (copy_store / "mise-launcher").symlink_to(pinned, target_is_directory=True)
         (copy_store / "checkout").write_text(str(copy_dir.resolve()))
+        alias_dirs.append(copy_store)
+    pinned = host_tools / "shared/pinned-mise-launcher"
+    pinned = pinned if pinned.is_dir() else host_tools / "pinned-mise-launcher"
+    if pinned.is_dir():
+        for folder in alias_dirs:
+            if not (folder / "mise-launcher").exists():
+                (folder / "mise-launcher").symlink_to(pinned, target_is_directory=True)
 
 
 def sealed_env(
@@ -474,22 +482,22 @@ def sealed_env(
     env = {k: v for k, v in clean_git_env().items() if k not in STRIPPED_ENV}
     env.pop("HE_COMPARE_FORGE", None)
     site = [str(scratch / "site"), *filter(None, [env.get("PYTHONPATH")])]
-    env.update(
-        {
-            "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
-            "TMPDIR": str(scratch / "tmp"),
-            "AGENT_BROWSER_SOCKET_DIR": str(scratch / "ab"),
-            "GIT_CONFIG_GLOBAL": str(scratch / "gitconfig"),
-            "PYTHONUNBUFFERED": "1",
-            "PYTHONPATH": os.pathsep.join(site),
-            "HE_COMPARE_MIRROR": str(source.resolve()),
-        }
-    )
+    extra = {
+        "PATH": f"{scratch / 'stubs'}{os.pathsep}{env.get('PATH', '')}",
+        "TMPDIR": str(scratch / "tmp"),
+        "AGENT_BROWSER_SOCKET_DIR": str(scratch / "ab"),
+        "GIT_CONFIG_GLOBAL": str(scratch / "gitconfig"),
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": os.pathsep.join(site),
+        "HE_COMPARE_MIRROR": str(source.resolve()),
+    }
+    if "RUNNER_TEMP" in env:
+        extra["RUNNER_TEMP"] = str(scratch / "tmp")
     if forge:
-        env["HE_COMPARE_FORGE"] = forge
+        extra["HE_COMPARE_FORGE"] = forge
     if uv_env is not None:
-        env["UV_PROJECT_ENVIRONMENT"] = str(uv_env)
-    return env
+        extra["UV_PROJECT_ENVIRONMENT"] = str(uv_env)
+    return {**env, **extra}
 
 
 def detect_donor_forge(repo: Path, project_head: str) -> str:
@@ -777,9 +785,7 @@ def run_side(
         copy_dir = prepare_sealed_copy(target, scratch, env)
         link_host_caches(scratch / "tmp", target.entry.path, copy_dir)
         paths = [
-            str(copy_dir),
-            str(side_tree.path),
-            str(prev_tree.path),
+            *map(str, (copy_dir, side_tree.path, prev_tree.path)),
             side_tree.commit,
         ]
         rc, out = run_scoped(
@@ -944,27 +950,21 @@ def main(
         return 1
 
     bh, hh = base_tree.tree_hash, head_tree.tree_hash
-    paths = [
-        out / "results" / t.entry.key / f"{bh}-{hh}-{t.project_head}.json"
+    res_dir = out / "results"
+    items = [
+        (t, p, load_complete_result(p, base_tree, head_tree, t))
         for t in targets
+        for p in (res_dir / t.entry.key / f"{bh}-{hh}-{t.project_head}.json",)
     ]
-    existing = [
-        load_complete_result(p, base_tree, head_tree, t)
-        for p, t in zip(paths, targets, strict=True)
-    ]
-    if any(item is None for item in existing):
+    if any(cached is None for _, _, cached in items):
         done_path.unlink(missing_ok=True)
     counts = dict.fromkeys(ROWS, 0)
     rows: list[dict[str, str]] = []
-    for target, res_path, cached in zip(targets, paths, existing, strict=True):
-        record: dict[str, object] = (
-            dict(
-                compare_project(
-                    repo, target, base_tree, head_tree, trees_dir, timeout, roots
-                )
+    for target, res_path, cached in items:
+        record: dict[str, object] = cached or dict(
+            compare_project(
+                repo, target, base_tree, head_tree, trees_dir, timeout, roots
             )
-            if cached is None
-            else cached
         )
         if cached is None:
             write_json_atomic(res_path, record, roots)
