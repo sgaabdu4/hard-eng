@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
-from shipping import ShippingError, _api_items, _pr_url, gh, load_policy, merge_settings
+from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
 from update_runner import (
     REPAIR_SUBJECT,
@@ -117,43 +117,11 @@ def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
 
 
 def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
-    """The update PR and its base when the update PR and the task PR at `task` both target the update base, it skips no required check, and every check it fails also fails on the base tip, so a task PR must repair the base first; GitLab gives no check names to compare."""
-    from forge import detect_forge
+    """The update PR or MR and its base when a repair targeting the update base may ship ahead of a failing verified update."""
+    from update_notices import base_blocked_detail
 
-    if detect_forge(root) == "gitlab":
-        return None
-    try:
-        pull, base = open_pull(root), update_base(root)
-        if pull is None or pull.get("baseRefName") != base:
-            return None
-        policy = load_policy(root, required=False)
-        required = set(policy["checks"]) if policy else set()
-        failed = set()
-        for entry in rollup_entries(pull):
-            name, outcome = (
-                entry.get("name") or entry.get("context"),
-                entry.get("conclusion") or entry.get("state"),
-            )
-            if outcome in SKIPPED and name in required:
-                return None
-            if outcome in FAILED:
-                failed.add(name)
-        if not failed or None in failed:
-            return None
-        viewed = json.loads(gh(root, "pr", "view", task, "--json", "baseRefName"))
-        if not isinstance(viewed, dict) or viewed.get("baseRefName") != base:
-            return None
-        runs = f"repos/{{owner}}/{{repo}}/commits/{fetch_base(root, base)}/check-runs"
-        listed = _api_items(root, f"{runs}?per_page=100", "check_runs", "base checks")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    on_base = {
-        run.get("name")
-        for run in listed
-        if str(run.get("conclusion")).upper() in FAILED
-    }
-    url = pull.get("url")
-    return (url, base) if isinstance(url, str) and failed <= on_base else None
+    found = base_blocked_detail(root, task)
+    return found[:2] if found is not None else None
 
 
 def check_state(pull: dict[str, JsonValue], required: list[str] | None = None) -> str:

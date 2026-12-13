@@ -31,52 +31,39 @@ GL_PROJECT = "acme/sub/app"
 GL_ENC = "acme%2Fsub%2Fapp"
 GL_TASK = f"https://{GL_HOST}/{GL_PROJECT}/-/merge_requests/19"
 GL_UPDATE = f"https://{GL_HOST}/{GL_PROJECT}/-/merge_requests/20"
-BASE_DEBT = {
+BASE_DEBT: dict[str, object] = {
     "version": 1,
     "gates": {"ruff": {"app.py: E1": 2}},
-    "rules": {},
+    "rules": dict[str, object](),
     "schedules": [{"total": 2, "prs": 0}],
 }
-UPDATE_DEBT = {
+UPDATE_DEBT: dict[str, object] = {
     "version": 1,
     "gates": {"ruff": {"app.py: E1": 2, "app.py: E2": 1}},
-    "rules": {},
+    "rules": dict[str, object](),
     "schedules": [{"total": 2, "prs": 0}, {"total": 1, "prs": 0}],
 }
 
 
-def _make_repo(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    forge_kind: str,
-    with_debt: bool,
-    upgrade: bool = True,
-    debt_payload: object = None,
-    extra_setup: str = "",
-) -> tuple[Path, str, str]:
-    bare = tmp_path / "origin.git"
-    repo = tmp_path / "work"
-    git(tmp_path, "init", "--bare", "-q", "-b", "main", str(bare))
-    git(tmp_path, "init", "-q", "-b", "main", str(repo))
-    git(repo, "config", "user.name", "Fixture")
-    git(repo, "config", "user.email", "fixture@example.test")
-    policy = {**default_policy(), "checks": ["ci"], "forge": forge_kind}
-    gates = {"shared": [], "packages": [], "shipping": policy}
-    (repo / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
-    marker = repo / update.SOURCE_FILE
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(json.dumps({"revision": OLD_REV}) + "\n")
-    (repo / ".agents/skills/he/references").mkdir(parents=True, exist_ok=True)
-    (repo / ".agents/skills/he/references/workflow.md").write_text("base\n")
-    (repo / "app.py").write_text("VALUE = 1\n")
-    if with_debt:
-        (repo / "hard-eng.debt.json").write_text(json.dumps(BASE_DEBT, indent=2) + "\n")
-    commit(repo, "base")
-    git(repo, "remote", "add", "origin", str(bare))
-    git(repo, "push", "-q", "origin", "main")
-    base_sha = git(repo, "rev-parse", "HEAD")
+def _accept_all_written(
+    _root: Path,
+    _base: str,
+    names: set[str],
+    _found: tuple[str, str],
+    **_kwargs: object,
+) -> set[str]:
+    return set(names)
 
+
+def _commit_update_branch(
+    repo: Path,
+    base_sha: str,
+    *,
+    upgrade: bool,
+    debt_payload: object,
+    extra_setup: str,
+) -> str:
+    marker = repo / update.SOURCE_FILE
     git(repo, "checkout", "-qb", BRANCH)
     if extra_setup == "extra-commit-below":
         (repo / "stray.txt").write_text("stray\n")
@@ -113,30 +100,74 @@ def _make_repo(
         git(repo, "merge", "-q", "--no-ff", "side", "-m", "merge side")
     update_sha = git(repo, "rev-parse", "HEAD")
     git(repo, "push", "-q", "origin", BRANCH)
+    return update_sha
 
-    git(repo, "checkout", "-qb", "fix/repair", base_sha)
+
+def _advance_base_for_case(repo: Path, base_sha: str, extra_setup: str) -> str:
+    if extra_setup not in {"stale-behind-base", "base-already-updated"}:
+        return base_sha
+    git(repo, "checkout", "-q", "main")
     if extra_setup == "stale-behind-base":
-        git(repo, "checkout", "-q", "main")
         (repo / "app.py").write_text("VALUE = 2\n")
         commit(repo, "base moved")
-        git(repo, "push", "-q", "origin", "main")
-        base_sha = git(repo, "rev-parse", "HEAD")
-        git(repo, "checkout", "-q", "fix/repair")
-    elif extra_setup == "base-already-updated":
-        git(repo, "checkout", "-q", "main")
-        marker.write_text(json.dumps({"revision": NEW_REV}) + "\n")
+    else:
+        (repo / update.SOURCE_FILE).write_text(json.dumps({"revision": NEW_REV}) + "\n")
         commit(repo, "base already updated")
-        git(repo, "push", "-q", "origin", "main")
-        base_sha = git(repo, "rev-parse", "HEAD")
-        git(repo, "checkout", "-q", "fix/repair")
+    git(repo, "push", "-q", "origin", "main")
+    new_base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "fix/repair")
+    return new_base
+
+
+def _make_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    forge_kind: str,
+    with_debt: bool,
+    upgrade: bool = True,
+    debt_payload: object = None,
+    extra_setup: str = "",
+) -> tuple[Path, str, str]:
+    bare = tmp_path / "origin.git"
+    repo = tmp_path / "work"
+    git(tmp_path, "init", "--bare", "-q", "-b", "main", str(bare))
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.test")
+    policy = {**default_policy(), "checks": ["ci"], "forge": forge_kind}
+    gates: dict[str, object] = {
+        "shared": list[object](),
+        "packages": list[object](),
+        "shipping": policy,
+    }
+    (repo / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    marker = repo / update.SOURCE_FILE
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"revision": OLD_REV}) + "\n")
+    (repo / ".agents/skills/he/references").mkdir(parents=True, exist_ok=True)
+    (repo / ".agents/skills/he/references/workflow.md").write_text("base\n")
+    (repo / "app.py").write_text("VALUE = 1\n")
+    if with_debt:
+        (repo / "hard-eng.debt.json").write_text(json.dumps(BASE_DEBT, indent=2) + "\n")
+    commit(repo, "base")
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "push", "-q", "origin", "main")
+    base_sha = git(repo, "rev-parse", "HEAD")
+
+    update_sha = _commit_update_branch(
+        repo,
+        base_sha,
+        upgrade=upgrade,
+        debt_payload=debt_payload,
+        extra_setup=extra_setup,
+    )
+    git(repo, "checkout", "-qb", "fix/repair", base_sha)
+    base_sha = _advance_base_for_case(repo, base_sha, extra_setup)
     (repo / "app.py").write_text("VALUE = 3\n")
     commit(repo, "repair")
 
-    monkeypatch.setattr(
-        update,
-        "update_wrote",
-        lambda _root, _base, names, _found, **_kw: set(names),
-    )
+    monkeypatch.setattr(update, "update_wrote", _accept_all_written)
     if forge_kind == "gitlab":
         monkeypatch.setattr(
             forge, "gitlab_origin", Mock(return_value=(GL_HOST, GL_PROJECT))
@@ -272,11 +303,23 @@ def test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr(
 
 
 @pytest.mark.parametrize(
-    ("update_target", "task_target", "task_source_pid", "task_source_branch", "task_url"),
+    (
+        "update_target",
+        "task_target",
+        "task_source_pid",
+        "task_source_branch",
+        "task_url",
+    ),
     [
-        pytest.param("other", "main", 10, "fix/repair", GL_TASK, id="update-wrong-target"),
-        pytest.param("main", "release", 10, "fix/repair", GL_TASK, id="task-wrong-target"),
-        pytest.param("main", "main", 99, "fix/repair", GL_TASK, id="task-cross-project"),
+        pytest.param(
+            "other", "main", 10, "fix/repair", GL_TASK, id="update-wrong-target"
+        ),
+        pytest.param(
+            "main", "release", 10, "fix/repair", GL_TASK, id="task-wrong-target"
+        ),
+        pytest.param(
+            "main", "main", 99, "fix/repair", GL_TASK, id="task-cross-project"
+        ),
         pytest.param(
             "main",
             "main",
@@ -285,7 +328,9 @@ def test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr(
             "https://other.gitlab.example/acme/sub/app/-/merge_requests/19",
             id="task-wrong-host",
         ),
-        pytest.param("main", "main", 10, "fix/repair", GL_UPDATE, id="self-targeted-mr"),
+        pytest.param(
+            "main", "main", 10, "fix/repair", GL_UPDATE, id="self-targeted-mr"
+        ),
         pytest.param("main", "main", 10, BRANCH, GL_TASK, id="task-is-update-branch"),
     ],
 )
@@ -435,9 +480,7 @@ def test_tampered_or_invalid_update_refuses_base_blocked(
 ) -> None:
     debt_payload: object = UPDATE_DEBT
     if case == "waiting-debt-mark":
-        debt_payload = json.dumps(
-            {**BASE_DEBT, "pending": "main"}, indent=2
-        ) + "\n"
+        debt_payload = json.dumps({**BASE_DEBT, "pending": "main"}, indent=2) + "\n"
     elif case == "invalid-debt-schedule":
         debt_payload = {**UPDATE_DEBT, "schedules": [{"total": 99, "prs": 0}]}
     repo, base_sha, update_sha = _make_repo(
@@ -465,7 +508,9 @@ def test_tampered_or_invalid_update_refuses_base_blocked(
             monkeypatch,
             reported_sha,
             update_checks=update_checks,
-            base_checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}],
+            base_checks=[
+                {"name": "ci", "status": "completed", "conclusion": "failure"}
+            ],
             task_head_ref=BRANCH if case == "self-targeted-branch" else "fix/repair",
             task_url=GH_UPDATE if case == "self-targeted-url" else GH_TASK,
         )
@@ -587,7 +632,10 @@ def test_repair_pr_and_mr_still_enforce_ship_gates_and_review(
         ship_actions.run(repo, None, pr_url, "ready", None, None)
     proof.assert_called_once()
     review.assert_called_once()
-    assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in capsys.readouterr().out
+    assert (
+        f"After it merges, run `{update_runner.UPDATE_COMMAND}`"
+        in capsys.readouterr().out
+    )
 
 
 def test_base_first_note_explains_reason_and_update_pr_rerun(
