@@ -28,8 +28,20 @@ const readFrames = (rules) => {
 };
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
+const META_KEY = new Set(["offset", "computedOffset", "easing", "composite"]);
+const kebab = (k) => k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+const animProps = (el, name) => {
+  const known = frameProps.get(name);
+  if (known) return known;
+  const seen = new Set();
+  for (const a of el.getAnimations()) {
+    if (a.animationName !== name || !a.effect || !a.effect.getKeyframes) continue;
+    for (const f of a.effect.getKeyframes()) for (const k of Object.keys(f)) if (!META_KEY.has(k)) seen.add(kebab(k));
+  }
+  return seen;
+};
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
-const layoutMove = (el, property, ms) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar],progress")) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
+const layoutMove = (el, property, ms, bar) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest(bar)) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
 let moves = false;
 for (const el of els) {
   if (frameBox(el)) continue;
@@ -42,7 +54,7 @@ for (const el of els) {
       const ms = durations[i % durations.length];
       if (name.trim() === "none" || !(ms > 0)) return;
       moves = true;
-      for (const property of frameProps.get(name.trim()) || []) layoutMove(el, property, ms);
+      for (const property of animProps(el, name.trim())) layoutMove(el, property, ms, "[role=progressbar],progress");
       if (busy) return;
       if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
       else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
@@ -58,7 +70,7 @@ for (const el of els) {
     const timing = timings[i % timings.length];
     moves = true;
     if (property === "all") report({ rule: "motion-limits", at: gist(el), why: "all", ms });
-    layoutMove(el, property, ms);
+    layoutMove(el, property, ms, "[role=progressbar]");
     if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
     if (timing === "ease-in" && (el.matches(ENTERS) || s.position === "fixed")) report({ rule: "motion-limits", at: gist(el), why: "ease-in", ms });
   });
@@ -67,28 +79,55 @@ const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-m
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
-const wrapped = (n, root) => {
-  for (let up = n.parentElement; up && up !== root; up = up.parentElement) {
-    const b = up.getBoundingClientRect();
-    if (cutOut(getComputedStyle(up)) || (!holds(up) && (b.width <= 1 || b.height <= 1))) return true;
+const fixedCB = (s) => s.transform !== "none" || s.filter !== "none" || s.perspective !== "none" || (s.backdropFilter && s.backdropFilter !== "none") || /layout|paint|strict|content/.test(s.contain || "") || /\b(transform|filter|perspective|backdrop-filter)\b/.test(s.willChange || "");
+const absCB = (s) => s.position !== "static" || fixedCB(s);
+const clipped = (n) => {
+  if (n.matches(":modal,:popover-open")) return false;
+  const pos = getComputedStyle(n).position;
+  let active = pos !== "fixed" && pos !== "absolute";
+  const nb = n.getBoundingClientRect();
+  for (let up = n.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+    const us = getComputedStyle(up);
+    if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
+    if ((active || pos !== "fixed") && cutOut(us)) return true;
+    if (active) {
+      const ub = up.getBoundingClientRect();
+      if (us.overflowX !== "visible" && (ub.width <= 1 || nb.right <= ub.left + 0.5 || nb.left >= ub.right - 0.5)) return true;
+      if (us.overflowY !== "visible" && (ub.height <= 1 || nb.bottom <= ub.top + 0.5 || nb.top >= ub.bottom - 0.5)) return true;
+    }
+    if (up.matches(":modal,:popover-open")) break;
   }
   return false;
 };
-const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
-  if (!drawn(n) || wrapped(n, root)) return false;
+const overlay = (el) => el.matches(":modal,:popover-open") || ["fixed", "absolute"].includes(getComputedStyle(el).position);
+const hasMotion = (n) => {
   const s = getComputedStyle(n);
   const spans = s.animationDuration.split(",").map((d) => seconds(d.trim()));
-  if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || (unreadSheets ? ["opacity"] : []))].some((p) => ENTRY.test(p)))) return true;
+  if (s.animationName.split(",").some((name, i) => {
+    const trimmed = name.trim();
+    if (trimmed === "none" || !(spans[i % spans.length] > 0)) return false;
+    const props = animProps(n, trimmed);
+    return [...(props.size ? props : (unreadSheets ? ["opacity"] : []))].some((p) => ENTRY.test(p));
+  })) return true;
   const waits = s.transitionDuration.split(",").map((d) => seconds(d.trim()));
   if (s.transitionProperty.split(",").some((p, i) => ENTRY.test(p.trim()) && waits[i % waits.length] > 0)) return true;
   return n.style.opacity !== "";
-});
-const overlay = (el) => el.matches(":modal,:popover-open") || ["fixed", "absolute"].includes(getComputedStyle(el).position);
+};
+const entering = (root) => {
+  if ([root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n))) return true;
+  if (root.matches(":modal,:popover-open")) return false;
+  for (let up = root.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+    if (overlay(up) && alive(up) && !clipped(up) && hasMotion(up)) return true;
+  }
+  return false;
+};
+const nestedOverlay = (el) => {
+  for (let up = el.parentElement; up; up = up.parentElement) if (up.matches(ENTERS) && overlay(up)) return true;
+  return false;
+};
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   for (const el of els) {
-    if (frameBox(el) || !el.matches(ENTERS) || el.matches("[role=alert]") || !overlay(el)) continue;
-    const host = el.parentElement && el.parentElement.closest(ENTERS);
-    if (host && overlay(host)) continue;
+    if (frameBox(el) || !el.matches(ENTERS) || el.matches("[role=alert]") || !overlay(el) || clipped(el) || nestedOverlay(el)) continue;
     if (!entering(el)) report({ rule: "enter-motion", at: gist(el) });
   }
 }
@@ -98,16 +137,26 @@ for (const el of document.body.querySelectorAll("*")) {
   if (s.contentVisibility === "auto" && !/\d/.test(s.containIntrinsicSize)) report({ rule: "hidden-size", at: gist(el) });
 }
 const pressed = document.activeElement;
-const pinned = (node) => { for (let up = pressed; up && up !== node; up = up.parentElement) if (getComputedStyle(up).position === "fixed") return true; return false; };
+const pinned = (node) => {
+  for (let up = pressed; up && up !== node; up = up.parentElement) {
+    if (getComputedStyle(up).position !== "fixed") continue;
+    let trapped = false;
+    for (let cb = up.parentElement; cb; cb = cb.parentElement) {
+      if (fixedCB(getComputedStyle(cb))) { trapped = true; break; }
+      if (cb === node) break;
+    }
+    if (!trapped) return true;
+  }
+  return false;
+};
 if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryTypes || []).includes("layout-shift")) {
   const after = [];
-  await new Promise((resolve) => {
-    try {
-      const obs = new PerformanceObserver((list) => after.push(...list.getEntries()));
-      obs.observe({ type: "layout-shift", buffered: true });
-      setTimeout(() => { after.push(...obs.takeRecords()); obs.disconnect(); resolve(); }, 0);
-    } catch { resolve(); }
-  });
+  try {
+    const obs = new PerformanceObserver((list) => after.push(...list.getEntries()));
+    obs.observe({ type: "layout-shift", buffered: true });
+    after.push(...obs.takeRecords());
+    obs.disconnect();
+  } catch {}
   const lastStep = taken.length ? taken[taken.length - 1].t : 0;
   for (const entry of after.filter((e) => e.hadRecentInput && e.startTime >= lastStep)) {
     for (const source of entry.sources || []) {
