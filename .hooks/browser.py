@@ -87,6 +87,7 @@ for (const toggle of document.querySelectorAll("[aria-expanded]")) {
 return out;
 };
 """
+FOLD_CHECK_JS = f"(() => {{\n{CANDIDATES_JS}return foldCandidates().length > 0;\n}})()"
 PAGE_SCRIPT = (
     "(async () => {\n"
     + HIDE_JS
@@ -534,22 +535,18 @@ def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, objec
 
 
 def measure_page(
-    tool: str, folder: Path, session: str, scale: dict[str, list[float]]
+    tool: str,
+    folder: Path,
+    session: str,
+    scale: dict[str, list[float]],
+    check_folds: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object], bool]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
 
-    reply = require(
-        run_tool(
-            tool,
-            folder,
-            session,
-            "eval",
-            "--stdin",
-            text=measure_script(session_actions(folder, session), scale),
-        )
-    )
+    script = measure_script(session_actions(folder, session), scale, check_folds)
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     page = json.loads(json.loads(reply))
     measured = cast(dict[str, object], page["measured"])
     if page.get("missing"):
@@ -703,7 +700,7 @@ def capture_page(
 
 
 def tool_steps(
-    tool: str, root: Path, args: argparse.Namespace
+    tool: str, root: Path, args: argparse.Namespace, check_folds: bool = False
 ) -> tuple[Callable[..., str], StateMeasure, Findings]:
     """A step of the capture's session that fails on a tool error, its page measure, and its fold probe."""
     from ui_scale import design_scale
@@ -715,7 +712,7 @@ def tool_steps(
 
     def measure() -> tuple[list[dict[str, object]], bool]:
         found, _, has_folds = measure_page(
-            tool, folder, args.session, design_scale(root)
+            tool, folder, args.session, design_scale(root), check_folds=check_folds
         )
         return found, has_folds
 
@@ -790,7 +787,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
         stepped = bool(getattr(args, "steps", None))
-        step, measure, probe = tool_steps(tool, root, args)
+        step, measure, probe = tool_steps(tool, root, args, check_folds=True)
         before: dict[int, dict[str, object]] = (
             {width: {} for width in WIDTHS}
             if stepped
