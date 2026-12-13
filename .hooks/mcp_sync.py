@@ -6,20 +6,14 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse, urlunparse
 
 from agy_plugins import (
-    AGY_AUTH_PROVIDER,
     SECRET_HEADERS,
     agy_server_from_claude,
     agy_server_from_codex,
-    copy_stdio_fields,
+    claude_server_from_peer,
+    codex_server_from_peer,
     is_disabled_entry,
     nonempty_str,
-    peer_transport_target,
     read_agy_server_maps,
-    string_dict,
-    string_list,
-    timeout_seconds,
-    uses_plugin_vars,
-    valid_agy_oauth,
 )
 from gate_config import JsonObject, JsonValue, json_file
 from project_files import is_plugin_mcp_path
@@ -34,14 +28,6 @@ PROVIDER_FILES = {
     "codex": ".codex/config.toml",
     "agy": ".agents/mcp_config.json",
 }
-CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
-CLAUDE_TOOL_FILTER_KEYS = (
-    "enabled_tools",
-    "disabled_tools",
-    "enabledTools",
-    "disabledTools",
-    "tools",
-)
 SECRET_FLAG_WORDS = frozenset(
     {"token", "key", "apikey", "secret", "password", "passwd", "pwd", "auth"}
 )
@@ -49,17 +35,6 @@ HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
 REDACT_HEADERS = SECRET_HEADERS | {"proxy-authorization"}
 SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
 McpOccurrence = tuple[str, str, str, JsonObject]
-
-
-def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
-    valid = valid_agy_oauth(value)
-    if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
-        return None
-    if "callbackPort" in valid:
-        port = valid["callbackPort"]
-        if isinstance(port, bool) or not isinstance(port, int) or port <= 0:
-            return None
-    return valid
 
 
 def _bare_toml_key(key: str) -> bool:
@@ -98,31 +73,46 @@ def codex_table_entry(server: str, settings: JsonObject) -> str:
 
 
 def inline_mcp_servers_span(text: str) -> tuple[int, int] | None:
-    idx = 0
-    length = len(text)
+    idx, length = 0, len(text)
     while idx < length:
-        line_start = idx
-        line_end = text.find("\n", idx)
-        if line_end < 0:
-            line_end = length
-        stripped = text[line_start:line_end].lstrip()
-        if stripped.startswith("["):
+        nl = text.find("\n", idx)
+        line_end = length if nl < 0 else nl
+        pos = _skip_hws(text, idx)
+        if text[pos : pos + 1] == "[":
             return None
-        for key in ("mcp_servers", '"mcp_servers"', "'mcp_servers'"):
-            if stripped.startswith(key):
-                rest = stripped[len(key) :].lstrip()
-                if rest.startswith("=") and rest[1:].lstrip().startswith("{"):
-                    eq = text.find("=", line_start, line_end)
-                    brace = text.find("{", eq + 1, line_end)
-                    if brace >= 0 and (end := _matching_brace(text, brace)) is not None:
-                        return line_start, end
-                break
+        parsed = _read_toml_key(text, pos, line_end)
+        if parsed is not None and parsed[0] == "mcp_servers":
+            eq = _skip_hws(text, parsed[1])
+            if text[eq : eq + 1] == "=":
+                brace = _skip_hws(text, eq + 1)
+                if (
+                    text[brace : brace + 1] == "{"
+                    and (end := _matching_brace(text, brace)) is not None
+                ):
+                    return idx, end
         idx = line_end + 1
     return None
 
 
+def _close_multiline(text: str, pos: int, quote: str) -> tuple[int, str]:
+    limit, delim = len(text), quote * 3
+    while pos < limit:
+        if quote == '"' and text[pos] == "\\":
+            pos += 2
+            continue
+        if text[pos : pos + 3] == delim:
+            pos += 3
+            while pos < limit and text[pos] == quote:
+                pos += 1
+            return pos, ""
+        pos += 1
+    return limit, quote
+
+
 def skip_toml_string(text: str, pos: int) -> int:
     quote = text[pos]
+    if text[pos : pos + 3] == quote * 3:
+        return _close_multiline(text, pos + 3, quote)[0]
     pos += 1
     while pos < len(text):
         if quote == '"' and text[pos] == "\\":
@@ -203,75 +193,6 @@ def append_codex_table(codex_config: str, server: str, settings: JsonObject) -> 
     return updated
 
 
-def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    if (
-        not isinstance(settings, dict)
-        or is_disabled_entry(settings)
-        or uses_plugin_vars(settings)
-        or any(bool(settings.get(key)) for key in CLAUDE_TOOL_FILTER_KEYS)
-        or settings.get("environment_id") not in (None, "", "local")
-        or settings.get("authProviderType") == AGY_AUTH_PROVIDER
-        or settings.get("bearer_token_env_var")
-        or settings.get("env_http_headers")
-        or settings.get("http_headers_helper")
-        or settings.get("headersHelper")
-    ):
-        return None
-    resolved = peer_transport_target(settings)
-    if resolved is None:
-        return None
-    kind, target = resolved
-    if kind == "stdio":
-        mirrored: JsonObject = {"command": target}
-        copy_stdio_fields(settings, mirrored)
-        return mirrored
-    mirrored = {"type": "http", "url": target}
-    headers = string_dict(settings.get("headers")) or string_dict(
-        settings.get("http_headers")
-    )
-    if headers is not None:
-        mirrored["headers"] = headers
-    if settings.get("oauth"):
-        oauth = _valid_claude_oauth(settings.get("oauth"))
-        if oauth is None:
-            return None
-        mirrored["oauth"] = oauth
-    return mirrored
-
-
-def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    if (
-        not isinstance(settings, dict)
-        or is_disabled_entry(settings)
-        or uses_plugin_vars(settings)
-        or bool(settings.get("tools"))
-        or bool(settings.get("oauth"))
-        or settings.get("headersHelper")
-        or settings.get("authProviderType") == AGY_AUTH_PROVIDER
-    ):
-        return None
-    resolved = peer_transport_target(settings)
-    if resolved is None:
-        return None
-    kind, target = resolved
-    if kind == "stdio":
-        mirrored: JsonObject = {"command": target}
-        copy_stdio_fields(settings, mirrored)
-    else:
-        mirrored = {"url": target}
-        if (headers := string_dict(settings.get("headers"))) is not None:
-            mirrored["http_headers"] = headers
-    for src_key, dst_key in (
-        ("disabledTools", "disabled_tools"),
-        ("enabledTools", "enabled_tools"),
-    ):
-        if (items := string_list(settings.get(src_key))) is not None:
-            mirrored[dst_key] = items
-    if (timeout := timeout_seconds(settings.get("timeoutSeconds"))) is not None:
-        mirrored["tool_timeout_sec"] = timeout
-    return mirrored
-
-
 def entries_disagree(first: JsonValue, second: JsonValue) -> bool:
     if (
         not isinstance(first, dict)
@@ -319,9 +240,9 @@ def _mirror_into_codex(
     sources: list[JsonObject],
 ) -> str:
     added = codex_config
-    seen = set(codex_existing) | skip
-    candidates = sorted({key for source in sources for key in source} - seen)
-    for server in candidates:
+    for server in sorted(
+        {key for source in sources for key in source} - set(codex_existing) - skip
+    ):
         if (
             mirrored := _agreed_candidate(server, sources, codex_server_from_peer)
         ) is not None:
@@ -340,10 +261,10 @@ def _mirror_into_claude(
     sources: list[JsonObject],
 ) -> set[str]:
     before = json.dumps(claude_current)
-    seen = set(claude_existing) | skip
     added: set[str] = set()
-    candidates = sorted({key for source in sources for key in source} - seen)
-    for server in candidates:
+    for server in sorted(
+        {key for source in sources for key in source} - set(claude_existing) - skip
+    ):
         if (
             mirrored := _agreed_candidate(server, sources, claude_server_from_peer)
         ) is not None:
@@ -503,10 +424,11 @@ def canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None
     if bool(command) == bool(url):
         return None
     if command:
-        raw_args = string_list(entry.get("args"))
+        raw_args = entry.get("args")
         args = (
             tuple(item for item in raw_args if isinstance(item, str))
-            if raw_args
+            if isinstance(raw_args, list)
+            and all(isinstance(item, str) for item in raw_args)
             else ()
         )
         cwd = _normalized_cwd(entry.get("cwd"))
@@ -622,14 +544,12 @@ def _inline_toml_server_block(
 def _table_entry_block(
     lines: list[str], server: str
 ) -> tuple[int, list[tuple[int, str]]] | None:
-    in_section = False
-    key_forms = (server, toml_string(server), f"'{server}'")
+    in_section, depth, in_quote = False, 0, ""
     matched: list[tuple[int, str]] = []
-    depth = 0
     for idx, raw in enumerate(lines):
-        if depth > 0:
+        if depth > 0 or in_quote:
             matched.append((idx + 1, raw))
-            delta, _ = _delimiter_line_delta(raw, True, "{[", "}]")
+            delta, _, in_quote = _delimiter_line_delta(raw, True, "{[", "}]", in_quote)
             depth = max(0, depth + delta)
             continue
         stripped = raw.strip()
@@ -638,16 +558,13 @@ def _table_entry_block(
                 break
             in_section = stripped.startswith("[mcp_servers]")
             continue
-        if not in_section:
-            continue
-        for form in key_forms:
-            if stripped.startswith(form):
-                rest = stripped[len(form) :].lstrip()
-                if rest.startswith(("=", ".")):
-                    matched.append((idx + 1, raw))
-                    delta, _ = _delimiter_line_delta(rest, True, "{[", "}]")
-                    depth = max(0, delta)
-                break
+        parsed = _read_toml_key(stripped, 0, len(stripped)) if in_section else None
+        if parsed is not None and parsed[0] == server:
+            rest = stripped[parsed[1] :].lstrip()
+            if rest.startswith(("=", ".")):
+                matched.append((idx + 1, raw))
+                delta, _, in_quote = _delimiter_line_delta(rest, True, "{[", "}]")
+                depth = max(0, delta)
     return (matched[0][0], matched) if matched else None
 
 
@@ -659,44 +576,39 @@ def _toml_server_block(
         f"[mcp_servers.{toml_string(server)}]",
         f"[mcp_servers.'{server}']",
     )
-    start = next(
-        (
-            idx
-            for idx, raw in enumerate(lines)
-            if any(raw.strip().startswith(prefix) for prefix in prefixes)
-        ),
-        -1,
+    for idx, raw in enumerate(lines):
+        if raw.strip().startswith(prefixes):
+            block: list[tuple[int, str]] = [(idx + 1, raw)]
+            in_quote = ""
+            for j in range(idx + 1, len(lines)):
+                if not in_quote and lines[j].lstrip().startswith("["):
+                    break
+                block.append((j + 1, lines[j]))
+                _, _, in_quote = _delimiter_line_delta(lines[j], True, "", "", in_quote)
+            return idx + 1, block
+    return (
+        _inline_toml_server_block(text, lines, server)
+        or _table_entry_block(lines, server)
+        or (1, [])
     )
-    if start >= 0:
-        block: list[tuple[int, str]] = [(start + 1, lines[start])]
-        for idx in range(start + 1, len(lines)):
-            if lines[idx].lstrip().startswith("["):
-                break
-            block.append((idx + 1, lines[idx]))
-        return start + 1, block
-    if (inline := _inline_toml_server_block(text, lines, server)) is not None:
-        return inline
-    if (table_entry := _table_entry_block(lines, server)) is not None:
-        return table_entry
-    return 1, []
 
 
 def _json_server_block(
     lines: list[str], server: str
 ) -> tuple[int, list[tuple[int, str]]]:
-    needle = f'"{server}"'
-    start = -1
+    needle, start = f'"{server}"', -1
     for idx, raw in enumerate(lines):
         if (at := raw.find(needle)) < 0:
             continue
         rest = raw[at + len(needle) :].lstrip()
-        if not rest.startswith(":"):
-            continue
-        after = rest[1:].lstrip()
-        if after.startswith("{") or (
-            not after
-            and idx + 1 < len(lines)
-            and lines[idx + 1].lstrip().startswith("{")
+        after = rest[1:].lstrip() if rest.startswith(":") else None
+        if after is not None and (
+            after.startswith("{")
+            or (
+                not after
+                and idx + 1 < len(lines)
+                and lines[idx + 1].lstrip().startswith("{")
+            )
         ):
             start = idx
             break
@@ -714,35 +626,48 @@ def _json_server_block(
     return start + 1, block
 
 
+def _scan_quoted_step(segment: str, pos: int, is_toml: bool) -> tuple[int, str]:
+    ch = segment[pos]
+    if is_toml and segment[pos : pos + 3] == ch * 3:
+        return _close_multiline(segment, pos + 3, ch)
+    return skip_toml_string(segment, pos), ""
+
+
 def _delimiter_line_delta(
-    segment: str, is_toml: bool, open_chars: str, close_chars: str
-) -> tuple[int, bool]:
-    delta, seen, pos, length = 0, False, 0, len(segment)
+    segment: str,
+    is_toml: bool,
+    open_chars: str,
+    close_chars: str,
+    in_quote: str = "",
+) -> tuple[int, bool, str]:
+    delta, seen, length = 0, False, len(segment)
+    pos, in_quote = _close_multiline(segment, 0, in_quote) if in_quote else (0, "")
     while pos < length:
         ch = segment[pos]
         if ch in {'"', "'"}:
-            pos = skip_toml_string(segment, pos)
+            pos, in_quote = _scan_quoted_step(segment, pos, is_toml)
             continue
         if is_toml and ch == "#":
             break
         if ch in open_chars:
-            delta += 1
-            seen = True
+            delta, seen = delta + 1, True
         elif ch in close_chars:
             delta -= 1
         pos += 1
-    return delta, seen
+    return delta, seen, in_quote
 
 
 def _bracket_span(
     block: list[tuple[int, str]], start_idx: int, col: int, is_toml: bool
 ) -> list[int]:
-    depth, seen = 0, False
+    depth, seen, in_quote = 0, False, ""
     span: list[int] = []
     for idx in range(start_idx, len(block)):
         line_no, raw = block[idx]
         segment = raw[col:] if idx == start_idx else raw
-        delta, line_seen = _delimiter_line_delta(segment, is_toml, "[", "]")
+        delta, line_seen, in_quote = _delimiter_line_delta(
+            segment, is_toml, "[", "]", in_quote
+        )
         depth += delta
         seen = seen or line_seen
         span.append(line_no)
@@ -759,25 +684,35 @@ def _starts_inline_server(raw: str, server: str) -> bool:
     return raw[eq : eq + 1] == "=" and raw[_skip_hws(raw, eq + 1) :][:1] == "{"
 
 
+def _read_dotted_key(raw: str, pos: int, limit: int) -> tuple[list[str], int] | None:
+    parsed = _read_toml_key(raw, pos, limit)
+    if parsed is None:
+        return None
+    parts = [parsed[0]]
+    after = _skip_hws(raw, parsed[1])
+    while raw[after : after + 1] == ".":
+        nxt = _read_toml_key(raw, _skip_hws(raw, after + 1), limit)
+        if nxt is None:
+            return None
+        parts.append(nxt[0])
+        after = _skip_hws(raw, nxt[1])
+    return parts, after
+
+
 def _toml_field_sep(raw: str, key: str, server: str) -> int:
     pos, limit = 0, len(raw)
     while (pos := _skip_hws(raw, pos, " \t,")) < limit:
-        parsed = _read_toml_key(raw, pos, limit)
-        if parsed is None:
+        dotted = _read_dotted_key(raw, pos, limit)
+        if dotted is None:
             return -1
-        found_key, after = parsed
-        after = _skip_hws(raw, after)
-        sep = raw[after : after + 1]
-        if sep == "." and found_key == server:
-            pos = after + 1
-            continue
-        if sep != "=":
+        parts, after = dotted
+        if raw[after : after + 1] != "=":
             return -1
         val = _skip_hws(raw, after + 1)
-        if found_key == server and raw[val : val + 1] == "{":
+        if parts == [server] and raw[val : val + 1] == "{":
             pos = val + 1
             continue
-        if found_key == key:
+        if parts in ([key], [server, key]):
             return after
         pos = _skip_inline_value(raw, val, limit)
     return -1
@@ -794,13 +729,15 @@ def _json_field_sep(raw: str, key: str) -> int:
 def _field_span(
     block: list[tuple[int, str]], is_toml: bool, key: str, server: str
 ) -> list[int]:
-    brace_depth = table_depth = 0
+    brace_depth, table_depth, in_quote = 0, 0, ""
     for idx, (line_no, raw) in enumerate(block):
         if is_toml:
             sep_col = (
-                _toml_field_sep(raw, key, server) if brace_depth == table_depth else -1
+                _toml_field_sep(raw, key, server)
+                if not in_quote and brace_depth == table_depth
+                else -1
             )
-            delta, _ = _delimiter_line_delta(raw, True, "{", "}")
+            delta, _, in_quote = _delimiter_line_delta(raw, True, "{", "}", in_quote)
             brace_depth = max(0, brace_depth + delta)
             if idx == 0 and brace_depth >= 1 and _starts_inline_server(raw, server):
                 table_depth = 1
