@@ -593,6 +593,8 @@ def test_a_create_command_counts_a_local_picture_only_with_attach(
     assert "--attach after.png" in one
     both = f"{create} --attach before.png --attach=after.png"
     assert pr_create_check.pr_write_problem(both, str(folder), root) is None
+    alt = f"{create} --attach 'before.png#Old screen' --attach after.png"
+    assert pr_create_check.pr_write_problem(alt, str(folder), root) is None
     glab = "glab mr create --title T --target-branch HEAD --description-file body.md"
     refused = pr_create_check.pr_write_problem(glab, str(folder), root)
     assert refused is not None
@@ -611,6 +613,7 @@ def test_a_create_command_counts_a_local_picture_only_with_attach(
         ("glab mr update 12 --description 'Summary'", "--description-file"),
         ("glab mr create --title T --description-file passing.md", ""),
         ("glab mr update 12 --description-file passing.md --attach a.png", ""),
+        ("glab mr update 12 --attach a.png", "--description-file"),
         ("glab mr update 12 --title New", ""),
         ("glab mr view 12", ""),
     ],
