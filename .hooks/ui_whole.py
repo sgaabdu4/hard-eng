@@ -432,6 +432,15 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
+def shell_entry_findings(owned: dict[str, str]) -> list[str]:
+    """`ui_shell.shell_findings`, loaded only for a project with an HTML file, so a project with none compiles none of its patterns."""
+    if not any(name.endswith(".html") for name in owned):
+        return []
+    from ui_shell import shell_findings
+
+    return shell_findings(owned)
+
+
 def ui_findings_whole(
     root: Path, texts: dict[str, str], ui_paths: list[str], library: list[str]
 ) -> list[str]:
@@ -470,7 +479,6 @@ def ui_findings_whole(
     )
     from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
-    from ui_shell import shell_findings
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
     return (
@@ -506,7 +514,7 @@ def ui_findings_whole(
             library,
         )
         + loading_findings(texts, judged, ui_paths)
-        + shell_findings(owned)
+        + shell_entry_findings(owned)
     )
 
 
