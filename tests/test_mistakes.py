@@ -2,9 +2,11 @@
 
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
 
 import failures
+import pytest
 from conftest import SOURCE, commit, init
 
 SCRIPT = str(SOURCE / ".hooks/hard-eng.py")
@@ -126,66 +128,81 @@ def test_mistakes_keeps_real_diagnostics_distinct_and_uses_plan_files(
     assert not any("ignored scratch cause" in line for line in lines), lines
 
 
-def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -> None:
+def _formatted(name: str) -> str:
+    return (
+        "Failed gates: format\n"
+        f"Would reformat: {name}\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+    )
+
+
+MANY_UNUSED = (
+    "Failed gates: lint\n"
+    + "".join(
+        f"F401 [*] `os` imported but unused\n --> pkg/mod_{''.join(letters)}.py:1:8\n"
+        for letters in product("abcde", repeat=3)
+    )
+    + "Found 125 errors.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "kind"),
+    [
+        (_formatted("app.py"), _formatted("app.py"), "gate format"),
+        (_formatted("errors.py"), _formatted("worker.py"), "gate format"),
+        (
+            _formatted("app.py"),
+            (
+                "Failed gates: format @ ., lint @ pkg\n"
+                "Would reformat: app.py\n"
+                "pkg/mod.py:1: error: unused import\n"
+            ),
+            "gate format",
+        ),
+        (
+            _formatted("app.py"),
+            (
+                "Failed gates: format, lint\n"
+                "Would reformat: app.py\n"
+                "app.py:1: error: unused import\n"
+            ),
+            "gate format",
+        ),
+        (
+            (
+                "Failed gates: format\n"
+                "--- diff_target.py\n"
+                "+++ diff_target.py\n"
+                "@@ -1 +1 @@\n"
+                "-x=1\n"
+                "+x = 1\n"
+            ),
+            _formatted("other.py"),
+            "gate format",
+        ),
+        (
+            (
+                "Failed gates: lint\n"
+                "F401 [*] `os` imported but unused\n"
+                " --> a.py:1:8\n"
+                "Found 1 error.\n"
+            ),
+            MANY_UNUSED,
+            "imported but unused",
+        ),
+    ],
+)
+def test_mistakes_counts_a_gate_failure_seen_on_two_checkout_states(
+    tmp_path: Path, first: str, second: str, kind: str
+) -> None:
     root = _setup_repo(tmp_path)
-    format_only = (
-        "Would reformat: app.py\n"
-        "1 file would be reformatted, 1 file already formatted\n"
-        "Failed gates: format\n"
-    )
-    format_and_lint = (
-        "Would reformat: app.py\n"
-        "1 file would be reformatted, 1 file already formatted\n"
-        "app.py:1: error: unused import\n"
-        "Failed gates: format, lint\n"
-    )
-    other_a = (
-        "Would reformat: one.py\n"
-        "1 file would be reformatted, 1 file already formatted\n"
-        "Failed gates: format\n"
-    )
-    other_b = (
-        "Would reformat: two.py\n"
-        "1 file would be reformatted, 1 file already formatted\n"
-        "Failed gates: format\n"
-    )
-    ruff_f401 = (
-        "Failed gates: lint\n"
-        "F401 [*] `os` imported but unused\n"
-        " --> a.py:1:8\n"
-        "Found 1 error.\n"
-    )
-    ruff_diff = (
-        "--- diff_target.py\n"
-        "+++ diff_target.py\n"
-        "@@ -1 +1 @@\n"
-        "-x=1\n"
-        "+x = 1\n"
-        "1 file would be reformatted, 1 file already formatted\n"
-        "Failed gates: format\n"
-    )
-    failures.repeat_note(root, format_only)
+    failures.repeat_note(root, first)
     (root / "app.py").write_text("x = 2\n")
-    failures.repeat_note(root, format_and_lint)
-    (root / "app.py").write_text("x = 3\n")
-    failures.repeat_note(root, other_a)
-    (root / "app.py").write_text("x = 4\n")
-    failures.repeat_note(root, other_b)
-    (root / "app.py").write_text("x = 5\n")
-    failures.repeat_note(root, ruff_f401)
-    (root / "app.py").write_text("x = 6\n")
-    failures.repeat_note(root, ruff_f401)
-    (root / "app.py").write_text("x = 7\n")
-    failures.repeat_note(root, ruff_diff)
-    (root / "app.py").write_text("x = 8\n")
-    failures.repeat_note(root, ruff_diff)
+    failures.repeat_note(root, second)
     lines = _run_mistakes(root)
-    assert any("2" in line and "would reformat: app.py" in line for line in lines), (
-        lines
-    )
-    assert any("2" in line and "imported but unused" in line for line in lines), lines
-    assert any("2" in line and "diff_target.py" in line for line in lines), lines
-    assert not any("reformatted" in line for line in lines), lines
+    assert any(line.startswith("2 ") and line.endswith(kind) for line in lines), lines
+    assert not any("reformat" in line or ".py" in line for line in lines), lines
 
 
 def test_mistakes_help_succeeds() -> None:

@@ -27,11 +27,24 @@ SUMMARY_LINE = re.compile(
 TEST_REF = re.compile(r"[\w./-]+\.(?:py|ts|tsx|js|jsx|dart|rs|swift|go)::[A-Za-z_]\w*")
 NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
 SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
+FORMATTER_PATH_LINES = ("would reformat:", "--- ", "+++ ")
 
 
 def _diagnostic_lines(text: str) -> list[str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return [line for line in lines if not SUMMARY_LINE.match(line)]
+    gates = [
+        f"gate {name.strip().removesuffix(' @ .')}"
+        for line in lines
+        if line.lower().startswith("failed gates:")
+        for name in line.partition(":")[2].split(",")
+        if name.strip()
+    ]
+    return [
+        line
+        for line in lines
+        if not SUMMARY_LINE.match(line)
+        and not line.lower().startswith(FORMATTER_PATH_LINES)
+    ] + gates
 
 
 def _normalize_kind(text: str) -> str:
