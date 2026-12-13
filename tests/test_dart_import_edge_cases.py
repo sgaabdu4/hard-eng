@@ -391,7 +391,7 @@ def test_deleted_screen_markdown_divider_and_nested_lib_swap(tmp_path: Path) -> 
     assert is_visible(Change(nested_rel, swap_patch, new_nested_swap))
 
 
-def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
+def test_prefixed_same_basename_skips_manifest_and_plan_order_short_circuits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import plan_order
@@ -445,27 +445,137 @@ def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
     assert vis_cross == [REL]
     assert parse_calls[0] == 1
 
-    parse_calls[0] = 0
-    repo = tmp_path / "plan_order_two_callers"
-    rel_b = "lib/features/settings/profile_screen.dart"
+    repo = tmp_path / "plan_order_short_circuit"
+    rel_a, rel_b = "lib/a_screen.dart", "lib/b_screen.dart"
     old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
-    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
-    screen_a, _ = _init_dart_repo(repo, REL, old_rel)
+    other_pkg = "import 'package:other/shared/app_switch.dart';\n" + WIDGET_BODY
+    same_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    screen_a, _ = _init_dart_repo(repo, rel_a, old_rel)
     screen_b = repo / rel_b
     screen_b.write_text(old_rel)
     _git(repo, "add", rel_b)
     _git(repo, "commit", "--amend", "--no-edit")
     base = _git(repo, "rev-parse", "HEAD")
-    screen_a.write_text(new_pkg)
-    screen_b.write_text(new_pkg)
-    _git(repo, "add", REL, rel_b)
-    _git(repo, "commit", "-m", "move widget in two callers")
-    commits = plan_order.read_history(repo, base, {REL, rel_b})
-    assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) is None
-    assert parse_calls[0] == 1
+    screen_a.write_text(other_pkg)
+    screen_b.write_text(same_pkg)
+    _git(repo, "add", rel_a, rel_b)
+    _git(repo, "commit", "-m", "cross-package swap in first screen")
+    opened_screens: list[str] = []
+    real_hist = plan_order._dart_history_texts
+
+    def spy_hist(
+        root: Path, commits: list[plan_order.Commit], name: str
+    ) -> dict[str, str | None]:
+        opened_screens.append(name)
+        return real_hist(root, commits, name)
+
+    monkeypatch.setattr(plan_order, "_dart_history_texts", spy_hist)
+    commits = plan_order.read_history(repo, base, {rel_a, rel_b})
+    assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) == rel_a
+    assert opened_screens == [rel_a]
 
 
-def test_no_manifest_cache_root_required_and_header_stops_at_brace() -> None:
+def test_direct_is_visible_innermost_wave_and_single_rel_resolve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import inspect
+
+    import dart_imports
+    import flutter_screens
+
+    repo = tmp_path / "direct_visible"
+    repo.mkdir()
+    (repo / "pubspec.yaml").write_text("name: app\n")
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    assert not is_visible(Change(REL, _patch(old_rel, new_pkg), new_pkg), repo)
+    assert (
+        inspect.signature(ui_proof.visible_files).parameters["root"].default
+        is inspect.Parameter.empty
+    )
+    assert (
+        inspect.signature(flutter_screens.resolve_dart_pending)
+        .parameters["root"]
+        .default
+        is inspect.Parameter.empty
+    )
+    assert "packages" not in inspect.signature(dart_imports.dart_patch_check).parameters
+
+    fetched: list[str] = []
+    nested_manifests = {
+        "lib/editor/pubspec.yaml": "name: editor\n",
+        "pubspec.yaml": "name: app\n",
+    }
+
+    def spy_fetch(rel: str) -> str | None:
+        fetched.append(rel)
+        return nested_manifests.get(rel)
+
+    nested_rel = "lib/editor/lib/editor_screen.dart"
+    new_editor_pkg = "import 'package:editor/shared/app_switch.dart';\n" + WIDGET_BODY
+    assert (
+        ui_proof.visible_files(
+            [Change(nested_rel, _patch(old_rel, new_editor_pkg), new_editor_pkg)],
+            repo,
+            spy_fetch,
+        )
+        == []
+    )
+    assert fetched == ["lib/editor/pubspec.yaml"]
+
+    resolve_calls = 0
+    real_resolve = dart_imports._resolve_relative_in_lib
+
+    def count_resolve(uri: str, base_dirs: tuple[str, ...]) -> str | None:
+        nonlocal resolve_calls
+        resolve_calls += 1
+        return real_resolve(uri, base_dirs)
+
+    monkeypatch.setattr(dart_imports, "_resolve_relative_in_lib", count_resolve)
+    new_rel = "import 'shared/app_switch.dart';\n" + WIDGET_BODY
+    assert not is_visible(Change(REL, _patch(old_rel, new_rel), new_rel))
+    assert resolve_calls == 2
+
+
+class _PrefixGuard(str):
+    stop_after: int
+
+    def __new__(cls, text: str, stop_after: int) -> "_PrefixGuard":
+        obj = super().__new__(cls, text)
+        obj.stop_after = stop_after
+        return obj
+
+    def _guard(self, pos: int) -> None:
+        if pos > self.stop_after:
+            raise AssertionError(f"scanned past index {self.stop_after}: {pos}")
+
+    def __getitem__(self, key: object) -> str:
+        if isinstance(key, int):
+            self._guard(key)
+            return super().__getitem__(key)
+        if isinstance(key, slice):
+            if key.start is not None:
+                self._guard(key.start)
+            return super().__getitem__(key)
+        raise TypeError(key)
+
+    def find(self, sub: str, start: int | None = None, end: int | None = None) -> int:
+        if start is not None:
+            self._guard(start)
+        return super().find(sub, start, end)
+
+    def startswith(
+        self,
+        prefix: str | tuple[str, ...],
+        start: int | None = None,
+        end: int | None = None,
+    ) -> bool:
+        if start is not None:
+            self._guard(start)
+        return super().startswith(prefix, start, end)
+
+
+def test_no_manifest_cache_root_required_and_header_stops_early() -> None:
     import inspect
     import sys
 
@@ -473,7 +583,6 @@ def test_no_manifest_cache_root_required_and_header_stops_at_brace() -> None:
     import pr_text
 
     assert not hasattr(flutter_screens, "manifest_name_reader")
-    assert not hasattr(flutter_screens, "_line_offset")
     assert (
         inspect.signature(pr_text._ui_form_problems).parameters["root"].default
         is inspect.Parameter.empty
@@ -494,6 +603,14 @@ def test_no_manifest_cache_root_required_and_header_stops_at_brace() -> None:
     sys.modules.pop("dart_imports", None)
     assert is_visible(Change(REL, _patch(old_tail, new_tail), new_tail))
     assert "dart_imports" not in sys.modules
+    assert not flutter_screens._in_dart_header(
+        _PrefixGuard(new_tail, new_tail.index("{")), 404
+    )
+
+    help_text = "const help = '''\nimport 'a.dart';\n" + padding + "\n''';\n"
+    assert not flutter_screens._in_dart_header(
+        _PrefixGuard(help_text, help_text.index("\n") + 1), 1
+    )
     assert flutter_screens._in_dart_header(
         "// license\n/* outer /* inner */\n*/\n@Deprecated('''\nold\n''')\nimport 'a.dart';\n",
         6,
