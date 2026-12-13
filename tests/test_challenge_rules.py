@@ -408,3 +408,99 @@ def test_a_host_hand_in_of_a_cut_diff_needs_the_line_that_it_read_each_cut_file(
     text = f"Looks right.\n{challenge.CUT_READ}\nVERDICT: clean"
     assert challenge_host.answer(branch, token, text) == 0
     assert record_of(branch)["outcome"] == "clean"
+
+
+TOTAL_PLAN = (
+    "# Shared total\n\nStatus: Ready\n\n"
+    "## Outcome + scope\nBoth screens show one shared total.\n\n"
+    "## Sources + coverage\n{rows}\n\n"
+    "## Acceptance + steps\n- [x] Both screens use the shared total → `tests/test_total.py::test_shared`\n"
+)
+CITED_ROWS = (
+    "- HE-UI-SOURCE, one source for each part: In scope — one shared total\n"
+    "- REQ-TOTALS-SHARED, the totals agree: In scope — one shared total, as HE-UI-SOURCE asks"
+)
+RULES_PART = (
+    "Rules the changed plans cite, each with the file that holds its text:\n"
+    "HE-UI-SOURCE: .agents/skills/he/references/requirements.md\n"
+    "REQ-TOTALS-SHARED: docs/requirements.md\n\n"
+)
+NOT_EXTRA = "A part that one of these rules requires is not extra work"
+
+
+def shared_part_branch(branch: Path, rows: str) -> None:
+    """A base with two copies of one total, and a branch that moves them into a shared part under a plan with `rows`."""
+    git(branch, "checkout", "-q", "main")
+    for screen in ("a_screen.py", "b_screen.py"):
+        (branch / screen).write_text("def total(xs):\n    return sum(xs)\n")
+    commit(branch, "two copies of one total")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "merge", "-q", "--ff-only", "main")
+    (branch / "shared.py").write_text("def total(xs):\n    return sum(xs)\n")
+    for screen in ("a_screen.py", "b_screen.py"):
+        (branch / screen).write_text("from shared import total\n")
+    (branch / "features/total").mkdir(parents=True)
+    (branch / "features/total/PLAN.md").write_text(TOTAL_PLAN.format(rows=rows))
+    commit(branch, "one shared total")
+
+
+@pytest.mark.parametrize(
+    ("decline", "intro"),
+    [
+        ("", "The prepared review bundle"),
+        (
+            "\n- Review declined: shared.py:1 one total for two screens :: both need it",
+            "Earlier reviews of this branch, the decisions recorded",
+        ),
+    ],
+)
+def test_the_brief_names_each_rule_the_changed_plans_cite_once_with_where_its_text_lives(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decline: str,
+    intro: str,
+) -> None:
+    shared_part_branch(branch, CITED_ROWS + decline)
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    brief, fenced = prompt.split("\nFENCE ", 1)
+    assert intro in brief
+    assert "+def total(xs):" in fenced
+    assert RULES_PART in fenced
+    assert NOT_EXTRA in brief
+    assert NOT_EXTRA not in fenced
+
+
+@pytest.mark.parametrize(
+    "rows", ["- One source for each part: In scope — one total", None]
+)
+def test_the_brief_names_no_rules_when_no_changed_plan_cites_one(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: str | None
+) -> None:
+    if rows:
+        shared_part_branch(branch, rows)
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "Rules the changed plans cite" not in prompt
+    assert NOT_EXTRA not in prompt
+
+
+def test_the_cited_rules_part_keeps_to_its_own_cap(branch: Path) -> None:
+    many = "\n".join(
+        f"- HE-RULE-{index:04}, a rule: In scope — a part" for index in range(300)
+    )
+    shared_part_branch(branch, many)
+    cut_change(branch)
+    commit(branch, "a diff that is cut")
+    span = (git(branch, "merge-base", "HEAD", "main"), git(branch, "rev-parse", "HEAD"))
+    name = "features/total/PLAN.md"
+    plan = (branch / name).read_text()
+    bare = plan.replace(many, "- A rule: In scope — a part")
+    cited, uncited = (
+        challenge_bundle.open_bundle(branch, *span, [(name, text)], budget=12_000)
+        for text in (plan, bare)
+    )
+    rules = cited.split("\n\nRules the changed plans cite", 1)[1]
+    rules = rules.split("\n\nPrepared diff", 1)[0]
+    assert len(rules.encode()) < challenge_bundle.RULES_BYTES
+    assert "HE-RULE-0000: .agents/skills/he/references/requirements.md" in rules
+    assert cited.split("Prepared diff", 1)[1] == uncited.split("Prepared diff", 1)[1]
