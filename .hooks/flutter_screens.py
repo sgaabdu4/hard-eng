@@ -14,6 +14,9 @@ GUIDELINES = (
 ARB_DIRECTORY = re.compile(r"(?m)^arb-dir:\s*(\S+)")
 ARB_TEMPLATE = re.compile(r"(?m)^template-arb-file:\s*(\S+)")
 FLUTTER_SDK = re.compile(r"sdk:\s*flutter")
+SourceReader = (
+    Path | tuple[Path, Callable[[str], str | None]] | Callable[[str], str | None]
+)
 _DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
 _DART_QUOTES = ("'", '"', "r'", 'r"', "/*")
 
@@ -33,87 +36,87 @@ def _is_dart_cont_uri(body: str) -> bool:
     return tail.startswith(_DART_QUOTES)
 
 
+def _step_directive_line(code: str, cond_parens: int) -> tuple[bool | None, int]:
+    if cond_parens > 0:
+        cond_parens += code.count(")") - code.count("(")
+        if cond_parens > 0:
+            return None, cond_parens
+        if cond_parens < 0 or not code.startswith(("if ", "if(")):
+            return False, 0
+        return None, 0
+    if code.endswith(";"):
+        return False, 0
+    if code in {"import", "export"} or code.startswith(_DART_STARTS):
+        return True, 0
+    if code.startswith(("if ", "if(")):
+        tail = code.partition(")")[2].lstrip()
+        ok = ")" in code and (not tail or tail.startswith(_DART_QUOTES))
+        return (None if ok else False), 0
+    head, sep, tail = code.rpartition(")")
+    if sep and (not tail.strip() or tail.lstrip().startswith(_DART_QUOTES)):
+        depth = head.count(")") + 1 - head.count("(")
+        return (None if depth > 0 else False), max(0, depth)
+    return (None if code.startswith(_DART_QUOTES) else False), 0
+
+
 def _in_directive_context(new_lines: list[str], idx: int) -> bool:
+    cond_parens = 0
     for pos in range(idx - 1, -1, -1):
         line = new_lines[pos].strip()
         if not line or line.startswith(("//", "/*", "*")):
             continue
         code = line.split("//", 1)[0].rstrip()
-        if code.endswith(";"):
-            return False
-        if code in {"import", "export"} or code.startswith(_DART_STARTS):
-            return True
-        if code.startswith(("if ", "if(")):
-            tail = code.partition(")")[2].lstrip()
-            if ")" not in code or (tail and not tail.startswith(_DART_QUOTES)):
-                return False
-        elif not code.startswith(_DART_QUOTES):
-            return False
+        verdict, cond_parens = _step_directive_line(code, cond_parens)
+        if verdict is not None:
+            return verdict
     return False
 
 
-def _skip_quoted(line: str, pos: int) -> int:
-    quote, raw_str, n = line[pos], pos > 0 and line[pos - 1] == "r", len(line)
+def _skip_quoted(text: str, pos: int) -> int:
+    quote, raw_str, n = text[pos], pos > 0 and text[pos - 1] == "r", len(text)
     pos += 1
-    while pos < n and line[pos] != quote:
-        pos += 2 if not raw_str and line[pos] == "\\" else 1
+    while pos < n and text[pos] != quote and text[pos] != "\n":
+        pos += 2 if not raw_str and text[pos] == "\\" else 1
     return pos + 1
 
 
-def _advance_triple(
-    line: str, pos: int, triple: str, raw_triple: bool
-) -> tuple[int, str | None, bool]:
-    n = len(line)
+def _skip_triple(text: str, pos: int) -> tuple[int, bool]:
+    triple = text[pos : pos + 3]
+    raw_str, n = pos > 0 and text[pos - 1] == "r", len(text)
+    pos += 3
     while pos < n:
-        if not raw_triple and line[pos] == "\\":
+        if not raw_str and text[pos] == "\\":
             pos += 2
-        elif line.startswith(triple, pos):
-            return pos + 3, None, False
+        elif text.startswith(triple, pos):
+            return pos + 3, True
         else:
             pos += 1
-    return n, triple, raw_triple
-
-
-def _scan_header_line(
-    line: str, in_block: bool, triple: str | None, raw_triple: bool, parens: int
-) -> tuple[bool, bool, str | None, bool, int]:
-    pos, n = 0, len(line)
-    while pos < n:
-        if in_block:
-            end = line.find("*/", pos)
-            if end < 0:
-                break
-            in_block, pos = False, end + 2
-        elif triple is not None:
-            pos, triple, raw_triple = _advance_triple(line, pos, triple, raw_triple)
-        elif line.startswith("//", pos):
-            break
-        elif line.startswith("/*", pos):
-            in_block, pos = True, pos + 2
-        elif line.startswith(("'''", '"""'), pos):
-            triple = line[pos : pos + 3]
-            raw_triple, pos = pos > 0 and line[pos - 1] == "r", pos + 3
-        elif line[pos] in {"'", '"'}:
-            pos = _skip_quoted(line, pos)
-        elif line[pos] == "{" and parens == 0:
-            return False, in_block, triple, raw_triple, parens
-        else:
-            parens += (line[pos] == "(") - (line[pos] == ")" and parens > 0)
-            pos += 1
-    return True, in_block, triple, raw_triple, parens
+    return n, False
 
 
 def _in_dart_header(new_lines: list[str], idx: int) -> bool:
-    in_block = raw_triple = False
-    triple: str | None = None
-    parens = 0
-    for line in new_lines[:idx]:
-        ok, in_block, triple, raw_triple, parens = _scan_header_line(
-            line, in_block, triple, raw_triple, parens
-        )
-        if not ok:
+    from source_scan import comment_end
+
+    prefix = "\n".join(new_lines[:idx]) + "\n"
+    pos, n, parens = 0, len(prefix), 0
+    while pos < n:
+        if prefix.startswith(("//", "/*"), pos):
+            is_block = prefix[pos + 1] == "*"
+            pos = comment_end(prefix, pos, ".dart")
+            if is_block and pos == n:
+                return False
+        elif prefix.startswith(("'''", '"""'), pos):
+            pos, closed = _skip_triple(prefix, pos)
+            if not closed:
+                return False
+        elif prefix[pos] in {"'", '"'}:
+            pos = _skip_quoted(prefix, pos)
+        elif prefix[pos] == "{" and parens == 0:
             return False
-    return not in_block and triple is None
+        else:
+            parens += (prefix[pos] == "(") - (prefix[pos] == ")" and parens > 0)
+            pos += 1
+    return True
 
 
 def _plus_is_directive(
@@ -134,7 +137,7 @@ def dart_import_visible(
     patch: str,
     text: str,
     path: str,
-    read: Path | Callable[[str], str | None] | None,
+    read: SourceReader | None,
     is_theme: Callable[[str], bool],
 ) -> tuple[bool, bool] | None:
     """Classify `(visible, dart_uri_only)` once when `patch` edits Dart import/export URI lines on both sides."""

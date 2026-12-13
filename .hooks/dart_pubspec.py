@@ -402,9 +402,20 @@ def safe_temp_base(root: Path) -> str:
     return _safe_temp_base(root_resolved, _dir_identity(root_resolved))
 
 
-def _load_pubspec_dicts_via_uv(
-    root: Path, ordered: list[str]
-) -> list[tuple[str, dict[object, object]]]:
+_PUBSPEC_NAME_SCRIPT = (
+    "import json, sys, yaml\n"
+    "try:\n"
+    "    data = yaml.load(sys.stdin.read(), Loader=yaml.BaseLoader)\n"
+    "except yaml.YAMLError:\n"
+    "    data = None\n"
+    "name = data.get('name') if isinstance(data, dict) else None\n"
+    "json.dump(name if isinstance(name, str) else None, sys.stdout)\n"
+)
+
+
+def _run_uv_pyyaml(
+    root: Path, script: str, payload: str
+) -> subprocess.CompletedProcess[str]:
     root_resolved = root.resolve()
     root_id = _dir_identity(root_resolved)
     worker_env = _worker_env(root_resolved, root_id)
@@ -427,16 +438,16 @@ def _load_pubspec_dicts_via_uv(
                 "python",
                 "-I",
                 "-c",
-                _PUBSPEC_LOADER_SCRIPT,
+                script,
             ]
             run_env = _apply_cache_guard(
                 worker_env, safe_config, root_resolved, root_id, empty_cwd
             )
-            done = subprocess.run(
+            return subprocess.run(
                 command,
                 cwd=empty_cwd,
                 env=run_env,
-                input=json.dumps({"root": str(root_resolved), "paths": ordered}),
+                input=payload,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -447,6 +458,16 @@ def _load_pubspec_dicts_via_uv(
         raise RuntimeError(
             f"Dart pubspec.yaml audit failed while running uv PyYAML worker: {error}"
         ) from error
+
+
+def _load_pubspec_dicts_via_uv(
+    root: Path, ordered: list[str]
+) -> list[tuple[str, dict[object, object]]]:
+    done = _run_uv_pyyaml(
+        root,
+        _PUBSPEC_LOADER_SCRIPT,
+        json.dumps({"root": str(root.resolve()), "paths": ordered}),
+    )
     if done.returncode != 0:
         detail = (done.stderr or done.stdout).strip()
         suffix = f": {detail}" if detail else f" (exit {done.returncode})"
@@ -454,6 +475,30 @@ def _load_pubspec_dicts_via_uv(
             f"Dart pubspec.yaml audit failed while running uv PyYAML worker{suffix}"
         )
     return _parse_worker_json(done.stdout)
+
+
+def parse_pubspec_name(root: Path, text: str) -> str | None:
+    """Return the YAML `name` string of a `pubspec.yaml` using the repository's PyYAML loader."""
+    if _safe_import_yaml(root) is not None:
+        import yaml
+
+        try:
+            data = yaml.load(text, Loader=yaml.BaseLoader)
+        except yaml.YAMLError:
+            return None
+        raw = data.get("name") if isinstance(data, dict) else None
+        return raw if isinstance(raw, str) else None
+    try:
+        done = _run_uv_pyyaml(root, _PUBSPEC_NAME_SCRIPT, text)
+    except RuntimeError:
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        parsed = json.loads(done.stdout)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, str) else None
 
 
 def _load_pubspec_dicts(

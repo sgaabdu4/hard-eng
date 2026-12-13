@@ -29,7 +29,9 @@ _Token = tuple[str, str, int]
 _CondKey = tuple[str, str | None]
 _Combinator = tuple[str, tuple[str, ...]]
 _LibraryPrefix = tuple[tuple[tuple[str, ...], ...], str]
-_SourceReader = Path | Callable[[str], str | None]
+_SourceReader = (
+    Path | tuple[Path, Callable[[str], str | None]] | Callable[[str], str | None]
+)
 _Owner = tuple[str, tuple[str, ...]]
 _DirectiveKey = tuple[
     str,
@@ -103,44 +105,25 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
     return None, name
 
 
-def _pubspec_name_plain(text: str) -> str | None:
-    lines = text.lstrip("\ufeff").splitlines()
-    for idx, line in enumerate(lines):
-        for key in ("name", '"name"', "'name'"):
-            if not line.startswith(key):
-                continue
-            rest = line[len(key) :].lstrip(" \t")
-            if not rest.startswith(":"):
-                continue
-            raw = rest[1:].split("#", 1)[0].strip()
-            if not raw and idx + 1 < len(lines) and lines[idx + 1][:1] in {" ", "\t"}:
-                raw = lines[idx + 1].split("#", 1)[0].strip()
-            if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
-                raw = raw[1:-1]
-            return raw if _PKG_NAME.match(raw) else None
-    return None
-
-
 def _pubspec_name(text: str, source: _SourceReader) -> str | None:
-    from dart_pubspec import _safe_import_yaml
+    from dart_pubspec import parse_pubspec_name
 
-    root = source if isinstance(source, Path) else Path.cwd()
-    if _safe_import_yaml(root) is not None:
-        import yaml
-
-        try:
-            data = yaml.load(text, Loader=yaml.BaseLoader)
-        except yaml.YAMLError:
-            return None
-        raw = data.get("name") if isinstance(data, dict) else None
-        return raw if isinstance(raw, str) and _PKG_NAME.match(raw) else None
-    return _pubspec_name_plain(text)
+    if isinstance(source, Path):
+        root = source
+    elif isinstance(source, tuple):
+        root = source[0]
+    else:
+        root = Path.cwd()
+    raw = parse_pubspec_name(root, text)
+    return raw if raw is not None and _PKG_NAME.match(raw) else None
 
 
 def _read_source(source: _SourceReader, rel: str) -> str | None:
     if isinstance(source, Path):
         target = source / rel
         return target.read_text(errors="replace") if target.is_file() else None
+    if isinstance(source, tuple):
+        return source[1](rel)
     return source(rel)
 
 
@@ -596,21 +579,24 @@ def _resolve_owner(
 ) -> tuple[tuple[str, ...], _Owner | None]:
     base_dirs = _lib_base_dirs(file_path)
     multi_lib = PurePosixPath(file_path).parts[:-1].count("lib") > 1
-    has_rel_in = has_pkg = escapes = False
+    rel_in_names: set[str] = set()
+    pkg_names: set[str] = set()
+    escapes = False
     for uri in _active_uris(raw_removed, raw_added):
         parts = _uri_parts(uri)
         if parts is None:
             continue
-        if parts[0] is None:
+        pkg, name = parts
+        if pkg is None:
             if _resolve_relative_in_lib(uri, base_dirs) is not None:
-                has_rel_in = True
+                rel_in_names.add(name)
             elif multi_lib:
                 escapes = True
         else:
-            has_pkg = True
+            pkg_names.add(name)
     owner = (
         _owning_package(file_path, source)
-        if (has_rel_in and has_pkg) or escapes
+        if (rel_in_names & pkg_names) or escapes
         else None
     )
     return (owner[1] if owner is not None else base_dirs), owner
