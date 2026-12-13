@@ -34,7 +34,7 @@ const CB_CONTAIN = /layout|paint|strict|content/;
 const CB_WILL = /\b(transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/;
 const FULL_CLIP = /inset\(\s*(50|100)%|circle\(\s*0|polygon\(\s*(?:0(?:px|%|em|rem)?\s+0(?:px|%|em|rem)?(?:\s*,\s*)?)+\)/;
 const NEG_NUM = /-\d/;
-const PAGE_SHELL = "main,header,nav,footer,[role=main]";
+const PAGE_SHELL = "main,header,nav,footer,details,[role=main]";
 const kebab = (k) => k.replace(UPPER, (m) => "-" + m.toLowerCase());
 const animProps = (el, name) => {
   if (unreadSheets) {
