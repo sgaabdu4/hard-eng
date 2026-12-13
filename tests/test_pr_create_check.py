@@ -663,3 +663,28 @@ def test_the_pr_tool_runs_the_screen_check(tmp_path: Path) -> None:
     problem = pr_create_check.pr_tool_problem(tool, {"body": _VALID}, root, None)
     assert problem is not None
     assert problem.startswith("UI changes require distinct Before and After")
+
+
+def test_the_create_hook_checks_only_the_text_of_a_pr_this_checkout_does_not_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
+    (folder / "body.md").write_text(_VALID)
+    for command in (
+        "gh pr create --title T --base main --head other --body-file body.md",
+        "gh pr create --title T --base nowhere --body-file body.md",
+        "gh pr edit other --body-file body.md",
+        "glab mr create --title T --target-branch main --source-branch other --description-file body.md",
+        "glab mr update other --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(command, str(folder), root) is None
+    tool = "mcp__t3-code__pull_request_create"
+    other = {"body": _VALID, "base": "main", "head": "other"}
+    assert pr_create_check.pr_tool_problem(tool, other, root, None) is None
+    own = "gh pr create --title T --base main --head feature/shipping --body-file body.md"
+    assert pr_create_check.pr_write_problem(own, str(folder), root) is not None
+    held = {**other, "head": "feature/shipping"}
+    assert pr_create_check.pr_tool_problem(tool, held, root, None) is not None
