@@ -15,7 +15,7 @@ Deliverables: None
 
 - Issue #1135 item 7, a Hotfix plan's size cap measures the whole stack: In scope — A feature stacked on top of an unmerged hotfix does not count against the hotfix's size cap or step files
 - Issue #1135 item 21, a PR against the default branch instead of the integration branch showed over 300 files: In scope — Opening a PR into a base that lists far more files than the branch changes against its shipping base is refused
-- Issue #1135 item 20, a delegated builder whose folder is its coordinator's checkout writes there: In scope — A session that starts beside a live session in the same checkout is warned, and the earlier session's Stop names the later session's new files without blocking
+- Issue #1135 item 20, a delegated builder whose folder is its coordinator's checkout writes there: In scope — A session that starts beside a live session in the same checkout is warned
 
 ## Repository context
 
