@@ -916,6 +916,7 @@ def test_delivered_refuses_a_skipped_check_after_a_failed_one_on_the_merge_commi
     assert sum(clock.slept) == slept
 
 
+@pytest.mark.parametrize("first", [(), ("docs",)], ids=["alone", "behind a missing"])
 @pytest.mark.parametrize(
     ("_state", "job", "refusal", "words", "slept"),
     BEHIND_A_FAILURE,
@@ -930,6 +931,7 @@ def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_
     refusal: type[shipping.ShippingError],
     words: str,
     slept: int,
+    first: tuple[str, ...],
 ) -> None:
     repo, merged, _later = _gitlab_world(
         tmp_path,
@@ -938,7 +940,7 @@ def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_
         {601: [job]},
         ("success", "{}^{{tree}}"),
     )
-    _lint_first(monkeypatch, "hard-eng")
+    _lint_first(monkeypatch, "hard-eng", *first)
     inner = forge.glab
 
     def with_lint(root: Path, *args: str, hostname: str | None = None) -> str:
@@ -947,6 +949,12 @@ def test_gitlab_delivered_refuses_a_skipped_job_after_a_failed_one_on_the_merge_
             return json.dumps(answer)
         lint = "failed" if "/pipelines/601/" in args[-1] else "success"
         extra = [{**job, "name": "lint", "status": lint} for job in answer]
+        if "/pipelines/601/" not in args[-1]:
+            extra += [
+                {**job, "name": name, "status": "success"}
+                for name in first
+                for job in answer
+            ]
         return json.dumps(answer + extra)
 
     monkeypatch.setattr(forge, "glab", with_lint)
