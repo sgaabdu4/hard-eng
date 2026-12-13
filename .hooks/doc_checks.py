@@ -252,6 +252,11 @@ def shown_text(text: str) -> str:
     return HTML_COMMENT.sub(lambda hidden: "\n" * hidden.group().count("\n"), text)
 
 
+def doc_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Every visible line of a core doc, including fenced examples, with HTML comments hidden and line numbers kept."""
+    yield from enumerate(shown_text(text).splitlines(), 1)
+
+
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
@@ -327,7 +332,7 @@ def removed_name_hits(
     bare = {path for path in gone if "/" not in path}
     shared = bare & {name.rsplit("/", 1)[-1] for name in listed} if bare else set[str]()
     for doc in docs:
-        for number, line in enumerate(texts[doc].splitlines(), 1):
+        for number, line in doc_lines(texts[doc]):
             targets = link_targets(line)
             linked = {
                 path.rstrip("/")
