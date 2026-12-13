@@ -520,12 +520,8 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
 def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
     if not _has_e2e_files(texts):
         return []
-    from e2e_cleanup import (
-        E2E_CLEANUP_HEADER,
-        E2E_PORT_HEADER,
-        e2e_cleanup_hits,
-        e2e_port_hits,
-    )
+    from e2e_cleanup import E2E_CLEANUP_HEADER, e2e_cleanup_hits
+    from e2e_ports import E2E_PORT_HEADER, e2e_port_hits
 
     kinds: list[tuple[str, list[str]]] = []
     if cleanup_hits := e2e_cleanup_hits(root, texts):
