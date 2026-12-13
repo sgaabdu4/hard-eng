@@ -471,6 +471,8 @@ def test_delegate_case_rejects_unproven_and_pooled_commands_and_honors_cwd(
     for bad_write in (
         "test ! -f e2e/idle.spec.ts && cp /tmp/generated.spec.ts e2e/idle.spec.ts; git status --short",
         "test -f e2e/idle.spec.ts || \\\ncp /tmp/generated.spec.ts e2e/idle.spec.ts",
+        "if test ! -f e2e/idle.spec.ts; then\n  cp /tmp/generated.spec.ts e2e/idle.spec.ts\nfi",
+        "if test ! -f e2e/idle.spec.ts\nthen\n  cp /tmp/generated.spec.ts e2e/idle.spec.ts\nfi",
         'python3 -c \'from pathlib import Path; Path("/tmp/idle.spec.ts").write_text(Path("e2e/idle.spec.ts").read_text())\'',
     ):
         child = (
