@@ -196,6 +196,72 @@ from whole_project import validate_whole_project
             },
             False,
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = 4173;\n"
+                    'export default { webServer: { command: "npm run preview", port } };\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {
+                            "test:e2e": "npm run dev -- -p 4173",
+                            "dev": "vite",
+                        },
+                    }
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {"test:e2e": "playwright test e2e/help.spec.ts"},
+                    }
+                ),
+                "e2e/help.spec.ts": (
+                    'import { expect, test } from "@playwright/test";\n'
+                    'test("shows local url", async ({ page }) => {\n'
+                    '  await expect(page.getByText("http://localhost:3000")).toBeVisible();\n'
+                    "});\n"
+                ),
+            },
+            True,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {"test:e2e": "bash run-browser-tests.sh"},
+                    }
+                ),
+                "run-browser-tests.sh": "#!/bin/sh\nvite --port 3000 &\nplaywright test\n",
+            },
+            False,
+        ),
+        (
+            {"scripts/e2e.sh": ('#!/bin/sh\nlsof -ti :"$PORT" |\n  xargs kill -9\n')},
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.sh": (
+                    '#!/bin/sh\ncleanup() { kill "$pid"; }\n'
+                    "trap cleanup EXIT\n"
+                    'pid=$(lsof -ti :"$PORT")\n'
+                )
+            },
+            False,
+        ),
     ],
     ids=[
         "fail-unrelated-api-url-hides-fixed-const",
@@ -217,6 +283,12 @@ from whole_project import validate_whole_project
         "fail-multiline-listen-fixed-port",
         "fail-delegated-npm-run-script-target",
         "fail-multiline-subshell-lsof-pid-kill",
+        "fail-shorthand-const-port-property",
+        "fail-forwarded-npm-run-dash-p-flag",
+        "ok-package-script-spec-arg-not-port-checked",
+        "fail-root-level-shell-script-target",
+        "fail-multiline-pipe-lsof-kill",
+        "fail-trap-cleanup-defined-before-lsof-assign",
     ],
 )
 def test_e2e_ports_round1_review_cases(
