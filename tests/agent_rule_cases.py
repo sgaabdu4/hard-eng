@@ -140,12 +140,16 @@ def _resolve_target(base: Path, raw: str) -> Path | None:
 
 
 def _tokenize(text: str) -> list[str]:
-    try:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|\n")
-        lexer.whitespace = " \t\r"
-        return list(lexer)
-    except ValueError:
-        return [tok for line in text.splitlines() for tok in [*line.split(), "\n"]]
+    out: list[str] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            out.extend(shlex.shlex(line, posix=True, punctuation_chars=";&|"))
+        except ValueError:
+            out.extend(line.split())
+        out.append("\n")
+    return out
 
 
 def _shell_tokens(command: str) -> list[str]:
@@ -155,9 +159,8 @@ def _shell_tokens(command: str) -> list[str]:
         and Path(tokens[0]).name in {"sh", "bash", "zsh"}
         and tokens[1] in {"-c", "-lc"}
     ):
-        tokens = tokens[2:]
-        if len(tokens) == 1:
-            return _tokenize(tokens[0])
+        body = [tok for tok in tokens[2:] if tok != "\n"]
+        return _tokenize(body[0]) if len(body) == 1 else tokens[2:]
     return tokens
 
 
@@ -169,10 +172,14 @@ def _shell_segments(command: str, root: Path) -> list[tuple[bool, Path, list[str
     conditional = False
     for tok in [*_shell_tokens(command), ";"]:
         if tok in SHELL_BREAKS:
+            if not segment:
+                if tok == ";":
+                    conditional = False
+                continue
             if segment[:1] == ["cd"] and len(segment) >= 2:
                 if moved := _resolve_target(cwd, segment[1]):
                     cwd = moved
-            elif segment:
+            else:
                 segments.append((conditional, cwd, segment))
             segment = []
             conditional = tok == "||" or (conditional and tok == "|")
