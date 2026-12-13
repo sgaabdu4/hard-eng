@@ -89,7 +89,33 @@ LOCATOR_ASSIGN = re.compile(
     re.MULTILINE,
 )
 BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{\s*$")
-_CY_OPT = r"(?:[^{}]|\{[^{}]{0,120}\}){0,200}"
+CY_REQUEST_OPT = re.compile(r"\bcy\.request\s*\(\s*\{", re.IGNORECASE)
+CY_METHOD_PROP = re.compile(r"""\bmethod\s*:\s*['"]([A-Z]+)['"]""", re.IGNORECASE)
+CY_URL_PROP = re.compile(r"""\burl\s*:\s*['"`]([^'"`\n]+)['"`]""", re.IGNORECASE)
+CY_OPT_URLS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] = {
+    "password": (
+        (frozenset({"POST", "PUT", "PATCH"}), re.compile(r"password", re.IGNORECASE)),
+    ),
+    "role": (
+        (
+            frozenset({"POST", "PUT", "PATCH", "DELETE"}),
+            re.compile(r"/(?:roles?|permissions?|memberships?)\b", re.IGNORECASE),
+        ),
+    ),
+    "session": (
+        (
+            frozenset({"DELETE", "PUT", "PATCH"}),
+            re.compile(r"/sessions?(?:/|\b)", re.IGNORECASE),
+        ),
+        (
+            frozenset({"POST"}),
+            re.compile(
+                r"/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b",
+                re.IGNORECASE,
+            ),
+        ),
+    ),
+}
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\s*\("
@@ -97,9 +123,7 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]"
-        + r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]password(?:_hash)?['\"]|\bpassword(?:_hash)?)(?:\s*:|\s*[,}])"
+        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]password(?:_hash)?['\"]|\bpassword(?:_hash)?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b",
         re.IGNORECASE,
     ),
@@ -109,9 +133,7 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b{_CY_OPT}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]"
-        + r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*:|\s*[,}])"
+        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*=",
         re.IGNORECASE,
     ),
@@ -124,11 +146,7 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bpost\s*\(\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:DELETE|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
         r"|\bcy\.request\s*\(\s*['\"]POST['\"]\s*,\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b){_CY_OPT}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\bmethod\s*:\s*['\"]POST['\"]{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
-        + rf"|\bcy\.request\s*\(\s*\{{{_CY_OPT}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b{_CY_OPT}\bmethod\s*:\s*['\"]POST['\"]"
-        + r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
+        r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
         r"|\b(?:DELETE\s+FROM|UPDATE)\s+\w*sessions?\w*\b",
         re.IGNORECASE,
     ),
@@ -606,6 +624,44 @@ def _nearest_locator_label(
     return label
 
 
+def _cy_request_top_level(
+    code: str, open_brace: int, string_spans: tuple[Span, ...]
+) -> str | None:
+    depth = 1
+    parts: list[str] = []
+    for idx in range(open_brace + 1, len(code)):
+        ch = code[idx]
+        if ch in "{}" and not _in_spans(idx, string_spans):
+            depth += 1 if ch == "{" else -1
+            if depth == 0:
+                return "".join(parts)
+            continue
+        if depth == 1:
+            parts.append(ch)
+    return None
+
+
+def _cy_request_opt_positions(
+    code: str, kind: str, string_spans: tuple[Span, ...]
+) -> list[int]:
+    found: list[int] = []
+    rules = CY_OPT_URLS[kind]
+    for match in CY_REQUEST_OPT.finditer(code):
+        if string_spans and _in_spans(match.start(), string_spans):
+            continue
+        top = _cy_request_top_level(code, match.end() - 1, string_spans)
+        if not top:
+            continue
+        method_m = CY_METHOD_PROP.search(top)
+        url_m = CY_URL_PROP.search(top)
+        if not (method_m and url_m):
+            continue
+        method = method_m[1].upper()
+        if any(method in methods and pat.search(url_m[1]) for methods, pat in rules):
+            found.append(match.start())
+    return found
+
+
 def _kind_mutation_positions(
     code: str, kind: str, string_spans: tuple[Span, ...] = ()
 ) -> list[int]:
@@ -618,6 +674,7 @@ def _kind_mutation_positions(
         ):
             continue
         positions.add(match.start())
+    positions.update(_cy_request_opt_positions(code, kind, string_spans))
     labels = list(UI_MUTATION_LABELS[kind].finditer(code))
     if not labels:
         return sorted(positions)

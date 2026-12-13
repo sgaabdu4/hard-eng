@@ -487,23 +487,33 @@ def step_runs_tests(
     )
 
 
+def _expanded_pkg_script(
+    tokens: list[str], wd: str, pkg_cmds: dict[str, dict[str, str]]
+) -> tuple[str, str] | None:
+    from workflow_shell import skip_launcher_prefix
+
+    args, eff_wd = strip_uv_run_with_dir(skip_launcher_prefix(tokens), wd)
+    if not args:
+        return None
+    head = PurePosixPath(args[0]).name.lower()
+    if head not in {"npm", "pnpm", "yarn", "bun"}:
+        return None
+    pkg_dir, script, _ = _pkg_mgr_call(head, args[1:], eff_wd)
+    if script and (cmd := pkg_cmds.get(norm_wd_key(pkg_dir), {}).get(script)):
+        return cmd, pkg_dir
+    return None
+
+
 def direct_pkg_cmds(
     run: str, wd: str, pkg_cmds: dict[str, dict[str, str]]
 ) -> list[tuple[str, str]]:
-    from workflow_shell import skip_launcher_prefix, split_shell_segments
+    from workflow_shell import split_shell_segments
 
     found: list[tuple[str, str]] = [(run, wd)]
     for logical in shell_lines(run):
         for seg in split_shell_segments(logical):
-            args, eff_wd = strip_uv_run_with_dir(skip_launcher_prefix(seg.tokens), wd)
-            if not args:
-                continue
-            head = PurePosixPath(args[0]).name.lower()
-            if head not in {"npm", "pnpm", "yarn", "bun"}:
-                continue
-            pkg_dir, script, _ = _pkg_mgr_call(head, args[1:], eff_wd)
-            if script and (cmd := pkg_cmds.get(norm_wd_key(pkg_dir), {}).get(script)):
-                found.append((cmd, pkg_dir))
+            if expanded := _expanded_pkg_script(seg.tokens, wd, pkg_cmds):
+                found.append(expanded)
     return found
 
 
@@ -636,12 +646,43 @@ def _segment_target_verdict(
     return verdict, False, local_keys
 
 
+def _eval_target_segment(
+    seg_tokens: list[str],
+    seg_text: str,
+    wd: str,
+    step_env: dict[str, str],
+    exported: dict[str, str],
+    deploy_env: str,
+    pkgs: PkgInfo,
+    *,
+    expand_pkg: bool,
+) -> tuple[bool | None, bool, set[str]]:
+    if expand_pkg and (pkg := _expanded_pkg_script(seg_tokens, wd, pkgs[0])):
+        cli_verdict = _target_values_hosted(
+            [*TARGET_FLAG.findall(seg_text), *CYPRESS_CONFIG_URL.findall(seg_text)]
+        )
+        if cli_verdict is not None:
+            return cli_verdict, not cli_verdict, set()
+        _, seg_env = _segment_target_env(seg_tokens)
+        return _cmd_targets_verdict(
+            pkg[0],
+            pkg[1],
+            {**step_env, **exported, **seg_env},
+            deploy_env,
+            pkgs,
+            expand_pkg=False,
+        )
+    return _segment_target_verdict(seg_tokens, seg_text, step_env, exported, deploy_env)
+
+
 def _cmd_targets_verdict(
     cmd: str,
     wd: str,
     step_env: dict[str, str],
     deploy_env: str,
     pkgs: PkgInfo,
+    *,
+    expand_pkg: bool = True,
 ) -> tuple[bool | None, bool, set[str]]:
     from workflow_shell import split_shell_segments
 
@@ -673,8 +714,15 @@ def _cmd_targets_verdict(
             if is_exp:
                 exported.update(seg_env)
             continue
-        verdict, from_cli, env_keys = _segment_target_verdict(
-            seg.tokens, seg_text, step_env, exported, deploy_env
+        verdict, from_cli, env_keys = _eval_target_segment(
+            seg.tokens,
+            seg_text,
+            wd,
+            step_env,
+            exported,
+            deploy_env,
+            pkgs,
+            expand_pkg=expand_pkg,
         )
         if verdict is True:
             return True, False, set()
@@ -706,24 +754,15 @@ def _step_is_hosted(
         return False
     step_wd = step_working_dir(step, job_wd)
     step_env = {**base_env, **str_env(step.get("env"))}
-    cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
-    eval_cmds = cmds[1:] if len(cmds) > 1 else cmds
-    saw_local = False
-    all_cli_local = True
-    local_env_keys: set[str] = set()
-    for cmd, cmd_wd in eval_cmds:
-        verdict, from_cli, env_keys = _cmd_targets_verdict(
-            cmd, cmd_wd, step_env, deploy_env, pkgs
-        )
-        if verdict is True:
-            return True
-        if not from_cli:
-            all_cli_local = False
-        if verdict is False:
-            saw_local = True
-            local_env_keys |= env_keys
-    if saw_local and all_cli_local:
+    verdict, from_cli, local_env_keys = _cmd_targets_verdict(
+        run, step_wd, step_env, deploy_env, pkgs
+    )
+    if verdict is True:
+        return True
+    saw_local = verdict is False
+    if saw_local and from_cli:
         return False
+    cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
     for cfg_name in _step_configs(cmds, texts):
         cfg_code = strip_comments(cfg_name, texts[cfg_name])
         if config_is_hosted(cfg_code) and (
