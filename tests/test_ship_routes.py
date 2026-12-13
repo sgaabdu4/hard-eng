@@ -315,12 +315,12 @@ def test_a_merged_version_only_hotfix_is_judged_against_main_before_the_merge(
 def test_a_version_only_hotfix_is_judged_against_its_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fixture, _, _ = hotfix_bump(tmp_path, ("0.28.0", "a"), ("0.28.1", "b"))
+    fixture, main, _ = hotfix_bump(tmp_path, ("0.28.0", "a"), ("0.28.1", "b"))
     shipment = _ship(
         monkeypatch, fixture, _route_pull(fixture, "hotfix/bump", "main", 1)
     )
     assert (shipment.plan, shipment.method) == (None, "merge")
-    assert ship_scope.review_point(shipment) == "refs/remotes/origin/main"
+    assert ship_scope.review_point(shipment) == main
     ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert record["result"] == "passed"

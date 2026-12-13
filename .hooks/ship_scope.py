@@ -235,14 +235,18 @@ def _merge_base(root: Path, commit: str) -> str | None:
 
 
 def hotfix_point(root: Path, pull: _PullRequest, base: str) -> str | None:
-    """For a hotfix, the target commit its waiver compares with: the target's tip before the merge once merged, else its tracking ref."""
+    """For a hotfix, the target commit its waiver compares with: the target's tip before the merge once merged, else the pull request's base commit, else its tracking ref."""
     from ship_record import base_before_merge, route
     from shipping import remote_ref
 
     if not pull.head_ref.startswith("hotfix/") or route(root, pull, base) != "hotfix":
         return None
-    before = base_before_merge(root, pull.head_sha, pull.merge_commit_sha)
-    return before or remote_ref(pull.base_ref)
+    before = (
+        base_before_merge(root, pull.head_sha, pull.merge_commit_sha)
+        if pull.merged
+        else None
+    )
+    return before or pull.base_sha or remote_ref(pull.base_ref)
 
 
 def review_point(shipment: Shipment) -> str | None:
@@ -328,16 +332,15 @@ def resolve_scope(
     """Validate an explicit plan and its delivery target before calling the forge; when no plan is passed, fetch the pull request so a hotfix's waiver compares with its target before any judgment."""
     if plan is not None:
         resolved_plan, target = plan_target(root, plan)
-        if problem := target_problem(target, policy["delivery"]):
-            raise ShippingError(problem)
-        return resolved_plan, target, fetch()
-    pull = fetch()
-    resolved_plan, target = plan_scope(
-        root, None, policy, pull, hotfix_point(root, pull, policy["base"]), infer
-    )
+        pull = None
+    else:
+        pull = fetch()
+        resolved_plan, target = plan_scope(
+            root, None, policy, pull, hotfix_point(root, pull, policy["base"]), infer
+        )
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
-    return resolved_plan, target, pull
+    return resolved_plan, target, fetch() if pull is None else pull
 
 
 def plan_in(
