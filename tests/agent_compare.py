@@ -83,7 +83,7 @@ def cross_client_grader(
     grade_fn: Callable[
         [Client, argparse.Namespace, Path, str, str], dict[str, object] | None
     ],
-    calibration_fn: Callable[[str, str, str], Calibrated],
+    calibration_fn: Callable[[argparse.Namespace, str], Calibrated],
     ungraded_exc: type[Exception],
 ) -> tuple[Callable[[str, str], dict[str, object] | None] | None, Calibrated | None]:
     """Build a grader that runs on the other client, or raises `ungraded_exc` when that client is blocked."""
@@ -108,7 +108,7 @@ def cross_client_grader(
     def grade(prompt: str, name: str) -> dict[str, object] | None:
         return grade_fn(judge_client, judge_opts, evidence, prompt, name)
 
-    return grade, calibration_fn(judge_name, judge_client.model, options.effort)
+    return grade, calibration_fn(judge_opts, judge_client.model)
 
 
 def _matches_other_client(
