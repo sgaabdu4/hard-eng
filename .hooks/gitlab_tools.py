@@ -15,6 +15,7 @@ from forge import (
     gitlab_origin,
     glab,
     glab_api_items,
+    glab_api_json,
     glab_failure,
     glab_host_args,
     glab_host_env,
@@ -244,10 +245,12 @@ def _managed_job_keys(lines: list[str]) -> tuple[dict[str, str], list[str]] | No
     return keys, needs
 
 
-def gitlab_sharded_hard_eng_prereqs(tree: Path) -> frozenset[str] | None:
-    """Prerequisite job names for the managed sharded `hard-eng` aggregate job in `tree`, or None unless proven from a managed sharded `.gitlab-ci.yml` and `hard-eng.gates.json`."""
+def gitlab_sharded_hard_eng_prereqs(
+    tree: Path,
+) -> tuple[frozenset[str], frozenset[str]] | None:
+    """Prerequisite and allowed pipeline job names for the managed sharded `hard-eng` aggregate job in `tree`, or None unless proven from a managed sharded `.gitlab-ci.yml` and `hard-eng.gates.json`."""
     from gate_config import parse_config
-    from gitlab_ci import GITLAB_CI_FILE, GITLAB_MANAGED_MARKER
+    from gitlab_ci import GITLAB_CI_FILE, GITLAB_GLOBAL_KEYS, GITLAB_MANAGED_MARKER
     from shards import shard_count
 
     ci_path = tree / GITLAB_CI_FILE
@@ -289,60 +292,98 @@ def gitlab_sharded_hard_eng_prereqs(tree: Path) -> frozenset[str] | None:
         "hard-eng-tests",
     ]:
         return None
-    return frozenset(
+    prereqs = frozenset(
         {
             "hard-eng-checks",
             *(f"hard-eng-tests {i}/{shards}" for i in range(1, shards + 1)),
         }
     )
+    extra_jobs = {
+        key
+        for key in sections
+        if key not in GITLAB_GLOBAL_KEYS and key not in _MANAGED_JOB_KEYS
+    }
+    return prereqs, prereqs | {"hard-eng"} | extra_jobs
+
+
+def _uses_default_gitlab_ci(root: Path, host: str, project: str) -> bool:
+    info = glab_api_json(
+        root, f"projects/{project_api_path(project)}", "project settings", hostname=host
+    )
+    if not isinstance(info, dict):
+        return False
+    config_path = info.get("ci_config_path")
+    return config_path is None or config_path in {"", ".gitlab-ci.yml"}
 
 
 def _sharded_prereqs_failed(
+    root: Path,
+    host: str,
+    project: str,
     by_name: dict[str, dict[str, JsonValue]],
-    sharded_prereqs: frozenset[str] | None,
+    sharded: tuple[frozenset[str], frozenset[str]] | None,
 ) -> bool:
-    if not sharded_prereqs or not sharded_prereqs <= set(by_name):
+    if sharded is None:
         return False
-    prereqs = [by_name[name] for name in sharded_prereqs]
+    prereqs_names, allowed_jobs = sharded
+    job_names = set(by_name)
+    if not prereqs_names <= job_names or not job_names <= allowed_jobs:
+        return False
+    prereqs = [by_name[name] for name in prereqs_names]
     if any(
         job.get("allow_failure") is True
         or job.get("status") not in {"success", "failed"}
         for job in prereqs
     ):
         return False
-    return any(job.get("status") == "failed" for job in prereqs)
+    return any(job.get("status") == "failed" for job in prereqs) and (
+        _uses_default_gitlab_ci(root, host, project)
+    )
+
+
+def _required_jobs_ok(
+    root: Path,
+    host: str,
+    project: str,
+    by_name: dict[str, dict[str, JsonValue]],
+    req_set: set[str],
+    sharded_prereqs: tuple[frozenset[str], frozenset[str]] | None,
+) -> bool:
+    if not req_set <= set(by_name):
+        return False
+    for name in req_set:
+        job = by_name[name]
+        status = job.get("status")
+        if job.get("allow_failure") is True:
+            return False
+        if status not in {"success", "failed"} and not (
+            name == "hard-eng"
+            and status == "skipped"
+            and _sharded_prereqs_failed(root, host, project, by_name, sharded_prereqs)
+        ):
+            return False
+    return True
 
 
 def gitlab_mr_failed_jobs(
     root: Path,
     mr: dict[str, JsonValue],
     required: list[str] | None = None,
-    sharded_prereqs: frozenset[str] | None = None,
+    sharded_prereqs: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> set[str] | None:
-    """Failed (not canceled) job names on the MR's newest non-canceled head pipeline; None when passing, pending, or any required job is missing, canceled, skipped, or allow_failure (excusing a proven managed sharded `hard-eng` aggregate only when every prerequisite shard completed without skip/cancel and at least one failed)."""
+    """Failed (not canceled) job names on the MR's newest non-canceled head pipeline; None when passing, pending, or any required job is missing, canceled, skipped, or allow_failure (excusing a proven managed sharded `hard-eng` aggregate only when GitLab runs `.gitlab-ci.yml`, every pipeline job is declared there, every prerequisite shard completed without skip/cancel, and at least one failed)."""
     target = _mr_head_target(root, mr)
     if target is None:
         return None
     found = _mr_newest_pipeline_jobs(root, *target)
-    if found is None:
+    if found is None or found[0].get("status") == "canceled":
         return None
-    newest, jobs = found
-    if newest.get("status") == "canceled":
-        return None
-    by_name = _latest_jobs_by_name(jobs)
+    by_name = _latest_jobs_by_name(found[1])
     req_set = set(required or [])
-    if req_set and not req_set <= set(by_name):
+    if req_set and not _required_jobs_ok(
+        root, target[0], target[1], by_name, req_set, sharded_prereqs
+    ):
         return None
-    sharded_failed = _sharded_prereqs_failed(by_name, sharded_prereqs)
-    for name in req_set:
-        job = by_name[name]
-        status = job.get("status")
-        if job.get("allow_failure") is True:
-            return None
-        if status not in {"success", "failed"} and not (
-            name == "hard-eng" and status == "skipped" and sharded_failed
-        ):
-            return None
     failed = {
         name
         for name, job in by_name.items()

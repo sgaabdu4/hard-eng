@@ -263,7 +263,7 @@ def _required_checks(root: Path, tree: Path, tip: str) -> list[str]:
 
 def _verified_update_tree(
     root: Path, tip: str, head_sha: str, is_gitlab: bool
-) -> tuple[str, str, list[str], frozenset[str] | None] | None:
+) -> tuple[str, str, list[str], tuple[frozenset[str], frozenset[str]] | None] | None:
     import debt_change
     from gate_config import DEBT_FILE
     from shipping import _sha
@@ -300,7 +300,7 @@ def _verified_update_tree(
         ):
             return None
         required = _required_checks(root, tree, tip)
-        sharded: frozenset[str] | None = None
+        sharded: tuple[frozenset[str], frozenset[str]] | None = None
         if is_gitlab:
             from gitlab_tools import gitlab_sharded_hard_eng_prereqs
 
@@ -535,10 +535,11 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
     url, base, reason = blocked
     follow = (
         f"After it merges, run `{UPDATE_COMMAND}`. "
-        f"If `{UPDATE_BRANCH}` stays behind `origin/{base}` (checked out, same-revision, or with cleanup commits), "
-        f"rebase it onto `origin/{base}` first. "
-        f"With no cleanup commits to keep, detach its worktree, delete `{UPDATE_BRANCH}`, "
-        f"and rerun `{UPDATE_COMMAND}`."
+        f"If `{UPDATE_BRANCH}` is behind `origin/{base}` with no extra commits, "
+        f"detach its worktree, delete `{UPDATE_BRANCH}`, and rerun `{UPDATE_COMMAND}`. "
+        f"If it holds extra commits, back up `origin/{UPDATE_BRANCH}` first: "
+        f"`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`. "
+        f"Then rebase `{UPDATE_BRANCH}` onto `origin/{base}` and rerun `{UPDATE_COMMAND}`."
     )
     if reason == "base":
         return (
