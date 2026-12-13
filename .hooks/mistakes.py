@@ -25,16 +25,14 @@ NOISE = re.compile(r"`[^`]*`|\b[0-9a-f]{7,}\b|\b\d+\b")
 SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 
 
-def _diagnostic_line(text: str) -> str:
+def _diagnostic_lines(text: str) -> list[str]:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    for line in lines:
-        if not SUMMARY_LINE.match(line):
-            return line
-    return lines[0] if lines else ""
+    real = [line for line in lines if not SUMMARY_LINE.match(line)]
+    return real or lines[:1]
 
 
 def _normalize_kind(text: str) -> str:
-    cleaned = FILE_LOC.sub("", _diagnostic_line(text))
+    cleaned = FILE_LOC.sub("", text.strip())
     cleaned = LEADING_TAG.sub("", cleaned)
     compact = " ".join(NOISE.sub("", cleaned.lower()).split()).strip(" .,:;-—–")
     return compact[:80]
@@ -65,9 +63,15 @@ def _stop_failure_sightings(
             and isinstance(value[2], str)
             and value[0] > 0
         ):
-            kind = _normalize_kind(value[2])
-            if kind:
-                found.append((kind, value[0], _has_check(value[2], checked_ids)))
+            record_kinds: dict[str, bool] = {}
+            for line in _diagnostic_lines(value[2]):
+                kind = _normalize_kind(line)
+                if kind:
+                    record_kinds[kind] = record_kinds.get(kind, False) or _has_check(
+                        line, checked_ids
+                    )
+            for kind, checked in record_kinds.items():
+                found.append((kind, value[0], checked))
     return found
 
 
@@ -76,20 +80,7 @@ def _retro_items(text: str) -> list[str]:
     if not stripped or stripped.lower().startswith(SKIP_RETRO):
         return []
     parts = [part.strip() for part in NUMBERED_ITEM.split(stripped) if part.strip()]
-    if len(parts) > 1:
-        return parts
-    if "; " in stripped and ("→" in stripped or "->" in stripped):
-        merged: list[str] = []
-        for part in stripped.split("; "):
-            item = part.strip()
-            if not item:
-                continue
-            if merged and "→" not in item and "->" not in item:
-                merged[-1] = f"{merged[-1]}; {item}"
-            else:
-                merged.append(item)
-        return merged
-    return [stripped]
+    return parts if len(parts) > 1 else [stripped]
 
 
 def _retro_sightings(root: Path, checked_ids: set[str]) -> list[tuple[str, int, bool]]:
