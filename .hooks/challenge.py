@@ -611,14 +611,14 @@ def prompt_for(
     branch: str | None = None,
 ) -> str:
     """The review prompt with the prepared bundle, earlier reviews, and plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
-    from challenge_bundle import closing_scope, open_bundle, open_head
+    from challenge_bundle import closing_scope, not_extra, open_bundle, open_head
 
     reviews = earlier_reviews(root, revision, common)
     texts = changed_plan_texts(root, branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_scope(root, reviews, revision):
         return closing_prompt(root, (point, revision), reviews[0], declined)
-    prompt = PROMPT.format(point=point, revision=revision)
+    prompt = PROMPT.format(point=point, revision=revision) + not_extra(texts)
     last = point
     nonce = os.urandom(8).hex()
     fence = f"FENCE {nonce}"
