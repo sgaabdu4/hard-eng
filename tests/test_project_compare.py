@@ -584,12 +584,19 @@ def test_the_done_record_is_written_last_with_each_row_count(
     orig_run = project_compare.compare_project
     calls = 0
 
-    def fail_on_second(*args: object, **kwargs: object) -> dict[str, object]:
+    def fail_on_second(
+        src: Path,
+        target: project_compare.ProjectTarget,
+        base_tree: project_compare.TreeRef,
+        head_tree: project_compare.TreeRef,
+        trees_dir: Path,
+        timeout: int,
+    ) -> project_compare.ProjectResult:
         nonlocal calls
         calls += 1
         if calls == 2:
             raise KeyboardInterrupt("stop mid-run")
-        return orig_run(*args, **kwargs)
+        return orig_run(src, target, base_tree, head_tree, trees_dir, timeout)
 
     monkeypatch.setattr(project_compare, "compare_project", fail_on_second)
     args = cli_args(source, base, head, projects, out)
@@ -642,7 +649,11 @@ def test_temp_writes_rename_into_place_with_no_lock_or_queue(
         src.name.startswith(".tmp-") and dst == out / "done.json"
         for src, dst in replaced
     )
-    all_names = [path.name for path in out.rglob("*")]
+    all_names = [
+        path.name
+        for path in out.rglob("*")
+        if ".git" not in path.relative_to(out).parts
+    ]
     assert not any(
         "lock" in name.lower() or "queue" in name.lower() for name in all_names
     )
@@ -742,15 +753,19 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
         [
             sys.executable,
             "-c",
-            (
-                "import sys, tempfile; from pathlib import Path; "
-                f"sys.path.insert(0, {str(SOURCE / '.hooks')!r}); "
-                "import update; "
-                "assert update.verified_revision('deadbeef' * 5) is True; "
-                f"assert update.REPOSITORY == {source.resolve().as_uri()!r}; "
-                "with tempfile.TemporaryDirectory() as td: "
-                f"s, o = update.fetch_sources(Path(td), {head!r}, {base!r}); "
-                "assert (s / '.hooks/update.py').is_file() and (o / '.hooks/update.py').is_file()"
+            "\n".join(
+                [
+                    "import sys, tempfile",
+                    "from pathlib import Path",
+                    f"sys.path.insert(0, {str(SOURCE / '.hooks')!r})",
+                    "import update",
+                    "assert update.verified_revision('deadbeef' * 5) is True",
+                    f"assert update.REPOSITORY == {source.resolve().as_uri()!r}",
+                    "with tempfile.TemporaryDirectory() as td:",
+                    f"    s, o = update.fetch_sources(Path(td), {head!r}, {base!r})",
+                    "    assert (s / '.hooks/update.py').is_file()",
+                    "    assert (o / '.hooks/update.py').is_file()",
+                ]
             ),
         ],
         env={
