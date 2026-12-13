@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -29,8 +29,16 @@ _Token = tuple[str, str, int]
 _CondKey = tuple[str, str | None]
 _Combinator = tuple[str, tuple[str, ...]]
 _LibraryPrefix = tuple[tuple[tuple[str, ...], ...], str]
-_PackageReader = Callable[[str], str | None]
+_Packages = Mapping[str, str | None]
 _Owner = tuple[str, tuple[str, ...]]
+_DirectiveShape = tuple[
+    str,
+    tuple[tuple[str, ...], ...],
+    bool,
+    str,
+    tuple[_Combinator, ...],
+    tuple[_CondKey, ...],
+]
 _DirectiveKey = tuple[
     str,
     tuple[tuple[str, ...], ...],
@@ -40,6 +48,20 @@ _DirectiveKey = tuple[
     tuple[_CondKey, ...],
     tuple[str, ...],
 ]
+
+
+@dataclass(frozen=True)
+class DartPending:
+    file_path: str
+    pubspecs: tuple[str, ...]
+    base_dirs: tuple[str, ...]
+    raw_removed: tuple["_Directive", ...]
+    raw_added: tuple["_Directive", ...]
+    potential_swap: bool
+    old_text: str
+    new_text: str
+    old_spans: tuple[tuple[bool, int, int], ...]
+    new_spans: tuple[tuple[bool, int, int], ...]
 
 
 @dataclass(frozen=True)
@@ -103,21 +125,33 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
     return None, name
 
 
-def _lib_base_dirs(file_path: str) -> tuple[str, ...]:
+def _lib_candidate_bases(file_path: str) -> list[tuple[str, ...]]:
     parts = PurePosixPath(file_path).parts
-    lib_idx = max(idx for idx in range(len(parts) - 1) if parts[idx] == "lib")
-    return parts[lib_idx + 1 : -1]
+    return [
+        parts[idx + 1 : -1]
+        for idx in range(len(parts) - 2, -1, -1)
+        if parts[idx] == "lib"
+    ]
 
 
-def _owning_package(file_path: str, source: _PackageReader | None) -> _Owner | None:
-    if source is None:
+def _candidate_pubspecs(file_path: str) -> tuple[str, ...]:
+    parts = PurePosixPath(file_path).parts
+    return tuple(
+        "/".join((*parts[:idx], "pubspec.yaml"))
+        for idx in range(len(parts) - 2, -1, -1)
+        if parts[idx] == "lib"
+    )
+
+
+def _owning_package(file_path: str, packages: _Packages | None) -> _Owner | None:
+    if packages is None:
         return None
     parts = PurePosixPath(file_path).parts
     for idx in range(len(parts) - 2, -1, -1):
         if parts[idx] != "lib":
             continue
         pubspec = "/".join((*parts[:idx], "pubspec.yaml"))
-        pkg = source(pubspec)
+        pkg = packages.get(pubspec)
         if pkg is not None:
             return (pkg, parts[idx + 1 : -1]) if _PKG_NAME.match(pkg) else None
     return None
@@ -510,94 +544,92 @@ def _parse_dart_file(
     return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
+def _directive_shape(item: _Directive) -> _DirectiveShape:
+    return (
+        item.kind,
+        item.metadata,
+        item.deferred,
+        item.prefix,
+        item.combinators,
+        item.conds,
+    )
+
+
 def _active_side_slots(
-    raw_removed: list[_Directive], raw_added: list[_Directive]
-) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    raw_removed: Sequence[_Directive], raw_added: Sequence[_Directive]
+) -> tuple[
+    list[tuple[_DirectiveShape, int, str]],
+    list[tuple[_DirectiveShape, int, str]],
+]:
     removed_slots = Counter(
-        (
-            idx,
-            uri,
-            item.kind,
-            item.metadata,
-            item.deferred,
-            item.prefix,
-            item.combinators,
-            item.conds,
-        )
+        (_directive_shape(item), idx, uri)
         for item in raw_removed
         for idx, uri in enumerate(item.uris)
     )
     added_slots = Counter(
-        (
-            idx,
-            uri,
-            item.kind,
-            item.metadata,
-            item.deferred,
-            item.prefix,
-            item.combinators,
-            item.conds,
-        )
+        (_directive_shape(item), idx, uri)
         for item in raw_added
         for idx, uri in enumerate(item.uris)
     )
-    return (
-        [(slot[0], slot[1]) for slot in (removed_slots - added_slots)],
-        [(slot[0], slot[1]) for slot in (added_slots - removed_slots)],
-    )
+    return list(removed_slots - added_slots), list(added_slots - removed_slots)
 
 
 def _collect_side_uri_sets(
-    slots: list[tuple[int, str]], base_dirs: tuple[str, ...], multi_lib: bool
-) -> tuple[set[tuple[int, str]], set[tuple[int, str]], set[str], set[str], bool]:
-    rel_idx: set[tuple[int, str]] = set()
-    pkg_idx: set[tuple[int, str]] = set()
+    slots: list[tuple[_DirectiveShape, int, str]],
+    bases: list[tuple[str, ...]],
+) -> tuple[
+    set[tuple[_DirectiveShape, int, str]],
+    set[tuple[_DirectiveShape, int, str]],
+    set[str],
+    set[str],
+    bool,
+]:
+    rel_idx: set[tuple[_DirectiveShape, int, str]] = set()
+    pkg_idx: set[tuple[_DirectiveShape, int, str]] = set()
     rel_sub: set[str] = set()
     pkg_sub: set[str] = set()
-    escapes = False
-    for idx, uri in slots:
+    escapes_inner = False
+    for shape, idx, uri in slots:
         parts = _uri_parts(uri)
         if parts is None:
             continue
         pkg, name = parts
         if pkg is None:
-            resolved = _resolve_relative_in_lib(uri, base_dirs)
-            if resolved is not None:
-                rel_idx.add((idx, name))
-                rel_sub.add(resolved)
-            elif multi_lib:
-                escapes = True
+            inner = _resolve_relative_in_lib(uri, bases[0])
+            resolved = [
+                path
+                for base in bases
+                if (path := _resolve_relative_in_lib(uri, base)) is not None
+            ]
+            if resolved:
+                rel_idx.add((shape, idx, name))
+                rel_sub.update(resolved)
+                if inner is None:
+                    escapes_inner = True
         else:
-            pkg_idx.add((idx, name))
+            pkg_idx.add((shape, idx, name))
             pkg_sub.add(uri.removeprefix(f"package:{pkg}/"))
-    return rel_idx, pkg_idx, rel_sub, pkg_sub, escapes
+    return rel_idx, pkg_idx, rel_sub, pkg_sub, escapes_inner
 
 
-def _resolve_owner(
-    raw_removed: list[_Directive],
-    raw_added: list[_Directive],
+def _owner_requirement(
+    raw_removed: Sequence[_Directive],
+    raw_added: Sequence[_Directive],
     file_path: str,
-    source: _PackageReader | None,
-) -> tuple[tuple[str, ...], _Owner | None]:
-    base_dirs = _lib_base_dirs(file_path)
-    multi_lib = PurePosixPath(file_path).parts[:-1].count("lib") > 1
+) -> tuple[bool, bool, tuple[str, ...]]:
+    bases = _lib_candidate_bases(file_path)
     rem_slots, add_slots = _active_side_slots(raw_removed, raw_added)
-    r_rel_i, r_pkg_i, r_rel_s, r_pkg_s, r_esc = _collect_side_uri_sets(
-        rem_slots, base_dirs, multi_lib
-    )
-    a_rel_i, a_pkg_i, a_rel_s, a_pkg_s, a_esc = _collect_side_uri_sets(
-        add_slots, base_dirs, multi_lib
-    )
+    r_rel_i, r_pkg_i, r_rel_s, r_pkg_s, r_esc = _collect_side_uri_sets(rem_slots, bases)
+    a_rel_i, a_pkg_i, a_rel_s, a_pkg_s, a_esc = _collect_side_uri_sets(add_slots, bases)
+    potential_swap = bool(r_rel_s & a_pkg_s) or bool(r_pkg_s & a_rel_s)
     needs_owner = (
         r_esc
         or a_esc
+        or potential_swap
         or bool(r_rel_i & a_pkg_i)
         or bool(r_pkg_i & a_rel_i)
-        or bool(r_rel_s & a_pkg_s)
-        or bool(r_pkg_s & a_rel_s)
     )
-    owner = _owning_package(file_path, source) if needs_owner else None
-    return (owner[1] if owner is not None else base_dirs), owner
+    return needs_owner, potential_swap, bases[0]
 
 
 def _canon_directive(
@@ -614,21 +646,16 @@ def _canon_directive(
     )
 
 
-def _directives_uri_only_rewrite(
-    old_directives: list[_Directive],
-    new_directives: list[_Directive],
-    file_path: str,
-    source: _PackageReader | None,
+def _finish_directives(
+    raw_removed: Sequence[_Directive],
+    raw_added: Sequence[_Directive],
+    base_dirs: tuple[str, ...],
+    owner: _Owner | None,
+    potential_swap: bool,
 ) -> bool:
-    if not old_directives or len(old_directives) != len(new_directives):
+    if potential_swap and owner is None:
         return False
-    old_counts = Counter(old_directives)
-    new_counts = Counter(new_directives)
-    raw_removed = list((old_counts - new_counts).elements())
-    raw_added = list((new_counts - old_counts).elements())
-    if not raw_removed:
-        return False
-    dirs, owner = _resolve_owner(raw_removed, raw_added, file_path, source)
+    dirs = owner[1] if owner is not None else base_dirs
     canon_old = Counter(_canon_directive(item, dirs, owner) for item in raw_removed)
     canon_new = Counter(_canon_directive(item, dirs, owner) for item in raw_added)
     removed = list((canon_old - canon_new).elements())
@@ -650,15 +677,84 @@ def _directives_uri_only_rewrite(
     )
 
 
+def _check_directives(
+    old_directives: list[_Directive],
+    new_directives: list[_Directive],
+    file_path: str,
+    packages: _Packages | None,
+    defer_manifests: bool,
+) -> (
+    bool | tuple[tuple[str, ...], tuple[_Directive, ...], tuple[_Directive, ...], bool]
+):
+    if not old_directives or len(old_directives) != len(new_directives):
+        return False
+    old_counts, new_counts = Counter(old_directives), Counter(new_directives)
+    raw_removed = list((old_counts - new_counts).elements())
+    raw_added = list((new_counts - old_counts).elements())
+    if not raw_removed:
+        return False
+    needs_owner, potential_swap, base_dirs = _owner_requirement(
+        raw_removed, raw_added, file_path
+    )
+    if needs_owner and packages is None and defer_manifests:
+        return base_dirs, tuple(raw_removed), tuple(raw_added), potential_swap
+    owner = _owning_package(file_path, packages) if needs_owner else None
+    return _finish_directives(raw_removed, raw_added, base_dirs, owner, potential_swap)
+
+
+def _fallback_dart_visible(
+    file_path: str,
+    old_text: str,
+    new_text: str,
+    old_spans: Sequence[tuple[bool, int, int]],
+    new_spans: Sequence[tuple[bool, int, int]],
+    is_theme: Callable[[str], bool],
+) -> tuple[bool, bool]:
+    from native_ui import _canonical_stream, is_dart_visible
+
+    if _canonical_stream(old_text, old_spans) == _canonical_stream(new_text, new_spans):
+        return False, False
+    return (
+        is_theme(file_path) or is_dart_visible(new_text) or is_dart_visible(old_text)
+    ), False
+
+
+def finish_dart_pending(
+    pending: DartPending,
+    packages: _Packages | None,
+    is_theme: Callable[[str], bool],
+) -> tuple[bool, bool]:
+    """Finish a deferred Dart import check once revision manifests have been loaded."""
+    owner = _owning_package(pending.file_path, packages)
+    if _finish_directives(
+        pending.raw_removed,
+        pending.raw_added,
+        pending.base_dirs,
+        owner,
+        pending.potential_swap,
+    ):
+        return False, True
+    return _fallback_dart_visible(
+        pending.file_path,
+        pending.old_text,
+        pending.new_text,
+        pending.old_spans,
+        pending.new_spans,
+        is_theme,
+    )
+
+
 def dart_patch_check(
     patch: str,
     text: str,
     file_path: str,
-    source: _PackageReader | None,
     is_theme: Callable[[str], bool],
-) -> tuple[bool, bool] | None:
-    """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, or `None` when reconstruction fails."""
-    from native_ui import _canonical_stream, _interp_spans, is_dart_visible
+    *,
+    packages: _Packages | None = None,
+    defer_manifests: bool = False,
+) -> tuple[bool, bool] | DartPending | None:
+    """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, `DartPending`, or `None` when reconstruction fails."""
+    from native_ui import _interp_spans
 
     new_lines = text.splitlines()
     old_lines = _reconstruct_strict_old_lines(patch, new_lines)
@@ -673,16 +769,26 @@ def dart_patch_check(
     if old_parsed is not None and new_parsed is not None:
         old_lib, old_directives, old_body = old_parsed
         new_lib, new_directives, new_body = new_parsed
-        if (
-            old_lib == new_lib
-            and old_body == new_body
-            and _directives_uri_only_rewrite(
-                old_directives, new_directives, file_path, source
+        if old_lib == new_lib and old_body == new_body:
+            checked = _check_directives(
+                old_directives, new_directives, file_path, packages, defer_manifests
             )
-        ):
-            return False, True
-    if _canonical_stream(old_text, old_spans) == _canonical_stream(new_text, new_spans):
-        return False, False
-    return (
-        is_theme(file_path) or is_dart_visible(new_text) or is_dart_visible(old_text)
-    ), False
+            if checked is True:
+                return False, True
+            if isinstance(checked, tuple):
+                base_dirs, raw_removed, raw_added, potential_swap = checked
+                return DartPending(
+                    file_path=file_path,
+                    pubspecs=_candidate_pubspecs(file_path),
+                    base_dirs=base_dirs,
+                    raw_removed=raw_removed,
+                    raw_added=raw_added,
+                    potential_swap=potential_swap,
+                    old_text=old_text,
+                    new_text=new_text,
+                    old_spans=tuple(old_spans),
+                    new_spans=tuple(new_spans),
+                )
+    return _fallback_dart_visible(
+        file_path, old_text, new_text, old_spans, new_spans, is_theme
+    )

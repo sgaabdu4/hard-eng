@@ -10,7 +10,9 @@ from ui_proof import Change, is_visible
 REL = "lib/features/settings/settings_screen.dart"
 
 
-def test_nested_comment_multiline_if_and_disjoint_basename_no_manifest_read() -> None:
+def test_nested_comment_multiline_if_and_disjoint_basename_no_manifest_read(
+    tmp_path: Path,
+) -> None:
     old_nested = (
         "/* outer /* inner */ final map = {'a': 1}; */\n"
         "import 'package:app/src/app_switch.dart';\n" + WIDGET_BODY
@@ -45,8 +47,13 @@ def test_nested_comment_multiline_if_and_disjoint_basename_no_manifest_read() ->
         "import 'core/app_switch.dart';\n"
         "import 'package:app/core/app_header.dart';\n" + WIDGET_BODY
     )
-    assert not is_visible(
-        Change(REL, _patch(old_disjoint, new_disjoint), new_disjoint, read=spy_read)
+    assert (
+        ui_proof.visible_files(
+            [Change(REL, _patch(old_disjoint, new_disjoint), new_disjoint)],
+            tmp_path,
+            spy_read,
+        )
+        == []
     )
     assert reads == 0
 
@@ -194,7 +201,7 @@ def test_closing_cond_line_disjoint_cond_slots_and_single_comment_recon(
     def spy_read(rel: str) -> str | None:
         nonlocal reads
         reads += 1
-        return "app" if rel == "pubspec.yaml" else None
+        return "name: app\n" if rel == "pubspec.yaml" else None
 
     old_same_base = (
         "import 'local/old/app_switch.dart' "
@@ -204,8 +211,13 @@ def test_closing_cond_line_disjoint_cond_slots_and_single_comment_recon(
         "import 'local/new/app_switch.dart' "
         "if (dart.library.html) 'package:app/web/new/app_switch.dart';\n" + WIDGET_BODY
     )
-    assert not is_visible(
-        Change(REL, _patch(old_same_base, new_same_base), new_same_base, read=spy_read)
+    assert (
+        ui_proof.visible_files(
+            [Change(REL, _patch(old_same_base, new_same_base), new_same_base)],
+            tmp_path,
+            spy_read,
+        )
+        == []
     )
     assert reads == 0
 
@@ -339,9 +351,7 @@ def test_deleted_screen_markdown_divider_and_nested_lib_swap(tmp_path: Path) -> 
     import plan_order
 
     repo = tmp_path / "divider_deleted"
-    old_doc = (
-        "/*\n---\nSection\n*/\nimport 'v1/app_switch.dart';\n" + WIDGET_BODY
-    )
+    old_doc = "/*\n---\nSection\n*/\nimport 'v1/app_switch.dart';\n" + WIDGET_BODY
     new_doc = old_doc.replace("'v1/", "'v2/")
     screen, base = _init_dart_repo(repo, REL, old_doc)
     screen.write_text(new_doc)

@@ -10,9 +10,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
-from flutter_screens import dart_import_visible, guideline_problem
+from flutter_screens import dart_import_visible, guideline_problem, resolve_dart_pending
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
@@ -28,6 +28,9 @@ from native_ui import (
 from plans import _is_test as is_test_path
 from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
+
+if TYPE_CHECKING:
+    from dart_imports import DartPending
 
 NewFindings = Callable[[Mapping[str, object]], str | None]
 MARKUP = frozenset(
@@ -69,7 +72,6 @@ class Change:
     patch: str | None
     text: str | None = None
     renamed: bool = False
-    read: Callable[[str], str | None] | None = None
 
 
 def sha256(data: bytes) -> str:
@@ -84,21 +86,18 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-def _classify_visible(change: Change) -> tuple[bool, bool]:
+def _classify_visible(
+    change: Change, defer: bool = False
+) -> "tuple[bool, bool] | DartPending":
     path = PurePosixPath(change.path)
     if is_test_path(path):
         return False, False
     if change.patch is None:
         return True, False
     suffix = path.suffix.lower()
-    if (
-        suffix == ".dart"
-        and change.text is not None
-        and not change.renamed
-        and "lib" in path.parts
-    ):
+    if suffix == ".dart":
         dart = dart_import_visible(
-            change.patch, change.text, change.path, change.read, is_theme_path
+            change.patch, change.text, path, change.renamed, is_theme_path, defer
         )
         if dart is not None:
             return dart
@@ -136,7 +135,8 @@ def _fallback_visible(
 
 def is_visible(change: Change) -> bool:
     """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
-    return _classify_visible(change)[0]
+    result = _classify_visible(change)
+    return result[0] if isinstance(result, tuple) else True
 
 
 def matches(name: str, patterns: list[str]) -> bool:
@@ -159,8 +159,14 @@ def ui_names(item: Mapping[str, object], patterns: list[str]) -> list[tuple[str,
     return []
 
 
-def visible_files(changes: list[Change]) -> list[str]:
-    return [change.path for change in changes if is_visible(change)]
+def visible_files(
+    changes: Sequence[Change],
+    root: Path | None = None,
+    fetch: Callable[[str], str | None] | None = None,
+) -> list[str]:
+    staged = [_classify_visible(c, root is not None) for c in changes]
+    flags = resolve_dart_pending(root, staged, is_theme_path, fetch)
+    return [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
 
 
 def reference_section(plan_text: str) -> str:
@@ -723,26 +729,21 @@ def evidence_problem(
 def _classify_changes(
     root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
 ) -> tuple[list[Change], list[tuple[bool, bool]], list[str]]:
-    from flutter_screens import manifest_name_reader
     from gate_config import generated_sources
 
-    pkg_names = manifest_name_reader(root)
     changes = [
         Change(
             name,
-            patch
-            if isinstance(patch := item.get("patch") if is_new else None, str)
-            else None,
-            (root / name).read_text(errors="replace")
-            if (root / name).is_file()
-            else None,
+            p if isinstance(p := item.get("patch") if is_new else None, str) else None,
+            f.read_text(errors="replace") if (f := root / name).is_file() else None,
             bool(item.get("previous_filename") or item.get("status") == "renamed"),
-            pkg_names,
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    flags = [_classify_visible(change) for change in changes]
+    flags = resolve_dart_pending(
+        root, [_classify_visible(c, True) for c in changes], is_theme_path
+    )
     visible = [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
     generated = generated_sources(root, visible)
     return changes, flags, [name for name in visible if name not in generated]
