@@ -710,8 +710,10 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
         raise ShippingError(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
-    if run.get("conclusion") != "success":
+    if run.get("conclusion") in ("failure", "timed_out"):
         raise FailedCheck(name)
+    if run.get("conclusion") != "success":
+        raise ShippingError(f"required check is not successful: {name}")
     started = _timestamp(run.get("started_at"), f"check {name}")
     completed = _timestamp(run.get("completed_at"), f"check {name}")
     duration = completed - started
