@@ -892,6 +892,36 @@ def checked_session(
         }
 
 
+def held_lock_reply(
+    root: Path, held: tuple[str, list[str]], state: Path | None, building: str | None
+) -> JsonObject:
+    from process_group import check_after_edits
+
+    if check_after_edits(root, *held):
+        if decisions := show_decisions(root, held[1], state):
+            return {"decision": "block", "reason": NEWER_CHECK + decisions}
+        return {"systemMessage": NEWER_CHECK}
+    step = f"check --plan-stage {building}" if building else "check"
+    return {
+        "decision": "block",
+        "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, and it may have started before your last edit, so this turn's changes are not checked. Start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+    }
+
+
+def staged_check(
+    root: Path, base: str, building: str | None, shipping: bool
+) -> tuple[str | None, int, str]:
+    """A Complete refusal of plans that the branch took unchanged runs the check again at their own stage."""
+    from plan_parent import ASKS_COMPLETE, judged_scope, stop_stage
+
+    returncode, output = run_check(root, base, building)
+    if shipping or building or not returncode or ASKS_COMPLETE not in output:
+        return building, returncode, output
+    if stage := stop_stage(root, judged_scope(root, base), history=True):
+        return stage, *run_check(root, base, stage)
+    return None, returncode, output
+
+
 def checked_changes(
     root: Path,
     payload: JsonObject,
@@ -900,20 +930,14 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plan_parent import ASKS_COMPLETE, judged_scope, stop_stage
+    from plan_parent import stop_stage
     from plans import QUICK_PASS, SMALL_SIZE
-    from process_group import (
-        check_after_edits,
-        covering_minutes,
-        lock_and_pass,
-        lock_time,
-        passed_note,
-    )
+    from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
     from turn_text import last_message
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
-    shipping = SHIP_CLAIM.search(last_message(payload))
+    shipping = bool(SHIP_CLAIM.search(last_message(payload)))
     building = None if shipping else stop_stage(root, set(changed))
     verified: JsonObject = {
         "base": base,
@@ -923,23 +947,11 @@ def checked_changes(
     if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
         return kept
     held, passed, lock = lock_and_pass(root)
-    if held and check_after_edits(root, lock, changed):
-        if decisions := show_decisions(root, changed, state):
-            return {"decision": "block", "reason": NEWER_CHECK + decisions}
-        return {"systemMessage": NEWER_CHECK}
     if held:
-        step = f"check --plan-stage {building}" if building else "check"
-        return {
-            "decision": "block",
-            "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, and it may have started before your last edit, so this turn's changes are not checked. Start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
-        }
+        return held_lock_reply(root, (lock, changed), state, building)
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
-        returncode, output = run_check(root, base, building)
-        lower = returncode and not (shipping or building) and ASKS_COMPLETE in output
-        scope = judged_scope(root, base) if lower else set()
-        if lower and (building := stop_stage(root, scope, history=True)):
-            returncode, output = run_check(root, base, building)
+        building, returncode, output = staged_check(root, base, building, shipping)
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
