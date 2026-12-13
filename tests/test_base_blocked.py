@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -19,7 +20,7 @@ import update_runner
 from conftest import commit, default_policy, git
 from shipping import Shipment
 from test_gitlab_ship import _api_router
-from test_update_pr import BRANCH, newer_release
+from test_update_pr import BRANCH, newer_release, publish, use_fake_gh
 
 OLD_REV = "a" * 40
 NEW_REV = "b" * 40
@@ -33,16 +34,18 @@ GL_TASK = f"https://{GL_HOST}/{GL_PROJECT}/-/merge_requests/19"
 GL_UPDATE = f"https://{GL_HOST}/{GL_PROJECT}/-/merge_requests/20"
 BASE_DEBT: dict[str, object] = {
     "version": 1,
-    "gates": {"ruff": {"app.py: E1": 2}},
+    "gates": {"./lint": {"app.py: E1": 2}},
     "rules": dict[str, object](),
     "schedules": [{"total": 2, "prs": 0}],
 }
 UPDATE_DEBT: dict[str, object] = {
     "version": 1,
-    "gates": {"ruff": {"app.py: E1": 2, "app.py: E2": 1}},
+    "gates": {"./lint": {"app.py: E1": 2, "app.py: E2": 1}},
     "rules": dict[str, object](),
     "schedules": [{"total": 2, "prs": 0}, {"total": 1, "prs": 0}],
 }
+RUFF_TOOL_OLD = 'TOOL_VERSIONS: dict[str, str] = {"ruff": "0.14.0"}\n'
+RUFF_TOOL_NEW = 'TOOL_VERSIONS: dict[str, str] = {"ruff": "0.15.0"}\n'
 
 
 def _accept_all_written(
@@ -55,6 +58,18 @@ def _accept_all_written(
     return set(names)
 
 
+def _apply_debt_edit(repo: Path, debt_payload: object, extra_setup: str) -> None:
+    if extra_setup in {"deleted-debt-file", "deleted-debt-changed-gate"}:
+        (repo / "hard-eng.debt.json").unlink()
+    elif debt_payload is not None:
+        text = (
+            debt_payload
+            if isinstance(debt_payload, str)
+            else json.dumps(debt_payload, indent=2) + "\n"
+        )
+        (repo / "hard-eng.debt.json").write_text(text)
+
+
 def _commit_update_branch(
     repo: Path,
     base_sha: str,
@@ -62,6 +77,7 @@ def _commit_update_branch(
     upgrade: bool,
     debt_payload: object,
     extra_setup: str,
+    bump_ruff: bool,
 ) -> str:
     marker = repo / update.SOURCE_FILE
     git(repo, "checkout", "-qb", BRANCH)
@@ -74,19 +90,20 @@ def _commit_update_branch(
     else:
         subject = update_runner.REPAIR_SUBJECT
     (repo / ".agents/skills/he/references/workflow.md").write_text("updated\n")
-    if extra_setup == "amended-project-file":
+    if bump_ruff:
+        (repo / ".hooks/tool_setup.py").write_text(RUFF_TOOL_NEW)
+    if extra_setup == "update-adds-required-check":
+        gates = json.loads((repo / "hard-eng.gates.json").read_text())
+        gates["shipping"]["checks"] = ["ci", "hard-eng"]
+        (repo / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    if extra_setup in {"amended-project-file", "edit-then-revert"}:
         (repo / "app.py").write_text("VALUE = 999\n")
-    if extra_setup == "deleted-debt-file":
-        (repo / "hard-eng.debt.json").unlink()
-    elif debt_payload is not None:
-        text = (
-            debt_payload
-            if isinstance(debt_payload, str)
-            else json.dumps(debt_payload, indent=2) + "\n"
-        )
-        (repo / "hard-eng.debt.json").write_text(text)
+    _apply_debt_edit(repo, debt_payload, extra_setup)
     commit(repo, subject)
-    if extra_setup == "extra-commit-above":
+    if extra_setup == "edit-then-revert":
+        (repo / "app.py").write_text("VALUE = 1\n")
+        commit(repo, update_runner.REPAIR_SUBJECT)
+    elif extra_setup == "extra-commit-above":
         (repo / "fix.py").write_text("broken\n")
         commit(repo, "stray commit above update")
     elif extra_setup == "record-subject-non-debt":
@@ -128,6 +145,8 @@ def _make_repo(
     upgrade: bool = True,
     debt_payload: object = None,
     extra_setup: str = "",
+    bump_ruff: bool = True,
+    checks: list[str] | None = None,
 ) -> tuple[Path, str, str]:
     bare = tmp_path / "origin.git"
     repo = tmp_path / "work"
@@ -135,9 +154,9 @@ def _make_repo(
     git(tmp_path, "init", "-q", "-b", "main", str(repo))
     git(repo, "config", "user.name", "Fixture")
     git(repo, "config", "user.email", "fixture@example.test")
-    policy = {**default_policy(), "checks": ["ci"], "forge": forge_kind}
+    policy = {**default_policy(), "checks": checks or ["ci"], "forge": forge_kind}
     gates: dict[str, object] = {
-        "shared": list[object](),
+        "shared": [{"name": "lint", "role": "lint", "command": ["ruff", "check", "."]}],
         "packages": list[object](),
         "shipping": policy,
     }
@@ -145,6 +164,7 @@ def _make_repo(
     marker = repo / update.SOURCE_FILE
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(json.dumps({"revision": OLD_REV}) + "\n")
+    (repo / ".hooks/tool_setup.py").write_text(RUFF_TOOL_OLD)
     (repo / ".agents/skills/he/references").mkdir(parents=True, exist_ok=True)
     (repo / ".agents/skills/he/references/workflow.md").write_text("base\n")
     (repo / "app.py").write_text("VALUE = 1\n")
@@ -161,6 +181,7 @@ def _make_repo(
         upgrade=upgrade,
         debt_payload=debt_payload,
         extra_setup=extra_setup,
+        bump_ruff=bump_ruff,
     )
     git(repo, "checkout", "-qb", "fix/repair", base_sha)
     base_sha = _advance_base_for_case(repo, base_sha, extra_setup)
@@ -183,18 +204,22 @@ def _mock_github(
     head_sha: str,
     *,
     update_checks: list[dict[str, str]] | None = None,
-    base_checks: list[dict[str, str]] | None = None,
+    base_checks: list[dict[str, object]] | None = None,
+    push_runs: list[dict[str, object]] | None = None,
     update_base_ref: str = "main",
     task_base_ref: str = "main",
     task_head_ref: str = "fix/repair",
-    task_url: str = GH_TASK,
+    api_error: bool = False,
 ) -> None:
     checks = update_checks or [
         {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
     ]
-    on_base = base_checks or [
-        {"name": "ci", "status": "completed", "conclusion": "success"}
-    ]
+    on_base: list[dict[str, object]] = (
+        [{"id": 10, "name": "ci", "status": "completed", "conclusion": "success"}]
+        if base_checks is None
+        else base_checks
+    )
+    runs_payload: list[dict[str, object]] = [] if push_runs is None else push_runs
 
     def fake_gh(_root: Path, *args: str) -> str:
         if args[:2] == ("pr", "list"):
@@ -212,13 +237,15 @@ def _mock_github(
             )
         if args[:2] == ("pr", "view"):
             return json.dumps(
-                {
-                    "baseRefName": task_base_ref,
-                    "headRefName": task_head_ref,
-                    "url": task_url,
-                }
+                {"baseRefName": task_base_ref, "headRefName": task_head_ref}
             )
         if args[0] == "api":
+            if api_error:
+                raise shipping.ShippingError("API unavailable")
+            if "/actions/runs" in args[-1]:
+                return json.dumps(
+                    [{"total_count": len(runs_payload), "workflow_runs": runs_payload}]
+                )
             return json.dumps([{"total_count": len(on_base), "check_runs": on_base}])
         raise AssertionError(f"Unexpected gh call: {args!r}")
 
@@ -233,7 +260,11 @@ def _mock_gitlab(
     *,
     update_jobs: list[dict[str, object]] | None = None,
     base_jobs: list[dict[str, object]] | None = None,
+    update_pipeline_status: str = "failed",
+    extra_base_pipelines: list[dict[str, object]] | None = None,
+    extra_pipeline_jobs: dict[int, list[dict[str, object]]] | None = None,
     update_target: str = "main",
+    update_source_branch: str | None = BRANCH,
     task_target: str = "main",
     task_source_branch: str = "fix/repair",
     task_source_pid: int = 10,
@@ -246,6 +277,24 @@ def _mock_gitlab(
         if base_jobs is None
         else base_jobs
     )
+    mr_row: dict[str, object] = {
+        "iid": update_iid,
+        "state": "opened",
+        "target_branch": update_target,
+        "source_project_id": update_source_pid,
+        "target_project_id": 10,
+        "sha": update_sha,
+        "web_url": GL_UPDATE,
+    }
+    if update_source_branch is not None:
+        mr_row["source_branch"] = update_source_branch
+    base_pipelines: list[dict[str, object]] = (
+        [{"id": 600, "sha": base_sha, "status": "success", "source": "push"}]
+        if b_jobs
+        else []
+    )
+    if extra_base_pipelines:
+        base_pipelines.extend(extra_base_pipelines)
     responses: dict[str, object] = {
         f"projects/{GL_ENC}/merge_requests/19": {
             "iid": 19,
@@ -257,26 +306,15 @@ def _mock_gitlab(
             "web_url": GL_TASK,
         },
         f"projects/{GL_ENC}/merge_requests/{update_iid}/pipelines": [
-            {"id": 500, "sha": update_sha, "status": "failed"}
+            {"id": 500, "sha": update_sha, "status": update_pipeline_status}
         ],
-        f"projects/{GL_ENC}/merge_requests": [
-            {
-                "iid": update_iid,
-                "state": "opened",
-                "source_branch": BRANCH,
-                "target_branch": update_target,
-                "source_project_id": update_source_pid,
-                "target_project_id": 10,
-                "sha": update_sha,
-                "web_url": GL_UPDATE,
-            }
-        ],
+        f"projects/{GL_ENC}/merge_requests": [mr_row],
         f"projects/{GL_ENC}/pipelines/500/jobs": jobs,
         f"projects/{GL_ENC}/pipelines/600/jobs": b_jobs,
-        f"projects/{GL_ENC}/pipelines": (
-            [{"id": 600, "sha": base_sha, "status": "success"}] if b_jobs else []
-        ),
+        f"projects/{GL_ENC}/pipelines": base_pipelines,
     }
+    for pid, pjobs in (extra_pipeline_jobs or {}).items():
+        responses[f"projects/{GL_ENC}/pipelines/{pid}/jobs"] = pjobs
     router = _api_router(responses, [])
     monkeypatch.setattr(forge, "glab", router)
     monkeypatch.setattr(gitlab_tools, "glab", router)
@@ -305,6 +343,7 @@ def test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr(
 @pytest.mark.parametrize(
     (
         "update_target",
+        "update_source_branch",
         "task_target",
         "task_source_pid",
         "task_source_branch",
@@ -312,16 +351,20 @@ def test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr(
     ),
     [
         pytest.param(
-            "other", "main", 10, "fix/repair", GL_TASK, id="update-wrong-target"
+            "other", BRANCH, "main", 10, "fix/repair", GL_TASK, id="update-wrong-target"
         ),
         pytest.param(
-            "main", "release", 10, "fix/repair", GL_TASK, id="task-wrong-target"
+            "main", None, "main", 10, "fix/repair", GL_TASK, id="update-missing-source"
         ),
         pytest.param(
-            "main", "main", 99, "fix/repair", GL_TASK, id="task-cross-project"
+            "main", BRANCH, "release", 10, "fix/repair", GL_TASK, id="task-wrong-target"
+        ),
+        pytest.param(
+            "main", BRANCH, "main", 99, "fix/repair", GL_TASK, id="task-cross-project"
         ),
         pytest.param(
             "main",
+            BRANCH,
             "main",
             10,
             "fix/repair",
@@ -329,15 +372,18 @@ def test_gitlab_repair_mr_ships_ahead_of_failing_verified_update_mr(
             id="task-wrong-host",
         ),
         pytest.param(
-            "main", "main", 10, "fix/repair", GL_UPDATE, id="self-targeted-mr"
+            "main", BRANCH, "main", 10, "fix/repair", GL_UPDATE, id="self-targeted-mr"
         ),
-        pytest.param("main", "main", 10, BRANCH, GL_TASK, id="task-is-update-branch"),
+        pytest.param(
+            "main", BRANCH, "main", 10, BRANCH, GL_TASK, id="task-is-update-branch"
+        ),
     ],
 )
 def test_gitlab_refuses_mismatched_target_or_cross_project_mr(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     update_target: str,
+    update_source_branch: str | None,
     task_target: str,
     task_source_pid: int,
     task_source_branch: str,
@@ -351,6 +397,7 @@ def test_gitlab_refuses_mismatched_target_or_cross_project_mr(
         base_sha,
         update_sha,
         update_target=update_target,
+        update_source_branch=update_source_branch,
         task_target=task_target,
         task_source_pid=task_source_pid,
         task_source_branch=task_source_branch,
@@ -388,7 +435,7 @@ def test_repair_ships_ahead_when_base_lacks_debt_file(
         forge_kind=forge_kind,
         with_debt=False,
         upgrade=False,
-        debt_payload=BASE_DEBT,
+        debt_payload=None,
     )
     if forge_kind == "gitlab":
         _mock_gitlab(monkeypatch, base_sha, update_sha, base_jobs=[])
@@ -414,6 +461,10 @@ def test_gitlab_same_revision_repair_with_debt_requires_base_failure(
         base_sha,
         update_sha,
         base_jobs=[{"id": 201, "name": "ci", "status": "failed"}],
+        extra_base_pipelines=[
+            {"id": 700, "sha": base_sha, "status": "success", "source": "schedule"}
+        ],
+        extra_pipeline_jobs={700: [{"id": 301, "name": "ci", "status": "success"}]},
     )
     assert update_pr.base_blocked(repo, GL_TASK) == (GL_UPDATE, "main")
     note = update_notices.base_first_note(repo, NEW_REV, GL_TASK)
@@ -440,6 +491,93 @@ def test_gitlab_same_revision_repair_with_debt_requires_base_failure(
     assert update_pr.base_blocked(repo, GL_TASK) is None
 
 
+def test_gitlab_sharded_pipeline_allows_shard_failure_and_refuses_true_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, update_sha = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="gitlab",
+        with_debt=True,
+        upgrade=True,
+        checks=["hard-eng"],
+    )
+    _mock_gitlab(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        update_jobs=[
+            {"id": 101, "name": "hard-eng-checks", "status": "failed"},
+            {"id": 102, "name": "hard-eng-tests 1/2", "status": "success"},
+            {"id": 103, "name": "hard-eng", "status": "skipped"},
+        ],
+    )
+    assert update_pr.base_blocked(repo, GL_TASK) == (GL_UPDATE, "main")
+
+    _mock_gitlab(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        update_jobs=[
+            {"id": 101, "name": "hard-eng-checks", "status": "canceled"},
+            {"id": 102, "name": "hard-eng-tests 1/2", "status": "failed"},
+            {"id": 103, "name": "hard-eng", "status": "skipped"},
+        ],
+    )
+    assert update_pr.base_blocked(repo, GL_TASK) is None
+
+    _mock_gitlab(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        update_jobs=[
+            {"id": 101, "name": "hard-eng-checks", "status": "success"},
+            {"id": 102, "name": "other", "status": "failed"},
+            {"id": 103, "name": "hard-eng", "status": "skipped"},
+        ],
+    )
+    assert update_pr.base_blocked(repo, GL_TASK) is None
+
+
+def test_upgrade_allows_scan_empty_debt_deletion_and_base_push_suite_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, update_sha = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="github",
+        with_debt=True,
+        upgrade=True,
+        extra_setup="deleted-debt-changed-gate",
+        bump_ruff=True,
+    )
+    _mock_github(
+        monkeypatch,
+        update_sha,
+        push_runs=[{"id": 1, "head_branch": "main", "check_suite_id": 42}],
+        base_checks=[
+            {
+                "id": 10,
+                "name": "ci",
+                "status": "completed",
+                "conclusion": "failure",
+                "check_suite": {"id": 42},
+            },
+            {
+                "id": 20,
+                "name": "ci",
+                "status": "completed",
+                "conclusion": "success",
+                "check_suite": {"id": 99},
+            },
+        ],
+    )
+    assert update_pr.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+    note = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
+    assert note is not None
+    assert "fails only on checks that also fail on origin/main" in note
+
+
 TAMPER_CASES = [
     ("github", "extra-commit-above"),
     ("gitlab", "extra-commit-above"),
@@ -447,6 +585,8 @@ TAMPER_CASES = [
     ("gitlab", "extra-commit-below"),
     ("github", "amended-project-file"),
     ("gitlab", "amended-project-file"),
+    ("github", "edit-then-revert"),
+    ("gitlab", "edit-then-revert"),
     ("github", "head-sha-mismatch"),
     ("gitlab", "head-sha-mismatch"),
     ("github", "stale-behind-base"),
@@ -455,10 +595,21 @@ TAMPER_CASES = [
     ("gitlab", "waiting-debt-mark"),
     ("github", "deleted-debt-file"),
     ("gitlab", "deleted-debt-file"),
+    ("github", "unchanged-gate-debt"),
+    ("gitlab", "unchanged-gate-debt"),
+    ("github", "same-rev-first-debt"),
+    ("gitlab", "same-rev-first-debt"),
     ("github", "invalid-debt-schedule"),
     ("gitlab", "invalid-debt-schedule"),
     ("github", "canceled-only"),
     ("gitlab", "canceled-only"),
+    ("github", "canceled-required-beside-failure"),
+    ("gitlab", "canceled-required-beside-failure"),
+    ("gitlab", "canceled-pipeline-with-failure"),
+    ("github", "missing-required-check"),
+    ("gitlab", "missing-required-check"),
+    ("github", "update-adds-required-check"),
+    ("gitlab", "update-adds-required-check"),
     ("github", "skipped-required"),
     ("gitlab", "skipped-required"),
     ("github", "base-already-updated"),
@@ -469,83 +620,98 @@ TAMPER_CASES = [
     ("gitlab", "record-subject-non-debt"),
     ("gitlab", "allow-failure-only"),
     ("gitlab", "required-allow-failure"),
-    ("github", "self-targeted-url"),
     ("github", "self-targeted-branch"),
+    ("github", "base-api-error"),
 ]
+
+
+def _github_tamper_checks(case: str) -> list[dict[str, str]]:
+    if case == "canceled-only":
+        return [{"name": "ci", "status": "COMPLETED", "conclusion": "CANCELLED"}]
+    if case == "canceled-required-beside-failure":
+        return [
+            {"name": "ci", "status": "COMPLETED", "conclusion": "CANCELLED"},
+            {"name": "extra", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ]
+    if case == "missing-required-check":
+        return [{"name": "extra", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    if case == "skipped-required":
+        return [
+            {"name": "ci", "status": "COMPLETED", "conclusion": "SKIPPED"},
+            {"name": "extra", "status": "COMPLETED", "conclusion": "FAILURE"},
+        ]
+    return [{"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}]
+
+
+def _gitlab_tamper_jobs(case: str) -> list[dict[str, object]]:
+    if case == "canceled-only":
+        return [{"id": 101, "name": "ci", "status": "canceled"}]
+    if case == "canceled-required-beside-failure":
+        return [
+            {"id": 101, "name": "ci", "status": "canceled"},
+            {"id": 102, "name": "extra", "status": "failed"},
+        ]
+    if case == "missing-required-check":
+        return [{"id": 102, "name": "extra", "status": "failed"}]
+    if case == "skipped-required":
+        return [
+            {"id": 101, "name": "ci", "status": "skipped"},
+            {"id": 102, "name": "extra", "status": "failed"},
+        ]
+    if case == "allow-failure-only":
+        return [
+            {"id": 101, "name": "ci", "status": "success"},
+            {"id": 102, "name": "opt-lint", "status": "failed", "allow_failure": True},
+        ]
+    if case == "required-allow-failure":
+        return [{"id": 101, "name": "ci", "status": "failed", "allow_failure": True}]
+    return [{"id": 101, "name": "ci", "status": "failed"}]
 
 
 @pytest.mark.parametrize(("forge_kind", "case"), TAMPER_CASES)
 def test_tampered_or_invalid_update_refuses_base_blocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forge_kind: str, case: str
 ) -> None:
-    debt_payload: object = UPDATE_DEBT
+    same_rev_debt = case == "same-rev-first-debt"
+    debt_payload: object = BASE_DEBT if same_rev_debt else UPDATE_DEBT
     if case == "waiting-debt-mark":
         debt_payload = json.dumps({**BASE_DEBT, "pending": "main"}, indent=2) + "\n"
     elif case == "invalid-debt-schedule":
         debt_payload = {**UPDATE_DEBT, "schedules": [{"total": 99, "prs": 0}]}
+    bump_ruff = case not in {"deleted-debt-file", "unchanged-gate-debt"}
     repo, base_sha, update_sha = _make_repo(
         tmp_path,
         monkeypatch,
         forge_kind=forge_kind,
-        with_debt=True,
-        upgrade=True,
+        with_debt=not same_rev_debt,
+        upgrade=not same_rev_debt,
         debt_payload=debt_payload,
         extra_setup=case,
+        bump_ruff=bump_ruff,
     )
     reported_sha = "f" * 40 if case == "head-sha-mismatch" else update_sha
     if forge_kind == "github":
-        update_checks = [{"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}]
-        if case == "canceled-only":
-            update_checks = [
-                {"name": "ci", "status": "COMPLETED", "conclusion": "CANCELLED"}
-            ]
-        elif case == "skipped-required":
-            update_checks = [
-                {"name": "ci", "status": "COMPLETED", "conclusion": "SKIPPED"},
-                {"name": "extra", "status": "COMPLETED", "conclusion": "FAILURE"},
-            ]
         _mock_github(
             monkeypatch,
             reported_sha,
-            update_checks=update_checks,
+            update_checks=_github_tamper_checks(case),
             base_checks=[
-                {"name": "ci", "status": "completed", "conclusion": "failure"}
+                {"id": 10, "name": "ci", "status": "completed", "conclusion": "failure"}
             ],
             task_head_ref=BRANCH if case == "self-targeted-branch" else "fix/repair",
-            task_url=GH_UPDATE if case == "self-targeted-url" else GH_TASK,
+            api_error=case == "base-api-error",
         )
-        task_url = GH_UPDATE if case == "self-targeted-url" else GH_TASK
+        task_url = GH_TASK
     else:
-        update_jobs: list[dict[str, object]] = [
-            {"id": 101, "name": "ci", "status": "failed"}
-        ]
-        if case == "canceled-only":
-            update_jobs = [{"id": 101, "name": "ci", "status": "canceled"}]
-        elif case == "skipped-required":
-            update_jobs = [
-                {"id": 101, "name": "ci", "status": "skipped"},
-                {"id": 102, "name": "extra", "status": "failed"},
-            ]
-        elif case == "allow-failure-only":
-            update_jobs = [
-                {"id": 101, "name": "ci", "status": "success"},
-                {
-                    "id": 102,
-                    "name": "opt-lint",
-                    "status": "failed",
-                    "allow_failure": True,
-                },
-            ]
-        elif case == "required-allow-failure":
-            update_jobs = [
-                {"id": 101, "name": "ci", "status": "failed", "allow_failure": True}
-            ]
         _mock_gitlab(
             monkeypatch,
             base_sha,
             reported_sha,
-            update_jobs=update_jobs,
+            update_jobs=_gitlab_tamper_jobs(case),
             base_jobs=[{"id": 201, "name": "ci", "status": "failed"}],
+            update_pipeline_status=(
+                "canceled" if case == "canceled-pipeline-with-failure" else "failed"
+            ),
         )
         task_url = GL_TASK
     assert update_pr.base_blocked(repo, task_url) is None
@@ -555,7 +721,20 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, target, _ = feature
-    newer_release(source, monkeypatch, "real release upgrade")
+    skill = ".agents/skills/client-report"
+    deleted = git(target, "ls-files", "--", skill).splitlines()
+    git(target, "switch", "-q", "main")
+    (target / "scripts").mkdir(exist_ok=True)
+    (target / "scripts/ci_paths.py").write_text(
+        "PATHS = [\n"
+        + "".join(f'    "{item}",\n' for item in [*deleted, ".hooks/hard-eng.py"])
+        + "]\n"
+    )
+    commit(target, "track skill paths")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+    git(target, "switch", "-q", "feature/work")
+    shutil.rmtree(source / skill)
+    newer_release(source, monkeypatch, "real release upgrade removing skill")
     assert update_runner.apply_update(target) == 0
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     fixing = target.parent / "update-tree"
@@ -563,6 +742,10 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     (fixing / "hard-eng.debt.json").unlink(missing_ok=True)
     git(fixing, "add", "-A", "hard-eng.debt.json")
     git(fixing, "commit", "-q", "--amend", "--no-edit")
+    (fixing / "scripts/ci_paths.py").write_text(
+        'PATHS = [\n    ".hooks/hard-eng.py",\n]\n'
+    )
+    commit(fixing, "drop retired skill paths")
     head_sha = git(fixing, "rev-parse", "HEAD")
     git(fixing, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", BRANCH)
     _mock_github(monkeypatch, head_sha)
@@ -585,6 +768,29 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     )
     _mock_github(monkeypatch, tampered_sha)
     assert update_pr.base_blocked(target, GH_TASK) is None
+
+
+def test_update_pr_rebuilds_stale_pure_same_revision_repair_after_base_moves(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, target, remote = feature
+    use_fake_gh(monkeypatch)
+    (target / "appwrite.config.json").write_text("{}\n")
+    commit(target, "plan backend")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
+    update_runner.locked_update(target, repair=True)
+    assert publish(target, monkeypatch) == 0
+    old_head = git(remote, "rev-parse", BRANCH)
+
+    git(target, "switch", "-q", "--detach", "origin/main")
+    (target / "repair.txt").write_text("base repair\n")
+    base_repair = commit(target, "repair base check")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+    assert publish(target, monkeypatch) == 0
+    new_head = git(remote, "rev-parse", BRANCH)
+    assert new_head != old_head
+    assert git(target, "merge-base", "--is-ancestor", base_repair, new_head) == ""
 
 
 @pytest.mark.parametrize("forge_kind", ["github", "gitlab"])
@@ -647,7 +853,9 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     _mock_github(
         monkeypatch,
         update_sha,
-        base_checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}],
+        base_checks=[
+            {"id": 10, "name": "ci", "status": "completed", "conclusion": "failure"}
+        ],
     )
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert note_base is not None
@@ -655,8 +863,7 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_base
 
     _mock_github(monkeypatch, update_sha)
-    note_both = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
-    assert note_both is not None
-    assert "newer Hard Eng revision" in note_both
-    assert "origin/main has no hard-eng.debt.json yet" in note_both
-    assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_both
+    note_upgrade = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
+    assert note_upgrade is not None
+    assert "newer Hard Eng revision" in note_upgrade
+    assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_upgrade

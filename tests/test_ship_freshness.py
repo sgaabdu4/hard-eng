@@ -257,8 +257,15 @@ def base_answers(
         if args[:2] == ("pr", "view"):
             return json.dumps({"baseRefName": task})
         if args[0] == "api":
-            run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
-            other = {"name": "lint", "status": "completed", "conclusion": lint}
+            if "/actions/runs" in args[-1]:
+                return json.dumps([{"total_count": 0, "workflow_runs": []}])
+            run = {
+                "id": 2,
+                "name": "ci",
+                "status": "completed",
+                "conclusion": base_conclusion,
+            }
+            other = {"id": 1, "name": "lint", "status": "completed", "conclusion": lint}
             pages = [
                 {"total_count": total, "check_runs": [other]},
                 {"total_count": total, "check_runs": [run]},

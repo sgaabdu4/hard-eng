@@ -94,3 +94,32 @@ def ordered(source: Path, revision: str, previous: str) -> None:
             "rewrite); updating from its own tree.",
             file=sys.stderr,
         )
+
+
+def revision_follows(revision: str, reference: str) -> bool:
+    """Whether upstream's history puts revision after reference."""
+    import tempfile
+
+    from update import REPOSITORY
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--bare",
+                "--filter=blob:none",
+                REPOSITORY,
+                temporary,
+            ],
+            check=True,
+            timeout=120,
+        )
+        ordered_check = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", reference, revision],
+            cwd=temporary,
+            check=False,
+            timeout=30,
+        )
+    return revision != reference and ordered_check.returncode == 0
