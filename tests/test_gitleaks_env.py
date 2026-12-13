@@ -450,6 +450,25 @@ def test_the_second_zone_run_reads_setup_forms_and_the_paths_a_command_names(
         assert found[-1] == "tests/test_a.py"
         assert "examples/test_x.py" not in found
         assert "tests/perf/test_speed.py" not in found
+    for extra in (["--cov", "src"], ["--cov", "src", "tests"]):
+        cov = narrowed(
+            "python-tests",
+            [*pytest, *extra],
+            ["examples/test_x.py", "tests/test_a.py"],
+            tmp_path,
+        )
+        assert cov is not None
+        assert cov[-2:] == ["--no-cov", "tests/test_a.py"]
+        assert "src" in cov
+        assert "examples/test_x.py" not in cov
+    assert (
+        narrowed("python-tests", [*pytest, "-c", "pytest-ci.ini"], changed, tmp_path)
+        is None
+    )
+    assert (
+        narrowed("python-tests", [*pytest, "-o", "testpaths=checks"], changed, tmp_path)
+        is None
+    )
 
 
 def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
