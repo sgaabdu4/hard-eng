@@ -18,8 +18,8 @@ from update_runner import (
     UPDATE_COMMAND,
     UPDATE_REF,
     UPDATE_SUBJECT,
-    branch_current,
     candidate_worktree,
+    current_commits,
     fetch_base,
     installed_revision,
     landed,
@@ -108,11 +108,12 @@ def judged_runs(entries: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue
 
 def rollup_entries(pull: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
     rollup = pull.get("statusCheckRollup")
-    return judged_runs(
+    entries = (
         [item for item in rollup if isinstance(item, dict)]
         if isinstance(rollup, list)
         else []
     )
+    return judged_runs(entries)
 
 
 def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
@@ -129,8 +130,10 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
         required = set(policy["checks"]) if policy else set()
         failed = set()
         for entry in rollup_entries(pull):
-            name = entry.get("name") or entry.get("context")
-            outcome = entry.get("conclusion") or entry.get("state")
+            name, outcome = (
+                entry.get("name") or entry.get("context"),
+                entry.get("conclusion") or entry.get("state"),
+            )
             if outcome in SKIPPED and name in required:
                 return None
             if outcome in FAILED:
@@ -880,42 +883,36 @@ def publish(root: Path, merge: bool = True) -> int:
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    current, revision = revision_at(root, tip), revision_at(root, branch)
-    listed = (
-        branch_commits(root, tip, branch, "--cherry-mark")
-        if revision is not None
-        and revision != current
-        and not unfinished_update(root, tip)
-        else None
-    )
+    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    listed: list[tuple[str, str, list[str]]] | None = None
     if (
         revision is None
         or (revision == current and merged_update(root, tip))
-        or (listed is not None and not branch_current(root, tip, listed))
+        or (
+            revision != current
+            and not unfinished_update(root, tip)
+            and (listed := current_commits(root, tip, "--cherry-mark")) is None
+        )
     ):
-        listed = None
         outcome = locked_update(root)
         print(outcome)
         if outcome.startswith("Hard Eng update failed"):
             return 1
-        revision = revision_at(root, branch)
+        revision = revision_at(root, UPDATE_REF)
         if revision is not None and not (
-            unfinished_update(root, tip) or branch_current(root, tip)
+            unfinished_update(root, tip)
+            or (listed := current_commits(root, tip, "--cherry-mark")) is not None
         ):
             revision = None
     if listed is None:
-        listed = branch_commits(root, tip, branch, "--cherry-mark")
+        listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
     subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
     # A merged repair is neither built on the current base nor still open.
     repair = (
         revision == current
         and REPAIR_SUBJECT in subjects
-        and not landed(root, tip, branch)
-        and (
-            git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
-            or _has_open_update(root, base)
-        )
+        and not landed(root, tip, UPDATE_REF)
+        and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
     )
     if revision is None or (revision == current and not repair):
         print(
@@ -930,10 +927,10 @@ def publish(root: Path, merge: bool = True) -> int:
         return 1
     if not (
         fetched
-        and [lease] == git_lines(root, "rev-parse", branch)
+        and [lease] == git_lines(root, "rev-parse", UPDATE_REF)
         and pushes_to_fetch_url(root)
     ):
-        expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
+        expected = f"--force-with-lease={UPDATE_REF}:{lease}"
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
             return failed_push(root, stopped)

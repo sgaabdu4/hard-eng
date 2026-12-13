@@ -834,29 +834,31 @@ def refuse_untracked_overlap(
         raise error
 
 
-def branch_current(
-    root: Path, tip: str, commits: list[tuple[str, str, list[str]]] | None = None
-) -> bool:
-    """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
+def current_commits(
+    root: Path, tip: str, *marks: str
+) -> list[tuple[str, str, list[str]]] | None:
+    """The update branch's commits when it sits on `tip` with only update commits and holds the newest verified release, else None."""
     from update import latest_verified
-    from update_pr import branch_commits, generated, git_lines
+    from update_pr import branch_commits, generated, holds
 
-    branch = f"refs/heads/{UPDATE_BRANCH}"
     with source_reader(root) as read:
-        current, waiting = read(tip), read(branch)
-    return bool(
+        current, waiting = read(tip), read(UPDATE_REF)
+    ready = (
         current
         and HEX_REVISION.fullmatch(current)
-        and git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
+        and holds(root, tip, UPDATE_REF)
         and waiting == (latest_verified(current) or current)
         and (waiting != current or update_branch_tip(root) != tip)
-        and all(
-            generated(subject, files)
-            for _, subject, files in (
-                branch_commits(root, tip, branch) if commits is None else commits
-            )
-        )
     )
+    commits = branch_commits(root, tip, UPDATE_REF, *marks) if ready else None
+    if commits is not None and all(generated(s, f) for _, s, f in commits):
+        return commits
+    return None
+
+
+def branch_current(root: Path, tip: str) -> bool:
+    """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
+    return current_commits(root, tip) is not None
 
 
 def apply_update(root: Path) -> int:
