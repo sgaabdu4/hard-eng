@@ -224,6 +224,7 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
         "<details open><summary>More</summary><div class=body>Details</div></details>"
         "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
         "<progress class=native value=40 max=100></progress>"
+        "<progress class=shift value=40 max=100></progress>"
         "<style media='(max-width: 10px)'>@keyframes grow{from{opacity:0}}</style>"
         "<script>const sheet = new CSSStyleSheet(); sheet.replaceSync('@keyframes wide{from{width:0}to{width:100px}}');"
         "document.adoptedStyleSheets = [sheet];</script>"
@@ -236,12 +237,45 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
         "@keyframes fill{from{width:0}to{width:40%}}"
         ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;background:#36c;animation:fill 300ms linear}"
         ".native{width:200px;animation:fill 300ms linear}"
+        ".shift{width:200px;transition:width .3s ease-out}"
     )
     items = motion(tmp_path, site, browser, body, css)
     assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
         ("Adopted bar", "width"),
         ("Growing bar", "width"),
+        ("PROGRESS", "width"),
         ("Status toast", "margin-top"),
+    ]
+
+
+def test_a_cross_origin_stylesheet_width_animation_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    cdn = tmp_path / "cdn"
+    cdn.mkdir()
+    (cdn / "side.css").write_text(
+        "@keyframes side{from{width:80px}to{width:200px}}"
+        ".side{animation:side 200ms ease-out forwards}"
+        "@media(prefers-reduced-motion:reduce){.side{animation:none}}"
+    )
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(cdn))
+    )
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        origin = f"http://localhost:{server.server_address[1]}"
+        body = f"<link rel=stylesheet href='{origin}/side.css'><aside class=side>Sidebar</aside>"
+        items = motion(tmp_path, site, browser, body, "")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [(str(item["at"]), str(item["why"])) for item in items] == [
+        ("Sidebar", "width")
     ]
 
 
@@ -255,11 +289,17 @@ OVERLAYS = (
     "<div role=menu class=menu style=top:500px>Clipped menu<div class=sub style=clip-path:inset(100%)>Clipped submenu</div></div>"
     "<div role=menu class=menu style=top:540px>Wrapped menu<div style=clip-path:inset(100%)><div class=sub>Wrapped submenu</div></div></div>"
     "<div role=menu class=menu style=top:580px>Folded menu<div style=max-height:0;overflow:hidden><div class=sub>Folded submenu</div></div></div>"
+    "<div role=menu class=menu style='top:620px;height:40px;overflow:auto'>Scrolled menu<div style=height:200px></div><div class=sub>Far submenu</div></div>"
+    "<div style='position:relative;height:0;overflow:hidden'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
+    "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
+    "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
-    "<script>p1.showPopover();p2.showPopover();p3.showPopover();</script>"
+    "<script>p1.showPopover();p2.showPopover();p3.showPopover();p4.showPopover();</script>"
 )
 OVERLAY_CSS = (
-    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}"
+    "[popover]{inset:auto;margin:0}#p1{top:200px;left:20px}#p2{top:200px;left:300px}#p3{top:200px;left:560px}#p4{top:200px;left:760px}"
+    "@keyframes fadein{from{opacity:0}to{opacity:1}}"
+    ".fade-wrap{position:fixed;top:120px;left:300px;width:200px;height:60px;animation:fadein .2s ease-out}"
     ".soft{transition:opacity .2s ease-out,display .2s allow-discrete}@starting-style{.soft:popover-open{opacity:0}}"
     ".sub{transition:opacity .2s ease-out}"
     ".menu{position:absolute;top:300px;left:20px;background:#fff;border:1px solid #888}"
@@ -279,6 +319,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         "Plain menu",
         "Plain popover",
         "Renamed tip",
+        "Scrolled menu",
         "Snapping menu",
         "Veiled menu",
         "Wrapped menu",
