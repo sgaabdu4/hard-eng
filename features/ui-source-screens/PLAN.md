@@ -24,8 +24,8 @@ Deliverables: None
 - Issue #1026 suggestion 3, near misses and cost: In scope — The value true, an opt-out inside a comment and an unchanged platform file pass; only the changed platform files are read
 - Issue #1026 suggestion 3, the rule text: In scope — Rule text: ui-source.md names the Impeller opt-outs that the quick check fails
 - Flutter Impeller page, `flutter run --no-enable-impeller`: Out of scope — the page names it for debugging only; a release build does not carry it
-- Issue #1026 problem 1 and suggestion 1, the Flutter journey proof: Later — coordinator — develop does not hold #1236, which changes the Flutter screen-file code; the coordinator's reply: "The join will carry #1236 into develop; the join builder remakes it after #1235 merges."
-- Issue #1026 suggestion 4, the Dart lints: Later — coordinator — they belong in flutter_skill_lints, its own repository; the coordinator's reply accepted point 4
+- Issue #1026 problem 1 and suggestion 1, the Flutter journey proof: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); develop does not hold #1236, which changes the Flutter screen-file code, and the coordinator's reply says the join will carry it
+- Issue #1026 suggestion 4, the Dart lints: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the lints belong in flutter_skill_lints, its own repository
 - Common brief, hook cost: In scope — Logic: hook work reads "counts head <= base: yes" for each entry
 
 ## Repository context
