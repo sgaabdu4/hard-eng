@@ -203,7 +203,6 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     shared_gates: list[Gate] = [
         cast(Gate, gate("install", "print('ran-install')", role="lockfiles")),
         cast(Gate, gate("codegen", "print('ran-codegen')", role="generated")),
-        cast(Gate, gate("check:generated", "print('ran-drift')", role="generated")),
         cast(Gate, gate("lint", "print('ran-lint')", role="lint")),
         cast(Gate, gate("types", "print('ran-types')", role="types")),
     ]
@@ -229,43 +228,64 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
         check=False,
     )
     assert cli.returncode == 0, cli.stderr
-    assert "ran-install" in cli.stdout
-    assert "ran-codegen" in cli.stdout
-    assert "ran-types" in cli.stdout
-    assert "ran-lint" not in cli.stdout
-    assert "ran-drift" not in cli.stdout
-    assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
-    assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
-    warm_group: Group = {"path": ".", "checks": shared_gates}
-    warm = process_group.select_gate(
-        [warm_group],
-        "types",
-        None,
-        frozenset({process_group.install_key(warm_group)}),
-    )
-    assert [c["name"] for c in warm[0]["checks"]] == ["install", "types"]
+    assert "ran-install" in cli.stdout and "ran-codegen" in cli.stdout
+    assert "ran-types" in cli.stdout and "ran-lint" not in cli.stdout
 
+    warm = process_group.select_gate(
+        [{"path": ".", "language": "python", "checks": shared_gates}], "types"
+    )
+    assert [c["name"] for c in warm[0]["checks"]] == ["install", "codegen", "types"]
+
+    (tmp_path / "api").mkdir()
+    (tmp_path / "package.json").write_text('{"name":"root"}\n')
     config: dict[str, object] = {
         "packages": [
             {
                 "path": ".",
+                "language": "python",
+                "performance_exception": "fixture",
                 "checks": [
                     gate("install", "print('ran-root-install')", role="lockfiles"),
+                    gate("codegen", "print('ran-root-codegen')", role="generated"),
                     gate("lint", "print('ran-root-lint')", role="lint"),
-                    gate("types", "print('ran-root-types')", role="types"),
+                    gate("types", "print('ran-root-types')"),
+                ],
+                "depends_on": [],
+            },
+            {
+                "path": ".",
+                "language": "javascript",
+                "performance_exception": "fixture",
+                "checks": [
+                    gate("types", "print('ran-js-types')"),
                 ],
                 "depends_on": [],
             },
             {
                 "path": "pkg",
+                "language": "python",
+                "performance_exception": "fixture",
                 "checks": [
                     {
                         "name": "pkg-install",
                         "role": "lockfiles",
                         "command": [sys.executable, "-c", "print('ran-pkg-install')"],
                     },
-                    gate("types", "print('ran-pkg-types')", role="types"),
+                    gate("types", "print('ran-pkg-types')"),
                     gate("lint", "print('ran-pkg-lint')", role="lint"),
+                ],
+                "depends_on": [],
+            },
+            {
+                "path": "api",
+                "language": "python",
+                "performance_exception": "fixture",
+                "checks": [
+                    {
+                        "name": "api-install",
+                        "role": "lockfiles",
+                        "command": [sys.executable, "-c", "print('ran-api-install')"],
+                    },
                 ],
                 "depends_on": [],
             },
@@ -273,28 +293,48 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
         "shared": [
             {
                 "name": "docs",
-                "command": [sys.executable, "-c", "print('ran-docs')"],
-            }
+                "command": [
+                    sys.executable,
+                    "-c",
+                    "print('ran-docs')",
+                    "--project",
+                    "pkg",
+                ],
+            },
+            {
+                "name": "unrelated-shared",
+                "command": ["sh", "-c", "echo ran-unrelated"],
+            },
         ],
     }
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
+    monkeypatch.setattr(gate_config, "require_roles", _no_requirements)
+    monkeypatch.setattr("tool_setup.require_role_tool", _no_requirements)
 
     assert runner.check(base="HEAD", gate="pkg/types", verify_plan=False) == 0
     out = capsys.readouterr().out
-    assert "ran-root-install" in out
-    assert "ran-pkg-install" in out
-    assert "ran-pkg-types" in out
-    assert "ran-pkg-lint" not in out
-    assert "ran-root-types" not in out
+    assert "ran-root-install" in out and "ran-pkg-install" in out
+    assert "ran-pkg-types" in out and "ran-pkg-lint" not in out
+    assert "ran-root-codegen" not in out and "ran-root-types" not in out
+    assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
+    assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
 
     assert runner.check(base="HEAD", gate="docs", verify_plan=False) == 0
     out = capsys.readouterr().out
-    assert "ran-pkg-install" in out
-    assert "ran-docs" in out
+    assert "ran-pkg-install" in out and "ran-docs" in out
+    assert "ran-api-install" not in out and "ran-root-codegen" not in out
 
-    with pytest.raises(ValueError, match="matches multiple gates"):
-        runner.check(base="HEAD", gate="types", verify_plan=False)
+    assert runner.check(base="HEAD", gate="unrelated-shared", verify_plan=False) == 0
+    out = capsys.readouterr().out
+    assert "ran-unrelated" in out and "ran-root-install" not in out
+    assert "ran-root-codegen" not in out
+
+    with pytest.raises(ValueError, match=r"python:\./types.*javascript:\./types"):
+        runner.check(base="HEAD", gate="./types", verify_plan=False)
+
+    assert runner.check(base="HEAD", gate="javascript:./types", verify_plan=False) == 0
+    assert "ran-js-types" in capsys.readouterr().out
 
     with pytest.raises(ValueError, match="Unknown gate: missing-gate"):
         runner.check(base="HEAD", gate="missing-gate", verify_plan=False)
@@ -350,6 +390,53 @@ def test_check_gate_preserves_base_for_secrets_history(
     assert seen_history_cmd and f"--log-opts={head}..HEAD" in seen_history_cmd[0]
 
 
+def test_check_gate_keeps_nested_dart_lockfiles_and_invalidates_failed_install(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nested Dart lockfiles stay selected for root Dart analysis, and a failed targeted codegen invalidates saved install state."""
+    root_dart: Group = {
+        "path": ".",
+        "language": "dart",
+        "checks": [
+            cast(Gate, gate("pub", "pass", role="lockfiles")),
+            cast(Gate, gate("types-lint", "pass", role="types")),
+        ],
+    }
+    child_dart: Group = {
+        "path": "packages/core",
+        "language": "dart",
+        "checks": [
+            cast(Gate, gate("pub", "pass", role="lockfiles")),
+            cast(Gate, gate("tests", "pass", role="tests")),
+        ],
+    }
+    chosen = process_group.select_gate([root_dart, child_dart], "./types-lint")
+    assert [(g["path"], [c["name"] for c in g["checks"]]) for g in chosen] == [
+        (".", ["pub", "types-lint"]),
+        ("packages/core", ["pub"]),
+    ]
+
+    configure(
+        tmp_path,
+        [
+            gate("install", "print('install')", role="lockfiles"),
+            gate(
+                "codegen",
+                "import os, sys; sys.exit(os.path.exists('bad'))",
+                role="generated",
+            ),
+            gate("lint", "print('lint')", role="lint"),
+        ],
+    )
+    assert runner.check(quick=True) == 0
+    installed_file = process_group.state_path(tmp_path, process_group.INSTALLED_FILE)
+    assert json.loads(installed_file.read_text())
+    (tmp_path / "bad").touch()
+    monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
+    assert runner.check(base="HEAD", gate="codegen", verify_plan=False) == 1
+    assert json.loads(installed_file.read_text()) == {}
+
+
 def test_failed_gate_prints_exact_rerun_command(
     runner: ModuleType,
     tmp_path: Path,
@@ -381,12 +468,67 @@ def test_failed_gate_prints_exact_rerun_command(
     assert "Rerun: python3 .hooks/hard-eng.py check --gate ./debt-check" in out
 
     merge_note = process_group.rerun_note(
-        {"path": ".", "checks": []},
+        {"path": "pkg", "checks": []},
         {"name": "tests", "command": ["pytest"], "part": "merge"},
         "abc123",
     )
-    assert "--shard merge --base abc123" in merge_note
-    assert "coverage/shards/" in merge_note
+    assert (
+        "python3 .hooks/hard-eng.py check --gate pkg/tests --shard merge --base abc123"
+        "  # requires downloaded shard artifacts under coverage/shards/" in merge_note
+    )
+    shard_note = process_group.rerun_note(
+        {"path": "pkg", "checks": []},
+        {"name": "tests", "command": ["pytest"], "part": "2"},
+        "abc123",
+    )
+    assert (
+        "python3 .hooks/hard-eng.py check --gate pkg/tests --shard 2 --base abc123"
+        in shard_note
+    )
+
+    from gate_schedule import STATIC_RUN
+
+    preview_gate = cast(Gate, gate("dead-code-preview", "raise SystemExit(1)"))
+    preview_group: Group = {
+        "path": ".",
+        "language": "javascript",
+        "checks": [preview_gate],
+    }
+    STATIC_RUN.preview.on = True
+    try:
+        assert (
+            runner.run_gate(
+                preview_group, preview_gate, 30, threading.Lock(), [preview_group]
+            )
+            is True
+        )
+    finally:
+        STATIC_RUN.preview.on = False
+    assert (
+        "Rerun: python3 .hooks/hard-eng.py check --static --gate ./dead-code"
+        in capsys.readouterr().out
+    )
+
+    collision_groups: list[Group] = [
+        {
+            "path": ".",
+            "language": "python",
+            "checks": [cast(Gate, gate("types", "pass"))],
+        },
+        {
+            "path": ".",
+            "language": "javascript",
+            "checks": [cast(Gate, gate("types", "pass"))],
+        },
+    ]
+    assert (
+        "python3 .hooks/hard-eng.py check --gate python:./types"
+        in process_group.rerun_note(
+            collision_groups[0],
+            collision_groups[0]["checks"][0],
+            groups=collision_groups,
+        )
+    )
 
 
 def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
@@ -404,36 +546,39 @@ def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
     (tmp_path / "app.py").write_text("# first line\n# second line\nx = 1\n")
     commit(tmp_path, "add multiline comment")
 
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert runner.check(base=base, verify_plan=False) == 1
-    ci_captured = capsys.readouterr()
-    assert base in ci_captured.out
-    assert "rules=full" in ci_captured.out
-    assert "HE-COMMENT-LINES" in ci_captured.out
-    assert f"python3 .hooks/hard-eng.py check --base {base} --full" in ci_captured.out
+    with monkeypatch.context() as ci_patch:
+        ci_patch.setenv("GITHUB_ACTIONS", "true")
+        assert runner.check(base=base, verify_plan=False) == 1
+        ci_captured = capsys.readouterr()
+        assert base in ci_captured.out
+        assert "rules=full" in ci_captured.out
+        assert "HE-COMMENT-LINES" in ci_captured.out
+        assert (
+            f"python3 .hooks/hard-eng.py check --base {base} --full" in ci_captured.out
+        )
 
-    def fail_settings(*_args: object) -> None:
-        raise ValueError("HE-NO-SWITCH-OFF: stale .gitleaksignore entry")
+        def fail_settings(*_args: object) -> None:
+            raise ValueError("HE-NO-SWITCH-OFF: stale .gitleaksignore entry")
 
-    monkeypatch.setattr(runner, "judge_settings", fail_settings)
-    with pytest.raises(ValueError, match="stale .gitleaksignore"):
-        runner.check(base=base, verify_plan=False)
-    raised_out = capsys.readouterr().out
-    assert (
-        f"Hard Eng CI repro: base={base}; rules=full (HE-NO-SWITCH-OFF);" in raised_out
-    )
-    assert f"python3 .hooks/hard-eng.py check --base {base} --full" in raised_out
+        ci_patch.setattr(runner, "judge_settings", fail_settings)
+        with pytest.raises(ValueError, match="stale .gitleaksignore"):
+            runner.check(base=base, verify_plan=False)
+        raised_out = capsys.readouterr().out
+        assert (
+            f"Hard Eng CI repro: base={base}; rules=full (HE-NO-SWITCH-OFF);"
+            in raised_out
+        )
+        assert f"python3 .hooks/hard-eng.py check --base {base} --full" in raised_out
 
-    saved_config = (tmp_path / "hard-eng.gates.json").read_text()
-    (tmp_path / "hard-eng.gates.json").write_text("{invalid json")
-    with pytest.raises(ValueError):
-        runner.check(base=base, verify_plan=False)
-    parse_out = capsys.readouterr().out
-    assert f"Hard Eng CI repro: base={base}; rules=full;" in parse_out
-    assert f"python3 .hooks/hard-eng.py check --base {base} --full" in parse_out
-    (tmp_path / "hard-eng.gates.json").write_text(saved_config)
+        saved_config = (tmp_path / "hard-eng.gates.json").read_text()
+        (tmp_path / "hard-eng.gates.json").write_text("{invalid json")
+        with pytest.raises(ValueError):
+            runner.check(base=base, verify_plan=False)
+        parse_out = capsys.readouterr().out
+        assert f"Hard Eng CI repro: base={base}; rules=full;" in parse_out
+        assert f"python3 .hooks/hard-eng.py check --base {base} --full" in parse_out
+        (tmp_path / "hard-eng.gates.json").write_text(saved_config)
 
-    monkeypatch.undo()
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     assert runner.check(base=base, full=True, verify_plan=False) == 1
     local_captured = capsys.readouterr()

@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, NamedTuple, TextIO
 
@@ -210,22 +210,67 @@ def _active_base() -> str:
     )
 
 
-def rerun_note(group: "Group", gate: "Gate", base: str = "") -> str:
-    """The exact rerun command for a failed gate, preserving shard scope and quoting arguments."""
+ALL_GROUPS: "list[Group]" = []
+
+
+def _qualified_gate(group: "Group", gate: "Gate") -> str:
+    return f"{group.get('language') or 'shared'}:{group['path']}/{gate['name']}"
+
+
+def gate_selector(
+    group: "Group", gate: "Gate", groups: "Sequence[Group] | None" = None
+) -> str:
+    """Return `<path>/<name>`, or `<language>:<path>/<name>` when two groups share `<path>/<name>`."""
+    plain = f"{group['path']}/{gate['name']}"
+    pool = ALL_GROUPS or groups
+    if pool and (
+        sum(1 for g in pool for c in g["checks"] if f"{g['path']}/{c['name']}" == plain)
+        > 1
+    ):
+        return _qualified_gate(group, gate)
+    return plain
+
+
+def emit_rerun(
+    output_lock: AbstractContextManager[object],
+    group: "Group",
+    gate: "Gate",
+    groups: "Sequence[Group] | None" = None,
+    note: str | None = None,
+    *,
+    static: bool = False,
+) -> None:
+    line = rerun_note(group, gate, groups=groups, static=static).lstrip("\n")
+    with output_lock:
+        print(line, flush=True)
+        if note:
+            print(note, flush=True)
+
+
+def rerun_note(
+    group: "Group",
+    gate: "Gate",
+    base: str = "",
+    groups: "Sequence[Group] | None" = None,
+    *,
+    static: bool = False,
+) -> str:
+    """The exact rerun command for a failed gate, preserving gate/shard scope and quoting arguments."""
     import shlex
 
     resolved = base or _active_base()
     suffix = f" --base {shlex.quote(resolved)}" if resolved else ""
+    target = shlex.quote(gate_selector(group, gate, groups))
     part = gate.get("part")
     if part == "merge":
         return (
-            f"\nRerun: python3 .hooks/hard-eng.py check --shard merge{suffix}"
-            " (requires downloaded shard artifacts under coverage/shards/)"
+            f"\nRerun: python3 .hooks/hard-eng.py check --gate {target} --shard merge{suffix}"
+            "  # requires downloaded shard artifacts under coverage/shards/"
         )
     if isinstance(part, str) and part.isdecimal():
-        return f"\nRerun: python3 .hooks/hard-eng.py check --shard {part}{suffix}"
-    target = shlex.quote(f"{group['path']}/{gate['name']}")
-    return f"\nRerun: python3 .hooks/hard-eng.py check --gate {target}{suffix}"
+        return f"\nRerun: python3 .hooks/hard-eng.py check --gate {target} --shard {part}{suffix}"
+    mode = " --static" if static else ""
+    return f"\nRerun: python3 .hooks/hard-eng.py check{mode} --gate {target}{suffix}"
 
 
 def gate_status_line(
@@ -336,13 +381,10 @@ def gate_error_line(
 
 
 def select_gate(
-    groups: "list[Group]",
-    name: str | None,
-    shard: str | None = None,
-    installed: frozenset[str] = frozenset(),
+    groups: "list[Group]", name: str | None, shard: str | None = None
 ) -> "list[Group]":
-    """Filter groups to one named gate (`<name>` or `<path>/<name>`) plus prerequisite installs, then apply any shard filter."""
-    selected = _pick_named_gate(groups, name, installed) if name else groups
+    """Filter groups to one named gate (`<name>`, `<path>/<name>`, or `<language>:<path>/<name>`) plus prerequisite installs, then apply any shard filter."""
+    selected = _pick_named_gate(groups, name) if name else groups
     if shard:
         from shards import shard_groups
 
@@ -350,78 +392,103 @@ def select_gate(
     return selected
 
 
-def _prereq_gate(
-    gate: "Gate",
-    group: "Group",
-    installed: frozenset[str],
-    *,
-    same_or_above: bool,
-    shared_tool: str,
-) -> bool:
-    role = gate.get("role")
-    if role == "lockfiles":
-        return same_or_above or bool(
-            shared_tool
-            and gate["command"]
-            and Path(gate["command"][0]).name == shared_tool
-        )
+def _is_shared(group: "Group") -> bool:
     return (
-        role == "generated"
-        and same_or_above
-        and gate["name"] != "check:generated"
-        and "check:generated" not in gate["command"]
-        and install_key(group) not in installed
+        group.get("language") is None
+        and group["path"] == "."
+        and "depends_on" not in group
+        and "sources" not in group
     )
 
 
-def _pick_named_gate(
-    groups: "list[Group]", name: str, installed: frozenset[str]
-) -> "list[Group]":
+def _shared_prereq(
+    gate: "Gate", group: "Group", shared_tool: str, named_paths: set[str]
+) -> bool:
+    return (
+        not _is_shared(group)
+        and gate.get("role") == "lockfiles"
+        and bool(shared_tool)
+        and Path(gate["command"][0]).name == shared_tool
+        and (not named_paths or group["path"] in named_paths)
+    )
+
+
+def _package_prereq(
+    gate: "Gate", group: "Group", hit_group: "Group", home: PurePosixPath
+) -> bool:
+    if _is_shared(group) or gate.get("role") != "lockfiles":
+        return False
+    here = PurePosixPath(group["path"])
+    nested_dart = (
+        hit_group.get("language") == "dart"
+        and group.get("language") == "dart"
+        and here.is_relative_to(home)
+    )
+    return here in home.parents or nested_dart
+
+
+def _named_shared_paths(groups: "list[Group]", hit_gate: "Gate") -> set[str]:
+    args = hit_gate["command"][1:]
+    return {
+        g["path"]
+        for g in groups
+        if not _is_shared(g)
+        and g["path"] != "."
+        and any(arg == g["path"] or arg.endswith("=" + g["path"]) for arg in args)
+    }
+
+
+def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
     matches: list[tuple[int, Group, Gate]] = [
         (index, group, gate)
         for index, group in enumerate(groups)
         for gate in group["checks"]
-        if gate["name"] == name or f"{group['path']}/{gate['name']}" == name
+        if name
+        in {
+            gate["name"],
+            f"{group['path']}/{gate['name']}",
+            _qualified_gate(group, gate),
+        }
     ]
     if not matches:
         available = ", ".join(
-            f"{g['path']}/{c['name']}" for g in groups for c in g["checks"]
+            gate_selector(g, c, groups) for g in groups for c in g["checks"]
         )
         raise ValueError(
             f"Unknown gate: {name}. Available gates: {available or 'none'}"
         )
     if len(matches) > 1:
-        names = ", ".join(f"{g['path']}/{c['name']}" for _, g, c in matches)
+        names = ", ".join(gate_selector(g, c, groups) for _, g, c in matches)
         raise ValueError(
-            f"Gate {name} matches multiple gates: {names}; pass `<path>/<name>`."
+            f"Gate {name} matches multiple gates: {names}; pass one of those selectors."
         )
     hit_index, hit_group, hit_gate = matches[0]
     home = PurePosixPath(hit_group["path"])
-    shared_tool = (
-        Path(hit_gate["command"][0]).name
-        if hit_group.get("language") is None and hit_gate["command"]
-        else ""
-    )
+    is_shared = _is_shared(hit_group)
+    shared_tool = Path(hit_gate["command"][0]).name if is_shared else ""
     if shared_tool in {"sh", "bash"}:
         shared_tool = ""
+    named_paths = _named_shared_paths(groups, hit_gate) if is_shared else set()
     result: list[Group] = []
     for index, group in enumerate(groups):
-        same_or_above = index == hit_index or PurePosixPath(group["path"]) in (
-            home,
-            *home.parents,
-        )
-        kept = [
-            gate
-            for gate in group["checks"]
-            if gate is hit_gate
-            or _prereq_gate(
-                gate,
-                group,
-                installed,
-                same_or_above=same_or_above,
-                shared_tool=shared_tool,
-            )
-        ]
+        if index == hit_index:
+            kept = [
+                gate
+                for gate in group["checks"]
+                if gate is hit_gate or gate.get("role") in INSTALL_ROLES
+            ]
+        elif is_shared:
+            kept = [
+                gate
+                for gate in group["checks"]
+                if _shared_prereq(gate, group, shared_tool, named_paths)
+            ]
+        else:
+            kept = [
+                gate
+                for gate in group["checks"]
+                if _package_prereq(gate, group, hit_group, home)
+            ]
         if kept:
             result.append({**group, "checks": kept})
     return result
@@ -467,7 +534,7 @@ def ci_repro_note(
     if shard == "merge":
         command = (
             f"python3 .hooks/hard-eng.py check --shard merge{base_arg}"
-            " (requires downloaded shard artifacts under coverage/shards/)"
+            "  # requires downloaded shard artifacts under coverage/shards/"
         )
     elif shard and shard.isdecimal():
         command = f"python3 .hooks/hard-eng.py check --shard {shard}{base_arg}"
@@ -494,8 +561,7 @@ def finish_check(
     start, installed, started, verify_plan = state
     failed, plan_stage, failed_gates, late, rules = outcome
     quick, static, shard, gate, groups = scope
-    if not gate:
-        save_installed(lock, installed, root)
+    save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
     failed |= not quick and ci_duties(root, base)
@@ -632,9 +698,12 @@ def note_install(key: str, role: object, failed: bool) -> None:
         INSTALLS[key] = INSTALLS.get(key, True) and not failed
 
 
-def save_installed(lock: IO[str], before: frozenset[str], root: Path) -> None:
+def save_installed(
+    lock: IO[str], before: frozenset[str], root: Path, *, allow_new: bool = True
+) -> None:
     passed = {key for key, ok in INSTALLS.items() if ok}
-    after = (before | passed) - (INSTALLS.keys() - passed)
+    failed = {key for key, ok in INSTALLS.items() if not ok}
+    after = (before | (passed if allow_new else set())) - failed
     if after != before:
         with suppress(OSError):
             Path(lock.name).with_name(INSTALLED_FILE).write_text(

@@ -30,6 +30,7 @@ from conftest import (
 from gate_config import GateConfig, Group, validate_group, validate_required_checks
 from gate_schedule import gate_order
 from swift_setup import add_swift_groups, swift_projects
+from switch_off_forms import SWIFT_DISABLED_CASES, SWIFT_SWITCH_OFFS
 
 PUBSPEC = (
     "name: app\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n"
@@ -723,27 +724,7 @@ def commit_swift(root: Path, name: str, before: str, after: str) -> Path:
     return root
 
 
-@pytest.mark.parametrize(
-    ("name", "line"),
-    [
-        ("ios/Runner/Box.swift", "// swift-format-ignore: AlwaysUseLowerCamelCase"),
-        ("ios/RunnerTests/RunnerTests.swift", 'try XCTSkip("later")'),
-        ("ios/RunnerTests/RunnerTests.swift", '@Test(.disabled("later")) func a() {}'),
-        (
-            "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-            "<SkippedTests>",
-        ),
-        (
-            "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-            "<SelectedTests>",
-        ),
-        (
-            "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-            'skipped = "YES"',
-        ),
-        ("ios/Runner.xctestplan", '"skippedTests" : ['),
-    ],
-)
+@pytest.mark.parametrize(("name", "line"), SWIFT_SWITCH_OFFS)
 def test_swift_switch_offs_fail(tmp_path: Path, name: str, line: str) -> None:
     root = commit_swift(tmp_path / "repo", name, "", "let a = 1\n" + line + "\n")
     with pytest.raises(ValueError, match="must not switch a check off") as error:
@@ -751,22 +732,7 @@ def test_swift_switch_offs_fail(tmp_path: Path, name: str, line: str) -> None:
     assert f"{name}:2 adds" in str(error.value)
 
 
-@pytest.mark.parametrize(
-    ("text", "flagged"),
-    [
-        ("Button(action).disabled(busy)\n", False),
-        ("Button(action)\n  .disabled(\n    first && second\n  )\n", False),
-        ("@Test(.disabled())\nfunc a() {}\n", True),
-        (
-            '@Test(\n  .tags(.slow),\n  .disabled(\n    "reason"\n  )\n)\nfunc a() {}\n',
-            True,
-        ),
-        ("@Suite(.disabled(if: ready))\nstruct A {}\n", True),
-        ('@Test("closes )", .disabled("later"))\nfunc a() {}\n', True),
-        ('@Test("opens (")\nfunc a() {}\nButton(a).disabled(busy)\n', False),
-        ('@Test(".disabled(true) blocks")\nfunc a() {}\n', False),
-    ],
-)
+@pytest.mark.parametrize(("text", "flagged"), SWIFT_DISABLED_CASES)
 def test_only_swift_testing_disabled_traits_are_switch_offs(
     tmp_path: Path, text: str, flagged: bool
 ) -> None:
