@@ -330,6 +330,7 @@ def test_a_workflow_from_before_the_fallow_report_step_gains_it(
     for name in (
         "Restore the record of passed gates",
         "Save the record of passed gates",
+        "Share the record of passed gates with the base branch",
     ):
         old = old.replace(step_text(old, name), "")
     old = old.replace(old[old.index("      - name: Keep the Fallow report") :], "")
@@ -712,7 +713,12 @@ GATE_RECORDS = [
     ),
     (
         "actions/cache/save",
-        f"always() && {RUNS}",
+        (
+            "((always() && steps.impact.outputs.proven != 'true'"
+            " && steps.impact.outputs.docs_only != 'true')"
+            " || steps.impact.outputs.base_cache == 'true')"
+            " && steps.impact.outputs.gate_store != 'kept'"
+        ),
         {
             "path": ".git/hard-eng/gate-cache",
             "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
@@ -733,7 +739,7 @@ def gate_records(job: dict[str, list[dict[str, object]]]) -> list[object]:
     return [
         (str(step["uses"]).partition("@")[0], step.get("if"), step["with"])
         for step in job["steps"]
-        if str(step.get("uses", "")).startswith("actions/cache")
+        if str(step.get("uses", "")).startswith("actions/cache/")
     ]
 
 
@@ -770,6 +776,19 @@ def test_an_installed_workflow_with_the_old_record_step_gains_the_restore_and_sa
     assert rewritten(project, suite_config(shards)) == current
 
 
+def _assert_migrates_once(
+    tmp_path: Path, older: str, expected: str, shards: int | None
+) -> None:
+    assert older != expected
+    project = installed(tmp_path, older)
+    once = rewritten(project, suite_config(shards))
+    assert once == expected
+    installed(tmp_path, once)
+    changes: dict[str, str] = {}
+    configure_ci(project, SOURCE, suite_config(shards), changes)
+    assert OLD_PATH not in changes
+
+
 @pytest.mark.parametrize("shards", [None, 3])
 def test_installed_record_steps_gain_the_skip_for_a_kept_store_once(
     tmp_path: Path, shards: int | None
@@ -777,14 +796,7 @@ def test_installed_record_steps_gain_the_skip_for_a_kept_store_once(
     current = generated(tmp_path, SOURCE, suite_config(shards))
     older = current.replace(" && steps.impact.outputs.gate_store != 'kept'", "")
     assert older.count("Restore the record") == current.count("Restore the record")
-    assert older != current
-    project = installed(tmp_path, older)
-    once = rewritten(project, suite_config(shards))
-    assert once == current
-    installed(tmp_path, once)
-    changes: dict[str, str] = {}
-    configure_ci(project, SOURCE, suite_config(shards), changes)
-    assert OLD_PATH not in changes
+    _assert_migrates_once(tmp_path, older, current, shards)
 
 
 @pytest.mark.parametrize("shards", [None, 3])
