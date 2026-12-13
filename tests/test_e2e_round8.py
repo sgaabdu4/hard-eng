@@ -127,10 +127,7 @@ from whole_project import validate_whole_project
                     'export default { use: { baseURL: "https://qa.example.test" } };\n'
                 ),
                 ".github/workflows/py-e2e.yml": (
-                    "jobs:\n"
-                    "  py-e2e:\n"
-                    "    steps:\n"
-                    "      - run: pytest e2e/\n"
+                    "jobs:\n  py-e2e:\n    steps:\n      - run: pytest e2e/\n"
                 ),
             },
             True,
@@ -398,8 +395,7 @@ def test_round8_workflow_cases(
                     "      - run: bash scripts/run-browser-tests.sh\n"
                 ),
                 "scripts/run-browser-tests.sh": (
-                    "vite --port 4173 &\n"
-                    "npx playwright test\n"
+                    "vite --port 4173 &\nnpx playwright test\n"
                 ),
             },
             False,
