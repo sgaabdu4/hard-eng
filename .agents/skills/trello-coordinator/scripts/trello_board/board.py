@@ -18,8 +18,8 @@ WORD = re.compile(r"[^\W_]+")
 QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
 HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
 MD_LINK = re.compile(r"\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
-TRAILING_PUNCT = ".,;:!?\"'`]"
-STRIP_TRAILING = TRAILING_PUNCT + ")*~_"
+TRAILING_PUNCT = ".,;:?\"'`]"
+STRIP_TRAILING = TRAILING_PUNCT + "!)*~_"
 OPEN_BEFORE = "([{<\"'*~_"
 STOP_WORDS = frozenset(
     {
@@ -267,27 +267,22 @@ def open_emphasis(prefix: str, char: str) -> int:
     return sum(stack)
 
 
-def bare_urls(prefix: str, raw: str) -> set[str]:
+def trim_bare_url(prefix: str, raw: str) -> str:
     opened = {char: open_emphasis(prefix, char) for char in "*~_"}
-    found: set[str] = set()
     while raw:
-        while raw:
-            last = raw[-1]
-            if last == ")" and raw.count(")") > raw.count("("):
-                raw = raw[:-1]
-                continue
-            if last in opened and opened[last] > 0:
-                opened[last] -= 1
-                raw = raw[:-1]
-                continue
-            break
-        if normalized := normalize_url(raw):
-            found.add(normalized)
-        if raw and raw[-1] in TRAILING_PUNCT:
+        last = raw[-1]
+        if last in TRAILING_PUNCT:
+            raw = raw[:-1]
+            continue
+        if last == ")" and raw.count(")") > raw.count("("):
+            raw = raw[:-1]
+            continue
+        if last in opened and opened[last] > 0:
+            opened[last] -= 1
             raw = raw[:-1]
             continue
         break
-    return found
+    return raw
 
 
 def source_links(*pieces: str) -> set[str]:
@@ -298,7 +293,10 @@ def source_links(*pieces: str) -> set[str]:
                 found.add(normalized)
         plain = MD_LINK.sub("x", piece)
         for match in LINK.finditer(plain):
-            found |= bare_urls(plain[: match.start()], match.group(0))
+            if normalized := normalize_url(
+                trim_bare_url(plain[: match.start()], match.group(0))
+            ):
+                found.add(normalized)
     return found
 
 
