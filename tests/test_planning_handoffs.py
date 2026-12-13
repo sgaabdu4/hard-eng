@@ -458,24 +458,29 @@ def test_a_count_rule_passes_with_its_counts_or_a_reason(
     assert validate_plan(path) == "Complete"
 
 
-@pytest.mark.parametrize(
-    "rule",
-    "Hierarchy Alignment Spacing Design_system Craft Accessibility Widths States No_clutter".split(),
-)
 def test_a_rule_that_every_screen_change_shows_refuses_na(
-    tmp_path: Path, visual_plan: str, rule: str
+    tmp_path: Path, visual_plan: str
 ) -> None:
-    text = rules_plan(visual_plan, **{rule: "N/A — waits for a decision"})
-    (path := tmp_path / "PLAN.md").write_text(text)
-    if rule in {"States", "No_clutter"}:
+    for rule in (
+        "Hierarchy",
+        "Alignment",
+        "Spacing",
+        "Design_system",
+        "Craft",
+        "Accessibility",
+        "Widths",
+    ):
+        text = rules_plan(visual_plan, **{rule: "N/A — waits for a decision"})
+        (path := tmp_path / "PLAN.md").write_text(text)
+        with pytest.raises(ValueError, match="Status: Draft` with a Blocker") as found:
+            validate_plan(path)
+        assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
+        old = finished_before_the_update(tmp_path / rule, text)
+        assert validate_plan(old) == "Complete"
+    for allowed in ("States", "No_clutter"):
+        text = rules_plan(visual_plan, **{allowed: "N/A — no such change"})
+        (path := tmp_path / "PLAN.md").write_text(text)
         assert validate_plan(path) == "Complete"
-        return
-    with pytest.raises(ValueError, match="Status: Draft` with a Blocker") as found:
-        validate_plan(path)
-    assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
-    assert (
-        validate_plan(finished_before_the_update(tmp_path / rule, text)) == "Complete"
-    )
 
 
 def test_a_failed_count_rule_needs_no_count(tmp_path: Path, visual_plan: str) -> None:
