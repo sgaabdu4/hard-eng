@@ -526,3 +526,106 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
     )
     with pytest.raises(ValueError, match="#42"):
         plans.validate_plans(root, base_sha, "Ready")
+
+
+def test_round3_closing_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    from nightly_e2e import (
+        evaluate_recorded_responses,
+        load_nightly_config,
+        scrub_text,
+        scrub_url,
+    )
+    from nightly_e2e_workflow import render_nightly_workflow, validate_nightly_workflow
+
+    origin = "https://app.example.test"
+    root = _setup_repo(
+        tmp_path,
+        "r3-wf",
+        extra_gates={
+            "nightly_e2e": {
+                "url": "https://staging.example.test",
+                "command": ["bash", "scripts/nightly-e2e.sh"],
+                "cors_error_endpoints": [{"path": "/api/missing", "origin": origin}],
+                "environment": "staging",
+            }
+        },
+    )
+    cfg = load_nightly_config(root)
+    assert cfg is not None
+    wf = render_nightly_workflow(cfg)
+
+    stale_flag = wf.replace(
+        "bash scripts/nightly-e2e.sh >",
+        "bash scripts/nightly-e2e.sh --project legacy >",
+    )
+    assert any(
+        "suite" in p.lower() for p in validate_nightly_workflow(root, cfg, stale_flag)
+    )
+
+    echo_cleanup = wf.replace(
+        "python3 .hooks/hard-eng.py e2e-cleanup",
+        'echo "python3 .hooks/hard-eng.py e2e-cleanup"',
+    )
+    assert any(
+        "e2e-cleanup" in p for p in validate_nightly_workflow(root, cfg, echo_cleanup)
+    )
+
+    tight_timeout = wf.replace("timeout-minutes: 18", "timeout-minutes: 24").replace(
+        "timeout-minutes: 16", "timeout-minutes: 24"
+    )
+    assert any(
+        "timeout" in p.lower()
+        for p in validate_nightly_workflow(root, cfg, tight_timeout)
+    )
+
+    assert "opaqueResetTok99" not in scrub_url(
+        "https://staging.example.test/reset-password/opaqueResetTok99?email=a@b.test"
+    )
+    assert "opaqueResetTok88" not in scrub_text(
+        "GET /reset-password/opaqueResetTok88?email=a@b.test failed"
+    )
+    assert (
+        evaluate_recorded_responses(
+            [
+                {
+                    "url": "https://api.example.test/v1/fail",
+                    "status": 500,
+                    "origin": origin,
+                    "serves_cors": True,
+                }
+            ],
+            origin,
+        )
+        == []
+    )
+
+    base_sha = git(root, "rev-parse", "HEAD").strip()
+    bin_dir = tmp_path / "r3-bin"
+    _write_stub_forge(
+        bin_dir,
+        "gh",
+        [
+            {"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"},
+            {"number": 99, "body": "Fingerprint: nightly-e2e:222222222222\n"},
+        ],
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    plan_path = root / "PLAN.md"
+    plan_path.write_text(
+        ready_plan(plan_document())
+        + '\nNightly E2E: N/A — user, this session: waiting for #99 (#42), "Defer #42 only."\n'
+    )
+    commit(root, "Start work (This does not yet fix #42)")
+    with pytest.raises(ValueError, match="#99"):
+        plans.validate_plans(root, base_sha, "Ready")
+    _write_stub_forge(
+        bin_dir,
+        "gh",
+        [{"number": 42, "body": "Fingerprint: nightly-e2e:111111111111\n"}],
+    )
+    plan_path.write_text(ready_plan(plan_document()))
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Ready")
