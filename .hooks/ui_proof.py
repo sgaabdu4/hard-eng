@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from dart_imports import DartPending
 
 NewFindings = Callable[[Mapping[str, object]], str | None]
+TextReader = Callable[[str], str | None]
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
 )
@@ -86,9 +87,7 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-def _classify_visible(
-    change: Change, defer: bool = False
-) -> "tuple[bool, bool] | DartPending":
+def _stage(change: Change, defer: bool = False) -> "tuple[bool, bool] | DartPending":
     path = PurePosixPath(change.path)
     if is_test_path(path):
         return False, False
@@ -133,9 +132,13 @@ def _fallback_visible(
     )
 
 
-def is_visible(change: Change) -> bool:
+def is_visible(
+    change: Change, root: Path | None = None, fetch: TextReader | None = None
+) -> bool:
     """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
-    result = _classify_visible(change)
+    if root is not None:
+        return bool(visible_files([change], root, fetch))
+    result = _stage(change)
     return result[0] if isinstance(result, tuple) else True
 
 
@@ -160,11 +163,9 @@ def ui_names(item: Mapping[str, object], patterns: list[str]) -> list[tuple[str,
 
 
 def visible_files(
-    changes: Sequence[Change],
-    root: Path | None = None,
-    fetch: Callable[[str], str | None] | None = None,
+    changes: Sequence[Change], root: Path, fetch: TextReader | None = None
 ) -> list[str]:
-    staged = [_classify_visible(c, root is not None) for c in changes]
+    staged = [_stage(c, True) for c in changes]
     flags = resolve_dart_pending(root, staged, is_theme_path, fetch)
     return [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
 
@@ -741,9 +742,8 @@ def _classify_changes(
         for item in files
         for name, is_new in ui_names(item, patterns)
     ]
-    flags = resolve_dart_pending(
-        root, [_classify_visible(c, True) for c in changes], is_theme_path
-    )
+    staged = [_stage(c, True) for c in changes]
+    flags = resolve_dart_pending(root, staged, is_theme_path)
     visible = [c.path for c, (shown, _) in zip(changes, flags, strict=True) if shown]
     generated = generated_sources(root, visible)
     return changes, flags, [name for name in visible if name not in generated]
