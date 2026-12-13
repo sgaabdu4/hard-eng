@@ -1,6 +1,6 @@
 # Guards never older than the base branch
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -9,7 +9,7 @@ Journeys: N/A — Hard Eng has no app screens.
 
 ## Sources + coverage
 
-Sources: issue #992 with its comment of 8 Dec 2026, read in full; the coordinator's brief of 13 Dec 2026 (no added hook work: hook work counts head <= base on every entry, reuse a step that already runs git)
+Sources: issue #992 with its comment of 8 Dec 2026, read in full; the coordinator's brief of 13 Dec 2026 on #992, read in full
 Reviewer: N/A — one source; the independent review runs on the build.
 Deliverables: None
 
@@ -31,7 +31,7 @@ Single source: the cached revision → the base branch's `.hooks/hard-eng-source
 
 ## Decisions + authorization
 
-Blockers: None
+Blockers: the coordinator's go on this design before the build, as the brief of 13 Dec 2026 asks ("Report the plan before you build").
 Handoff: Approval
 Authority: The coordinator assigned #992 with a plan first and a report before the build (13 Dec 2026); the PR is not merged here.
 Hosts: Claude Code and Antigravity run the managed tool hooks; Codex has none.
