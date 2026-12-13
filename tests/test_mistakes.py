@@ -155,6 +155,15 @@ def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -
         " --> a.py:1:8\n"
         "Found 1 error.\n"
     )
+    ruff_diff = (
+        "--- diff_target.py\n"
+        "+++ diff_target.py\n"
+        "@@ -1 +1 @@\n"
+        "-x=1\n"
+        "+x = 1\n"
+        "1 file would be reformatted, 1 file already formatted\n"
+        "Failed gates: format\n"
+    )
     failures.repeat_note(root, format_only)
     (root / "app.py").write_text("x = 2\n")
     failures.repeat_note(root, format_and_lint)
@@ -166,11 +175,16 @@ def test_mistakes_counts_repeated_formatter_only_gate_failures(tmp_path: Path) -
     failures.repeat_note(root, ruff_f401)
     (root / "app.py").write_text("x = 6\n")
     failures.repeat_note(root, ruff_f401)
+    (root / "app.py").write_text("x = 7\n")
+    failures.repeat_note(root, ruff_diff)
+    (root / "app.py").write_text("x = 8\n")
+    failures.repeat_note(root, ruff_diff)
     lines = _run_mistakes(root)
     assert any("2" in line and "would reformat: app.py" in line for line in lines), (
         lines
     )
     assert any("2" in line and "imported but unused" in line for line in lines), lines
+    assert any("2" in line and "diff_target.py" in line for line in lines), lines
     assert not any("reformatted" in line for line in lines), lines
 
 
