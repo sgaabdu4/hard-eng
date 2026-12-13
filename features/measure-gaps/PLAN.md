@@ -1,58 +1,64 @@
-# The measure counts a pale tonal button one wrapper deeper as filled, and names a select by its label
+# Measure field text, header-only fold-aways and unreachable scroll ranges
 
-Status: Complete
+Status: Draft
 
 ## Outcome + scope
 
-A secondary button with a pale tint fill, such as a sage `#e6efe9`, beside a primary button with a full fill now gives `competing-buttons`, also when the secondary button sits in a wrapper that holds only it. A native `<select>` is named by its accessible name (`aria-labelledby`, `aria-label`, then its `<label>`), so a reviewer claim that names it by its label, such as "Property type", finds its fact. Non-goals: the fill step limit; the names of other controls; a select with no accessible name.
+Three page faults that code can see passed every screen check. A form field with text under 16 px makes iOS Safari zoom the page on focus (#1017). A fold-away section whose header opens only from its small chevron makes users hunt for a small target (#994). A scroll area inside another scroll area on the same axis, or a scroll range that the window or a clipping box cuts with no way to scroll it in, hides content that no capture shows (#1088, comment of 11 Dec 2026). Now `browser measure` and `browser capture` report each as a finding, with no model call. Non-goals: the "full data state" capture of #1088 and the Ready-stage base measure of #925, which has its own plan.
+Journeys: N/A — no product user journey; these are agent tool commands and page measures.
 
 ## Sources + coverage
 
-Sources: N/A — the request is the only source: the coordinator's brief of 2026-11-28 with two faults found on real pages. On one page a pale sage button beside a full-fill button was missed at 390, 768 and 1280 px; on another the reach fact of a filter select was named by all its option texts.
+Sources: hard-eng issues #1017, #994 and #1088 with its two comments, read in full (saved in the scratch folder); the coordinator's batch message of 12 Dec 2026 and its follow-ups, read in full; the coordinator's shared builder rules of 12 Dec 2026, read in full
 Deliverables: None
+
+- #1017 Suggestion, a `field-text` finding for `input`, `select` and `textarea` with a computed font size under 16 px at a phone width: In scope — A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass
+- #994 Suggestion, for each control with `aria-expanded` whose header row holds visible text outside the control, tap the centre of that text and read `aria-expanded`; no change is a finding: In scope — A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, and a title inside a link pass
+- #994 Suggestion, tap only in a fresh page copy or undo the change, so the capture does not move: In scope — Logic: the tap runs after the picture and undoes each change it makes, and runs only when the measure reports a candidate header
+- #994 Suggestion, test both forms at every captured width: In scope — Logic: the browser tests run each form at 390, 768 and 1280 px
+- #1088 title case, a scroll box that shows less than one row: Done — develop already holds the `short-scroll-box` rule (72d921d1c, 4c250f620) and `tests/test_ui_scroll_box.py`
+- #1088 comment of 9 Dec 2026, rows that open a detail pane with no cue: Done — develop already holds the `row-cue` rule (97205d822) and `tests/test_ui_row_cue.py`
+- #1088 comment of 11 Dec 2026, item 2, a scroll area inside another scroll area on the same axis: In scope — A vertical scroll area inside a vertical scroll area fails, naming both boxes and the viewport; a horizontal one inside a vertical one passes
+- #1088 comment of 11 Dec 2026, item 3, a scroll range that can never come into view, and a box that clips its content with no scroll: In scope — A scroll area whose lower part the window cuts with no scrolling parent fails, naming the box, the hidden height and the viewport; a list whose last item comes into view passes
+- #1088 comment of 11 Dec 2026, measure never scrolls the page: In scope — Logic: the scroll rules read geometry only and never scroll
+- #1088 Suggestion 2, a plan names a "full" data state and it is captured too: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator scoped the batch to the measure half
+- Coordinator batch message and shared builder rules, failing test first for each, Complete against origin/develop, a clean review, hook work, no merge or watch, small edits in `ui_measure.py`: In scope — Delivery: failing tests first, review clean, Complete and hook work after the rebase onto a develop that holds #1241, one PR into develop, not merged or watched
+- Repository gate HE-FILE-LENGTH, `ui_measure.py` is at its 1000-line limit: In scope — Limits: the field and scroll rules live outside `ui_measure.py`, and the tap probe in its own module
 
 ## Repository context
 
-Owners: `.hooks/ui_measure.py` owns the page script: `hue` (which fills count), the `groups` map (buttons by parent) that the layout and duplicate rules read, the new `seats` map that `competing-buttons` reads, and `factName` and `name` (the names of facts and findings).
-Cause of the missed button, first part: a group was the buttons with the same parent element, so a button in a wrapper that held only it was alone in its own group. The competing test now groups by seat, which is the nearest ancestor reached from a button by climbing past every wrapper that has one child and the same visible text as the button (`seatOf`). A wrapper with other text, another control or a second child is a card or row of its own, so two buttons in different cards or rows stay in different groups. The shared-edge, accent and duplicate rules keep the direct parent: a first version that moved every rule to the seat lost the shared-edge finding for a button pushed to the end of its own row under a centred line (`tests/test_ui_variants.py`, case `centred-line-pushed-button`), because that rule reads the row that holds the button.
-Cause, second part: the pale test (`hue(rgb, true)`) still dropped a fill with saturation under 0.25. The fill `#e6efe9` has saturation 0.22 (chroma 9 of 255 at lightness 0.92, 0.035 / 0.161). The pale path now has no saturation floor and decides by the luminance step from the container (`fill_step`, 1.15) alone. The container is now the button's own parent, not the group seat, so a pill wrapper that paints a background is the right comparison.
-Behaviour that follows: a neutral grey fill that steps 1.15 or more from its container counts as filled. A grey that steps less, such as `#f3f4f6` on white, does not. A disabled button (`disabled` or `aria-disabled="true"`) never counts as filled, because it does not compete for the click; the old code counted it.
-Cause of the select name: `factName` and `name` used `innerText`, and the `innerText` of a `<select>` is the text of all its options. A select now takes its accessible name through one helper, `selectName`, used by both. A `<label>` that wraps the select gives its own text without the options. A select with no accessible name gets an empty fact name, so it has no reach fact; its fault is the axe `select-name` finding.
-Other facts that name a select, checked: the size, reach and radius facts and the `tap-size` and `clipped-control` findings all take `factName` or `name`, so all follow. The `field-control` rule reads a field's labels by itself and is unchanged. Records made before this change keep the old option-text names, and every reader takes the name from the record as written, so they stay readable.
-Same cause: the page script read the nearest element where it needed the one that the element stands for: a group read the direct parent, so a wrapper split it; a select name read all the descendant text, so the options became the name. Each is fixed once in the page script, at the function that owns it, and no other copy of the parent grouping or of the `innerText` name exists in `.hooks` or `tests`.
-Review round 1 fixed two findings, each with a red test first: a select label that holds an `aria-hidden` icon text (`home`) was named `home Property type`, and a button inside a `<fieldset disabled>` counted as filled (`.disabled` is false there; `:disabled` is true).
-Review declined: .hooks/ui_measure.py:299 a wrapper with `opacity: .5` around a sage button gives a false competing finding because the ratio is taken before the wrapper's opacity :: the same documented limit as the earlier decision for the competing rule: the button's own opacity is blended, an ancestor's opacity is not, and a half-faded wrapper around one button beside a filled one is not a realistic secondary button.
-Review declined: .hooks/ui_measure.py:219 a `#1e1e1e` button on a `#0a0a0a` panel clears the 1.15 step but the lightness floor of 0.12 drops it :: the floor is the existing rule that near-black fills are neutral, outside the two faults of this change; a dark tonal fill such as a dark green with lightness 0.15 passes the floor and is judged by the step.
-Review round 2 fixed one finding with a red test first: a button inside an `aria-disabled="true"` wrapper counted as filled; the check now reads the nearest `aria-disabled` ancestor, which ARIA applies to every descendant.
-Review declined: .hooks/ui_measure.py:225 a select named through `aria-labelledby` loses its name when the referenced element is hidden and its text sits in an `aria-hidden` child :: a hidden reference with all its text hidden is a far-fetched page, and the full accessible name algorithm is a rewrite; a select with no name gets no reach fact and its fault is the axe `select-name` finding.
-Review declined: .hooks/ui_measure.py:225 a responsive label with one span hidden by CSS gives the name of both spans :: the helper reads label text and not the cascade; the full name algorithm is a rewrite, and the reviewer text asks for the name as the record shows it; the control keeps its own fact with the joined name.
-Review declined: .hooks/ui_measure.py:304 an enabled button marked `aria-disabled="false"` inside a group marked `aria-disabled="true"` is dropped from the filled count :: a page that disables a group and re-enables one control inside it with the attribute is far-fetched, and the nearest-state rule is a rewrite of a one-line check.
-Review declined: .hooks/ui_measure.py:304 a wrapper with `aria-disabled="True"` (capital T) is not read as disabled :: the attribute values are lowercase in every markup the page tools write and in the ARIA examples; a capitalised value is far-fetched and the result is only the earlier finding.
-Single source: one `selectName`; one `seatOf`; the fill step stays the one limit.
+Owners: `.hooks/ui_faults.py`: the page fault rules in the shared element pass; the field-text rule joins them. `.hooks/ui_rows.py`: the scroll-box rule; the two scroll-range rules join it. `.hooks/ui_fold.py` (new): the fold-away candidate list and the tap probe. `.hooks/browser.py`: `shoot_page` runs the probe after the picture, before the record is written. `.hooks/capture_fresh.py`: `TAKING_FILES` names the new module.
+Same cause: N/A — new rules; no existing rule judges field text size, a header that does not toggle, or a scroll range that cannot come into view.
+Single source: rule owners reach `FINDING_RULES`; the field selector is `FIELDS` in `ui_faults.py`; scroll areas are found once in the `ui_rows.py` walk.
 
 ## Decisions + authorization
 
-Blockers: None.
+Blockers: None
 Handoff: Approval
-Authority: The coordinator merges through ship; this builder does not ship or merge. The brief named the faults, the fixes and the tests.
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+Decision: the phone width for #1017 is a window under 768 px, so the 390 px capture counts and the 768 and 1280 px captures do not.
 
 ## Acceptance + steps
 
-- [x] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a white pill wrapper on a grey toolbar (the step is taken against the pill, 1.174, not the toolbar, 1.067), and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
-- [x] The same sage button directly beside a filled button competes → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
-- [x] An outline, a plain, a light grey `#f3f4f6`, a faded, a disabled (also through a disabled fieldset) and a faint alpha button one wrapper deeper stay clean, and so do two buttons in different cards or different rows → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
-- [x] A select with a `<label for>` "Property type" and options "Any", "House", "Flat" has the size and reach fact name "Property type", and so do selects named by `aria-label`, `aria-labelledby` and a wrapping label with an `aria-hidden` icon → `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
-- [x] A select marked as apart from the text before it keeps its mark under its label → `tests/test_look_reach_browser.py::test_a_control_is_never_paired_with_text_from_another_page_region`
+- [ ] A text field, a select and a text area under 16 px at 390 px fail; a 16 px field, a checkbox and any field at 768 px pass → `tests/test_ui_measure_gaps.py`
+- [ ] A header whose title does not open its fold-away fails; a whole-header button, a header whose title also toggles, and a title inside a link pass → `tests/test_ui_measure_gaps.py`
+- [ ] A vertical scroll area inside a vertical scroll area fails, naming both boxes and the viewport; a horizontal one inside a vertical one passes → `tests/test_ui_measure_gaps.py`
+- [ ] A scroll area whose lower part the window cuts with no scrolling parent fails, naming the box, the hidden height and the viewport; a list whose last item comes into view passes → `tests/test_ui_measure_gaps.py`
+- [ ] Logic: the tap runs after the picture and undoes each change it makes, and runs only when the measure reports a candidate header → N/A — code reading and the browser tests
+- [ ] Logic: the browser tests run each form at 390, 768 and 1280 px → N/A — the test file above
+- [ ] Logic: the scroll rules read geometry only and never scroll → N/A — code reading
+- [ ] Limits: the field and scroll rules live outside `ui_measure.py`, and the tap probe in its own module → N/A — line counts under Verification
+- [ ] Delivery: failing tests first, review clean, Complete and hook work after the rebase onto a develop that holds #1241, one PR into develop, not merged or watched → N/A — delivery steps, results under Verification
 
 ## Baseline + execution
 
-Result: Passed
-Evidence: On `origin/develop` the four wrapped cases and the direct sage case failed (`[0, 0, 0] == [1, 1, 1]`), the select test failed (`['Any House Flat', 'Newest Oldest', 'One Two']` instead of the labels), and the region test failed once its select held an `aria-label` and options (`Any House Flat` was the mark). Every near miss passed. The existing tests passed before the edit.
-Execution: One builder in an isolated worktree, test first, one commit for each fault.
+Result: Pending
+Evidence: Pending
+Execution: one builder, on the #1241 head; #1017, then the scroll rules, then #994.
 
 ## Risks + recovery
 
-A page with a disabled filled button beside a filled one no longer gives `competing-buttons`. A grey button that steps 1.15 or more from its container beside a filled one now does. A page with one lone button in a chain of single-child wrappers is grouped at the first ancestor with more content, so two text-free card wrappers that hold only a button each count as one group. Recovery: revert the commits.
+Each finding refuses a head capture, so a false finding blocks screen work; near misses and a real-project count guard this. Recovery: revert the commits.
 
 ## ux_reference
 
@@ -60,11 +66,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Passed
-Evidence: Red first for every case (see Baseline). Focused after the last code change: `tests/test_ui_missed_faults.py` and `tests/test_look_reach_browser.py` (all cases, including the fieldset, `aria-disabled` and icon label cases); 200 passed across the missed faults, variants, quality, accent block, pages and reach browser files after the seat change; the static gates (format, lint, complexity, annotations, types, dead code, semgrep) clean. Reviews: four challenge rounds; round 1 and 2 fixed three findings (icon text in a label, fieldset disabled, `aria-disabled` ancestor), declined five; round 3 declined two; round 4 was clean on the head before this plan edit. The first full run found one regression of the seat change (the shared-edge case `centred-line-pushed-button`); the seat now serves only `competing-buttons`.
-E2E: N/A — the tests drive the real measure script in a real browser session on pages with the failing layouts, and no other user journey changes.
-Real service: N/A — no service is called.
-Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_ui_missed_faults.py`: its tonal pairs held both buttons in one parent and used a blue fill with high saturation, so neither a wrapper nor a muted tint was tried; and `tests/test_look_reach_browser.py` named its select by option text. Fix: group buttons across single-button wrappers, decide a pale fill by its step alone, name a select by its accessible name, and add pages for each.
-
-Delivery target: Merge
-Delivery: Pending — required remote proof.
+Result: Pending
+Evidence: Pending
+E2E: N/A — agent tool command with no user journey; the browser tests run the real measure script in a real browser.
+Real service: N/A — the change calls no outside service.
