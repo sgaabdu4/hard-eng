@@ -28,6 +28,7 @@ from ci_jobs import (
     language_filter,
     language_groups,
     merging_in_workflow,
+    shard_scope,
 )
 from dart_boundaries import (
     leave_out_copies,
@@ -391,13 +392,6 @@ def shard_command(
     return part_command(ROOT, group, gate, command, coverage, timeout)
 
 
-def shard_reports(group: Group, gate: Gate) -> None:
-    if gate.get("part"):
-        from shards import keep_reports
-
-        keep_reports(ROOT, group, gate)
-
-
 def remembered_output(
     group: Group,
     gate: Gate,
@@ -573,7 +567,10 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        shard_reports(group, gate)
+        if gate.get("part"):
+            from shards import keep_reports
+
+            keep_reports(ROOT, group, gate)
         unfixed = bool(
             scanner
             and report_path is not None
@@ -688,6 +685,13 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
+def _mark_shard(shard: str | None, proven: bool) -> None:
+    if shard:
+        from shards import mark_shard
+
+        mark_shard(ROOT, shard, proven)
+
+
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -728,10 +732,7 @@ def check(
         if proven_shard(ROOT):
             return 0
     elif proven_elsewhere(base, quick, languages if judging_job(shard) else None):
-        if shard:
-            from shards import mark_shard
-
-            mark_shard(ROOT, shard, True)
+        _mark_shard(shard, True)
         return 0
 
     with check_lock(ROOT) as lock:
@@ -764,14 +765,18 @@ def check(
         plan_stage, late = change_size.deferred_stage(
             ROOT, base, plan_stage, quick, verify_plan
         )
-        rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
-        changed_file_rules(rules[0], quick, verify_plan)
+        part = shard_scope(shard) == "part"
+        if part:
+            rules: tuple[set[str], list[str]] = (set(), [])
+        else:
+            rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+            changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings", "records")
         if shard != "merge":
             provision_tools(ROOT, groups, timeout)
-            if not quick:
+            if not quick and not part:
                 judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
@@ -784,10 +789,7 @@ def check(
         failed |= not quick and ci_duties(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick, static)
         record_pass(lock, ROOT, start, failed, groups)
-        if shard:
-            from shards import mark_shard
-
-            mark_shard(ROOT, shard, False)
+        _mark_shard(shard, False)
         return int(failed)
 
 
