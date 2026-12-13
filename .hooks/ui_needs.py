@@ -19,6 +19,7 @@ from local_ui_proof import (
     evidence_root,
     local_visible_context,
 )
+from native_ui import is_native_metadata
 from project_files import keeping
 from ui_plan_owner import (
     owner_lines,
@@ -195,14 +196,19 @@ def _native_only_plan(
 ) -> bool:
     if not vis_owners:
         return False
-    owned = vis_owners[name] or list(owner_lines(text, candidates))
-    if not owned or not is_native(owned, root):
+    owned_vis = vis_owners[name]
+    vis_set = set(owned_vis)
+    owned = list(dict.fromkeys((*owned_vis, *owner_lines(text, candidates))))
+    checked = [
+        file for file in owned if file in vis_set or not is_native_metadata(file, root)
+    ]
+    if not checked or not is_native(checked, root):
         return False
     covered = {
         file for other, files in vis_owners.items() if other != name for file in files
     }
     uncovered = [file for file in visible if file not in covered]
-    return not uncovered or uncovered == owned or is_native(uncovered, root)
+    return not uncovered or uncovered == checked or is_native(uncovered, root)
 
 
 def _web_plan_routes(
@@ -221,15 +227,14 @@ def _web_plan_routes(
     )
     web: dict[str, tuple[str, ...]] = {}
     unread: list[str] = []
-    with keeping("records"):
-        for name, routes in plan_routes.items():
-            if not routes and _native_only_plan(
-                root, name, active[name], vis_owners, visible, candidates
-            ):
-                continue
-            web[name] = routes
-            if not routes and (line := surface_line(active[name])) is not None:
-                unread.append(f"{name}: `{line}`")
+    for name, routes in plan_routes.items():
+        if not routes and _native_only_plan(
+            root, name, active[name], vis_owners, visible, candidates
+        ):
+            continue
+        web[name] = routes
+        if not routes and (line := surface_line(active[name])) is not None:
+            unread.append(f"{name}: `{line}`")
     if not unread:
         return web, None
     return (
