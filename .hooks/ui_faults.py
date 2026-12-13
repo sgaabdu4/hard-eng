@@ -48,7 +48,7 @@ const block = (SCALE.block || [])[0];
 const lastHeading = (el) => { const t = textParts(el).pop(), h = t && t.closest(HEADING); return h && el.contains(h) ? h : null; };
 const FIELDS = "input:not([type=button],[type=submit],[type=reset]),select,textarea,[role=textbox],[role=combobox],[role=searchbox]";
 const TYPED = "input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=hidden]),select,textarea";
-if (innerWidth < 768) for (const el of els) if (el.matches(FIELDS) && el.matches(TYPED) && !preview(el) && parseFloat(info.get(el).s.fontSize) < 15.95) report({ rule: "field-text", at: gist(el), px: px1(parseFloat(info.get(el).s.fontSize)) });
+if (innerWidth < 768) for (const el of els) if (el.matches(FIELDS) && el.matches(TYPED) && !preview(el) && parseFloat(info.get(el).s.fontSize) < 16) report({ rule: "field-text", at: gist(el), px: px1(parseFloat(info.get(el).s.fontSize)) });
 const nextBlock = (el) => {
   for (let n = el; n.parentElement; n = n.parentElement) {
     for (let k = n.nextElementSibling; k; k = k.nextElementSibling) if (info.has(k)) return stacked(k) ? k : null;
