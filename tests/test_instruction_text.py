@@ -332,20 +332,20 @@ def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pa
     guide = root / ".agents/skills/s/references/guide.md"
 
     guide.write_text(f"# Guide\n\n{old_long}\n{new_long}\n")
-    validate_rules(root, base, False, True)
+    validate_rules(root, base, full=False)
     with pytest.raises(ValueError) as refused:
-        validate_rules(root, base, True, True)
+        validate_rules(root, base, full=True)
     assert ".agents/skills/s/references/guide.md:4:" in str(refused.value)
     assert "600" in str(refused.value)
 
     guide.write_text(f"# Guide\n\n{new_long}\n")
-    validate_rules(root, base, True, True)
+    validate_rules(root, base, full=True)
 
     guide.write_text("# Guide\n\n" + ("short " * 40) + "\n" + ("short " * 40) + "\n")
-    validate_rules(root, base, True, True)
+    validate_rules(root, base, full=True)
 
     guide.write_text(f"# Guide\n\n{old_long}\n{FENCE}text\n{new_long}\n{FENCE}\n")
-    validate_rules(root, base, True, True)
+    validate_rules(root, base, full=True)
 
     (root / ".hooks").mkdir(parents=True, exist_ok=True)
     (root / ".hooks/hard-eng-source.json").write_text('{"skills": ["installed"]}\n')
@@ -355,4 +355,4 @@ def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pa
         "---\nname: installed\ndescription: Installed.\n---\n\nSee [rules](references/rules.md).\n"
     )
     installed_ref.write_text(f"# Rules\n\n{new_long}\n")
-    validate_rules(root, base, True, True)
+    validate_rules(root, base, full=True)
