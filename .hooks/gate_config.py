@@ -25,6 +25,7 @@ from project_files import (
     group_locks,
     json_text,
     keep,
+    kept_text,
     parse_project_text,
     project_names,
     read_project_file,
@@ -922,7 +923,9 @@ def load_groups(
     from plans import validate_documents
 
     validate_documents(root)
-    config = parse_config((root / "hard-eng.gates.json").read_text())
+    config = parse_config(kept_text(root / "hard-eng.gates.json"))
+    has_shipping = isinstance(config.get("shipping"), dict)
+    keep("records", ("has_shipping", str(root)), lambda: has_shipping)
     if config.get("scan_git_history", True) is not True:
         raise ValueError(
             "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "

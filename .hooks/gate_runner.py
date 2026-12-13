@@ -688,12 +688,13 @@ def check(
     from debt import checked_rules, judged_late, judging_job, refused_at_end
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
+    from project_files import kept_text
     from reports import quick_groups
 
     try:
         require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
-        config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+        config = parse_config(kept_text(ROOT / "hard-eng.gates.json"))
         if shard == "merge":
             from shards import proven_shard
 
