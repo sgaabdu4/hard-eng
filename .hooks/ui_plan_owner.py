@@ -9,7 +9,7 @@ from ui_proof import reference_problem
 PLAN_PATH_TOKEN = re.compile(
     r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+/?|[A-Za-z0-9_.-]+/"
 )
-SCOPE_LINE = re.compile(r"(?m)^(?:(?:Owners|Surface|Controls):|- \[[ x]\] ).*$")
+SCOPE_STARTS = ("Owners:", "Surface:", "Controls:", "- [ ] ", "- [x] ")
 
 
 def _names(line: str, name: str) -> bool:
@@ -22,7 +22,7 @@ def _names(line: str, name: str) -> bool:
 
 def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
     """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or an acceptance row), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
-    lines = SCOPE_LINE.findall(text)
+    lines = [line for line in text.splitlines() if line.startswith(SCOPE_STARTS)]
     return {
         name: line
         for name in visible
