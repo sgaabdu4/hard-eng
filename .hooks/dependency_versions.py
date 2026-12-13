@@ -11,6 +11,7 @@ from change_size import _is_dependency_file, _pin_file
 from project_files import (
     DEPENDENCY_LOCKS,
     MCP_FILES,
+    READ_LOCKS,
     REQUIREMENTS,
     SKILL_SUBMODULES,
     TABLE,
@@ -117,6 +118,8 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
     path, file = root / name, PurePosixPath(name).name
     pinned = name in MCP_FILES
     if not pinned and not _is_dependency_file(PurePosixPath(name)):
+        return False
+    if file in DEPENDENCY_LOCKS and file not in READ_LOCKS:
         return False
     old = base_blob(root, base, name)
     if old is None or not path.is_file():
