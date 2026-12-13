@@ -672,9 +672,10 @@ def whole_kinds(
             kinds.append((AI_RETRY_HEADER, retry_hits))
     from source_scan import reply_candidates
 
+    scan_all = changed is None or whole_scan(changed)
     scanned = (
         sources
-        if changed is None or whole_scan(changed)
+        if scan_all
         else [name for name in sorted(changed) if name not in skipped]
     )
     if own := reply_candidates(root, scanned, UNOWNED, texts):
@@ -688,11 +689,36 @@ def whole_kinds(
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
-    if any(name.startswith(".agents/plugins/") for name in texts):
+    has_plugins = any(name.startswith(".agents/plugins/") for name in texts)
+    if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
+    if (
+        has_plugins
+        or ".mcp.json" in texts
+        or ".codex/config.toml" in texts
+        or ".agents/mcp_config.json" in texts
+    ) and (
+        scan_all
+        or (
+            changed is not None
+            and (
+                ".mcp.json" in changed
+                or ".codex/config.toml" in changed
+                or ".agents/mcp_config.json" in changed
+                or (
+                    has_plugins
+                    and any(name.startswith(".agents/plugins/") for name in changed)
+                )
+            )
+        )
+    ):
+        from agy_plugins import MCP_DRIFT_HEADER, mcp_drift_hits
+
+        if drift_hits := mcp_drift_hits(texts):
+            kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
         kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
