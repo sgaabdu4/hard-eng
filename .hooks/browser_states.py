@@ -22,19 +22,19 @@ def read_steps(steps: object, where: str) -> list[list[str]]:
         raise ValueError(
             f"{where}: steps must be a list of at most {MAX_NOTED_STEPS} steps"
         )
+    read: list[list[str]] = []
     for step in steps:
-        if not (
-            isinstance(step, list)
-            and len(step) == 2
-            and step[0] in STEP_VERBS
-            and isinstance(step[1], str)
-            and step[1]
-        ):
-            raise ValueError(
-                f'{where}: a step is click or wait with one selector, such as ["click", "#open"] '
-                f'or ["wait", "#dialog"], not {json.dumps(step)}'
-            )
-    return steps
+        match step:
+            case ["wait", int(wait)] if not isinstance(wait, bool) and wait >= 0:
+                read.append(["wait", str(wait)])
+            case [str(verb), str(target)] if verb in STEP_VERBS and target:
+                read.append([verb, target])
+            case _:
+                raise ValueError(
+                    f'{where}: a step is click or wait with one selector, such as ["click", "#open"], '
+                    f'["wait", "#dialog"] or ["wait", 600], not {json.dumps(step)}'
+                )
+    return read
 
 
 def read_json(path: str, kind: str) -> object:
@@ -64,31 +64,37 @@ def read_states(path: str) -> list[Page]:
         if not isinstance(url, str) or not url:
             raise ValueError(f"{path}: page {name} needs a url")
         pages.append(
-            Page(name, url, read_steps(found.get("steps", []), f"{path}: page {name}"))
+            Page(name, url, read_steps(found.get("steps"), f"{path}: page {name}"))
         )
     return pages
 
 
 def replay_page(path: str) -> Page:
     record = read_json(path, "capture record")
-    replay = record.get("replay") if isinstance(record, dict) else None
+    found = record if isinstance(record, dict) else {}
+    replay, image = found.get("replay"), found.get("image")
     if not isinstance(replay, dict) or not isinstance(url := replay.get("url"), str):
         raise TypeError(
-            f"{path} has no replay: only a `browser capture` record keeps one; "
-            "capture the page again with its url or a states file"
+            f"{path} has no replay: only a `browser capture` record keeps one, and not when "
+            "its URL held a password, a secret or an email; capture the page again with its "
+            "url or a states file"
         )
-    name, _, width = Path(path).stem.rpartition("-")
+    name, _, width = Path(str(image)).stem.rpartition("-")
     if not name or not width.isdigit():
-        raise ValueError(f"{path} is not named <name>-<width>.json")
-    return Page(name, url, read_steps(replay.get("steps", []), path))
+        raise ValueError(f"{path} names no <name>-<width>.png image")
+    return Page(name, url, read_steps(replay.get("steps"), path))
 
 
 def pages_of(args: argparse.Namespace) -> list[Page]:
+    if (args.states or args.again) and args.name:
+        raise ValueError(
+            "--name works only with a url: a states file names each page, and a record keeps its name"
+        )
     if args.states:
         return read_states(args.states)
     if args.again:
         return [replay_page(args.again)]
-    return [Page(args.name, args.url, [])]
+    return [Page(args.name or "capture", args.url, [])]
 
 
 def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) -> None:
@@ -101,12 +107,17 @@ def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) ->
 
 
 def keep_replay(images: list[Path], page: Page) -> None:
+    from urllib.parse import urlsplit
+
     from ui_measure import recorded_route
 
+    parts = urlsplit(page.url)
+    if parts.username or parts.password or recorded_route(page.url) != page.url:
+        return
     for image in images:
         record = image.with_suffix(".json")
         payload = json.loads(record.read_text())
-        payload["replay"] = {"url": recorded_route(page.url), "steps": page.steps}
+        payload["replay"] = {"url": page.url, "steps": page.steps}
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
