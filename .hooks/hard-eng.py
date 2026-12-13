@@ -40,6 +40,12 @@ if __name__ == "__main__":
         from agent_hooks import handle_event
 
         raise SystemExit(handle_event(root, a[0], a[1]))
+    if a[:1] == ["mistakes"]:
+        from pathlib import Path
+
+        from mistakes import mistakes_command
+
+        raise SystemExit(mistakes_command(Path(__file__).resolve().parents[1], a[1:]))
     from gate_runner import run
 
     run()
