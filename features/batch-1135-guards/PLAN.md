@@ -18,7 +18,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/plan_hotfix.py` (`own_problems`, `hotfix_problem`, the hotfix's span).
-Same cause: `plan_hotfix.own_problems` measured every change from the branch point, so commits stacked after the hotfix counted as the hotfix's; the fix ends the hotfix's span at its newest commit that touches the plan or a file its steps name. Searched `own_problems` and `_size` in `.hooks`; only `hotfix_problem` calls them.
+Same cause: `plan_hotfix.own_problems` measured every change from the branch point, so commits stacked after the hotfix counted as the hotfix's; the fix ends the hotfix's span before the first later commit that adds another plan, since stacked work starts with its own plan; a later commit with no plan of its own stays the hotfix's. Searched `own_problems` and `_size` in `.hooks` and `tests`; only `hotfix_problem` calls them.
 Single source: the hotfix's files → the plan's step lines (`named_files`).
 
 ## Decisions + authorization
@@ -42,7 +42,7 @@ Execution: one builder on `fix/batch-1135-guards` from origin/develop in the reu
 
 ## Risks + recovery
 
-- A hotfix's work committed after a stacked feature that touches none of its named files falls outside its span; its own next commit to a named file extends the span again. Recovery: revert the commits.
+- Hotfix work committed after a stacked plan falls outside the hotfix's span and counts as the stacked work. Recovery: revert the commits.
 
 ## ux_reference
 
