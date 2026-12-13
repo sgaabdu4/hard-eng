@@ -1,6 +1,8 @@
 """The local `pr-text --body-file` command: text rules always, the UI evidence form only for a PR into the shipping base."""
 
+import io
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -110,3 +112,8 @@ def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
     )
     assert problem is not None
     assert problem.startswith("UI changes require distinct Before and After")
+    (folder / "after.png").write_bytes(b"png")
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_VALID + pair))
+    assert pr_text_command(root, body_file="-", base="HEAD") == 1
+    assert "UI changes require distinct Before and After" in capsys.readouterr().err
