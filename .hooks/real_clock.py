@@ -84,7 +84,8 @@ POSITIONAL_SELECTOR_HEADER = (
     "accessible name, label or data attribute, not by DOM position, hashed CSS-module "
     "class name or screen coordinates. Replace it; never suppress it."
 )
-SELECTOR_VALUE_MARKS = (":nth-", "xpath=", "//", "__", "._")
+SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
+XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //")
 SELECTOR_CALL_HINTS = (
     "locator",
     "frameLocator",
@@ -95,11 +96,14 @@ SELECTOR_CALL_HINTS = (
     "find_element",
     "findElement",
     "cssSelector",
-    "xpath",
+    "By.xpath",
     "cy",
     "closest",
     "matches",
     ".find",
+    ".click",
+    ".hover",
+    "evaluate",
     "$",
 )
 PLAYWRIGHT_TAIL = (
@@ -615,9 +619,10 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         if kind == "dart"
         else ("mouse" in text and "click" in text)
     )
-    has_selector = any(mark in text for mark in SELECTOR_VALUE_MARKS) and any(
-        hint in text for hint in SELECTOR_CALL_HINTS
+    has_value = any(mark in text for mark in SELECTOR_DIRECT_MARKS) or (
+        "[" in text and any(mark in text for mark in XPATH_OPEN_MARKS)
     )
+    has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
     if not has_click and not has_selector:
         return []
     from positional_selectors import positional_selector_hits as find_hits
@@ -634,24 +639,16 @@ def real_clock_kinds(
         for name in sorted(sources)
         if not name.startswith(UNOWNED) and PurePosixPath(name).suffix in CLOCK_SUFFIXES
     ]
-    clock = [
-        hit
-        for name, test in names
-        if test
-        for hit in clock_hits(name, texts[name], partial(shared_fixtures, texts, name))
-    ]
-    waits = [
-        hit
-        for name, test in names
-        if test or is_e2e_test(name)
-        for hit in wait_hits(name, texts[name])
-    ]
-    selectors = [
-        hit
-        for name, test in names
-        if test or is_e2e_test(name)
-        for hit in positional_selector_hits(name, texts[name])
-    ]
+    clock: list[str] = []
+    waits: list[str] = []
+    selectors: list[str] = []
+    for name, test in names:
+        text = texts[name]
+        if test:
+            clock.extend(clock_hits(name, text, partial(shared_fixtures, texts, name)))
+        if test or is_e2e_test(name):
+            waits.extend(wait_hits(name, text))
+            selectors.extend(positional_selector_hits(name, text))
     return [
         (header, hits)
         for header, hits in (
