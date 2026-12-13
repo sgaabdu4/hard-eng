@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 STEP_VERBS = frozenset({"click", "wait"})
-CSS_ESC = r"\\(?:[0-9a-fA-F]{1,6}[ \t\r\n\f]?|.)"
+CSS_ESC = r"\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|.)"
 ATTR_STEP = re.compile(
     rf"\[\s*((?:{CSS_ESC}|[^\s=~|^$*\]])+)\s*[~|^$*]?=\s*(?:\"((?:{CSS_ESC}|[^\"\\])*)\"|'((?:{CSS_ESC}|[^'\\])*)'|((?:{CSS_ESC}|[^\s\]])+))"
 )
 QUOTED_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'')
-CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}\s?|.)")
+CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|.)")
 
 
 class Page(NamedTuple):
