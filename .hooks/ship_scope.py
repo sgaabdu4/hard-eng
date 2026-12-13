@@ -182,10 +182,14 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         raise ShippingError(
             "shipping plan failed native Complete validation"
         ) from error
-    targets = DELIVERY_TARGET_LINE.findall(sections["Verification"])
-    if len(targets) != 1:
+    if (target := _verification_target(sections["Verification"])) is None:
         raise ShippingError(ONE_TARGET)
-    return resolved_plan, targets[0]
+    return resolved_plan, target
+
+
+def _verification_target(verification: str) -> str | None:
+    targets = DELIVERY_TARGET_LINE.findall(verification)
+    return targets[0] if len(targets) == 1 else None
 
 
 def target_problem(target: str, delivery: list[Delivery]) -> str | None:
@@ -196,13 +200,24 @@ def target_problem(target: str, delivery: list[Delivery]) -> str | None:
     return None
 
 
-def plan_target_problem(root: Path, verification: str) -> str | None:
+def plan_target_problem(
+    root: Path, verification: str, *, required: bool = True
+) -> str | None:
     """Why the delivery target in a plan's Verification does not fit the shipping policy."""
-    targets = DELIVERY_TARGET_LINE.findall(verification)
-    if len(targets) != 1:
+    if not required:
+        try:
+            policy = load_policy(root, required=False)
+        except ShippingError:
+            return None
+        if policy is None:
+            return None
+        if (target := _verification_target(verification)) is None:
+            return ONE_TARGET
+        return target_problem(target, policy["delivery"])
+    if (target := _verification_target(verification)) is None:
         return ONE_TARGET
     policy = load_policy(root)
-    return None if policy is None else target_problem(targets[0], policy["delivery"])
+    return None if policy is None else target_problem(target, policy["delivery"])
 
 
 def ship_size(root: Path, hotfix: str | None = None) -> tuple[bool, str]:

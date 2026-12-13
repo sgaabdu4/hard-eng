@@ -647,14 +647,28 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
-def _validate_shipping(root: Path, path: Path, status: str) -> None:
+def _validate_shipping(
+    root: Path, path: Path, status: str, *, edited: bool = True
+) -> None:
+    if status not in {"Ready", "Complete"}:
+        return
     content = path.read_text()
-    if status in {"Ready", "Complete"} and DELIVERY_TARGET_FIELD.search(content):
-        from ship_scope import plan_target_problem
+    has_field = bool(DELIVERY_TARGET_FIELD.search(content))
+    if not has_field:
+        config = root / "hard-eng.gates.json"
+        if (
+            status != "Complete"
+            or not edited
+            or not config.is_file()
+            or '"shipping"' not in config.read_text()
+            or not touched_since_update(path)
+        ):
+            return
+    from ship_scope import plan_target_problem
 
-        verification = plan_sections(content)["Verification"]
-        if problem := plan_target_problem(root, verification):
-            raise ValueError(problem)
+    verification = plan_sections(content)["Verification"]
+    if problem := plan_target_problem(root, verification, required=has_field):
+        raise ValueError(problem)
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
@@ -678,7 +692,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
                     "acceptance names unknown, retired or untested requirements: "
                     + ", ".join(untested)
                 )
-        _validate_shipping(root, path, status)
+        _validate_shipping(root, path, status, edited=edited)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
     return status
