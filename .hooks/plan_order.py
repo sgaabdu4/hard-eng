@@ -310,57 +310,22 @@ def _dart_history_texts(
         out[commit.sha] = None if touch.status == "D" else cur
         if idx == 0:
             break
-        if touch.status == "D" or cur is not None:
-            new_lines = [] if touch.status == "D" or cur is None else cur.splitlines()
+        new_lines: list[str] | None = (
+            []
+            if touch.status == "D"
+            else (cur.splitlines() if cur is not None else None)
+        )
+        if new_lines is not None:
             prev = _reconstruct_old_lines("\n".join(touch.patch), new_lines)
             cur = "\n".join(prev) if prev is not None else None
     return out
 
 
-def _commit_visible_screen(
-    root: Path,
-    patterns: list[str],
-    commit: Commit,
-    text_for: Callable[[Commit, str], str | None],
-) -> str | None:
-    from flutter_screens import resolve_dart_pending
-    from ui_proof import Change, _classify_visible, matches
-    from ui_rules import is_theme_path
-
-    sha = commit.sha
-    pending_names: list[str] = []
-    pending_items = []
-    first_known: str | None = None
-    for name, touch in sorted(commit.files.items()):
-        if not matches(name, patterns):
-            continue
-        result = _classify_visible(
-            Change(name, "\n".join(touch.patch) or None, text_for(commit, name)),
-            True,
-        )
-        if isinstance(result, tuple):
-            if result[0]:
-                first_known = name
-                break
-        else:
-            pending_names.append(name)
-            pending_items.append(result)
-    if pending_items:
-        resolved = resolve_dart_pending(
-            root,
-            pending_items,
-            is_theme_path,
-            lambda rel: _held(root, sha, rel),
-        )
-        for name, (visible, _) in zip(pending_names, resolved, strict=True):
-            if visible:
-                return name
-    return first_known
-
-
 def _screen_change(
     root: Path, patterns: list[str], commits: Sequence[Commit]
 ) -> Callable[[Commit], str | None]:
+    from ui_proof import Change, is_visible, matches
+
     dart_cache: dict[str, dict[str, str | None]] = {}
 
     def text_for(commit: Commit, name: str) -> str | None:
@@ -376,7 +341,27 @@ def _screen_change(
             dart_cache[name] = _dart_history_texts(root, commits, name)
         return dart_cache[name].get(commit.sha)
 
-    return lambda commit: _commit_visible_screen(root, patterns, commit, text_for)
+    def shown(commit: Commit) -> str | None:
+        sha = commit.sha
+        return next(
+            (
+                name
+                for name, touch in sorted(commit.files.items())
+                if matches(name, patterns)
+                and is_visible(
+                    Change(
+                        name,
+                        "\n".join(touch.patch) or None,
+                        text_for(commit, name),
+                    ),
+                    root,
+                    lambda rel: _held(root, sha, rel),
+                )
+            ),
+            None,
+        )
+
+    return shown
 
 
 def autonomous_problem(

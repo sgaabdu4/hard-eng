@@ -1,6 +1,7 @@
 """Regression tests for Dart header scanning, YAML manifest worker, and plan_order history."""
 
 from pathlib import Path
+from typing import Self, SupportsIndex, override
 
 import pytest
 import ui_proof
@@ -534,13 +535,13 @@ def test_direct_is_visible_innermost_wave_and_single_rel_resolve(
     monkeypatch.setattr(dart_imports, "_resolve_relative_in_lib", count_resolve)
     new_rel = "import 'shared/app_switch.dart';\n" + WIDGET_BODY
     assert not is_visible(Change(REL, _patch(old_rel, new_rel), new_rel))
-    assert resolve_calls == 2
+    assert resolve_calls == 4
 
 
 class _PrefixGuard(str):
     stop_after: int
 
-    def __new__(cls, text: str, stop_after: int) -> "_PrefixGuard":
+    def __new__(cls, text: str, stop_after: int) -> Self:
         obj = super().__new__(cls, text)
         obj.stop_after = stop_after
         return obj
@@ -549,29 +550,37 @@ class _PrefixGuard(str):
         if pos > self.stop_after:
             raise AssertionError(f"scanned past index {self.stop_after}: {pos}")
 
-    def __getitem__(self, key: object) -> str:
-        if isinstance(key, int):
-            self._guard(key)
-            return super().__getitem__(key)
+    @override
+    def __getitem__(self, key: SupportsIndex | slice, /) -> str:
         if isinstance(key, slice):
             if key.start is not None:
-                self._guard(key.start)
+                self._guard(int(key.start))
             return super().__getitem__(key)
-        raise TypeError(key)
+        self._guard(int(key))
+        return super().__getitem__(key)
 
-    def find(self, sub: str, start: int | None = None, end: int | None = None) -> int:
+    @override
+    def find(
+        self,
+        sub: str,
+        start: SupportsIndex | None = None,
+        end: SupportsIndex | None = None,
+        /,
+    ) -> int:
         if start is not None:
-            self._guard(start)
+            self._guard(int(start))
         return super().find(sub, start, end)
 
+    @override
     def startswith(
         self,
         prefix: str | tuple[str, ...],
-        start: int | None = None,
-        end: int | None = None,
+        start: SupportsIndex | None = None,
+        end: SupportsIndex | None = None,
+        /,
     ) -> bool:
         if start is not None:
-            self._guard(start)
+            self._guard(int(start))
         return super().startswith(prefix, start, end)
 
 

@@ -51,29 +51,54 @@ def load_manifest_names(
     }
 
 
+def _resolve_pending_wave(
+    root: Path,
+    unresolved: list[tuple[int, "DartPending"]],
+    names: dict[str, str | None],
+    depth: int,
+    out: list["tuple[bool, bool] | DartPending"],
+    is_theme: Callable[[str], bool],
+    fetch: Callable[[str], str | None] | None,
+) -> list[tuple[int, "DartPending"]]:
+    from dart_imports import finish_dart_pending
+
+    wave = [
+        item.pubspecs[depth]
+        for _, item in unresolved
+        if depth < len(item.pubspecs) and item.pubspecs[depth] not in names
+    ]
+    if wave:
+        names.update(load_manifest_names(root, wave, fetch))
+    still: list[tuple[int, DartPending]] = []
+    for idx, item in unresolved:
+        settled = depth + 1 >= len(item.pubspecs) or (
+            depth < len(item.pubspecs) and names.get(item.pubspecs[depth]) is not None
+        )
+        if settled:
+            out[idx] = finish_dart_pending(item, names, is_theme)
+        else:
+            still.append((idx, item))
+    return still
+
+
 def resolve_dart_pending(
-    root: Path | None,
+    root: Path,
     staged: Sequence["tuple[bool, bool] | DartPending"],
     is_theme: Callable[[str], bool],
     fetch: Callable[[str], str | None] | None = None,
 ) -> list[tuple[bool, bool]]:
-    """Finish deferred Dart checks by gathering and parsing required manifests once."""
+    """Finish deferred Dart checks by gathering required manifests innermost-first."""
     out: list[tuple[bool, bool] | DartPending] = list(staged)
-    pending = [
+    unresolved = [
         (idx, item) for idx, item in enumerate(out) if not isinstance(item, tuple)
     ]
-    if pending:
-        from dart_imports import finish_dart_pending
-
-        names = (
-            load_manifest_names(
-                root, (pub for _, item in pending for pub in item.pubspecs), fetch
-            )
-            if root is not None
-            else None
+    names: dict[str, str | None] = {}
+    depth = 0
+    while unresolved:
+        unresolved = _resolve_pending_wave(
+            root, unresolved, names, depth, out, is_theme, fetch
         )
-        for idx, item in pending:
-            out[idx] = finish_dart_pending(item, names, is_theme)
+        depth += 1
     return [item for item in out if isinstance(item, tuple)]
 
 
@@ -156,18 +181,25 @@ def _skip_quoted(text: str, pos: int, length: int) -> int:
     return pos + 1 if pos < length and text[pos] == quote else pos
 
 
-def _skip_triple(text: str, pos: int, length: int) -> tuple[int, bool]:
+def _skip_triple(
+    text: str, pos: int, length: int, line: int, target_line: int
+) -> tuple[int, int]:
     triple = text[pos : pos + 3]
     raw_str = pos > 0 and text[pos - 1] == "r"
     pos += 3
     while pos < length:
-        if not raw_str and text[pos] == "\\":
+        ch = text[pos]
+        if not raw_str and ch == "\\" and pos + 1 < length and text[pos + 1] != "\n":
             pos += 2
         elif text.startswith(triple, pos):
-            return pos + 3, True
+            return pos + 3, line
         else:
             pos += 1
-    return length, False
+            if ch == "\n":
+                line += 1
+                if line >= target_line:
+                    return -1, line
+    return -1, line
 
 
 def _skip_header_span(
@@ -183,9 +215,7 @@ def _skip_header_span(
         nxt = line + text.count("\n", pos, end)
         return (-1, line) if nxt >= target_line else (end, nxt)
     if text.startswith(("'''", '"""'), pos):
-        end, closed = _skip_triple(text, pos, length)
-        nxt = line + text.count("\n", pos, end)
-        return (end, nxt) if closed and nxt < target_line else (-1, line)
+        return _skip_triple(text, pos, length, line, target_line)
     if text[pos] in {"'", '"'}:
         return _skip_quoted(text, pos, length), line
     return None

@@ -39,15 +39,7 @@ _DirectiveShape = tuple[
     tuple[_Combinator, ...],
     tuple[_CondKey, ...],
 ]
-_DirectiveKey = tuple[
-    str,
-    tuple[tuple[str, ...], ...],
-    bool,
-    str,
-    tuple[_Combinator, ...],
-    tuple[_CondKey, ...],
-    tuple[str, ...],
-]
+_DirectiveKey = tuple[_DirectiveShape, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -74,7 +66,7 @@ class _Directive:
     prefix: str
     combinators: tuple[_Combinator, ...]
 
-    def key(self) -> _DirectiveKey:
+    def shape(self) -> _DirectiveShape:
         return (
             self.kind,
             self.metadata,
@@ -82,8 +74,10 @@ class _Directive:
             self.prefix,
             self.combinators,
             self.conds,
-            tuple(_canonical_uri_key(uri) for uri in self.uris),
         )
+
+    def key(self) -> _DirectiveKey:
+        return (self.shape(), tuple(_canonical_uri_key(uri) for uri in self.uris))
 
 
 def _decode_string(raw: str) -> str | None:
@@ -544,17 +538,6 @@ def _parse_dart_file(
     return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
-def _directive_shape(item: _Directive) -> _DirectiveShape:
-    return (
-        item.kind,
-        item.metadata,
-        item.deferred,
-        item.prefix,
-        item.combinators,
-        item.conds,
-    )
-
-
 def _active_side_slots(
     raw_removed: Sequence[_Directive], raw_added: Sequence[_Directive]
 ) -> tuple[
@@ -562,12 +545,12 @@ def _active_side_slots(
     list[tuple[_DirectiveShape, int, str]],
 ]:
     removed_slots = Counter(
-        (_directive_shape(item), idx, uri)
+        (item.shape(), idx, uri)
         for item in raw_removed
         for idx, uri in enumerate(item.uris)
     )
     added_slots = Counter(
-        (_directive_shape(item), idx, uri)
+        (item.shape(), idx, uri)
         for item in raw_added
         for idx, uri in enumerate(item.uris)
     )
@@ -598,9 +581,11 @@ def _collect_side_uri_sets(
             inner = _resolve_relative_in_lib(uri, bases[0])
             resolved = [
                 path
-                for base in bases
+                for base in bases[1:]
                 if (path := _resolve_relative_in_lib(uri, base)) is not None
             ]
+            if inner is not None:
+                resolved.append(inner)
             if resolved:
                 rel_idx.add((shape, idx, name))
                 rel_sub.update(resolved)
@@ -681,7 +666,6 @@ def _check_directives(
     old_directives: list[_Directive],
     new_directives: list[_Directive],
     file_path: str,
-    packages: _Packages | None,
     defer_manifests: bool,
 ) -> (
     bool | tuple[tuple[str, ...], tuple[_Directive, ...], tuple[_Directive, ...], bool]
@@ -696,10 +680,9 @@ def _check_directives(
     needs_owner, potential_swap, base_dirs = _owner_requirement(
         raw_removed, raw_added, file_path
     )
-    if needs_owner and packages is None and defer_manifests:
+    if needs_owner and defer_manifests:
         return base_dirs, tuple(raw_removed), tuple(raw_added), potential_swap
-    owner = _owning_package(file_path, packages) if needs_owner else None
-    return _finish_directives(raw_removed, raw_added, base_dirs, owner, potential_swap)
+    return _finish_directives(raw_removed, raw_added, base_dirs, None, potential_swap)
 
 
 def _fallback_dart_visible(
@@ -750,7 +733,6 @@ def dart_patch_check(
     file_path: str,
     is_theme: Callable[[str], bool],
     *,
-    packages: _Packages | None = None,
     defer_manifests: bool = False,
 ) -> tuple[bool, bool] | DartPending | None:
     """Classify a unified Dart patch over `text` once: `(visible, dart_uri_only)`, `DartPending`, or `None` when reconstruction fails."""
@@ -771,7 +753,7 @@ def dart_patch_check(
         new_lib, new_directives, new_body = new_parsed
         if old_lib == new_lib and old_body == new_body:
             checked = _check_directives(
-                old_directives, new_directives, file_path, packages, defer_manifests
+                old_directives, new_directives, file_path, defer_manifests
             )
             if checked is True:
                 return False, True
