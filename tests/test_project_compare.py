@@ -544,6 +544,12 @@ TABLE_CASES = [
     ),
     ("not-run-timeout", side(0, PASS_LINT), side(0, PASS_LINT, sleep=10.0), "not run"),
     ("not-run-provision-failure", side(1, PROV_ERR), side(1, PROV_ERR), "not run"),
+    (
+        "not-run-missing-bun",
+        side(1, ["Hard Eng: Hard Eng installs its tools with Bun: install Bun"]),
+        side(1, ["Hard Eng: Hard Eng installs its tools with Bun: install Bun"]),
+        "not run",
+    ),
 ]
 
 
@@ -869,6 +875,15 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
                     "    assert (s / '.hooks/update.py').is_file()",
                     "    assert (o / '.hooks/update.py').is_file()",
                     f"    assert os.environ['GIT_CONFIG_GLOBAL'] == {str(isolated_cfg)!r}",
+                    "    (Path(td) / 'tool_setup.py').write_text(",
+                    "        'called = []\\n'",
+                    "        'def use_installed_tools(b, s, e, t): called.append(b); return True\\n'",
+                    "        'def provision_latest(b, s, e, t): raise RuntimeError(\"bun pm view\")\\n'",
+                    "    )",
+                    "    sys.path.insert(0, td)",
+                    "    import tool_setup",
+                    "    tool_setup.provision_latest(['gitleaks'], Path(td), {}, 5.0)",
+                    "    assert tool_setup.called == [['gitleaks']]",
                 ]
             ),
         ],
