@@ -84,6 +84,7 @@ def main() -> int:
             "leaked_secret": any("secret-tok" in v for v in os.environ.values()),
             "pack_seen": (tmp / "hard-eng-packs/p/ok.json").is_file(),
             "uv_seen": (tmp / "hard-eng-tools/uv-cache/ok").is_file(),
+            "dep_uv_seen": (tmp / "hard-eng-tools/dep-uv-cache/dep-only").is_file(),
             "bun_seen": (tmp / "hard-eng-tools/bun/cache/ok").is_file(),
             "shared_data_seen": (tmp / "hard-eng-tools/shared/mise/data/ok").is_file(),
             "shared_native_seen": (tmp / "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok").is_file(),
@@ -110,7 +111,7 @@ def main() -> int:
         }}
         with open(record_path, "a") as out: out.write(json.dumps(entry) + "\\n")
         if os.environ.get("FAKE_PRUNE_CACHE") == "1":
-            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok", "hard-eng-tools/bun/cache/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-packs/p/ok.json"):
+            for rel in ("hard-eng-tools/shared/pinned-mise-launcher/1.0.0", f"hard-eng-tools/checkouts/{{ch}}/mise-launcher/1.0.0", "hard-eng-tools/shared/mise/data/ok", "hard-eng-tools/shared/mise/data/installs/gitleaks/1.0.0/ok", "hard-eng-tools/bun/cache/ok", "hard-eng-tools/uv-cache/ok", "hard-eng-tools/dep-uv-cache/dep-only", "hard-eng-packs/p/ok.json"):
                 v = tmp / rel
                 shutil.rmtree(v, ignore_errors=True) if v.is_dir() and not v.is_symlink() else v.unlink(missing_ok=True)
     if os.environ.get("FAKE_BUN_OK") == "1":
@@ -741,11 +742,14 @@ def check_runner_and_hidden_caches(
 ) -> None:
     rt = tmp_path / "runner-tmp"
     tools = rt / "hard-eng-tools"
+    dep_uv = tmp_path / "donor-uv-cache"
     fake_uv = tools / "mise/data/installs/uv/0.12.0/bin/uv"
     r_sentinels = [
         tools / "pinned-mise-launcher/1.0.0/ok",
         tools / "native/mise/data/installs/gitleaks/1.0.0/ok",
         tools / "bun/cache/ok",
+        tools / "uv-cache/ok",
+        dep_uv / "dep-only",
         fake_uv,
     ]
     for path in r_sentinels:
@@ -761,6 +765,7 @@ def check_runner_and_hidden_caches(
         ("MISE_CACHE_DIR", str(tools / "mise/cache")),
         ("MISE_STATE_DIR", str(tools / "mise/state")),
         ("BUN_INSTALL_CACHE_DIR", str(tools / "bun/cache")),
+        ("UV_CACHE_DIR", str(dep_uv)),
     ):
         monkeypatch.setenv(k, v)
     check_log.write_text("")
@@ -779,6 +784,9 @@ def check_runner_and_hidden_caches(
     assert rh["shared_launcher_seen"] and rh["shared_native_seen"]
     assert not rh["launcher_seen"]
     assert rh["bun_seen"] and rh["bun_cache"] == str(th / "bun/cache")
+    assert rh["dep_uv_seen"] and rh["uv_offline"] == "1"
+    assert rh["uv_cache"] == str(th / "dep-uv-cache")
+    assert rh["scanner_uv"] == str(th / "dep-uv-cache")
     hidden_tmp = tmp_path / ".hidden/tmp"
     hidden_tmp.mkdir(parents=True)
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
@@ -812,8 +820,6 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
     hook_file = tpl_hooks / "post-checkout"
     hook_file.write_text("#!/bin/sh\necho leaked-template-hook >&2\nexit 9\n")
     hook_file.chmod(0o755)
-    dep_uv = tmp_path / "dep-uv-cache"
-    dep_uv.mkdir()
     for key, value in (
         ("FAKE_CHECK_LOG", str(check_log)),
         ("FAKE_REAL_HOOKS", str(SOURCE / ".hooks")),
@@ -821,13 +827,12 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         ("GH_TOKEN", "sealed-test-token"),
         ("GITHUB_TOKEN", "sealed-test-token"),
         ("NO_PROXY", "github.com"),
-        ("UV_CACHE_DIR", str(dep_uv)),
         ("UV_PROJECT_ENVIRONMENT", str(tmp_path / "caller-venv")),
         ("VIRTUAL_ENV", str(tmp_path / "caller-venv")),
         ("GIT_TEMPLATE_DIR", str(tmp_path / "bad-template")),
     ):
         monkeypatch.setenv(key, value)
-    cleared = "RUNNER_TEMP HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR MISE_STATE_DIR MISE_DATA_DIR MISE_CACHE_DIR BUN_INSTALL_CACHE_DIR CI __MISE_DIFF"
+    cleared = "RUNNER_TEMP HARD_ENG_TOOLS_DIR HARD_ENG_NATIVE_DATA_DIR MISE_STATE_DIR MISE_DATA_DIR MISE_CACHE_DIR BUN_INSTALL_CACHE_DIR UV_CACHE_DIR CI __MISE_DIFF"
     for key in cleared.split():
         monkeypatch.delenv(key, raising=False)
     host_tmp = tmp_path / "host-tmp"
@@ -863,7 +868,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         )
         assert r["no_proxy"] is None and r["uv_env"] is None
         assert r["virtual_env"] is None and r["git_tpl"] is None
-        assert r["uv_offline"] is None and r["uv_cache"] == str(dep_uv)
+        assert r["uv_offline"] == "1" and r["uv_cache"] is None
         assert not r["uv_from_mise"] and r["mise_data"] is None
         assert r["scanner_uv"] == str(t / "uv-cache")
         assert r["bun_cache"] == str(t / "bun/cache")
@@ -929,11 +934,12 @@ def test_each_side_installs_and_checks_offline_with_its_own_tree(
     probe = f"""import os, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
-import forge, tool_setup as real_ts, update
+import forge, gate_cache, tool_setup as real_ts, update
 assert update.verified_revision('deadbeef' * 5) is True
 assert update.REPOSITORY == {source.resolve().as_uri()!r}
-assert real_ts.managed_command(['ruff', 'check', '.'])[:4] == ['uvx', '--offline', '--cache-dir', {sc_uv!r}]
-assert real_ts.managed_command(['uv', 'sync', '--locked']) == ['uv', 'sync', '--locked']
+assert '--cache-dir' not in real_ts.managed_command(['ruff', 'check', '.'])
+sg = real_ts.managed_command(['semgrep', 'scan', '.'])
+assert gate_cache.semgrep_launcher(sg, sg.index('scan')) is not None
 assert real_ts.scanner_uv_env()['UV_CACHE_DIR'] == {sc_uv!r} and real_ts.scanner_uv_env()['UV_OFFLINE'] == '1'
 assert os.environ['UV_CACHE_DIR'] == {dep_uv!r}
 with tempfile.TemporaryDirectory() as td:
@@ -945,11 +951,13 @@ with tempfile.TemporaryDirectory() as td:
     s, o = update.fetch_sources(p, {head!r}, {base!r})
     assert (s / '.hooks/update.py').is_file() and (o / '.hooks/update.py').is_file()
     assert os.environ['GIT_CONFIG_GLOBAL'] == {str(isolated_cfg)!r}
-    (p / 'tool_setup.py').write_text('called = []\\ndef use_installed_tools(b, s, e, t): called.append(b); return True\\ndef provision_latest(b, s, e, t): raise RuntimeError("bun")\\n')
+    (p / 'tool_setup.py').write_text('called = []\\ndef use_installed_tools(b, s, e, t): called.append(b); return True\\ndef provision_latest(b, s, e, t): raise RuntimeError("bun")\\ndef managed_command(c, d=None): return ["uvx", f"{{c[0]}}@latest", *c[1:]] if c[:1] == ["ruff"] else c\\n')
     sys.modules.pop('tool_setup', None); sys.path.insert(0, td)
     import tool_setup
     tool_setup.provision_latest(['gitleaks'], p, {{}}, 5.0)
     assert tool_setup.called == [['gitleaks']]
+    assert tool_setup.managed_command(['ruff', 'check', '.'])[:4] == ['uvx', '--offline', '--cache-dir', {sc_uv!r}]
+    assert tool_setup.managed_command(['uv', 'sync', '--locked']) == ['uv', 'sync', '--locked']
 """
     env = {
         **os.environ,
