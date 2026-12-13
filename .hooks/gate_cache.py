@@ -17,7 +17,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 from gate_config import Gate, Group, cached_role
-from gate_times import PART_RUNS, gate_key
+from gate_times import PART_RUNS, gate_key, gate_store
 
 FORMAT = 1
 HOOKS = Path(__file__).resolve().parent
@@ -29,9 +29,9 @@ CONFIG_FLAGS = frozenset({"--config", "-c", "-f"})
 JOB_FLAGS = frozenset({"--jobs", "-j"})
 UNNAMED_SCOPE = ("--pro", "--project-root", "--baseline-commit")
 MAX_EXCLUDE_BYTES = 200_000
-STORE_VARIABLE = "HARD_ENG_GATE_STORE"
 MAX_AGE_SECONDS = 14 * 86400
 KEPT_VERSIONS = 8
+TIMES_PREFIX = "hard-eng-gate-times."
 SITE = (
     "import sys, sysconfig; print(sysconfig.get_paths()['purelib']); print(sys.version)"
 )
@@ -75,25 +75,7 @@ def file_digest(path: Path) -> str:
 
 
 def store(root: Path) -> Path:
-    """The repository's folder in the kept folder that the runner names in HARD_ENG_GATE_STORE, so a new pull request reads what earlier ones passed; else a folder in the repository's own Git folder. The origin address names the repository, without a scheme or sign-in part."""
-    if kept := os.environ.get(STORE_VARIABLE):
-        origin = subprocess.run(
-            ["git", "config", "--get", "remote.origin.url"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
-        if origin:
-            name = (origin.partition("://")[2] or origin).rpartition("@")[2]
-            name = name.removesuffix("/").removesuffix(".git")
-            return Path(kept) / digest(name)[:16] / "gate-cache"
-    common = subprocess.check_output(
-        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=root,
-        text=True,
-    ).strip()
-    return Path(common) / "hard-eng" / "gate-cache"
+    return gate_store(root)
 
 
 def read_entry(path: Path, key: str) -> dict[str, object] | None:
@@ -121,7 +103,7 @@ def write_entry(path: Path, entry: dict[str, object]) -> None:
         os.replace(temporary, path)
         oldest = time.time() - MAX_AGE_SECONDS
         for old in path.parent.iterdir():
-            if old.stat().st_mtime < oldest:
+            if not old.name.startswith(TIMES_PREFIX) and old.stat().st_mtime < oldest:
                 old.unlink(missing_ok=True)
     except OSError:
         return

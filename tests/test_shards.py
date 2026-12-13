@@ -19,7 +19,7 @@ from ci_jobs import add_shard_option
 from conftest import SOURCE, commit, configure, gate, git
 from coverage_sources import python_coverage
 from gate_config import Gate, Group, affected_groups, validate_group
-from gate_times import gate_limit
+from gate_times import gate_limit, gate_times
 from process_group import passed_minutes
 from reports import completed_tests, junit_root, reported_skips
 from shards import (
@@ -375,7 +375,7 @@ def test_shard_time_does_not_shorten_the_full_gate_limit(
     runner: ModuleType, shard_project: Path
 ) -> None:
     assert run_part(runner, "2") is False
-    times = json.loads((shard_project / ".git/hard-eng-gate-times.json").read_text())
+    times = json.loads(gate_times(shard_project).read_text())
     assert list(times) == ["./tests@shard"]
     assert gate_limit(shard_project, "./tests", 900) == 900
 
