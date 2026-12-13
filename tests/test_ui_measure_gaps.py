@@ -101,6 +101,29 @@ FOLDS = {
         f"{HEAD_CSS}<ul role=tree><li role=treeitem aria-expanded=true><div class=head><span>Reports</span>{CHEVRON}</div></li></ul>",
         NONE,
     ),
+    "a-top-bar-menu-toggle": (
+        (
+            f"{HEAD_CSS}<header class=head><span>Dashboard</span>"
+            "<button aria-expanded=false aria-controls=menu aria-label=Menu>=</button></header>"
+            "<nav id=menu hidden><a href='#home'>Home</a></nav>"
+            "<script>const m = document.querySelector('[aria-controls=menu]'); m.addEventListener('click', () => { "
+            "const open = m.getAttribute('aria-expanded') === 'true'; m.setAttribute('aria-expanded', String(!open)); "
+            "document.getElementById('menu').hidden = open; });</script>"
+        ),
+        NONE,
+    ),
+    "a-sort-label-beside-a-dropdown": (
+        (
+            f"{HEAD_CSS}<div class=head style='position:relative'><span>Sort by</span>"
+            "<button class=sort aria-expanded=false>Newest</button>"
+            "<ul class=pop hidden style='position:absolute;top:40px;right:0'><li>Oldest</li></ul></div>"
+            f"<ul class=items>{ROWS}</ul>"
+            "<script>const s = document.querySelector('.sort'); s.addEventListener('click', () => { "
+            "const open = s.getAttribute('aria-expanded') === 'true'; s.setAttribute('aria-expanded', String(!open)); "
+            "document.querySelector('.pop').hidden = open; });</script>"
+        ),
+        NONE,
+    ),
 }
 ADDRESS_TITLE = (
     f"{HEAD_CSS}<section><div class=head><h2>Needs checking</h2>{CHEVRON}</div>{BODY}</section>{TOGGLE}"
