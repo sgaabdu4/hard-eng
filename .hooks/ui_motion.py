@@ -25,8 +25,16 @@ const readFrames = (rules) => {
 };
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 """
-MEDIA_STATE = "JSON.stringify([matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches])"
+MEDIA_STATE = r"""(() => {
+const state = [matchMedia("(prefers-color-scheme: dark)").matches, matchMedia("(prefers-reduced-motion: reduce)").matches];
+if (!state[1]) { const veil = document.createElement("style"); veil.id = "hard-eng-veil"; veil.textContent = "html{opacity:0!important}*,*::before,*::after{transition:none!important}"; document.head.append(veil); }
+return JSON.stringify(state);
+})()"""
+UNVEIL = 'document.getElementById("hard-eng-veil").remove()'
 REDUCED_JS = r"""(() => {
+const veil = document.getElementById("hard-eng-veil");
+if (veil) veil.remove();
+try {
 HIDE_JS
 KEYFRAMES_JS
 const MOVES = /^(transform|translate|scale|rotate)$/;
@@ -47,6 +55,7 @@ for (const a of document.getAnimations()) {
   if (el && judged(el) && a.effect.getKeyframes().some((k) => Object.keys(k).some((p) => MOVES.test(p)))) report(el);
 }
 return JSON.stringify(found);
+} finally { if (veil) document.head.append(veil); }
 })()"""
 MOTION_JS = r"""{
 const MO = MOTION_JSON;
@@ -180,4 +189,5 @@ def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, obje
     finally:
         if not already:
             require(run_tool(tool, folder, session, "set", "media", *scheme))
+            require(run_tool(tool, folder, session, "eval", UNVEIL))
     return json.loads(json.loads(reply))
