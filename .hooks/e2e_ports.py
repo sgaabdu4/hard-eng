@@ -106,12 +106,24 @@ NAME_LOOKUP_ASSIGN = re.compile(
     r"\b(?:(?:const|let|var)\s+)?([A-Za-z_$]\w*)\s*=[^\n;]*\b(?:pgrep|pidof)\b",
     re.IGNORECASE,
 )
+MULTILINE_PORT_LOOKUP = re.compile(
+    r"\b([A-Za-z_$]\w*)\s*=\s*['\"]?\$\([^)]{0,160}\b(?:lsof|ss|netstat|fuser)\b",
+    re.IGNORECASE,
+)
+MULTILINE_NAME_LOOKUP = re.compile(
+    r"\b([A-Za-z_$]\w*)\s*=\s*['\"]?\$\([^)]{0,160}\b(?:pgrep|pidof)\b",
+    re.IGNORECASE,
+)
 PLAIN_VAR_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_$]\w*)=")
 KILL_STMT = re.compile(
     r"\b(?:kill|taskkill)\b[^\n;&|]*|(?:process|os)\.kill\s*\([^)\n]*\)",
     re.IGNORECASE,
 )
 IDENT_RE = re.compile(r"[A-Za-z_$]\w*")
+DELEGATED_SCRIPT = re.compile(
+    r"\b(?:(?:npm|pnpm|yarn|bun)\s+run|(?:pnpm|yarn|bun))\s+([A-Za-z0-9:_-]+)\b"
+)
+CONTINUATION_END = frozenset({"|", "?", ":", "=", ",", "(", "+", "\\"})
 SCRIPT_TOKEN = re.compile(
     r"""['"]?([./A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+)['"]?"""
 )
@@ -182,6 +194,10 @@ def _is_stmt_boundary(text: str, index: int) -> bool:
     ch = text[index]
     if ch in (";", "}"):
         return True
+    if ch == "\n":
+        prev_start = text.rfind("\n", 0, index) + 1
+        prev_line = text[prev_start:index].rstrip(" \t\r")
+        return not prev_line or prev_line[-1] not in CONTINUATION_END
     if ch == "{":
         return text[index - 1 : index] != "$"
     if ch == "&":
@@ -347,6 +363,21 @@ def _command_port_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
     ]
 
 
+def _bind_listen_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
+    return [
+        hit
+        for match in FIXED_BIND_LISTEN.finditer(code)
+        if (port := match[1] or match[2])
+        and (
+            hit := _record_line_hit(
+                seen_lines,
+                line := line_of(code, match.start()),
+                f"{name}:{line} hard-codes server port {port}; read the port from an env var or a free-port helper",
+            )
+        )
+    ]
+
+
 def _port_hits_in_text(name: str, code: str, *, is_js: bool) -> list[str]:
     seen_lines: set[int] = set()
     hits = [
@@ -363,6 +394,7 @@ def _port_hits_in_text(name: str, code: str, *, is_js: bool) -> list[str]:
     ]
     if is_js:
         hits += _js_port_prop_hits(name, code, seen_lines)
+    hits += _bind_listen_hits(name, code, seen_lines)
     return hits + _command_port_hits(name, code, seen_lines)
 
 
@@ -390,21 +422,41 @@ def _tainted_kill_kind(line: str, tainted: dict[str, str]) -> str | None:
     )
 
 
-def _update_tainted_vars(line: str, tainted: dict[str, str]) -> None:
-    if (port_var := PORT_LOOKUP_ASSIGN.search(line)) and port_var[1] not in {
-        "kill",
-        "taskkill",
-        "process",
-        "os",
-    }:
+RESERVED_TAINT_NAMES = frozenset({"kill", "taskkill", "process", "os"})
+
+
+def _multiline_taint_map(code: str) -> dict[int, list[tuple[str, str]]]:
+    entries = [
+        (line_of(code, m.end()), m[1], "port")
+        for m in MULTILINE_PORT_LOOKUP.finditer(code)
+        if m[1] not in RESERVED_TAINT_NAMES
+    ] + [
+        (line_of(code, m.end()), m[1], "process name")
+        for m in MULTILINE_NAME_LOOKUP.finditer(code)
+        if m[1] not in RESERVED_TAINT_NAMES
+    ]
+    grouped: dict[int, list[tuple[str, str]]] = {}
+    for line_no, var, kind in entries:
+        grouped.setdefault(line_no, []).append((var, kind))
+    return grouped
+
+
+def _update_tainted_vars(
+    line_no: int,
+    line: str,
+    tainted: dict[str, str],
+    multiline_taints: dict[int, list[tuple[str, str]]],
+) -> None:
+    if extra := multiline_taints.get(line_no):
+        tainted.update(extra)
+    if (port_var := PORT_LOOKUP_ASSIGN.search(line)) and port_var[
+        1
+    ] not in RESERVED_TAINT_NAMES:
         tainted[port_var[1]] = "port"
         return
-    if (name_var := NAME_LOOKUP_ASSIGN.search(line)) and name_var[1] not in {
-        "kill",
-        "taskkill",
-        "process",
-        "os",
-    }:
+    if (name_var := NAME_LOOKUP_ASSIGN.search(line)) and name_var[
+        1
+    ] not in RESERVED_TAINT_NAMES:
         tainted[name_var[1]] = "process name"
         return
     if plain := PLAIN_VAR_ASSIGN.match(line):
@@ -412,9 +464,13 @@ def _update_tainted_vars(line: str, tainted: dict[str, str]) -> None:
 
 
 def _line_kill_hit(
-    name: str, line_no: int, line: str, tainted: dict[str, str]
+    name: str,
+    line_no: int,
+    line: str,
+    tainted: dict[str, str],
+    multiline_taints: dict[int, list[tuple[str, str]]],
 ) -> str | None:
-    _update_tainted_vars(line, tainted)
+    _update_tainted_vars(line_no, line, tainted, multiline_taints)
     if KILL_BY_PORT.search(line):
         return f"{name}:{line_no} kills servers by port; stop only the PID or process group started by this run"
     if KILL_BY_NAME.search(line):
@@ -426,10 +482,11 @@ def _line_kill_hit(
 
 def _teardown_kill_hits(name: str, code: str) -> list[str]:
     tainted: dict[str, str] = {}
+    multiline_taints = _multiline_taint_map(code)
     return [
         hit
         for line_no, line in enumerate(code.splitlines(), 1)
-        if (hit := _line_kill_hit(name, line_no, line, tainted))
+        if (hit := _line_kill_hit(name, line_no, line, tainted, multiline_taints))
     ]
 
 
@@ -455,6 +512,21 @@ def _package_script_hits(name: str, lines: list[str], key: str, cmd: str) -> lis
     return hits
 
 
+def _collect_script_keys(
+    scripts: dict[str, str], key: str, seen: frozenset[str] = frozenset()
+) -> set[str]:
+    if key not in scripts or key in seen:
+        return set()
+    next_seen = seen | {key}
+    children = {ref for ref in DELEGATED_SCRIPT.findall(scripts[key]) if ref in scripts}
+    nested = {
+        found
+        for child in children
+        for found in _collect_script_keys(scripts, child, next_seen)
+    }
+    return {key} | nested
+
+
 def _package_e2e_scripts(text: str) -> list[tuple[str, str]]:
     try:
         manifest = json.loads(text)
@@ -463,11 +535,16 @@ def _package_e2e_scripts(text: str) -> list[tuple[str, str]]:
     scripts = manifest.get("scripts") if isinstance(manifest, dict) else None
     if not isinstance(scripts, dict):
         return []
-    return [
-        (key, cmd)
+    str_scripts = {
+        key: cmd
         for key, cmd in scripts.items()
-        if isinstance(key, str) and isinstance(cmd, str) and E2E_SCRIPT_KEY.search(key)
-    ]
+        if isinstance(key, str) and isinstance(cmd, str)
+    }
+    seeds = [key for key in str_scripts if E2E_SCRIPT_KEY.search(key)]
+    selected = {
+        found for seed in seeds for found in _collect_script_keys(str_scripts, seed)
+    }
+    return [(key, cmd) for key, cmd in str_scripts.items() if key in selected]
 
 
 TARGET_SUFFIXES = ("", ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts", ".sh", ".py")
