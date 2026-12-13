@@ -290,10 +290,9 @@ def test_deleted_screen_history_and_single_manifest_parse(
 def test_gitlab_mr_text_passes_repo_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-
     import gitlab_ship
     import pr_text
+    import shipping
 
     seen_gitlab_roots: list[Path | None] = []
 
@@ -312,13 +311,22 @@ def test_gitlab_mr_text_passes_repo_root(
     monkeypatch.setattr(pr_text, "_ui_form_problems", spy_form)
     monkeypatch.setattr(gitlab_ship, "load_policy", fake_policy)
     monkeypatch.setattr(pr_text, "body_problems", fake_body)
-    pull = SimpleNamespace(
+    pull = shipping._PullRequest(
+        state="open",
+        draft=False,
         head_ref="feat/x",
-        head_repository="g/r",
-        base_repository="g/r",
-        base_ref="main",
-        body="UI appearance: unchanged — move.",
         head_sha="a" * 40,
+        head_repository="g/r",
+        base_ref="main",
+        base_repository="g/r",
+        body="UI appearance: unchanged — move.",
+        mergeable=True,
+        mergeable_state="clean",
+        merged=False,
+        merged_at=None,
+        merge_commit_sha=None,
+        commits=1,
+        rebaseable=True,
         base_sha="b" * 40,
     )
     gitlab_ship.gitlab_mr_text_problem(
