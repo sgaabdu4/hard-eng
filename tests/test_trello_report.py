@@ -215,8 +215,11 @@ def test_thanks_after_a_late_comment_on_an_old_done_card_clears_it(
     assert project.report()["requests"] == []
 
 
+@pytest.mark.parametrize(
+    "competing_first", [True, False], ids=["competing-first", "competing-last"]
+)
 def test_configured_lists_with_brackets_match_in_probe_check_and_move(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, competing_first: bool
 ) -> None:
     bracketed = {
         "todo": "To do",
@@ -224,11 +227,14 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
         "testing": "Testing (Staging)",
         "done": "Done",
     }
-    project.fake.lists = [
+    configured = [{"id": f"l-{role}", "name": name} for role, name in bracketed.items()]
+    competing = [
         {"id": "l-doing-qa", "name": "Doing [QA]"},
         {"id": "l-testing-prod", "name": "Testing (Prod)"},
-        *[{"id": f"l-{role}", "name": name} for role, name in bracketed.items()],
     ]
+    project.fake.lists = (
+        [*competing, *configured] if competing_first else [*configured, *competing]
+    )
     project.configure(lists=bracketed)
     probed = project.run("probe")
     assert probed.code == 0, probed.text
