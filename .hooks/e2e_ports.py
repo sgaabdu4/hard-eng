@@ -207,14 +207,18 @@ def is_e2e_config(path: PurePosixPath) -> bool:
     return bool(E2E_CONFIG_NAME.match(path.name))
 
 
+def _has_dir(path: PurePosixPath, names: frozenset[str]) -> bool:
+    return any(part.lower() in names for part in path.parts[:-1])
+
+
 def _is_e2e_script(path: PurePosixPath) -> bool:
     if path.suffix.lower() not in SCRIPT_SUFFIXES or SPEC_NAME.search(path.name):
         return False
-    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
+    if _has_dir(path, E2E_FOLDERS):
         return True
-    if any(part.lower() in UNIT_TEST_DIRS for part in path.parts[:-1]):
-        return False
-    return bool(E2E_SCRIPT_STEM.search(path.stem))
+    return not _has_dir(path, UNIT_TEST_DIRS) and bool(
+        E2E_SCRIPT_STEM.search(path.stem)
+    )
 
 
 def _is_e2e_teardown_file(
@@ -226,9 +230,9 @@ def _is_e2e_teardown_file(
         return True
     if path.suffix.lower() not in SCRIPT_SUFFIXES:
         return False
-    if any(part.lower() in E2E_FOLDERS for part in path.parts[:-1]):
+    if _has_dir(path, E2E_FOLDERS):
         return True
-    if any(part.lower() in UNIT_TEST_DIRS for part in path.parts[:-1]):
+    if _has_dir(path, UNIT_TEST_DIRS):
         return False
     if E2E_SPEC_FILENAME.search(path.name):
         return True
