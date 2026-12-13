@@ -93,25 +93,25 @@ BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
         r"\b(?:update|change|reset|set|rotate)(?:_?user)?_?password\s*\("
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\bpassword(?:\s*[:=]|\s*[,}])"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}(?:['\"]password['\"]|\bpassword)(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\bpassword\s*[:=]"
         r"|\b(?:post|put|patch)\s*\(\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH)['\"]\s*,\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`]"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*password[^'\"`]*['\"`][^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH)['\"]"
-        r"|\.update\s*\(\s*\{[^}]{0,200}\bpassword(?:_hash)?(?:\s*:|\s*[,}])"
+        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]password(?:_hash)?['\"]|\bpassword(?:_hash)?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\bpassword\b",
         re.IGNORECASE,
     ),
     "role": re.compile(
         r"\b(?:update|change|set|assign|revoke|grant|promote|demote)(?:_?(?:user|staff|member))?_?(?:roles?|permissions?|labels|membership)\s*\("
-        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}\broles?(?:\s*[:=]|\s*[,}])"
+        r"|\bupdate_?user(?:_?by_?id)?\s*\([^;{}]{0,120}\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*[:=]|\s*[,}])"
         r"|\bupdate_?user(?:_?by_?id)?\s*\([^;)]{0,120}\broles?\s*[:=]"
         r"|\b(?:post|put|patch|delete)\s*\(\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]\s*,\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/(?:roles?|permissions?|memberships?)\b[^}]{0,200}\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]"
-        r"|\.update\s*\(\s*\{[^}]{0,200}\broles?(?:\s*:|\s*[,}])"
+        r"|\.update\s*\(\s*\{[^}]{0,200}(?:['\"]roles?['\"]|\broles?)(?:\s*:|\s*[,}])"
         r"|\bUPDATE\s+\w+\s+SET\b[^;\n]*\broles?\s*=",
         re.IGNORECASE,
     ),
@@ -126,23 +126,29 @@ ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
         r"|\bcy\.request\s*\(\s*['\"]POST['\"]\s*,\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)"
         r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?(?:/|\b)[^}]{0,200}\bmethod\s*:\s*['\"](?:DELETE|PUT|PATCH)['\"]"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\bmethod\s*:\s*['\"]POST['\"][^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b"
+        r"|\bcy\.request\s*\(\s*\{[^}]{0,200}\burl\s*:\s*['\"`][^'\"`]*/sessions?/(?:revoke|invalidate|delete|terminate|expire|rotate)\b[^}]{0,200}\bmethod\s*:\s*['\"]POST['\"]"
         r"|\.from\s*\(\s*['\"]\w*sessions?\w*['\"]\s*\)\s*\.\s*(?:delete|update)\s*\("
         r"|\b(?:DELETE\s+FROM|UPDATE)\s+\w*sessions?\w*\b",
         re.IGNORECASE,
     ),
 }
+
+
+def _ui_label_re(core: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"['\"][^'\"\n]*(?:{core})[^'\"\n]*['\"]|/[^/\n]*(?:{core})[^/\n]*/[gimsuy]*",
+        re.IGNORECASE,
+    )
+
+
 UI_MUTATION_LABELS: dict[str, re.Pattern[str]] = {
-    "password": re.compile(
-        r"['\"][^'\"\n]*(?:new[\s_-]+password|confirm[\s_-]+password|(?:change|update|reset|save)[\s_-]+password)[^'\"\n]*['\"]",
-        re.IGNORECASE,
+    "password": _ui_label_re(
+        r"new[\s_-]+password|confirm[\s_-]+password|(?:change|update|reset|save)[\s_-]+password"
     ),
-    "role": re.compile(
-        r"['\"][^'\"\n]*(?:change|update|set|assign|revoke)[\s_-]+role[^'\"\n]*['\"]",
-        re.IGNORECASE,
-    ),
-    "session": re.compile(
-        r"['\"][^'\"\n]*(?:(?:revoke|invalidate|end|terminate)[\s_-]+(?:all[\s_-]+)?sessions?|(?:sign|log)[\s_-]+out[\s_-]+(?:all|everywhere|other))[^'\"\n]*['\"]",
-        re.IGNORECASE,
+    "role": _ui_label_re(r"(?:change|update|set|assign|revoke)[\s_-]+role"),
+    "session": _ui_label_re(
+        r"(?:revoke|invalidate|end|terminate)[\s_-]+(?:all[\s_-]+)?sessions?|(?:sign|log)[\s_-]+out[\s_-]+(?:all|everywhere|other)"
     ),
 }
 GENERIC_ACCOUNT_RESTORE = re.compile(
@@ -179,9 +185,10 @@ def _dirs_in_snippet(base: str, code: str) -> set[str]:
     return dirs
 
 
-def _const_hosted_url_used(code: str) -> bool:
+def _const_hosted_url_used(code: str, const_code: str | None = None) -> bool:
+    source = code if const_code is None else const_code
     hosted_vars: set[str] = set()
-    for match in SPEC_CONST_HOSTED_URL.finditer(code):
+    for match in SPEC_CONST_HOSTED_URL.finditer(source):
         if ident := match[1] or match[3]:
             hosted_vars.add(ident)
     return bool(hosted_vars) and any(
@@ -197,11 +204,11 @@ def config_test_dirs(name: str, text: str) -> set[str]:
     return dirs or fallback
 
 
-def config_is_hosted(code: str) -> bool:
+def config_is_hosted(code: str, const_code: str | None = None) -> bool:
     return bool(
         CONFIG_TARGET_URL.search(code)
         or HOSTED_CONFIG_ENV.search(code)
-        or _const_hosted_url_used(code)
+        or _const_hosted_url_used(code, const_code)
     )
 
 
@@ -272,7 +279,7 @@ def _config_scope_entry(
         proj_dirs = _dirs_in_snippet(base, proj)
         eff = proj_dirs or root_dirs or fallback
         configured |= eff
-        proj_has_hosted = config_is_hosted(proj)
+        proj_has_hosted = config_is_hosted(proj, code)
         proj_local_override = (
             bool(CONFIG_LOCAL_URL.search(proj)) and not proj_has_hosted
         )
@@ -735,6 +742,29 @@ def _conftest_covers_spec(conftest_path: str, spec_path: str) -> bool:
     return parent == "." or spec_path.startswith(f"{parent}/")
 
 
+def _record_conftest_credits(
+    code: str,
+    kind: str,
+    string_spans: tuple[Span, ...],
+    pairs: list[AlwaysPair],
+    credited: dict[tuple[str, str], set[Span]],
+) -> None:
+    positions = _kind_mutation_positions(code, kind, string_spans)
+    for pos in positions:
+        covering = [
+            pair
+            for pair in pairs
+            if _pair_covers_mutation(code, pair, pos, kind, ".py", positions)
+        ]
+        explicit = [pair for pair in covering if not pair.autouse]
+        chosen = explicit or covering
+        for pair in chosen:
+            if pair.origin and pair.origin_spans:
+                credited.setdefault((pair.origin, kind), set()).update(
+                    pair.origin_spans
+                )
+
+
 def _hosted_py_spec_mutations(
     texts: dict[str, str],
     *,
@@ -742,9 +772,9 @@ def _hosted_py_spec_mutations(
     hosted_dirs: set[str],
     local_overrides: set[str],
     configured_dirs: set[str],
-) -> tuple[set[str], dict[str, set[str]]]:
+) -> tuple[set[str], dict[tuple[str, str], set[Span]]]:
     hosted_py_files: set[str] = set()
-    mutated: dict[str, set[str]] = {}
+    credited: dict[tuple[str, str], set[Span]] = {}
     for name, text in texts.items():
         path = PurePosixPath(name)
         if path.suffix.lower() != ".py" or path.name.lower() == "conftest.py":
@@ -765,14 +795,10 @@ def _hosted_py_spec_mutations(
             continue
         hosted_py_files.add(name)
         string_spans = _string_literal_spans(code, ".py")
-        local_pairs = py_always_pairs(name, text, code, {})
-        kinds: set[str] = set()
+        all_pairs = py_always_pairs(name, text, code, texts)
         for kind in ACCOUNT_MUTATIONS:
-            if _uncovered_kind_hits(name, code, kind, ".py", string_spans, local_pairs):
-                kinds.add(kind)
-        if kinds:
-            mutated[name] = kinds
-    return hosted_py_files, mutated
+            _record_conftest_credits(code, kind, string_spans, all_pairs, credited)
+    return hosted_py_files, credited
 
 
 def _conftest_exempt_for_kind(
@@ -780,16 +806,9 @@ def _conftest_exempt_for_kind(
     code: str,
     kind: str,
     raw_spans: tuple[Span, ...],
-    py_mutated: dict[str, set[str]],
+    credited: dict[tuple[str, str], set[Span]],
 ) -> tuple[Span, ...]:
-    if not raw_spans:
-        return ()
-    if any(
-        kind in kinds and _conftest_covers_spec(name, spec)
-        for spec, kinds in py_mutated.items()
-    ):
-        return raw_spans
-    allowed: list[Span] = []
+    allowed: list[Span] = list(credited.get((name, kind), ()))
     for span in raw_spans:
         chunk = _blank_string_literals(code[span[0] : span[1]], ".py")
         if GENERIC_ACCOUNT_RESTORE.search(chunk) or ACCOUNT_RESTORES[kind].search(
@@ -809,7 +828,7 @@ def _spec_hits(
     local_overrides: set[str],
     configured_dirs: set[str],
     hosted_py_files: set[str],
-    py_mutated: dict[str, set[str]],
+    conftest_credited: dict[tuple[str, str], set[Span]],
 ) -> list[str]:
     if not _maybe_spec_path(name):
         return []
@@ -847,7 +866,7 @@ def _spec_hits(
     hits: list[str] = []
     for kind in ACCOUNT_MUTATIONS:
         exempt = (
-            _conftest_exempt_for_kind(name, code, kind, raw_exempt, py_mutated)
+            _conftest_exempt_for_kind(name, code, kind, raw_exempt, conftest_credited)
             if is_conftest
             else ()
         )
@@ -870,7 +889,7 @@ def hosted_spec_hits(
     all_hosted = hosted_all or cfg_all
     dirs = hosted_dirs | cfg_hosted_dirs
     local_overrides = cfg_local_overrides - hosted_dirs
-    hosted_py_files, py_mutated = _hosted_py_spec_mutations(
+    hosted_py_files, conftest_credited = _hosted_py_spec_mutations(
         texts,
         hosted_all=all_hosted,
         hosted_dirs=dirs,
@@ -889,7 +908,7 @@ def hosted_spec_hits(
                 local_overrides=local_overrides,
                 configured_dirs=configured_dirs,
                 hosted_py_files=hosted_py_files,
-                py_mutated=py_mutated,
+                conftest_credited=conftest_credited,
             )
         )
     return hits
