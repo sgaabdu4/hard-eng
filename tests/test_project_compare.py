@@ -17,8 +17,10 @@ import project_compare
 
 
 @pytest.fixture(autouse=True)
-def isolate_xdg_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+def isolate_xdg_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    xdg = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(xdg))
+    return xdg
 
 
 FAKE_UPDATE = """import json, os, subprocess
@@ -807,7 +809,7 @@ def check_runner_and_hidden_caches(
 
 
 def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_xdg_cache: Path
 ) -> None:
     source = tmp_path / "hard-eng-src"
     init(source)
@@ -846,7 +848,7 @@ def test_each_side_runs_in_a_sealed_copy_that_is_removed_after(
         host_tmp / "hard-eng-tools/shared/mise/data/ok",
         host_tmp / "hard-eng-tools/shared/pinned-mise-launcher/1.0.0/ok",
         host_tmp / "hard-eng-tools/checkouts" / dh / "mise/data/ok",
-        tmp_path / "xdg-cache/uv/dep-only",
+        isolate_xdg_cache / "uv/dep-only",
     ]
     for s in sentinels:
         s.parent.mkdir(parents=True, exist_ok=True)
