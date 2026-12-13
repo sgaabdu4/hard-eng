@@ -394,6 +394,10 @@ def _policy_block(
         raise ShippingError("hard-eng.gates.json must be an object")
     if root is not None and "nightly_e2e" not in payload:
         NIGHTLY_UNCONFIGURED[0] = root
+    elif root is not None:
+        from project_files import register_nightly
+
+        register_nightly(root, payload["nightly_e2e"])
     if "shipping" not in payload:
         if required:
             raise ShippingError(

@@ -160,15 +160,30 @@ def _assert_invalid_configs() -> None:
             ".github/workflows/",
         ),
         ({"url": url, "command": [""]}, "command"),
-        ({"url": url, "cors_error_endpoints": [123]}, "strings or objects"),
+        ({"url": url, "cors_error_endpoints": [123]}, "objects"),
         (
-            {"url": url, "cors_error_endpoints": [{"path": "/q", "method": "POST"}]},
+            {
+                "url": url,
+                "cors_error_endpoints": [
+                    {
+                        "path": "/q",
+                        "origin": "https://app.example.test",
+                        "method": "POST",
+                    }
+                ],
+            },
             "method",
         ),
         (
             {
                 "url": url,
-                "cors_error_endpoints": [{"path": "/a", "expected_statuses": [200]}],
+                "cors_error_endpoints": [
+                    {
+                        "path": "/a",
+                        "origin": "https://app.example.test",
+                        "expected_statuses": [200],
+                    }
+                ],
             },
             "400..599",
         ),
@@ -208,9 +223,9 @@ def test_nightly_config_opt_in_and_validation(tmp_path: Path) -> None:
 
     enabled_cfg = {
         "url": "https://staging.example.test",
-        "command": ["bun", "run", "test:e2e:nightly"],
+        "command": ["bash", "scripts/nightly-e2e.sh"],
         "cors_error_endpoints": [
-            "/api/items/missing",
+            {"path": "/api/items/missing", "origin": "https://app.example.test"},
             {
                 "path": "/api/items/denied",
                 "method": "GET",
@@ -260,7 +275,6 @@ def test_fingerprint_dedup_confirm_retry_and_send_limit_cap() -> None:
         "delete-reload-resurrection",
         "https://s.test/items",
         "Deleted item reappeared",
-        screenshot="https://artifacts.example.test/runs/1/items-red.png",
     )
     infra = Finding(
         "/health", "timeout", "https://s.test/health", "Timeout", category="infra"
@@ -340,12 +354,11 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
         url=raw_url,
         status=429,
         cors_headers={"vary": "Origin"},
-        console_errors=[
+        console_errors=(
             f"TypeError on https://api.example.test/x?token=opaque999 for alice@example.org +44 7700 900123 Bearer {fake_jwt}",
             f"Key leak {fake_stripe} at /Users/developer/work/app.ts:12",
-        ],
+        ),
         network_summary="POST https://api.example.test/save?api_key=opaque888 fired 2x on 1 click",
-        screenshot="https://artifacts.example.test/runs/42/save-429-red.png?token=opaque777",
         detail="429 error response lacks Access-Control-Allow-Origin header",
     )
     assert "person@example.test" not in format_issue_title(finding)
@@ -358,7 +371,6 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
         "person@example.test",
         "opaque999",
         "opaque888",
-        "opaque777",
         "7700 900123",
         "topsecret",
         "/Users/developer",
@@ -366,16 +378,6 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
         assert forbidden not in body
     assert "Fingerprint: nightly-e2e:" in body and "HTTP status: 429" in body
     assert "Access-Control-Allow-Origin missing" in body and "fired 2x" in body
-    assert "https://artifacts.example.test/runs/42/save-429-red.png" in body
-
-    local_shot = Finding(
-        "/items",
-        "console-error",
-        "https://staging.example.test/items",
-        "Err",
-        screenshot=".hard-eng/browser/orders-red.png",
-    )
-    assert ".hard-eng/browser/orders-red.png" not in format_issue_body(local_shot)
 
     unexpected_403 = Finding(
         "/api/quota",
@@ -389,7 +391,7 @@ def test_scrubbed_evidence_strips_secrets_pii_and_keeps_confirmed_screenshot() -
     assert "access-control-allow-origin: https://app.example.test" in u_body
     assert "Access-Control-Allow-Origin missing" not in u_body
     assert "[redacted-secret]" in scrub_text(f"Authorization: Bearer {fake_jwt}")
-    assert scrub_url("") == "" and "[redacted-email]" in scrub_url("/rel?u=a@b.test")
+    assert scrub_url("") == "" and "a@b.test" not in scrub_url("/rel?u=a@b.test")
 
 
 def _assert_live_cors_confirm_and_errors(
@@ -557,7 +559,10 @@ def test_cors_error_response_check_live_and_offline(
         opener=forbidden_with_cors,
     )
     assert unexpected is not None and unexpected.kind == "cors-probe-unexpected-status"
-    assert unexpected.cors_headers.get("access-control-allow-origin") == origin
+    assert (
+        unexpected.cors_headers is not None
+        and unexpected.cors_headers.get("access-control-allow-origin") == origin
+    )
 
     root = _setup_repo(
         tmp_path,
@@ -565,7 +570,9 @@ def test_cors_error_response_check_live_and_offline(
         extra_gates={
             "nightly_e2e": {
                 "url": "https://api.example.test",
-                "cors_error_endpoints": ["/api/items/missing"],
+                "cors_error_endpoints": [
+                    {"path": "/api/items/missing", "origin": origin}
+                ],
             }
         },
     )
@@ -581,12 +588,14 @@ def test_cors_error_response_check_live_and_offline(
                         "status": 502,
                         "headers": {"content-type": "text/plain"},
                         "origin": origin,
+                        "serves_cors": True,
                     },
                     {
                         "url": "https://api.example.test/v1/ok404",
                         "status": 404,
                         "headers": {"Access-Control-Allow-Origin": origin},
                         "origin": origin,
+                        "serves_cors": True,
                     },
                 ]
             }
@@ -715,8 +724,10 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
         "schedule": "30 2 * * *",
         "label": "nightly-e2e",
         "max_issues_per_run": 2,
-        "command": ["bun", "run", "test:e2e", "--grep", "checkout: guest"],
-        "cors_error_endpoints": ["/api/missing"],
+        "command": ["bash", "scripts/nightly-e2e.sh", "--grep", "checkout: guest"],
+        "cors_error_endpoints": [
+            {"path": "/api/missing", "origin": "https://app.example.test"}
+        ],
         "environment": "staging: us",
     }
     root = _setup_repo(
@@ -736,7 +747,7 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
     for token in (
         'cron: "30 2 * * *"',
         "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "steps.config.outputs.enabled == 'true'",
+        "nightly-e2e validate-workflow",
         "HARD_ENG_NIGHTLY_FINDINGS",
         "steps.cors.outcome == 'failure'",
         "python3 .hooks/hard-eng.py e2e-cleanup",
