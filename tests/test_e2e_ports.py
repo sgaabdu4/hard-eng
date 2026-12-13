@@ -1,0 +1,180 @@
+"""Regression tests for E2E port and teardown scanner precision from review round 1."""
+
+import json
+from pathlib import Path
+
+import pytest
+from e2e_cleanup_cases import repo_with_files
+from whole_project import validate_whole_project
+
+
+@pytest.mark.parametrize(
+    ("files", "should_pass"),
+    [
+        (
+            {
+                "playwright.config.ts": (
+                    "const API = process.env.API_URL;\n"
+                    "const APP_PORT = 4173;\n"
+                    "export default {\n"
+                    "  use: { baseURL: `http://127.0.0.1:${APP_PORT}` },\n"
+                    "  webServer: { command: `PORT=${APP_PORT} npm run dev`, port: APP_PORT },\n"
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const PORTAL_TIMEOUT = 3000;\n"
+                    'export default { timeout: PORTAL_TIMEOUT, testDir: "e2e" };\n'
+                )
+            },
+            True,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'server.listen({ port: 0 }); export default { webServer: { command: "npm run dev", port: 4173 } };\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {
+                            "test:e2e": 'wait-on "${E2E_BASE_URL:-http://localhost:3000}" && curl http://localhost:4000/seed && playwright test'
+                        },
+                    }
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.mjs": (
+                    'import http from "node:http";\n'
+                    'http.createServer().listen(3000, "127.0.0.1");\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e_server.py": (
+                    'import socket\ns = socket.socket()\ns.bind(("127.0.0.1", 3000))\n'
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    "  webServer: { command: 'vite --port \"3000\"' },\n"
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "npm run dev", "port": 4173 },\n'
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { globalSetup: "./tests/global-setup.ts" };\n'
+                ),
+                "tests/global-setup.ts": (
+                    'import http from "node:http";\n'
+                    'export default function setup() { http.createServer().listen(4173, "127.0.0.1"); }\n'
+                ),
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {"test:e2e": "bash scripts/run-browser-tests.sh"},
+                    }
+                ),
+                "scripts/run-browser-tests.sh": (
+                    "#!/bin/sh\nvite --port 3000 &\nplaywright test\n"
+                ),
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { globalTeardown: "./tests/global-teardown.ts" };\n'
+                ),
+                "tests/global-teardown.ts": (
+                    'import { execSync } from "node:child_process";\n'
+                    'export default function teardown() { execSync("pkill -f next"); }\n'
+                ),
+            },
+            False,
+        ),
+        (
+            {"scripts/e2e.sh": ('#!/bin/sh\npid=$(lsof -ti :"$PORT")\nkill "$pid"\n')},
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.sh": (
+                    '#!/bin/sh\nPORT="${E2E_PORT:-3000}"\n'
+                    'lsof -i :"$PORT" >/dev/null 2>&1; kill "$SERVER_PID"\n'
+                )
+            },
+            True,
+        ),
+        (
+            {"scripts/e2e.sh": ("#!/bin/sh\nssh -p 2222 ci@server true\n")},
+            True,
+        ),
+        (
+            {"cypress.json": '{"baseUrl": "http://localhost:3000"}\n'},
+            True,
+        ),
+    ],
+    ids=[
+        "fail-unrelated-api-url-hides-fixed-const",
+        "ok-portal-timeout-const",
+        "fail-same-line-port-zero-beside-fixed-port",
+        "fail-second-localhost-url-in-package-script",
+        "fail-js-listen-fixed-port",
+        "fail-py-bind-fixed-port",
+        "fail-quoted-port-flag",
+        "fail-quoted-port-key",
+        "fail-global-setup-target-file",
+        "fail-package-script-target-file",
+        "fail-global-teardown-target-file",
+        "fail-multiline-lsof-pid-kill",
+        "ok-lsof-probe-semicolon-own-pid-kill",
+        "ok-ssh-dash-p-non-server",
+        "ok-legacy-cypress-json-out-of-scope",
+    ],
+)
+def test_e2e_ports_round1_review_cases(
+    tmp_path: Path, files: dict[str, str], should_pass: bool
+) -> None:
+    root = repo_with_files(tmp_path / "ports-r1", files)
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match="E2E-PORTS"):
+            validate_whole_project(root)
