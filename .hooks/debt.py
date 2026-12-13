@@ -530,11 +530,10 @@ def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bo
         print_new(new, old, spelling)
         return True
     if fixed := old - by_form(current, ruff):
-        print(
-            f"FAIL {gate['name']} @ {group['path']}: {fixed.total()} recorded lines are fixed; run "
-            f"`python3 .hooks/hard-eng.py adopt` to drop them from {DEBT_FILE}"
-        )
-        return True
+        from debt_change import fixed_line_problem
+
+        if fixed_line_problem(root, group, gate, fixed):
+            return True
     print(
         f"DEBT {gate['name']} @ {group['path']}: the failure above holds only the "
         f"{debt.total()} lines recorded in {DEBT_FILE}; no new finding"
@@ -713,12 +712,12 @@ def recorded_schedules(
             return added_schedule(new, before)
         added = sum(growth(new, before).values())
         return counted_schedules(head or new, before, True, added)[0]
-    from debt_change import dependency_bump
+    from debt_change import keeps_schedules
 
     if (
         before is not None
         and base is not None
-        and (no_change(root, base) or dependency_bump(root, base))
+        and (no_change(root, base) or keeps_schedules(root, base))
     ):
         return before.schedules
     if before is not None:
@@ -946,7 +945,14 @@ def update_problems(
 
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import dependency_bump, kept_mark, received_base, refuse_new_debt
+    from debt_change import (
+        dependency_bump,
+        join_or_new,
+        join_or_refuse,
+        kept_mark,
+        received_base,
+        refuse_new_debt,
+    )
 
     current = load_record(root)
     if current is None:
@@ -963,7 +969,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         if found is not None:
             return found
     if before is None or base is None:
-        return new_file_problems(root, base, current)
+        return join_or_new(root, base, current)
     grown = growth(current, before)
     if not grown and (
         not (full and schedule_problems(current, before, base=base))
@@ -971,13 +977,7 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         or (current.schedules == before.schedules and dependency_bump(root, base))
     ):
         return []
-    if updating:
-        return update_problems(root, base, current, before, full)
-    if grown:
-        return [
-            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
-        ]
-    return schedule_problems(current, before, base=base)
+    return join_or_refuse(root, base, current, before, updating, full, grown)
 
 
 def bounded(text: str, *, tail: bool = False) -> str:

@@ -102,15 +102,33 @@ def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     )
 
 
-def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
+def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
+    """The remote default-branch tip when `head` (or an in-progress merge of `merging`) joins it into `base` with no own non-merge commits; else None."""
     from forge import release_branch
 
-    tip = _remote_tip(root, release_branch(root))
-    if point is None or tip is None or not _adds_only(root, head, tip, point):
+    default = release_branch(root)
+    tip = _remote_tip(root, default) if default else None
+    if tip is None or _contains(root, tip, base):
+        return None
+    if _adds_only(root, head, tip, base):
+        return tip
+    if (
+        merging
+        and _contains(root, tip, merging)
+        and not _carries_own_work(root, head, tip, base)
+        and not _carries_own_work(root, merging, tip, base)
+    ):
+        return tip
+    return None
+
+
+def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
+    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents (except any `hard-eng.debt.json` update)."""
+    if point is None or (tip := join_tip(root, head, point)) is None:
         return False
+    span = point + ".." + head
     merges = subprocess.run(
-        ["git", "rev-list", "--merges", "--parents", point + ".." + head, "--not", tip],
+        ["git", "rev-list", "--merges", "--parents", span, "--not", tip],
         cwd=root,
         capture_output=True,
         text=True,
@@ -131,26 +149,51 @@ def join_refusal(root: Path, head: str, point: str | None) -> "Callable[[str], N
     return refuse
 
 
-def _unedited(root: Path, merge: str, *parents: str) -> bool:
-    joined = subprocess.run(
-        ["git", "merge-tree", "--write-tree", *parents],
+def _debt_only_diff(root: Path, left: str, right: str) -> bool:
+    from gate_config import DEBT_FILE
+
+    done = subprocess.run(
+        ["git", "diff-tree", "-r", "--name-only", "-z", left, right],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
+    names = {name for name in done.stdout.split("\0") if name}
+    return done.returncode == 0 and names <= {DEBT_FILE}
+
+
+def _unedited(root: Path, merge: str, *parents: str) -> bool:
+    if len(parents) != 2:
+        return False
+    joined = subprocess.run(
+        ["git", "merge-tree", "--write-tree", "--name-only", "-z", *parents],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    parts = joined.stdout.split("\0")
+    auto_tree = parts[0]
+    if joined.returncode not in (0, 1) or not auto_tree:
+        return False
+    ref = merge + "^{tree}"
     tree = subprocess.run(
-        ["git", "rev-parse", merge + "^{tree}"],
+        ["git", "rev-parse", ref],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     ).stdout.strip()
-    return (
-        len(parents) == 2
-        and joined.returncode == 0
-        and joined.stdout.split()[:1] == [tree]
-    )
+    if joined.returncode == 0 and auto_tree == tree:
+        return True
+    if joined.returncode == 1:
+        from gate_config import DEBT_FILE
+
+        end = parts.index("", 1) if "" in parts[1:] else len(parts)
+        if set(parts[1:end]) != {DEBT_FILE}:
+            return False
+    return bool(tree) and _debt_only_diff(root, auto_tree, tree)
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:

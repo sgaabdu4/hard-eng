@@ -232,6 +232,75 @@ def kept_and_started(
     )
 
 
+def _join_diff(
+    current: Record, fresh: Record, ran: list[Group], only: bool
+) -> tuple[int, int]:
+    """Extra and missing finding counts across the gates `ran` and (unless `only`) rules, compared in neutral form."""
+    from debt import by_form, ruff_check
+    from debt_rules import rule_form
+
+    extra = missing = 0
+    for group in ran:
+        for gate in group["checks"]:
+            key = f"{group['path']}/{gate['name']}"
+            ruff = ruff_check(gate["command"]) >= 0
+            cur = by_form(current.gates.get(key, Counter()), ruff)
+            now = by_form(fresh.gates.get(key, Counter()), ruff)
+            extra += (cur - now).total()
+            missing += (now - cur).total()
+    if only:
+        return extra, missing
+    for key in current.rules.keys() | fresh.rules.keys():
+        cur = Counter(
+            rule_form(line) for line in current.rules.get(key, Counter()).elements()
+        )
+        now = Counter(
+            rule_form(line) for line in fresh.rules.get(key, Counter()).elements()
+        )
+        extra += (cur - now).total()
+        missing += (now - cur).total()
+    return extra, missing
+
+
+def _judge_join_or_merged(
+    root: Path,
+    base: str,
+    current: Record,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+    only: bool,
+) -> int | None:
+    """Judge a merged sync or pure default-branch join without re-demanding `adopt --update`; None for an ordinary update PR."""
+    from debt import derived, require_shrink
+    from debt_change import direct_join, foreign, join_source, merged_change
+
+    if not foreign(root, base, current) and join_source(root, base) is not None:
+        require_shrink(root, base)
+        if current.pending:
+            return 0
+        fresh, refused, _ = derived(root, base, run, found, None, None, not only)
+        problems = [
+            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
+            for key in refused
+        ]
+        extra, missing = _join_diff(current, fresh, run[1], only)
+        if missing:
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; fix them on this branch"
+            )
+        elif extra and not direct_join(root, base):
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; run {ADOPT}"
+            )
+        if problems:
+            raise ValueError("\n".join(problems))
+        return 0
+    if merged_change(root, base, current):
+        require_shrink(root, base)
+        return 0
+    return None
+
+
 def judge_update(
     root: Path,
     base: str,
@@ -240,17 +309,19 @@ def judge_update(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
-    from debt import RAN, derived, gate_keys, require_shrink
-    from debt_change import merged_change
+    from debt import RAN, derived, gate_keys
 
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )
     found = failed & gate_keys(run[1]), found[1]
     current = load_record(root) or Record({}, {}, [])
-    if merged_change(root, base, current):
-        require_shrink(root, base)
-        return 0
+    if (
+        done := _judge_join_or_merged(
+            root, base, current, run, found, bool(languages.only)
+        )
+    ) is not None:
+        return done
     start = base_record(root, base) or Record({}, {}, [])
     problems = []
     if current.pending:

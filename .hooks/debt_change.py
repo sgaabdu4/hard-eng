@@ -5,6 +5,7 @@ import os
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 from debt import (
     ADOPT,
@@ -15,7 +16,7 @@ from debt import (
     sole_update,
     update_change,
 )
-from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE
+from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
 
 UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
 WAITS = f"{DEBT_FILE} waits for a PR into {{0}} to record the old findings, so this branch keeps it as it is and owes nothing; once that PR merges, merge {{0}} into this branch, run {ADOPT} and commit."
@@ -46,19 +47,21 @@ def received_record(root: Path, base: str) -> tuple[str, Record] | None:
     )
 
 
+def _merge_head(root: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+
+
 def newest(root: Path, base: str) -> tuple[str, Record] | None:
     from plans import _git_output
 
     head = pr_head(root)
-    merging = ""
-    if head == "HEAD":
-        merging = subprocess.run(
-            ["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.strip()
+    merging = _merge_head(root) if head == "HEAD" else ""
     span = f"{base}..{head}"
     line = set(_git_output(root, "rev-list", "--first-parent", span).split())
     merges = [("HEAD", merging)] if merging else []
@@ -148,11 +151,81 @@ def own_record(root: Path, base: str) -> Record | None:
     return None if foreign(root, base, record) else record
 
 
+def _join_source(root: Path, base: str) -> str | None:
+    from ship_record import join_tip
+
+    head = pr_head(root)
+    merging = _merge_head(root) if head == "HEAD" else ""
+    return join_tip(root, head, base, merging)
+
+
+def join_source(root: Path, base: str | None) -> str | None:
+    """The remote default-branch tip when this change is a pure join into `base` (committed, in-progress merge, or direct PR), cached while `references` is kept; else None."""
+    if base is None:
+        return None
+    from project_files import keep
+
+    return keep(
+        "references", ("join_source", str(root), base), lambda: _join_source(root, base)
+    )
+
+
+def direct_join(root: Path, base: str | None) -> bool:
+    """A direct PR from the default branch into `base`: `pr_head` is the remote default tip itself, so it cannot drop lines that only `base` fixed."""
+    if (tip := join_source(root, base)) is None:
+        return False
+    from plans import _git_output
+
+    ref = f"{pr_head(root)}^{{commit}}"
+    return _git_output(root, "rev-parse", ref).strip() == tip
+
+
+def direct_join_active(root: Path) -> bool:
+    """Whether the active check (or default branch point) is a direct join of the default branch."""
+    from plans import _git_output, default_branch_point
+    from project_files import KEPT
+
+    named = cast(
+        "tuple[Path, str] | None",
+        KEPT.get("references", {}).get(("freshness base",)),
+    )
+    if named is not None and named[0] == root and named[1]:
+        base: str | None = named[1]
+    elif pr_head(root) != "HEAD":
+        base = _git_output(root, "rev-parse", "HEAD^1").strip()
+    else:
+        base = default_branch_point(root)
+    return direct_join(root, base)
+
+
+def fixed_line_problem(
+    root: Path, group: Group, gate: Gate, fixed: Counter[str]
+) -> bool:
+    """Refuse fixed recorded gate lines unless this is a direct join PR whose head cannot drop lines fixed only on the base."""
+    if direct_join_active(root):
+        return False
+    print(
+        f"FAIL {gate['name']} @ {group['path']}: {fixed.total()} recorded lines are fixed; run "
+        f"{ADOPT} to drop them from {DEBT_FILE}"
+    )
+    return True
+
+
+def merged_record(root: Path, base: str) -> tuple[str, Record] | None:
+    """The commit and record brought by the newest merge, else the remote default tip on a direct join."""
+    if (found := received_record(root, base)) is not None:
+        return found
+    if (tip := join_source(root, base)) is None:
+        return None
+    record = base_record(root, tip)
+    return None if record is None else (tip, record)
+
+
 def kept_mark(root: Path, base: str, current: Record) -> list[str] | None:
     """A PR keeps a mark for another branch as the base holds it or a merge brought it, and owes nothing; None when the change holds no such mark."""
     if not foreign(root, base, current):
         return None
-    found = received_record(root, base)
+    found = merged_record(root, base)
     held = (base_record(root, base), found[1] if found else None)
     if any(record and record.text() == current.text() for record in held):
         return []
@@ -240,6 +313,86 @@ def merge_base_record(root: Path, base: str, commit: str) -> Record | None:
     return base_record(root, point)
 
 
+def join_base(root: Path, base: str | None, before: Record | None) -> Record | None:
+    """The expected debt record of a pure join into `base` (without counting a PR); None when not a join or a waiting mark applies."""
+    if base is None or (before is not None and before.pending):
+        return None
+    if (tip := join_source(root, base)) is None:
+        return None
+    received = base_record(root, tip)
+    if received is not None and received.pending:
+        return None
+    if before is None:
+        return received
+    if received is None:
+        return before
+    start = (
+        merge_base_record(root, base, tip)
+        if len(before.schedules) != len(received.schedules)
+        else None
+    )
+    both = combined(before, received, start)
+    return before if both is None else both
+
+
+def join_problems(root: Path, base: str, current: Record) -> list[str] | None:
+    """A pure join of the remote default branch keeps the joined schedules with zero debt growth; None when this change is not a join."""
+    from debt import growth
+
+    expected = join_base(root, base, own_record(root, base))
+    if expected is None:
+        return None
+    if grown := growth(current, expected):
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
+        ]
+    if current.schedules != expected.schedules:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: a join keeps the joined schedules of {DEBT_FILE}; run {ADOPT}"
+        ]
+    return []
+
+
+def join_or_new(root: Path, base: str | None, current: Record) -> list[str]:
+    from debt import new_file_problems
+
+    if base is not None and (joined := join_problems(root, base, current)) is not None:
+        return joined
+    return new_file_problems(root, base, current)
+
+
+def join_or_refuse(
+    root: Path,
+    base: str,
+    current: Record,
+    before: Record,
+    updating: bool,
+    full: bool,
+    grown: dict[str, int],
+) -> list[str]:
+    from debt import schedule_problems, update_problems
+
+    if (joined := join_problems(root, base, current)) is not None:
+        return joined
+    if updating:
+        return update_problems(root, base, current, before, full)
+    if grown:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
+        ]
+    return schedule_problems(current, before, base=base)
+
+
+def keeps_schedules(root: Path, base: str) -> bool:
+    """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
+    return dependency_bump(root, base) or join_source(root, base) is not None
+
+
+def keeps_fixed_rules(root: Path, base: str | None) -> bool:
+    """An update PR or a direct default-branch join PR does not fail on recorded rule lines that are already fixed."""
+    return base is not None and (update_change(root, base) or direct_join(root, base))
+
+
 def recording_base(
     root: Path, base: str | None, update: bool
 ) -> tuple[Record | None, bool, bool]:
@@ -248,8 +401,10 @@ def recording_base(
         return None, False, False
     held = base_record(root, base)
     before = None if foreign(root, base, held) else held
-    found = None if update else received_record(root, base)
+    found = None if update else merged_record(root, base)
     refuse_mark(root, base, (held, before), found, update)
+    if not update and (joined := join_base(root, base, before)) is not None:
+        return joined, False, True
     if found is None or found[1].pending:
         return before, update_change(root, base), False
     commit, received = found
@@ -490,7 +645,7 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
         and git_file(root, base, DEBT_FILE) is None
         and git_file(root, base, SOURCE_FILE) is not None
         and not update_change(root, base)
-        and received_record(root, base) is None
+        and merged_record(root, base) is None
     ):
         raise ValueError(
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
