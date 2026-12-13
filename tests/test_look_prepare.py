@@ -215,6 +215,23 @@ def test_look_prepare_takes_one_capture_of_a_screen_change_on_two_routes(
     assert opened == ["http://127.0.0.1:9/account"]
 
 
+def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path / "work", ux=surface_ux("every `/console` route"))
+    fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert "PLAN.md: `Surface: Existing — every `/console` route," in out
+    assert "Surface: Existing — /settings, rendered by" in out
+    assert opened == []
+
+
 def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
     root = web_change_repo(tmp_path)
     base_plan = (root / "PLAN.md").read_text()

@@ -235,6 +235,24 @@ def test_a_long_surface_line_returns_exactly_its_routes() -> None:
 
 
 @pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        ("/work/a record panel, /work/b", ["/work/a", "/work/b"]),
+        ("`/work/a`, `/work/b`", ["/work/a", "/work/b"]),
+        ("`/work/a` record panel and `/c/[id]` card", ["/work/a", "/c/[id]"]),
+        ("/settings", ["/settings"]),
+        ("every `/console` route", []),
+        ("the settings page, rendered by `/src/Settings.tsx`", []),
+    ],
+)
+def test_a_surface_line_gives_every_route_after_a_description_and_inside_backticks(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_proof.surface_routes(plan) == routes
+
+
+@pytest.mark.parametrize(
     ("captured", "off"),
     [
         ("/work/items/abc/preview", False),

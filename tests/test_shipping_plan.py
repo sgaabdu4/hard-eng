@@ -115,3 +115,18 @@ def test_a_delivery_target_with_more_words_fails_the_plan_check(
     )
     with pytest.raises(ValueError, match="one Delivery target: PR, Merge or Deploy"):
         validate_plans(root, base="0" * 40, stage=stage)
+
+
+def test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check(
+    runner: ModuleType, shipping_policy: ShippingPolicy
+) -> None:
+    """Ship refuses a plan with no Delivery target, so Complete refuses it first; an unedited old plan keeps its old result."""
+    from plans import plan_stage
+
+    root = runner.ROOT
+    plan = root / "PLAN.md"
+    assert "Delivery target" not in plan.read_text()
+    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": shipping_policy}))
+    with pytest.raises(ValueError, match="one Delivery target: PR, Merge or Deploy"):
+        validate_plans(root, base="0" * 40, stage="Complete")
+    assert plan_stage(root, plan, set(), "0" * 40) == "Complete"
