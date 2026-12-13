@@ -1,0 +1,170 @@
+"""Regression tests for Dart header scanning, YAML manifest worker, and plan_order history."""
+
+from pathlib import Path
+
+import pytest
+import ui_proof
+from test_dart_import_visible import WIDGET_BODY, _git, _init_dart_repo, _patch
+from ui_proof import Change, is_visible
+
+REL = "lib/features/settings/settings_screen.dart"
+
+
+def test_nested_comment_multiline_if_and_disjoint_basename_no_manifest_read() -> None:
+    old_nested = (
+        "/* outer /* inner */ final map = {'a': 1}; */\n"
+        "import 'package:app/src/app_switch.dart';\n" + WIDGET_BODY
+    )
+    new_nested = old_nested.replace("/src/", "/core/")
+    assert not is_visible(Change(REL, _patch(old_nested, new_nested), new_nested))
+
+    old_multiline_if = (
+        "import 'dart:io'\n"
+        "    if (\n"
+        "      // platform check\n"
+        "      dart.library.io)\n"
+        "        'package:app/src/io/app_switch.dart';\n\n" + WIDGET_BODY
+    )
+    new_multiline_if = old_multiline_if.replace("/src/io/", "/core/io/")
+    assert not is_visible(
+        Change(REL, _patch(old_multiline_if, new_multiline_if), new_multiline_if)
+    )
+
+    reads = 0
+
+    def spy_read(rel: str) -> str | None:
+        nonlocal reads
+        reads += 1
+        return "name: app\n" if rel == "pubspec.yaml" else None
+
+    old_disjoint = (
+        "import 'src/app_switch.dart';\n"
+        "import 'package:app/src/app_header.dart';\n" + WIDGET_BODY
+    )
+    new_disjoint = (
+        "import 'core/app_switch.dart';\n"
+        "import 'package:app/core/app_header.dart';\n" + WIDGET_BODY
+    )
+    assert not is_visible(
+        Change(REL, _patch(old_disjoint, new_disjoint), new_disjoint, read=spy_read)
+    )
+    assert reads == 0
+
+
+def test_yaml_worker_fallback_and_pr_text_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dart_pubspec
+    import pr_text
+    from test_ui_quality import NO_UX
+
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    same_patch = _patch(old_rel, new_pkg)
+
+    seen_roots: list[Path] = []
+    real_safe_yaml = dart_pubspec._safe_import_yaml
+
+    def spy_safe_yaml(root: Path) -> object:
+        seen_roots.append(root)
+        return real_safe_yaml(root)
+
+    monkeypatch.setattr(dart_pubspec, "_safe_import_yaml", spy_safe_yaml)
+    fake_root = tmp_path / "pr_root"
+    fake_root.mkdir()
+    contents = {
+        "pubspec.yaml": "name: app\n",
+        REL: new_pkg,
+        "features/x/PLAN.md": f"## ux_reference\n{NO_UX}\n",
+    }
+    assert (
+        pr_text._ui_form_problems(
+            [
+                {"filename": REL, "status": "modified", "patch": same_patch},
+                {"filename": "features/x/PLAN.md", "status": "modified"},
+            ],
+            "UI appearance: unchanged — moved widget.",
+            ["lib/**"],
+            contents.__getitem__,
+            root=fake_root,
+        )
+        == []
+    )
+    assert seen_roots == [fake_root]
+
+    monkeypatch.setattr(dart_pubspec, "_safe_import_yaml", lambda _root: None)
+    folded_root = tmp_path / "folded_yaml"
+    (folded_root / "lib/features/settings").mkdir(parents=True)
+    (folded_root / "pubspec.yaml").write_text(
+        "name: >-\n  app\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    )
+    (folded_root / REL).write_text(new_pkg)
+    _, folded_vis = ui_proof.visible_changes(
+        folded_root, [{"filename": REL, "patch": same_patch}], ["lib/**"]
+    )
+    assert folded_vis == []
+
+
+def test_plan_order_reuses_history_without_cat_file_and_keeps_swift_behavior(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_order
+
+    held_calls = 0
+    real_held = plan_order._held
+
+    def count_held(root: Path, point: str, name: str) -> str | None:
+        nonlocal held_calls
+        held_calls += 1
+        return real_held(root, point, name)
+
+    monkeypatch.setattr(plan_order, "_held", count_held)
+    repo = tmp_path / "comment_and_two_moves"
+    screen, base = _init_dart_repo(repo, REL, "// old\n" + WIDGET_BODY)
+    screen.write_text("// new\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "comment edit")
+    screen.write_text("import 'v1/app_switch.dart';\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "add import")
+    base2 = _git(repo, "rev-parse", "HEAD")
+    screen.write_text("import 'v2/app_switch.dart';\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "move 1")
+    screen.write_text("import 'v3/app_switch.dart';\n" + WIDGET_BODY)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "move 2")
+
+    comment_commits = plan_order.read_history(repo, base, {REL})
+    assert (
+        plan_order._screen_change(repo, ["lib/**"], comment_commits)(comment_commits[0])
+        is None
+    )
+    move_commits = plan_order.read_history(repo, base2, {REL})
+    shown = plan_order._screen_change(repo, ["lib/**"], move_commits)
+    assert shown(move_commits[0]) is None
+    assert shown(move_commits[1]) is None
+    assert held_calls == 0
+
+    swift_repo = tmp_path / "swift_model_then_view"
+    swift_file, swift_base = _init_dart_repo(
+        swift_repo, "Sources/Model.swift", "struct Model {}\n"
+    )
+    swift_file.write_text("struct Model { let x = 1 }\n")
+    _git(swift_repo, "add", "Sources/Model.swift")
+    _git(swift_repo, "commit", "-m", "edit model")
+    swift_file.write_text(
+        "import SwiftUI\nstruct Model { let x = 1 }\n"
+        'struct Panel: View { var body: some View { Text("Hi") } }\n'
+    )
+    _git(swift_repo, "add", "Sources/Model.swift")
+    _git(swift_repo, "commit", "-m", "add view")
+    swift_commits = plan_order.read_history(
+        swift_repo, swift_base, {"Sources/Model.swift"}
+    )
+    assert (
+        plan_order._screen_change(swift_repo, ["Sources/**"], swift_commits)(
+            swift_commits[0]
+        )
+        == "Sources/Model.swift"
+    )
