@@ -44,22 +44,36 @@ def pins(text: str | None) -> dict[str, str]:
     return {}
 
 
-def gate_table(text: str | None) -> dict[str, Gate]:
+def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
     if not text:
         return {}
     groups = config_groups(parse_config(text, require_impact_review=False))
     return {
-        f"{group['path']}/{gate['name']}": gate
+        f"{group['path']}/{gate['name']}": (group["path"], gate)
         for group in groups
         for gate in group["checks"]
     }
 
 
+DART_ANALYZERS = (
+    ("dart", "analyze"),
+    ("flutter", "analyze"),
+    ("dart", "run", "custom_lint"),
+    ("flutter", "pub", "run", "custom_lint"),
+)
+
+
 def _dart_analyze(gate: Gate) -> bool:
-    command = gate["command"]
-    if not ({tool_name(word) for word in command} & {"dart", "flutter"}):
-        return False
-    return "analyze" in command or gate.get("role") in {"types", "lint"}
+    words = [
+        PurePosixPath(word).name.split("@", 1)[0]
+        for part in " ".join(gate["command"]).split()
+        if (word := part.strip("'\"();")) and not word.startswith("-")
+    ]
+    return any(
+        tuple(words[at : at + len(pair)]) == pair
+        for pair in DART_ANALYZERS
+        for at in range(len(words))
+    )
 
 
 def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
@@ -108,9 +122,9 @@ def changed_gate_keys(
         )
     return {
         key
-        for key, gate in new.items()
-        if (entries and old.get(key) != gate)
-        or changed(gate, moved, files, key.rpartition("/")[0])
+        for key, (package, gate) in new.items()
+        if (entries and (old.get(key) or (None, None))[1] != gate)
+        or changed(gate, moved, files, package)
     }
 
 
@@ -185,6 +199,17 @@ def update_run(
             for item in every
             if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
         ]
+    selected_paths = {
+        PurePosixPath(group["path"])
+        for group in groups
+        if any((id(group), id(gate)) in chosen for gate in group["checks"])
+    }
+    selected_dart = {
+        PurePosixPath(group["path"])
+        for group in groups
+        if group.get("language") == "dart"
+        and any((id(group), id(gate)) in chosen for gate in group["checks"])
+    }
     kept: list[Group] = []
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
@@ -202,6 +227,18 @@ def update_run(
                     "checks": [*lead, *[g for g in checks if id(g) not in lead_ids]],
                 }
             )
+            continue
+        here = PurePosixPath(group["path"])
+        ancestor = any(here in path.parents for path in selected_paths)
+        nested_dart = group.get("language") == "dart" and any(
+            path in here.parents for path in selected_dart
+        )
+        if ancestor or nested_dart:
+            installs = [
+                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            ]
+            if installs:
+                kept.append({**group, "checks": installs})
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
