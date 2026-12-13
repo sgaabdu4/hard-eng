@@ -317,13 +317,50 @@ def _dart_history_texts(
     return out
 
 
-def _screen_change(
-    root: Path, patterns: list[str], commits: Sequence[Commit]
-) -> Callable[[Commit], str | None]:
+def _commit_visible_screen(
+    root: Path,
+    patterns: list[str],
+    commit: Commit,
+    text_for: Callable[[Commit, str], str | None],
+) -> str | None:
     from flutter_screens import resolve_dart_pending
     from ui_proof import Change, _classify_visible, matches
     from ui_rules import is_theme_path
 
+    sha = commit.sha
+    pending_names: list[str] = []
+    pending_items = []
+    first_known: str | None = None
+    for name, touch in sorted(commit.files.items()):
+        if not matches(name, patterns):
+            continue
+        result = _classify_visible(
+            Change(name, "\n".join(touch.patch) or None, text_for(commit, name)),
+            True,
+        )
+        if isinstance(result, tuple):
+            if result[0]:
+                first_known = name
+                break
+        else:
+            pending_names.append(name)
+            pending_items.append(result)
+    if pending_items:
+        resolved = resolve_dart_pending(
+            root,
+            pending_items,
+            is_theme_path,
+            lambda rel: _held(root, sha, rel),
+        )
+        for name, (visible, _) in zip(pending_names, resolved, strict=True):
+            if visible:
+                return name
+    return first_known
+
+
+def _screen_change(
+    root: Path, patterns: list[str], commits: Sequence[Commit]
+) -> Callable[[Commit], str | None]:
     dart_cache: dict[str, dict[str, str | None]] = {}
 
     def text_for(commit: Commit, name: str) -> str | None:
@@ -339,38 +376,7 @@ def _screen_change(
             dart_cache[name] = _dart_history_texts(root, commits, name)
         return dart_cache[name].get(commit.sha)
 
-    def shown(commit: Commit) -> str | None:
-        sha = commit.sha
-        pending_names: list[str] = []
-        pending_items = []
-        first_known: str | None = None
-        for name, touch in sorted(commit.files.items()):
-            if not matches(name, patterns):
-                continue
-            result = _classify_visible(
-                Change(name, "\n".join(touch.patch) or None, text_for(commit, name)),
-                True,
-            )
-            if isinstance(result, tuple):
-                if result[0]:
-                    first_known = name
-                    break
-            else:
-                pending_names.append(name)
-                pending_items.append(result)
-        if pending_items:
-            resolved = resolve_dart_pending(
-                root,
-                pending_items,
-                is_theme_path,
-                lambda rel: _held(root, sha, rel),
-            )
-            for name, (visible, _) in zip(pending_names, resolved, strict=True):
-                if visible:
-                    return name
-        return first_known
-
-    return shown
+    return lambda commit: _commit_visible_screen(root, patterns, commit, text_for)
 
 
 def autonomous_problem(
