@@ -398,3 +398,219 @@ def judge_update(
     if problems:
         raise ValueError("\n".join(problems))
     return 0
+
+
+def _retained_debt(
+    root: Path, point: str, commit: str, start: Record, current: Record
+) -> bool:
+    """Whether `commit` kept `start`'s schedules without ever deleting and recreating the debt file since `point`."""
+    n = len(start.schedules)
+    if len(current.schedules) < n or any(
+        total != old_total or prs < old_prs
+        for (total, prs), (old_total, old_prs) in zip(
+            current.schedules[:n], start.schedules, strict=True
+        )
+    ):
+        return False
+    from plans import _git_output
+
+    deleted = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--diff-filter=D",
+        "--format=%H",
+        f"{point}..{commit}",
+        "--",
+        DEBT_FILE,
+    ).strip()
+    return not deleted
+
+
+def _independent_lines(
+    ours: dict[str, Counter[str]],
+    theirs: dict[str, Counter[str]],
+    start: dict[str, Counter[str]],
+    kept_start: tuple[bool, bool],
+) -> dict[str, Counter[str]]:
+    """Keep shared lines still on both sides plus lines added independently on either side since `start`, without doubling shared additions."""
+    left_keeps, right_keeps = kept_start
+    lines = {}
+    for key in ours.keys() | theirs.keys():
+        old = start.get(key, Counter())
+        shared_old = old if left_keeps and right_keeps else Counter()
+        left_old = old if left_keeps else Counter()
+        right_old = old if right_keeps else Counter()
+        left, right = ours.get(key, Counter()), theirs.get(key, Counter())
+        kept = (
+            (left & right & shared_old) + ((left - left_old) | (right - right_old))
+        ) & (left | right)
+        if kept:
+            lines[key] = kept
+    return lines
+
+
+def _table_overlap(
+    ours: dict[str, Counter[str]],
+    theirs: dict[str, Counter[str]],
+    start: dict[str, Counter[str]],
+    kept: tuple[bool, bool],
+) -> int:
+    """Findings added independently on both sides since `start` that overlap."""
+    left_keeps, right_keeps = kept
+    total = 0
+    for key in ours.keys() & theirs.keys():
+        old = start.get(key, Counter())
+        left_added = ours[key] - (old if left_keeps else Counter())
+        right_added = theirs[key] - (old if right_keeps else Counter())
+        total += (left_added & right_added).total()
+    return total
+
+
+def _trim_schedules(
+    schedules: list[tuple[int, int]], drop: int
+) -> list[tuple[int, int]]:
+    """Reduce independent schedule totals by `drop` so overlapping additions count once."""
+    trimmed: list[tuple[int, int]] = []
+    for total, prs in schedules:
+        cut = min(total, drop)
+        drop -= cut
+        if total > cut:
+            trimmed.append((total - cut, prs))
+    return trimmed
+
+
+def _merged_extras(
+    ours: list[tuple[int, int]], theirs: list[tuple[int, int]], overlap: int
+) -> list[tuple[int, int]]:
+    if not overlap:
+        return theirs + ours
+    ours_prs = max((prs for _, prs in ours), default=0)
+    theirs_prs = max((prs for _, prs in theirs), default=0)
+    if theirs_prs >= ours_prs:
+        return theirs + _trim_schedules(ours, overlap)
+    return ours + _trim_schedules(theirs, overlap)
+
+
+def _shared_only_join(
+    before: Record,
+    received: Record,
+    start: Record | None,
+    shared_schedules: list[tuple[int, int]],
+    extras: tuple[list[tuple[int, int]], list[tuple[int, int]]],
+) -> Record:
+    from debt_change import _shared_record
+
+    ours_extra, theirs_extra = extras
+    side = received if theirs_extra else before
+    since = start if ours_extra or theirs_extra else None
+    return _shared_record(
+        before, received, side, since, shared_schedules + theirs_extra + ours_extra
+    )
+
+
+def _extra_peak(
+    root: Path,
+    span: tuple[str | None, str],
+    current: Record,
+    extra: list[tuple[int, int]],
+    start_depth: int,
+) -> Record:
+    """Recover the union of recorded lines from when `extra` schedules began on `commit`, stopping at any debt reset or before `start_depth`."""
+    if not any(prs > 0 for _, prs in extra):
+        return current
+    from plans import _git_output
+
+    point, commit = span
+    revs = _git_output(
+        root,
+        "log",
+        "-m",
+        "--first-parent",
+        "--format=%H",
+        f"{point}..{commit}" if point is not None else commit,
+        "--",
+        DEBT_FILE,
+    ).splitlines()
+    gates = {key: Counter(lines) for key, lines in current.gates.items()}
+    rules = {key: Counter(lines) for key, lines in current.rules.items()}
+    for rev in revs:
+        rec = base_record(root, rev)
+        if rec is None or (start_depth and len(rec.schedules) <= start_depth):
+            break
+        for key, lines in rec.gates.items():
+            gates[key] = gates.get(key, Counter()) | lines
+        for key, lines in rec.rules.items():
+            rules[key] = rules.get(key, Counter()) | lines
+    return Record(gates, rules, current.schedules)
+
+
+def join_combined(
+    before: Record,
+    received: Record,
+    start: Record | None,
+    kept: tuple[bool, bool],
+    peaks: tuple[Record, Record] | None = None,
+) -> Record:
+    """Combine `before` (shipping base) and `received` (default branch) at their common ancestor `start`, keeping retained shared schedules at the larger PR count and counting overlapping independent additions once."""
+    left_keeps, right_keeps = kept
+    n = 0 if start is None else len(start.schedules)
+    shared = n if left_keeps and right_keeps else 0
+    shared_schedules = [
+        (total, max(ours, theirs))
+        for (total, ours), (_, theirs) in zip(
+            before.schedules[:shared], received.schedules[:shared], strict=True
+        )
+    ]
+    ours_extra = before.schedules[n:] if left_keeps else before.schedules
+    theirs_extra = received.schedules[n:] if right_keeps else received.schedules
+    if left_keeps and right_keeps and not (ours_extra and theirs_extra):
+        return _shared_only_join(
+            before, received, start, shared_schedules, (ours_extra, theirs_extra)
+        )
+    start_gates = {} if start is None else start.gates
+    start_rules = {} if start is None else start.rules
+    peak_before, peak_received = (before, received) if peaks is None else peaks
+    overlap = _table_overlap(
+        peak_before.gates, peak_received.gates, start_gates, kept
+    ) + _table_overlap(peak_before.rules, peak_received.rules, start_rules, kept)
+    return Record(
+        _independent_lines(before.gates, received.gates, start_gates, kept),
+        _independent_lines(before.rules, received.rules, start_rules, kept),
+        shared_schedules + _merged_extras(ours_extra, theirs_extra, overlap),
+    )
+
+
+def combine_join_records(
+    root: Path, target: str, tip: str, before: Record, received: Record
+) -> Record:
+    """Combine `before` (shipping base) and `received` (default branch) using their merge base and debt history."""
+    from debt_change import _merge_base
+
+    point = _merge_base(root, target, tip)
+    start = None if point is None else base_record(root, point)
+    left_keeps, right_keeps = (
+        (
+            _retained_debt(root, point, target, start, before),
+            _retained_debt(root, point, tip, start, received),
+        )
+        if point is not None and start is not None
+        else (False, False)
+    )
+    n = 0 if start is None else len(start.schedules)
+    ours_extra = before.schedules[n:] if left_keeps else before.schedules
+    theirs_extra = received.schedules[n:] if right_keeps else received.schedules
+    peaks = (
+        (
+            _extra_peak(
+                root, (point, target), before, ours_extra, n if left_keeps else 0
+            ),
+            _extra_peak(
+                root, (point, tip), received, theirs_extra, n if right_keeps else 0
+            ),
+        )
+        if ours_extra and theirs_extra
+        else None
+    )
+    return join_combined(before, received, start, (left_keeps, right_keeps), peaks)

@@ -209,7 +209,9 @@ def step_branch_prs(
     return git(root, "rev-parse", "HEAD")
 
 
-def setup_independent_updates(root: Path, same_total: bool) -> str:
+def setup_independent_updates(
+    root: Path, same_total: bool, *, develop_fixes: int = 0
+) -> str:
     """Neither branch has debt at the fork; both independently adopt an update with unique findings."""
     todos(root, 10)
     (root / ".hooks").mkdir(exist_ok=True)
@@ -226,6 +228,13 @@ def setup_independent_updates(root: Path, same_total: bool) -> str:
     assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}, update=True) == 0
     develop = amend_debt(root)
     update_origin(root, "develop", develop)
+    if develop_fixes:
+        todos(root, 10 - develop_fixes)
+        commit(root, "develop fixes shared findings before join")
+        assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
+        develop = amend_debt(root)
+        debt.require_shrink(root, "origin/develop", full=True)
+        update_origin(root, "develop", develop)
     git(root, "switch", "-q", "main")
     extra = "main0 = 0  # TODO m0\n"
     if not same_total:
@@ -320,9 +329,11 @@ def setup_shared_debt_repo(root: Path, scenario: str) -> str:
         return setup_main_reset_equal_total(root)
     if scenario == "main-reset-then-update":
         return setup_main_reset_then_update(root)
-    if scenario in ("independent-diff", "independent-same"):
+    if scenario in ("independent-diff", "independent-same", "independent-shrunk"):
         return setup_independent_updates(
-            root, same_total=scenario == "independent-same"
+            root,
+            same_total=scenario != "independent-diff",
+            develop_fixes=2 if scenario == "independent-shrunk" else 0,
         )
     if scenario == "main-no-debt":
         setup_join_repo(root, develop_todos=10)
@@ -394,6 +405,7 @@ def finish_join_merge(root: Path, conflicted_merge: bool) -> str:
         "main-no-debt",
         "independent-diff",
         "independent-same",
+        "independent-shrunk",
         "main-reset-then-update",
         "main-reset-equal-total",
     ],
@@ -422,6 +434,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         "main-later-update": TWO_LINT + NEW_LINT,
         "independent-diff": TWO_LINT,
         "independent-same": TWO_LINT,
+        "independent-shrunk": TWO_LINT,
         "main-reset-then-update": NEW_LINT + "m.py:1:1: F9 fresh\n",
         "main-reset-equal-total": NEW_LINT,
     }[scenario]
@@ -431,6 +444,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         "main-later-update": [(14, 1), (1, 0)],
         "independent-diff": [(16, 0), (1, 0)],
         "independent-same": [(15, 0), (1, 0)],
+        "independent-shrunk": [(15, 1), (1, 0)],
         "main-reset-then-update": [(1, 0), (1, 0)],
         "main-reset-equal-total": [(1, 0)],
     }[scenario]
@@ -453,12 +467,13 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         scenario == "main-reset-equal-total"
     )
 
-    if scenario == "independent-same":
+    if scenario in ("independent-same", "independent-shrunk"):
+        cap = 12 if scenario == "independent-shrunk" else 13
         update_origin(project, "develop", head)
         git(project, "switch", "-qc", "feature/after-independent", "origin/develop")
         (project / "next_feature.py").write_text("value = 1\n")
         commit(project, "next feature without shrinking")
-        with pytest.raises(ValueError, match="at most 13 lines"):
+        with pytest.raises(ValueError, match=f"at most {cap} lines"):
             debt.require_shrink(project, "origin/develop", full=True)
 
     if scenario == "both-moved":
@@ -851,8 +866,27 @@ def test_sync_cannot_replace_foreign_mark_with_base_debt_and_debt_free_skips_pro
         )
 
     git(project, "switch", "-qc", "debt-free-base", "origin/develop")
+    install(project, "c" * 40)
     (project / debt.DEBT_FILE).unlink()
-    clean_base = commit(project, "debt-free base")
+    clean_base = commit(project, "develop installs same release and clears debt")
+    update_origin(project, "develop", clean_base)
+    git(project, "switch", "-qc", "chore/drop-same-rev-mark", clean_base)
+    merged_same = subprocess.run(
+        ["git", "merge", "-q", "--no-ff", "--no-edit", "origin/main"],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    git(project, "rm", "-qf", "--", debt.DEBT_FILE)
+    git(project, "checkout", "origin/develop", "--", "hard-eng.gates.json")
+    git(project, "add", "hard-eng.gates.json")
+    if merged_same.returncode != 0:
+        git(project, "commit", "-q", "--no-edit")
+    else:
+        git(project, "commit", "-q", "--amend", "--no-edit")
+    with pytest.raises(ValueError, match="waits for a PR into main"):
+        debt.require_shrink(project, "origin/develop", full=True)
+
     git(project, "switch", "-qc", "feature/debt-free", clean_base)
     (project / "ok.py").write_text("ok = 1\n")
     commit(project, "ordinary debt-free feature")

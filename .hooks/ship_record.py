@@ -238,6 +238,39 @@ def record_ship(
     (folder / f"{number}.json").write_text(json.dumps(payload))
 
 
+def has_merge_head(root: Path) -> bool:
+    """Whether `root` has an in-progress git merge (`MERGE_HEAD`), checked without starting a subprocess."""
+    dot = root / ".git"
+    if dot.is_dir():
+        return (dot / "MERGE_HEAD").is_file()
+    if dot.is_file():
+        line = dot.read_text().strip()
+        if line.startswith("gitdir:"):
+            path = Path(line.split(":", 1)[1].strip())
+            return (
+                (path if path.is_absolute() else root / path) / "MERGE_HEAD"
+            ).is_file()
+    return False
+
+
+def branch_history(
+    root: Path, point: str, extra: tuple[str, ...] = ()
+) -> list[str] | None:
+    """`rev-list --parents` lines of `point..HEAD` with `extra` flags, cached while `references` is kept."""
+    from plans import _git_output
+    from project_files import keep
+
+    def read() -> list[str] | None:
+        try:
+            return _git_output(
+                root, "rev-list", "--parents", f"{point}..HEAD", *extra
+            ).splitlines()
+        except (subprocess.CalledProcessError, OSError):
+            return None
+
+    return keep("references", ("branch_history", str(root), point, *extra), read)
+
+
 def forget_ship(root: Path, number: int) -> None:
     """Remove the record of an earlier `ship ready` before the review check can refuse this head."""
     path = subprocess.run(
