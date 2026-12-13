@@ -975,7 +975,7 @@ def _missing_provider_hits(
     return hits
 
 
-def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
+def mcp_drift_hits(root: Path, texts: dict[str, str]) -> list[str]:
     """Detect target/version mismatches and missing compatible MCP entries across present providers."""
     sources, present_providers = _parsed_mcp_sources(texts)
     if len(sources) < 2:
@@ -985,7 +985,7 @@ def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
     if len(present_providers) >= 2:
         hits.extend(
             _missing_provider_hits(
-                occurrences, present_providers, plugin_bundle_names(texts)
+                occurrences, present_providers, plugin_bundle_names(root, texts)
             )
         )
     return hits

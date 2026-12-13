@@ -475,6 +475,17 @@ def test_r3_bundle_codex_fallback_and_plugin_symlink(
     installer.configure_mcp(plug, sym_changes)
     assert ".agents/plugins/sse-both/mcp_config.json" not in sym_changes
     installer.validate_destinations(plug, sym_changes, plug / ".git/hooks/pre-push")
+    validate_whole_project(plug)
+
+    (plug / ".agents/plugins/sse-both/mcp_config.json").unlink()
+    (plug / ".gitignore").write_text(
+        ".agents/plugins/sse-both/mcp_config.json\n", encoding="utf-8"
+    )
+    commit(plug, "ignored plugin mcp config")
+    ign_bundle_changes: dict[str, str] = {}
+    installer.configure_mcp(plug, ign_bundle_changes)
+    assert ".agents/plugins/sse-both/mcp_config.json" not in ign_bundle_changes
+    validate_whole_project(plug)
 
     unrelated = tmp_path / "unrelated-bundle-sse"
     init(unrelated)
