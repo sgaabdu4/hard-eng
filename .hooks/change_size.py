@@ -20,7 +20,7 @@ from plans import (
     SMALL_SIZE,
     _git_output,
     _is_test,
-    _validate_shipping,
+    _validate_complete_shipping,
     acceptance_tests,
     default_branch_point,
     is_documentation,
@@ -709,7 +709,7 @@ def fails_todays_rules(root: Path, path: Path) -> bool:
     age = lazy_age(path)
     try:
         validate_plan(path, age=age)
-        _validate_shipping(root, path, "Complete", age=age)
+        _validate_complete_shipping(root, path, age)
     except ValueError:
         return True
     return False

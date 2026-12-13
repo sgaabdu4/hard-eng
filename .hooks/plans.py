@@ -586,41 +586,41 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
-def _missing_delivery_target(root: Path, age: Callable[[], bool]) -> None:
-    key = ("policy", str(root))
-    if (records := KEPT.get("records")) is not None and key in records:
-        if records[key] is None or not age():
-            return
-        from ship_scope import ONE_TARGET
-
-        raise ValueError(ONE_TARGET)
-    if not (root / "hard-eng.gates.json").is_file() or not age():
-        return
-    from ship_scope import missing_target_problem
-
-    if problem := missing_target_problem(root):
-        raise ValueError(problem)
-
-
-def _validate_shipping(
-    root: Path,
-    path: Path,
-    status: str,
-    *,
-    edited: bool = True,
-    age: Callable[[], bool],
-) -> None:
-    if status not in {"Ready", "Complete"}:
-        return
-    content = path.read_text()
-    if not DELIVERY_TARGET_FIELD.search(content):
-        if status == "Complete" and edited:
-            _missing_delivery_target(root, age)
-        return
+def _validate_target(root: Path, content: str) -> None:
     from ship_scope import plan_target_problem
 
     verification = plan_sections(content)["Verification"]
     if problem := plan_target_problem(root, verification):
+        raise ValueError(problem)
+
+
+def _validate_shipping(root: Path, path: Path, status: str) -> None:
+    if status in {"Ready", "Complete"} and DELIVERY_TARGET_FIELD.search(
+        content := path.read_text()
+    ):
+        _validate_target(root, content)
+
+
+def _validate_complete_shipping(
+    root: Path, path: Path, age: Callable[[], bool], *, edited: bool = True
+) -> None:
+    content = path.read_text()
+    if DELIVERY_TARGET_FIELD.search(content):
+        _validate_target(root, content)
+        return
+    if not edited:
+        return
+    records = KEPT.get("records")
+    key = ("policy", str(root))
+    if (records is not None and key in records and records[key] is None) or not (
+        root / "hard-eng.gates.json"
+    ).is_file():
+        return
+    if not age():
+        return
+    from ship_scope import missing_target_problem
+
+    if problem := missing_target_problem(root):
         raise ValueError(problem)
 
 
@@ -646,7 +646,10 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
                     "acceptance names unknown, retired or untested requirements: "
                     + ", ".join(untested)
                 )
-        _validate_shipping(root, path, status, edited=edited, age=age)
+        if status == "Complete":
+            _validate_complete_shipping(root, path, age, edited=edited)
+        else:
+            _validate_shipping(root, path, status)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
     return status
