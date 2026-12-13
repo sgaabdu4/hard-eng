@@ -26,7 +26,7 @@ def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
     lines: list[str] = []
     fenced = False
     for line in text.splitlines():
-        if line.lstrip().startswith("```"):
+        if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         elif not fenced and (
             line.startswith(SCOPE_FIELDS) or CHECKBOX_LABEL.match(line)
