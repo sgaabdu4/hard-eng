@@ -2,15 +2,30 @@
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 _TOKEN_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|==|\S")
+_BODY_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9_$]+|>>>=|<<=|>>=|~/=|\.\.\.\?|\.\.\.|\?\?=|\?\?|\?\.|==|!=|<=|>=|&&|\|\||\+\+|--|=>|~/|[+\-*/%&|^]=|<<|>>|>>>|\S"
+)
 _PKG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _BRACKETS = {"(": ")", "<": ">"}
+_DIFF_HEADERS = (
+    "diff ",
+    "index ",
+    "--- ",
+    "+++ ",
+    "old mode ",
+    "new mode ",
+    "similarity ",
+    "rename ",
+)
 
-_Token = tuple[str, str, int, int]
+_Token = tuple[str, str, int]
 _CondKey = tuple[str, str | None]
 _Combinator = tuple[str, tuple[str, ...]]
+_LibraryPrefix = tuple[tuple[tuple[str, ...], ...], str]
 _DirectiveKey = tuple[
     str,
     tuple[tuple[str, ...], ...],
@@ -85,59 +100,117 @@ def _uri_parts(uri: str) -> tuple[str | None, str] | None:
 
 def _uri_key(uri: str) -> str:
     parts = _uri_parts(uri)
-    return f"file:{parts[1]}" if parts is not None else f"raw:{uri}"
+    if parts is None:
+        return f"raw:{uri}"
+    pkg, name = parts
+    return f"pkg:{pkg}:{name}" if pkg is not None else f"rel:{name}"
 
 
-def _compatible_uris(old_uris: tuple[str, ...], new_uris: tuple[str, ...]) -> bool:
-    if len(old_uris) != len(new_uris):
-        return False
-    for old_uri, new_uri in zip(old_uris, new_uris, strict=True):
-        if old_uri == new_uri:
-            continue
-        old_parts = _uri_parts(old_uri)
-        new_parts = _uri_parts(new_uri)
-        if old_parts is None or new_parts is None:
-            return False
-        old_pkg, old_name = old_parts
-        new_pkg, new_name = new_parts
-        if old_name != new_name:
-            return False
-        if old_pkg is not None and new_pkg is not None and old_pkg != new_pkg:
-            return False
-    return True
+def _apply_hunk_row(
+    raw: str,
+    new_lines: list[str],
+    old_lines: list[str],
+    cursor: int,
+    seen_old: int,
+    seen_new: int,
+) -> tuple[int, int, int] | None:
+    if raw.startswith("\\"):
+        return cursor, seen_old, seen_new
+    prefix, content = raw[:1], raw[1:]
+    if prefix == "-":
+        old_lines.append(content)
+        return cursor, seen_old + 1, seen_new
+    if (
+        prefix not in {" ", "+"}
+        or cursor >= len(new_lines)
+        or new_lines[cursor] != content
+    ):
+        return None
+    if prefix == " ":
+        old_lines.append(content)
+        seen_old += 1
+    return cursor + 1, seen_old, seen_new + 1
 
 
-def _emit_code_tokens(text: str, offset: int, out: list[_Token]) -> None:
+def _reconstruct_strict_old_lines(patch: str, new_lines: list[str]) -> list[str] | None:
+    from native_ui import HUNK_HEADER
+
+    old_lines: list[str] = []
+    cursor = expect_old = expect_new = seen_old = seen_new = 0
+    saw_hunk = False
+    for raw in patch.splitlines():
+        if match := HUNK_HEADER.match(raw):
+            if saw_hunk and (seen_old != expect_old or seen_new != expect_new):
+                return None
+            expect_old = 1 if match[2] is None else int(match[2])
+            expect_new = 1 if match[4] is None else int(match[4])
+            new_target = int(match[3]) if expect_new == 0 else int(match[3]) - 1
+            if new_target < cursor or new_target > len(new_lines):
+                return None
+            old_lines.extend(new_lines[cursor:new_target])
+            cursor = new_target
+            old_target = int(match[1]) if expect_old == 0 else int(match[1]) - 1
+            if len(old_lines) != old_target:
+                return None
+            saw_hunk, seen_old, seen_new = True, 0, 0
+        elif not saw_hunk:
+            if not raw.startswith(_DIFF_HEADERS):
+                return None
+        else:
+            step = _apply_hunk_row(
+                raw, new_lines, old_lines, cursor, seen_old, seen_new
+            )
+            if step is None:
+                return None
+            cursor, seen_old, seen_new = step
+    if not saw_hunk or seen_old != expect_old or seen_new != expect_new:
+        return None
+    old_lines.extend(new_lines[cursor:])
+    return old_lines
+
+
+def _iter_code_tokens(text: str, offset: int) -> Iterator[_Token]:
     for hit in _TOKEN_RE.finditer(text):
         word = hit.group(0)
         kind = "ID" if (word[0].isalpha() or word[0] in "_$") else "OP"
-        out.append((kind, word, offset + hit.start(), offset + hit.end()))
+        yield (kind, word, offset + hit.end())
 
 
-def _tokenize_dart(source: str, start_at: int) -> list[_Token]:
-    from native_ui import _interp_spans
-
-    tail = source[start_at:]
-    tokens: list[_Token] = []
+def _iter_header_tokens(
+    source: str, spans: list[tuple[bool, int, int]]
+) -> Iterator[_Token]:
     pos = 0
-    for is_comment, start, end in _interp_spans(tail, ".dart"):
+    for is_comment, start, end in spans:
         if start > pos:
-            _emit_code_tokens(tail[pos:start], start_at + pos, tokens)
+            yield from _iter_code_tokens(source[pos:start], pos)
         if not is_comment:
-            tokens.append(("STR", tail[start:end], start_at + start, start_at + end))
+            yield ("STR", source[start:end], end)
         pos = end
-    if pos < len(tail):
-        _emit_code_tokens(tail[pos:], start_at + pos, tokens)
-    return tokens
+    if pos < len(source):
+        yield from _iter_code_tokens(source[pos:], pos)
+
+
+class _TokenStream:
+    def __init__(self, source: str, spans: list[tuple[bool, int, int]]) -> None:
+        self._iter = _iter_header_tokens(source, spans)
+        self._buf: list[_Token] = []
+
+    def at(self, idx: int) -> _Token | None:
+        while len(self._buf) <= idx:
+            nxt = next(self._iter, None)
+            if nxt is None:
+                return None
+            self._buf.append(nxt)
+        return self._buf[idx]
 
 
 def _consume_balanced(
-    tokens: list[_Token], idx: int, opener: str, out: list[str]
+    stream: _TokenStream, idx: int, opener: str, out: list[str]
 ) -> int | None:
     closer = _BRACKETS[opener]
     depth = 0
-    while idx < len(tokens):
-        kind, value, _, _ = tokens[idx]
+    while (tok := stream.at(idx)) is not None:
+        kind, value, _ = tok
         out.append(value)
         idx += 1
         if kind == "OP" and value == opener:
@@ -149,40 +222,37 @@ def _consume_balanced(
     return None
 
 
-def _parse_dotted(tokens: list[_Token], idx: int) -> tuple[str, int] | None:
-    if idx >= len(tokens) or tokens[idx][0] != "ID":
+def _parse_dotted(stream: _TokenStream, idx: int) -> tuple[str, int] | None:
+    first = stream.at(idx)
+    if first is None or first[0] != "ID":
         return None
-    parts = [tokens[idx][1]]
+    parts = [first[1]]
     idx += 1
     while (
-        idx + 1 < len(tokens)
-        and tokens[idx][0] == "OP"
-        and tokens[idx][1] == "."
-        and tokens[idx + 1][0] == "ID"
+        (dot := stream.at(idx)) is not None
+        and dot[:2] == ("OP", ".")
+        and (nxt := stream.at(idx + 1)) is not None
+        and nxt[0] == "ID"
     ):
-        parts.append(tokens[idx + 1][1])
+        parts.append(nxt[1])
         idx += 2
     return ".".join(parts), idx
 
 
 def _parse_annotations(
-    tokens: list[_Token], idx: int
+    stream: _TokenStream, idx: int
 ) -> tuple[tuple[tuple[str, ...], ...], int] | None:
     items: list[tuple[str, ...]] = []
-    while idx < len(tokens) and tokens[idx][0] == "OP" and tokens[idx][1] == "@":
+    while (tok := stream.at(idx)) is not None and tok[:2] == ("OP", "@"):
         raw = ["@"]
-        dotted = _parse_dotted(tokens, idx + 1)
+        dotted = _parse_dotted(stream, idx + 1)
         if dotted is None:
             return None
         name, idx = dotted
         raw.append(name)
         for opener in ("<", "("):
-            if (
-                idx < len(tokens)
-                and tokens[idx][0] == "OP"
-                and tokens[idx][1] == opener
-            ):
-                next_idx = _consume_balanced(tokens, idx, opener, raw)
+            if (cur := stream.at(idx)) is not None and cur[:2] == ("OP", opener):
+                next_idx = _consume_balanced(stream, idx, opener, raw)
                 if next_idx is None:
                     return None
                 idx = next_idx
@@ -190,12 +260,13 @@ def _parse_annotations(
     return tuple(items), idx
 
 
-def _parse_uri_literal(tokens: list[_Token], idx: int) -> tuple[str, int] | None:
-    if idx >= len(tokens) or tokens[idx][0] != "STR":
+def _parse_uri_literal(stream: _TokenStream, idx: int) -> tuple[str, int] | None:
+    first = stream.at(idx)
+    if first is None or first[0] != "STR":
         return None
     parts: list[str] = []
-    while idx < len(tokens) and tokens[idx][0] == "STR":
-        decoded = _decode_string(tokens[idx][1])
+    while (tok := stream.at(idx)) is not None and tok[0] == "STR":
+        decoded = _decode_string(tok[1])
         if decoded is None:
             return None
         parts.append(decoded)
@@ -204,27 +275,27 @@ def _parse_uri_literal(tokens: list[_Token], idx: int) -> tuple[str, int] | None
 
 
 def _parse_conditionals(
-    tokens: list[_Token], idx: int
+    stream: _TokenStream, idx: int
 ) -> tuple[list[_CondKey], list[str], int] | None:
     conds: list[_CondKey] = []
     uris: list[str] = []
-    while idx < len(tokens) and tokens[idx][:2] == ("ID", "if"):
+    while (tok := stream.at(idx)) is not None and tok[:2] == ("ID", "if"):
         idx += 1
-        if idx >= len(tokens) or tokens[idx][:2] != ("OP", "("):
+        if (lp := stream.at(idx)) is None or lp[:2] != ("OP", "("):
             return None
-        dotted = _parse_dotted(tokens, idx + 1)
+        dotted = _parse_dotted(stream, idx + 1)
         if dotted is None:
             return None
         name, idx = dotted
         expected: str | None = None
-        if idx < len(tokens) and tokens[idx][:2] == ("OP", "=="):
-            val = _parse_uri_literal(tokens, idx + 1)
+        if (eq := stream.at(idx)) is not None and eq[:2] == ("OP", "=="):
+            val = _parse_uri_literal(stream, idx + 1)
             if val is None:
                 return None
             expected, idx = val
-        if idx >= len(tokens) or tokens[idx][:2] != ("OP", ")"):
+        if (rp := stream.at(idx)) is None or rp[:2] != ("OP", ")"):
             return None
-        uri_res = _parse_uri_literal(tokens, idx + 1)
+        uri_res = _parse_uri_literal(stream, idx + 1)
         if uri_res is None:
             return None
         uri, idx = uri_res
@@ -234,62 +305,76 @@ def _parse_conditionals(
 
 
 def _parse_combinators(
-    tokens: list[_Token], idx: int
+    stream: _TokenStream, idx: int
 ) -> tuple[tuple[_Combinator, ...], int] | None:
     combinators: list[_Combinator] = []
     while (
-        idx < len(tokens)
-        and tokens[idx][0] == "ID"
-        and tokens[idx][1] in {"show", "hide"}
+        (tok := stream.at(idx)) is not None
+        and tok[0] == "ID"
+        and tok[1] in {"show", "hide"}
     ):
-        kind = tokens[idx][1]
+        kind = tok[1]
         idx += 1
-        if idx >= len(tokens) or tokens[idx][0] != "ID":
+        first = stream.at(idx)
+        if first is None or first[0] != "ID":
             return None
-        names = [tokens[idx][1]]
+        names = [first[1]]
         idx += 1
-        while idx < len(tokens) and tokens[idx][:2] == ("OP", ","):
+        while (comma := stream.at(idx)) is not None and comma[:2] == ("OP", ","):
             idx += 1
-            if idx >= len(tokens) or tokens[idx][0] != "ID":
+            nxt = stream.at(idx)
+            if nxt is None or nxt[0] != "ID":
                 return None
-            names.append(tokens[idx][1])
+            names.append(nxt[1])
             idx += 1
         combinators.append((kind, tuple(names)))
     return tuple(combinators), idx
 
 
 def _parse_directive(
-    tokens: list[_Token],
+    stream: _TokenStream,
     idx: int,
     metadata: tuple[tuple[str, ...], ...],
 ) -> tuple[_Directive, int, int] | None:
-    kind = tokens[idx][1]
-    uri_res = _parse_uri_literal(tokens, idx + 1)
+    head = stream.at(idx)
+    assert head is not None
+    kind = head[1]
+    uri_res = _parse_uri_literal(stream, idx + 1)
     if uri_res is None:
         return None
     main_uri, idx = uri_res
-    cond_res = _parse_conditionals(tokens, idx)
+    cond_res = _parse_conditionals(stream, idx)
     if cond_res is None:
         return None
     conds, cond_uris, idx = cond_res
     deferred = False
     prefix = ""
-    if kind == "import" and idx < len(tokens) and tokens[idx][:2] == ("ID", "deferred"):
+    if (
+        kind == "import"
+        and (cur := stream.at(idx)) is not None
+        and cur[:2] == ("ID", "deferred")
+    ):
         deferred = True
         idx += 1
-        if idx >= len(tokens) or tokens[idx][:2] != ("ID", "as"):
+        if (as_tok := stream.at(idx)) is None or as_tok[:2] != ("ID", "as"):
             return None
-    if kind == "import" and idx < len(tokens) and tokens[idx][:2] == ("ID", "as"):
+    if (
+        kind == "import"
+        and (cur := stream.at(idx)) is not None
+        and cur[:2] == ("ID", "as")
+    ):
         idx += 1
-        if idx >= len(tokens) or tokens[idx][0] != "ID":
+        name_tok = stream.at(idx)
+        if name_tok is None or name_tok[0] != "ID":
             return None
-        prefix = tokens[idx][1]
+        prefix = name_tok[1]
         idx += 1
-    comb_res = _parse_combinators(tokens, idx)
+    comb_res = _parse_combinators(stream, idx)
     if comb_res is None:
         return None
     combinators, idx = comb_res
-    if idx >= len(tokens) or tokens[idx][:2] != ("OP", ";"):
+    semi = stream.at(idx)
+    if semi is None or semi[:2] != ("OP", ";"):
         return None
     directive = _Directive(
         kind=kind,
@@ -300,78 +385,75 @@ def _parse_directive(
         prefix=prefix,
         combinators=combinators,
     )
-    return directive, idx + 1, tokens[idx][3]
+    return directive, idx + 1, semi[2]
 
 
 def _parse_library_prefix(
-    tokens: list[_Token], script_end: int
-) -> tuple[int, int] | None:
-    ann = _parse_annotations(tokens, 0)
+    stream: _TokenStream,
+) -> tuple[_LibraryPrefix | None, int, int] | None:
+    ann = _parse_annotations(stream, 0)
     if ann is None:
-        return 0, script_end
-    _, idx = ann
-    if idx >= len(tokens) or tokens[idx][:2] != ("ID", "library"):
-        return 0, script_end
+        return None, 0, 0
+    metadata, idx = ann
+    tok = stream.at(idx)
+    if tok is None or tok[:2] != ("ID", "library"):
+        return None, 0, 0
     idx += 1
-    if idx < len(tokens) and tokens[idx][0] == "ID":
-        dotted = _parse_dotted(tokens, idx)
-        if dotted is None:
-            return None
-        _, idx = dotted
-    if idx >= len(tokens) or tokens[idx][:2] != ("OP", ";"):
+    name = ""
+    if (dotted := _parse_dotted(stream, idx)) is not None:
+        name, idx = dotted
+    semi = stream.at(idx)
+    if semi is None or semi[:2] != ("OP", ";"):
         return None
-    return idx + 1, tokens[idx][3]
+    return (metadata, name), idx + 1, semi[2]
 
 
-def _parse_header(source: str) -> tuple[int, int, list[_Directive], int] | None:
-    script_end = 0
-    if source.startswith("#!"):
-        newline = source.find("\n")
-        script_end = len(source) if newline < 0 else newline + 1
-    tokens = _tokenize_dart(source, script_end)
-    lib_res = _parse_library_prefix(tokens, script_end)
+def _body_tokens(
+    source: str, spans: list[tuple[bool, int, int]], body_start: int
+) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    pos = body_start
+    for is_comment, start, end in spans:
+        if end <= pos:
+            continue
+        if start > pos:
+            out.extend(
+                ("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:start])
+            )
+        if not is_comment:
+            out.append(("STR", source[start:end]))
+        pos = end
+    if pos < len(source):
+        out.extend(("CODE", m.group(0)) for m in _BODY_TOKEN_RE.finditer(source[pos:]))
+    return out
+
+
+def _parse_dart_file(
+    source: str,
+) -> tuple[_LibraryPrefix | None, list[_Directive], list[tuple[str, str]]] | None:
+    from native_ui import _interp_spans
+
+    spans = _interp_spans(source, ".dart")
+    stream = _TokenStream(source, spans)
+    lib_res = _parse_library_prefix(stream)
     if lib_res is None:
         return None
-    idx, prefix_end = lib_res
+    library_prefix, idx, body_start = lib_res
     directives: list[_Directive] = []
-    body_start = prefix_end
-    while idx < len(tokens):
-        ann = _parse_annotations(tokens, idx)
+    while True:
+        ann = _parse_annotations(stream, idx)
         if ann is None:
             break
         metadata, next_idx = ann
-        if (
-            next_idx >= len(tokens)
-            or tokens[next_idx][0] != "ID"
-            or tokens[next_idx][1] not in {"import", "export"}
-        ):
+        nxt = stream.at(next_idx)
+        if nxt is None or nxt[0] != "ID" or nxt[1] not in {"import", "export"}:
             break
-        parsed = _parse_directive(tokens, next_idx, metadata)
+        parsed = _parse_directive(stream, next_idx, metadata)
         if parsed is None:
             return None
         directive, idx, body_start = parsed
         directives.append(directive)
-    return script_end, prefix_end, directives, body_start
-
-
-def _can_pair_all(old_items: list[_Directive], new_items: list[_Directive]) -> bool:
-    if len(old_items) != len(new_items):
-        return False
-    match_right: dict[int, int] = {}
-
-    def augment(left: int, seen: set[int]) -> bool:
-        for right, candidate in enumerate(new_items):
-            if right in seen or not _compatible_uris(
-                old_items[left].uris, candidate.uris
-            ):
-                continue
-            seen.add(right)
-            if right not in match_right or augment(match_right[right], seen):
-                match_right[right] = left
-                return True
-        return False
-
-    return all(augment(i, set()) for i in range(len(old_items)))
+    return library_prefix, directives, _body_tokens(source, spans, body_start)
 
 
 def _directives_uri_only_rewrite(
@@ -383,43 +465,31 @@ def _directives_uri_only_rewrite(
     new_counts = Counter(new_directives)
     removed = list((old_counts - new_counts).elements())
     added = list((new_counts - old_counts).elements())
-    if len(removed) != len(added):
+    if not removed:
         return False
-    old_groups: dict[_DirectiveKey, list[_Directive]] = {}
-    new_groups: dict[_DirectiveKey, list[_Directive]] = {}
-    for item in removed:
-        old_groups.setdefault(item.key(), []).append(item)
-    for item in added:
-        new_groups.setdefault(item.key(), []).append(item)
-    if set(old_groups) != set(new_groups):
+    old_uri_tuples = {item.uris for item in old_directives}
+    new_uri_tuples = {item.uris for item in new_directives}
+    if any(item.uris in new_uri_tuples for item in removed) or any(
+        item.uris in old_uri_tuples for item in added
+    ):
         return False
-    return all(_can_pair_all(old_groups[key], new_groups[key]) for key in old_groups)
+    return Counter(item.key() for item in removed) == Counter(
+        item.key() for item in added
+    )
 
 
 def is_dart_import_only_patch(patch: str, text: str) -> bool:
     """Whether a unified Dart patch over `text` only rewrites import/export URIs while preserving directives and body."""
-    from native_ui import _canonical_code, _reconstruct_old_lines
-
     new_lines = text.splitlines()
-    old_lines = _reconstruct_old_lines(patch, new_lines)
+    old_lines = _reconstruct_strict_old_lines(patch, new_lines)
     if old_lines is None:
         return False
-    old_text = "\n".join(old_lines)
-    new_text = "\n".join(new_lines)
-    old_parsed = _parse_header(old_text)
-    new_parsed = _parse_header(new_text)
+    old_parsed = _parse_dart_file("\n".join(old_lines))
+    new_parsed = _parse_dart_file("\n".join(new_lines))
     if old_parsed is None or new_parsed is None:
         return False
-    old_script_end, old_prefix_end, old_directives, old_body_start = old_parsed
-    new_script_end, new_prefix_end, new_directives, new_body_start = new_parsed
-    if old_text[:old_script_end] != new_text[:new_script_end]:
-        return False
-    if _canonical_code(
-        old_text[old_script_end:old_prefix_end], ".dart"
-    ) != _canonical_code(new_text[new_script_end:new_prefix_end], ".dart"):
-        return False
-    if _canonical_code(old_text[old_body_start:], ".dart") != _canonical_code(
-        new_text[new_body_start:], ".dart"
-    ):
+    old_lib, old_directives, old_body = old_parsed
+    new_lib, new_directives, new_body = new_parsed
+    if old_lib != new_lib or old_body != new_body:
         return False
     return _directives_uri_only_rewrite(old_directives, new_directives)
