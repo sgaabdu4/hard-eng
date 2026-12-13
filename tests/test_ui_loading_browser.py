@@ -522,6 +522,35 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
     } == missed
 
 
+def test_a_state_page_that_moves_while_it_is_measured_is_not_reached() -> None:
+    from ui_load_frames import MODE, PAGE_TEXT, state_pages
+
+    plots, sign_in = "http://127.0.0.1/plots.html", "http://localhost/signin.html"
+    moved = [False]
+
+    def step(*arguments: str, text: str = "") -> str:
+        if arguments[0] == "open":
+            moved[0] = False
+        if arguments[:2] == ("eval", "--stdin"):
+            return json.dumps(json.dumps([200, False, plots, False]))
+        if arguments[:2] == ("eval", MODE):
+            return json.dumps("empty")
+        if arguments[:2] == ("eval", PAGE_TEXT):
+            return json.dumps("Plots failed to load")
+        if arguments[0] == "eval" and "location" in arguments[-1]:
+            return json.dumps(sign_in if moved[0] else plots)
+        return ""
+
+    def measure() -> list[dict[str, object]]:
+        moved[0] = True
+        return [{"rule": "text-size", "at": "Use your garden account"}]
+
+    places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
+    assert state_pages(step, measure, plots, places) == {
+        390: {"error": None, "empty": None}
+    }
+
+
 def test_a_script_file_that_ran_past_the_block_stops_the_capture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
