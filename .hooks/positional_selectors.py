@@ -38,7 +38,6 @@ PY_SELECTOR_METHODS = frozenset(
         "hover",
     }
 )
-DOLLAR_RECEIVERS = frozenset({"browser", "page", "frame", "driver"})
 CSS_XPATH_STRATEGIES = ("css_selector", "xpath", "css selector")
 CLASS_STRATEGIES = ("class_name", "class name")
 NON_SELECTOR_ENGINES = (
@@ -69,16 +68,19 @@ HASHED_CSS_MODULE = re.compile(
     r"|\._[A-Za-z](?:[A-Za-z0-9-]|_(?!_))*_[A-Za-z0-9]{5,}_\d+(?![A-Za-z0-9_-])"
 )
 QUOTED_VALUE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
-CHEERIO_OR_LOCAL_DOLLAR = re.compile(
-    r"""['"]cheerio['"]|\b(?:const|let|var)\s+\$\$?\s*="""
+NON_UI_DOLLAR = re.compile(
+    r"""['"](?:cheerio|jquery)['"]|\b(?:const|let|var)\s+\$\s*=\s*load\s*\("""
 )
+CY_CALL = re.compile(r"\bcy\s*\.")
 MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
 TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 SELECTOR_CALL = re.compile(
-    r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css(?:Selector)?|xpath)"
+    r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css|xpath|className)"
     r"|\b(?P<cy>cy)\s*\.\s*(?P<cy_method>get|contains)"
     r"|\b(?P<doc>document)\s*\.\s*(?P<doc_method>evaluate)"
-    r"|(?P<recv>[A-Za-z_$][\w$]*)?\s*(?P<dot>\.)\s*(?P<method>locator|frameLocator|frame_locator"
+    r"|\b(?P<drecv>browser|page|frame|driver)\s*\.\s*(?P<dmethod>\$\$?)"
+    r"|(?<=\))\s*\.\s*(?P<cmethod>\$\$?)"
+    r"|(?P<dot>\.)\s*(?P<method>locator|frameLocator|frame_locator"
     r"|querySelector(?:All)?|query_selector(?:_all)?|waitForSelector"
     r"|wait_for_selector|find_elements?|findElements?"
     r"|closest|matches|find|contains|click|hover|\$\$?)"
@@ -279,10 +281,25 @@ def _python_coordinate_args(args: list[CallArg]) -> list[CallArg]:
     return selected if len(selected) == 2 else []
 
 
+def _mask_python_comments(
+    text: str, tokens: list[tokenize.TokenInfo], starts: list[int]
+) -> str:
+    parts: list[str] = []
+    last = 0
+    for token in tokens:
+        if token.type == tokenize.COMMENT:
+            at = _token_offset(token, starts)
+            end = _token_end(token, starts)
+            parts.extend([text[last:at], " " * (end - at)])
+            last = end
+    return "".join([*parts, text[last:]]) if last else text
+
+
 def _python_hits(
     text: str, has_click: bool, has_selector: bool
 ) -> list[tuple[int, str]]:
     starts, tokens = _python_tokens(text)
+    comment_masked = _mask_python_comments(text, tokens, starts) if has_click else text
     hits: list[tuple[int, str]] = []
     for index, token in enumerate(tokens):
         if token.type != tokenize.OP or token.string != "(":
@@ -304,23 +321,25 @@ def _python_hits(
             for arg in coords:
                 hits.extend(
                     (at, "mouse.click")
-                    for at in _line_offsets_in(text, arg.start, arg.end)
+                    for at in _line_offsets_in(comment_masked, arg.start, arg.end)
                 )
             continue
         if not has_selector or method not in PY_SELECTOR_METHODS:
             continue
         args = _python_call_args(text, tokens, index, starts)
-        for offset, literal, is_raw, bare_class in _selected_strings(method, args):
-            hits.extend(_literal_selector_hits(literal, offset, is_raw, bare_class))
+        for offset, literal, is_raw, mode in _selected_strings(method, args):
+            hits.extend(_literal_selector_hits(text, literal, offset, is_raw, mode))
     return hits
 
 
-def _unwrap_slash_literal(raw: str) -> tuple[int, str, bool] | None:
+def _unwrap_slash_literal(
+    raw: str, raw_template: bool = False
+) -> tuple[int, str, bool] | None:
     if not raw or raw[0] == "/":
         return None
     if raw[0] in "`}":
         tail = 2 if raw.endswith("${") else 1 if raw.endswith("`") else 0
-        return 1, raw[1 : len(raw) - tail], False
+        return 1, raw[1 : len(raw) - tail], raw_template
     lead = 1 if raw[0] == "r" and len(raw) > 1 and raw[1] in "'\"" else 0
     quote = (
         raw[lead : lead + 3]
@@ -389,6 +408,7 @@ def _slash_call_args(
     found: list[CallArg] = []
     chunks: list[tuple[int, str, bool]] = []
     state = (0, 0, -1, -1)
+    raw_template = False
     cursor = 0
     for comment, start, close, _ in scan(body, suffix):
         depth, template_depth, arg_start, arg_end = _scan_slash_gap(
@@ -400,16 +420,20 @@ def _slash_call_args(
                 arg_start = base + start
             arg_end = base + close
             raw = body[start:close]
+            if raw.startswith("`") and depth == 0 and template_depth == 0:
+                raw_template = body[:start].rstrip().endswith("String.raw")
             if raw.startswith("}"):
                 template_depth = max(0, template_depth - 1)
             if (
                 depth == 0
                 and template_depth == 0
-                and (unwrapped := _unwrap_slash_literal(raw))
+                and (unwrapped := _unwrap_slash_literal(raw, raw_template))
             ):
                 chunks.append((base + start + unwrapped[0], unwrapped[1], unwrapped[2]))
             if raw.endswith("${") and raw[0] in "`}":
                 template_depth += 1
+            elif raw.endswith("`") and template_depth == 0:
+                raw_template = False
         state = (depth, template_depth, arg_start, arg_end)
     _, _, arg_start, arg_end = _scan_slash_gap(
         text, body, base, (cursor, len(body)), state, chunks, found
@@ -418,7 +442,7 @@ def _slash_call_args(
     return found
 
 
-def _find_element_strings(args: list[CallArg]) -> list[tuple[int, str, bool, bool]]:
+def _find_element_strings(args: list[CallArg]) -> list[tuple[int, str, bool, str]]:
     if len(args) < 2:
         return []
     by_arg = next((arg for arg in args if arg.keyword == "by"), args[0])
@@ -427,40 +451,60 @@ def _find_element_strings(args: list[CallArg]) -> list[tuple[int, str, bool, boo
         return []
     lowered = by_arg.raw.lower()
     if any(token in lowered for token in CLASS_STRATEGIES):
-        return [(*val_arg.string, True)]
+        return [(*val_arg.string, "class")]
+    if "xpath" in lowered:
+        return [(*val_arg.string, "xpath")]
     if any(token in lowered for token in CSS_XPATH_STRATEGIES):
-        return [(*val_arg.string, False)]
+        return [(*val_arg.string, "default")]
     return []
 
 
 def _first_arg_strings(
     call_name: str, args: list[CallArg]
-) -> list[tuple[int, str, bool, bool]]:
+) -> list[tuple[int, str, bool, str]]:
     if call_name in ("click", "hover"):
         named = next(
             (arg for arg in args if arg.keyword == "selector" and arg.string), None
         )
         if named and named.string:
-            return [(*named.string, False)]
-    return [(*args[0].string, False)] if args[0].string and not args[0].keyword else []
+            return [(*named.string, "default")]
+    mode = "xpath" if call_name == "evaluate" else "default"
+    return [(*args[0].string, mode)] if args[0].string and not args[0].keyword else []
+
+
+def _contains_strings(args: list[CallArg]) -> list[tuple[int, str, bool, str]]:
+    if len(args) < 2 or not args[0].string:
+        return []
+    second = args[1]
+    has_content = (
+        len(args) >= 3
+        or second.string is not None
+        or second.raw.startswith("/")
+        or (bool(second.raw) and second.raw[0].isdigit())
+    )
+    return [(*args[0].string, "default")] if has_content else []
 
 
 def _selected_strings(
     call_name: str, args: list[CallArg]
-) -> list[tuple[int, str, bool, bool]]:
+) -> list[tuple[int, str, bool, str]]:
     if not args:
         return []
     if call_name == "contains":
-        has_content = len(args) >= 2 and (
-            args[1].string is not None or args[1].raw.startswith("/")
-        )
-        return [(*args[0].string, False)] if has_content and args[0].string else []
+        return _contains_strings(args)
     if call_name in FIRST_ARG_CALLS:
         return _first_arg_strings(call_name, args)
     if call_name in FIND_ELEMENT_CALLS:
         return _find_element_strings(args)
+    mode = (
+        "class"
+        if call_name == "className"
+        else "xpath"
+        if call_name == "xpath"
+        else "default"
+    )
     return [
-        (*arg.string, False)
+        (*arg.string, mode)
         for arg in args
         if arg.string and (not arg.keyword or arg.keyword in SELECTOR_KEYWORDS)
     ]
@@ -478,15 +522,31 @@ def _selector_segments(cleaned: str) -> list[tuple[int, str]]:
         start = cut + 2
 
 
+def _span_lines(
+    source_text: str,
+    offset: int,
+    offsets: list[int],
+    start_pos: int,
+    end_pos: int,
+) -> list[int]:
+    src_start = _source_offset(offset, offsets, start_pos)
+    src_end = _source_offset(offset, offsets, max(start_pos, end_pos - 1)) + 1
+    return _line_offsets_in(source_text, src_start, src_end)
+
+
 def _literal_selector_hits(
-    literal: str, offset: int, is_raw: bool = False, bare_class: bool = False
+    source_text: str,
+    literal: str,
+    offset: int,
+    is_raw: bool = False,
+    mode: str = "default",
 ) -> list[tuple[int, str]]:
     decoded = literal
     offsets: list[int] = []
     if not is_raw:
         decoded, offsets = _unescape_literal(literal, offset)
     cleaned = QUOTED_VALUE.sub(lambda m: " " * len(m[0]), decoded)
-    if bare_class:
+    if mode == "class":
         return [
             (
                 _source_offset(offset, offsets, max(0, match.start() - 1)),
@@ -500,14 +560,26 @@ def _literal_selector_hits(
             continue
         for match in NTH_SELECTOR.finditer(segment):
             found.extend(
-                (_source_offset(offset, offsets, seg_start + at), match[1])
-                for at in _line_offsets_in(segment, match.start(), match.end())
+                (at, match[1])
+                for at in _span_lines(
+                    source_text,
+                    offset,
+                    offsets,
+                    seg_start + match.start(),
+                    seg_start + match.end(),
+                )
             )
-        if XPATH_HEAD.match(segment):
+        if mode == "xpath" or XPATH_HEAD.match(segment):
             for match in NUMERIC_PREDICATE.finditer(segment):
                 found.extend(
-                    (_source_offset(offset, offsets, seg_start + at), "indexed XPath")
-                    for at in _line_offsets_in(segment, match.start(), match.end())
+                    (at, "indexed XPath")
+                    for at in _span_lines(
+                        source_text,
+                        offset,
+                        offsets,
+                        seg_start + match.start(),
+                        seg_start + match.end(),
+                    )
                 )
         found.extend(
             (
@@ -520,7 +592,7 @@ def _literal_selector_hits(
 
 
 def _slash_call_name(
-    kind: str, call: re.Match[str], is_ui: bool, has_local_dollar: bool
+    kind: str, call: re.Match[str], is_ui: bool, has_non_ui_dollar: bool
 ) -> str | None:
     if call["by"]:
         return call["by_method"]
@@ -528,18 +600,22 @@ def _slash_call_name(
         return call["cy_method"] if kind == "javascript" else None
     if call["doc"]:
         return call["doc_method"]
+    if call["dmethod"]:
+        return call["dmethod"] if kind == "javascript" else None
+    if call["cmethod"]:
+        return (
+            call["cmethod"]
+            if kind == "javascript" and (is_ui or not has_non_ui_dollar)
+            else None
+        )
     if call["bare"]:
         return (
             call["bare"]
-            if kind == "javascript" and (is_ui or not has_local_dollar)
+            if kind == "javascript" and (is_ui or not has_non_ui_dollar)
             else None
         )
     method = call["method"]
-    if method in ("$", "$$"):
-        if kind != "javascript":
-            return None
-        return method if is_ui or call["recv"] in DOLLAR_RECEIVERS else None
-    if method in UI_ONLY_CALLS:
+    if method in ("$", "$$") or method in UI_ONLY_CALLS:
         return method if kind == "javascript" and is_ui else None
     return method
 
@@ -566,7 +642,7 @@ def _slash_click_hits(
         if len(args) >= 2:
             for arg in args[:2]:
                 hits.extend(
-                    (at, label) for at in _line_offsets_in(text, arg.start, arg.end)
+                    (at, label) for at in _line_offsets_in(masked, arg.start, arg.end)
                 )
     return hits
 
@@ -579,30 +655,26 @@ def positional_selector_hits(
         hits = _python_hits(text, has_click, has_selector)
     else:
         is_ui = ui_test(kind, name, text) or (
-            kind == "javascript" and ("cy." in text or ".cy." in name)
+            kind == "javascript" and (".cy." in name or bool(CY_CALL.search(text)))
         )
         spans = hidden_spans(name, text, len(text))
         masked = masked_text(text, spans)
         suffix = PurePosixPath(name).suffix
         hits = _slash_click_hits(kind, suffix, text, masked, spans) if has_click else []
         if has_selector:
-            has_local_dollar = (
-                kind == "javascript"
-                and not is_ui
-                and bool(CHEERIO_OR_LOCAL_DOLLAR.search(text))
+            has_non_ui_dollar = (
+                kind == "javascript" and not is_ui and bool(NON_UI_DOLLAR.search(text))
             )
             for call in SELECTOR_CALL.finditer(text):
                 if covered(spans, call.start(), False):
                     continue
-                call_name = _slash_call_name(kind, call, is_ui, has_local_dollar)
+                call_name = _slash_call_name(kind, call, is_ui, has_non_ui_dollar)
                 if call_name is None:
                     continue
                 args = _slash_call_args(suffix, text, masked, call.end() - 1)
-                for offset, literal, is_raw, bare_class in _selected_strings(
-                    call_name, args
-                ):
+                for offset, literal, is_raw, mode in _selected_strings(call_name, args):
                     hits.extend(
-                        _literal_selector_hits(literal, offset, is_raw, bare_class)
+                        _literal_selector_hits(text, literal, offset, is_raw, mode)
                     )
     if not hits:
         return []
