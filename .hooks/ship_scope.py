@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -490,7 +489,7 @@ def _merged(root: Path, ours: str, theirs: str) -> list[str]:
 
 def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
     """#1221: the base branch's own plan check, isolated from the checkout's modules, with no stored pass and the default branch as the release point, judges the hotfix's checkout from its branch point; a file of the hotfix that conflicts in the join is only named, since the join ports it."""
-    from ship_actions import snapshot
+    from ship_actions import snapshot, snapshot_environment
     from shipping import FETCH_TIMEOUT, git
 
     develop, main = (f"refs/remotes/origin/{name}" for name in (base, default))
@@ -504,7 +503,7 @@ def hotfix_join(root: Path, base: str, default: str, remote: str) -> None:
             f"Hard Eng: this hotfix conflicts with {base} in {', '.join(conflicts)}; "
             "port the change there in the join."
         )
-    with snapshot(root, develop, dict(os.environ), prepare=False) as checkout:
+    with snapshot(root, develop, snapshot_environment(root), prepare=False) as checkout:
         hooks = checkout / ".hooks"
         if not (hooks / "change_size.py").is_file():
             raise ShippingError(
