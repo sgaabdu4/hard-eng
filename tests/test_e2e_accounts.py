@@ -3,7 +3,12 @@
 from pathlib import Path
 
 import pytest
-from e2e_account_cases import WORKFLOW_SCOPE_CASES, WORKFLOW_SCOPE_IDS
+from e2e_account_cases import (
+    ACCOUNT_R6_CASES,
+    ACCOUNT_R6_IDS,
+    WORKFLOW_SCOPE_CASES,
+    WORKFLOW_SCOPE_IDS,
+)
 from e2e_cleanup_cases import HOSTED_CLEAN_WORKFLOW, repo_with_files
 from whole_project import validate_whole_project
 
@@ -684,6 +689,20 @@ def test_hosted_e2e_account_precision_round1_cases(
     tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
 ) -> None:
     root = repo_with_files(tmp_path / "acct-r1", files)
+    if should_pass:
+        validate_whole_project(root)
+    else:
+        with pytest.raises(ValueError, match=match):
+            validate_whole_project(root)
+
+
+@pytest.mark.parametrize(
+    ("files", "should_pass", "match"), ACCOUNT_R6_CASES, ids=ACCOUNT_R6_IDS
+)
+def test_hosted_e2e_account_round6_cases(
+    tmp_path: Path, files: dict[str, str], should_pass: bool, match: str
+) -> None:
+    root = repo_with_files(tmp_path / "acct-r6", files)
     if should_pass:
         validate_whole_project(root)
     else:

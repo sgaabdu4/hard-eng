@@ -665,3 +665,304 @@ WORKFLOW_SCOPE_IDS: list[str] = [
     "fail-playwright-projects-still-checks-staging-testdir",
     "ok-js-config-default-dir-excludes-python-unit-tests",
 ]
+
+ACCOUNT_R6_CASES: list[tuple[dict[str, str], bool, str]] = [
+    (
+        {
+            "playwright.config.ts": (
+                "export default {\n"
+                '  testDir: "e2e",\n'
+                '  use: { baseURL: "https://staging.example.test" },\n'
+                "  projects: [\n"
+                '    { name: "local", testDir: "e2e/local", use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` } },\n'
+                '    { name: "staging", testDir: "e2e/staging" },\n'
+                "  ],\n"
+                "};\n"
+            ),
+            "e2e/local/password.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "playwright.config.ts": (
+                "export default {\n"
+                "  metadata: { url: process.env.PREVIEW_URL },\n"
+                "  use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` },\n"
+                "};\n"
+            ),
+            "e2e/password.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "apps/preview/playwright.config.ts": (
+                "export default {\n"
+                "  use: { baseURL: `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}` },\n"
+                "};\n"
+            ),
+            "apps/preview/e2e/password.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "e2e/password.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("uncalled ref", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                "  try {\n"
+                '    await auth.updatePassword("staff", "temp");\n'
+                "  } finally {\n"
+                "    await Promise.all([page.close(), restorePassword]);\n"
+                "  }\n"
+                "});\n"
+            )
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/password.spec.ts": (
+                'import { staffTest, adminTest } from "./fixtures";\n'
+                'staffTest.describe("accounts", () => {\n'
+                "  staffTest.afterEach(async () => { await auth.restorePassword(); });\n"
+                '  adminTest("changes password", async ({ page }) => {\n'
+                '    await page.goto("https://staging.example.test");\n'
+                '    await auth.updatePassword("staff", "temp");\n'
+                "  });\n"
+                "});\n"
+            )
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/sessions.spec.ts": (
+                'import { test, type Locator } from "@playwright/test";\n'
+                'test("typed locator", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                '  const revokeButton: Locator = page.getByRole("button", { name: "Revoke sessions" });\n'
+                "  await revokeButton.click();\n"
+                "});\n"
+            )
+        },
+        False,
+        "session",
+    ),
+    (
+        {
+            "e2e/sessions.spec.ts": (
+                'import { test, expect } from "@playwright/test";\n'
+                'test("checks label", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                '  const button = page.getByRole("button", { name: "Revoke sessions" });\n'
+                "  await expect(button).toBeVisible();\n"
+                "});\n"
+                'test("fixture button", async ({ button }) => {\n'
+                "  await button.click();\n"
+                "});\n"
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "e2e/password.spec.ts": (
+                'import { test, expect } from "@playwright/test";\n'
+                'test("cancels password form", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                '  await page.getByLabel("New password").fill("weak");\n'
+                '  await expect(page.getByText("Too short")).toBeVisible();\n'
+                '  await page.getByRole("button", { name: "Cancel" }).click();\n'
+                "});\n"
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "e2e/password.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("shorthand", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                '  const password = "temp";\n'
+                "  await supabase.auth.admin.updateUserById(id, { password });\n"
+                "});\n"
+            )
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/role.spec.ts": (
+                'import { test } from "@playwright/test";\n'
+                'test("selects role", async ({ page }) => {\n'
+                '  await page.goto("https://staging.example.test");\n'
+                '  await page.getByLabel("Role").selectOption("admin");\n'
+                '  await page.getByRole("button", { name: "Save" }).click();\n'
+                "});\n"
+            )
+        },
+        False,
+        "role",
+    ),
+    (
+        {
+            ".github/workflows/e2e.yml": (
+                "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                "    env:\n"
+                "      E2E_BASE_URL: https://staging.example.test\n"
+                "    steps:\n"
+                "      - run: pytest e2e/\n"
+                "      - if: always()\n"
+                "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+            ),
+            "conftest.py": (
+                "import pytest\n\n"
+                "@pytest.fixture(autouse=True)\n"
+                "def staff_guard(request):\n"
+                '    auth.update_password("staff", "temp")\n'
+                "    assert True\n"
+                "    request.addfinalizer(restore_password)\n"
+            ),
+            "e2e/test_smoke.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def test_ok(page: Page) -> None:\n"
+                "    assert page is not None\n"
+            ),
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/conftest.py": (
+                "import pytest\n\n"
+                "@pytest.fixture(autouse=True)\n"
+                "def bad_guard():\n"
+                "    yield\n"
+                '    auth.update_password("staff", "temporary")\n'
+            ),
+            "e2e/test_smoke.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def test_ok(page: Page) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+            ),
+            ".github/workflows/e2e.yml": (
+                "name: e2e\non: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n"
+                "    env:\n"
+                "      E2E_BASE_URL: https://staging.example.test\n"
+                "    steps:\n"
+                "      - run: pytest e2e/\n"
+                "      - if: always()\n"
+                "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+            ),
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/test_staff.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def teardown_function() -> None:\n"
+                "    restore_password()\n\n"
+                "class TestStaff:\n"
+                "    def test_pw(self, page: Page) -> None:\n"
+                '        page.goto("https://staging.example.test")\n'
+                '        auth.update_password("staff", "temp")\n'
+            )
+        },
+        False,
+        "password",
+    ),
+    (
+        {
+            "e2e/test_staff.py": (
+                "import pytest\n"
+                "from playwright.sync_api import Page\n\n"
+                '@pytest.fixture(name="staff_guard")\n'
+                "def _guard():\n"
+                "    yield\n"
+                "    restore_password()\n\n"
+                "def test_pw(page: Page, staff_guard) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+                '    auth.update_password("staff", "temp")\n'
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "e2e/test_staff.py": (
+                "import pytest\n"
+                "from playwright.sync_api import Page\n\n"
+                'pytestmark = pytest.mark.usefixtures("staff_guard")\n\n'
+                "@pytest.fixture\n"
+                "def staff_guard():\n"
+                "    yield\n"
+                "    restore_password()\n\n"
+                "def test_pw(page: Page) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+                '    auth.update_password("staff", "temp")\n'
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        {
+            "e2e/test_staff.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def test_pw(page: Page, request) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+                "    try:\n"
+                "        request.addfinalizer(restore_password)\n"
+                '        auth.update_password("staff", "temp")\n'
+                "    finally:\n"
+                "        page.close()\n"
+            )
+        },
+        True,
+        "",
+    ),
+]
+
+ACCOUNT_R6_IDS: list[str] = [
+    "ok-root-testdir-with-local-project-override",
+    "ok-metadata-preview-url-with-loopback-baseurl",
+    "ok-apps-preview-dir-with-loopback-baseurl",
+    "fail-uncalled-restore-reference-in-promise-all",
+    "fail-mismatched-extended-fixture-aftereach",
+    "fail-ts-typed-locator-revoke-click",
+    "ok-sibling-test-fixture-param-not-tainted",
+    "ok-password-validation-then-click-cancel",
+    "fail-shorthand-password-object-update",
+    "fail-role-select-option-and-save",
+    "fail-root-conftest-late-finalizer-scoped-e2e",
+    "fail-conftest-unmotivated-post-yield-write",
+    "fail-module-teardown-function-for-class-test",
+    "ok-pytest-fixture-custom-name",
+    "ok-pytestmark-module-usefixtures",
+    "ok-addfinalizer-inside-try-before-write",
+]
