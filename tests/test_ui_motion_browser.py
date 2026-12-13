@@ -251,6 +251,7 @@ OVERLAYS = (
     "<div role=tooltip class=menu style='top:420px;animation:gone .2s'>Renamed tip</div>"
     "<div role=menu class=menu style=top:460px>Veiled menu<div class=sub style=opacity:0>Closed submenu</div></div>"
     "<div role=menu class=menu style=top:500px>Clipped menu<div class=sub style=clip-path:inset(100%)>Clipped submenu</div></div>"
+    "<div role=menu class=menu style=top:540px>Wrapped menu<div style=clip-path:inset(100%)><div class=sub>Wrapped submenu</div></div></div>"
     "<script>p1.showPopover();p2.showPopover();</script>"
 )
 OVERLAY_CSS = (
@@ -274,6 +275,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         "Renamed tip",
         "Snapping menu",
         "Veiled menu",
+        "Wrapped menu",
     ]
     reduced = measure_html(
         tmp_path,
