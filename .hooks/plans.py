@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, keep, kept_text, parse_project_text
+from project_files import GIT_LISTING, keep, kept_text
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -471,34 +471,27 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
         return False
 
 
-_AGES: dict[Path, list[bool]] = {}
-
-
 def touched_since_update(path: Path) -> bool:
     """A long-lived branch differs from its base in every plan; only a commit after the last Hard Eng update that touches the plan counts, and an update with no parent in this history counts every plan."""
-    if slot := _AGES.get(path):
-        return slot[0]
     log = (path.parent, "log", "-1", "--format=%H %P")
     try:
         if _git_output(path.parent, "status", "--porcelain", "--", path.name).strip():
-            result = True
-        else:
-            updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [
-                ""
-            ]
-            after = (
-                "--no-merges",
-                "--ancestry-path",
-                f"{updated}..HEAD",
-                "--",
-                path.name,
-            )
-            result = not parents or bool(_git_output(*log, *after).strip())
+            return True
+        updated, *parents = _git_output(*log, "--", f":/{SOURCE_FILE}").split() or [""]
+        after = ("--no-merges", "--ancestry-path", f"{updated}..HEAD", "--", path.name)
+        return not parents or bool(_git_output(*log, *after).strip())
     except (subprocess.CalledProcessError, OSError):
-        result = True
-    if (slot := _AGES.get(path)) is not None:
-        slot[:] = [result]
-    return result
+        return True
+
+
+def lazy_age(path: Path) -> Callable[[], bool]:
+    asked: list[bool] = []
+
+    def age() -> bool:
+        asked[:] = asked or [touched_since_update(path)]
+        return asked[0]
+
+    return age
 
 
 def reasoned(value: str, name: str) -> None:
@@ -507,7 +500,12 @@ def reasoned(value: str, name: str) -> None:
         raise ValueError(f"'{name}:' needs a reason; write `None — <reason>`")
 
 
-def validate_plan(path: Path, *, changed: bool = True) -> str:
+def validate_plan(
+    path: Path,
+    *,
+    changed: bool = True,
+    age: Callable[[], bool] | None = None,
+) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
     from plan_runs import active_plan_errors
 
@@ -526,7 +524,9 @@ def validate_plan(path: Path, *, changed: bool = True) -> str:
             errors.extend(draft_handoff(sections)[2])
     else:
         errors.extend(
-            active_plan_errors(path, content, sections, status, changed=changed)
+            active_plan_errors(
+                path, content, sections, status, changed=changed, age=age
+            )
         )
     if errors:
         raise ValueError("; ".join(errors))
@@ -586,35 +586,25 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
-def _has_shipping_policy(root: Path) -> bool:
-    path = root / "hard-eng.gates.json"
-    if not path.is_file():
-        return False
-    try:
-        record = parse_project_text(kept_text(path), "hard-eng.gates.json")
-    except (OSError, ValueError):
-        return False
-    return isinstance(record, dict) and isinstance(record.get("shipping"), dict)
-
-
 def _validate_shipping(
     root: Path,
     path: Path,
     status: str,
     *,
     edited: bool = True,
+    age: Callable[[], bool] | None = None,
 ) -> None:
     if status not in {"Ready", "Complete"}:
         return
     content = path.read_text()
     if not DELIVERY_TARGET_FIELD.search(content):
+        config = root / "hard-eng.gates.json"
         if (
             status != "Complete"
             or not edited
-            or not _has_shipping_policy(root)
-            or not (
-                slot[0] if (slot := _AGES.get(path)) else touched_since_update(path)
-            )
+            or not config.is_file()
+            or '"shipping"' not in kept_text(config)
+            or not (age() if age is not None else touched_since_update(path))
         ):
             return
         from ship_scope import missing_target_problem
@@ -632,12 +622,10 @@ def _validate_shipping(
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
     from plan_tests import claimed_tests, missing_tests
 
-    owned = path not in _AGES
-    if owned:
-        _AGES[path] = []
     try:
         edited = str(path.relative_to(root)) in changed
-        status = validate_plan(path, changed=edited)
+        age = lazy_age(path)
+        status = validate_plan(path, changed=edited, age=age)
         scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
             sections = plan_sections(path.read_text())
@@ -653,12 +641,9 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
                     "acceptance names unknown, retired or untested requirements: "
                     + ", ".join(untested)
                 )
-        _validate_shipping(root, path, status, edited=edited)
+        _validate_shipping(root, path, status, edited=edited, age=age)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
-    finally:
-        if owned:
-            _AGES.pop(path, None)
     return status
 
 
