@@ -51,9 +51,10 @@ SAID_PREFIXES = _parts(
     "Hard Eng|Plan:|Size:|Checking|No package|Scaffold-only update:", "|"
 )
 PROVISION_FAILURE_MARKS = _parts(
-    "Tools are not installed yet|Tool versions could not be resolved|"
-    "Native tool setup did not return|could not be run|is not in uv's cache|"
-    "error: Failed to fetch|Failed to download",
+    "hard eng installs its tools with bun|tools are not installed yet|"
+    "tool versions could not be resolved|native tool setup did not return|"
+    "bun did not return a usable|could not be run|is not in uv's cache|"
+    "error: failed to fetch|failed to download",
     "|",
 )
 PROVISION_STARTERS = _parts(
@@ -128,7 +129,7 @@ def _make_fetch(module, mirror):
     return fetch_sources
 class _Patch(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path, target=None):
-        if name not in ("update", "forge"): return None
+        if name not in ("update", "forge", "tool_setup"): return None
         spec = importlib.machinery.PathFinder.find_spec(name, path)
         if spec is None or spec.loader is None: return spec
         orig = spec.loader.exec_module
@@ -143,6 +144,9 @@ class _Patch(importlib.abc.MetaPathFinder):
             elif name == "forge" and _FORGE and hasattr(module, "detect_forge"):
                 cfg = getattr(module, "configured_forge", lambda _root: None)
                 module.detect_forge = lambda root: cfg(root) or _FORGE
+            elif name == "tool_setup" and hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
+                prev = module.provision_latest
+                module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
         spec.loader.exec_module = exec_module
         return spec
 sys.meta_path.insert(0, _Patch())
@@ -733,9 +737,9 @@ def failed_side(error: str) -> SideResult:
 def provisioning_failed(check_rc: int, gates: dict[str, str], raw: str) -> bool:
     if check_rc == 0 or gates:
         return False
-    if any(mark in raw for mark in PROVISION_FAILURE_MARKS):
-        return True
     lower = raw.lower()
+    if any(mark in lower for mark in PROVISION_FAILURE_MARKS):
+        return True
     return any(s in raw for s in PROVISION_STARTERS) and any(
         e in lower for e in PROVISION_ERRORS
     )
