@@ -1,6 +1,6 @@
 # Infer tracked hooks folder when core.hooksPath is unset in CI
 
-Status: Ready
+Status: Complete
 Hotfix: "You are building an urgent Hard Eng hotfix for public issue #1278 targeting origin/main" — the coordinator's brief for #1278, 13 Dec
 Follow-up: None — the same-cause search found no other place; see `Same cause:`
 
@@ -24,7 +24,7 @@ Deliverables: None
 
 Owners: `.hooks/ci_setup.py` (`setup_written`, `base_plan`), `.hooks/hook_chain.py` (`tracked_hooks_path`, `own_hooks_env`, `locate`, `WORKTREE_HOOKS`), `.hooks/update.py` (`update_wrote`, `check_scaffold_update`), `.hooks/debt_change.py` (`update_alone`, `release_written`), `.hooks/debt.py` (`sole_update`), `.hooks/change_size.py` (`update_only`, `update_written`).
 Same cause: `ci_setup.base_plan` planned the base tree with `own_hooks_env(tree)` only, leaving `core.hooksPath` unset in a fresh CI clone so `hook_chain.locate` resolved to `.git/hooks/` and missed tracked worktree hooks in any tracked hooks directory. Searched `.hooks` for `base_plan`, `setup_written`, `own_hooks_env`, `update_wrote`, `sole_update`, and `WORKTREE_HOOKS`: every update-proof caller (`debt.sole_update`, `debt_change.update_alone`, `debt_change.release_written`, `change_size.update_only`, `change_size.update_written`, `update.check_scaffold_update`, and `ci_setup.setup_installed`) passes through `ci_setup.setup_written` and `ci_setup.base_plan`, so fixing `tracked_hooks_path` and `own_hooks_env` in `.hooks/hook_chain.py` and wiring them with the cache key in `.hooks/ci_setup.py` fixes every caller. No other place; no earlier fix of this cause.
-Single source: tracked hook path detection and `GIT_CONFIG_*` `core.hooksPath` overrides live in `.hooks/hook_chain.py` (`WORKTREE_HOOKS`, `tracked_hooks_path`, `_hooks_path_env`, `own_hooks_env`) and are reused by `.hooks/ci_setup.py` (`setup_written`, `base_plan`). Searched `.hooks` for `core.hooksPath` and `GIT_CONFIG_KEY_`; no duplicate helper.
+Single source: tracked hook path detection and `GIT_CONFIG_*` `core.hooksPath` overrides live in `.hooks/hook_chain.py` (`WORKTREE_HOOKS`, `tracked_hooks_path`, `hooks_path_env`, `own_hooks_env`) and are reused by `.hooks/ci_setup.py` (`setup_written`, `base_plan`). Searched `.hooks` for `core.hooksPath` and `GIT_CONFIG_KEY_`; no duplicate helper.
 
 ## Decisions + authorization
 
@@ -34,9 +34,9 @@ Authority: Autonomous — coordinator brief for public issue #1278 targeting `or
 
 ## Acceptance + steps
 
-- [ ] Regression: a fresh CI clone with core.hooksPath unset refused an update PR that updated a tracked worktree hook and added the first hard-eng.debt.json → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update`, fixed in `.hooks/hook_chain.py` and `.hooks/ci_setup.py`
-- [ ] A local checkout with core.hooksPath already set keeps working, and A fresh CI clone with core.hooksPath unset recognizes tracked worktree hook updates in any tracked hooks directory that already holds tracked hooks in base (including `.githooks`, nested `scripts/hooks`, and Husky `.husky` with `.husky/_`, updating an old launcher or chaining an owner hook, with cache isolation under `keeping`) → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update`
-- [ ] A fresh CI clone still refuses untracked directories, unrelated files, multiple hook directories, and tampered hook content under HE-DEBT-SHRINK-ONLY → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_still_refuses_untracked_multiple_or_tampered_hooks`
+- [x] Regression: a fresh CI clone with core.hooksPath unset refused an update PR that updated a tracked worktree hook and added the first hard-eng.debt.json → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update`, fixed in `.hooks/hook_chain.py` and `.hooks/ci_setup.py`
+- [x] A local checkout with core.hooksPath already set keeps working, and A fresh CI clone with core.hooksPath unset recognizes tracked worktree hook updates in any tracked hooks directory that already holds tracked hooks in base (including `.githooks`, nested `scripts/hooks`, and Husky `.husky` with `.husky/_`, updating an old launcher or chaining an owner hook, with cache isolation under `keeping`) → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update`
+- [x] A fresh CI clone still refuses untracked directories, unrelated files, multiple hook directories, and tampered hook content under HE-DEBT-SHRINK-ONLY → `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_still_refuses_untracked_multiple_or_tampered_hooks`
 
 ## Baseline + execution
 
@@ -54,11 +54,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — focused tests, static gates, `hook_work.py`, Complete check, and `challenge` run after the fix.
+Result: Passed
+Evidence: On `origin/main` (`e6a04f845975`) with only the new tests, the 4 fresh-clone cases failed on `debt.sole_update` and the 4 refusal cases passed (4 failed, 4 passed). With the fix at `2591581ea`, all 8 new cases passed and the focused 10-file suite (`tests/test_update_hooks_folder.py`, `tests/test_hook_chain.py`, `tests/test_ci_setup.py`, `tests/test_debt_update.py`, `tests/test_debt_change.py`, `tests/test_update_proof.py`, `tests/test_update_deleted_refs.py`, `tests/test_updates.py`, `tests/test_scaffold_replay.py`, `tests/test_change_size.py`) passed: 404 passed. Quick and static checks (`dependencies-locked`, `format`, `lint`, `annotations`, `types` 0 diagnostics, `shipped-format`, `shipped-focused-tests`, `secrets-files`, `complexity`, `dead-code`, `declarations`, `duplicates`, `security` 0 findings) and Semgrep `performance.yaml` + `python.yaml` on `.hooks/hook_chain.py` and `.hooks/ci_setup.py` (0 findings) passed. `hook_work.py --base origin/main` at `2591581ea` against an installed project case: `pre-push`, `session`, and `guard` all reported `counts head <= base: yes; CPU difference inside the control band: yes`; `stop` had identical counts (no verdict). `.hooks/ci_setup.py` is 1000 lines; net hotfix diff is 3 files, 193 lines (under 6 files / 200 lines).
 E2E: N/A — agent tool command and CI check with no user journey.
 Real service: N/A — the check reads local git state only and calls no outside service.
 AI calls: N/A — no AI or paid-media call.
+Retro: (1) Escaped bug (HE Learn): `tests/test_update_hooks_folder.py` only tested local checkouts with `core.hooksPath` set, never a fresh clone with `core.hooksPath` unset; guarded by `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_recognizes_a_tracked_worktree_hook_update` and `tests/test_update_hooks_folder.py::test_a_fresh_clone_without_hooks_path_still_refuses_untracked_multiple_or_tampered_hooks`. (2) Mechanical: `ruff` (`RUF018`), `pyrefly` (`tuple[str, ...]` key type and empty dict annotation), and `plan_hotfix` (200-line cap) caught issues in focused checks before push — existing gates worked as intended. (3) Steering: first `hook_work.py` call omitted `--case` and timed `stop` on this repository instead of an installed project; killed and rerun with `--case` per `AGENTS.override.md` line 17.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
