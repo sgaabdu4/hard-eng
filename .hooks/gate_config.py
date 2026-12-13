@@ -5,7 +5,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 
 from dependency_graph import (
     cycle_members,
@@ -65,53 +65,58 @@ def json_file(root: Path, value: object) -> str:
     return json_text(value, json_layout(root)) + "\n"
 
 
-Report = TypedDict(
-    "Report",
-    {"type": str, "path": str, "tests": str, "coverage": str, "stdout": bool},
-    total=False,
-)
-Gate = TypedDict(
-    "Gate",
-    {
-        "name": str,
-        "command": list[str],
-        "role": NotRequired[str],
-        "parallel": NotRequired[bool],
-        "writes": NotRequired[bool],
-        "report": NotRequired[Report],
-        "holds": NotRequired[list[JsonObject]],
-        "shards": NotRequired[int],
-        "temp_budget_mb": NotRequired[int],
-        "part": NotRequired[str],
-    },
-)
-Group = TypedDict(
-    "Group",
-    {
-        "path": str,
-        "checks": list[Gate],
-        "name": NotRequired[str],
-        "language": NotRequired[str],
-        "sources": NotRequired[list[str]],
-        "depends_on": NotRequired[list[str]],
-        "impact_inputs": NotRequired[list[str]],
-        "performance_exception": NotRequired[str],
-    },
-)
-GateConfig = TypedDict(
-    "GateConfig",
-    {
-        "packages": list[Group],
-        "shared": list[Gate],
-        "version": NotRequired[int],
-        "scan_git_history": NotRequired[bool],
-        "shipping": NotRequired[JsonObject],
-        "browser": NotRequired[JsonObject],
-        "e2e": NotRequired[JsonObject],
-        "nightly_e2e": NotRequired[JsonObject],
-        "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
-    },
-)
+if TYPE_CHECKING:
+    from typing import NotRequired, TypedDict
+
+    Report = TypedDict(
+        "Report",
+        {"type": str, "path": str, "tests": str, "coverage": str, "stdout": bool},
+        total=False,
+    )
+    Gate = TypedDict(
+        "Gate",
+        {
+            "name": str,
+            "command": list[str],
+            "role": NotRequired[str],
+            "parallel": NotRequired[bool],
+            "writes": NotRequired[bool],
+            "report": NotRequired[Report],
+            "holds": NotRequired[list[JsonObject]],
+            "shards": NotRequired[int],
+            "temp_budget_mb": NotRequired[int],
+            "part": NotRequired[str],
+        },
+    )
+    Group = TypedDict(
+        "Group",
+        {
+            "path": str,
+            "checks": list[Gate],
+            "name": NotRequired[str],
+            "language": NotRequired[str],
+            "sources": NotRequired[list[str]],
+            "depends_on": NotRequired[list[str]],
+            "impact_inputs": NotRequired[list[str]],
+            "performance_exception": NotRequired[str],
+        },
+    )
+    GateConfig = TypedDict(
+        "GateConfig",
+        {
+            "packages": list[Group],
+            "shared": list[Gate],
+            "version": NotRequired[int],
+            "scan_git_history": NotRequired[bool],
+            "shipping": NotRequired[JsonObject],
+            "browser": NotRequired[JsonObject],
+            "e2e": NotRequired[JsonObject],
+            "nightly_e2e": NotRequired[JsonObject],
+            "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
+        },
+    )
+else:
+    Report = Gate = Group = GateConfig = dict
 
 LANGUAGES = {
     "pyproject.toml": "python",
