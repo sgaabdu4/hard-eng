@@ -1,4 +1,4 @@
-"""Stop waits: plans the branch took unchanged from the commit it was made from, and whether an active check lock started after the last edit; Stop loads this only on those fallback paths."""
+"""The plans that the branch took unchanged from the commit it was made from; Stop reads this only after a Complete check refused a plan's stage."""
 
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -51,17 +51,3 @@ def made_from(root: Path) -> str | None:
         *(f"{name}/{branch}" for name in git_text(root, "remote").split()),
     }
     return None if start.removeprefix("refs/remotes/") in copies else made[0]
-
-
-def check_after_edits(root: Path, lock: str, names: list[str]) -> bool:
-    """The check that holds the lock started after the last change of each changed file, its mode too; a deleted file's last change is its folder's."""
-    from process_group import lock_time
-
-    started = lock_time(lock)
-    edits = []
-    for name in names:
-        path = root / name
-        while not path.exists(follow_symlinks=False) and path != root:
-            path = path.parent
-        edits.append(path.lstat().st_ctime_ns)
-    return started is not None and bool(edits) and all(edit < started for edit in edits)
