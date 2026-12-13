@@ -95,7 +95,8 @@ def _assert_job_caches_mise(
         assert "runner.os" in native_key and "runner.arch" in native_key, job_name
         assert (
             "matrix.target" in native_key
-            and "hashFiles('.hooks/tool_setup.py')" in native_key
+            and "'.agents/skills/he/templates/hard-eng.*.json'" in native_key
+            and "'.hooks/*_setup.py'" in native_key
             if job_name.startswith("canary")
             else "steps.impact.outputs.native_tools" in native_key
         ), job_name
@@ -305,6 +306,49 @@ def test_installed_workflow_gains_mise_cache_migration_idempotently(
         assert static_changes == {}
 
 
+def _proven_push_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_carry(_root: Path) -> bool:
+        return False
+
+    monkeypatch.setattr("ci_usage.carry_proven_cache", no_carry)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    monkeypatch.setenv(
+        "MISE_DATA_DIR", str(tmp_path / "runner/hard-eng-tools/mise/data")
+    )
+    monkeypatch.delenv("HARD_ENG_GATE_STORE", raising=False)
+
+
+def _swift_and_gitleaks_config(
+    packages: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
+        "packages": [
+            *packages,
+            {
+                "path": "ios",
+                "language": "swift",
+                "depends_on": [],
+                "checks": [
+                    {"name": "build", "role": "build", "command": ["swift", "build"]}
+                ],
+            },
+        ],
+        "shared": [
+            {
+                "name": "secrets-files",
+                "role": "secrets-files",
+                "command": ["gitleaks", "dir", "."],
+            }
+        ],
+    }
+
+
+def _always_proven(_base: str, **_: object) -> bool:
+    return True
+
+
 def test_proven_base_push_emits_seed_tools_and_skips_kept_mise_store(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -323,8 +367,8 @@ def test_proven_base_push_emits_seed_tools_and_skips_kept_mise_store(
     (repo / "ios/App.swift").write_text("let x = 1\n")
     (repo / "hard-eng.gates.json").write_text(
         json.dumps(
-            {
-                "packages": [
+            _swift_and_gitleaks_config(
+                [
                     {
                         "path": "api",
                         "language": "python",
@@ -355,54 +399,24 @@ def test_proven_base_push_emits_seed_tools_and_skips_kept_mise_store(
                             }
                         ],
                     },
-                    {
-                        "path": "ios",
-                        "language": "swift",
-                        "depends_on": [],
-                        "checks": [
-                            {
-                                "name": "build",
-                                "role": "build",
-                                "command": ["swift", "build"],
-                            }
-                        ],
-                    },
-                ],
-                "shared": [
-                    {
-                        "name": "secrets-files",
-                        "role": "secrets-files",
-                        "command": ["gitleaks", "dir", "."],
-                    }
-                ],
-            }
+                ]
+            )
         )
     )
     base = commit(repo, "start")
     (repo / "api/app.py").write_text("VALUE = 2\n")
     commit(repo, "change")
-
-    def proven(_base: str, **_: object) -> bool:
-        return True
-
-    def no_carry(_root: Path) -> bool:
-        return False
-
-    monkeypatch.setattr("ci_usage.carry_proven_cache", no_carry)
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
-    monkeypatch.setenv(
-        "MISE_DATA_DIR", str(tmp_path / "runner/hard-eng-tools/mise/data")
-    )
-    monkeypatch.delenv("HARD_ENG_GATE_STORE", raising=False)
+    _proven_push_env(tmp_path, monkeypatch)
 
     for shard, expected_tools in (
         (None, f"tools=uv@{UV} python@3.12 dart@latest"),
         ("rest", f"tools=uv@{UV} python@3.12"),
     ):
         assert (
-            ci_jobs.impact_outputs(repo, base, proven, ci_jobs.NO_LANGUAGES, shard) == 0
+            ci_jobs.impact_outputs(
+                repo, base, _always_proven, ci_jobs.NO_LANGUAGES, shard
+            )
+            == 0
         )
         out = capsys.readouterr().out.splitlines()
         assert "proven=true" in out
@@ -413,27 +427,28 @@ def test_proven_base_push_emits_seed_tools_and_skips_kept_mise_store(
         assert f"bun={TOOL_VERSIONS['bun']}" in out
         assert "mise_store=kept" not in out
 
-    assert ci_jobs.impact_outputs(repo, base, proven, ci_jobs.NO_LANGUAGES, "1") == 0
+    assert (
+        ci_jobs.impact_outputs(repo, base, _always_proven, ci_jobs.NO_LANGUAGES, "1")
+        == 0
+    )
     shard_out = capsys.readouterr().out.splitlines()
     assert "proven=true" in shard_out
     assert not any(line.startswith(("tools=", "native_tools=")) for line in shard_out)
 
-    swift_base = (
-        commit(repo, "before-swift")
-        if (repo / "ios/App.swift").read_text() != "let x = 1\n"
-        else base
-    )
     (repo / "ios/App.swift").write_text("let x = 2\n")
     commit(repo, "swift-change")
     assert (
-        ci_jobs.impact_outputs(repo, swift_base, proven, ci_jobs.NO_LANGUAGES, "rest")
+        ci_jobs.impact_outputs(repo, base, _always_proven, ci_jobs.NO_LANGUAGES, "rest")
         == 0
     )
     swift_out = capsys.readouterr().out.splitlines()
     assert "apple=true" in swift_out
 
     monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path / "persistent/mise/data"))
-    assert ci_jobs.impact_outputs(repo, base, proven, ci_jobs.NO_LANGUAGES, "rest") == 0
+    assert (
+        ci_jobs.impact_outputs(repo, base, _always_proven, ci_jobs.NO_LANGUAGES, "rest")
+        == 0
+    )
     kept_out = capsys.readouterr().out.splitlines()
     assert "mise_store=kept" in kept_out
     assert not any(line.startswith(("tools=", "native_tools=")) for line in kept_out)
@@ -443,7 +458,7 @@ def _write_fake_mise(path: Path, state: Path, *, allow_offline_hit: bool) -> Non
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, sys\n"
+        "import json, os, shutil, sys\n"
         "from pathlib import Path\n"
         f"state = Path({str(state)!r})\n"
         "args = sys.argv[2:]\n"
@@ -460,10 +475,15 @@ def _write_fake_mise(path: Path, state: Path, *, allow_offline_hit: bool) -> Non
         "        bin_dir = data / 'installs' / slug / version / 'bin'\n"
         "        bin_dir.mkdir(parents=True, exist_ok=True)\n"
         "        exe = 'biome' if 'biome' in slug else 'gitleaks'\n"
-        "        (bin_dir / exe).write_text('#!/bin/sh\\necho ok\\n')\n"
-        "        (bin_dir / exe).chmod(0o755)\n"
+        "        target = bin_dir / exe\n"
+        "        if not target.exists():\n"
+        "            target.write_text('#!/bin/sh\\necho ok\\n')\n"
+        "            target.chmod(0o755)\n"
         "elif args[0] == 'uninstall':\n"
-        "    pass\n"
+        "    for spec in args[1:]:\n"
+        "        name, version = spec.rsplit('@', 1)\n"
+        "        slug = name.replace(':', '-').replace('/', '-').replace('@', '')\n"
+        "        shutil.rmtree(data / 'installs' / slug / version, ignore_errors=True)\n"
         "elif args[0] == 'env':\n"
         "    specs = args[2:]\n"
         f"    if offline == '1' and not {allow_offline_hit!r}:\n"
@@ -481,6 +501,20 @@ def _write_fake_mise(path: Path, state: Path, *, allow_offline_hit: bool) -> Non
     path.chmod(0o755)
 
 
+def _fake_mise_env(
+    tmp_path: Path,
+    mise: Path,
+    data: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, str, dict[str, str]]:
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_fake_mise(mise, state, allow_offline_hit=True)
+    original_path = os.environ["PATH"]
+    monkeypatch.setenv("PATH", original_path)
+    return state, original_path, {"PATH": original_path, "MISE_DATA_DIR": str(data)}
+
+
 def test_tool_setup_uses_cached_pinned_installs_offline_before_online_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -493,13 +527,7 @@ def test_tool_setup_uses_cached_pinned_installs_offline_before_online_install(
     (bin_dir / "gitleaks").chmod(0o755)
 
     mise = tmp_path / "bin/mise"
-    state = tmp_path / "state"
-    state.mkdir()
-    _write_fake_mise(mise, state, allow_offline_hit=True)
-
-    original_path = os.environ["PATH"]
-    monkeypatch.setenv("PATH", original_path)
-    env = {"PATH": original_path, "MISE_DATA_DIR": str(data)}
+    state, original_path, env = _fake_mise_env(tmp_path, mise, data, monkeypatch)
 
     tool_setup._install_and_export([spec], storage, dict(env), mise, 30)
     lines = (state / "log").read_text().splitlines()
@@ -512,9 +540,8 @@ def test_tool_setup_uses_cached_pinned_installs_offline_before_online_install(
     monkeypatch.setenv("PATH", original_path)
     tool_setup._install_and_export([missing_spec], storage, dict(env), mise, 30)
     lines = (state / "log").read_text().splitlines()
-    assert lines[0].startswith("env|offline=1|")
-    assert lines[1].startswith("install|offline=|cache=0s|host=false|")
-    assert lines[2].startswith("env|offline=|cache=1h|host=false|")
+    assert lines[0].startswith("install|offline=|cache=0s|host=false|")
+    assert lines[1].startswith("env|offline=|cache=1h|host=false|")
 
     (state / "log").unlink()
     monkeypatch.setenv("PATH", original_path)
@@ -601,3 +628,160 @@ def test_tool_setup_redirects_native_dir_and_skips_double_offline_in_quick_mode(
     tool_setup.provision_batch([spec], 30, offline=True)
     assert seen_env[-1]["MISE_DATA_DIR"] == str(native_dir)
     assert seen_try[-1] is False
+
+
+def test_workflow_blocking_rejects_forged_mise_cache_producer() -> None:
+    template_text = WORKFLOW_TEMPLATE.read_text()
+    forged_run = re.sub(
+        r"(?ms)      - name: Cache mise tool installs\n.*?(?=      - name: Cache native check tools\n)",
+        "      - name: Cache mise tool installs\n"
+        "        id: mise-cache\n"
+        '        run: echo cache-hit=true >> "$GITHUB_OUTPUT"\n',
+        template_text,
+    )
+    assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_run)
+    forged_restore = template_text.replace(
+        "          path: ${{ env.MISE_DATA_DIR }}/installs\n",
+        "          path: ${{ env.MISE_DATA_DIR }}/installs\n"
+        "          restore-keys: hard-eng-mise-\n",
+        1,
+    )
+    assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_restore)
+    forged_lookup = template_text.replace(
+        "          path: ${{ env.MISE_DATA_DIR }}/installs\n",
+        "          path: ${{ env.MISE_DATA_DIR }}/installs\n"
+        "          lookup-only: true\n",
+        1,
+    )
+    assert workflow_blocking.workflow_hits(".github/hard-eng.yml", forged_lookup)
+
+
+def test_static_literal_sdk_tools_legacy_no_impact_and_custom_bun_if(
+    tmp_path: Path,
+) -> None:
+    import ci_mise_cache
+
+    current = generated(tmp_path, SOURCE, suite_config(None))
+    older = _strip_mise_cache(current)
+    literal = older.replace(
+        f"          SDK_TOOLS: ${{{{ steps.impact.outputs.tools || 'uv@{UV} python@3.12' }}}}\n",
+        f"          SDK_TOOLS: uv@{UV} python@3.11\n",
+    )
+    lit_project = installed(tmp_path / "literal", literal)
+    (lit_project / "uv.lock").write_text("")
+    lit_changes: dict[str, str] = {}
+    configure_ci(lit_project, SOURCE, suite_config(None), lit_changes)
+    assert "Cache mise tool installs" not in lit_changes.get(
+        ".github/workflows/hard-eng.yml", literal
+    )
+
+    no_impact = (
+        "name: Hard Eng\non:\n  pull_request:\njobs:\n  hard-eng:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6\n"
+        "        with:\n          bun-version: 1.4.5\n"
+        "      - name: Run required checks\n        run: |\n"
+        f'          bun x --package="$MISE_PACKAGE" mise --no-config install uv@{UV} python@3.11 &&\n'
+        f'          bun x --package="$MISE_PACKAGE" mise --no-config exec uv@{UV} python@3.11 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+    )
+    legacy = installed(tmp_path / "no-impact", no_impact)
+    (legacy / "uv.lock").write_text("")
+    migrated = rewritten(legacy, suite_config(None))
+    assert "Cache mise tool installs" not in migrated
+    assert "MISE_CACHE_HIT" not in migrated
+
+    custom_bun = (
+        "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6\n"
+        "        if: env.RUNNER_HAS_BUN != 'true'\n"
+    )
+    assert ci_mise_cache.strip_shard_seed(custom_bun) == custom_bun
+
+
+def test_proven_push_swift_kept_store_language_filter_and_docs_seed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = tmp_path / "repo"
+    init(repo)
+    (repo / "api").mkdir()
+    (repo / "api/app.py").write_text("VALUE = 1\n")
+    (repo / "ios").mkdir()
+    (repo / "ios/App.swift").write_text("let x = 1\n")
+    (repo / "README.md").write_text("hello\n")
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps(
+            _swift_and_gitleaks_config(
+                [
+                    {
+                        "path": "api",
+                        "language": "python",
+                        "depends_on": [],
+                        "checks": [
+                            {
+                                "name": "lint",
+                                "role": "lint",
+                                "command": ["ruff", "check"],
+                            }
+                        ],
+                    }
+                ]
+            )
+        )
+    )
+    base = commit(repo, "start")
+    (repo / "ios/App.swift").write_text("let x = 2\n")
+    swift_head = commit(repo, "swift")
+    _proven_push_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(tmp_path / "kept-store"))
+
+    assert (
+        ci_jobs.impact_outputs(
+            repo, base, _always_proven, ci_jobs.LanguageFilter((), ("swift",)), None
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert all("=" in line for line in captured.out.splitlines())
+    assert "apple=true" in captured.out.splitlines()
+    assert "Language filter" in captured.err
+
+    monkeypatch.delenv("HARD_ENG_GATE_STORE", raising=False)
+    (repo / "README.md").write_text("updated\n")
+    commit(repo, "docs")
+    assert (
+        ci_jobs.impact_outputs(
+            repo, swift_head, _always_proven, ci_jobs.NO_LANGUAGES, None
+        )
+        == 0
+    )
+    docs_out = capsys.readouterr().out.splitlines()
+    assert f"tools=uv@{UV} python@3.12" in docs_out
+    assert "seed_docs=true" in docs_out
+    assert f"native_tools=aqua:gitleaks/gitleaks@{GITLEAKS}" in docs_out
+
+
+def test_tool_setup_repairs_oserror_binary_and_quick_mode_broken_aqua(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = tmp_path / "shared"
+    data = storage / "mise/data"
+    spec = f"aqua:gitleaks/gitleaks@{GITLEAKS}"
+    bin_dir = data / f"installs/aqua-gitleaks-gitleaks/{GITLEAKS}/bin"
+    bin_dir.mkdir(parents=True)
+    binary = bin_dir / "gitleaks"
+    binary.write_text("#!/nonexistent/interpreter/hard-eng-test\n")
+    binary.chmod(0o755)
+
+    launchers = storage / tool_setup.LAUNCHER_FOLDER
+    mise = launchers / TOOL_VERSIONS["mise"] / tool_setup.MISE_BINARY
+    state, _, env = _fake_mise_env(tmp_path, mise, data, monkeypatch)
+    assert not tool_setup.use_installed_tools([spec], storage, dict(env), 30, launchers)
+
+    tool_setup._install_and_export(
+        [spec], storage, dict(env), mise, 30, try_offline=False
+    )
+    lines = (state / "log").read_text().splitlines()
+    assert any(line.startswith("uninstall|") for line in lines)
+    assert binary.read_text() == "#!/bin/sh\necho ok\n"

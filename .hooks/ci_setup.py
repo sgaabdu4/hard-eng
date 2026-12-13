@@ -27,20 +27,6 @@ from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
 
-MISE_INSTALL_EXEC_PATTERN = (
-    r'(?m)^(?P<indent> +)(?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
-    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
-    r"install (?P<tools>[^&;\n]+)(?:; \})? &&\n"
-    r"(?P=indent)MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
-)
-MISE_CHECK_STEP_PATTERN = (
-    r'(?m)^          (?:\{ \[ "\$MISE_CACHE_HIT" = true \] \|\| )?'
-    r"(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
-    r"install (?P<tools>[\w@.+ -]+)(?:; \})? &&\n"
-    r"          MISE_FETCH_REMOTE_VERSIONS_CACHE=1h (?P=launcher) exec (?P=tools) -- "
-    r'uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check --base "\$BASE_SHA"\n'
-)
-
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
 BUN_X_MISE_LAUNCHER = re.compile(r"bun x \S+ mise")
 BASE_ARGUMENT = re.compile(r"--base(?:\s|=)\S+")
@@ -324,7 +310,8 @@ def migrate_workflow_tools(content: str) -> str:
 
 def migrate_docs_path(source: Path, content: str) -> str:
     """Add the template's docs-only steps to a generated workflow without them."""
-    from shards import without_record
+    from ci_mise_cache import strip_step_cache_guards
+    from shards import step_end, without_record
 
     template = without_record(template_text(source))
     setup = "      - uses: oven-sh/setup-bun@"
@@ -341,12 +328,13 @@ def migrate_docs_path(source: Path, content: str) -> str:
             file=sys.stderr,
         )
         return content
-    impact = template[
-        template.index("      - name: Find whether") : template.index(setup)
-    ]
-    scan = template[
-        template.index("      - name: Run the secret") : template.index(checks)
-    ]
+    impact_start = template.index("      - name: Find whether")
+    impact = template[impact_start : step_end(template, impact_start + 1)]
+    scan = strip_step_cache_guards(
+        template[
+            template.index("      - name: Run the secret") : template.index(checks)
+        ]
+    )
     condition = "        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'\n"
     content = content.replace(setup, impact + setup)
     return content.replace(checks, scan + checks + condition)
@@ -450,6 +438,7 @@ def migrate_workflow_sdks(root: Path, config: GateConfig, content: str) -> str:
             "SDK_TOOLS: ${{ steps.impact.outputs.tools || '" + fallback + "' }}",
             content,
         )
+    from ci_mise_cache import MISE_INSTALL_EXEC_LINE
     from shards import step_end
 
     docs = "      - name: Run the secret scan for docs-only changes\n"
@@ -458,7 +447,7 @@ def migrate_workflow_sdks(root: Path, config: GateConfig, content: str) -> str:
     match = next(
         (
             found
-            for found in re.finditer(MISE_INSTALL_EXEC_PATTERN, content)
+            for found in MISE_INSTALL_EXEC_LINE.finditer(content)
             if not (docs_start <= found.start() < docs_end)
         ),
         None,
@@ -514,8 +503,10 @@ def migrate_affected_tools(
     marker = "      - name: Run required checks\n"
     if "id: impact" not in content or content.count(marker) != 1:
         return content
+    from ci_mise_cache import MISE_CHECK_STEP
+
     checks_start = content.index(marker)
-    match = re.compile(MISE_CHECK_STEP_PATTERN).search(content, checks_start)
+    match = MISE_CHECK_STEP.search(content, checks_start)
     if match is None:
         return content
     if "        env:\n" not in content.split(marker, 1)[1].split("\n      - ", 1)[0]:

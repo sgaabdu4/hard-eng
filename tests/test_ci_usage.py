@@ -851,15 +851,18 @@ def test_proven_base_push_carries_pr_gate_cache_artifact(
     assert not any(call[:2] == ("run", "download") for call in kept_calls)
 
     monkeypatch.delenv("HARD_ENG_GATE_STORE", raising=False)
-    impact_calls: list[tuple[str, ...]] = []
-    _push_impact_env(monkeypatch, miss, download_ok=True, calls=impact_calls)
-    monkeypatch.setenv("GITHUB_JOB", "impact")
-    assert (
-        ci_jobs.impact_outputs(miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES)
-        == 0
-    )
-    assert "base_cache=true" not in capsys.readouterr().out.splitlines()
-    assert not any(call[:2] == ("run", "download") for call in impact_calls)
+    for skipped_job in ("impact", "local-stack"):
+        skipped_calls: list[tuple[str, ...]] = []
+        _push_impact_env(monkeypatch, miss, download_ok=True, calls=skipped_calls)
+        monkeypatch.setenv("GITHUB_JOB", skipped_job)
+        assert (
+            ci_jobs.impact_outputs(
+                miss.root, miss.base, prove_miss, ci_jobs.NO_LANGUAGES
+            )
+            == 0
+        )
+        assert "base_cache=true" not in capsys.readouterr().out.splitlines()
+        assert not any(call[:2] == ("run", "download") for call in skipped_calls)
     monkeypatch.delenv("GITHUB_JOB", raising=False)
 
     assert ci_usage_module._candidate_runs(

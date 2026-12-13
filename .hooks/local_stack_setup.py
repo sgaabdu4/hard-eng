@@ -89,6 +89,7 @@ def local_stack_backends(root: Path) -> list[str]:
 def local_stack_job(root: Path, template: str) -> str | None:
     """The job: the main job's tool steps, the change filter, then the script's E2E mode; None when the template has no tool steps."""
     from ci_jobs import LINUX_HEADER
+    from ci_mise_cache import strip_local_stack_caches
     from ci_setup import BOOTSTRAP_TOOLS
     from shipping import load_policy
 
@@ -101,7 +102,7 @@ def local_stack_job(root: Path, template: str) -> str | None:
     cache = PLAYWRIGHT_CACHE if suite and playwright_version(root, suite) else ""
     return (
         f"{JOB_NAME}    name: {JOB}\n{LINUX_HEADER}    timeout-minutes: {minutes}\n"
-        + tools[0]
+        + strip_local_stack_caches(tools[0])
         + CHANGED
         + cache
         + RUN_E2E % (" ".join([*BOOTSTRAP_TOOLS, *_flutter(suite)]), CI_RUN)
