@@ -255,7 +255,8 @@ MOVING = (
 MOVING_BODY = (
     "<span class=badge>Pulsing badge</span><span class=calm>Calm badge</span><span class=night>Night badge</span>"
     "<span class=paused>Paused badge</span><span class=badge style=visibility:hidden>Hidden badge</span>"
-    "<div class=card>Rising card</div>"
+    "<div class=card>Rising card</div><div style=opacity:0><span class=badge>Faded slide badge</span></div>"
+    "<iframe class=badge srcdoc=Frame></iframe>"
     "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
 )
 
@@ -291,6 +292,7 @@ def test_an_element_that_still_moves_under_reduced_motion_is_found(
         ("Night badge", "reduced"),
         ("Pulsing badge", "reduced"),
         ("Rising card", "reduced"),
+        ("iframe", "reduced"),
     ]
     assert json.loads(scheme) == [True, False]
 
@@ -301,6 +303,7 @@ OVERLAYS = (
     "<div role=menu class=menu style='top:340px;transform:translateX(10px)'>Placed menu</div>"
     "<div role=menu class=menu style=top:380px>Snapping menu<div class=sub style=display:none></div></div>"
     "<div role=tooltip class=menu style='top:420px;animation:gone .2s'>Renamed tip</div>"
+    "<div role=menu class=menu style=top:460px>Veiled menu<div class=sub style=opacity:0>Closed submenu</div></div>"
     "<script>p1.showPopover();p2.showPopover();</script>"
 )
 OVERLAY_CSS = (
@@ -322,6 +325,7 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
         "Plain popover",
         "Renamed tip",
         "Snapping menu",
+        "Veiled menu",
     ]
     reduced = measure_html(
         tmp_path,
