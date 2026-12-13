@@ -709,7 +709,7 @@ def whole_kinds(
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
-    from rule_files import RULE_FILES_HEADER, rule_file_hits
+    from rule_files import RULE_FILES_HEADER, long_reference_hits, rule_file_hits
     from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
 
@@ -741,7 +741,13 @@ def whole_kinds(
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (RULE_FILES_HEADER, rule_file_hits(root, names)),
+        (
+            RULE_FILES_HEADER,
+            [
+                *rule_file_hits(root, names),
+                *long_reference_hits(root, texts, added, removed),
+            ],
+        ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed)),
         (SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),

@@ -21,6 +21,7 @@ CODEX_BYTES = 32768
 SKILL_BYTES = 8000
 # Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
 REFERENCE_BYTES = 36000
+REFERENCE_LINE_CHARS = 600
 INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )
@@ -469,3 +470,57 @@ def skill_size(root: Path, name: str, size: int) -> list[str]:
         f"Hard Eng: {name}: {limit - size} bytes left of the {limit} that Codex reads"
     )
     return []
+
+
+def _is_skill_reference(root: Path, name: str) -> bool:
+    if not name.endswith(".md") or name.startswith(".agents/skill-sources/"):
+        return False
+    skill, found, _ = f"/{name}".partition("/references/")
+    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+
+
+def long_reference_hits(
+    root: Path,
+    texts: dict[str, str],
+    added: dict[str, list[tuple[int, str]]] | None,
+    removed: dict[str, list[tuple[int, str]]] | None,
+) -> list[str]:
+    """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
+    if not added:
+        return []
+    candidates = [
+        name
+        for name in sorted(added)
+        if name in texts and _is_skill_reference(root, name)
+    ]
+    if not candidates:
+        return []
+    from generated_marks import generated_sources
+    from project_files import installed_paths
+
+    installed = tuple(installed_paths(root))
+    skipped = generated_sources(root, candidates)
+    hits: list[str] = []
+    for name in candidates:
+        if name in skipped or name.startswith(installed):
+            continue
+        prose = {number for number, _ in prose_lines(texts[name])}
+        long_added = [
+            (number, line)
+            for number, line in added[name]
+            if number in prose and len(line) > REFERENCE_LINE_CHARS
+        ]
+        if not long_added:
+            continue
+        removed_long = sum(
+            1
+            for _, line in (removed or {}).get(name, ())
+            if len(line) > REFERENCE_LINE_CHARS
+        )
+        if len(long_added) > removed_long:
+            hits += [
+                f"{name}:{number}: prose line has {len(line)} characters "
+                f"(limit {REFERENCE_LINE_CHARS}); split it so search tools do not cut it"
+                for number, line in long_added
+            ]
+    return hits
