@@ -8,6 +8,7 @@ import sys
 import threading
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import debt
 import gate_config
@@ -16,6 +17,7 @@ import pytest
 import reports
 import shipping
 from conftest import commit, configure, copy_product_docs, gate, git, hook_files
+from gate_config import Gate, Group
 
 
 def _no_requirements(*_arguments: object) -> None:
@@ -198,15 +200,14 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     (tmp_path / ".gitignore").write_text("__pycache__/\n")
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg/source.py").write_text("value = 1\n")
-    cli_config: dict[str, object] = {
-        "packages": [],
-        "shared": [
-            gate("install", "print('ran-install')", role="lockfiles"),
-            gate("gen", "print('ran-gen')", role="generated"),
-            gate("lint", "print('ran-lint')", role="lint"),
-            gate("types", "print('ran-types')", role="types"),
-        ],
-    }
+    shared_gates: list[Gate] = [
+        cast(Gate, gate("install", "print('ran-install')", role="lockfiles")),
+        cast(Gate, gate("codegen", "print('ran-codegen')", role="generated")),
+        cast(Gate, gate("check:generated", "print('ran-drift')", role="generated")),
+        cast(Gate, gate("lint", "print('ran-lint')", role="lint")),
+        cast(Gate, gate("types", "print('ran-types')", role="types")),
+    ]
+    cli_config: dict[str, object] = {"packages": [], "shared": shared_gates}
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(cli_config))
     git(tmp_path, "config", "user.name", "Fixture")
     git(tmp_path, "config", "user.email", "fixture@example.invalid")
@@ -229,11 +230,20 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
     )
     assert cli.returncode == 0, cli.stderr
     assert "ran-install" in cli.stdout
+    assert "ran-codegen" in cli.stdout
     assert "ran-types" in cli.stdout
     assert "ran-lint" not in cli.stdout
-    assert "ran-gen" not in cli.stdout
+    assert "ran-drift" not in cli.stdout
     assert not process_group.state_path(tmp_path, process_group.PASSED_FILE).exists()
     assert not process_group.state_path(tmp_path, process_group.INSTALLED_FILE).exists()
+    warm_group: Group = {"path": ".", "checks": shared_gates}
+    warm = process_group.select_gate(
+        [warm_group],
+        "types",
+        None,
+        frozenset({process_group.install_key(warm_group)}),
+    )
+    assert [c["name"] for c in warm[0]["checks"]] == ["install", "types"]
 
     config: dict[str, object] = {
         "packages": [
@@ -288,6 +298,56 @@ def test_check_gate_runs_only_named_gate_with_lockfiles_and_refuses_unknown(
 
     with pytest.raises(ValueError, match="Unknown gate: missing-gate"):
         runner.check(base="HEAD", gate="missing-gate", verify_plan=False)
+
+
+def test_check_gate_preserves_base_for_secrets_history(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1135 item 17: check --base HEAD --gate ./secrets-history keeps the requested base commit range."""
+    history_config: dict[str, object] = {
+        "packages": [],
+        "shared": [
+            {
+                "name": "secrets-history",
+                "role": "secrets-history",
+                "command": [
+                    "gitleaks",
+                    "git",
+                    ".",
+                    "--redact=100",
+                    "--no-banner",
+                    "--log-opts=--all",
+                    "--report-format",
+                    "sarif",
+                    "--report-path",
+                    "coverage/gitleaks-history.sarif",
+                ],
+                "report": {
+                    "type": "gitleaks",
+                    "path": "coverage/gitleaks-history.sarif",
+                },
+            }
+        ],
+    }
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(history_config))
+    git(tmp_path, "config", "user.name", "Fixture")
+    git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    head = commit(tmp_path, "baseline")
+    seen_history_cmd: list[list[str]] = []
+
+    def capture_run_gates(groups: list[Group], *_args: object) -> bool | None:
+        for group in groups:
+            for item in group["checks"]:
+                if item["name"] == "secrets-history":
+                    seen_history_cmd.append(list(item["command"]))
+        return False
+
+    monkeypatch.setattr(gate_config, "validate_required_checks", _no_requirements)
+    monkeypatch.setattr(runner, "provision_tools", _no_requirements)
+    monkeypatch.setattr(runner, "judge_settings", _no_requirements)
+    monkeypatch.setattr(runner, "run_gates", capture_run_gates)
+    assert runner.check(base="HEAD", gate="./secrets-history", verify_plan=False) == 0
+    assert seen_history_cmd and f"--log-opts={head}..HEAD" in seen_history_cmd[0]
 
 
 def test_failed_gate_prints_exact_rerun_command(
@@ -363,6 +423,15 @@ def test_ci_failure_prints_repro_command_base_sha_and_rules_matching_local_full(
         f"Hard Eng CI repro: base={base}; rules=full (HE-NO-SWITCH-OFF);" in raised_out
     )
     assert f"python3 .hooks/hard-eng.py check --base {base} --full" in raised_out
+
+    saved_config = (tmp_path / "hard-eng.gates.json").read_text()
+    (tmp_path / "hard-eng.gates.json").write_text("{invalid json")
+    with pytest.raises(ValueError):
+        runner.check(base=base, verify_plan=False)
+    parse_out = capsys.readouterr().out
+    assert f"Hard Eng CI repro: base={base}; rules=full;" in parse_out
+    assert f"python3 .hooks/hard-eng.py check --base {base} --full" in parse_out
+    (tmp_path / "hard-eng.gates.json").write_text(saved_config)
 
     monkeypatch.undo()
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)

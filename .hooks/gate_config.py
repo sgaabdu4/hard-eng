@@ -913,6 +913,7 @@ def load_groups(
     dependents: bool = True,
     starting: bool = False,
     workflow_checked: bool = False,
+    all_groups: bool = False,
 ) -> list[Group]:
     from plans import validate_documents
 
@@ -936,7 +937,9 @@ def load_groups(
     listed, names = regular_files(root, raw)
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
-        return checked_groups(root, config, listed, base, dependents, starting, names)
+        return checked_groups(
+            root, config, listed, base, dependents, starting, names, all_groups
+        )
     finally:
         del LISTED[root]
 
@@ -953,6 +956,7 @@ def checked_groups(
     dependents: bool,
     starting: bool,
     names: list[str],
+    all_groups: bool = False,
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
     groups = config_groups(config)
@@ -969,13 +973,21 @@ def checked_groups(
     for gate in config["shared"]:
         if gate.get("role") == "secrets-history":
             gate["command"] = new_commits_command(gate["command"], root, base)
-    selected = affected_groups(
-        root, groups, base, prove_update=True, dependents=dependents
+    selected = (
+        groups
+        if all_groups
+        else affected_groups(
+            root, groups, base, prove_update=True, dependents=dependents
+        )
     )
-    if base is None or not any(
-        gate.get("role") == "freshness"
-        for group in selected
-        for gate in group["checks"]
+    if (
+        all_groups
+        or base is None
+        or not any(
+            gate.get("role") == "freshness"
+            for group in selected
+            for gate in group["checks"]
+        )
     ):
         return selected
     from update_gates import without_freshness_for_update

@@ -687,10 +687,10 @@ def check(
     from gate_times import gate_budget
     from reports import quick_groups
 
-    require_ci_base(base, ROOT)
-    base = push_base(ROOT, base)
-    config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     try:
+        require_ci_base(base, ROOT)
+        base = push_base(ROOT, base)
+        config = parse_config((ROOT / "hard-eng.gates.json").read_text())
         if shard == "merge":
             from shards import proven_shard
 
@@ -719,9 +719,10 @@ def check(
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
             every = load_groups(
                 ROOT,
-                None if gate else plans.plan_base(ROOT, base, plan_stage, full),
+                plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
                 workflow_checked=merging_in_workflow(shard),
+                all_groups=gate is not None,
             )
             groups = process_group.select_gate(
                 quick_groups(
@@ -734,6 +735,7 @@ def check(
                 ),
                 gate,
                 shard,
+                installed,
             )
             timeout = timeout or gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(

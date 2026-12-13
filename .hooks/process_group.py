@@ -336,10 +336,13 @@ def gate_error_line(
 
 
 def select_gate(
-    groups: "list[Group]", name: str | None, shard: str | None = None
+    groups: "list[Group]",
+    name: str | None,
+    shard: str | None = None,
+    installed: frozenset[str] = frozenset(),
 ) -> "list[Group]":
-    """Filter groups to one named gate (`<name>` or `<path>/<name>`) plus prerequisite lockfiles, then apply any shard filter."""
-    selected = _pick_named_gate(groups, name) if name else groups
+    """Filter groups to one named gate (`<name>` or `<path>/<name>`) plus prerequisite installs, then apply any shard filter."""
+    selected = _pick_named_gate(groups, name, installed) if name else groups
     if shard:
         from shards import shard_groups
 
@@ -347,7 +350,33 @@ def select_gate(
     return selected
 
 
-def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
+def _prereq_gate(
+    gate: "Gate",
+    group: "Group",
+    installed: frozenset[str],
+    *,
+    same_or_above: bool,
+    shared_tool: str,
+) -> bool:
+    role = gate.get("role")
+    if role == "lockfiles":
+        return same_or_above or bool(
+            shared_tool
+            and gate["command"]
+            and Path(gate["command"][0]).name == shared_tool
+        )
+    return (
+        role == "generated"
+        and same_or_above
+        and gate["name"] != "check:generated"
+        and "check:generated" not in gate["command"]
+        and install_key(group) not in installed
+    )
+
+
+def _pick_named_gate(
+    groups: "list[Group]", name: str, installed: frozenset[str]
+) -> "list[Group]":
     matches: list[tuple[int, Group, Gate]] = [
         (index, group, gate)
         for index, group in enumerate(groups)
@@ -377,30 +406,24 @@ def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
         shared_tool = ""
     result: list[Group] = []
     for index, group in enumerate(groups):
-        if index == hit_index:
-            kept = [
-                gate
-                for gate in group["checks"]
-                if gate is hit_gate or gate.get("role") == "lockfiles"
-            ]
-            result.append({**group, "checks": kept})
-            continue
-        above = PurePosixPath(group["path"]) in (home, *home.parents)
-        installs = [
+        same_or_above = index == hit_index or PurePosixPath(group["path"]) in (
+            home,
+            *home.parents,
+        )
+        kept = [
             gate
             for gate in group["checks"]
-            if gate.get("role") == "lockfiles"
-            and (
-                above
-                or (
-                    shared_tool
-                    and gate["command"]
-                    and Path(gate["command"][0]).name == shared_tool
-                )
+            if gate is hit_gate
+            or _prereq_gate(
+                gate,
+                group,
+                installed,
+                same_or_above=same_or_above,
+                shared_tool=shared_tool,
             )
         ]
-        if installs:
-            result.append({**group, "checks": installs})
+        if kept:
+            result.append({**group, "checks": kept})
     return result
 
 
