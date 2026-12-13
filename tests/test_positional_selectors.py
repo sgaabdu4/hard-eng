@@ -169,10 +169,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     assert _hits("tests/xml.test.ts", cheerio_unit) == []
 
     jquery_unit = (
-        'import $ from "jquery";\n'
-        'test("dom", () => {\n'
-        '  $("li:nth-child(2)");\n'
-        "});\n"
+        'import $ from "jquery";\ntest("dom", () => {\n  $("li:nth-child(2)");\n});\n'
     )
     assert _hits("tests/dom.test.ts", jquery_unit) == []
 
