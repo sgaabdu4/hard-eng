@@ -31,6 +31,7 @@ jobs:
       pull-requests: read # A push finds the merged PR of the pushed commit.
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
+      os: ${{ steps.targets.outputs.os }}
       covered: ${{ steps.targets.outputs.covered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,6 +51,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           REF: ${{ github.ref }}
         run: |
+          # Pull requests into develop run Ubuntu only; develop pushes and release runs cover macOS too.
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" != main ]; then echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; else echo 'os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"; fi
           # A release PR holds develop's tree, which develop's push already checked.
           if [ "$BASE_REF" = main ] && [ "$HEAD_REF" = develop ]; then echo 'targets=[]' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then BASE=$BEFORE; fi
@@ -64,9 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
+        os: ${{ fromJSON(needs.targets.outputs.os) }}
         exclude:
           - os: macos-latest
             target: update-python

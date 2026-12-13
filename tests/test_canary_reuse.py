@@ -66,9 +66,10 @@ def test_a_develop_push_reuses_the_new_project_jobs_of_the_merged_pr(
         "pull-requests": "read",
     }
     assert "covered" in job["outputs"]
+    assert "os" in job["outputs"]
     assert release_canary.PUSH_LOOKUP_SECONDS * 2 <= job["timeout-minutes"] * 60
     matrix = workflow["jobs"]["new-project"]["strategy"]["matrix"]
-    assert tuple(matrix["os"]) == release_canary.CI_SYSTEMS
+    assert matrix["os"] == "${{ fromJSON(needs.targets.outputs.os) }}"
     assert matrix["exclude"] == [{"os": "macos-latest", "target": "update-python"}]
     summary = workflow["jobs"]["canary"]["steps"][0]["run"]
     assert (
@@ -411,3 +412,79 @@ def test_a_push_lists_the_files_since_the_tip_it_replaced_on_main(
         check=True,
     )
     assert f"git diff --name-only {base}...HEAD" in calls.read_text().splitlines()
+
+
+def _expand_canary_matrix(
+    tmp_path: Path, event: str, base_ref: str, head_ref: str, ref: str
+) -> list[tuple[str, str]]:
+    workflow = yaml.safe_load(
+        (release_canary.SOURCE / ".github/workflows/canary.yml").read_text()
+    )
+    step = workflow["jobs"]["targets"]["steps"][1]
+    matrix = workflow["jobs"]["new-project"]["strategy"]["matrix"]
+    listed = [release_canary.folder(" ".join(t)) for t in release_canary.CI_TARGETS]
+    bin_dir = tmp_path / f"{event}_{base_ref}_{head_ref}_{ref.replace('/', '_')}"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "git").write_text("#!/bin/sh\necho setup.py\n")
+    (bin_dir / "git").chmod(0o755)
+    (bin_dir / "python3").write_text(
+        f"#!/bin/sh\nprintf 'targets=%s\\n' '{json.dumps(listed)}'\n"
+    )
+    (bin_dir / "python3").chmod(0o755)
+    output_file = bin_dir / "github_output"
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "GITHUB_OUTPUT": str(output_file),
+            "GITHUB_SHA": PUSHED,
+            "EVENT": event,
+            "BASE": "origin/main",
+            "BASE_REF": base_ref,
+            "HEAD_REF": head_ref,
+            "BEFORE": "b" * 40,
+            "REF": ref,
+        },
+        check=True,
+    )
+    values = dict(
+        line.split("=", 1)
+        for line in output_file.read_text().splitlines()
+        if "=" in line
+    )
+    systems = json.loads(values["os"])
+    targets = json.loads(values["targets"])
+    excluded = {(row["os"], row["target"]) for row in matrix["exclude"]}
+    return [
+        (os_name, target)
+        for os_name in systems
+        for target in targets
+        if (os_name, target) not in excluded
+    ]
+
+
+def test_pull_requests_run_ubuntu_canary_only_while_develop_push_and_releases_run_all_thirteen(
+    tmp_path: Path,
+) -> None:
+    pr_jobs = _expand_canary_matrix(
+        tmp_path, "pull_request", "develop", "feature", "refs/pull/1/merge"
+    )
+    assert len(pr_jobs) == len(release_canary.CI_TARGETS)
+    assert all(os_name == "ubuntu-latest" for os_name, _ in pr_jobs)
+    assert not any(os_name == "macos-latest" for os_name, _ in pr_jobs)
+
+    develop_jobs = _expand_canary_matrix(tmp_path, "push", "", "", "refs/heads/develop")
+    assert len(develop_jobs) == 13
+    assert sum(os_name == "ubuntu-latest" for os_name, _ in develop_jobs) == 7
+    assert sum(os_name == "macos-latest" for os_name, _ in develop_jobs) == 6
+    assert ("macos-latest", "update-python") not in develop_jobs
+
+    hotfix_release_jobs = _expand_canary_matrix(
+        tmp_path, "pull_request", "main", "hotfix/urgent", "refs/pull/2/merge"
+    )
+    assert hotfix_release_jobs == develop_jobs
+
+    develop_release_jobs = _expand_canary_matrix(
+        tmp_path, "pull_request", "main", "develop", "refs/pull/3/merge"
+    )
+    assert develop_release_jobs == []

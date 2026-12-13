@@ -599,7 +599,7 @@ def test_the_workflow_job_names_are_the_ones_the_mac_canary_reads() -> None:
         (release_canary.SOURCE / ".github/workflows/canary.yml").read_text()
     )
     name = workflow["jobs"]["new-project"]["name"]
-    for os_name in workflow["jobs"]["new-project"]["strategy"]["matrix"]["os"]:
+    for os_name in release_canary.CI_SYSTEMS:
         job = name.replace("${{ matrix.target }}", "scaffold-vite")
         found = release_canary.CI_JOB.fullmatch(
             job.replace("${{ matrix.os }}", os_name)
