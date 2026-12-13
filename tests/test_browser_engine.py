@@ -642,9 +642,7 @@ def test_broken_tools_probes_agent_browser_native_binary_directly(
     broken_data = outer / "mise-data"
     broken_install = broken_data / "installs/npm-agent-browser" / version
     broken_entry, broken_pkg = _fake_agent_browser_install(broken_install)
-    (broken_pkg / "bin/agent-browser.js").write_text(
-        "#!/bin/sh\necho broken-managed >&2\nexit 1\n"
-    )
+    (broken_pkg / "bin/agent-browser.js").write_text("#!/bin/sh\necho 0.45.0\n")
     (broken_pkg / "bin/agent-browser.js").chmod(0o755)
     monkeypatch.setenv("PATH", str(broken_entry.parent))
     assert f"npm:agent-browser@{version}" in tool_setup.broken_tools(
@@ -709,6 +707,16 @@ def test_remove_old_browsers_finds_version_folder_from_native_binary_path(
     outside_tool.write_bytes(b"native")
     assert browser_engine.remove_old_browsers(str(outside_tool), markers, []) == []
     assert outside_sibling.is_dir()
+
+    linked_versions = tmp_path / "ext/installs/npm-agent-browser"
+    linked_sibling = linked_versions / "0.44.0"
+    linked_sibling.mkdir(parents=True)
+    (linked_versions / TOOL_VERSIONS["agent-browser"]).symlink_to(
+        versions / TOOL_VERSIONS["agent-browser"]
+    )
+    linked_tool = linked_versions / TOOL_VERSIONS["agent-browser"] / relative
+    assert browser_engine.remove_old_browsers(str(linked_tool), markers, commands) == []
+    assert linked_sibling.is_dir()
 
 
 def _age_dir(folder: Path, stamp: float) -> None:
