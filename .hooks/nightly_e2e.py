@@ -18,16 +18,7 @@ from typing import NamedTuple, NotRequired, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import Request
 
-from secret_text import (
-    GOOGLE_API_KEY_RE,
-    SECRET_VALUE_RE,
-    SECRET_WEBHOOK_URL_RE,
-    URL_CREDENTIAL_PARAM_KEYS,
-    is_jwt_token,
-    is_secret_key,
-    is_secret_value,
-    parse_url_safe,
-)
+import secret_text
 
 DEFAULT_SCHEDULE = "0 3 * * *"
 DEFAULT_LABEL = "nightly-e2e"
@@ -41,7 +32,7 @@ INFRA_KINDS = frozenset(
     {"timeout", "infra-error", "network-timeout", "dns-error", "runner-error"}
 )
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
-EXTRA_QUERY_KEYS = URL_CREDENTIAL_PARAM_KEYS | frozenset(
+EXTRA_QUERY_KEYS = secret_text.URL_CREDENTIAL_PARAM_KEYS | frozenset(
     {"key", "auth", "code", "session", "email", "phone"}
 )
 ACAO = "access-control-allow-origin"
@@ -75,9 +66,11 @@ SLASH_COLLAPSE_RE = re.compile(r"/{2,}")
 SECRET_PATS = (
     re.compile(r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.IGNORECASE),
-    re.compile(f"(?:{SECRET_VALUE_RE.pattern})[A-Za-z0-9_.+/=-]*"),
-    re.compile(r"\b" + GOOGLE_API_KEY_RE.pattern.lstrip("^").rstrip("$") + r"\b"),
+    re.compile(secret_text.SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.I),
+    re.compile(f"(?:{secret_text.SECRET_VALUE_RE.pattern})[A-Za-z0-9_.+/=-]*"),
+    re.compile(
+        r"\b" + secret_text.GOOGLE_API_KEY_RE.pattern.lstrip("^").rstrip("$") + r"\b"
+    ),
 )
 UNPINNED_CHECKOUT_RE = re.compile(r"actions/checkout@(?!([0-9a-f]{40})\b)")
 CLEANUP_STEP_RE = re.compile(r"\bhard-eng\.py\s+e2e-cleanup\b")
@@ -100,28 +93,35 @@ WORKFLOW_TEMPLATE = (
 )
 
 
-class CorsProbeSpec(TypedDict):
-    path: str
-    method: NotRequired[str]
-    origin: NotRequired[str]
-    expected_statuses: NotRequired[list[int]]
-    body: NotRequired[str]
-    serves_cors: NotRequired[bool]
+CorsProbeSpec = TypedDict(
+    "CorsProbeSpec",
+    {
+        "path": str,
+        "method": NotRequired[str],
+        "origin": NotRequired[str],
+        "expected_statuses": NotRequired[list[int]],
+        "body": NotRequired[str],
+        "serves_cors": NotRequired[bool],
+    },
+)
 
-
-class NightlyConfig(TypedDict):
-    enabled: bool
-    url: str
-    schedule: str
-    label: str
-    max_issues_per_run: int
-    confirm_retries: int
-    command: list[str]
-    routes: list[str]
-    cors_error_endpoints: list[CorsProbeSpec]
-    workflow: str
-    environment: str
-    repair_first: bool
+NightlyConfig = TypedDict(
+    "NightlyConfig",
+    {
+        "enabled": bool,
+        "url": str,
+        "schedule": str,
+        "label": str,
+        "max_issues_per_run": int,
+        "confirm_retries": int,
+        "command": list[str],
+        "routes": list[str],
+        "cors_error_endpoints": list[CorsProbeSpec],
+        "workflow": str,
+        "environment": str,
+        "repair_first": bool,
+    },
+)
 
 
 @dataclass(frozen=True)
@@ -195,9 +195,9 @@ def _route_path(raw: object, name: str) -> str:
 
 def _hosted_url(raw: object, name: str) -> str:
     url = _text(raw, name)
-    if is_secret_value(url):
+    if secret_text.is_secret_value(url):
         raise ValueError(f"nightly_e2e.{name}: must not contain secrets")
-    scheme, host, _, user, pwd, bad = parse_url_safe(url)
+    scheme, host, _, user, pwd, bad = secret_text.parse_url_safe(url)
     if bad or scheme != "https" or not host or user or pwd:
         raise ValueError(f"nightly_e2e.{name}: hosted https:// URL required")
     if host in LOCAL_HOSTS or host.endswith(".localhost"):
@@ -379,8 +379,8 @@ def scrub_url(url: str) -> str:
     for k, v in parse_qsl(u.query, keep_blank_values=True):
         hide = (
             k.lower() in EXTRA_QUERY_KEYS
-            or is_secret_key((k,))
-            or is_secret_value(v, (k,))
+            or secret_text.is_secret_key((k,))
+            or secret_text.is_secret_value(v, (k,))
             or EMAIL_RE.search(v)
         )
         pairs.append((k, "[redacted]" if hide else scrub_text(v)))
@@ -392,7 +392,10 @@ def scrub_text(text: str) -> str:
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
     text = JWT_CANDIDATE_RE.sub(
-        lambda m: "[redacted-secret]" if is_jwt_token(m.group()) else m.group(), text
+        lambda m: (
+            "[redacted-secret]" if secret_text.is_jwt_token(m.group()) else m.group()
+        ),
+        text,
     )
     text = EMAIL_RE.sub("[redacted-email]", text)
     text = PHONE_RE.sub(
