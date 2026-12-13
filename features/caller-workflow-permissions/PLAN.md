@@ -1,6 +1,6 @@
 # Sync caller-workflow permissions with hard-eng.yml (#1297)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -33,17 +33,17 @@ Authority: Autonomous — coordinator task authorizes planning, red-first tests,
 
 ## Acceptance + steps
 
-- [ ] Sibling `.yml` and `.yaml` caller workflows calling `uses: ./.github/workflows/hard-eng.yml` (unquoted or quoted) sync missing read permissions from `hard-eng.yml` at job level or workflow level → `tests/test_caller_workflow_permissions.py::test_syncs_missing_permissions_in_workflow_and_job_level_callers`
-- [ ] Caller permission migration handles `permissions: {}` and flow/block styles, preserves comments/indentation/order, and leaves `read-all`, `write-all`, absent `permissions:`, existing keys, and unrelated jobs untouched → `tests/test_caller_workflow_permissions.py::test_handles_empty_and_inline_flow_permissions_and_skips_protected_cases`
-- [ ] Migrated caller workflows pass real `actionlint` and `zizmor` checks with explanatory comments → `tests/test_caller_workflow_permissions.py::test_migrated_caller_workflows_pass_real_actionlint_and_zizmor`
-- [ ] Verified Hard Eng updates migrating caller workflows pass `sole_update`, `require_shrink`, `installed_update_paths`, `check_scaffold_update`, `update_only`, `size_verdict`, `without_freshness_for_update`, and `project_setup_edit` → `tests/test_caller_workflow_permissions.py::test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_checks`
-- [ ] Arbitrary edits to a caller workflow on an update branch fail `sole_update`, `check_scaffold_update`, `update_only`, `size_verdict`, and `require_shrink` → `tests/test_caller_workflow_permissions.py::test_tampered_caller_workflow_on_update_branch_is_rejected`
-- [ ] Regression: updating `hard-eng.yml` with `actions: read` leaves sibling caller workflows missing `actions: read` and deadlocks updates on debt-holding repos; `tests/test_caller_workflow_permissions.py::test_syncs_missing_permissions_in_workflow_and_job_level_callers` and `tests/test_caller_workflow_permissions.py::test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_checks` fail before the fix in `.hooks/ci_mise_cache.py`, `.hooks/ci_setup.py`, and `.hooks/local_edits.py` and pass after it
+- [x] Sibling `.yml` and `.yaml` caller workflows calling `uses: ./.github/workflows/hard-eng.yml` (unquoted or quoted) sync missing read permissions from `hard-eng.yml` at job level or workflow level → `tests/test_caller_workflow_permissions.py::test_syncs_missing_permissions_in_workflow_and_job_level_callers`
+- [x] Caller permission migration handles `permissions: {}` and flow/block styles, preserves comments/indentation/order, and leaves `read-all`, `write-all`, absent `permissions:`, existing keys, and unrelated jobs untouched → `tests/test_caller_workflow_permissions.py::test_handles_empty_and_inline_flow_permissions_and_skips_protected_cases`
+- [x] Migrated caller workflows pass real `actionlint` and `zizmor` checks with explanatory comments → `tests/test_caller_workflow_permissions.py::test_migrated_caller_workflows_pass_real_actionlint_and_zizmor`
+- [x] Verified Hard Eng updates migrating caller workflows pass `sole_update`, `require_shrink`, `installed_update_paths`, `check_scaffold_update`, `update_only`, `size_verdict`, `without_freshness_for_update`, and `project_setup_edit` → `tests/test_caller_workflow_permissions.py::test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_checks`
+- [x] Arbitrary edits to a caller workflow on an update branch fail `sole_update`, `check_scaffold_update`, `update_only`, `size_verdict`, and `require_shrink` → `tests/test_caller_workflow_permissions.py::test_tampered_caller_workflow_on_update_branch_is_rejected`
+- [x] Regression: updating `hard-eng.yml` with `actions: read` leaves sibling caller workflows missing `actions: read` and deadlocks updates on debt-holding repos; `tests/test_caller_workflow_permissions.py::test_syncs_missing_permissions_in_workflow_and_job_level_callers` and `tests/test_caller_workflow_permissions.py::test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_checks` fail before the fix in `.hooks/ci_mise_cache.py`, `.hooks/ci_setup.py`, and `.hooks/local_edits.py` and pass after it
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base `origin/develop` `687ee7d567dd41972c0ee36d43dad72e625d63dd` has passing `Hard Eng` and `Canary` GitHub Actions push runs (`gh run list --repo sgaabdu4/hard-eng --commit 687ee7d567dd41972c0ee36d43dad72e625d63dd`). Local baseline focused suites (`test_base_gate_cache.py`, `test_ci_head.py`, `test_tool_environment.py`, `test_debt_change.py`, `test_update_hooks_folder.py`, `test_updates.py`, `test_ci_setup.py`) passed all 208 tests (`env -u GIT_EDITOR uv run pytest -n auto --dist=worksteal -q`).
+Evidence: Base `origin/develop` `687ee7d567dd41972c0ee36d43dad72e625d63dd` has passing `Hard Eng` and `Canary` GitHub Actions push runs (`gh run list --repo sgaabdu4/hard-eng --commit 687ee7d567dd41972c0ee36d43dad72e625d63dd`). Local baseline focused suites (`test_base_gate_cache.py`, `test_ci_head.py`, `test_tool_environment.py`, `test_debt_change.py`, `test_update_hooks_folder.py`, `test_updates.py`, `test_ci_setup.py`) passed all 208 tests (`env -u GIT_EDITOR uv run pytest -n auto --dist=worksteal -q`). Red regression tests (`375f7af60`) failed 5/5 cases before the fix.
 Execution: Single builder; commit order is (1) Ready plan after independent plan reader check and `check --plan-stage Ready`, (2) red-first regression tests in `tests/test_caller_workflow_permissions.py` verified failing, (3) minimal root-cause fix across `.hooks/ci_mise_cache.py`, `.hooks/ci_setup.py`, and `.hooks/local_edits.py` (every file <= 1,000 lines), (4) local Complete check, `hook_work.py`, and closing `challenge --local` until clean, (5) Complete plan and validated PR body held locally.
 
 ## Risks + recovery
@@ -58,12 +58,12 @@ N/A — no visible UI change; Hard Eng CI setup/update migration and hook verifi
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — focused pytest suites, real `actionlint`/`zizmor` comparison, `check --base origin/develop --plan-stage Complete`, `hook_work.py --base origin/develop`, and closing `challenge --local` will run after implementation.
+Result: Passed
+Evidence: Focused pytest suites (`test_caller_workflow_permissions.py`, `test_base_gate_cache.py`, `test_ci_head.py`, `test_ci_setup.py`, `test_tool_environment.py`, `test_updates.py`, `test_update_hooks_folder.py`, `test_debt_change.py`, `test_pre_push_challenge_and_speed.py`, `test_scaffold_replay.py`) passed all 297 tests (`0 failed`). Real-tool comparison against `actionlint -no-color`, `zizmor --offline --strict-collection --persona=auditor`, and `zizmor --offline --strict-collection --persona=pedantic` agreed on 10/10 migrated caller workflow shapes. Line counts stay <= 1,000 (`.hooks/ci_mise_cache.py` 583, `.hooks/ci_setup.py` 991, `.hooks/local_edits.py` 464, `tests/test_caller_workflow_permissions.py` 552). `hot-paths` reported 0 findings, and `hook_work.py --base origin/develop` on an installed project reported `counts head <= base: yes` across all measured entries (`pre-push`, `session`, `guard`; zero added imports, file opens, process starts, or regex compiles). Local `check --base origin/develop --plan-stage Complete` and closing `challenge --local` run on this Complete plan; full sharded pytest, performance, and security gates run in CI on the PR.
 E2E: N/A — Hard Eng CLI/setup/hook workflow logic with no user-facing product journey; verified via real git update repositories, real `actionlint` and `zizmor`, `check`, and `hook_work.py`.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI call added or changed.
-Retro: Pending — will be written at task end before setting Status: Complete.
+Retro: (1) Escaped bug on develop: `ci_mise_cache.migrate_permissions` added `actions: read` only to `hard-eng.yml`, leaving sibling caller workflows failing with `startup_failure` and deadlocking updates on debt-holding repos → `tests/test_caller_workflow_permissions.py::test_syncs_missing_permissions_in_workflow_and_job_level_callers`, `tests/test_caller_workflow_permissions.py::test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_checks`. (2) Real-tool verification with `zizmor --persona=auditor` and `--persona=pedantic` caught `undocumented-permissions` on bare permission lines → reused Hard Eng's single-source explanatory constants via `CALLER_PERMISSION_LINES` and locked in `tests/test_caller_workflow_permissions.py::test_migrated_caller_workflows_pass_real_actionlint_and_zizmor`. (3) Self-review and initial green run caught a flow-style `jobs:` indentation calculation in `_caller_targets` and a test fixture reusing `CHECKS_LINE` verbatim → fixed in `.hooks/ci_mise_cache.py` and `tests/test_caller_workflow_permissions.py`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
