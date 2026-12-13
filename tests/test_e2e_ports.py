@@ -262,6 +262,86 @@ from whole_project import validate_whole_project
             },
             False,
         ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = process.env.CI ? 4173 : 3000;\n"
+                    "export default { webServer: { command: `PORT=${port} npm run dev`, port } };\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "export default {\n"
+                    '  webServer: { command: "npm run dev", port: process.env.SERVER_MODE === "preview" ? 4173 : 3000 },\n'
+                    "};\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    'export default { webServer: { command: "npm run preview", url: process.env.E2E_BASE_URL } };\n'
+                ),
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {"preview": "vite preview --port 4173"},
+                    }
+                ),
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.sh": (
+                    "#!/bin/sh\nnext dev \\\n  -p 3000 &\nplaywright test\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {
+                            "test:e2e": "pnpm run dev -p 4173",
+                            "dev": "next dev",
+                        },
+                    }
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.sh": (
+                    '#!/bin/sh\ncleanup() { kill "$pid"; }\n'
+                    "trap cleanup EXIT\n"
+                    'PORT="${E2E_PORT:-3000}"\n'
+                    'vite --port "$PORT" &\n'
+                    "pid=$!\n"
+                    'diag() { local pid=$(lsof -ti :"$PORT"); echo "$pid"; }\n'
+                )
+            },
+            True,
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                    "export default {\n"
+                    "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
+                    "  metadata: { port: 4173 },\n"
+                    "};\n"
+                )
+            },
+            True,
+        ),
     ],
     ids=[
         "fail-unrelated-api-url-hides-fixed-const",
@@ -289,6 +369,13 @@ from whole_project import validate_whole_project
         "fail-root-level-shell-script-target",
         "fail-multiline-pipe-lsof-kill",
         "fail-trap-cleanup-defined-before-lsof-assign",
+        "fail-const-ternary-ci-fixed-ports",
+        "fail-direct-ternary-server-mode-fixed-ports",
+        "fail-webserver-npm-run-preview-fixed-port",
+        "fail-backslash-continued-next-dev-dash-p",
+        "fail-pnpm-run-without-double-dash-forwards-port",
+        "ok-local-lsof-in-diag-does-not-taint-global-pid",
+        "ok-metadata-port-alongside-env-baseurl",
     ],
 )
 def test_e2e_ports_round1_review_cases(
