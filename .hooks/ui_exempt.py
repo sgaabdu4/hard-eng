@@ -165,13 +165,26 @@ def _import_prefix(before: str) -> bool:
     )
 
 
-def _module_specs(code: str) -> list[str]:
-    return [
-        module
-        for hit in COMMENT.finditer(code)
-        if (module := hit[0][1:-1]).startswith((".", "@/", "~/"))
-        and _import_prefix(code[: hit.start()])
-    ]
+def _module_specs(text: str) -> list[str]:
+    from source_scan import QUOTE_MARKS, blank_spans, scan
+
+    spans = list(scan(text, ".tsx"))
+    code = blank_spans(
+        text, ((start, close) for comment, start, close, _ in spans if comment)
+    )
+    specs: list[str] = []
+    for comment, start, close, _ in spans:
+        if (
+            comment
+            or close - start < 2
+            or text[start] not in QUOTE_MARKS
+            or text[close - 1] != text[start]
+        ):
+            continue
+        module = text[start + 1 : close - 1]
+        if module.startswith((".", "@/", "~/")) and _import_prefix(code[:start]):
+            specs.append(module)
+    return specs
 
 
 def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
@@ -191,7 +204,7 @@ def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
         if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
             continue
         folder = posixpath.dirname(name)
-        for module in _module_specs(code_of(texts[name])):
+        for module in _module_specs(texts[name]):
             if module.startswith("."):
                 path = posixpath.normpath(posixpath.join(folder, module))
                 targets = texts.keys() & module_files(path)
