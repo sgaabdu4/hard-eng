@@ -268,7 +268,10 @@ def test_look_prepare_prints_every_drifted_part_at_every_width_and_stops_once(
     out = capsys.readouterr().out
     assert len(opened) == 2
     assert out.count("look prepare:") == 1
-    lines = re.findall(r"draw the same part \((\w+)\) with (.+?) at (\d+) px", out)
+    lines = re.findall(
+        r"draw the same part \((\w+) `li` and \1 `li`\) with (.+?) \(limit 1 px\) at (\d+) px",
+        out,
+    )
     assert sorted(lines) == sorted(
         (name, lengths, str(width))
         for width in browser.WIDTHS

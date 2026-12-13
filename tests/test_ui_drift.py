@@ -179,8 +179,8 @@ def test_two_drifted_parts_at_one_width_give_two_lines() -> None:
         screen("two", two_parts(16, 12, "/")),
     ]
     assert ui_drift.drift_problem(records) == [
-        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
-        f"{SAME} (Total) with gap 4 against 12 at 1280 px; {FIX}",
+        f"{SAME} (Name `li` and Name `li`) with padding 8 against 16 (limit 1 px) at 1280 px; {FIX}",
+        f"{SAME} (Total `li` and Total `li`) with gap 4 against 12 (limit 1 px) at 1280 px; {FIX}",
     ]
 
 
@@ -190,7 +190,7 @@ def test_a_part_whose_padding_and_gap_both_drift_gives_one_line_naming_both() ->
         screen("two", [part(16, "/", gap=12)]),
     ]
     assert ui_drift.drift_problem(records) == [
-        f"{SAME} (Name) with padding 8 against 16 and gap 4 against 12 at 1280 px; {FIX}"
+        f"{SAME} (Name `li` and Name `li`) with padding 8 against 16 and gap 4 against 12 (limit 1 px) at 1280 px; {FIX}"
     ]
 
 
@@ -201,8 +201,8 @@ def test_a_part_that_drifts_at_two_widths_gives_one_line_for_each_width() -> Non
         for name, pad in (("one", 8), ("two", 16))
     ]
     assert ui_drift.drift_problem(records) == [
-        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
-        f"{SAME.replace('1280', '390')} (Name) with padding 8 against 16 at 390 px; {FIX}",
+        f"{SAME} (Name `li` and Name `li`) with padding 8 against 16 (limit 1 px) at 1280 px; {FIX}",
+        f"{SAME.replace('1280', '390')} (Name `li` and Name `li`) with padding 8 against 16 (limit 1 px) at 390 px; {FIX}",
     ]
 
 
@@ -210,7 +210,7 @@ def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
     records = drift_records((8,), (16,))
     records.append({**records[1], "image": "three-1280.png"})
     assert ui_drift.drift_problem(records) == [
-        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}"
+        f"{SAME} (Name `li` and Name `li`) with padding 8 against 16 (limit 1 px) at 1280 px; {FIX}"
     ]
 
 
@@ -704,8 +704,14 @@ def test_ship_refuses_drift_between_two_captured_screens(
             path.write_text(json.dumps(data))
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", problem)
-    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", problem)
+    assert re.search(
+        BOTH + r"\(Name `li` and Name `li`\) with padding 12 against 16 \(limit 1 px\)",
+        problem,
+    )
+    assert re.search(
+        BOTH + r"\(Total `li` and Total `li`\) with gap 4 against 12 \(limit 1 px\)",
+        problem,
+    )
 
 
 def test_the_measured_verdict_fails_on_drift_and_names_both_images(
@@ -728,8 +734,14 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     head = git(root, "rev-parse", "HEAD").strip()
     verdict, text = look_records.measure_verdict(root, head, digests)
     assert verdict == "Fail"
-    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
-    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)
+    assert re.search(
+        BOTH + r"\(Name `li` and Name `li`\) with padding 12 against 16 \(limit 1 px\)",
+        text,
+    )
+    assert re.search(
+        BOTH + r"\(Total `li` and Total `li`\) with gap 4 against 12 \(limit 1 px\)",
+        text,
+    )
     assert "\n" not in text
 
 
