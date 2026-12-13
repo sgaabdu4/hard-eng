@@ -45,30 +45,31 @@ def repeat_note(root: Path, output: str) -> str:
     ]
     if not masked:
         return ""
-    lines = {line for line in masked if FINDING.search(line)} or set(masked)
-    key = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()[:16]
+    ordered = sorted({line for line in masked if FINDING.search(line)} or set(masked))
+    key = hashlib.sha256("\n".join(ordered).encode()).hexdigest()[:16]
     path = root / ".hard-eng/failures.json"
     try:
         loaded: object = json.loads(path.read_text())
     except (OSError, ValueError):
         loaded = None
-    seen: dict[str, tuple[int, str]] = {}
+    seen: dict[str, tuple[int, str, str]] = {}
     for name, value in loaded.items() if isinstance(loaded, dict) else ():
         if isinstance(value, int):
-            seen[name] = (value, "")
+            seen[name] = (value, "", "")
         elif (
             isinstance(value, list)
-            and len(value) == 2
+            and len(value) in (2, 3)
             and isinstance(value[0], int)
             and isinstance(value[1], str)
+            and (len(value) == 2 or isinstance(value[2], str))
         ):
-            seen[name] = (value[0], value[1])
-    count, last = seen.pop(key, (0, ""))
+            seen[name] = (value[0], value[1], value[2] if len(value) == 3 else "")
+    count, last, _ = seen.pop(key, (0, "", ""))
     state = checkout_state(root)
     if count and state and state == last:
         return ""
     count += 1
-    seen[key] = (count, state)
+    seen[key] = (count, state, ordered[0])
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(dict(list(seen.items())[-100:])))
     if count < 2:
