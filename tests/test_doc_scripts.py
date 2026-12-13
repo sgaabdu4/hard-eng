@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import doc_checks
+import pytest
 from conftest import SOURCE
 from doc_fixtures import project, refusal
 from whole_project import validate_whole_project
@@ -117,7 +118,7 @@ def test_a_yarn_or_bun_name_that_is_no_script_gives_no_finding(tmp_path: Path) -
 
 
 def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files = {
         ".hooks/hard-eng.py": "# installed launcher\n",
@@ -126,6 +127,7 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
             "Run `python3 .hooks/hard-eng.py bogus`, "
             "`uv run python .hooks/hard-eng.py missing-cmd`, "
             "`uv run --no-sync --with pyyaml python .hooks/hard-eng.py chek`, "
+            "`python3 -W ignore .hooks/hard-eng.py badflag`, "
             "and `.hooks/hard-eng.py nope`.\n"
             "Valid: `python3 .hooks/hard-eng.py check --base origin/main`, "
             "`python3 .hooks/hard-eng.py update-pr`, "
@@ -139,7 +141,17 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
         ),
         "AGENTS.md": "Check via `python3 .hooks/hard-eng.py nonexistent`.\n",
     }
+    calls = 0
+    real_commands = doc_checks.hard_eng_commands
+
+    def counted() -> frozenset[str]:
+        nonlocal calls
+        calls += 1
+        return real_commands()
+
+    monkeypatch.setattr(doc_checks, "hard_eng_commands", counted)
     message = refusal(project(tmp_path, files))
+    assert calls == 1
     assert (
         "README.md:3 names `hard-eng.py bogus`; .hooks/hard-eng.py has no `bogus` command"
         in message
@@ -150,6 +162,10 @@ def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
     )
     assert (
         "README.md:3 names `hard-eng.py chek`; .hooks/hard-eng.py has no `chek` command"
+        in message
+    )
+    assert (
+        "README.md:3 names `hard-eng.py badflag`; .hooks/hard-eng.py has no `badflag` command"
         in message
     )
     assert (
