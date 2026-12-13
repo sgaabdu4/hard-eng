@@ -66,14 +66,14 @@ The full check fails a core doc for a dead link, a removed name, a missing packa
   - a submodule, or a symbolic link whose target exists inside the repository;
   - a path that Git ignores.
 - Link base = a link that starts with a slash is read from the repository root. A link that leaves the repository fails. A rule file has its own link check (HE-LEAN-RULE-FILES).
-- Removed name = the doc names a path that the branch deleted or renamed, as a whole path or a bare file name in backticks. A link counts by the path it leads to from the folder of its doc.
+- Removed name = the doc names a path that the branch deleted or renamed, as a whole path or a bare file name in backticks. A link counts by the path it leads to from the folder of its doc. A backticked exported symbol or config key, or a CLI flag, removed from all remaining non-doc, non-test files fails too.
 - Not a removed name = a markdown file; a path in a plan folder or dot-folder; a path still on disk; a path that Git ignores; a bare name in backticks for a root file when another folder's file still has that name.
 - Git calls = the check reads the changes that the full check already holds. Its only git calls are `git check-ignore`, at most one for each pass: the removed-name pass after a doc names a removed file, the dead-link pass after a link misses.
 - Starter README = a README at the repository root, or beside a package manifest, that keeps two or more different lines copied word for word from a starter README. Generic lines (`generic:` in the data) count only when the same README also keeps a line of that starter's own. The lines and the starter versions live only in `.hooks/doc_starters.txt`; a maintainer refreshes the file by hand from the starter packages, and the check needs no network.
 - `--new` = a new project drops the README that its starter wrote:
   - the repository held no README of its own: drop it only if it keeps starter lines;
   - the repository held a README of any extension: always drop it, and the project's own README stays.
-- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
+- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. `hard-eng.py <command>` names a Hard Eng CLI command when `.hooks/hard-eng.py` exists. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
 - Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed. With no source record, the checkout is Hard Eng itself and has no project skill.
 - Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file and project skills are the exceptions.
 

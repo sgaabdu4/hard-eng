@@ -7,7 +7,7 @@ import re
 import subprocess
 from bisect import bisect_left
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from gate_config import SOURCE_FILE
@@ -22,10 +22,10 @@ from rule_files import (
 )
 
 DOC_HEADER = (
-    "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
-    "removed, names only package scripts and make targets that exist and keeps no starter "
-    "README text: fix the doc at the cause, so repair the link, name, command or text, or "
-    "delete the line; never suppress it."
+    "HE-LIVING-DOCS: A core doc links only files that exist, names no file, symbol, flag "
+    "or config key that this branch removed, names only package scripts, make targets and "
+    "Hard Eng commands that exist and keeps no starter README text: fix the doc at the "
+    "cause, so repair the link, name, command or text, or delete the line; never suppress it."
 )
 CORE_NAMES = frozenset(
     {
@@ -54,6 +54,22 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 # `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
 RUNNERS = frozenset({"npm", "pnpm"})
+CORE_HARD_ENG_COMMANDS = frozenset(
+    {
+        "browser",
+        "check",
+        "impact",
+        "look",
+        "mistakes",
+        "mutation",
+        "pre-push",
+        "problem",
+        "session",
+        "stop",
+        "update",
+        "update-pr",
+    }
+)
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
 BUILT_IN = frozenset({("npm run", "env")})
@@ -452,14 +468,38 @@ def _before_comment(span: str) -> str:
     return span
 
 
+def hard_eng_commands() -> frozenset[str]:
+    """Every valid subcommand of `.hooks/hard-eng.py`, combining core and early-dispatch entries with `DELIVER_COMMANDS`."""
+    from deliver import DELIVER_COMMANDS
+
+    return CORE_HARD_ENG_COMMANDS | DELIVER_COMMANDS
+
+
+def _hard_eng_arg(words: list[str]) -> list[str]:
+    if not words:
+        return []
+    index = 2 if words[:2] == ["uv", "run"] else 0
+    if index < len(words) and PurePosixPath(words[index]).name.startswith("python"):
+        index += 1
+        while index < len(words) and words[index].startswith("-"):
+            index += 1
+    if index < len(words) and (
+        words[index] == "hard-eng.py" or words[index].endswith("/hard-eng.py")
+    ):
+        return words[index + 1 : index + 2]
+    return []
+
+
 def named_commands(span: str) -> list[tuple[str, str]]:
-    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+    """The package scripts, make targets and Hard Eng commands that one code span runs; a flag, a variable, a placeholder or a file path is left out."""
     found: list[tuple[str, str]] = []
     for words in _commands(span):
         if words[:1] and words[0] in RUNNERS and words[1:2] == ["run"]:
             name, command = words[2:3], f"{words[0]} run"
         elif words[:1] == ["make"]:
             name, command = words[1:2], "make"
+        elif arg := _hard_eng_arg(words):
+            name, command = arg, "hard-eng.py"
         else:
             continue
         plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
@@ -494,8 +534,19 @@ def _make_targets(text: str) -> set[str] | None:
     return targets
 
 
+def _hard_eng_hit(
+    doc: str, number: int, name: str, texts: dict[str, str]
+) -> str | None:
+    if ".hooks/hard-eng.py" not in texts or name in hard_eng_commands():
+        return None
+    return (
+        f"{doc}:{number} names `hard-eng.py {name}`; "
+        f".hooks/hard-eng.py has no `{name}` command"
+    )
+
+
 def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
-    """The package scripts and make targets that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
+    """The package scripts, make targets and Hard Eng commands that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
     named = [
         (doc, number, command, name)
         for doc in docs
@@ -513,6 +564,10 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     ]
     hits = []
     for doc, number, command, name in named:
+        if command == "hard-eng.py":
+            if hit := _hard_eng_hit(doc, number, name, texts):
+                hits.append(hit)
+            continue
         folder = posixpath.dirname(doc)
         files = MAKEFILES if command == "make" else frozenset({"package.json"})
         near = _reached(manifests, files, folder)
