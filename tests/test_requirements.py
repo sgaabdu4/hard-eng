@@ -247,9 +247,9 @@ def test_a_guidance_rule_without_an_example_line_fails_the_registry(
     with pytest.raises(ValueError, match=f"{STYLE_ID} needs an `Example:"):
         validate_requirements(root)
     empty = STYLE.replace(EXAMPLE, "Example:")
-    root_empty = proven(tmp_path / "empty", registry=COVERAGE + empty)
+    (root / REGISTRY).write_text(COVERAGE + empty)
     with pytest.raises(ValueError, match=f"{STYLE_ID} needs an `Example:"):
-        validate_requirements(root_empty)
+        validate_requirements(root)
 
 
 def test_a_rule_file_line_that_restates_a_checked_rule_fails(tmp_path: Path) -> None:

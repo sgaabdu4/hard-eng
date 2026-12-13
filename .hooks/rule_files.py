@@ -240,7 +240,100 @@ def rule_file_hits(root: Path, names: list[str]) -> list[str]:
     for name, rule in rules.items():
         hits += size_hits(name, rule, sizes)
         hits += dead_links(root, name, rule.text, listed)
+    hits += restated_checked_rules(root, rules)
     return hits
+
+
+POINTER_HEAD_WORDS = 5
+CLAUSE_EDGE = ".,;:!?()[]{}<>\"'`*_—–-→/+="
+JOIN_WORDS = frozenset({"and", "or"})
+
+
+def _plain_links(line: str) -> str:
+    """Replace inline `[label](destination)` links with `label` so link URLs do not count as prose."""
+    out: list[str] = []
+    pos = 0
+    while pos < len(line):
+        if line[pos] == "[" and (start := LINK_START.match(line, pos)):
+            dest = destination(line, start.end())
+            if dest and (end := LINK_END.match(line, dest[1])):
+                out.append(line[pos + 1 : start.end() - 2].rstrip())
+                pos = end.end()
+                continue
+        out.append(line[pos])
+        pos += 1
+    return "".join(out)
+
+
+def _clause_words(text: str) -> list[str]:
+    words = []
+    for raw in text.split():
+        cleaned = raw.strip(CLAUSE_EDGE)
+        if any(char.isalnum() for char in cleaned):
+            words.append(cleaned)
+    return words
+
+
+def _clauses(line: str) -> list[str]:
+    out: list[str] = []
+    for semi in _plain_links(line).split("; "):
+        out.extend(semi.split(". "))
+    return out
+
+
+def _is_pointer_clause(
+    clause: str, start: int, end: int, all_ids: set[str]
+) -> bool:
+    before = [word for word in _clause_words(clause[:start]) if word not in all_ids]
+    after = [
+        word
+        for word in _clause_words(clause[end:])
+        if word not in all_ids and word.lower() not in JOIN_WORDS
+    ]
+    return not after and len(before) <= POINTER_HEAD_WORDS
+
+
+def _line_restatements(
+    name: str, number: int, line: str, checked: set[str], all_ids: set[str]
+) -> list[str]:
+    flagged: set[str] = set()
+    hits: list[str] = []
+    from requirement_registry import REQUIREMENT_ID
+
+    for clause in _clauses(line):
+        for match in REQUIREMENT_ID.finditer(clause):
+            req = match[0]
+            if (
+                req in checked
+                and req not in flagged
+                and not _is_pointer_clause(clause, match.start(), match.end(), all_ids)
+            ):
+                flagged.add(req)
+                hits.append(
+                    f"{name}:{number}: {req} is enforced by a check; cite the ID only"
+                )
+    return hits
+
+
+def restated_checked_rules(root: Path, rules: dict[str, Rule]) -> list[str]:
+    """Rule-file lines that name a `Proof: check` ID and restate it beyond a pointer."""
+    if not any("HE-" in rule.text or "REQ-" in rule.text for rule in rules.values()):
+        return []
+    from requirement_registry import registry_entries
+
+    entries, _ = registry_entries(root)
+    checked = {req for req, (proof, _) in entries.items() if proof == "check"}
+    if not checked:
+        return []
+    all_ids = set(entries)
+    return [
+        hit
+        for name, rule in rules.items()
+        if "HE-" in rule.text or "REQ-" in rule.text
+        for number, line in prose_lines(rule.text)
+        if "HE-" in line or "REQ-" in line
+        for hit in _line_restatements(name, number, line, checked, all_ids)
+    ]
 
 
 INSTRUCTION_HEADER = (
