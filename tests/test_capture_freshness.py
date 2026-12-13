@@ -402,8 +402,7 @@ def test_a_change_to_the_check_time_token_code_keeps_the_carried_capture(
     assert after_problem(root) is None
 
 
-INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
-STEP_RUNNER_HOOK_FILES = {".hooks/process_group.py"}
+IMAGE_NEUTRAL_HOOK_FILES = {".hooks/bun_reach.py", ".hooks/process_group.py"}
 ENGINE_PIN_HOOK_FILES = {".hooks/tool_setup.py"}
 CHECKOUT_STATE_HOOK_FILES = {
     ".hooks/capture_fresh.py",
@@ -504,14 +503,12 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     assert capture_threads() == threads
     assert reached == (
         set(capture_fresh.TAKING_FILES)
-        | INSTALL_ONLY_HOOK_FILES
-        | STEP_RUNNER_HOOK_FILES
+        | IMAGE_NEUTRAL_HOOK_FILES
         | ENGINE_PIN_HOOK_FILES
         | {".hooks/capture_fresh.py"}
     )
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
-    assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
-    assert not STEP_RUNNER_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not IMAGE_NEUTRAL_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not ENGINE_PIN_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
 
