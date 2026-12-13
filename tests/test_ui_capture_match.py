@@ -245,6 +245,13 @@ def test_a_long_surface_line_returns_exactly_its_routes() -> None:
         ("/settings.", ["/settings"]),
         ("/work/a; /work/b", ["/work/a", "/work/b"]),
         ("/api/feed.xml", ["/api/feed.xml"]),
+        ("`/reports?columns=name,date`", ["/reports?columns=name,date"]),
+        ("`/search?q=label:`", ["/search?q=label:"]),
+        (
+            "/dashboard rendered by Dashboard, /settings rendered by Settings",
+            ["/dashboard", "/settings"],
+        ),
+        ("`/settings", []),
         ("every `/console` route", []),
         ("the settings page, rendered by `/src/Settings.tsx`", []),
     ],

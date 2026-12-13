@@ -2,6 +2,7 @@
 
 import argparse
 import functools
+import json
 import os
 import re
 import sys
@@ -248,6 +249,51 @@ def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
     assert "Surface: Existing — /settings, rendered by" in out
     assert "this change is native" not in out
     assert opened == []
+
+
+def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = web_change_repo(tmp_path / "work")
+    clear_ci(monkeypatch)
+    gates = json.loads((root / "hard-eng.gates.json").read_text())
+    gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    (root / "ios").mkdir(exist_ok=True)
+    (root / "ios/Toolbar.swift").write_text("struct Toolbar: View { var body: some View { Text(\"New\") } }\n")
+    base_plan = (root / "PLAN.md").read_text()
+    (root / "PLAN.md").unlink()
+    (root / "features/web").mkdir(parents=True)
+    (root / "features/web/PLAN.md").write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            "Surface: Existing — /settings, rendered by src/App.tsx",
+        )
+    )
+    (root / "features/native").mkdir(parents=True)
+    (root / "features/native/PLAN.md").write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            "Surface: Existing — Settings toolbar in ios/Toolbar.swift",
+        )
+    )
+    commit(root, "mixed web and native plans")
+    fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 0
+    assert opened == ["http://127.0.0.1:9/settings"]
+
+
+def test_local_complete_check_refuses_a_route_free_web_plan_directly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    prose = "every `/console` route"
+    root = web_change_repo(tmp_path / "work", ux=surface_ux(prose))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert f"PLAN.md: `Surface: Existing — {prose}," in problem
+    assert "look prepare" not in problem
 
 
 def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
