@@ -587,20 +587,10 @@ def test_round6_shell_quoting_cfg_cd_routing_pbxgroup_untracked_and_push_partial
 ) -> None:
     from typing import cast
 
-    import process_group
     import regression_commands
     from gate_config import Gate, Group
 
-    lock_file = (repository / ".git/hard-eng-r6-lock").open("w+")
-    base = git(repository, "rev-parse", "HEAD")
-    try:
-        monkeypatch.delenv("CI", raising=False)
-        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/r6")
-        process_group.clean_start(lock_file, repository, base, "Complete", True)
-        assert id(lock_file) not in process_group.PARTIAL
-    finally:
-        process_group.PARTIAL.clear()
-        lock_file.close()
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
 
     root, work = tmp_path / "r6", tmp_path / "w6"
@@ -756,7 +746,9 @@ def test_round6_pbxgroup_untracked_bunfig_and_offline_pods(
 
     monkeypatch.setattr(regression_red, "run_in_group", forbid_pod)
     sw_g = cast(Group, {"path": "ios", "language": "swift", "checks": []})
-    sw_gt = cast(Gate, {"name": "tests", "role": "tests", "command": ["swift", "test"]})
+    sw_gt = cast(
+        Gate, {"name": "tests", "role": "tests", "command": ["xcodebuild", "test"]}
+    )
     regression_red.prepare_deps(root, work, sw_g, sw_gt, 60.0)
     assert pod_calls == []
     assert (work / "ios/Pods").is_symlink()

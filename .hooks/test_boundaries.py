@@ -27,7 +27,6 @@ RUST_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
 INTERP_PART = re.compile(r"\$\{[^}\n]*\}")
 JS_GROUPS = ("describe",)
 DART_GROUPS = ("group",)
-ALL_GROUPS = ("describe", "group")
 TEMPLATE_SUFFIXES = frozenset(
     {".dart", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 )
@@ -41,19 +40,16 @@ REGEX_PREV_WORDS = frozenset(
     | {"await", "yield", "else", "do"}
 )
 _MOD = r"(?:\.(?:only|skip|todo|each|concurrent|serial|failing|if|skipIf))*"
-_TITLE = r"(?:\"((?:\\.|[^\"\\\n])+)\"|'((?:\\.|[^'\\\n])+)'|`((?:\\.|[^`\\\n])+)`)"
+_ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
 )
 TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
     JS_GROUPS: re.compile(
-        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it){_MOD}\s*\(\s*{_TITLE}"
+        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD})\b"
     ),
     DART_GROUPS: re.compile(
-        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(group|test|testWidgets){_MOD}\s*\(\s*{_TITLE}"
-    ),
-    ALL_GROUPS: re.compile(
-        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|group|test|it|testWidgets){_MOD}\s*\(\s*{_TITLE}"
+        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(group|test|testWidgets)({_MOD})\b"
     ),
 }
 
@@ -140,83 +136,173 @@ def _mask_js_regex(text: str) -> str:
     return "".join(out)
 
 
+def _skip_ws(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n and text[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _skip_call_arg(text: str, pos: int) -> int | None:
+    i, n = _skip_ws(text, pos), len(text)
+    if i >= n:
+        return None
+    if text[i] == "`":
+        return _scan_quoted_end(text, i, "`")
+    if text[i] != "(":
+        return None
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if ch in "\"'`":
+            i = _scan_quoted_end(text, i, ch)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _read_call_title(text: str, pos: int) -> tuple[str, bool, int, int] | None:
+    i, n = _skip_ws(text, pos), len(text)
+    if i >= n or text[i] != "(":
+        return None
+    i = _skip_ws(text, i + 1)
+    if i >= n or text[i] not in "\"'`":
+        return None
+    quote = text[i]
+    end = _scan_quoted_end(text, i, quote)
+    if end <= i + 2 or text[end - 1] != quote or "\n" in text[i + 1 : end - 1]:
+        return None
+    return text[i + 1 : end - 1], quote == "`", i, end
+
+
 def _extract_declarations(
-    text: str, group_calls: tuple[str, ...] = ALL_GROUPS
-) -> list[tuple[tuple[str, ...], str, bool]]:
+    text: str, group_calls: tuple[str, ...]
+) -> list[tuple[tuple[str, ...], str, bool, tuple[int, int]]]:
     scanned = text if group_calls == DART_GROUPS else _mask_js_regex(text)
     stack: list[tuple[int, str]] = []
-    found: list[tuple[tuple[str, ...], str, bool]] = []
+    found: list[tuple[tuple[str, ...], str, bool, tuple[int, int]]] = []
     depth = 0
     for match in TITLE_TOKENS[group_calls].finditer(scanned):
-        brace, call = match.group(1), match.group(2)
-        if not brace and not call:
-            continue
-        title = match.group(3) or match.group(4) or match.group(5) or ""
-        is_backtick = match.group(5) is not None
+        brace, call, mods = match.group(1), match.group(2), match.group(3) or ""
         if brace == "{":
             depth += 1
-        elif brace == "}":
+            continue
+        if brace == "}":
             depth = max(0, depth - 1)
             while stack and depth <= stack[-1][0]:
                 stack.pop()
-        elif call in group_calls:
+            continue
+        if not call:
+            continue
+        parsed = _read_call_title(scanned, match.end())
+        if (
+            parsed is None
+            and any(m in mods for m in _ARG_MODS)
+            and (after := _skip_call_arg(scanned, match.end())) is not None
+        ):
+            parsed = _read_call_title(scanned, after)
+        if parsed is None:
+            continue
+        title, is_backtick, t_start, t_end = parsed
+        if call in group_calls:
             stack.append((depth, title))
         else:
-            found.append((tuple(t for _, t in stack), title, is_backtick))
+            found.append(
+                (tuple(t for _, t in stack), title, is_backtick, (t_start, t_end))
+            )
     return found
 
 
-def _parts_match(parts: list[str], target: str) -> bool:
+def _parts_match(parts: list[str], target: str) -> list[str] | None:
     if not target.startswith(parts[0]) or not target.endswith(parts[-1]):
-        return False
+        return None
     pos = len(parts[0])
     limit = len(target) - len(parts[-1])
     if pos > limit:
-        return False
+        return None
+    caps: list[str] = []
     for middle in parts[1:-1]:
         found = target.find(middle, pos, limit)
         if found < 0:
-            return False
+            return None
+        caps.append(target[pos:found])
         pos = found + len(middle)
+    caps.append(target[pos:limit])
+    return caps
+
+
+def _caps_present(text: str, span: tuple[int, int], caps: list[str]) -> bool:
+    outside = text[: span[0]] + " " + text[span[1] :]
+    for cap in caps:
+        if not cap:
+            continue
+        esc = re.escape(cap)
+        if not re.search(rf"""(?:["'`]{esc}["'`]|(?<![\w$]){esc}(?![\w$]))""", outside):
+            return False
     return True
 
 
-def _title_matches(raw_title: str, wanted: str, *, allow_template: bool) -> bool:
+def _title_matches(
+    text: str,
+    raw_title: str,
+    span: tuple[int, int],
+    wanted: str,
+    *,
+    allow_template: bool,
+    require_caps: bool = True,
+) -> bool:
     if raw_title == wanted:
         return True
     if not allow_template or "${" not in raw_title:
         return False
     parts = INTERP_PART.split(raw_title)
-    return (
-        len(parts) > 1 and bool("".join(parts).strip()) and _parts_match(parts, wanted)
-    )
+    if len(parts) <= 1 or not "".join(parts).strip():
+        return False
+    caps = _parts_match(parts, wanted)
+    return caps is not None and (not require_caps or _caps_present(text, span, caps))
 
 
 def match_test_title(
-    text: str, name: str, *, is_dart: bool, allow_template: bool = True
+    text: str, name: str, *, is_dart: bool, require_caps: bool = True
 ) -> str | None:
     """Resolve `name` (exact literal, grouped `a > b`, or interpolated template) to the full runner title declared in `text`."""
     decls = _extract_declarations(text, DART_GROUPS if is_dart else JS_GROUPS)
-    for groups, title, _ in decls:
+    for groups, title, _, _ in decls:
         if title == name:
             return " ".join([*groups, name])
     if " > " in name or " › " in name:
         parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
         need_groups, leaf = parts[:-1], parts[-1]
-        for groups, title, is_bt in decls:
+        for groups, title, is_bt, span in decls:
             if (
                 len(groups) >= len(need_groups)
                 and groups[-len(need_groups) :] == need_groups
                 and _title_matches(
-                    title, leaf, allow_template=allow_template and (is_dart or is_bt)
+                    text,
+                    title,
+                    span,
+                    leaf,
+                    allow_template=is_dart or is_bt,
+                    require_caps=require_caps,
                 )
             ):
                 return " ".join([*groups, leaf])
         return None
-    if not allow_template:
-        return None
-    for groups, title, is_bt in decls:
-        if _title_matches(title, name, allow_template=is_dart or is_bt):
+    for groups, title, is_bt, span in decls:
+        if _title_matches(
+            text,
+            title,
+            span,
+            name,
+            allow_template=is_dart or is_bt,
+            require_caps=require_caps,
+        ):
             return " ".join([*groups, name])
     return None
 
@@ -402,11 +488,15 @@ def has_py_test(source: str, raw_node: str) -> bool:
     if not param_id:
         return True
     cls_decs, func_decs, cls_body = found
-    bindings = {**_stmts_bindings(tree.body), **_stmts_bindings(cls_body)}
-    ordered = [*reversed(func_decs), *reversed(cls_decs)]
+    mod_bindings = _stmts_bindings(tree.body)
+    func_bindings = {**mod_bindings, **_stmts_bindings(cls_body)}
+    scoped = [
+        *((dec, func_bindings) for dec in reversed(func_decs)),
+        *((dec, mod_bindings) for dec in reversed(cls_decs)),
+    ]
     static_lists: list[list[str]] = []
     has_dynamic = False
-    for dec in ordered:
+    for dec, bindings in scoped:
         ids, is_param = _parametrize_ids(dec, bindings)
         if not is_param:
             continue
@@ -425,7 +515,7 @@ def has_py_test(source: str, raw_node: str) -> bool:
     pattern = re.compile(rf"(?<!\w){re.escape(param_id)}(?!\w)")
     return any(
         pattern.search(seg)
-        for dec in ordered
+        for dec, _ in scoped
         if (seg := ast.get_source_segment(source, dec))
     )
 
@@ -621,19 +711,58 @@ def _is_fixture_method(item: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     )
 
 
-def _class_setup_methods(
+def _class_body_items(
     cls_node: ast.ClassDef,
-) -> dict[str, tuple[int, int, ast.AST]]:
-    found: dict[str, tuple[int, int, ast.AST]] = {}
-    for item in cls_node.body:
-        if (
-            isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and item.end_lineno is not None
-            and _is_fixture_method(item)
+) -> tuple[dict[str, tuple[int, int, ast.AST]], set[str]]:
+    items: dict[str, tuple[int, int, ast.AST]] = {}
+    attrs: set[str] = set()
+    for stmt in cls_node.body:
+        if stmt.end_lineno is None:
+            continue
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = min([stmt.lineno, *(d.lineno for d in stmt.decorator_list)])
+            items[stmt.name] = (start, stmt.end_lineno, stmt)
+        elif (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
         ):
-            start = min([item.lineno, *(d.lineno for d in item.decorator_list)])
-            found[item.name] = (start, item.end_lineno, item)
-    return found
+            items[stmt.targets[0].id] = (stmt.lineno, stmt.end_lineno, stmt)
+            attrs.add(stmt.targets[0].id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            items[stmt.target.id] = (stmt.lineno, stmt.end_lineno, stmt)
+            attrs.add(stmt.target.id)
+    return items, attrs
+
+
+def _class_needed_items(
+    cls_node: ast.ClassDef, selected: dict[str, ast.AST]
+) -> dict[str, tuple[int, int, ast.AST]]:
+    all_items, attrs = _class_body_items(cls_node)
+    chosen: dict[str, tuple[int, int, ast.AST]] = {
+        name: entry
+        for name, entry in all_items.items()
+        if name not in selected
+        and isinstance(entry[2], (ast.FunctionDef, ast.AsyncFunctionDef))
+        and _is_fixture_method(entry[2])
+    }
+    owners = {"self", "cls", cls_node.name}
+    queue: list[ast.AST] = [*selected.values(), *(e[2] for e in chosen.values())]
+    while queue:
+        for sub in ast.walk(queue.pop()):
+            ref: str | None = None
+            if (
+                isinstance(sub, ast.Attribute)
+                and isinstance(sub.value, ast.Name)
+                and sub.value.id in owners
+            ):
+                ref = sub.attr
+            elif isinstance(sub, ast.Name) and sub.id in attrs:
+                ref = sub.id
+            if ref and ref in all_items and ref not in chosen and ref not in selected:
+                chosen[ref] = all_items[ref]
+                queue.append(all_items[ref][2])
+    return dict(sorted(chosen.items(), key=lambda kv: kv[1][0]))
 
 
 def _class_body_insert_line(cls_node: ast.ClassDef) -> int:
@@ -650,25 +779,27 @@ def _append_new_classes(
     head_classes: dict[str, ast.ClassDef],
     head_lines: list[str],
 ) -> tuple[list[str], list[ast.AST]]:
-    by_cls: dict[str, list[str]] = {}
+    by_cls: dict[str, list[tuple[str, str, ast.AST]]] = {}
     extra_nodes: list[ast.AST] = []
-    for (cls_name, _), (h_start, h_end, _) in head_nodes.items():
+    for (cls_name, fn_name), (h_start, h_end, ast_node) in head_nodes.items():
         if cls_name is not None and cls_name not in pre_classes:
             by_cls.setdefault(cls_name, []).append(
-                "".join(head_lines[h_start - 1 : h_end])
+                (fn_name, "".join(head_lines[h_start - 1 : h_end]), ast_node)
             )
     chunks: list[str] = []
-    for cls_name, methods in by_cls.items():
+    for cls_name, entries in by_cls.items():
         cls_node = head_classes[cls_name]
         _, _, decs = _class_dec_lines(cls_node, head_lines)
-        setups = _class_setup_methods(cls_node)
+        needed = _class_needed_items(cls_node, {n: a for n, _, a in entries})
         setup_text = "".join(
-            "".join(head_lines[s - 1 : e]) for s, e, _ in setups.values()
+            "".join(head_lines[s - 1 : e]) for s, e, _ in needed.values()
         )
-        extra_nodes.extend(node for _, _, node in setups.values())
+        extra_nodes.extend(node for _, _, node in needed.values())
         hdr_end = _class_body_insert_line(cls_node)
         header = "".join(decs) + "".join(head_lines[cls_node.lineno - 1 : hdr_end])
-        chunks.append("\n" + header + setup_text + "".join(methods))
+        chunks.append(
+            "\n" + header + setup_text + "".join(src for _, src, _ in entries)
+        )
     return chunks, extra_nodes
 
 
@@ -692,13 +823,16 @@ def _class_decorator_edits(
         p_start, p_end, _ = _class_dec_lines(pre_cls, pre_lines)
         _, _, h_decs = _class_dec_lines(head_cls, head_lines)
         edits.append((p_start, p_end, h_decs))
-        pre_setup = _class_setup_methods(pre_cls)
+        pre_items, _ = _class_body_items(pre_cls)
+        selected = {
+            fn: node for (c, fn), (_, _, node) in head_nodes.items() if c == cls_name
+        }
         inserts: list[str] = []
-        for name, (h_s, h_e, node) in _class_setup_methods(head_cls).items():
+        for name, (h_s, h_e, node) in _class_needed_items(head_cls, selected).items():
             extra_nodes.append(node)
             snippet = head_lines[h_s - 1 : h_e]
-            if name in pre_setup:
-                ps, pe, _ = pre_setup[name]
+            if name in pre_items:
+                ps, pe, _ = pre_items[name]
                 edits.append((ps - 1, pe, snippet))
             else:
                 inserts.extend(snippet)
@@ -804,20 +938,16 @@ def first_test_commit(
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"
-        head_file = branch.root / path
-        head_text = head_file.read_text(errors="replace") if head_file.is_file() else ""
-        use_template = (
-            match_test_title(head_text, name, is_dart=is_dart, allow_template=False)
-            is None
-        )
-        return _first_blob_match(
+        found = _first_blob_match(
             branch,
             path,
             None,
-            lambda s: (
-                match_test_title(s, name, is_dart=is_dart, allow_template=use_template)
-                is not None
-            ),
+            lambda s: match_test_title(s, name, is_dart=is_dart) is not None,
+        )
+        return (
+            found
+            if found is not None
+            else plan_order.first(branch.commits, path, plan_order._test_line(name))
         )
     return plan_order.first(branch.commits, path, plan_order._test_line(name))
 

@@ -268,12 +268,14 @@ def plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     skip: set[str] | None = None,
+    *,
+    full: bool = True,
 ) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
         if (
-            index := first(branch.commits, _norm_path(path), _test_line(name))
+            index := _first_test_commit(branch, _norm_path(path), name, full=full)
         ) is not None:
             added[f"{path}::{name}"] = index
     naming = {
@@ -851,7 +853,7 @@ def _order_problems(
     *,
     full: bool = True,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    plan_issues = plan_first(branch, found.plans)
+    plan_issues = plan_first(branch, found.plans, full=full)
     fix_issues, candidates = regression_first(branch, found.fixes, full=full)
     pin_issues = _pin_issues(branch, found.pins)
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
@@ -865,9 +867,9 @@ def _order_problems(
     )
     if landed and plan_issues:
         landed_plans = {k: v for k, v in found.plans.items() if k in landed}
-        plan_issues = plan_first(branch, found.plans, skip=landed) + plan_first(
-            extra, landed_plans
-        )
+        plan_issues = plan_first(
+            branch, found.plans, skip=landed, full=full
+        ) + plan_first(extra, landed_plans, full=full)
     judged_fixes = {
         k: v for k, v in found.fixes.items() if k not in landed or (v[0] and not v[1])
     }

@@ -16,6 +16,7 @@ from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
 Check = tuple[Group, Gate]
+PASSED_TESTS: set[tuple[str, str | None, str]] = set()
 GIB = 1024**3
 BYTES_PER_SERIAL_GATE = 6 * GIB
 BYTES_PER_SEMGREP_JOB = GIB // 2
@@ -950,12 +951,8 @@ def run_checks(
     same: Callable[[Group, Gate, Gate], bool] | None = None,
     on_reused_failure: Callable[[Group, Gate], None] | None = None,
 ) -> bool | None:
-    """Start each gate once the gates it waits for finish, in their configured order;
-    heavy serial gates and security scans share a memory budget bounded by CPU cores
-    and available memory, each booked by its recorded peak when `peaks` has one.
-    `observed` gives the size a running gate has now. A project compiler check that
-    repeats a finished strict check reports its result when `same` agrees. None when
-    dependency setup failed."""
+    """Start each gate once its dependencies finish within memory/core budgets; reuse twin compiler checks; return None if dependency setup failed."""
+    PASSED_TESTS.clear()
     plan = make_plan(checks, packages, peaks)
     ordered = plan.ordered
     waiting = list(range(len(ordered)))
@@ -989,6 +986,9 @@ def run_checks(
                                     "Dependency setup failed; remaining checks were not run."
                                 )
                                 return None
+                        elif ordered[index][1].get("role") == "tests":
+                            g, gt = ordered[index]
+                            PASSED_TESTS.add((g["path"], g.get("language"), gt["name"]))
             except BaseException:
                 stop_groups()
                 raise

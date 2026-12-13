@@ -83,14 +83,15 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
         monkeypatch.delenv("CI", raising=False)
         saved_mod = sys.modules.pop("regression_red", None)
         try:
-            for push_ref, partial in ((None, True), ("refs/heads/fix/x", False)):
+            for push_ref, argv in (
+                (None, ["hard-eng.py", "check", "--related-tests"]),
+                ("refs/heads/fix/x", ["hard-eng.py", "check"]),
+            ):
                 if push_ref is None:
                     monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
                 else:
                     monkeypatch.setenv("HARD_ENG_PUSH_REF", push_ref)
-                process_group.clean_start(
-                    lock_file, repository, base, "Complete", partial
-                )
+                monkeypatch.setattr(sys, "argv", argv)
                 failed = process_group.finish_check(
                     lock_file,
                     repository,
@@ -101,15 +102,9 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
                 )
                 assert not failed
                 assert "regression_red" not in sys.modules
-
-            monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
-            monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(repository))
-            process_group.clean_start(lock_file, repository, base, "Complete", False)
-            assert id(lock_file) not in process_group.PARTIAL
         finally:
             if saved_mod is not None:
                 sys.modules["regression_red"] = saved_mod
-            process_group.PARTIAL.clear()
     finally:
         lock_file.close()
 
@@ -931,7 +926,11 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
         pod_calls.append(cmd)
 
     monkeypatch.setattr(regression_red, "run_in_group", fake_run)
-    regression_red.prepare_deps(root, work, swift_group, spm_gate, 60.0)
+    xc_gate = cast(
+        Gate,
+        {"name": "tests", "role": "tests", "command": ["xcodebuild", "test"]},
+    )
+    regression_red.prepare_deps(root, work, swift_group, xc_gate, 60.0)
     assert pod_calls == []
     assert (work / "ios/Pods").is_symlink()
     assert (work / "ios/Podfile.lock").read_text() == "PODS:\n  - A (2.0)\n"

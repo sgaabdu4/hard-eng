@@ -32,10 +32,11 @@ from project_files import KEPT
 from regression_commands import (
     PY_JUNIT_FILE,
     XCODE_RESULT_BUNDLE,
-    _python_shell_context,
+    _python_shell_contexts,
     build_run,
     bun_parts,
     git_env,
+    pytest_selects_test,
     pytest_split_args,
     setup_overlay_paths,
     supported_runner,
@@ -127,28 +128,25 @@ def _gate_positional_paths(
     if group.get("language") != "python":
         return []
     pkg_dir = (root / group["path"]) if root is not None else Path(group["path"])
-    ctx = _python_shell_context(gate["command"], pkg_dir)
-    if ctx is None:
-        return []
-    _, exec_cwd, tokens, idx = ctx
-    raw_paths = pytest_split_args(tokens[idx + 1 :])[1]
-    if not raw_paths:
-        return []
     pkg = PurePosixPath(group["path"])
-    sub = PurePosixPath(".")
-    if root is not None:
-        try:
-            sub = PurePosixPath(
-                exec_cwd.resolve().relative_to(root.resolve()).as_posix()
-            )
-        except ValueError:
-            sub = pkg
-    else:
+    paths: list[PurePosixPath] = []
+    for _, exec_cwd, tokens, idx, _ in _python_shell_contexts(gate["command"], pkg_dir):
+        raw_paths = pytest_split_args(tokens[idx + 1 :])[1]
+        if not raw_paths:
+            return []
         sub = pkg
-    return [
-        PurePosixPath(raw) if sub == PurePosixPath(".") else sub / raw
-        for raw in raw_paths
-    ]
+        if root is not None:
+            try:
+                sub = PurePosixPath(
+                    exec_cwd.resolve().relative_to(root.resolve()).as_posix()
+                )
+            except ValueError:
+                sub = pkg
+        paths.extend(
+            PurePosixPath(raw) if sub == PurePosixPath(".") else sub / raw
+            for raw in raw_paths
+        )
+    return paths
 
 
 def _gate_path_score(
@@ -164,14 +162,29 @@ def _gate_path_score(
     return best
 
 
+def _break_python_tie(
+    tied: list[tuple[Group, Gate]], root: Path, test_path: str, node: str
+) -> tuple[Group, Gate]:
+    fallback: tuple[Group, Gate] | None = None
+    for group, gate in tied:
+        selected = pytest_selects_test(root, group, gate, test_path, node)
+        if selected is True:
+            return group, gate
+        if selected is None and fallback is None:
+            fallback = (group, gate)
+    return fallback if fallback is not None else tied[0]
+
+
 def _owner_for(
     test_path: str,
     test_groups: list[tuple[Group, Gate]],
     root: Path | None = None,
+    node: str = "",
 ) -> tuple[Group, Gate] | None:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
-    best: tuple[tuple[int, int], Group, Gate] | None = None
+    best_score: tuple[int, int] | None = None
+    tied: list[tuple[Group, Gate]] = []
     for group, gate in test_groups:
         if wanted_lang is not None and group.get("language") != wanted_lang:
             continue
@@ -180,9 +193,20 @@ def _owner_for(
         if depth != 0 and not rel.is_relative_to(pkg):
             continue
         score = (depth, _gate_path_score(root, group, gate, rel))
-        if best is None or score > best[0]:
-            best = (score, group, gate)
-    return None if best is None else (best[1], best[2])
+        if best_score is None or score > best_score:
+            best_score, tied = score, [(group, gate)]
+        elif score == best_score:
+            tied.append((group, gate))
+    if not tied:
+        return None
+    if (
+        len(tied) > 1
+        and root is not None
+        and node
+        and tied[0][0].get("language") == "python"
+    ):
+        return _break_python_tie(tied, root, test_path, node)
+    return tied[0]
 
 
 def _gate_eligible(
@@ -232,7 +256,7 @@ def _targets(
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
     for path, leaf, node, files, fix_sha in candidates:
-        owner = _owner_for(path, full_tests, root)
+        owner = _owner_for(path, full_tests, root, node)
         if owner is None:
             continue
         if owner[0].get("language") == "swift" and any(
@@ -458,8 +482,9 @@ def prepare_deps(
     elif lang == "dart":
         _copy_dart_package_config(root, tree, root_pkg)
     elif lang == "swift":
-        _prepare_cocoapods(root_pkg, work_pkg)
-        _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
+        if "xcodebuild" in " ".join(gate["command"]):
+            _prepare_cocoapods(root_pkg, work_pkg)
+            _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
 
 
 def _apply_diff_entry(
@@ -801,8 +826,15 @@ def check_regressions(
     """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
     if shard not in {None, "1", "rest"}:
         return False
+    from gate_schedule import PASSED_TESTS
+
+    ran = {
+        gate_key(g, gt, None): False
+        for g, gt in _all_test_groups(groups)
+        if (g["path"], g.get("language"), gt["name"]) in PASSED_TESTS
+    }
     return bool(
         regression_red_problems(
-            root, base, groups, failed_gates, shard=shard, installs=INSTALLS
+            root, base, groups, failed_gates, shard=shard, ran=ran, installs=INSTALLS
         )
     )
