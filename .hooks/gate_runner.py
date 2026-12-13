@@ -897,19 +897,19 @@ def check_command(args: "Namespace") -> int:
 
 
 def _direct(name: str, argv: list[str]) -> int:
-    if name == "problem":
-        from failures import problem_command
-
-        return problem_command(ROOT, argv)
-    from fold import fold_command
-
-    return fold_command(ROOT, argv)
+    if name == "fold":
+        from fold import fold_command as command
+    elif name == "mistakes":
+        from mistakes import mistakes_command as command
+    else:
+        from failures import problem_command as command
+    return command(ROOT, argv)
 
 
 def main() -> int:
     import argparse
 
-    if sys.argv[1:2] in (["problem"], ["fold"]):
+    if sys.argv[1:2] in (["problem"], ["fold"], ["mistakes"]):
         return _direct(sys.argv[1], sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
