@@ -66,22 +66,23 @@ def new_debt_file(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 
 def comment_block(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    text = "# first line of a block\n# second line of a block\nx = 1\n"
-    (tmp_path / "a.py").write_text(text)
-    return ("a.py", tmp_path / "a.py", text)
+    root = project(tmp_path, {"README.md": "# App\n"})
+    base = git(root, "rev-parse", "HEAD")
+    (root / "a.py").write_text("# first line of a block\n# second line of a block\nx = 1\n")
+    return (root, base)
 
 
 def rust_lint_allowed(_: Path, __: pytest.MonkeyPatch) -> Arguments:
     return ([["cargo", "clippy", "--", "-A", "clippy::all"]],)
 
 
-def unnamed_markdown(_: Path, __: pytest.MonkeyPatch) -> Arguments:
-    return ({"docs/lost.md": "# Lost\n", "README.md": "# App\n"},)
+def unnamed_markdown(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    return (project(tmp_path, {"docs/lost.md": "# Lost\n", "README.md": "# App\n"}),)
 
 
-def missing_script(_: Path, __: pytest.MonkeyPatch) -> Arguments:
-    texts = {"README.md": "Run `npm run seed`.\n", "package.json": "{}\n"}
-    return (texts, ["README.md"])
+def missing_script(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    files = {"README.md": "Run `npm run seed`.\n", "package.json": "{}\n"}
+    return (project(tmp_path, files),)
 
 
 def transition_all(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
@@ -170,7 +171,7 @@ def undeclared_environment(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 
 def dead_rule_link(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    return (tmp_path, "AGENTS.md", "Read [the guide](docs/missing.md).\n", set[str]())
+    return (project(tmp_path, {"AGENTS.md": "Read [the guide](docs/missing.md).\n"}),)
 
 
 FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
