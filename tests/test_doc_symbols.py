@@ -1,0 +1,170 @@
+"""HE-LIVING-DOCS: a core doc fails when it names a CLI flag, exported symbol or config key removed by this branch."""
+
+import json
+import sys
+from pathlib import Path
+
+import doc_checks
+import pytest
+from comments import validate_rules
+from conftest import commit, git
+from doc_fixtures import branch_refusal, project
+
+
+def test_a_removed_flag_exported_name_or_config_key_still_named_in_a_core_doc_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a removed CLI flag, exported symbol or config key named in a core doc fails."""
+    files = {
+        "README.md": (
+            "# Tool\n"
+            "Pass `--legacy-mode` to run the old path.\n"
+            "Call `legacy_export()` from Python or `renderLegacy` from TypeScript.\n"
+            "Rust exposes `old_rust_api`, Go exposes `OldGoHandler`.\n"
+            "Configure `legacy_timeout` in `config.json` and `old_toml_flag` in `settings.toml`.\n"
+            "YAML accepts `old_yaml_opt`.\n"
+        ),
+        "cli.py": (
+            "def legacy_export() -> int:\n    return 1\n\n"
+            "FLAGS = ['--legacy-mode', '--keep-mode']\n"
+        ),
+        "src/ui.ts": "export function renderLegacy(): number { return 1; }\nexport const kept = 2;\n",
+        "src/lib.rs": "pub fn old_rust_api() -> u8 { 1 }\npub fn kept_api() -> u8 { 2 }\n",
+        "cmd/app.go": "package main\nfunc OldGoHandler() {}\nfunc KeptGoHandler() {}\n",
+        "config.json": json.dumps({"legacy_timeout": 30, "keep_timeout": 60}) + "\n",
+        "settings.toml": "old_toml_flag = true\nkeep_toml_flag = true\n",
+        "config.yaml": "old_yaml_opt: 1\nkeep_yaml_opt: 2\n",
+    }
+    root = project(tmp_path, files)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "cli.py").write_text("FLAGS = ['--keep-mode']\n")
+    (root / "src/ui.ts").write_text("export const kept = 2;\n")
+    (root / "src/lib.rs").write_text("pub fn kept_api() -> u8 { 2 }\n")
+    (root / "cmd/app.go").write_text("package main\nfunc KeptGoHandler() {}\n")
+    (root / "config.json").write_text(json.dumps({"keep_timeout": 60}) + "\n")
+    (root / "settings.toml").write_text("keep_toml_flag = true\n")
+    (root / "config.yaml").write_text("keep_yaml_opt: 2\n")
+
+    message = branch_refusal(root, base)
+    assert (
+        "`--legacy-mode` was removed by this branch but a core doc still names it at README.md:2"
+        in message
+    )
+    assert (
+        "`legacy_export` was removed by this branch but a core doc still names it at README.md:3"
+        in message
+    )
+    assert (
+        "`renderLegacy` was removed by this branch but a core doc still names it at README.md:3"
+        in message
+    )
+    assert (
+        "`old_rust_api` was removed by this branch but a core doc still names it at README.md:4"
+        in message
+    )
+    assert (
+        "`OldGoHandler` was removed by this branch but a core doc still names it at README.md:4"
+        in message
+    )
+    assert (
+        "`legacy_timeout` was removed by this branch but a core doc still names it at README.md:5"
+        in message
+    )
+    assert (
+        "`old_toml_flag` was removed by this branch but a core doc still names it at README.md:5"
+        in message
+    )
+    assert (
+        "`old_yaml_opt` was removed by this branch but a core doc still names it at README.md:6"
+        in message
+    )
+
+    (root / "README.md").write_text("# Tool\nPass `--keep-mode`.\n")
+    validate_rules(root, base, True, True)
+
+
+def test_a_name_still_present_elsewhere_in_the_project_passes(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: a moved symbol, flag or key, a CSS custom property, an HTML comment, or plain prose passes."""
+    files = {
+        "README.md": (
+            "# Tool\n"
+            "Use `--shared-flag`, `moved_helper` and `shared_key`.\n"
+            "Style uses `--brand-color` and prose mentions removed_prose_word.\n"
+            "<!-- `--commented-flag` `commented_fn` -->\n"
+        ),
+        "a.py": (
+            "def moved_helper() -> int:\n    return 1\n\n"
+            "def removed_prose_word() -> int:\n    return 2\n\n"
+            "def commented_fn() -> int:\n    return 3\n\n"
+            "FLAGS = ['--shared-flag', '--commented-flag']\n"
+        ),
+        "b.py": "def kept() -> int:\n    return 0\n",
+        "styles.css": ":root { --brand-color: #111; }\n",
+        "config.json": json.dumps({"shared_key": 1}) + "\n",
+        "other.json": json.dumps({"shared_key": 2}) + "\n",
+    }
+    root = project(tmp_path, files)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "a.py").write_text("FLAGS = []\n")
+    (root / "b.py").write_text(
+        "def moved_helper() -> int:\n    return 1\n\nFLAGS = ['--shared-flag']\n"
+    )
+    (root / "styles.css").write_text(":root { --other: #222; }\n")
+    (root / "config.json").write_text("{}\n")
+    validate_rules(root, base, True, True)
+
+
+_GIT_CALLS: list[list[str]] = []
+_RECORDING = [False]
+
+
+def _record_git(event: str, arguments: tuple[object, ...]) -> None:
+    if _RECORDING[0] and event == "subprocess.Popen":
+        command = arguments[1]
+        if isinstance(command, list) and command and command[0] == "git":
+            _GIT_CALLS.append([str(part) for part in command])
+
+
+sys.addaudithook(_record_git)
+
+
+def _no_doc_hits(*_: object) -> list[str]:
+    return []
+
+
+def _run_and_count_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, enabled: bool
+) -> list[list[str]]:
+    files = {
+        "README.md": "# App\nUse `--keep`.\n",
+        "cli.py": "def old_sym() -> int:\n    return 1\n\nFLAGS = ['--old-flag', '--keep']\n",
+        "config.json": json.dumps({"old_key": 1, "keep": 2}) + "\n",
+    }
+    root = project(tmp_path, files, name)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "cli.py").write_text("FLAGS = ['--keep']\n")
+    (root / "config.json").write_text(json.dumps({"keep": 2}) + "\n")
+    commit(root, "remove old names")
+    _GIT_CALLS.clear()
+    _RECORDING[0] = True
+    try:
+        with monkeypatch.context() as patch:
+            if not enabled:
+                patch.setattr(doc_checks, "doc_hits", _no_doc_hits)
+            validate_rules(root, base, True, True)
+    finally:
+        _RECORDING[0] = False
+    return [
+        [part.replace(str(root), "ROOT").replace(base, "BASE") for part in call]
+        for call in _GIT_CALLS
+    ]
+
+
+def test_removing_a_name_flag_or_config_key_adds_no_extra_git_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: checking removed symbols, flags and config keys reuses the diff and adds zero git calls."""
+    with_check = _run_and_count_git(tmp_path, monkeypatch, "on", True)
+    without_check = _run_and_count_git(tmp_path, monkeypatch, "off", False)
+    assert with_check
+    assert with_check == without_check
