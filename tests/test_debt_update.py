@@ -56,8 +56,8 @@ def answers(value: bool) -> Callable[..., bool]:
     return answer
 
 
-def marked_tip(_root: Path) -> tuple[str | None, bool]:
-    return None, True
+def marked_tip(_root: Path) -> str | None:
+    return None
 
 
 def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
@@ -658,8 +658,18 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
             "depends_on": ["mobile"],
             "checks": [tests, reader],
         },
-        {"path": "mobile", "language": "dart", "checks": [install, generated]},
-        {"path": "mobile/other", "language": "dart", "checks": [generated, tests]},
+        {
+            "path": "mobile",
+            "language": "dart",
+            "depends_on": [],
+            "checks": [install, generated],
+        },
+        {
+            "path": "mobile/other",
+            "language": "dart",
+            "depends_on": [],
+            "checks": [generated, tests],
+        },
     ]
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [], "packages": ws_groups})
@@ -671,7 +681,7 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
     (repository / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
     )
-    commit(repository, "bump workspace decimate")
+    ws_tip = commit(repository, "bump workspace decimate")
     ws_run = debt_update.update_run(repository, ws_groups, ws_base)
     from dependency_graph import reachable
     from gate_schedule import gate_order
@@ -686,6 +696,25 @@ def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
         "mobile/app/tests",
         "mobile/app/dead-code",
     ]
+    from gate_config import affected_groups
+
+    (repository / DEBT_FILE).write_text(
+        Record({"mobile/app/dead-code": Counter({"x": 1})}, {}, [(1, 0)]).text()
+    )
+    first_pass = affected_groups(
+        repository, [*ws_groups, {"path": ".", "checks": []}], ws_tip
+    )
+    first_ordered = gate_order(
+        [(group, gate) for group in first_pass for gate in group["checks"]],
+        reachable([group for group in first_pass if "depends_on" in group]),
+    )
+    assert [f"{group['path']}/{gate['name']}" for group, gate in first_ordered] == [
+        "mobile/lockfile",
+        "mobile/generate-code",
+        "mobile/app/tests",
+        "mobile/app/dead-code",
+    ]
+    (repository / DEBT_FILE).unlink()
     _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
 
 
@@ -807,6 +836,15 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                         "name": "shell-grep",
                         "role": "lint",
                         "command": ["sh", "-c", "rg -q 'dart analyze' README.md"],
+                    },
+                    {
+                        "name": "heredoc-docs",
+                        "role": "lint",
+                        "command": [
+                            "sh",
+                            "-c",
+                            "diff -u README.md - <<'EOF'\ndart analyze --fatal-infos lib\nEOF",
+                        ],
                     },
                     {
                         "name": "asset-lint",

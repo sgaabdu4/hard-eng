@@ -213,7 +213,10 @@ def written_by_generator(
 ) -> bool:
     """A file that a tool of the project writes again; a link would let that tool write into the main checkout. `mains` holds each package's main gen-l10n file, read once."""
     path = PurePosixPath(name)
-    if path.name.count(".") > 1:
+    if path.name.count(".") > 1 and not (
+        path.name.startswith(".env")
+        and not path.name.endswith((".g.dart", ".freezed.dart"))
+    ):
         return True
     for folder in path.parents:
         package = checkout / folder
@@ -227,13 +230,9 @@ def written_by_generator(
             relative = path.relative_to(folder)
             stem, _, extension = file.partition(".")
             # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
+            pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
             return output in (None, relative.parent) and (
-                relative.name == file
-                or re.fullmatch(
-                    rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}",
-                    relative.name,
-                )
-                is not None
+                relative.name == file or re.fullmatch(pat, relative.name) is not None
             )
     return False
 
@@ -321,27 +320,37 @@ def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
     if not cache:
         roots: set[Path] = set()
         with suppress(OSError, ValueError, ShippingError):
-            listed = worktrees(root)
-            top = (
-                None if not listed or "bare" in listed[0] else listed[0].get("worktree")
-            )
-            if top:
+            first = next(iter(worktrees(root)), None)
+            if first and "bare" not in first and (top := first.get("worktree")):
                 roots = {Path(top), Path(top).resolve()}
         cache.append(roots)
     return cache[0]
 
 
-def _dart_symlinks(checkout: Path) -> set[str]:
-    found, prefix, stack = set[str](), f"{checkout}{os.sep}", [str(checkout)]
+def _snapshot_dart(checkout: Path) -> tuple[set[str], set[str]]:
+    links, envs = set[str](), set[str]()
+    prefix, stack = f"{checkout}{os.sep}", [str(checkout)]
     while stack:
         with os.scandir(stack.pop()) as entries:
-            for entry in entries:
-                if entry.name != ".git":
-                    if entry.is_symlink() and entry.name.endswith(".dart"):
-                        found.add(entry.path.removeprefix(prefix).replace("\\", "/"))
-                    elif entry.is_dir(follow_symlinks=False):
-                        stack.append(entry.path)
-    return found
+            for e in entries:
+                if e.name == ".git":
+                    continue
+                if e.is_symlink() and e.name.endswith(".dart"):
+                    links.add(e.path.removeprefix(prefix).replace("\\", "/"))
+                elif e.is_dir(follow_symlinks=False):
+                    if not os.path.exists(f"{e.path}/.git"):
+                        stack.append(e.path)
+                elif e.name.startswith(".env") and e.name.endswith(".dart"):
+                    envs.add(e.path.removeprefix(prefix).replace("\\", "/"))
+    return links, envs
+
+
+def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
+    for m in main:
+        src = m / name
+        if src.is_file() and within_root(src, m) and src.read_bytes() == raw:
+            return src
+    return None
 
 
 def _strip_legacy_dart_links(
@@ -353,46 +362,45 @@ def _strip_legacy_dart_links(
 ) -> dict[str, Path]:
     linked = has_hook and os.path.isfile(f"{root}/.git")
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
-    links = {n for n in dart if (checkout / n).is_symlink()} | (
-        _dart_symlinks(checkout) if linked else set()
-    )
+    snap_links, snap_envs = _snapshot_dart(checkout) if linked else (set(), set())
+    links = {n for n in dart if (checkout / n).is_symlink()} | snap_links
     pre = [
         n
         for n in dart
         if linked and (checkout / n).is_file() and not (checkout / n).is_symlink()
     ]
-    if not (links or pre):
+    main_envs = [n for n in snap_envs if n not in dart]
+    if not (links or pre or main_envs):
         return {}
     main = _main_roots(root, cache)
     roots = {root, root.resolve()} | main
     legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not (candidates := [*legacy, *pre]):
+    if not (candidates := [*legacy, *pre, *main_envs]):
         return {}
-    untracked = set(
-        git(checkout, "ls-files", "-z", "--others", "--", *candidates).split("\0")
-    ) - {""}
+    out = git(checkout, "ls-files", "-z", "--others", "--", *candidates)
+    untracked = set(out.split("\0")) - {""}
     extra: dict[str, Path] = {}
-    for name in legacy:
-        if name in untracked:
-            target = (checkout / name).readlink()
-            (checkout / name).unlink()
-            if (
-                name not in dart
-                and target.is_file()
-                and any(within_root(target, r) for r in main)
-            ):
-                extra[name] = target
+    for name in (n for n in legacy if n in untracked):
+        target = (checkout / name).readlink()
+        (checkout / name).unlink()
+        if (
+            name not in dart
+            and target.is_file()
+            and any(within_root(target, r) for r in main)
+        ):
+            extra[name] = target
     resolved = root.resolve() if pre else None
-    for name in pre:
-        if name in untracked and resolved and within_root(root / name, resolved):
-            raw = (checkout / name).read_bytes()
-            if raw != (root / name).read_bytes() and any(
-                (m / name).is_file()
-                and within_root(m / name, m)
-                and (m / name).read_bytes() == raw
-                for m in main
-            ):
-                (checkout / name).unlink()
+    for name in (n for n in (*pre, *main_envs) if n in untracked):
+        dest = checkout / name
+        raw = dest.read_bytes()
+        if name in dart:
+            own = root / name
+            if not (resolved and within_root(own, resolved)) or raw == own.read_bytes():
+                continue
+        if src := _main_match(main, name, raw):
+            dest.unlink()
+            if name not in dart:
+                extra[name] = src
     return extra
 
 
@@ -400,11 +408,12 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
     wanted, has_hook = _local_files(root)
     main_cache: list[set[Path]] = []
-    extra: dict[str, Path] = {}
-    if replace_legacy and (
-        extra := _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook)
-    ):
-        wanted.extend((name, True) for name in sorted(extra))
+    extra = (
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache, has_hook)
+        if replace_legacy
+        else {}
+    )
+    wanted.extend((name, True) for name in sorted(extra))
     if not wanted:
         return
     dart = {
@@ -422,8 +431,7 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
         and not written_by_generator(checkout, n, mains)
     }
     imported = imported_files(checkout, missing) if missing else set()
-    resolved: Path | None = None
-    submodules = _submodule_paths(checkout)
+    resolved, submodules = None, _submodule_paths(checkout)
     for name, copied in wanted:
         if name in dart and name not in imported:
             continue
@@ -432,17 +440,12 @@ def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -
             continue
         if copied and not source.is_dir():
             resolved = resolved or root.resolve()
-            can_copy = (
-                name in extra
-                or within_root(source, resolved)
-                or (
-                    name.endswith(".dart")
-                    and source.is_symlink()
-                    and (main := _main_roots(root, main_cache))
-                    and source.readlink() in {r / name for r in main}
-                    and any(within_root(source, r) for r in main)
+            can_copy = name in extra or within_root(source, resolved)
+            if not can_copy and name.endswith(".dart") and source.is_symlink():
+                main = _main_roots(root, main_cache)
+                can_copy = source.readlink() in {r / name for r in main} and any(
+                    within_root(source, r) for r in main
                 )
-            )
             if can_copy and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
@@ -749,14 +752,9 @@ def check_pushes(root: Path) -> int:
 def worktrees(root: Path) -> list[dict[str, str]]:
     records = git(root, "worktree", "list", "--porcelain", "-z")
     return [
-        {
-            key: value
-            for key, _, value in (
-                field.partition(" ") for field in record.split("\0") if field
-            )
-        }
-        for record in records.split("\0\0")
-        if record
+        {(p := f.partition(" "))[0]: p[2] for f in rec.split("\0") if f}
+        for rec in records.split("\0\0")
+        if rec
     ]
 
 

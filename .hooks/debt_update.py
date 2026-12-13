@@ -112,9 +112,14 @@ def _dart_analyze(gate: Gate) -> bool:
     if (script := _shell_script(words)) is None:
         return False
     from command_guard import shell_segments
+    from workflow_shell import logical_shell_lines
 
     try:
-        return any(_matches_analyzer(part) for part in shell_segments(script))
+        return any(
+            _matches_analyzer(part)
+            for _, line, _ in logical_shell_lines(script)
+            for part in shell_segments(line)
+        )
     except ValueError:
         return False
 
@@ -211,10 +216,10 @@ def update_run(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
-    from dependency_graph import reachable
+    from dependency_graph import order_generated, reachable
     from gate_schedule import feeds
     from plans import default_branch_point
-    from process_group import INSTALL_ROLES, _package_prereq, _transitive_deps
+    from process_group import INSTALL_ROLES, _package_prereq
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -243,7 +248,7 @@ def update_run(
             if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
         ]
     selected = [
-        (group, gate, PurePosixPath(group["path"]), _transitive_deps(groups, group))
+        (group, gate, PurePosixPath(group["path"]), reach.get(group["path"], set()))
         for group in groups
         for gate in group["checks"]
         if (id(group), id(gate)) in chosen
@@ -278,27 +283,7 @@ def update_run(
         ]
         if prereqs:
             kept.append({**group, "checks": prereqs})
-    deps_by = {id(group): _transitive_deps(groups, group) for group in kept}
-    ordered: list[Group] = []
-    for group in kept:
-        if (
-            any(g.get("role") == "generated" for g in group["checks"])
-            and (
-                pos := next(
-                    (
-                        i
-                        for i, other in enumerate(ordered)
-                        if group["path"] in deps_by[id(other)]
-                    ),
-                    None,
-                )
-            )
-            is not None
-        ):
-            ordered.insert(pos, group)
-        else:
-            ordered.append(group)
-    kept = ordered
+    kept = order_generated(kept, reach)
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
@@ -550,86 +535,38 @@ def judge_update(
     return 0
 
 
-def stale_env_record(
-    root: Path, branch: str, text: str | None = None, base: str | None = None
-) -> bool:
+def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
     """True when a pre-debt update branch holds a stale recorded `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
     import json
 
     from debt import parse
 
-    raw = git_file(root, branch, DEBT_FILE) if text is None else text
-    if not raw or '"HE-ENV-CONFIG"' not in raw:
+    if '"HE-ENV-CONFIG"' not in text:
         return False
     try:
-        record = parse(json.loads(raw))
+        record = parse(json.loads(text))
     except (ValueError, KeyError, TypeError):
         return False
-    if "HE-ENV-CONFIG" not in record.rules:
+    if (
+        "HE-ENV-CONFIG" not in record.rules
+        or git_file(root, f"origin/{base}", DEBT_FILE) is not None
+    ):
         return False
     from env_config import env_json_files
     from plans import _git_output
-    from update_runner import update_base
 
-    target = base or update_base(root)
-    if git_file(root, f"origin/{target}", DEBT_FILE) is not None:
-        return False
     try:
         diff = _git_output(
             root,
             "diff",
             "--name-only",
             "--no-renames",
-            f"origin/{target}..{branch}",
+            f"origin/{base}..{branch}",
             "--",
         )
     except subprocess.CalledProcessError:
         return False
     return bool(env_json_files(diff.splitlines()))
-
-
-def local_base_branch(root: Path) -> str:
-    """The local branch that `default_branch_point` took the base from; empty when it is not a local branch."""
-    from plans import _git_output, release_references
-
-    for reference in release_references(root):
-        try:
-            _git_output(root, "merge-base", "HEAD", reference)
-        except (subprocess.CalledProcessError, OSError):
-            continue
-        try:
-            _git_output(root, "rev-parse", "--verify", "-q", f"refs/heads/{reference}")
-        except (subprocess.CalledProcessError, OSError):
-            return ""
-        return reference
-    return ""
-
-
-def lone_install_step(root: Path, base: str) -> str:
-    """The step that lets `adopt` pass when a local base branch that no remote holds is the install commit."""
-    from plans import _git_output
-
-    if (
-        _git_output(root, "rev-parse", "HEAD").strip() != base
-        or git_file(root, "HEAD~1", SOURCE_FILE) is not None
-        or not (target := local_base_branch(root))
-        or _git_output(root, "for-each-ref", f"refs/remotes/*/{target}").strip()
-    ):
-        return ""
-    start = f"; the base branch `{target}` is not on a remote yet, so the install commit is the base"
-    if _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]:
-        undo = "git reset --soft HEAD~1"
-    elif _git_output(root, "branch", "--show-current").strip() == target:
-        undo = "git update-ref -d HEAD"
-    else:
-        moved = _git_output(root, "branch", "--show-current").strip()
-        after = (
-            f"; after the commit move your branch with `git branch -f {moved} {target}`"
-            if moved
-            else ""
-        )
-        return f"{start} and holds only the install commit: switch to `{target}`, then run `adopt` again for the next step{after}"
-    return f"{start}: run `{undo}`, then `adopt`, then commit the install and the debt file together"
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
