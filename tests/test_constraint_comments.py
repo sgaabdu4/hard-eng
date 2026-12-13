@@ -30,7 +30,11 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
         ("app.py", "x = 1  # must stay first\n", "must stay"),
         ("run.sh", "#!/bin/sh\n# do not change this order\necho ok\n", "do not change"),
         ("run.sh", "#!/bin/sh\necho ok  # keep in sync with ci\n", "keep in sync"),
-        ("run.sh", "#!/bin/sh\necho ok;# do not remove this command\n", "do not remove"),
+        (
+            "run.sh",
+            "#!/bin/sh\necho ok;# do not remove this command\n",
+            "do not remove",
+        ),
         (
             "src/app.ts",
             "// keep in sync with the API\nexport const x = 1;\n",
