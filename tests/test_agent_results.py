@@ -75,13 +75,85 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
         "ui-behaviors/drag-and-drop.md",
         "visual-design/apply-webgl-shaders.md",
         "built-in-ai/summarizer.md",
-        "built-in-ai/language-model.md",
     ],
 )
 def test_reading_one_embedded_guide_records_only_that_guide(guide: str) -> None:
     rel = f".agents/skills/e2e/references/official/modern-web-guidance/{guide}"
     text = (SOURCE / rel).read_text()
     assert rule_files_read(returned(rel, text), SOURCE) == [rel]
+
+
+def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -> None:
+    drag = (
+        ".agents/skills/e2e/references/official/modern-web-guidance"
+        "/ui-behaviors/drag-and-drop.md"
+    )
+    drag_lines = (SOURCE / drag).read_text().splitlines()
+    start = next(
+        i for i, line in enumerate(drag_lines) if line.startswith("## Support keyboard")
+    )
+    rg_context = "\n".join(
+        f"{start + 1 + offset}{':' if offset == 0 else '-'}{line}"
+        for offset, line in enumerate(drag_lines[start : start + 21])
+    )
+    assert rule_files_read(
+        [
+            Action(
+                "command",
+                f"rg -n -A 20 '^## Support keyboard' {drag}",
+                True,
+                "",
+                rg_context,
+            )
+        ],
+        SOURCE,
+    ) == [drag]
+
+    lm = (
+        ".agents/skills/e2e/references/official/modern-web-guidance"
+        "/built-in-ai/language-model.md"
+    )
+    lm_text = (SOURCE / lm).read_text()
+    assert rule_files_read(
+        [Action("reference", str(SOURCE / lm), True, "", lm_text)], SOURCE
+    ) == [lm]
+    assert (
+        rule_files_read(
+            [Action("command", "cat language-m*.md", True, "", lm_text)], SOURCE
+        )
+        == []
+    )
+    assert (
+        rule_files_read(
+            [
+                Action(
+                    "command",
+                    "rg -n --no-filename -g '!prompt-api.md' Gemini .",
+                    True,
+                    "",
+                    lm_text,
+                )
+            ],
+            SOURCE,
+        )
+        == []
+    )
+    prefixed = "\n".join(
+        f"built-in-ai/language-model.md-{n}-{line}"
+        for n, line in enumerate(lm_text.splitlines()[:25], 1)
+    )
+    assert rule_files_read(
+        [
+            Action(
+                "command",
+                "rg -n -g '!prompt-api.md' -A 20 Gemini .",
+                True,
+                "",
+                prefixed,
+            )
+        ],
+        SOURCE,
+    ) == [lm]
 
 
 @pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
