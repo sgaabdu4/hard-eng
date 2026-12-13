@@ -24,17 +24,24 @@ KEPT = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} waits for a PR into {{}} to record the
 NOT_PROVEN = f"HE-DEBT-SHRINK-ONLY: Hard Eng could not prove which files its update wrote ({{}}), so it cannot tell whether {DEBT_FILE} counts this change; run the same command again when GitHub answers"
 
 
-def pr_head(root: Path) -> str:
-    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
+def _head_parents(root: Path) -> list[str]:
     from plans import _git_output
 
+    try:
+        return _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    except subprocess.CalledProcessError:
+        return []
+
+
+def pr_head(root: Path) -> str:
+    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
     merged = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result" or (
         os.environ.get("GITHUB_ACTIONS") == "true"
         and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
     )
     if not merged:
         return "HEAD"
-    parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    parents = _head_parents(root)
     return parents[1] if len(parents) == 2 else "HEAD"
 
 
@@ -63,18 +70,20 @@ def newest(root: Path, base: str) -> tuple[str, Record] | None:
     head = pr_head(root)
     merging = _merge_head(root) if head == "HEAD" else ""
     span = f"{base}..{head}"
-    line = set(_git_output(root, "rev-list", "--first-parent", span).split())
+    try:
+        line = set(_git_output(root, "rev-list", "--first-parent", span).split())
+        found = _git_output(
+            root, "rev-list", "--first-parent", "--merges", "--parents", span
+        )
+    except subprocess.CalledProcessError:
+        return None
     merges = [("HEAD", merging)] if merging else []
-    found = _git_output(
-        root, "rev-list", "--first-parent", "--merges", "--parents", span
-    )
     merges += [(merge.split()[1], merge.split()[2]) for merge in found.splitlines()]
     for first, other in merges:
         text = git_file(root, other, DEBT_FILE)
         if text is None or ancestor(root, other, base):
             continue
-        meet = _git_output(root, "merge-base", first, other).strip()
-        if meet not in line:
+        if _merge_base(root, first, other) not in line:
             return other, parse(json.loads(text))
     return None
 
@@ -169,11 +178,14 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
     from plans import _git_output
     from ship_record import _remote_tip, _unedited
 
-    parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    parents = _head_parents(root)
     if len(parents) != 2:
         return None
     ref = f"{base}^{{commit}}"
-    base_sha = _git_output(root, "rev-parse", "--verify", ref).strip()
+    try:
+        base_sha = _git_output(root, "rev-parse", "--verify", ref).strip()
+    except subprocess.CalledProcessError:
+        return None
     if parents[0] != base_sha:
         return None
     default = release_branch(root)
@@ -197,10 +209,9 @@ def join_target(root: Path, base: str | None) -> str | None:
     """For a GitLab merged-results join, the target parent of the synthetic merge (not the fork point); else `base`."""
     if base is None or os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") != "merged_result":
         return base
-    from plans import _git_output
     from ship_record import join_tip
 
-    parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+    parents = _head_parents(root)
     if len(parents) == 2 and join_tip(root, parents[1], parents[0]) is not None:
         return parents[0]
     return base
@@ -250,7 +261,7 @@ def direct_join_active(root: Path) -> bool:
     """Whether the active check (or CI merge base) is a direct join of the default branch."""
     if pr_head(root) == "HEAD" and not _is_push_ci():
         return False
-    from plans import _git_output, default_branch_point
+    from plans import default_branch_point
     from project_files import KEPT
 
     named = cast(
@@ -260,7 +271,7 @@ def direct_join_active(root: Path) -> bool:
     if named is not None and named[0] == root and named[1]:
         base: str | None = named[1]
     else:
-        parents = _git_output(root, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+        parents = _head_parents(root)
         base = parents[0] if len(parents) == 2 else default_branch_point(root)
     return direct_join(root, base)
 
@@ -361,7 +372,10 @@ def _deleted_debt(root: Path, target: str) -> bool:
 def _has_origin(root: Path) -> bool:
     from plans import _git_output
 
-    return bool(_git_output(root, "for-each-ref", "refs/remotes/origin/").strip())
+    try:
+        return bool(_git_output(root, "for-each-ref", "refs/remotes/origin/").strip())
+    except subprocess.CalledProcessError:
+        return False
 
 
 def _foreign_mark_cleared(
