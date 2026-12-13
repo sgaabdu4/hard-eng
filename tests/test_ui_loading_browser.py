@@ -365,6 +365,24 @@ def state_script(load: str, pick: str, empty: str, failed: str) -> str:
             ".then((reply) => reply.json()).then((data) => show(data.rows));",
             [],
         ),
+        (
+            ["North bed"],
+            state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                SHOW
+                + '\'<section><div style="display:flex;justify-content:space-between;align-items:center">'
+                + '<h2>Troubleshooting</h2><button aria-expanded="true" aria-label="Collapse">v</button></div>'
+                + '<div class="body"><p>Check your connection.</p></div></section>\';'
+                + " const b = document.querySelector('#rows button[aria-expanded]');"
+                + " b.addEventListener('click', (e) => { e.stopPropagation();"
+                + " const open = b.getAttribute('aria-expanded') === 'true';"
+                + " b.setAttribute('aria-expanded', String(!open));"
+                + " b.closest('section').querySelector('.body').hidden = open; });",
+            ),
+            [("error", "fold-header", "Troubleshooting")],
+        ),
     ],
     ids=[
         "fault-only-when-empty",
@@ -376,6 +394,7 @@ def state_script(load: str, pick: str, empty: str, failed: str) -> str:
         "error-after-retries",
         "hash-route-moves-to-sign-in",
         "stream-reply-left-alone",
+        "fold-only-on-error",
     ],
 )
 def test_empty_and_error_states_pass_the_same_measure_rules(

@@ -220,8 +220,12 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
 
 @pytest.mark.parametrize(
     "extra",
-    [{}, {"public/404.html": EMPTY_REACT}],
-    ids=["no-html-file", "only-a-public-page"],
+    [
+        {},
+        {"public/404.html": EMPTY_REACT},
+        {"docs/index.html": "<!doctype html><body><p>Guide</p></body>\n"},
+    ],
+    ids=["no-html-file", "only-a-public-page", "only-a-static-doc-page"],
 )
 def test_a_project_with_no_html_entry_loads_no_shell_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str]
