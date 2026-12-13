@@ -67,13 +67,33 @@ def develop_with_hooks(
 
 
 def _route_pull(
-    fixture: Fixture, head_ref: str, base_ref: str, commits: int
+    fixture: Fixture,
+    head_ref: str,
+    base_ref: str,
+    commits: int,
+    base_sha: str | None = None,
 ) -> dict[str, object]:
     head = git(fixture.root, "rev-parse", "HEAD")
     repo = {"full_name": "acme/widget", "default_branch": "main"}
     pull = _pull(fixture, commits=commits, rebaseable=commits < 100)
+    resolved = base_sha
+    if resolved is None:
+        found = subprocess.run(
+            [
+                "git",
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"refs/remotes/origin/{base_ref}",
+            ],
+            cwd=fixture.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        resolved = found.stdout.strip() or "a" * 40
     pull["head"] = {"ref": head_ref, "sha": head, "repo": repo}
-    pull["base"] = {"ref": base_ref, "sha": "a" * 40, "repo": repo}
+    pull["base"] = {"ref": base_ref, "sha": resolved, "repo": repo}
     return pull
 
 
@@ -228,6 +248,27 @@ def test_a_hotfix_hash_change_at_the_version_main_holds_needs_a_plan(
     pull = _route_pull(fixture, "hotfix/bump", "main", 1)
     with pytest.raises(shipping.ShippingError, match="a big change needs a plan"):
         _ship(monkeypatch, fixture, pull)
+
+
+def test_a_stale_origin_main_does_not_waive_a_hotfix_hash_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, main, _ = hotfix_bump(
+        tmp_path, ("0.28.1", "b"), ("0.28.1", "c"), fix=False
+    )
+    stale = git(fixture.root, "rev-parse", "HEAD~2").strip()
+    git(fixture.root, "update-ref", "refs/remotes/origin/main", stale)
+    _patch_gh(
+        monkeypatch,
+        FakeGitHub(_route_pull(fixture, "hotfix/bump", "main", 1, base_sha=main), []),
+    )
+    policy = shipping.load_policy(fixture.root, required=True)
+    assert policy is not None
+    pull = shipping._pull(fixture.root, *shipping._pr_url(_PR_URL))
+    point = ship_scope.hotfix_point(fixture.root, pull, "develop")
+    assert point == main
+    with pytest.raises(shipping.ShippingError, match="a big change needs a plan"):
+        gitlab_ship._resolve_gitlab_scope(fixture.root, None, pull, policy, True, point)
 
 
 def hotfix_pull(
