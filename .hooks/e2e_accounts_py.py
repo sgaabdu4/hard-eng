@@ -12,6 +12,7 @@ PY_MODULE_TEARDOWNS = frozenset({"teardown_module", "teardown_function"})
 PY_TEARDOWN_NAMES = PY_METHOD_TEARDOWNS | PY_CLASS_TEARDOWNS | PY_MODULE_TEARDOWNS
 PY_METHOD_SETUPS = frozenset({"setUp", "setup_method"})
 PY_CLASS_SETUPS = frozenset({"setUpClass", "setup_class"})
+PY_MODULE_SETUPS = frozenset({"setup_module", "setup_function"})
 PY_SETUP_NAMES = PY_METHOD_SETUPS | PY_CLASS_SETUPS
 PY_CLEANUP_CALLS = frozenset({"addfinalizer", "addCleanup"})
 
@@ -105,6 +106,38 @@ def _call_target_name(node: ast.Call) -> str:
     return ""
 
 
+def _extra_call_args_source(
+    call: ast.Call, code: str, offsets: object, start_idx: int
+) -> str:
+    parts: list[str] = []
+    for arg in call.args[start_idx:]:
+        span = _expr_span(arg, offsets)
+        parts.append(code[span[0] : span[1]])
+    for kw in call.keywords:
+        span = _expr_span(kw.value, offsets)
+        val = code[span[0] : span[1]]
+        parts.append(f"{kw.arg}={val}" if kw.arg else f"**{val}")
+    return ", ".join(parts)
+
+
+def _partial_callback_evidence(
+    cb: ast.Call,
+    code: str,
+    offsets: object,
+    class_name: str | None,
+    helpers: dict[HelperKey, tuple[Span, str]],
+) -> tuple[list[Span], str] | None:
+    if _call_target_name(cb) != "partial" or not cb.args:
+        return None
+    inner = _deferred_callback_evidence(cb.args[0], code, offsets, class_name, helpers)
+    if inner is None:
+        return None
+    spans, cb_text = inner
+    if not spans and (extra := _extra_call_args_source(cb, code, offsets, 1)):
+        return [], f"{cb_text}({extra})"
+    return spans, cb_text
+
+
 def _deferred_callback_evidence(
     cb: ast.expr,
     code: str,
@@ -113,11 +146,7 @@ def _deferred_callback_evidence(
     helpers: dict[HelperKey, tuple[Span, str]],
 ) -> tuple[list[Span], str] | None:
     if isinstance(cb, ast.Call):
-        if _call_target_name(cb) == "partial" and cb.args:
-            return _deferred_callback_evidence(
-                cb.args[0], code, offsets, class_name, helpers
-            )
-        return None
+        return _partial_callback_evidence(cb, code, offsets, class_name, helpers)
     if isinstance(cb, ast.Lambda):
         span = _expr_span(cb, offsets)
         return [span], code[span[0] : span[1]]
@@ -137,11 +166,12 @@ def _deferred_callback_evidence(
 
 def _cleanup_call_entry(
     sub: ast.Call,
+    scope_end: int,
     code: str,
     offsets: object,
     class_name: str | None,
     helpers: dict[HelperKey, tuple[Span, str]],
-) -> tuple[Span, tuple[Span, ...], str] | None:
+) -> tuple[Span, int, tuple[Span, ...], str] | None:
     if not sub.args:
         return None
     evidence = _deferred_callback_evidence(
@@ -150,40 +180,62 @@ def _cleanup_call_entry(
     if evidence is None:
         return None
     extra_spans, cb_text = evidence
+    if not extra_spans and (extra := _extra_call_args_source(sub, code, offsets, 1)):
+        cb_text = f"{cb_text}({extra})"
     call_span = _expr_span(sub, offsets)
-    return call_span, (call_span, *extra_spans), cb_text
+    return call_span, scope_end, (call_span, *extra_spans), cb_text
 
 
-def _stmt_cleanup_calls(stmt: ast.stmt) -> list[ast.Call]:
-    if (
-        isinstance(stmt, ast.Expr)
-        and isinstance(stmt.value, ast.Call)
-        and _call_target_name(stmt.value) in PY_CLEANUP_CALLS
-    ):
-        return [stmt.value]
-    if isinstance(stmt, (ast.With, ast.AsyncWith)):
-        return _unconditional_cleanup_calls(stmt.body)
-    return []
+def _scoped_cleanup_calls(
+    body: list[ast.stmt], scope_end: int, offsets: object
+) -> list[tuple[ast.Call, int]]:
+    from clock_scope import Offsets
 
-
-def _unconditional_cleanup_calls(body: list[ast.stmt]) -> list[ast.Call]:
-    calls: list[ast.Call] = []
+    assert isinstance(offsets, Offsets)
+    calls: list[tuple[ast.Call, int]] = []
     for stmt in body:
-        calls.extend(_stmt_cleanup_calls(stmt))
+        if (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and _call_target_name(stmt.value) in PY_CLEANUP_CALLS
+        ):
+            calls.append((stmt.value, scope_end))
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            calls.extend(_scoped_cleanup_calls(stmt.body, scope_end, offsets))
+        elif isinstance(stmt, ast.If):
+            if stmt.body:
+                calls.extend(
+                    _scoped_cleanup_calls(
+                        stmt.body, offsets.span(stmt.body[-1])[1], offsets
+                    )
+                )
+            if stmt.orelse:
+                calls.extend(
+                    _scoped_cleanup_calls(
+                        stmt.orelse, offsets.span(stmt.orelse[-1])[1], offsets
+                    )
+                )
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)) and stmt.body:
+            calls.extend(
+                _scoped_cleanup_calls(
+                    stmt.body, offsets.span(stmt.body[-1])[1], offsets
+                )
+            )
     return calls
 
 
 def _cleanup_calls_in(
     body: list[ast.stmt],
+    scope_end: int,
     code: str,
     offsets: object,
     class_name: str | None,
     helpers: dict[HelperKey, tuple[Span, str]],
-) -> list[tuple[Span, tuple[Span, ...], str]]:
-    entries: list[tuple[Span, tuple[Span, ...], str]] = []
-    for sub in _unconditional_cleanup_calls(body):
+) -> list[tuple[Span, int, tuple[Span, ...], str]]:
+    entries: list[tuple[Span, int, tuple[Span, ...], str]] = []
+    for sub, end in _scoped_cleanup_calls(body, scope_end, offsets):
         if (
-            entry := _cleanup_call_entry(sub, code, offsets, class_name, helpers)
+            entry := _cleanup_call_entry(sub, end, code, offsets, class_name, helpers)
         ) is not None:
             entries.append(entry)
     return entries
@@ -231,22 +283,26 @@ def _fixture_from_node(
     code: str,
     offsets: object,
     helpers: dict[HelperKey, tuple[Span, str]],
+    class_name: str | None = None,
 ) -> tuple[str, PyFixture] | None:
-    from clock_scope import AUTOUSE, FIXTURE, used_fixtures
+    from clock_scope import AUTOUSE, FIXTURE, Offsets, used_fixtures
 
+    assert isinstance(offsets, Offsets)
     marks = " ".join(
         ast.get_source_segment(text, item) or "" for item in node.decorator_list
     )
     if not FIXTURE.search(marks):
         return None
     td_spans = _fixture_teardown_spans(node, offsets)
+    fn_end = offsets.span(node)[1]
     scoped = _local_fn_helpers(node.body, code, offsets, helpers)
-    calls = _cleanup_calls_in(node.body, code, offsets, None, scoped)
+    calls = _cleanup_calls_in(node.body, fn_end, code, offsets, class_name, scoped)
     all_spans = list(td_spans)
     chunks = [code[s:e] for s, e in td_spans]
-    for _, spans, chunk in calls:
-        all_spans.extend(spans)
-        chunks.append(chunk)
+    for _, scope_end, spans, chunk in calls:
+        if scope_end == fn_end:
+            all_spans.extend(spans)
+            chunks.append(chunk)
     td_text = "\n".join(chunks)
     return (
         node.name,
@@ -257,6 +313,27 @@ def _fixture_from_node(
             tuple(all_spans),
         ),
     )
+
+
+def py_yield_teardown_spans(text: str) -> tuple[Span, ...]:
+    """Return teardown spans after `yield` in `@pytest.fixture` functions."""
+    from clock_scope import FIXTURE, FUNCTIONS, Offsets
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return ()
+    offsets = Offsets(text)
+    spans: list[Span] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, FUNCTIONS):
+            continue
+        marks = " ".join(
+            ast.get_source_segment(text, item) or "" for item in node.decorator_list
+        )
+        if FIXTURE.search(marks):
+            spans.extend(_fixture_teardown_spans(node, offsets))
+    return tuple(spans)
 
 
 def _py_fixtures(text: str, code: str) -> dict[str, PyFixture]:
@@ -308,16 +385,21 @@ def _resolve_fixture_teardowns(
 def _teardown_target_spans(
     node_name: str,
     class_methods: list[tuple[str, Span]] | None,
-    module_span: Span,
+    module_targets: list[tuple[str, Span]],
 ) -> list[Span]:
     if class_methods is None:
-        return [module_span]
+        excluded = PY_MODULE_SETUPS | PY_TEARDOWN_NAMES
+        targets: list[Span] = []
+        for mname, span in module_targets:
+            if mname not in excluded:
+                targets.append(span)
+        return targets
     excluded = (
         PY_SETUP_NAMES | PY_TEARDOWN_NAMES
         if node_name in PY_METHOD_TEARDOWNS
         else PY_CLASS_SETUPS | PY_TEARDOWN_NAMES
     )
-    targets: list[Span] = []
+    targets = []
     for mname, span in class_methods:
         if mname not in excluded:
             targets.append(span)
@@ -327,79 +409,88 @@ def _teardown_target_spans(
 def _cleanup_target_spans(
     node_name: str,
     call_span: Span,
+    scope_end: int,
     fn_span: Span,
     class_methods: list[tuple[str, Span]] | None,
 ) -> list[Span]:
-    spans: list[Span] = [(call_span[0], fn_span[1])]
-    if class_methods is not None and node_name in PY_SETUP_NAMES:
+    spans: list[Span] = [(call_span[0], scope_end)]
+    if (
+        class_methods is not None
+        and node_name in PY_SETUP_NAMES
+        and scope_end == fn_span[1]
+    ):
         for mname, span in class_methods:
             if mname not in PY_SETUP_NAMES and mname not in PY_TEARDOWN_NAMES:
                 spans.append(span)
     return spans
 
 
+@dataclass(frozen=True)
+class _PyCtx:
+    text: str
+    code: str
+    offsets: object
+    helpers: dict[HelperKey, tuple[Span, str]]
+    fixtures: dict[str, PyFixture]
+    module_targets: list[tuple[str, Span]]
+
+
 def _py_fn_pairs(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
-    class_name: str | None,
-    class_methods: list[tuple[str, Span]] | None,
-    text: str,
-    code: str,
-    offsets: object,
-    helpers: dict[HelperKey, tuple[Span, str]],
-    fixtures: dict[str, PyFixture],
+    ctx: _PyCtx,
+    class_name: str | None = None,
+    class_methods: list[tuple[str, Span]] | None = None,
+    fixtures: dict[str, PyFixture] | None = None,
 ) -> list[AlwaysPair]:
     from clock_scope import Offsets, used_fixtures
 
-    assert isinstance(offsets, Offsets)
-    fn_span = offsets.span(node)
+    assert isinstance(ctx.offsets, Offsets)
+    active_map = ctx.fixtures if fixtures is None else fixtures
+    fn_span = ctx.offsets.span(node)
     if node.name in PY_TEARDOWN_NAMES:
-        td_text = code[fn_span[0] : fn_span[1]]
-        targets = _teardown_target_spans(node.name, class_methods, (0, len(text)))
+        td_text = ctx.code[fn_span[0] : fn_span[1]]
+        targets = _teardown_target_spans(node.name, class_methods, ctx.module_targets)
         return [AlwaysPair(target, (fn_span,), td_text) for target in targets]
-    scoped = _local_fn_helpers(node.body, code, offsets, helpers)
+    scoped = _local_fn_helpers(node.body, ctx.code, ctx.offsets, ctx.helpers)
     pairs: list[AlwaysPair] = []
-    for call_span, rspans, chunk in _cleanup_calls_in(
-        node.body, code, offsets, class_name, scoped
+    for call_span, scope_end, rspans, chunk in _cleanup_calls_in(
+        node.body, fn_span[1], ctx.code, ctx.offsets, class_name, scoped
     ):
         for target in _cleanup_target_spans(
-            node.name, call_span, fn_span, class_methods
+            node.name, call_span, scope_end, fn_span, class_methods
         ):
             pairs.append(AlwaysPair(target, rspans, chunk))
-    active = set(used_fixtures(text, node))
-    if node.name not in fixtures:
-        for fname, fx in fixtures.items():
+    active = set(used_fixtures(ctx.text, node))
+    if node.name not in active_map:
+        for fname, fx in active_map.items():
             if fx.autouse:
                 active.add(fname)
     active.discard(node.name)
     for fname in active:
-        for td_text, td_spans in _resolve_fixture_teardowns(fname, fixtures):
+        for td_text, td_spans in _resolve_fixture_teardowns(fname, active_map):
             pairs.append(AlwaysPair(fn_span, td_spans, td_text))
     return pairs
 
 
-def _py_class_pairs(
-    cls: ast.ClassDef,
-    text: str,
-    code: str,
-    offsets: object,
-    helpers: dict[HelperKey, tuple[Span, str]],
-    fixtures: dict[str, PyFixture],
-) -> list[AlwaysPair]:
+def _py_class_pairs(cls: ast.ClassDef, ctx: _PyCtx) -> list[AlwaysPair]:
     from clock_scope import FUNCTIONS, Offsets
 
-    assert isinstance(offsets, Offsets)
+    assert isinstance(ctx.offsets, Offsets)
     methods: list[tuple[str, Span]] = []
+    class_fixtures: dict[str, PyFixture] = {}
     for item in cls.body:
         if isinstance(item, FUNCTIONS):
-            methods.append((item.name, offsets.span(item)))
+            methods.append((item.name, ctx.offsets.span(item)))
+            built = _fixture_from_node(
+                item, ctx.text, ctx.code, ctx.offsets, ctx.helpers, class_name=cls.name
+            )
+            if built is not None:
+                class_fixtures[built[0]] = built[1]
+    merged = {**ctx.fixtures, **class_fixtures} if class_fixtures else ctx.fixtures
     pairs: list[AlwaysPair] = []
     for item in cls.body:
         if isinstance(item, FUNCTIONS):
-            pairs.extend(
-                _py_fn_pairs(
-                    item, cls.name, methods, text, code, offsets, helpers, fixtures
-                )
-            )
+            pairs.extend(_py_fn_pairs(item, ctx, cls.name, methods, merged))
     return pairs
 
 
@@ -428,8 +519,18 @@ def py_always_pairs(
     except (SyntaxError, ValueError):
         return []
     offsets = Offsets(text)
-    helpers = _py_helpers(tree, code, offsets)
-    fixtures = {**_conftest_fixtures(name, texts), **_py_fixtures(text, code)}
+    module_targets: list[tuple[str, Span]] = []
+    for item in tree.body:
+        if isinstance(item, (ast.ClassDef, *FUNCTIONS)):
+            module_targets.append((item.name, offsets.span(item)))
+    ctx = _PyCtx(
+        text,
+        code,
+        offsets,
+        _py_helpers(tree, code, offsets),
+        {**_conftest_fixtures(name, texts), **_py_fixtures(text, code)},
+        module_targets,
+    )
     pairs: list[AlwaysPair] = []
     for node in ast.walk(tree):
         if (
@@ -439,9 +540,7 @@ def py_always_pairs(
             pairs.append(pair)
     for item in tree.body:
         if isinstance(item, ast.ClassDef):
-            pairs.extend(_py_class_pairs(item, text, code, offsets, helpers, fixtures))
+            pairs.extend(_py_class_pairs(item, ctx))
         elif isinstance(item, FUNCTIONS):
-            pairs.extend(
-                _py_fn_pairs(item, None, None, text, code, offsets, helpers, fixtures)
-            )
+            pairs.extend(_py_fn_pairs(item, ctx))
     return pairs

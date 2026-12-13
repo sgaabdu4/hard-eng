@@ -1,11 +1,19 @@
 """Hosted E2E spec check: mutations to passwords, roles or sessions must restore state in an always-run block."""
 
+import io
 import posixpath
 import re
+import tokenize
 from pathlib import PurePosixPath
 
 from comments import UNOWNED
-from e2e_accounts_py import AlwaysPair, Span, py_always_pairs, py_imports_playwright
+from e2e_accounts_py import (
+    AlwaysPair,
+    Span,
+    py_always_pairs,
+    py_imports_playwright,
+    py_yield_teardown_spans,
+)
 from e2e_ports import (
     E2E_FOLDERS,
     JS_SUFFIXES,
@@ -19,12 +27,20 @@ HOSTED_URL_RE = re.compile(
     r"https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['\"`]|$))[^\s'\"`]+",
     re.IGNORECASE,
 )
-HOSTED_TARGET_WORD = re.compile(r"staging|preview|prod|deployed", re.IGNORECASE)
+HOSTED_TARGET_WORD = re.compile(
+    r"(?:^|[^a-z])(?:staging|preview|prod|production|deployed)(?:[^a-z]|$)",
+    re.IGNORECASE,
+)
 HOSTED_CONFIG_ENV = re.compile(
-    r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_\w*URL\b", re.IGNORECASE
+    r"\b(?:STAGING|PREVIEW|PROD|DEPLOYED|HOSTED)_(?:BASE_?|APP_|SITE_|TARGET_)?URL\b",
+    re.IGNORECASE,
 )
 CONFIG_TARGET_URL = re.compile(
     r"""(?:['"]?(?:baseURL|baseUrl)['"]?\s*[:=]|\b(?:E2E|PLAYWRIGHT|CYPRESS|BASE|APP|SITE|TARGET)_\w*URL\b\s*[:=])\s*[^;,}]{0,160}?(https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$))[^\s'"`]+)""",
+    re.IGNORECASE,
+)
+CONFIG_LOCAL_URL = re.compile(
+    r"""['"]?(?:baseURL|baseUrl)['"]?\s*[:=]\s*[^;,}]{0,160}?https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['"`]|$)""",
     re.IGNORECASE,
 )
 SPEC_TARGET_URL = re.compile(
@@ -60,6 +76,15 @@ UI_ACTION = re.compile(
     r"\.(?:fill|type|click|dblclick|tap|press|selectOption|select_option|"
     r"check|uncheck|submit|setValue|set_value|clear|send_keys)\s*\("
 )
+UI_SUBMIT_ACTION = re.compile(r"\.(?:click|dblclick|tap|press|submit)\s*\(")
+UI_PASSWORD_INPUT = re.compile(
+    r"['\"][^'\"\n]*(?:new[\s_-]+password|confirm[\s_-]+password)[^'\"\n]*['\"]",
+    re.IGNORECASE,
+)
+NEXT_TEST_START = re.compile(
+    r"(?:^|\n)\s*(?:(?:[A-Za-z_$]\w*\s*\.\s*)?(?:test|it)\s*\(|(?:async\s+)?def\s+test_)"
+)
+SQL_START = re.compile(r"^(?:UPDATE|DELETE)\s", re.IGNORECASE)
 VAR_UI_ACTION = re.compile(r"\b([A-Za-z_$]\w*)\s*" + UI_ACTION.pattern)
 LOCATOR_ASSIGN = re.compile(
     r"(?:\b(?:const|let|var)\s+|^\s*)([A-Za-z_$]\w*)\s*=", re.MULTILINE
@@ -153,7 +178,7 @@ def config_test_dirs(name: str, text: str) -> set[str]:
     return {base} if base and base != "." else set()
 
 
-def _config_is_hosted(name: str, code: str) -> bool:
+def config_is_hosted(name: str, code: str) -> bool:
     return bool(
         (name and HOSTED_TARGET_WORD.search(name))
         or CONFIG_TARGET_URL.search(code)
@@ -208,7 +233,7 @@ def _config_scope_entry(name: str, text: str) -> tuple[bool, set[str], set[str]]
     base = PurePosixPath(name).parent.as_posix()
     fallback = {base} if base and base != "." else set()
     root_code, projects = _split_projects(name, text, code)
-    root_hosted = _config_is_hosted(name, root_code)
+    root_hosted = config_is_hosted(name, root_code)
     root_dirs = _dirs_in_snippet(base, root_code)
     if not projects:
         dirs = root_dirs or fallback
@@ -219,7 +244,11 @@ def _config_scope_entry(name: str, text: str) -> tuple[bool, set[str], set[str]]
     for proj in projects:
         eff = _dirs_in_snippet(base, proj) or root_dirs or fallback
         configured |= eff
-        if root_hosted or _config_is_hosted("", proj):
+        proj_has_hosted = config_is_hosted("", proj)
+        proj_local_override = (
+            bool(CONFIG_LOCAL_URL.search(proj)) and not proj_has_hosted
+        )
+        if proj_has_hosted or (root_hosted and not proj_local_override):
             hosted |= eff
             hosted_all = hosted_all or not eff
     return hosted_all, hosted, configured
@@ -261,7 +290,7 @@ def _is_e2e_spec(name: str, text: str, code: str, configured_dirs: set[str]) -> 
         return False
     path = PurePosixPath(name)
     suffix = path.suffix.lower()
-    if suffix not in JS_SUFFIXES | {".py"} or path.name.lower() == "conftest.py":
+    if suffix not in JS_SUFFIXES | {".py"}:
         return False
     if E2E_SPEC_EXT.search(path.name):
         return True
@@ -421,26 +450,115 @@ def _statement_around(code: str, start: int, end: int) -> str:
     return code[_stmt_left(code, start) : _stmt_right(code, end)]
 
 
-def _ui_label_mutates(code: str, match: re.Match[str], acted_vars: set[str]) -> bool:
-    stmt = _statement_around(code, match.start(), match.end())
-    if UI_ACTION.search(stmt):
-        return True
-    assign = LOCATOR_ASSIGN.search(stmt)
-    return assign is not None and assign[1] in acted_vars
+def _string_literal_spans(text: str, suffix: str) -> tuple[Span, ...]:
+    if suffix in JS_SUFFIXES:
+        from source_scan import scan
+
+        spans: list[Span] = []
+        for is_comment, start, close, _ in scan(text, suffix):
+            if not is_comment:
+                spans.append((start, close))
+        return tuple(spans)
+    if suffix == ".py":
+        from source_scan import line_starts
+
+        starts = line_starts(text)
+        py_spans: list[Span] = []
+        try:
+            for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+                if tok.type == tokenize.STRING:
+                    py_spans.append(
+                        (
+                            starts[tok.start[0] - 1] + tok.start[1],
+                            starts[tok.end[0] - 1] + tok.end[1],
+                        )
+                    )
+        except (tokenize.TokenError, SyntaxError):
+            return ()
+        return tuple(py_spans)
+    return ()
 
 
-def _kind_mutation_positions(code: str, kind: str) -> list[int]:
+def _blank_string_literals(code: str, suffix: str) -> str:
+    spans = _string_literal_spans(code, suffix)
+    if not spans:
+        return code
+    from source_scan import blank_spans
+
+    return blank_spans(code, spans)
+
+
+def _has_submit_in_test_tail(code: str, pos: int) -> bool:
+    nxt = NEXT_TEST_START.search(code, pos)
+    end = min(len(code), pos + 600, nxt.start() if nxt else len(code))
+    return bool(UI_SUBMIT_ACTION.search(code[pos:end]))
+
+
+def _password_input_only_without_submit(
+    code: str, kind: str, label_text: str, stmt: str, action_pos: int
+) -> bool:
+    if kind != "password" or not UI_PASSWORD_INPUT.fullmatch(label_text):
+        return False
+    if UI_SUBMIT_ACTION.search(stmt):
+        return False
+    return not _has_submit_in_test_tail(code, action_pos)
+
+
+def _locator_var_bindings(
+    code: str, kind: str
+) -> dict[str, list[tuple[int, str | None]]]:
+    bindings: dict[str, list[tuple[int, str | None]]] = {}
+    for match in LOCATOR_ASSIGN.finditer(code):
+        stmt = code[match.start() : _stmt_right(code, match.end())]
+        label = UI_MUTATION_LABELS[kind].search(stmt)
+        bindings.setdefault(match[1], []).append(
+            (match.start(), label[0] if label else None)
+        )
+    return bindings
+
+
+def _nearest_locator_label(
+    decls: list[tuple[int, str | None]], action_pos: int
+) -> str | None:
+    label: str | None = None
+    for decl_pos, decl_label in decls:
+        if decl_pos >= action_pos:
+            break
+        label = decl_label
+    return label
+
+
+def _kind_mutation_positions(
+    code: str, kind: str, string_spans: tuple[Span, ...] = ()
+) -> list[int]:
     positions: set[int] = set()
     for match in ACCOUNT_MUTATIONS[kind].finditer(code):
+        if (
+            string_spans
+            and _in_spans(match.start(), string_spans)
+            and not SQL_START.match(match[0])
+        ):
+            continue
         positions.add(match.start())
     labels = list(UI_MUTATION_LABELS[kind].finditer(code))
-    if labels:
-        acted_vars: set[str] = set()
-        for match in VAR_UI_ACTION.finditer(code):
-            acted_vars.add(match[1])
-        for match in labels:
-            if _ui_label_mutates(code, match, acted_vars):
-                positions.add(match.start())
+    if not labels:
+        return sorted(positions)
+    for match in labels:
+        stmt = _statement_around(code, match.start(), match.end())
+        if UI_ACTION.search(stmt) and not _password_input_only_without_submit(
+            code, kind, match[0], stmt, match.end()
+        ):
+            positions.add(match.start())
+    bindings = _locator_var_bindings(code, kind)
+    for act in VAR_UI_ACTION.finditer(code):
+        decls = bindings.get(act[1])
+        if not decls:
+            continue
+        label_text = _nearest_locator_label(decls, act.start())
+        if label_text and not _password_input_only_without_submit(
+            code, kind, label_text, act[0], act.end()
+        ):
+            positions.add(act.start())
     return sorted(positions)
 
 
@@ -457,17 +575,21 @@ def _call_signature_at(code: str, pos: int) -> str:
     return " ".join(_statement_around(code, pos, pos).split())
 
 
-def _restores_kind(block: str, kind: str, exclude_sig: str = "") -> bool:
+def _restores_kind(block: str, kind: str, suffix: str, exclude_sig: str = "") -> bool:
+    code_only = _blank_string_literals(block, suffix)
+    block_strings = _string_literal_spans(block, suffix)
     if kind == "session":
-        if _kind_mutation_positions(block, "session"):
+        if _kind_mutation_positions(block, "session", block_strings):
             return False
         return bool(
-            GENERIC_ACCOUNT_RESTORE.search(block)
-            or ACCOUNT_RESTORES["session"].search(block)
+            GENERIC_ACCOUNT_RESTORE.search(code_only)
+            or ACCOUNT_RESTORES["session"].search(code_only)
         )
-    if GENERIC_ACCOUNT_RESTORE.search(block) or ACCOUNT_RESTORES[kind].search(block):
+    if GENERIC_ACCOUNT_RESTORE.search(code_only) or ACCOUNT_RESTORES[kind].search(
+        code_only
+    ):
         return True
-    restore_positions = _kind_mutation_positions(block, kind)
+    restore_positions = _kind_mutation_positions(block, kind, block_strings)
     if not exclude_sig:
         return bool(restore_positions)
     return any(_call_signature_at(block, p) != exclude_sig for p in restore_positions)
@@ -478,7 +600,12 @@ def _in_spans(pos: int, spans: tuple[Span, ...]) -> bool:
 
 
 def _pair_covers_mutation(
-    code: str, pair: AlwaysPair, pos: int, kind: str, all_positions: list[int]
+    code: str,
+    pair: AlwaysPair,
+    pos: int,
+    kind: str,
+    suffix: str,
+    all_positions: list[int],
 ) -> bool:
     pos_sig = _call_signature_at(code, pos)
     if _in_spans(pos, pair.restore_spans):
@@ -491,20 +618,29 @@ def _pair_covers_mutation(
             for other in all_positions
         )
     return pair.scope[0] <= pos < pair.scope[1] and _restores_kind(
-        pair.restore_text, kind, pos_sig
+        pair.restore_text, kind, suffix, pos_sig
     )
 
 
 def _uncovered_kind_hits(
-    name: str, code: str, kind: str, pairs: list[AlwaysPair]
+    name: str,
+    code: str,
+    kind: str,
+    suffix: str,
+    string_spans: tuple[Span, ...],
+    pairs: list[AlwaysPair],
+    exempt_spans: tuple[Span, ...] = (),
 ) -> list[str]:
-    positions = _kind_mutation_positions(code, kind)
+    positions = _kind_mutation_positions(code, kind, string_spans)
     if not positions:
         return []
     uncovered: set[int] = set()
     for pos in positions:
+        if exempt_spans and _in_spans(pos, exempt_spans):
+            continue
         if not any(
-            _pair_covers_mutation(code, pair, pos, kind, positions) for pair in pairs
+            _pair_covers_mutation(code, pair, pos, kind, suffix, positions)
+            for pair in pairs
         ):
             uncovered.add(line_of(code, pos))
     hits: list[str] = []
@@ -533,8 +669,6 @@ def _maybe_spec_path(name: str) -> bool:
     path = PurePosixPath(name)
     if path.suffix.lower() not in JS_SUFFIXES | {".py"}:
         return False
-    if path.name.lower() == "conftest.py":
-        return False
     return bool(E2E_SPEC_EXT.search(path.name) or SPEC_NAME.search(path.name))
 
 
@@ -553,23 +687,28 @@ def _spec_hits(
     if not _is_e2e_spec(name, text, code, configured_dirs):
         return []
     is_hosted = (
-        hosted_all
-        or _path_in_dirs(name, hosted_dirs)
-        or bool(HOSTED_TARGET_WORD.search(name))
-        or _spec_has_hosted_target(code)
+        hosted_all or _path_in_dirs(name, hosted_dirs) or _spec_has_hosted_target(code)
     )
     if not is_hosted:
         return []
-    if not any(_kind_mutation_positions(code, kind) for kind in ACCOUNT_MUTATIONS):
+    path = PurePosixPath(name)
+    suffix = path.suffix.lower()
+    string_spans = _string_literal_spans(code, suffix)
+    if not any(
+        _kind_mutation_positions(code, kind, string_spans) for kind in ACCOUNT_MUTATIONS
+    ):
         return []
     pairs = (
         py_always_pairs(name, text, code, texts)
-        if name.endswith(".py")
+        if suffix == ".py"
         else _js_always_pairs(name, text, code)
     )
+    exempt = py_yield_teardown_spans(text) if path.name.lower() == "conftest.py" else ()
     hits: list[str] = []
     for kind in ACCOUNT_MUTATIONS:
-        hits.extend(_uncovered_kind_hits(name, code, kind, pairs))
+        hits.extend(
+            _uncovered_kind_hits(name, code, kind, suffix, string_spans, pairs, exempt)
+        )
     return hits
 
 
