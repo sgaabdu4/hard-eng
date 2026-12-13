@@ -73,6 +73,26 @@ def _lint_lines(prefix: str, count: int) -> str:
     return "".join(f"{prefix}{i}.py:1:1: F1 bad\n" for i in range(count))
 
 
+def _adopt_osv_update(project: Path, branch: str) -> None:
+    install(project, NEW)
+    pins(project, "2.0", "1.0")
+    commit(project, f"{branch} adopts update")
+    (project / "osv.json").write_text(OSV_REPORT)
+    assert (
+        debt.record(
+            project,
+            OSV_GROUPS,
+            {"./vulnerabilities"},
+            {"./vulnerabilities": ""},
+            update=True,
+        )
+        == 0
+    )
+    (project / "osv.json").unlink()
+    assert schedules(project) == [(15, 0)]
+    update_origin(project, branch, amend_debt(project))
+
+
 def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     project: Path,
 ) -> None:
@@ -90,23 +110,7 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     _write_osv_gates(project, "develop")
     (project / "src/dev_only.py").write_text("dev0 = 0  # TODO dev\n")
     update_origin(project, "develop", commit(project, "develop file before update"))
-    install(project, NEW)
-    pins(project, "2.0", "1.0")
-    commit(project, "develop adopts update")
-    (project / "osv.json").write_text(OSV_REPORT)
-    assert (
-        debt.record(
-            project,
-            OSV_GROUPS,
-            {"./vulnerabilities"},
-            {"./vulnerabilities": ""},
-            update=True,
-        )
-        == 0
-    )
-    (project / "osv.json").unlink()
-    assert schedules(project) == [(15, 0)]
-    update_origin(project, "develop", amend_debt(project))
+    _adopt_osv_update(project, "develop")
 
     (project / "package.json").write_text(
         '{"dependencies": {"pkg-a": "2.0.0", "pkg-b": "2.0.0"}}\n'
@@ -120,23 +124,7 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     git(project, "switch", "-q", "main")
     (project / "src/main_only.py").write_text("main0 = 0  # TODO m0\n")
     update_origin(project, "main", commit(project, "main file before update"))
-    install(project, NEW)
-    pins(project, "2.0", "1.0")
-    commit(project, "main adopts update")
-    (project / "osv.json").write_text(OSV_REPORT)
-    assert (
-        debt.record(
-            project,
-            OSV_GROUPS,
-            {"./vulnerabilities"},
-            {"./vulnerabilities": ""},
-            update=True,
-        )
-        == 0
-    )
-    (project / "osv.json").unlink()
-    assert schedules(project) == [(15, 0)]
-    update_origin(project, "main", amend_debt(project))
+    _adopt_osv_update(project, "main")
     git(project, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
     git(project, "switch", "-qc", "chore/join-dep", "origin/develop")
