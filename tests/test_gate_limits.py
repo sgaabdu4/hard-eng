@@ -54,7 +54,8 @@ def test_a_file_with_one_number_for_each_gate_still_loads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     init_repository(tmp_path, monkeypatch)
-    path = tmp_path / ".git/hard-eng-gate-times.json"
+    path = gate_times.gate_times(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"./suite": 20.5}))
     assert gate_times.gate_limit(tmp_path, "./suite", 1000) == 61.5
     gate_times.record_gate_time(tmp_path, "./suite", 40)
@@ -143,3 +144,43 @@ def test_a_record_waits_a_limited_time_for_the_lock_and_then_is_skipped(
         writer.join(timeout=10)
         assert not writer.is_alive()
     assert gate_times.gate_limit(tmp_path, "./suite", 100) == 6
+
+
+def test_gate_times_live_in_the_cached_store_and_survive_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    import gate_cache
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_repository(repo, monkeypatch)
+    gate_times.record_gate_time(repo, "./suite", 2, peak=4096)
+    expected = repo / ".git/hard-eng/gate-cache/hard-eng-gate-times.json"
+    assert gate_times.gate_times(repo) == expected
+    assert expected.is_file()
+    assert not (repo / ".git/hard-eng-gate-times.json").exists()
+    stale = expected.parent / "stale.json"
+    stale.write_text("{}")
+    now = 2_000_000_000.0
+    monkeypatch.setattr(gate_cache.time, "time", lambda: now)
+    old_time = now - gate_cache.MAX_AGE_SECONDS - 60
+    for path in (expected, expected.with_suffix(".lock"), stale):
+        os.utime(path, (old_time, old_time))
+    gate_cache.write_entry(expected.parent / "fresh.json", {"key": "fresh"})
+    assert expected.is_file()
+    assert expected.with_suffix(".lock").is_file()
+    assert not stale.exists()
+    kept = tmp_path / "kept"
+    monkeypatch.setenv("HARD_ENG_GATE_STORE", str(kept))
+    subprocess.run(
+        ["git", "remote", "add", "origin", "https://github.com/acme/widget.git"],
+        cwd=repo,
+        check=True,
+    )
+    gate_times.record_gate_time(repo, "./suite", 3, peak=8192)
+    stored = gate_times.gate_times(repo)
+    assert stored == gate_cache.store(repo) / "hard-eng-gate-times.json"
+    assert stored.is_file()
+    assert stored.parent.parent.parent == kept
