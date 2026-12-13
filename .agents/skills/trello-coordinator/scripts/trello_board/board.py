@@ -20,6 +20,7 @@ HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
 MD_LINK = re.compile(r"\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
 TRAILING_PUNCT = ".,;:!?\"'`]"
 STRIP_TRAILING = TRAILING_PUNCT + ")*~_"
+OPEN_BEFORE = "([{<\"'*~_"
 STOP_WORDS = frozenset(
     {
         "a",
@@ -210,7 +211,7 @@ def strip_links(value: str) -> str:
 
 def normalize_url(raw: str) -> str:
     try:
-        parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
+        parts = urllib.parse.urlsplit(raw)
     except ValueError:
         return ""
     path = parts.path.rstrip("/")
@@ -226,20 +227,67 @@ def normalize_url(raw: str) -> str:
     return urllib.parse.urlunsplit(parts_out)
 
 
-def trim_bare_url(prefix: str, raw: str) -> str:
+def _pop_emphasis(stack: list[int], length: int) -> int:
+    while length and stack:
+        take = min(length, stack[-1])
+        stack[-1] -= take
+        length -= take
+        if not stack[-1]:
+            stack.pop()
+    return length
+
+
+def open_emphasis(prefix: str, char: str) -> int:
+    line = prefix.rsplit("\n", 1)[-1]
+    stack: list[int] = []
+    pos, size = 0, len(line)
+    while pos < size:
+        if line[pos] != char:
+            pos += 1
+            continue
+        start = pos
+        while pos < size and line[pos] == char:
+            pos += 1
+        before = line[start - 1] if start > 0 else ""
+        if before == "\\":
+            continue
+        after = line[pos] if pos < size else "h"
+        left = not after.isspace() and (char != "_" or not before.isalnum())
+        right = (
+            bool(before)
+            and not before.isspace()
+            and (char != "_" or not after.isalnum())
+        )
+        length = pos - start
+        if right and stack and (not left or stack[-1] == length):
+            if (rest := _pop_emphasis(stack, length)) and left:
+                stack.append(rest)
+        elif left and (not right or before in OPEN_BEFORE):
+            stack.append(length)
+    return sum(stack)
+
+
+def bare_urls(prefix: str, raw: str) -> set[str]:
+    opened = {char: open_emphasis(prefix, char) for char in "*~_"}
+    found: set[str] = set()
     while raw:
-        if raw[-1] in TRAILING_PUNCT:
-            raw = raw[:-1]
-            continue
-        if raw[-1] == ")" and raw.count(")") > raw.count("("):
-            raw = raw[:-1]
-            continue
-        if raw[-1] in "*~_" and prefix.endswith(raw[-1]):
-            prefix = prefix[:-1]
+        while raw:
+            last = raw[-1]
+            if last == ")" and raw.count(")") > raw.count("("):
+                raw = raw[:-1]
+                continue
+            if last in opened and opened[last] > 0:
+                opened[last] -= 1
+                raw = raw[:-1]
+                continue
+            break
+        if normalized := normalize_url(raw):
+            found.add(normalized)
+        if raw and raw[-1] in TRAILING_PUNCT:
             raw = raw[:-1]
             continue
         break
-    return raw
+    return found
 
 
 def source_links(*pieces: str) -> set[str]:
@@ -248,11 +296,9 @@ def source_links(*pieces: str) -> set[str]:
         for match in MD_LINK.finditer(piece):
             if normalized := normalize_url(match.group(2)):
                 found.add(normalized)
-        plain = MD_LINK.sub(" ", piece)
+        plain = MD_LINK.sub("x", piece)
         for match in LINK.finditer(plain):
-            raw = trim_bare_url(plain[: match.start()], match.group(0))
-            if normalized := normalize_url(raw):
-                found.add(normalized)
+            found |= bare_urls(plain[: match.start()], match.group(0))
     return found
 
 
