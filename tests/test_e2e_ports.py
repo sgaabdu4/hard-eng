@@ -150,6 +150,52 @@ from whole_project import validate_whole_project
             {"cypress.json": '{"baseUrl": "http://localhost:3000"}\n'},
             True,
         ),
+        (
+            {
+                "scripts/e2e.ts": (
+                    "await waitForApi(process.env.API_URL)\n"
+                    "await fetch('http://localhost:4173/health')\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.mjs": (
+                    'import http from "node:http";\n'
+                    "http.createServer().listen(\n"
+                    "  3000,\n"
+                    '  "127.0.0.1"\n'
+                    ");\n"
+                )
+            },
+            False,
+        ),
+        (
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app",
+                        "scripts": {
+                            "test:e2e": "npm run browser:run",
+                            "browser:run": "bash scripts/run-browser-tests.sh",
+                        },
+                    }
+                ),
+                "scripts/run-browser-tests.sh": (
+                    "#!/bin/sh\nvite --port 3000 &\nplaywright test\n"
+                ),
+            },
+            False,
+        ),
+        (
+            {
+                "scripts/e2e.sh": (
+                    '#!/bin/sh\npid=$(\n  lsof -ti :"$PORT"\n)\nkill "$pid"\n'
+                )
+            },
+            False,
+        ),
     ],
     ids=[
         "fail-unrelated-api-url-hides-fixed-const",
@@ -167,6 +213,10 @@ from whole_project import validate_whole_project
         "ok-lsof-probe-semicolon-own-pid-kill",
         "ok-ssh-dash-p-non-server",
         "ok-legacy-cypress-json-out-of-scope",
+        "fail-asi-prev-line-api-url-does-not-guard-fetch",
+        "fail-multiline-listen-fixed-port",
+        "fail-delegated-npm-run-script-target",
+        "fail-multiline-subshell-lsof-pid-kill",
     ],
 )
 def test_e2e_ports_round1_review_cases(

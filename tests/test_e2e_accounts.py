@@ -221,6 +221,83 @@ from whole_project import validate_whole_project
             True,
             "",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: Staff E2E\n"
+                    "on: [workflow_dispatch]\n"
+                    "jobs:\n"
+                    "  staff-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    defaults:\n"
+                    "      run:\n"
+                    "        working-directory: apps/staff\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright test --config playwright.config.ts\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                ),
+                "apps/staff/playwright.config.ts": 'export default { testDir: "e2e" };\n',
+                "apps/local/e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                "playwright.config.ts": (
+                    "const port = Number(process.env.E2E_PORT ?? 3000);\n"
+                    "export default {\n"
+                    "  metadata: { url: 'https://reports.example.test' },\n"
+                    "  use: { baseURL: `http://127.0.0.1:${port}` },\n"
+                    "};\n"
+                ),
+                "e2e/password.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("local", async () => { await auth.updatePassword("a", "b"); });\n'
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": hosted_workflow(
+                    "      - if: always()\n"
+                    "        run: |\n"
+                    '          echo "\n'
+                    "          python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    '          "\n'
+                )
+            },
+            False,
+            "e2e-cleanup",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": (
+                    "name: Staging E2E\n"
+                    "on: [workflow_dispatch]\n"
+                    "jobs:\n"
+                    "  staging-e2e:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    env:\n"
+                    "      E2E_BASE_URL: https://staging.example.test\n"
+                    "    steps:\n"
+                    "      - run: npx playwright install --with-deps chromium\n"
+                    "      - if: always()\n"
+                    "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                    "      - run: npm test\n"
+                )
+            },
+            False,
+            "e2e-cleanup",
+        ),
     ],
     ids=[
         "ok-python-unit-test-with-fixture-strings",
@@ -235,6 +312,10 @@ from whole_project import validate_whole_project
         "ok-downstream-cleanup-carries-shard-run-id",
         "ok-step-env-overrides-workflow-staging-url",
         "ok-workflow-cli-dir-scopes-hosted-specs",
+        "ok-monorepo-working-directory-scopes-hosted-config",
+        "ok-local-config-metadata-url-stays-local",
+        "fail-multiline-echo-cleanup-command",
+        "fail-cleanup-after-playwright-install-before-npm-test",
     ],
 )
 def test_hosted_e2e_workflow_and_scope_round1_cases(
@@ -522,6 +603,70 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
             True,
             "",
         ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/nested-call-update.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("nested call id", async () => {\n'
+                    "  await supabase.auth.admin.updateUserById(\n"
+                    "    getStaffUserId(),\n"
+                    "    { password: temporary },\n"
+                    "  );\n"
+                    "});\n"
+                ),
+            },
+            False,
+            "password",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/multiline-visible-then-click.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("visible then dismiss", async ({ page }) => {\n'
+                    '  await page.getByLabel("New password")\n'
+                    "    .isVisible();\n"
+                    '  await page.getByRole("button", { name: "Dismiss" }).click();\n'
+                    "});\n"
+                ),
+            },
+            True,
+            "",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/delete-then-signin-finally.spec.ts": (
+                    'import { test } from "@playwright/test";\n'
+                    'test("deletes again in finally", async () => {\n'
+                    "  try { await account.deleteSessions(); }\n"
+                    "  finally { await account.deleteSessions(); await signInAsStaff(); }\n"
+                    "});\n"
+                ),
+            },
+            False,
+            "session",
+        ),
+        (
+            {
+                ".github/workflows/e2e.yml": HOSTED_CLEAN_WORKFLOW,
+                "e2e/test_autouse_late_finalizer.py": (
+                    "import pytest\n"
+                    "def _restore() -> None:\n"
+                    '    auth.update_password("staff", "orig")\n'
+                    "@pytest.fixture(autouse=True)\n"
+                    "def staff_pw(request) -> None:\n"
+                    '    auth.update_password("staff", "tmp")\n'
+                    "    assert check_saved()\n"
+                    "    request.addfinalizer(_restore)\n"
+                    "def test_smoke() -> None:\n"
+                    "    pass\n"
+                ),
+            },
+            False,
+            "password",
+        ),
     ],
     ids=[
         "fail-multiline-update-user-password",
@@ -542,6 +687,10 @@ def test_hosted_e2e_workflow_and_scope_round1_cases(
         "ok-pytest-transitive-yield-fixture",
         "ok-class-scoped-restore-helper",
         "ok-nested-finalizer-helper",
+        "fail-multiline-update-user-with-nested-call-id",
+        "ok-multiline-visible-before-unrelated-click",
+        "fail-delete-sessions-then-signin-in-finally",
+        "fail-autouse-fixture-late-finalizer",
     ],
 )
 def test_hosted_e2e_account_precision_round1_cases(
