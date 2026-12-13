@@ -5,9 +5,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit, init
-from debt import DEBT_FILE
-from debt_rules import rule_lines
+from conftest import init
+from test_ui_loading import record_debt, ui_project
 from ui_shell import BLANK_ENTRY, shell_findings
 from whole_project import validate_whole_project, whole_blocks
 
@@ -212,29 +211,6 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
     ]
 
 
-def react_project(tmp_path: Path) -> Path:
-    root = tmp_path / "app"
-    init(root)
-    files = {
-        "index.html": EMPTY_REACT,
-        "src/main.tsx": "export const App = () => <h1>Orders</h1>;\n",
-    }
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    policy: dict[str, object] = {
-        "base": "main",
-        "checks": ["hard-eng"],
-        "ui_paths": ["src/**"],
-        "ui_library": [],
-        "ci_seconds": 180,
-        "pre_push_seconds": 180,
-        "delivery": [],
-    }
-    (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
-    return root
-
-
 def test_a_project_with_no_html_file_loads_no_shell_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -254,23 +230,17 @@ def test_a_project_with_no_html_file_loads_no_shell_patterns(
 def test_old_shell_findings_are_recorded_and_an_added_one_still_fails(
     tmp_path: Path,
 ) -> None:
-    root = react_project(tmp_path)
+    root = ui_project(
+        tmp_path,
+        {
+            "index.html": EMPTY_REACT,
+            "src/main.tsx": "export const App = () => <h1>Orders</h1>;\n",
+        },
+    )
     with pytest.raises(ValueError) as error:
         validate_whole_project(root)
     assert f"index.html:4: {BLANK_ENTRY}" in str(error.value)
-    rules = rule_lines(root, None)
-    total = sum(sum(lines.values()) for lines in rules.values())
-    (root / DEBT_FILE).write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "gates": {},
-                "rules": {key: dict(lines) for key, lines in rules.items()},
-                "schedules": [{"total": total, "prs": 0}],
-            }
-        )
-    )
-    commit(root, "record old findings")
+    record_debt(root)
     assert not any(BLANK_ENTRY in block for block in whole_blocks(root))
     (root / "admin.html").write_text(EMPTY_REACT)
     lines: list[tuple[int, str]] = list(enumerate(EMPTY_REACT.splitlines(), start=1))

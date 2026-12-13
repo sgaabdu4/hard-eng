@@ -760,9 +760,13 @@ export function Clients({ clients, isLoading }: Props) {
 
 
 def react_project(tmp_path: Path) -> Path:
+    return ui_project(tmp_path, KINDS["react"][0])
+
+
+def ui_project(tmp_path: Path, files: dict[str, str]) -> Path:
     root = tmp_path / "app"
     init(root)
-    for name, text in KINDS["react"][0].items():
+    for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     policy: dict[str, object] = {
@@ -778,19 +782,8 @@ def react_project(tmp_path: Path) -> Path:
     return root
 
 
-def test_whole_project_reports_loading_findings(tmp_path: Path) -> None:
-    with pytest.raises(ValueError) as error:
-        validate_whole_project(react_project(tmp_path))
-    assert f"src/pages/Orders.tsx:8: {NO_SKELETON}" in str(error.value)
-
-
-def test_old_loading_findings_are_recorded_and_an_added_one_still_fails(
-    tmp_path: Path,
-) -> None:
-    root = react_project(tmp_path)
-    page = root / "src/pages/Orders.tsx"
+def record_debt(root: Path) -> dict[str, Counter[str]]:
     rules = rule_lines(root, None)
-    assert any(NO_SKELETON in form for lines in rules.values() for form in lines)
     total = sum(sum(lines.values()) for lines in rules.values())
     (root / DEBT_FILE).write_text(
         json.dumps(
@@ -803,6 +796,22 @@ def test_old_loading_findings_are_recorded_and_an_added_one_still_fails(
         )
     )
     commit(root, "record old findings")
+    return rules
+
+
+def test_whole_project_reports_loading_findings(tmp_path: Path) -> None:
+    with pytest.raises(ValueError) as error:
+        validate_whole_project(react_project(tmp_path))
+    assert f"src/pages/Orders.tsx:8: {NO_SKELETON}" in str(error.value)
+
+
+def test_old_loading_findings_are_recorded_and_an_added_one_still_fails(
+    tmp_path: Path,
+) -> None:
+    root = react_project(tmp_path)
+    page = root / "src/pages/Orders.tsx"
+    rules = record_debt(root)
+    assert any(NO_SKELETON in form for lines in rules.values() for form in lines)
     assert not any(NO_SKELETON in block for block in whole_blocks(root))
     text = page.read_text().replace(
         "<h1>Orders</h1>", "<h1>Orders</h1>\n      <p>Loading the seed list.</p>"
