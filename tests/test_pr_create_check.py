@@ -453,26 +453,28 @@ def branch_on_develop(repository: Path) -> Path:
     return repository
 
 
-@pytest.mark.parametrize("target", ["--base main ", "-B main ", ""])
+@pytest.mark.parametrize("target", ["--base main ", "-B main ", "", "host tool"])
 def test_a_pr_into_a_base_that_inflates_its_files_is_refused(
     branch_on_develop: Path, target: str
 ) -> None:
     import pr_create_check
 
-    command = f"gh pr create {target}--title T --body-file body.md"
-    problem = pr_create_check.pr_write_problem(
-        command, str(branch_on_develop), branch_on_develop
+    root = branch_on_develop
+    problem = (
+        pr_create_check.pr_tool_problem(
+            "mcp__t3-code__pull_request_create",
+            {"title": "T", "body": PASSING, "base": "main"},
+            root,
+            str(root),
+        )
+        if target == "host tool"
+        else pr_create_check.pr_write_problem(
+            f"gh pr create {target}--title T --body-file body.md", str(root), root
+        )
     )
     assert (
         problem is not None and "301 files" in problem and "--base develop" in problem
     )
-    tool = pr_create_check.pr_tool_problem(
-        "mcp__t3-code__pull_request_create",
-        {"title": "T", "body": PASSING, "base": "main"},
-        branch_on_develop,
-        str(branch_on_develop),
-    )
-    assert tool is not None and "301 files" in tool
 
 
 @pytest.mark.parametrize(
