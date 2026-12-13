@@ -716,14 +716,10 @@ def test_the_create_hook_starts_no_git_process_without_screen_paths(
 
     root = _project(tmp_path)
     (tmp_path / "body.md").write_text(_VALID)
-    started: list[list[str]] = []
-    real = subprocess.run
 
-    def counted(command: list[str], *args: object, **kwargs: object) -> object:
-        started.append(command)
-        return real(command, *args, **kwargs)
+    def refused(command: list[str], *_: object, **__: object) -> None:
+        raise AssertionError(f"the hook started {command}")
 
-    monkeypatch.setattr(pr_create_check.subprocess, "run", counted)
+    monkeypatch.setattr(pr_create_check.subprocess, "run", refused)
     command = "gh pr create --title T --base main --head other --body-file body.md"
     assert pr_create_check.pr_write_problem(command, str(tmp_path), root) is None
-    assert started == []
