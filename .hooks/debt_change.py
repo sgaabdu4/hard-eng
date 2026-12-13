@@ -364,17 +364,75 @@ def update_alone(root: Path, base: str, names: set[str]) -> bool:
         return all(maybe_installed(name) or setup_may_write(name) for name in names)
 
     def wrote() -> bool:
+        own = {n for n in names if not (maybe_installed(n) or setup_may_write(n))}
+        rest = names - deleted_path_edits(root, base, own, names) if own else names
         try:
-            written = update_wrote(root, base, names, found, whole=True, known=True)
+            written = update_wrote(root, base, rest, found, whole=True, known=True)
         except (ValueError, TypeError) as error:
             tell_unproven(error)
             return False
         except UNPROVEN as error:
             raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
-        return written == names
+        return written == rest
 
     key = ("update_alone", str(root), base, *found, *sorted(names))
     return keep("references", key, wrote)
+
+
+def deleted_path_edits(
+    root: Path, base: str, own: set[str], names: set[str]
+) -> set[str]:
+    """The project files among `own` whose committed text only drops names of paths this change deletes, each with its quote pair and at most one run of commas, spaces, line breaks or newline escapes, or the start of the run after it, beside it, as the update's own removal needs."""
+    import re
+
+    from plans import _git_output
+
+    diff = ["diff", "--name-only", "--diff-filter=D", "--no-renames", base, "HEAD"]
+    gone = set(_git_output(root, *diff, "--").splitlines()) & names
+    if not gone:
+        return set()
+    paths = "|".join(map(re.escape, sorted(gone, key=len, reverse=True)))
+    name = r"[\w./@+-]"
+    hit = re.compile(rf"(?:(?<!{name})|(?<=\\n))(['\"`]?)(?:{paths})\1(?!{name})")
+
+    def dropped(old: str | None, new: str | None) -> bool:
+        if old is None or new is None or len(new) >= len(old):
+            return False
+        return only_drops(old, new, {m.start(): m.end() for m in hit.finditer(old)})
+
+    return {
+        f
+        for f in own - gone
+        if dropped(git_file(root, base, f), git_file(root, "HEAD", f))
+    }
+
+
+def joiner_stops(text: str, at: int) -> list[int]:
+    """Each place where the run of commas, spaces, line breaks or newline escapes that starts at `at` may end, `at` first."""
+    stops = [at]
+    while at < len(text):
+        step = 2 if text.startswith("\\n", at) else int(text[at] in " \t\r\n,")
+        if not step:
+            break
+        at += step
+        stops.append(at)
+    return stops
+
+
+def only_drops(old: str, new: str, ends: dict[int, int]) -> bool:
+    """Whether `new` is `old` with some of the spans in `ends` taken out, each with at most one joiner run, or part of the run after it, beside it."""
+    reach: dict[int, set[int]] = {0: {0}}
+    for at, char in enumerate(old):
+        if not (here := reach.pop(at, set())):
+            continue
+        jumps = joiner_stops(old, ends[at]) if at in ends else []
+        if (stop := joiner_stops(old, at)[-1]) > at and stop in ends:
+            jumps.append(ends[stop])
+        for spot in jumps:
+            reach.setdefault(spot, set()).update(here)
+        kept = {j + 1 for j in here if j < len(new) and new[j] == char}
+        reach.setdefault(at + 1, set()).update(kept)
+    return len(new) in reach.get(len(old), set())
 
 
 def local_base_branch(root: Path) -> str:
