@@ -6,6 +6,7 @@ from pathlib import Path
 import change_size
 import plan_order
 import pytest
+import regression_red
 from conftest import commit, git
 from test_plan_order import FIX, PLAN, TEST, fix_plan, pin_plan, write
 
@@ -221,7 +222,7 @@ def test_full_pytest_identity_for_param_and_class_and_push_skips_blob_reads(
     commit(repository, "add zero param before fix")
     write(repository, FIX, "TOTAL = 1\n")
     fix_sha = commit(repository, "fix zero")
-    candidates = plan_order.regression_candidates(repository, base)
+    candidates = regression_red.regression_candidates(repository, base)
     assert [(c.path, c.node, c.fix_sha) for c in candidates] == [
         (TEST, "test_total[zero]", fix_sha)
     ]
