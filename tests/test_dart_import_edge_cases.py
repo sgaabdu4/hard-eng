@@ -333,3 +333,170 @@ def test_gitlab_mr_text_passes_repo_root(
         pull, tmp_path, "gitlab.example", "g/r", 1, files=[]
     )
     assert seen_gitlab_roots == [tmp_path]
+
+
+def test_deleted_screen_markdown_divider_and_nested_lib_swap(tmp_path: Path) -> None:
+    import plan_order
+
+    repo = tmp_path / "divider_deleted"
+    old_doc = (
+        "/*\n---\nSection\n*/\nimport 'v1/app_switch.dart';\n" + WIDGET_BODY
+    )
+    new_doc = old_doc.replace("'v1/", "'v2/")
+    screen, base = _init_dart_repo(repo, REL, old_doc)
+    screen.write_text(new_doc)
+    _git(repo, "add", REL)
+    _git(repo, "commit", "-m", "uri rewrite below markdown divider")
+    _git(repo, "rm", REL)
+    _git(repo, "commit", "-m", "delete old screen")
+    commits = plan_order.read_history(repo, base, {REL})
+    assert len(commits) == 2
+    shown = plan_order._screen_change(repo, ["lib/**"], commits)
+    assert shown(commits[0]) is None
+    assert shown(commits[1]) == REL
+
+    nested_root = tmp_path / "nested_lib"
+    nested_root.mkdir()
+    nested_rel = "lib/editor/lib/editor_screen.dart"
+    (nested_root / "pubspec.yaml").write_text("name: app\n")
+    old_nested_swap = (
+        "import 'native/app_switch.dart' "
+        "if (dart.library.html) 'package:app/editor/lib/web/app_switch.dart';\n"
+        + WIDGET_BODY
+    )
+    new_nested_swap = (
+        "import 'web/app_switch.dart' "
+        "if (dart.library.html) 'package:app/editor/lib/native/app_switch.dart';\n"
+        + WIDGET_BODY
+    )
+    nested_file = nested_root / nested_rel
+    nested_file.parent.mkdir(parents=True, exist_ok=True)
+    nested_file.write_text(new_nested_swap)
+    swap_patch = _patch(old_nested_swap, new_nested_swap)
+    _, vis_nested = ui_proof.visible_changes(
+        nested_root,
+        [{"filename": nested_rel, "status": "modified", "patch": swap_patch}],
+        ["lib/**"],
+    )
+    assert vis_nested == [nested_rel]
+    assert is_visible(Change(nested_rel, swap_patch, new_nested_swap))
+
+
+def test_prefixed_same_basename_skips_manifest_and_plan_order_parses_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import dart_pubspec
+    import plan_order
+
+    parse_calls = 0
+    real_parse = dart_pubspec.parse_pubspec_name
+
+    def count_parse(root: Path, text: str) -> str | None:
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_parse(root, text)
+
+    monkeypatch.setattr(dart_pubspec, "parse_pubspec_name", count_parse)
+
+    pref_root = tmp_path / "prefixed"
+    pref_root.mkdir()
+    (pref_root / "pubspec.yaml").write_text("name: app\n")
+    old_pref = (
+        "import 'local/old/app_switch.dart' as local_sw;\n"
+        "import 'package:app/web/old/app_switch.dart' as web_sw;\n" + WIDGET_BODY
+    )
+    new_pref = (
+        "import 'local/new/app_switch.dart' as local_sw;\n"
+        "import 'package:app/web/new/app_switch.dart' as web_sw;\n" + WIDGET_BODY
+    )
+    pref_file = pref_root / REL
+    pref_file.parent.mkdir(parents=True, exist_ok=True)
+    pref_file.write_text(new_pref)
+    _, vis_pref = ui_proof.visible_changes(
+        pref_root,
+        [{"filename": REL, "status": "modified", "patch": _patch(old_pref, new_pref)}],
+        ["lib/**"],
+    )
+    assert vis_pref == []
+    assert parse_calls == 0
+
+    old_cross_swap = (
+        "import 'native/app_switch.dart' as local_sw;\n"
+        "import 'package:app/features/settings/web/app_switch.dart' as web_sw;\n"
+        + WIDGET_BODY
+    )
+    new_cross_swap = (
+        "import 'web/app_switch.dart' as local_sw;\n"
+        "import 'package:app/features/settings/native/app_switch.dart' as web_sw;\n"
+        + WIDGET_BODY
+    )
+    pref_file.write_text(new_cross_swap)
+    _, vis_cross = ui_proof.visible_changes(
+        pref_root,
+        [
+            {
+                "filename": REL,
+                "status": "modified",
+                "patch": _patch(old_cross_swap, new_cross_swap),
+            }
+        ],
+        ["lib/**"],
+    )
+    assert vis_cross == [REL]
+    assert parse_calls == 1
+
+    parse_calls = 0
+    repo = tmp_path / "plan_order_two_callers"
+    rel_b = "lib/features/settings/profile_screen.dart"
+    old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
+    new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
+    screen_a, _ = _init_dart_repo(repo, REL, old_rel)
+    screen_b = repo / rel_b
+    screen_b.write_text(old_rel)
+    _git(repo, "add", rel_b)
+    _git(repo, "commit", "--amend", "--no-edit")
+    base = _git(repo, "rev-parse", "HEAD")
+    screen_a.write_text(new_pkg)
+    screen_b.write_text(new_pkg)
+    _git(repo, "add", REL, rel_b)
+    _git(repo, "commit", "-m", "move widget in two callers")
+    commits = plan_order.read_history(repo, base, {REL, rel_b})
+    assert plan_order._screen_change(repo, ["lib/**"], commits)(commits[0]) is None
+    assert parse_calls == 1
+
+
+def test_no_manifest_cache_root_required_and_header_stops_at_brace() -> None:
+    import inspect
+    import sys
+
+    import flutter_screens
+    import pr_text
+
+    assert not hasattr(flutter_screens, "manifest_name_reader")
+    assert not hasattr(flutter_screens, "_line_offset")
+    assert (
+        inspect.signature(pr_text._ui_form_problems).parameters["root"].default
+        is inspect.Parameter.empty
+    )
+
+    padding = "\n".join(f"  final line{i} = {i};" for i in range(400))
+    old_tail = (
+        "import 'package:flutter/material.dart';\n"
+        "class TailWidget extends StatelessWidget {\n"
+        f"{padding}\n"
+        "  final label =\n"
+        "      'Open '\n"
+        "      'old_settings.dart';\n"
+        "  Widget build(BuildContext context) => Text(label);\n"
+        "}\n"
+    )
+    new_tail = old_tail.replace("'old_settings.dart'", "'new_settings.dart'")
+    sys.modules.pop("dart_imports", None)
+    assert is_visible(Change(REL, _patch(old_tail, new_tail), new_tail))
+    assert "dart_imports" not in sys.modules
+    assert flutter_screens._in_dart_header(
+        "// license\n/* outer /* inner */\n*/\n@Deprecated('''\nold\n''')\nimport 'a.dart';\n",
+        6,
+    )
+    assert not flutter_screens._in_dart_header("/* comment\nimport 'a.dart';\n*/\n", 1)
+    assert not flutter_screens._in_dart_header("import 'a.dart';\n", 5)
