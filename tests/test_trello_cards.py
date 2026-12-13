@@ -487,7 +487,8 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
                 "**Source: https://example.com/orders/44**, "
                 "[Wiki](https://en.wikipedia.org/wiki/Order_(business)), "
                 "[Jeopardy](https://en.wikipedia.org/wiki/Jeopardy!), "
-                "[Help!](https://en.wikipedia.org/wiki/Help!), and\n"
+                "[Help!](https://en.wikipedia.org/wiki/Help!), "
+                "[Guide](https://en.wikipedia.org/wiki/Guide), and\n"
                 "Use ** to search subfolders: https://search.example/?q=reports/**"
             ),
         ),
@@ -581,6 +582,17 @@ def test_new_link_heading_ambiguity_and_link_tag_edge_cases(
         *run,
     )
     assert distinct_md.code == 0, distinct_md.text
+
+    desc.write_text("https://en.wikipedia.org/wiki/Guide!")
+    distinct_bare = project.run(
+        "new",
+        "todo",
+        "Distinct guide bang reference",
+        "--description-file",
+        str(desc),
+        *run,
+    )
+    assert distinct_bare.code == 0, distinct_bare.text
 
     desc.write_text(
         "**Sam, did you check [the order page](https://example.com/orders)?**"
