@@ -534,12 +534,12 @@ def _no_block_problem(*_arguments: object) -> None:
     return None
 
 
-def test_the_create_hook_refuses_a_screen_change_without_pictures(
+def _screen_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Path, Path]:
+    """A project with a changed screen file, and a body folder that holds a Before and an After picture."""
     import look
-    import pr_create_check
-    from test_pr_text import _VALID, _project
+    from test_pr_text import _project
 
     monkeypatch.setattr(look, "block_problem", _no_block_problem)
     root = _project(tmp_path, ui_paths=["src/**"])
@@ -549,6 +549,16 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
     folder.mkdir()
     (folder / "before.png").write_bytes(b"png")
     (folder / "after.png").write_bytes(b"png")
+    return root, folder
+
+
+def test_the_create_hook_refuses_a_screen_change_without_pictures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
     command = "gh pr create --title T --base HEAD --body-file body.md"
     (folder / "body.md").write_text(_VALID)
     problem = pr_create_check.pr_write_problem(command, str(folder), root)
@@ -566,18 +576,10 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
 def test_a_create_command_counts_a_local_picture_only_with_attach(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import look
     import pr_create_check
-    from test_pr_text import _VALID, _project
+    from test_pr_text import _VALID
 
-    monkeypatch.setattr(look, "block_problem", _no_block_problem)
-    root = _project(tmp_path, ui_paths=["src/**"])
-    (root / "src").mkdir()
-    (root / "src/App.ts").write_text("export const a = 2;\n")
-    folder = tmp_path / "body"
-    folder.mkdir()
-    (folder / "before.png").write_bytes(b"png")
-    (folder / "after.png").write_bytes(b"png")
+    root, folder = _screen_change(tmp_path, monkeypatch)
     pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
     (folder / "body.md").write_text(_VALID + pair)
     create = "gh pr create --title T --base HEAD --body-file body.md"
