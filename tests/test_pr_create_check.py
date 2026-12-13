@@ -11,7 +11,7 @@ import pytest
 from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
-from conftest import SOURCE
+from conftest import SOURCE, commit, default_policy, git
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -424,3 +424,86 @@ def test_this_repository_is_found_from_an_ssh_or_https_origin(
     assert pr_create_check._this_repository(tmp_path, "Owner/App")
     assert pr_create_check._this_repository(tmp_path, "github.com/owner/app")
     assert not pr_create_check._this_repository(tmp_path, "owner/other")
+
+
+@pytest.fixture
+def branch_on_develop(repository: Path) -> Path:
+    gates = {"packages": [], "shared": [], "shipping": default_policy()}
+    gates["shipping"]["base"] = "develop"
+    (repository / "hard-eng.gates.json").write_text(json.dumps(gates))
+    git(
+        repository,
+        "update-ref",
+        "refs/remotes/origin/main",
+        commit(repository, "gates"),
+    )
+    git(
+        repository,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    )
+    for number in range(300):
+        (repository / f"develop-{number}.txt").write_text(f"{number}\n")
+    develop = commit(repository, "develop is 300 files ahead of main")
+    git(repository, "update-ref", "refs/remotes/origin/develop", develop)
+    git(repository, "checkout", "-qb", "feature")
+    (repository / "feature.txt").write_text("one file\n")
+    commit(repository, "the branch's own file")
+    (repository / "body.md").write_text(PASSING)
+    return repository
+
+
+@pytest.mark.parametrize("target", ["--base main ", "-B main ", ""])
+def test_a_pr_into_a_base_that_inflates_its_files_is_refused(
+    branch_on_develop: Path, target: str
+) -> None:
+    import pr_create_check
+
+    command = f"gh pr create {target}--title T --body-file body.md"
+    problem = pr_create_check.pr_write_problem(
+        command, str(branch_on_develop), branch_on_develop
+    )
+    assert (
+        problem is not None and "301 files" in problem and "--base develop" in problem
+    )
+    tool = pr_create_check.pr_tool_problem(
+        "mcp__t3-code__pull_request_create",
+        {"title": "T", "body": PASSING, "base": "main"},
+        branch_on_develop,
+        str(branch_on_develop),
+    )
+    assert tool is not None and "301 files" in tool
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --base develop --title T --body-file body.md",
+        "gh pr create --base main --head develop --title T --body-file body.md",
+    ],
+)
+def test_a_pr_into_its_own_base_or_from_another_head_passes(
+    branch_on_develop: Path, command: str
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
+
+
+def test_a_release_or_hotfix_into_the_default_branch_passes(
+    branch_on_develop: Path,
+) -> None:
+    import pr_create_check
+
+    root, command = (
+        branch_on_develop,
+        "gh pr create --base main --title T --body-file body.md",
+    )
+    git(root, "checkout", "-qb", "develop", "refs/remotes/origin/develop")
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
+    git(root, "checkout", "-qb", "hotfix/login", "refs/remotes/origin/main")
+    (root / "login.txt").write_text("fixed\n")
+    commit(root, "the hotfix")
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
