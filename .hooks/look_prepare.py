@@ -80,12 +80,28 @@ def _images(root: Path, groups: tuple[RouteGroup, ...]) -> list[str]:
     ]
 
 
+def _surface_line(plan: Path) -> str:
+    from ui_proof import reference_section
+
+    lines = reference_section(plan.read_text()).splitlines()
+    return next((line for line in lines if line.startswith("Surface:")), "Surface:")
+
+
 def prepare(root: Path, argv: list[str]) -> int:
     import browser
     from look import look_command
 
     args, given = _parse(argv)
     missing = [group for group in _evidence(root).groups if group.problem]
+    if unread := [
+        plan for group in missing if not group.routes for plan in group.plans
+    ]:
+        raise ValueError(
+            "look prepare: these Surface lines name no route: "
+            + "; ".join(f"{plan}: `{_surface_line(root / plan)}`" for plan in unread)
+            + "; put each route right after the surface kind, starting with `/`, "
+            "as in `Surface: Existing — /settings, rendered by ...`"
+        )
     pages = [(group, group_page(group.routes, given)) for group in missing]
     if unset := [group.routes[0] for group, page in pages if page is None]:
         raise ValueError(
