@@ -1,6 +1,6 @@
 # Image cards, canvas apps and the Impeller opt-out
 
-Status: Planned
+Status: Complete
 
 ## Outcome + scope
 
@@ -47,22 +47,22 @@ Hosts: N/A — no host-specific step; the checks run the same under Claude Code 
 
 ## Acceptance + steps
 
-- [ ] Regression: a local module that only image code imports, one import away by a relative path or a `@/` or `~/` alias, gets no style prop, box or token-valued typed-value finding → `tests/test_ui_exempt_server_image.py::test_a_card_that_only_image_code_imports_is_image_code`
-- [ ] A module that a screen also imports, by a relative path, an alias, a re-exporting index or a late `import()`, and a module two imports away stay judged; a test that imports the module does not count → `tests/test_ui_exempt_server_image.py::test_a_card_that_a_screen_imports_is_still_judged` and `tests/test_ui_exempt_server_image.py::test_a_card_that_only_image_code_imports_is_image_code`
-- [ ] Route handlers and image code keep the email rule for typed values → `tests/test_ui_exempt_server_image.py::test_server_and_image_code_keep_token_values_only`, which pins develop's behaviour with no code change
-- [ ] Rule text: ui.md names route handlers, image code and image cards with the rules they skip → `tests/test_ui_exempt_kinds.py::test_each_exempt_kind_skips_the_checks_its_rule_sentence_names`, with server and image kinds; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
-- [ ] Regression: a page whose only content is a canvas in an open shadow root of `flt-glass-pane` is not blank-main → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`
-- [ ] A page whose only content is one canvas over half the viewport or more marks its record, and the look facts and the measure verdict say that the frame checks were not checked for a canvas app → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`, with a small canvas and a canvas under text as near misses
-- [ ] Constraint: the `ui_flash.py` change is the shadow-root media read and the canvas flag only; it may overlap that builder's edits of `sample` → N/A — a scope limit, not a behavior: `git diff origin/develop -- .hooks/ui_flash.py` shows only those lines
-- [ ] Regression: the quick check fails a changed `AndroidManifest.xml` with `io.flutter.embedding.android.EnableImpeller` false, an `Info.plist` with `FLTEnableImpeller` false, a Linux runner that calls `fl_dart_project_set_enable_impeller` with `FALSE` and a Windows runner with `ImpellerSwitch::Disabled` → `tests/test_flutter_renderer.py::test_a_changed_platform_file_that_turns_impeller_off_fails`
-- [ ] The value true, an opt-out inside a comment and an unchanged platform file pass; only the changed platform files are read → `tests/test_flutter_renderer.py::test_impeller_left_on_passes` and `tests/test_flutter_renderer.py::test_an_unchanged_platform_file_is_not_read`
-- [ ] Rule text: ui-source.md names the Impeller opt-outs that the quick check fails → N/A — rule text; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
-- [ ] Logic: hook work reads "counts head <= base: yes" for each entry → N/A — measured with `hook_work.py --base origin/develop`, recorded in Verification
+- [x] Regression: a local module that only image code imports, one import away by a relative path or a `@/` or `~/` alias, gets no style prop, box or token-valued typed-value finding → `tests/test_ui_exempt_server_image.py::test_a_card_that_only_image_code_imports_is_image_code`
+- [x] A module that a screen also imports, by a relative path, an alias, a re-exporting index or a late `import()`, and a module two imports away stay judged; a test that imports the module does not count → `tests/test_ui_exempt_server_image.py::test_a_card_that_a_screen_imports_is_still_judged` and `tests/test_ui_exempt_server_image.py::test_a_card_that_only_image_code_imports_is_image_code`
+- [x] Route handlers and image code keep the email rule for typed values → `tests/test_ui_exempt_server_image.py::test_server_and_image_code_keep_token_values_only`, which pins develop's behaviour with no code change
+- [x] Rule text: ui.md names route handlers, image code and image cards with the rules they skip → `tests/test_ui_exempt_kinds.py::test_each_exempt_kind_skips_the_checks_its_rule_sentence_names`, with server and image kinds; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
+- [x] Regression: a page whose only content is a canvas in an open shadow root of `flt-glass-pane` is not blank-main → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`
+- [x] A page whose only content is one canvas over half the viewport or more marks its record, and the look facts and the measure verdict say that the frame checks were not checked for a canvas app → `tests/test_ui_flash_guards.py::test_a_canvas_app_is_not_blank_and_its_frame_checks_are_not_checked`, with a small canvas and a canvas under text as near misses
+- [x] Constraint: the `ui_flash.py` change is the shadow-root media read and the canvas flag only; it may overlap that builder's edits of `sample` → N/A — a scope limit, not a behavior: `git diff origin/develop -- .hooks/ui_flash.py` shows only those lines
+- [x] Regression: the quick check fails a changed `AndroidManifest.xml` with `io.flutter.embedding.android.EnableImpeller` false, an `Info.plist` with `FLTEnableImpeller` false, a Linux runner that calls `fl_dart_project_set_enable_impeller` with `FALSE` and a Windows runner with `ImpellerSwitch::Disabled` → `tests/test_flutter_renderer.py::test_a_changed_platform_file_that_turns_impeller_off_fails`
+- [x] The value true, an opt-out inside a comment and an unchanged platform file pass; only the changed platform files are read → `tests/test_flutter_renderer.py::test_impeller_left_on_passes` and `tests/test_flutter_renderer.py::test_an_unchanged_platform_file_is_not_read`
+- [x] Rule text: ui-source.md names the Impeller opt-outs that the quick check fails → N/A — rule text; Writing Great Skills Reader pass, `tests/test_skill_links.py` and `biome ci .agents/skills`
+- [x] Logic: hook work reads "counts head <= base: yes" for each entry → N/A — measured with `hook_work.py --base origin/develop`, recorded in Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: develop c6239c58c passed CI (Hard Eng run 49023826525, Canary run 49023826586)
 Execution: one builder in this worktree, branch `feature/ui-source-screens` from `origin/develop` c6239c58c; plan rows, then failing tests, then the fixes; review through `challenge`; Complete with `--base origin/develop`; one PR into develop.
 
 ## Risks + recovery
@@ -95,12 +95,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on develop c6239c58c the regression cases fail (the image card gets a colour and a style-prop finding, the shadow-root canvas page gets blank-main, the four Impeller opt-outs pass the quick check); with the change, `tests/test_ui_exempt_server_image.py` 29 passed, `tests/test_ui_flash_guards.py` 25 passed and its canvas and blank cases 8 passed after the last fix, `tests/test_flutter_renderer.py`, `tests/test_ui_exempt_pdf_imports.py` and `tests/test_rule_proofs.py` passed, `tests/test_ui_exempt_kinds.py` with server and image kinds passed, `tests/test_ui_text_rows.py`, `tests/test_skill_links.py`, `tests/test_agent_doc_cases.py` and `tests/test_look_craft.py` passed; ruff, ruff format, pyrefly and Semgrep `performance.yaml` on the changed hooks clean; a starter app built with Flutter 3.50.2 (`flutter build web`) and measured with `browser measure` gave no findings and `canvas_app: true`; `hook_work.py --base origin/develop` on an installed project: pre-push, session and guard "counts head <= base: yes" with CPU inside the control band; stop, on a copy of that project with one branch commit, "counts head <= base: yes", CPU outside the band in one of two runs (head minus base -7.6 and +79.8 ms, control minus base +52.7 and +46.4 ms) while six other builders ran hook work on this Mac; `challenge --local` at 82dc4779e: clean; Complete against `origin/develop`: every gate passed
 E2E: N/A — check logic; the canvas test runs the real browser measure.
 Real service: N/A — no service call.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending
+Retro: the frame log and the Flutter web engine each worked as built; no test opened a page whose content sits in a shadow root. The canvas cases and the hand probe on a real Flutter build are that test now.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
