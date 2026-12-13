@@ -937,7 +937,7 @@ def checked_changes(
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
-    shipping = bool(SHIP_CLAIM.search(last_message(payload)))
+    shipping = SHIP_CLAIM.search(last_message(payload)) is not None
     building = None if shipping else stop_stage(root, set(changed))
     verified: JsonObject = {
         "base": base,

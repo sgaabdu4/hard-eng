@@ -383,6 +383,8 @@ def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | No
     from plans import STAGES, header_status, plan_files, plan_status
 
     paths = plan_files(root)
+    if not paths:
+        return None
     selected = [path for path in paths if str(path.relative_to(root)) in changed]
     try:
         carried = carried_by_steps(root, selected or paths, mid_build)
@@ -391,12 +393,14 @@ def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | No
             for path, text in carried.items()
             if plan_status(text) not in {None, "Complete"}
         }
+        if not active:
+            return None
         rest = [path for path, text in active.items() if not mid_build(text)]
         if rest and history:
             from plan_waits import inherited
 
             rest = sorted(set(rest) - inherited(root, rest))
-        if not active or rest:
+        if rest:
             return None
         return min(map(header_status, active.values()), key=STAGES.index)
     except (OSError, ValueError, KeyError):
