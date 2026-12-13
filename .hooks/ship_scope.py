@@ -318,6 +318,28 @@ def plan_scope(
         return None, "Deploy" if policy["delivery"] else "Merge"
 
 
+def resolve_scope(
+    root: Path,
+    plan: Path | None,
+    policy: ShippingPolicy,
+    fetch: Callable[[], _PullRequest],
+    infer: bool,
+) -> tuple[Path | None, str, _PullRequest]:
+    """Validate an explicit plan and its delivery target before calling the forge; when no plan is passed, fetch the pull request so a hotfix's waiver compares with its target before any judgment."""
+    if plan is not None:
+        resolved_plan, target = plan_target(root, plan)
+        if problem := target_problem(target, policy["delivery"]):
+            raise ShippingError(problem)
+        return resolved_plan, target, fetch()
+    pull = fetch()
+    resolved_plan, target = plan_scope(
+        root, None, policy, pull, hotfix_point(root, pull, policy["base"]), infer
+    )
+    if problem := target_problem(target, policy["delivery"]):
+        raise ShippingError(problem)
+    return resolved_plan, target, pull
+
+
 def plan_in(
     root: Path, base_sha: str | None, head_sha: str, files: list[dict[str, JsonValue]]
 ) -> str | None:
