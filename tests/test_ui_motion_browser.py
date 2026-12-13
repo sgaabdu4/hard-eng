@@ -251,29 +251,14 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
 def test_a_cross_origin_stylesheet_width_animation_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from functools import partial
-    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-    from threading import Thread
-
-    cdn = tmp_path / "cdn"
-    cdn.mkdir()
-    (cdn / "side.css").write_text(
+    (tmp_path / "side.css").write_text(
         "@keyframes side{from{width:80px}to{width:200px}}"
         ".side{animation:side 200ms ease-out forwards}"
-        "@media(prefers-reduced-motion:reduce){.side{animation:none}}"
     )
-    server = ThreadingHTTPServer(
-        ("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(cdn))
-    )
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        origin = f"http://localhost:{server.server_address[1]}"
-        body = f"<link rel=stylesheet href='{origin}/side.css'><aside class=side>Sidebar</aside>"
-        items = motion(tmp_path, site, browser, body, "")
-    finally:
-        server.shutdown()
-        server.server_close()
+    origin = site.replace("127.0.0.1", "localhost")
+    body = f"<link rel=stylesheet href='{origin}/side.css'><aside class=side>Sidebar</aside>"
+    css = "@keyframes side{from{opacity:0}to{opacity:1}}"
+    items = motion(tmp_path, site, browser, body, css)
     assert [(str(item["at"]), str(item["why"])) for item in items] == [
         ("Sidebar", "width")
     ]
@@ -291,7 +276,12 @@ OVERLAYS = (
     "<div role=menu class=menu style=top:580px>Folded menu<div style=max-height:0;overflow:hidden><div class=sub>Folded submenu</div></div></div>"
     "<div role=menu class=menu style='top:620px;height:40px;overflow:auto'>Scrolled menu<div style=height:200px></div><div class=sub>Far submenu</div></div>"
     "<div role=menu class=menu style='top:680px;width:120px;height:40px;overflow:auto'>Flyout menu<div class=sub style='position:absolute;left:100%;top:0'>Flyout submenu</div></div>"
+    "<div role=menu class=menu style='top:740px;width:120px;height:40px;overflow:auto;transform:scale(.8)'>Scaled flyout<div class=sub style='position:absolute;left:100%;top:0'>Scaled submenu</div></div>"
+    "<div role=menu class=menu style=top:800px>Fixed clip menu<div style=clip-path:inset(100%)><div class=sub style='position:fixed;top:20px;left:20px'>Clipped fixed</div></div></div>"
     "<div style='position:relative;height:0;overflow:hidden;border:1px solid #888'><div role=menu class=menu style=top:0>Hidden menu</div></div>"
+    "<div style='height:40px;overflow:auto;translate:0'><div role=menu style='position:fixed;top:200px'>Translated hidden</div></div>"
+    "<div style='height:40px;overflow:auto'><div role=tooltip style='position:fixed;top:200px;left:420px'><div class=sub>Escaped tooltip</div></div></div>"
+    "<div style='position:relative;animation:fadein .2s ease-out'><div role=menu class=menu style='top:10px;left:520px'>Anchored menu</div></div>"
     "<div class=fade-wrap><div role=dialog class=menu style=top:40px>Fading wrapped dialog</div></div>"
     "<div popover=manual id=p4 class=soft><div role=menu>Inner menu<div role=menu class=menu style=top:40px>Nested submenu</div></div></div>"
     "<div role=status>Saved<div popover=manual id=p3>Banner popover</div></div>"
@@ -315,12 +305,14 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     assert sorted(str(item["at"]) for item in found(record, "enter-motion")) == [
         "Banner popover",
         "Clipped menu",
+        "Fixed clip menu",
         "Flyout menu",
         "Folded menu",
         "Placed menu",
         "Plain menu",
         "Plain popover",
         "Renamed tip",
+        "Scaled flyout",
         "Scrolled menu",
         "Snapping menu",
         "Veiled menu",

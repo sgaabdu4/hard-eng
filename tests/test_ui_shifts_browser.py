@@ -23,6 +23,11 @@ CONTAINED = (
     "<button id=fab style=position:fixed;bottom:20px;right:20px>Contained note</button></article>"
     "<script>fab.onclick = () => { note.hidden = false; };</script>"
 )
+TRANSLATED = (
+    "<div id=note class=banner hidden>Note</div><article style=translate:0><p>Article text</p>"
+    "<button id=fab style=position:fixed;bottom:20px;right:20px>Translated note</button></article>"
+    "<script>fab.onclick = () => { note.hidden = false; };</script>"
+)
 BANNER = ".banner{height:80px;background:#eee}article{background:#f6f6f6;height:300px}"
 
 
@@ -58,6 +63,18 @@ def test_a_pressed_control_that_moves_in_the_shift_after_the_press_is_found(
     )
     assert [item["at"] for item in found(contained, "pressed-shift")] == [
         "Contained note"
+    ]
+    translated = measure_html(
+        tmp_path,
+        site,
+        browser,
+        TRANSLATED,
+        BANNER,
+        name="translated",
+        steps=[("click", "#fab")],
+    )
+    assert [item["at"] for item in found(translated, "pressed-shift")] == [
+        "Translated note"
     ]
 
 
