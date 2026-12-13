@@ -17,9 +17,7 @@ def _setup_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     init(root)
     (root / REGISTRY).parent.mkdir(parents=True, exist_ok=True)
-    (root / REGISTRY).write_text(
-        f"## {CHECKED_ID}\n\nChecked rule.\n\nProof: check\n"
-    )
+    (root / REGISTRY).write_text(f"## {CHECKED_ID}\n\nChecked rule.\n\nProof: check\n")
     (root / ".hooks").mkdir()
     for path in (SOURCE / ".hooks").glob("*.py"):
         (root / ".hooks" / path.name).write_bytes(path.read_bytes())

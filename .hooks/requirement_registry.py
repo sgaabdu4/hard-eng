@@ -418,15 +418,17 @@ def proof_rows(
                 f"{requirement} is not a checked rule; remove its RULE_PROOFS row"
             )
         if proof == "guidance":
-            body = bodies.get(requirement, definition) if bodies is not None else definition
+            body = (
+                bodies.get(requirement, definition)
+                if bodies is not None
+                else definition
+            )
             if not _has_labeled_line(body, NO_CHECK):
                 errors.append(
                     f"{requirement} needs a `{NO_CHECK} <what a check cannot see>` line"
                 )
             if not _has_labeled_line(body, EXAMPLE):
-                errors.append(
-                    f"{requirement} needs an `{EXAMPLE} <failure>` line"
-                )
+                errors.append(f"{requirement} needs an `{EXAMPLE} <failure>` line")
     return errors
 
 

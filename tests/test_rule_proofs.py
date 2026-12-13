@@ -68,7 +68,9 @@ def new_debt_file(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 def comment_block(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     root = project(tmp_path, {"README.md": "# App\n"})
     base = git(root, "rev-parse", "HEAD")
-    (root / "a.py").write_text("# first line of a block\n# second line of a block\nx = 1\n")
+    (root / "a.py").write_text(
+        "# first line of a block\n# second line of a block\nx = 1\n"
+    )
     return (root, base)
 
 

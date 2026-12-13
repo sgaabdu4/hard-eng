@@ -23,7 +23,9 @@ SKIP_RETRO = ("none", "n/a", "pending", "[todo:")
 def _normalize_kind(text: str) -> str:
     cleaned = LEADING_TAG.sub("", text.strip())
     head, colon, _ = cleaned.partition(":")
-    base = head if colon and 2 <= len(head.strip()) <= 40 and "/" not in head else cleaned
+    base = (
+        head if colon and 2 <= len(head.strip()) <= 40 and "/" not in head else cleaned
+    )
     compact = " ".join(NOISE.sub("", base.lower()).split()).strip(" .,:;-—–")
     return compact[:80]
 
