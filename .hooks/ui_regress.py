@@ -231,7 +231,14 @@ def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
     import shlex
 
     route, name = head.get("route"), shlex.quote(f"{stem}-base")
-    if head.get("steps") or head.get("viewport_height") not in (None, 900):
+    replay = head.get("replay")
+    if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
+        take = (
+            "run `python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` "
+            f"using a states file entry named {name} with the same steps, "
+            "with `--state <file>` when the page needs a sign-in"
+        )
+    elif head.get("steps") or head.get("viewport_height") not in (None, 900):
         take = (
             f"open {route} in a session at {head.get('width')} x {head.get('viewport_height')}, take the same steps "
             f"({', '.join(map(str, cast(list[object], head.get('steps') or [])))}), then run "

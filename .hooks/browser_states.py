@@ -10,9 +10,10 @@ from typing import NamedTuple
 
 STEP_VERBS = frozenset({"click", "wait"})
 ATTR_STEP = re.compile(
-    r"\[\s*([\w:-]+)\s*[~|^$*]?=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\]]+))"
+    r"\[\s*([^\s=~|^$*\]]+)\s*[~|^$*]?=\s*(?:\"((?:\\.|[^\"\\])*)\"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\s\]])+))"
 )
-QUOTED_TEXT = re.compile(r'"([^"]*)"|\'([^\']*)\'')
+QUOTED_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'')
+CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6}\s?|.)")
 
 
 class Page(NamedTuple):
@@ -112,10 +113,25 @@ def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) ->
         require(run_tool(tool, folder, session, *step))
 
 
+def _unescape_css(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        part = match.group(1)
+        if len(part) > 1 or part in "0123456789abcdefABCDEF":
+            try:
+                code = int(part.strip(), 16)
+                return chr(code) if 0 < code <= 0x10FFFF else "\ufffd"
+            except ValueError:
+                return part
+        return part
+
+    return CSS_ESCAPE.sub(replace, text) if "\\" in text else text
+
+
 def _secret_fragment(text: str) -> bool:
     from secret_text import is_secret_value, parse_url_safe
     from ui_measure import _secret_pair, recorded_route
 
+    text = _unescape_css(text)
     if not text:
         return False
     _, _, _, username, password, _ = parse_url_safe(text)
@@ -134,15 +150,16 @@ def _step_has_secret(target: str) -> bool:
     for match in ATTR_STEP.finditer(target):
         attr, q1, q2, bare = match.groups()
         value = q1 or q2 or bare or ""
-        if value and (is_secret_key((attr,)) or _secret_fragment(value)):
+        if value and (is_secret_key((_unescape_css(attr),)) or _secret_fragment(value)):
             return True
     for match in QUOTED_TEXT.finditer(target):
         if _secret_fragment(match.group(1) or match.group(2) or ""):
             return True
+    plain = _unescape_css(target)
     return (
-        recorded_route(target) != target
-        or is_secret_value(target)
-        or any(is_secret_value(word) for word in target.split())
+        recorded_route(plain) != plain
+        or is_secret_value(plain)
+        or any(is_secret_value(word) for word in plain.split())
     )
 
 
