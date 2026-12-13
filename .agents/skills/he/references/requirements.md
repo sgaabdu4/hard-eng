@@ -1,8 +1,10 @@
 # Requirements
 
-Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID, a `Proof: check` rule without an enforcing source and a test that name it, a `Proof: guidance` rule without a skill or `AGENTS.md` link, a definition sentence copied into other Markdown, and a rule-file line that restates a `Proof: check` rule beyond a pointer.
+Each Hard Eng rule is defined once here, under a stable ID. Code, tests, skills and docs name the ID instead of restating the rule. `python3 .hooks/hard-eng.py check` fails on a repeated, unknown or retired ID; a `Proof: check` rule without an enforcing source and a test that name it; a `Proof: guidance` rule without a skill or `AGENTS.md` link; and a definition sentence copied into other Markdown.
 
-In Hard Eng itself (a checkout with no source record), `check` also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`), where each row names its check and a fixture whose refusal names the fix. It fails an `HE-` `Proof: guidance` rule with no `No check because:` or `Example:` line.
+In the full check, it also fails a rule-file clause naming a `Proof: check` ID with more than 5 non-ID words before the ID or any word after it besides another ID, `and` or `or`.
+
+In Hard Eng itself (a checkout with no source record), `check` also fails an `HE-` `Proof: check` rule with no row in `RULE_PROOFS` (`.hooks/requirement_registry.py`). Each row names its check and a fixture that the check refuses with text naming the fix. It fails an `HE-` `Proof: guidance` rule that lacks a non-empty `No check because:` line or a non-empty `Example:` failure line.
 
 A project may add its own rules as `REQ-` IDs in `docs/requirements.md`, in the same format. An ID is a prefix and parts joined by hyphens; each part holds only capital letters and digits. An `HE-` ID has one or more parts, and a `REQ-` ID has two or more. A test names an ID in its name string (JavaScript, Dart) or the first line of its docstring (Python). Never reuse an ID; a retired entry keeps its heading and holds only `Status: Retired — use <ID>`.
 
@@ -40,7 +42,7 @@ Proof: check
 
 A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges every changed source file. The full check judges every tracked source file and every new one that Git does not ignore, old code too, and the change that installs Hard Eng gets no exemption. Only generated output and `.agents/` are exempt. Fix each case at its cause, then remove the comment; never suppress it.
 
-In the full check, an added one-line comment that states a prose constraint (`do not remove`, `do not change`, `keep in sync`, `must match`, `must stay`) also fails; prove the constraint with a type, test or lint, then delete the comment.
+Write no comment by default; add a why-line only for a constraint that names, types or tests cannot carry. In the full check, an added comment that holds any of the constraint phrases `do not remove`, `do not change`, `keep in sync`, `must match` or `must stay` also fails; prove the constraint with a type, test or lint, then delete the comment.
 
 Proof: check
 
@@ -58,7 +60,7 @@ Proof: check
 
 ## HE-LIVING-DOCS
 
-The full check fails a core doc for a dead link, a removed name, a missing package script or make target, or a starter README. It fails a project's own skill for a link to a missing file or heading, or frontmatter that does not load. Fix the doc at the cause; there is no waiver.
+The full check fails a core doc for a dead link, a removed name, a missing package script, make target or Hard Eng command, or a starter README. It fails a project's own skill for a link to a missing file or heading, or frontmatter that does not load. Fix the doc at the cause; there is no waiver.
 
 - Lists = the lists live only in `.hooks/doc_checks.py`: `CORE_NAMES` holds the core doc names, `PLAN_FOLDERS` the plan folders at the repository root, `HISTORY_FOLDERS` the handover, decision record and changelog folders.
 - Dead link = the doc links a file the project lacks; links that this branch did not change count too. A listed file is one that Git tracks, or an untracked file that Git does not ignore. A link passes when it leads to:
@@ -66,14 +68,14 @@ The full check fails a core doc for a dead link, a removed name, a missing packa
   - a submodule, or a symbolic link whose target exists inside the repository;
   - a path that Git ignores.
 - Link base = a link that starts with a slash is read from the repository root. A link that leaves the repository fails. A rule file has its own link check (HE-LEAN-RULE-FILES).
-- Removed name = the doc names a path that the branch deleted or renamed, as a whole path or a bare file name in backticks. A link counts by the path it leads to from the folder of its doc. A backticked exported symbol or config key, or a CLI flag, removed from all remaining non-doc, non-test files fails too.
+- Removed name = the doc names a path that the branch deleted or renamed, as a whole path or a bare file name in backticks. A link counts by the path it leads to from the folder of its doc. A lowercase long CLI flag (`--...`, 3 or more characters), or a backticked config key or top-level exported symbol (Python, JS/TS, Rust, Dart, Swift or Go, 3 or more characters), fails too when this branch removes it and no remaining non-Markdown, non-test source or config file still holds it.
 - Not a removed name = a markdown file; a path in a plan folder or dot-folder; a path still on disk; a path that Git ignores; a bare name in backticks for a root file when another folder's file still has that name.
 - Git calls = the check reads the changes that the full check already holds. Its only git calls are `git check-ignore`, at most one for each pass: the removed-name pass after a doc names a removed file, the dead-link pass after a link misses.
 - Starter README = a README at the repository root, or beside a package manifest, that keeps two or more different lines copied word for word from a starter README. Generic lines (`generic:` in the data) count only when the same README also keeps a line of that starter's own. The lines and the starter versions live only in `.hooks/doc_starters.txt`; a maintainer refreshes the file by hand from the starter packages, and the check needs no network.
 - `--new` = a new project drops the README that its starter wrote:
   - the repository held no README of its own: drop it only if it keeps starter lines;
   - the repository held a README of any extension: always drop it, and the project's own README stays.
-- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. `hard-eng.py <command>` names a Hard Eng CLI command when `.hooks/hard-eng.py` exists. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding.
+- Script = a backticked `npm run <name>` or `pnpm run <name>`. The name is a script of the nearest `package.json` at or above the doc's folder, or of any below it. `yarn run` and `bun run` also start package programs, so the check does not read them. `make <target>` names a target of such a Makefile. No such manifest, or a Makefile with `include`, `$` or `%` in a target, gives no finding. `hard-eng.py <command>` names a Hard Eng CLI command when `.hooks/hard-eng.py` exists.
 - Project skill = a skill folder below `.agents/skills`, `.claude/skills` or `.codex/skills` that the source record does not list as installed. With no source record, the checkout is Hard Eng itself and has no project skill.
 - Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file and project skills are the exceptions.
 
@@ -137,7 +139,7 @@ Add a file, dependency, abstraction, configuration or stored state only for a cu
 
 No check because: whether a need is current and agreed lives in the request, not in the code.
 
-Example: adding a plugin registry and schema for one hardcoded adapter that no current request asked to vary.
+Example: adding a plugin registry and schema for one hardcoded adapter instead of calling that adapter directly.
 
 Proof: guidance
 
@@ -205,7 +207,7 @@ An agent that sends messages itself, not through unattended code, also stays und
 
 No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
 
-Example: a retry worker emails an alert on every failed tick with no per-period cap or deduplication key.
+Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
 
 Proof: guidance
 
@@ -236,6 +238,6 @@ Proof: check
 
 A rule file is an `AGENTS.md`, `AGENTS.override.md` or `CLAUDE.md` in any folder outside the folders that Hard Eng installs. Agents load it whole into every session, so it holds the rules for every task and one route for each topic: when to read it, and a link to the file that holds the detail. Sizes are the bytes on disk. A rule file that is a symbolic link counts the bytes of the file it leads to, and fails when it leads to no file that Git lists. A link to a folder of the repository that holds a rule file fails, because that file loads through the link and nothing measures it there. The full check fails a rule file whose own text holds more than 8,000 bytes. The one block between the `hard-eng` markers that Hard Eng writes at the start of the root `AGENTS.md` or `AGENTS.override.md` does not count; no other block counts out, and a block over 8,000 bytes fails. It fails the files that Codex loads together for a folder when they hold more than 32,768 bytes, because Codex drops the rest without a message: for each folder from the root down, that is the `AGENTS.override.md` when there is one and else the `AGENTS.md`, each counted whole with that block. It fails a link in the own text, or a reference definition line, that starts with `/` (also as `//`, or percent-encoded) or is a `file:` link, or whose real path is outside the repository, or leads to no tracked file, no new file that Git does not ignore and no folder of one; the repository folder itself passes. The Links row of rule-file.md lists the link forms the check reads. The quick and the full check fail an added line of an instruction file that holds a form current models over-apply; the Wording rows of rule-file.md list them. Review, not the check, judges whether an inline rule applies to every task, and how large a linked file may be. How to write and split one: [rule-file.md](../../writing-great-skills/references/rule-file.md).
 
-The full check also refuses a rule-file line that restates a `Proof: check` ID beyond a pointer, and refuses growth in the count of prose lines over 600 characters in a changed non-installed skill reference.
+In a rule file's own text, the full check also refuses a `; `- or `. `-separated clause naming a `Proof: check` ID with more than 5 non-ID words before it or any word after it besides another ID, `and` or `or`. In a changed skill reference outside the folders that Hard Eng installs, it also refuses adding more prose lines over 600 characters than the change removes.
 
 Proof: check
