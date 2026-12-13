@@ -101,6 +101,21 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
 
+    import sys
+
+    sys.modules.pop("positional_selectors", None)
+    clean_pw = (
+        'import { test } from "@playwright/test";\n'
+        "// keep stable locators only\n"
+        "const items = [1, 2];\n"
+        'test("ok", async ({ page }) => {\n'
+        "  await page.locator(\"[data-testid='save']\").click();\n"
+        "  void items;\n"
+        "});\n"
+    )
+    assert _hits("tests/e2e/clean.spec.ts", clean_pw) == []
+    assert "positional_selectors" not in sys.modules
+
 
 def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     ui_py = (
@@ -218,9 +233,9 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
     assert _hits("tests/e2e/tab.spec.ts", semantic_mouse) == []
 
     fixture_mouse = "def test_draw(tab) -> None:\n    tab.mouse.click(120, 45)\n"
-    assert [hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", fixture_mouse)] == [
-        "tests/test_canvas.py:2"
-    ]
+    assert [
+        hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", fixture_mouse)
+    ] == ["tests/test_canvas.py:2"]
 
     ui_dart = (
         "import 'package:flutter_test/flutter_test.dart';\n"
