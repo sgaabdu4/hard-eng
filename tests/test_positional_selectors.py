@@ -32,11 +32,22 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  await page.click("li:nth-child(2)");\n'
         '  await page.hover("li:nth-child(2)");\n'
         '  cy.contains("li:nth-child(2)", "Paid");\n'
+        '  cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
         '  cy.contains("li:nth-child(2)");\n'
+        '  cy.contains("li:nth-child(2)", options);\n'
+        '  cy.contains("li:nth-child(2)", /* opt */ { matchCase: false });\n'
+        '  driver.findElement(By.css("li:nth-child(2)"));\n'
         "  await page.locator('[data-selector=\"li:nth-child(2)\"]').click();\n"
+        "  await page.locator('[data-selector=\"table >> tr:nth-child(2)\"]').click();\n"
+        "  await page.locator('[data-selector=\\'Bob\\\\\\'s li:nth-child(2)\\']').click();\n"
         '  await page.locator("text=shop.price.x_discount__mutmut_1").click();\n'
         '  await page.locator("text=//cdn.example.test/reports/Q4[1].pdf").click();\n'
         '  await page.locator("text=Orders >> tr:nth-child(2)").click();\n'
+        "  await page.click(\n"
+        "    `li:nth-child(\n"
+        "      2\n"
+        "    )`\n"
+        "  );\n"
         '  await page.locator("tr", { hasText: "li:nth-child(2)" }).click();\n'
         '  const css = "<style>tr:nth-child(2) { color: red; }</style>";\n'
         "  const tpl = `<style>tr:nth-child(${row}) { display: none }</style>`;\n"
@@ -56,7 +67,12 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/orders.spec.ts:8",
         "tests/e2e/orders.spec.ts:9",
         "tests/e2e/orders.spec.ts:10",
+        "tests/e2e/orders.spec.ts:11",
         "tests/e2e/orders.spec.ts:15",
+        "tests/e2e/orders.spec.ts:21",
+        "tests/e2e/orders.spec.ts:23",
+        "tests/e2e/orders.spec.ts:24",
+        "tests/e2e/orders.spec.ts:25",
     ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
@@ -66,12 +82,21 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "def test_fixture_page(page, row: int) -> None:\n"
         '    page.locator(f"tr:nth-child({row})").click()\n'
         '    page.locator(r".Button_root__a1b2c").click()\n'
+        '    page.click(selector="li:nth-child(2)")\n'
+        '    page.hover(selector="li:nth-child(3)")\n'
+        '    driver.find_element(By.CLASS_NAME, "Button_root__a1b2c")\n'
+        '    driver.find_element(By.CLASS_NAME, "_card_9f8e7_14")\n'
+        "    page.locator(r\"[data-selector='Bob\\'s li:nth-child(2)']\").click()\n"
         '    page.locator("tr", has_text="li:nth-child(2)").click()\n'
     )
     py_found = _hits("tests/test_checkout.py", fixture_py)
     assert [hit.split(" ")[0] for hit in py_found] == [
         "tests/test_checkout.py:2",
         "tests/test_checkout.py:3",
+        "tests/test_checkout.py:4",
+        "tests/test_checkout.py:5",
+        "tests/test_checkout.py:6",
+        "tests/test_checkout.py:7",
     ]
 
     dart_web = (
@@ -97,6 +122,13 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     assert [
         hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", wdio_spec)
     ] == ["test/specs/orders.spec.ts:3", "test/specs/orders.spec.ts:4"]
+
+    cheerio_unit = (
+        'import { load } from "cheerio";\n'
+        'const $ = load("<xml/>", { xml: true });\n'
+        '$("invoice:nth-of-type(2)");\n'
+    )
+    assert _hits("tests/xml.test.ts", cheerio_unit) == []
 
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
@@ -126,13 +158,16 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         '    page.locator("(//button)[1]").click()\n'
         "    page.locator(\n"
         '        """xpath=//tr\n'
-        '        [2]"""\n'
+        "        [\n"
+        "          2\n"
+        '        ]"""\n'
         "    ).click()\n"
         '    page.goto("https://example.com/items[1]")\n'
         '    page.goto("//cdn.example.test/reports/Q4[1].pdf")\n'
         "    page.locator(\"xpath=//input[@name='items[1]']\").click()\n"
         "    page.locator(\"xpath=//section[@data-testid='orders']\").click()\n"
         '    driver.find_element(By.XPATH, "//tr[2]")\n'
+        '    table.find_element(By.XPATH, ".//tr[2]")\n'
         '    driver.find_element(By.LINK_TEXT, "li:nth-child(2)")\n'
         '    # page.locator("//div[1]")\n'
     )
@@ -142,13 +177,18 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
         "tests/e2e/test_orders.py:4",
         "tests/e2e/test_orders.py:5",
         "tests/e2e/test_orders.py:8",
-        "tests/e2e/test_orders.py:14",
+        "tests/e2e/test_orders.py:9",
+        "tests/e2e/test_orders.py:10",
+        "tests/e2e/test_orders.py:16",
+        "tests/e2e/test_orders.py:17",
     ]
     assert all("indexed XPath" in hit for hit in found)
 
-    dom_eval = 'document.evaluate("//tr[2]", document, null, 0, null);\n'
+    dom_eval = (
+        'document.evaluate(\n  `\n//tr[2]`,\n  document, null, 0, null\n);\n'
+    )
     assert [hit.split(" ")[0] for hit in _hits("tests/e2e/eval.spec.ts", dom_eval)] == [
-        "tests/e2e/eval.spec.ts:1"
+        "tests/e2e/eval.spec.ts:3"
     ]
 
     lxml_unit = (
@@ -202,7 +242,8 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "  await page.mouse\n"
         "    .click(220, 45);\n"
         "  await page.mouse.click(\n"
-        "    120,\n"
+        "    /* x */ 120,\n"
+        "    // y\n"
         "    45,\n"
         "  );\n"
         '  const mouseTab = page.getByRole("tab", { name: "Mouse" });\n'
@@ -219,9 +260,22 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
         "tests/e2e/login.spec.ts:5",
         "tests/e2e/login.spec.ts:7",
         "tests/e2e/login.spec.ts:9",
-        "tests/e2e/login.spec.ts:10",
+        "tests/e2e/login.spec.ts:11",
     ]
     assert all("mouse.click" in hit for hit in ts_found)
+
+    kw_mouse_py = (
+        "def test_kw(tab) -> None:\n"
+        "    tab.mouse.click(\n"
+        '        button="left",\n'
+        "        x=120,\n"
+        "        y=45,\n"
+        "    )\n"
+    )
+    assert [hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", kw_mouse_py)] == [
+        "tests/test_canvas.py:4",
+        "tests/test_canvas.py:5",
+    ]
 
     semantic_mouse = (
         'import { test } from "@playwright/test";\n'
