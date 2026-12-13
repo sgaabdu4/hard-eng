@@ -18,7 +18,8 @@ RULES_HEAD = "Rules the changed plans cite, each with the file that holds its te
 NOT_EXTRA = (
     " The bundle names the rules that the changed plans cite. A part that one of these "
     "rules requires is not extra work: judge it against the rule's text. Read each "
-    "cited rule's entry in the file named for it, and any file that entry links to."
+    "cited rule's entry in the file named for it, and any repository file that entry "
+    "links to."
 )
 OPEN_DIFF_BYTES = 32_000
 CLOSING_DIFF_BYTES = 20_000
