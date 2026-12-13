@@ -120,13 +120,26 @@ def test_a_delivery_target_with_more_words_fails_the_plan_check(
 def test_an_edited_complete_plan_with_no_delivery_target_fails_the_plan_check(
     runner: ModuleType, shipping_policy: ShippingPolicy
 ) -> None:
-    """Ship refuses a plan with no Delivery target, so Complete refuses it first; an unedited old plan keeps its old result."""
+    """Ship refuses a plan with no Delivery target, so Complete refuses it first; non-shipping repos, unedited plans, and pre-update plans keep their old result."""
+    from conftest import commit, init
     from plans import plan_stage
 
     root = runner.ROOT
     plan = root / "PLAN.md"
     assert "Delivery target" not in plan.read_text()
+    assert validate_plans(root, base="0" * 40, stage="Complete") == "Complete"
+    (root / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert validate_plans(root, base="0" * 40, stage="Complete") == "Complete"
     (root / "hard-eng.gates.json").write_text(json.dumps({"shipping": shipping_policy}))
     with pytest.raises(ValueError, match="one Delivery target: PR, Merge or Deploy"):
         validate_plans(root, base="0" * 40, stage="Complete")
     assert plan_stage(root, plan, set(), "0" * 40) == "Complete"
+    old = root / "pre-update"
+    init(old)
+    (old / "PLAN.md").write_text(plan.read_text())
+    (old / "hard-eng.gates.json").write_text(json.dumps({"shipping": shipping_policy}))
+    commit(old, "finish complete plan before update")
+    (old / ".hooks").mkdir()
+    (old / ".hooks/hard-eng-source.json").write_text('{"revision": "1"}\n')
+    commit(old, "Update Hard Eng")
+    assert plan_stage(old, old / "PLAN.md", {"PLAN.md"}, "0" * 40) == "Complete"
