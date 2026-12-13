@@ -303,6 +303,8 @@ def _is_pointer_clause(clause: str, start: int, end: int, all_ids: set[str]) -> 
 def _line_restatements(
     name: str, number: int, line: str, checked: set[str], all_ids: set[str]
 ) -> list[str]:
+    if DEFINITION.match(line):
+        return []
     flagged: set[str] = set()
     hits: list[str] = []
     from requirement_registry import REQUIREMENT_ID
@@ -485,53 +487,37 @@ def _is_skill_reference(root: Path, name: str) -> bool:
     return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
 
 
-def _base_text(root: Path, base: str, name: str) -> str | None:
-    import subprocess
-
-    from project_files import GIT_LISTING
-
-    spec = f"{base}:{name}"
-    shown = subprocess.run(
-        [*GIT_LISTING, "show", spec],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+def _reconstruct_old_text(
+    new_text: str,
+    added_lines: list[tuple[int, str]],
+    removed_lines: list[tuple[int, str]],
+) -> str:
+    added_nums = {num for num, _ in added_lines}
+    unchanged = [
+        line
+        for num, line in enumerate(new_text.splitlines(), 1)
+        if num not in added_nums
+    ]
+    removed_map = dict(removed_lines)
+    if not unchanged and not removed_map:
+        return ""
+    kept = iter(unchanged)
+    total = len(unchanged) + len(removed_map)
+    return "\n".join(
+        removed_map[num] if num in removed_map else next(kept, "")
+        for num in range(1, total + 1)
     )
-    if shown.returncode == 0:
-        return shown.stdout
-    renamed = subprocess.run(
-        [*GIT_LISTING, "diff", "--name-status", "--diff-filter=R", "-M", base],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if renamed.returncode != 0:
-        return None
-    for row in renamed.stdout.splitlines():
-        parts = row.split("\t")
-        if len(parts) == 3 and parts[2] == name:
-            old_spec = f"{base}:{parts[1]}"
-            prior = subprocess.run(
-                [*GIT_LISTING, "show", old_spec],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            return prior.stdout if prior.returncode == 0 else None
-    return None
 
 
 def long_reference_hits(
     root: Path,
     texts: dict[str, str],
     changed: set[str] | None,
-    base: str | None = None,
+    added: dict[str, list[tuple[int, str]]] | None = None,
+    removed: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
-    if not changed:
+    if not changed or added is None:
         return []
     candidates = [
         name
@@ -554,15 +540,11 @@ def long_reference_hits(
         ]
         if not new_long:
             continue
-        old_text = _base_text(root, base, name) if base else None
-        old_count = (
-            sum(
-                1
-                for _, line in prose_lines(old_text)
-                if len(line) > REFERENCE_LINE_CHARS
-            )
-            if old_text is not None
-            else 0
+        old_text = _reconstruct_old_text(
+            texts[name], added.get(name, []), (removed or {}).get(name, [])
+        )
+        old_count = sum(
+            1 for _, line in prose_lines(old_text) if len(line) > REFERENCE_LINE_CHARS
         )
         if len(new_long) > old_count:
             hits += [

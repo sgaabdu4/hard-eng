@@ -149,25 +149,31 @@ def slash_comment_lines(
     return found
 
 
-def shell_code(line: str, quote: str | None) -> tuple[str, set[int], str | None]:
+def shell_code(
+    line: str, quote: str | None, sub: list[str | None] | None = None
+) -> tuple[str, set[int], str | None]:
     """The line before any comment, its quoted positions and the quote still open."""
-    code, quoted, escaped = "", set(), False
-    for character in line:
-        if (
-            quote is None
-            and character == "#"
-            and (not code or code[-1].isspace() or code[-1] in ";|&()")
-        ):
+    code, quoted, escaped, dollar = "", set(), False, False
+    for i, ch in enumerate(line):
+        if quote is None and ch == "#" and (not code or code[-1] in " \t;|&\n()"):
             break
+        prev, dollar = dollar, False
         if escaped:
             escaped = False
-        elif character == "\\" and quote != "'":
+        elif ch == "\\" and quote != "'":
             escaped = True
-        elif character in "\"'" and quote in {None, character}:
-            quote = None if quote else character
+        elif sub is not None and prev and ch == "(" and line[i : i + 2] != "((":
+            sub.append(quote)
+            quote = None
+        elif sub and quote is None and ch in "()":
+            quote = sub.pop() if ch == ")" else (sub.append(None) or None)
+        elif ch in "\"'" and quote in {None, ch}:
+            quote = None if quote else ch
+        elif ch == "$" and quote != "'":
+            dollar = True
         if quote is not None:
             quoted.add(len(code))
-        code += character
+        code += ch
     return code, quoted, quote
 
 
@@ -176,6 +182,7 @@ def hash_comment_lines(lines: list[str], trailing: bool = False) -> dict[int, st
     found: dict[int, str] = {}
     heredocs: list[tuple[str, bool]] = []
     quote: str | None = None
+    subshells: list[str | None] = []
     for number, line in enumerate(lines, 1):
         if heredocs:
             delimiter, tabs = heredocs[0]
@@ -185,7 +192,7 @@ def hash_comment_lines(lines: list[str], trailing: bool = False) -> dict[int, st
         if quote is None and line.lstrip().startswith("#"):
             found[number] = line
             continue
-        code, quoted, quote = shell_code(line, quote)
+        code, quoted, quote = shell_code(line, quote, subshells)
         if trailing and len(code) < len(line):
             found[number] = line[len(code) :]
         quoted |= {i for m in ARITHMETIC.finditer(code) for i in range(*m.span())}
