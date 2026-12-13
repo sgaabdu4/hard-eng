@@ -318,10 +318,7 @@ def _screen_change(root: Path, patterns: list[str]) -> Callable[[Commit], str | 
                     Change(
                         name,
                         "\n".join(touch.patch) or None,
-                        (root / name).read_text(errors="replace")
-                        if name.endswith((".dart", ".swift"))
-                        and (root / name).is_file()
-                        else None,
+                        reader(name) if name.endswith((".dart", ".swift")) else None,
                         read=reader,
                     )
                 )

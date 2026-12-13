@@ -391,7 +391,7 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -
     judge = old_finder(root, root, lambda: base)
     assert judge(record) is None
     pull = SimpleNamespace(body="", head_sha=head)
-    keep_captures(root, pull, {look.sha256(after)}, [], [], "")
+    keep_captures(root, pull, {look.sha256(after)}, [], "")
     with captures_from(kept_captures(root, head)):
         assert judge(record) is None
 
