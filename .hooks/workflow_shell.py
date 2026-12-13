@@ -254,25 +254,27 @@ def _op_continuation_cut(line: str) -> tuple[int, str] | None:
 
 
 def _has_open_quote(line: str) -> bool:
-    quote, index = "", 0
+    quote, index, word_open = "", 0, False
     while index < len(line):
         char = line[index]
         if quote == "'":
-            quote = "" if char == "'" else quote
+            quote, word_open = ("" if char == "'" else quote), True
         elif quote == '"':
             if char == "\\" and index + 1 < len(line):
                 index += 2
                 continue
-            quote = "" if char == '"' else quote
+            quote, word_open = ("" if char == '"' else quote), True
         elif char == "\\" and index + 1 < len(line):
-            index += 2
+            index, word_open = index + 2, True
             continue
-        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+        elif char == "#" and not word_open:
             nl = line.find("\n", index)
-            index = len(line) if nl < 0 else nl + 1
+            index, word_open = (len(line) if nl < 0 else nl + 1), False
             continue
         elif char in {"'", '"'}:
-            quote = char
+            quote, word_open = char, True
+        else:
+            word_open = not (char.isspace() or _is_shell_op_at(line, index))
         index += 1
     return bool(quote)
 

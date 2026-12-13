@@ -163,7 +163,11 @@ def language_filter(args: Namespace) -> LanguageFilter:
     return LanguageFilter(tuple(args.only_language), tuple(args.skip_language))
 
 
-def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Group]:
+def language_groups(
+    groups: list[Group],
+    languages: LanguageFilter,
+    all_groups: list[Group] | None = None,
+) -> list[Group]:
     """Groups of the chosen languages; a group kept by `only` keeps the lockfiles and depended-on generated gates of folders above it."""
     only, skip = languages
     if not only and not skip:
@@ -175,22 +179,19 @@ def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Grou
 
     kept = [group for group in groups if chosen(group)]
     paths = [PurePosixPath(group["path"]) for group in kept]
-    has_gen = any(c.get("role") == "generated" for g in groups for c in g["checks"])
     reach: dict[str, set[str]] = {}
-    if only and has_gen:
+    if only and any(c.get("role") == "generated" for g in groups for c in g["checks"]):
         from dependency_graph import reachable
 
-        reach = reachable([g for g in groups if "depends_on" in g])
+        reach = reachable([g for g in (all_groups or groups) if "depends_on" in g])
     result: list[Group] = []
     for group in groups:
         if chosen(group):
             result.append(group)
         elif only and any(PurePosixPath(group["path"]) in p.parents for p in paths):
-            roles = {"lockfiles"}
-            if any(group["path"] in reach.get(k["path"], ()) for k in kept):
-                roles.add("generated")
-            prereqs = [g for g in group["checks"] if g.get("role") in roles]
-            if prereqs:
+            gen = any(group["path"] in reach.get(k["path"], ()) for k in kept)
+            roles = {"lockfiles", "generated"} if gen else {"lockfiles"}
+            if prereqs := [g for g in group["checks"] if g.get("role") in roles]:
                 result.append({**group, "checks": prereqs})
     names = ", ".join(group["path"] for group in result) or "none"
     print(f"Language filter: checking {names}")
@@ -302,7 +303,7 @@ def impact_outputs(
     ]
     with redirect_stdout(sys.stderr):
         selected = affected_groups(root, groups, base)
-        needed = language_groups(selected, languages)
+        needed = language_groups(selected, languages, groups)
         if shard is not None:
             from shards import shard_groups
 

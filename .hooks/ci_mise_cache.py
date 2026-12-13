@@ -141,7 +141,7 @@ def proven_outputs(
             from tool_setup import required_native_packages
 
             with redirect_stdout(sys.stderr), suppress(OSError, ValueError):
-                needed = language_groups(selected, languages)
+                needed = language_groups(selected, languages, groups)
                 if shard is not None:
                     from shards import shard_groups
 

@@ -1,4 +1,5 @@
 import posixpath
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock
@@ -571,7 +572,7 @@ def test_snapshot_replaces_legacy_dart_symlink_and_preserves_project_hooks(
     monkeypatch.setattr(ship_actions, "git", git_spy)
     with ship_actions.snapshot(clean, clean_rev, env):
         pass
-    assert git_spy.call_count == 2
+    assert git_spy.call_count == 1
 
 
 def test_prepare_checkout_initializes_submodule_before_copying_native_config(
@@ -776,6 +777,7 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
                 "lib/.env.imported.dart\n"
                 "lib/.env.g.dart\n"
                 "lib/.env_routes.gr.dart\n"
+                ".dart_tool/\n"
                 "GoogleService-Info.plist\n"
             ),
             "pubspec.yaml": "name: app\n",
@@ -854,6 +856,8 @@ def _assert_clean_linked_snapshot_work(
     (linked / "ios/Runner/GoogleService-Info.plist").unlink()
     (linked / "lib/chained.dart").unlink()
     (linked / "lib/firebase_options.dart").unlink()
+    (linked / ".dart_tool").mkdir()
+    (linked / ".dart_tool/package_config.json").write_text("{}\n")
     env = ship_actions.snapshot_environment(linked)
     git_spy = Mock(wraps=ship_actions.git)
     monkeypatch.setattr(ship_actions, "git", git_spy)
@@ -863,6 +867,15 @@ def _assert_clean_linked_snapshot_work(
     with ship_actions.snapshot(linked, rev, env) as snap:
         assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
     assert git_spy.call_count == 2
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with (
+        pytest.raises(subprocess.CalledProcessError),
+        ship_actions.snapshot(linked, rev, env),
+    ):
+        pass
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    hook.chmod(0o755)
     sub = tmp_path / "sub"
     init(sub)
     _write_tree(sub, {"lib/target.dart": "const x = 1;\n"})
