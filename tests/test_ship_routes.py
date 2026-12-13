@@ -8,10 +8,12 @@ from pathlib import Path
 import challenge
 import push_text
 import pytest
+import ship_actions
 import ship_status
 import shipping
 from conftest import SOURCE, commit, default_policy, git, record_challenge
 from gate_config import JsonValue
+from test_dependency_versions import uv_lock
 from test_push_check import project
 from test_shipping import (
     _PR_URL,
@@ -189,6 +191,27 @@ def test_a_big_hotfix_with_no_plan_is_refused(
     pull = _route_pull(fixture, "hotfix/repair", "main", 3)
     with pytest.raises(shipping.ShippingError, match="big change needs a plan"):
         _ship(monkeypatch, fixture, pull)
+
+
+def test_a_version_only_hotfix_is_judged_against_its_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = develop_policy(tmp_path, "hotfix/bump", big=False)
+    (fixture.root / "uv.lock").write_text(uv_lock("0.28.0"))
+    develop = commit(fixture.root, "lock on both branches").strip()
+    (fixture.root / "fixed.txt").write_text("an earlier hotfix\n")
+    main = commit(fixture.root, "earlier hotfix, not yet on develop").strip()
+    (fixture.root / "uv.lock").write_text(uv_lock("0.28.1", digest="b"))
+    commit(fixture.root, "bump")
+    develop_with_hooks(fixture, develop)
+    git(fixture.root, "update-ref", "refs/remotes/origin/main", main)
+    shipment = _ship(
+        monkeypatch, fixture, _route_pull(fixture, "hotfix/bump", "main", 1)
+    )
+    assert (shipment.plan, shipment.method) == (None, "merge")
+    ship_actions.pass_review(shipment)
+    record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
+    assert record["result"] == "passed"
 
 
 def test_a_hotfix_over_the_commit_limit_is_refused(
