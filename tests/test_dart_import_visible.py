@@ -718,6 +718,27 @@ def test_same_package_relative_package_rewrite_and_plan_order(tmp_path: Path) ->
     assert manifest_fetches == 1
 
 
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _init_dart_repo(repo: Path, rel_path: str, initial_text: str) -> tuple[Path, str]:
+    (repo / rel_path).parent.mkdir(parents=True)
+    (repo / "pubspec.yaml").write_text(
+        "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"
+    )
+    screen = repo / rel_path
+    screen.write_text(initial_text)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    return screen, _git(repo, "rev-parse", "HEAD")
+
+
 def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -> None:
     import plan_order
 
@@ -725,32 +746,15 @@ def test_plan_order_resolves_package_at_commit_and_keeps_hunks(tmp_path: Path) -
     old_rel = "import 'widgets/app_switch.dart';\n" + WIDGET_BODY
     new_pkg = "import 'package:app/shared/app_switch.dart';\n" + WIDGET_BODY
     repo = tmp_path / "repo"
-    (repo / "lib/features/settings").mkdir(parents=True)
-    (repo / "pubspec.yaml").write_text(
-        "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n"
-    )
-    screen = repo / rel_path
-    screen.write_text(new_pkg)
-
-    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-        )
-
-    run_git("init", "-b", "main")
-    run_git("config", "user.name", "Test")
-    run_git("config", "user.email", "test@example.com")
-    run_git("add", ".")
-    run_git("commit", "-m", "base")
-    base = run_git("rev-parse", "HEAD").stdout.strip()
+    screen, base = _init_dart_repo(repo, rel_path, new_pkg)
     screen.write_text(old_rel)
-    run_git("add", rel_path)
-    run_git("commit", "-m", "convert package import to relative")
+    _git(repo, "add", rel_path)
+    _git(repo, "commit", "-m", "convert package import to relative")
     (repo / "pubspec.yaml").write_text(
         "name: renamed_app\ndependencies:\n  flutter:\n    sdk: flutter\n"
     )
-    run_git("add", "pubspec.yaml")
-    run_git("commit", "-m", "rename package")
+    _git(repo, "add", "pubspec.yaml")
+    _git(repo, "commit", "-m", "rename package")
     commits = plan_order.read_history(repo, base, {rel_path})
     assert len(commits) == 1
     assert plan_order._screen_change(repo, ["lib/**"])(commits[0]) is None
@@ -851,28 +855,15 @@ def test_conditional_prefix_swap_quoted_yaml_and_two_commit_move(
     assert quoted_vis == []
 
     repo = tmp_path / "two_moves"
-    (repo / "lib/features/settings").mkdir(parents=True)
-    (repo / "pubspec.yaml").write_text("name: app\n")
-    screen = repo / rel_path
-    screen.write_text("import 'v1/app_switch.dart';\n" + WIDGET_BODY)
-
-    def run_git(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-        )
-
-    run_git("init", "-b", "main")
-    run_git("config", "user.name", "Test")
-    run_git("config", "user.email", "test@example.com")
-    run_git("add", ".")
-    run_git("commit", "-m", "base")
-    base = run_git("rev-parse", "HEAD").stdout.strip()
+    screen, base = _init_dart_repo(
+        repo, rel_path, "import 'v1/app_switch.dart';\n" + WIDGET_BODY
+    )
     screen.write_text("import 'v2/app_switch.dart';\n" + WIDGET_BODY)
-    run_git("add", rel_path)
-    run_git("commit", "-m", "move 1")
+    _git(repo, "add", rel_path)
+    _git(repo, "commit", "-m", "move 1")
     screen.write_text("import 'v3/app_switch.dart';\n" + WIDGET_BODY)
-    run_git("add", rel_path)
-    run_git("commit", "-m", "move 2")
+    _git(repo, "add", rel_path)
+    _git(repo, "commit", "-m", "move 2")
     commits = plan_order.read_history(repo, base, {rel_path})
     assert len(commits) == 2
     shown = plan_order._screen_change(repo, ["lib/**"])
