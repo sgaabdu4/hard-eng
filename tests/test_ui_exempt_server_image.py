@@ -175,6 +175,10 @@ def test_a_card_that_only_image_code_imports_is_image_code(
                 'import { ShareCard } from "./shareCard";\n'
                 "test('card', () => expect(ShareCard).toBeTruthy());\n"
             ),
+            "app/docs.tsx": (
+                'const ref = "../components/metadata/shareCard";\n'
+                'export default () => <a>{String("../components/metadata/shareCard")}{ref}</a>;\n'
+            ),
         }
     )
     assert screen_findings(project(tmp_path, files), CARD) == []
@@ -230,6 +234,22 @@ CARD_STAYS_JUDGED = {
         "app/index.astro": (
             '---\nimport { ShareCard } from "../components/metadata/shareCard";\n---\n'
             "<ShareCard />\n"
+        )
+    },
+    "a-screen-requires-it": image_route("../components/metadata/shareCard")
+    | {
+        "app/page.tsx": (
+            'const { ShareCard } = require("../components/metadata/shareCard");\n'
+            "export default () => <ShareCard />;\n"
+        )
+    },
+    "a-screen-imports-it-for-side-effects": image_route(
+        "../components/metadata/shareCard"
+    )
+    | {
+        "app/page.tsx": (
+            'import "../components/metadata/shareCard";\n'
+            "export default () => <main>Hi</main>;\n"
         )
     },
 }

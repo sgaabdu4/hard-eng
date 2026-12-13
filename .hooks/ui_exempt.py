@@ -39,7 +39,6 @@ def import_forms(module: str) -> list[re.Pattern[str]]:
 
 PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
-MODULE_SPEC = r"(?m)(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['\"`](?P<module>[^'\"`]+)['\"`]"
 IMPORTER_SUFFIXES = (*SCRIPT_SUFFIXES, ".astro")
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
@@ -145,6 +144,36 @@ def module_stem(name: str) -> str:
     return (stem if suffix in SCRIPT_SUFFIXES else name).removesuffix("/index")
 
 
+def _ends_word(text: str, word: str) -> bool:
+    return text.endswith(word) and (
+        len(text) == len(word)
+        or not (text[-len(word) - 1].isalnum() or text[-len(word) - 1] == "_")
+    )
+
+
+def _import_prefix(before: str) -> bool:
+    head = before.rstrip()
+    if _ends_word(head, "from"):
+        return True
+    if head.endswith("("):
+        callee = head[:-1].rstrip()
+        return _ends_word(callee, "import") or _ends_word(callee, "require")
+    return (
+        len(head) < len(before)
+        and head.endswith("import")
+        and not head[:-6].rpartition("\n")[2].strip()
+    )
+
+
+def _module_specs(code: str) -> list[str]:
+    return [
+        module
+        for hit in COMMENT.finditer(code)
+        if (module := hit[0][1:-1]).startswith((".", "@/", "~/"))
+        and _import_prefix(code[: hit.start()])
+    ]
+
+
 def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
     """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held script whose path ends with the rest; a test that imports one does not count."""
     scripts = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
@@ -162,20 +191,17 @@ def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
         if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
             continue
         folder = posixpath.dirname(name)
-        for hit in re.finditer(MODULE_SPEC, code_of(texts[name])):
-            module = hit["module"]
+        for module in _module_specs(code_of(texts[name])):
             if module.startswith("."):
                 path = posixpath.normpath(posixpath.join(folder, module))
                 targets = texts.keys() & module_files(path)
-            elif module.startswith(("@/", "~/")):
+            else:
                 rest = module_stem(module[2:])
                 targets = {
                     held
                     for stem, held in by_last.get(rest.rpartition("/")[2], [])
                     if stem == rest or stem.endswith(f"/{rest}")
                 }
-            else:
-                continue
             for target in targets:
                 importers.setdefault(target, set()).add(name)
     return frozenset(
