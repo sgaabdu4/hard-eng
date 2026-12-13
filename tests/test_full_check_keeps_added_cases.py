@@ -7,7 +7,22 @@ from pathlib import Path
 import comments
 import pytest
 from conftest import commit, git, init
-from switch_off_forms import RETRY_FORMS, RETRY_LINES, RUFF_FORMS, SWITCHES, TEST_FLAGS
+from switch_off_forms import (
+    ASSERTS,
+    COMMENT_BLOCKS,
+    JS_CHAINED_FORMS,
+    JS_CONDITIONAL_CALLERS,
+    JS_CONDITIONAL_FORMS,
+    PYRE_FORMS,
+    RETRY_FORMS,
+    RETRY_LINES,
+    RETRY_TABLES,
+    RUFF_FORMS,
+    SWIFT_DISABLED_CASES,
+    SWIFT_SWITCH_OFFS,
+    SWITCHES,
+    TEST_FLAGS,
+)
 
 FINDING = re.compile(r"([^\s;]+:\d+) (?:adds|holds) ([^;\n]+)")
 LOSS = re.compile(r"tests lose \d+ assertion lines net")
@@ -26,88 +41,13 @@ FORMS = [
     (".semgrepignore", "src/\n"),
 ]
 
-SWIFT_XCODE_FORMS = [
-    (
-        "ios/Runner/Box.swift",
-        "let a = 1\n// swift-format-" + "ignore: AlwaysUseLowerCamelCase\n",
-    ),
-    ("ios/RunnerTests/RunnerTests.swift", "let a = 1\ntry XCT" + 'Skip("later")\n'),
-    (
-        "ios/RunnerTests/RunnerTests.swift",
-        "let a = 1\n@Test(.dis" + 'abled("later")) func a() {}\n',
-    ),
-    (
-        "ios/RunnerTests/RunnerTests.swift",
-        "@Test(\n  .tags(.slow),\n  .dis"
-        + 'abled(\n    "reason"\n  )\n)\nfunc a() {}\n',
-    ),
-    (
-        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-        "let a = 1\n<Skipped" + "Tests>\n",
-    ),
-    (
-        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-        "let a = 1\n<Selected" + "Tests>\n",
-    ),
-    (
-        "ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
-        'let a = 1\nskipped = "YES"\n',
-    ),
-    ("ios/Runner.xctestplan", 'let a = 1\n"skippedTests" : [\n'),
-    ("ios/RunnerTests/Basic.swift", "@Test(.dis" + "abled())\nfunc a() {}\n"),
-    ("ios/RunnerTests/Suite.swift", "@Suite(.dis" + "abled(if: ready))\nstruct A {}\n"),
-    (
-        "ios/RunnerTests/Closes.swift",
-        '@Test("closes )", .dis' + 'abled("later"))\nfunc a() {}\n',
-    ),
-    ("ios/Runner/Comments.swift", "// first\n// second\nlet a = 1\n"),
-    ("ios/Runner/Docs.swift", "/// Opens.\n/// Twice.\nlet a = 1\n"),
-]
-
 EXTRA_FORMS = [
-    ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore\n"),
-    ("app.py", "ok = 1\nx = 1  # pyre-ig" + "nore[16]\n"),
-    ("app.py", "ok = 1\nx = 1  # pyre-fix" + "me[16]\n"),
-    *(
-        (name, f"{table}\nminversion = '8'\nre" + f"tries{sign}2\n")
-        for name, table, sign in (
-            ("pyproject.toml", "[tool.pytest.ini_options]", " = "),
-            ("pyproject.toml", "[tool.pytest]", " = "),
-            ("pyproject.toml", "[ tool.pytest.ini_options ]", " = "),
-            ("pytest.ini", "[pytest]", " = "),
-            ("pytest.ini", "[pytest]", ": "),
-            ("setup.cfg", "[tool:pytest]", " = "),
-            ("pytest.toml", "[pytest]", " = "),
-            (".pytest.toml", "[pytest]", " = "),
-            (".pytest.ini", "[pytest]", " = "),
-        )
-    ),
     ("pyproject.toml", "[tool.pytest.ini_options]\nre" + "runs = 2\n"),
     ("src/list.test.ts", "const run = flag ? it.sk" + "ip : it;\n"),
     ("src/list.ts", "it.sk" + "ip('x', () => {});\n"),
     ("test/page_test.dart", "test('t', () {}, ski" + "p: offset);\n"),
-    *(
-        ("a.test.ts", f"{caller}.{form}(cond)('s', () => {{}});\n")
-        for caller in ("it", "test", "describe")
-        for form in (
-            "to" + "do",
-            "to" + "doIf",
-            "fai" + "ling",
-            "fa" + "ils",
-            "i" + "f",
-            "run" + "If",
-        )
-    ),
-    *(
-        ("a.test.ts", f"{form}'s', () => {{}});\n")
-        for form in (
-            "test.concurrent.sk" + "ip(",
-            "it.concurrent.to" + "do(",
-            "describe.sequential.sk" + "ip(",
-            "describe.shuffle.on" + "ly(",
-            "test.concurrent.sequential.fix" + "me(",
-        )
-    ),
+    ("ios/Runner/Comments.swift", "// first\n// second\nlet a = 1\n"),
+    ("ios/Runner/Docs.swift", "/// Opens.\n/// Twice.\nlet a = 1\n"),
 ]
 
 
@@ -159,25 +99,49 @@ def _unique_path(index: int, name: str) -> str:
     return f"case_{index}/{name}"
 
 
-def test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcode_cases(
-    tmp_path: Path,
-) -> None:
-    """Every switch-off, retry config, comment block and Xcode/Swift form refused by the changed-file checks gets the same location and pattern from the full check."""
-    root = tmp_path / "repo"
-    init(root)
-    (root / "README.md").write_text("fixture\n")
-    commit(root, "baseline")
-    cases = [
+def _all_refusal_cases() -> list[tuple[str, str]]:
+    return [
         *((name, text) for name, text, _ in SWITCHES),
         *(("app.py", f"x = 1  {form}\n") for form, _ in RUFF_FORMS),
         *(("t.py", text) for text, line in TEST_FLAGS if line is not None),
         *((name, text) for name, text, _ in RETRY_FORMS),
         *((name, text) for name, text, line in RETRY_LINES if line is not None),
-        *SWIFT_XCODE_FORMS,
+        *(
+            (name, f"{table}\nminversion = '8'\nre" + f"tries{sign}2\n")
+            for name, table, sign in RETRY_TABLES
+        ),
+        *(("app.py", f"ok = 1\n{text}\n") for text, _ in PYRE_FORMS),
+        *(
+            ("a.test.ts", f"{caller}.{form}(cond)('s', () => {{}});\n")
+            for caller in JS_CONDITIONAL_CALLERS
+            for form in JS_CONDITIONAL_FORMS
+        ),
+        *(("a.test.ts", f"{form}'s', () => {{}});\n") for form in JS_CHAINED_FORMS),
+        *((name, f"let a = 1\n{line}\n") for name, line in SWIFT_SWITCH_OFFS),
+        *(
+            ("ios/RunnerTests/Suite.swift", text)
+            for text, flagged in SWIFT_DISABLED_CASES
+            if flagged
+        ),
+        *((name, text) for name, text, line in COMMENT_BLOCKS if line is not None),
         *EXTRA_FORMS,
     ]
-    placed: list[str] = []
-    for index, (name, text) in enumerate(cases):
+
+
+def test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcode_cases(
+    tmp_path: Path,
+) -> None:
+    """Every shared switch-off, retry, comment-block (including older blocks in touched files), and Xcode/Swift form gets the same location and pattern from the full check."""
+    root = tmp_path / "repo"
+    init(root)
+    old_block = "# written long ago\n# across two lines\nx = 1\n"
+    (root / "README.md").write_text("fixture\n")
+    (root / "touched.py").write_text(old_block)
+    commit(root, "baseline")
+    (root / "touched.py").write_text(old_block + "y = 2\n")
+
+    placed = ["touched.py"]
+    for index, (name, text) in enumerate(_all_refusal_cases()):
         target = _unique_path(index, name)
         placed.append(target)
         (root / target).parent.mkdir(parents=True, exist_ok=True)
@@ -193,42 +157,78 @@ def test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcod
 
 
 def test_full_check_matches_swift_and_push_range_assertion_loss(tmp_path: Path) -> None:
-    """Full check matches changed-file net assertion loss for Swift tests and branch push ranges."""
-    swift_root = tmp_path / "swift"
-    init(swift_root)
-    swift_test = swift_root / "ios/RunnerTests/RunnerTests.swift"
-    swift_test.parent.mkdir(parents=True)
-    swift_test.write_text(
-        "import XCTest\nfinal class T: XCTestCase {\n"
-        "  func testOpen() { XCTAssertEqual(1, 1) }\n}\n"
+    """Full check matches changed-file net assertion loss across Python, JS, Dart, Swift, deleted test files, and branch push ranges."""
+    loss_cases = [
+        *ASSERTS,
+        (
+            "ios/RunnerTests/RunnerTests.swift",
+            (
+                "import XCTest\nfinal class T: XCTestCase {\n"
+                "  func testOpen() { XCTAssertEqual(1, 1) }\n}\n"
+            ),
+        ),
+    ]
+    for index, (name, text) in enumerate(loss_cases):
+        root = tmp_path / f"loss_{index}"
+        init(root)
+        (root / name).parent.mkdir(parents=True)
+        (root / name).write_text(text)
+        commit(root, "baseline")
+        (root / name).write_text(
+            text.replace("assert g()\n", "")
+            .replace("expect(f()).toBe(1);", "f();")
+            .replace("expect(f(), 1);", "f();")
+            .replace("XCTAssertEqual(1, 1)", "_ = 1")
+        )
+        wanted = refused_findings(
+            lambda r=root: comments.validate_suppressions(r, "HEAD")
+        )
+        full = refused_findings(
+            lambda r=root: comments.validate_rules(r, "HEAD", True, True)
+        )
+        assert ("loss", "tests lose 1 assertion lines net") in wanted
+        assert wanted <= full
+
+    del_root = tmp_path / "deleted"
+    init(del_root)
+    (del_root / "tests").mkdir()
+    (del_root / "tests/test_a.py").write_text("def t():\n    assert f()\n")
+    commit(del_root, "baseline")
+    (del_root / "tests/test_a.py").unlink()
+    del_wanted = refused_findings(
+        lambda: comments.validate_suppressions(del_root, "HEAD")
     )
-    commit(swift_root, "baseline")
-    swift_test.write_text(
-        "import XCTest\nfinal class T: XCTestCase {\n  func testOpen() { _ = 1 }\n}\n"
+    del_full = refused_findings(
+        lambda: comments.validate_rules(del_root, "HEAD", True, True)
     )
-    swift_wanted = refused_findings(
-        lambda: comments.validate_suppressions(swift_root, "HEAD")
-    )
-    swift_full = refused_findings(
-        lambda: comments.validate_rules(swift_root, "HEAD", True, True)
-    )
-    assert ("loss", "tests lose 1 assertion lines net") in swift_wanted
-    assert swift_wanted <= swift_full
+    assert ("loss", "tests lose 1 assertion lines net") in del_wanted
+    assert del_wanted <= del_full
 
     push_root = tmp_path / "push"
     init(push_root)
     (push_root / "tests").mkdir()
     kept = "def test_kept():\n    assert a() == 1\n    assert b() == 2\n"
+    added = "def test_added():\n    assert c() == 3\n    assert d() == 4\n"
     (push_root / "tests/test_a.py").write_text(kept)
     commit(push_root, "baseline")
     git(push_root, "branch", "-M", "main")
     git(push_root, "switch", "-qc", "feature")
-    (push_root / "NOTES.md").write_text("notes\n")
-    pushed = commit(push_root, "unrelated push")
+    (push_root / "tests/test_new.py").write_text(added)
+    pushed = commit(push_root, "add branch test")
+    (push_root / "tests/test_new.py").unlink()
+    commit(push_root, "drop branch test")
+    assert (
+        refused_findings(lambda: comments.validate_suppressions(push_root, pushed))
+        == set()
+    )
+    assert (
+        refused_findings(lambda: comments.validate_rules(push_root, pushed, True, True))
+        == set()
+    )
     (push_root / "tests/test_a.py").write_text(
         kept.replace("    assert b() == 2\n", "")
     )
-    commit(push_root, "drop an assertion")
+    commit(push_root, "drop baseline assertion")
     push_wanted = refused_findings(
         lambda: comments.validate_suppressions(push_root, pushed)
     )
