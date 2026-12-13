@@ -99,13 +99,21 @@ def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
 
 
 @pytest.mark.parametrize(
-    "url", ["https://user:pass@example.com/", "https://example.com/?token=abc123"]
+    "url",
+    [
+        "https://user:pass@example.com/",
+        "https://example.com/?token=abc123",
+        "https://preview.example.com/?x-vercel-protection-bypass=opaque123",
+    ],
 )
 def test_a_url_with_a_password_or_a_secret_keeps_its_steps_but_no_url(
     tmp_path: Path, url: str
 ) -> None:
     from browser_states import Page, keep_replay, replay_page
+    from ui_measure import recorded_route
 
+    if "x-vercel-protection-bypass" in url:
+        assert recorded_route(url) == "https://preview.example.com/"
     image = tmp_path / "a-390.png"
     record = image.with_suffix(".json")
     record.write_text(json.dumps({"image": image.name}))
@@ -113,6 +121,37 @@ def test_a_url_with_a_password_or_a_secret_keeps_its_steps_but_no_url(
     assert json.loads(record.read_text())["replay"] == {"steps": STEPS}
     with pytest.raises(TypeError, match="no replay"):
         replay_page(str(record))
+
+
+def test_a_click_selector_with_a_signed_href_keeps_only_a_hash_and_keeps_states_apart(
+    tmp_path: Path,
+) -> None:
+    from browser_states import Page, keep_replay, replay_page
+    from ui_regress import _same_screen
+
+    first_img, second_img = tmp_path / "a-390.png", tmp_path / "b-390.png"
+    shared = {"route": "/invites", "width": 390, "steps": ["click"]}
+    for img, secret in ((first_img, "secret123"), (second_img, "other456")):
+        img.with_suffix(".json").write_text(json.dumps({"image": img.name, **shared}))
+        keep_replay(
+            [img],
+            Page(
+                img.stem,
+                "https://app.example.com/invites",
+                [["click", f'a[href="/invite?token={secret}"]']],
+            ),
+        )
+    first_raw = first_img.with_suffix(".json").read_text()
+    second_raw = second_img.with_suffix(".json").read_text()
+    assert "secret123" not in first_raw
+    assert "other456" not in second_raw
+    first_rec, second_rec = json.loads(first_raw), json.loads(second_raw)
+    assert "url" not in first_rec["replay"] and "steps" not in first_rec["replay"]
+    assert first_rec["replay"].get("steps_hash")
+    assert not _same_screen(first_rec, second_rec)
+    assert _same_screen(first_rec, {**first_rec})
+    with pytest.raises(TypeError, match="no replay"):
+        replay_page(str(first_img.with_suffix(".json")))
 
 
 def test_again_refuses_a_record_with_no_replay(
@@ -166,7 +205,10 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
 
     assert not _same_screen(invite, edit)
     assert _same_screen(invite, {**invite})
-    assert _same_screen(shared, edit)
+    assert not _same_screen(shared, edit)
+    assert not _same_screen(edit, shared)
+    plain = {"route": "/team", "width": 390, "steps": []}
+    assert _same_screen(plain, {**plain, "replay": {"url": "u", "steps": []}})
 
 
 def test_each_tool_step_runs_in_its_own_process_group(
