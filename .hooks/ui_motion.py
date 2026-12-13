@@ -36,10 +36,11 @@ const veil = document.getElementById("hard-eng-veil");
 if (veil) veil.remove();
 try {
 HIDE_JS
+SHOWN_JS
 KEYFRAMES_JS
 const MOVES = /^(transform|translate|scale|rotate)$/;
 const found = [], seen = new Set();
-const judged = (el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest("[role=status],[role=progressbar],[aria-busy=true],[data-hard-eng-frame],iframe,frame");
+const judged = (el) => shown(el) && !frameBox(el) && !el.closest("[role=status],[role=progressbar],[aria-busy=true]");
 const nameOf = (el) => { const t = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " "); return t ? Array.from(hide(t).slice(0, 60)).slice(0, 30).join("") : el.tagName.toLowerCase(); };
 const report = (el) => { const at = nameOf(el); if (!seen.has(at)) { seen.add(at); found.push({ rule: "motion-guard", at, why: "reduced" }); } };
 for (const el of document.body.querySelectorAll("*")) {
@@ -104,7 +105,7 @@ const guard = [...document.styleSheets].some((sheet) => { try { return guarded(s
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
 const entering = (root) => [root, ...root.querySelectorAll("*")].some((n) => {
-  if (!n.checkVisibility({ visibilityProperty: true })) return false;
+  if (!alive(n)) return false;
   const s = getComputedStyle(n);
   const spans = s.animationDuration.split(",").map((d) => seconds(d.trim()));
   if (s.animationName.split(",").some((name, i) => name.trim() !== "none" && spans[i % spans.length] > 0 && [...(frameProps.get(name.trim()) || (unreadSheets ? ["opacity"] : []))].some((p) => ENTRY.test(p)))) return true;
@@ -174,11 +175,14 @@ def motion_script() -> str:
 def reduced_motion(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
     """The elements that still move with reduced motion on; the page keeps its colour scheme, and a page that has reduced motion on already is read as it is. It runs before the measure script, whose wait lets an animation that the restored setting starts again end before the page is read and shot."""
     from browser import HIDE_JS, eval_flags, require, run_tool
+    from ui_measure import SHOWN_JS
 
     dark, already = eval_flags(tool, folder, session, MEDIA_STATE)
     scheme = ["dark"] if dark else []
-    script = REDUCED_JS.replace("HIDE_JS", HIDE_JS).replace(
-        "KEYFRAMES_JS", KEYFRAMES_JS
+    script = (
+        REDUCED_JS.replace("HIDE_JS", HIDE_JS)
+        .replace("SHOWN_JS", SHOWN_JS)
+        .replace("KEYFRAMES_JS", KEYFRAMES_JS)
     )
     if not already:
         require(
