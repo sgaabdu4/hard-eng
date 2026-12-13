@@ -116,9 +116,14 @@ def worse_lines(
 
 
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
+    old, new = base.get("replay"), head.get("replay")
     return all(
         base.get(name) == head.get(name)
         for name in ("route", "width", "viewport_height", "steps")
+    ) and not (
+        isinstance(old, dict)
+        and isinstance(new, dict)
+        and old.get("steps") != new.get("steps")
     )
 
 

@@ -14,6 +14,7 @@ TAKING_FILES = frozenset(
         ".hooks/browser.py",
         ".hooks/browser_engine.py",
         ".hooks/browser_notes.py",
+        ".hooks/browser_states.py",
         ".hooks/ui_measure.py",
         ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",
