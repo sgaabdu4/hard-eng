@@ -41,7 +41,6 @@ CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
 )
-SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -674,46 +673,6 @@ def look_problem(
     )
 
 
-def _surface_items(tail: str) -> list[str]:
-    items: list[str] = []
-    start = i = 0
-    while i < len(tail):
-        if tail[i] == "`":
-            if (end := tail.find("`", i + 1)) < 0:
-                return []
-            i = end + 1
-            continue
-        if tail[i] == "," or tail[i].isspace():
-            rest = tail[i + 1 :].lstrip()
-            has_and = rest.startswith("and") and rest[3:4].isspace()
-            if tail[i] == "," or has_and:
-                items.append(tail[start:i])
-                start = i = len(tail) - len(rest[3:].lstrip()) if has_and else i + 1
-                continue
-        i += 1
-    return [*items, tail[start:]]
-
-
-def surface_routes(plan_text: str) -> list[str]:
-    """The route at the start of each item of the plan's `Surface:` line, or an empty list."""
-    found = SURFACE_LINE.search(reference_section(plan_text))
-    routes: list[str] = []
-    for item in _surface_items(found[1]) if found else ():
-        if not (text := item.strip()):
-            continue
-        if text.startswith("rendered by"):
-            break
-        if text[0] == "`":
-            token = (text[1:].partition("`")[0].strip().split(maxsplit=1) or [""])[0]
-        else:
-            token = text.split(maxsplit=1)[0].rstrip(".,:")
-            while token.endswith(")") and token.count(")") > token.count("("):
-                token = token[:-1].rstrip(".,:")
-        if token.startswith("/"):
-            routes.append(token)
-    return routes
-
-
 def evidence_problem(
     root: Path,
     head: str,
@@ -845,6 +804,13 @@ def ship_problem(
     pr_files = {str(item["filename"]) for item in files}
     reference = reference_section(plan_text)
     visual = reference and not NOT_APPLICABLE.match(reference)
+    from ui_plan_owner import surface_routes_or_problem
+
+    routes, surface_error = (
+        surface_routes_or_problem(plan_text) if visual else (None, None)
+    )
+    if surface_error:
+        return surface_error
     verified_digest = plan_digest if plan_rel and plan_rel in pr_files else ""
     point = merge_base(root, base_ref, head=head, base_sha=base_sha)
     return evidence_problem(
@@ -853,7 +819,7 @@ def ship_problem(
         body,
         after,
         visible,
-        surface_routes(plan_text) if visual else None,
+        routes,
         plan_rel,
         verified_digest,
         point if count_reads else None,

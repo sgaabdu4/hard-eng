@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import shipping
+import ui_plan_owner
 import ui_proof
 from test_shipping import patch_remote_tip
 from test_ui_quality import full_ship, ready
@@ -231,7 +232,7 @@ LONG_SURFACE = (
 
 def test_a_long_surface_line_returns_exactly_its_routes() -> None:
     plan = f"## ux_reference\n\nResult: Passed\n{LONG_SURFACE}\nBefore: none\n"
-    assert ui_proof.surface_routes(plan) == [
+    assert ui_plan_owner.surface_routes(plan) == [
         "/work/calls",
         "/work/people",
         "/work/items/[itemId]/preview",
@@ -270,7 +271,7 @@ def test_a_surface_line_gives_every_route_after_a_description_and_inside_backtic
     surface: str, routes: list[str]
 ) -> None:
     plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
-    assert ui_proof.surface_routes(plan) == routes
+    assert ui_plan_owner.surface_routes(plan) == routes
 
 
 @pytest.mark.parametrize(
@@ -289,7 +290,7 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
     captured: str, off: bool
 ) -> None:
     plan = f"## ux_reference\n\n{LONG_SURFACE}\n"
-    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
 
 
 @pytest.mark.parametrize(
@@ -307,7 +308,7 @@ def test_a_capture_of_a_listed_hash_route_passes_and_other_hash_screens_are_refu
     captured: str, off: bool
 ) -> None:
     plan = "## ux_reference\n\nSurface: Existing — / and /#/orders, rendered by `app/Home.tsx`.\n"
-    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
 
 
 JWT = (
