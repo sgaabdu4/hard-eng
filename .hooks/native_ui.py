@@ -9,8 +9,10 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from gate_config import listed_names, nonproduction_source
+from project_files import KEPT, kept_text
 from source_scan import (
     blank_spans,
     code_without_comments,
@@ -170,11 +172,19 @@ def _read_at(root: Path, rel_path: str, commit: str | None) -> str | None:
     return None
 
 
-def _gate_ui_context(
-    root: Path,
-    commit: str | None = None,
+def _kept_gates_text(root: Path) -> str | None:
+    path = root / "hard-eng.gates.json"
+    if path.is_file():
+        try:
+            return kept_text(path)
+        except (OSError, UnicodeError):
+            return _read_at(root, "hard-eng.gates.json", None)
+    return _read_at(root, "hard-eng.gates.json", None)
+
+
+def _parse_gate_ui_context(
+    text: str | None,
 ) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
-    text = _read_at(root, "hard-eng.gates.json", commit)
     if text is None:
         return [], []
     try:
@@ -203,6 +213,20 @@ def _gate_ui_context(
         else []
     )
     return packages, ui_paths
+
+
+def _gate_ui_context(
+    root: Path,
+    commit: str | None = None,
+) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
+    if commit is None and (records := KEPT.get("records")) is not None:
+        key = ("gate_ui_context", str(root))
+        if key in records:
+            return cast(tuple[list[tuple[PurePosixPath, str]], list[str]], records[key])
+        result = _parse_gate_ui_context(_kept_gates_text(root))
+        records[key] = result
+        return result
+    return _parse_gate_ui_context(_read_at(root, "hard-eng.gates.json", commit))
 
 
 def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
