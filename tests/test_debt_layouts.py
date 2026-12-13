@@ -155,7 +155,7 @@ def test_a_language_split_judges_each_job_s_own_gate_lines_and_scans_the_rules_o
 
     def counted(
         root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
-    ) -> dict[str, Counter[str]]:
+    ) -> tuple[dict[str, Counter[str]], Counter[str], list[str]]:
         scans.append(True)
         return scan(root, base, limit, left_out)
 

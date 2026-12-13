@@ -636,7 +636,7 @@ def record(
         return int(not isinstance(refused, Waiting))
     head = before if merged or conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
-    new, refused, left_out = derived(
+    new, refused, left_out, _, _ = derived(
         root,
         base,
         (groups, groups if ran is None else ran),
@@ -673,8 +673,8 @@ def derived(
     head: Record | None,
     limit: Record | None,
     scan_rules: bool = True,
-) -> tuple[Record, list[str], Counter[str]]:
-    """The lines `adopt` records on this tree; an update keeps the head's lines of each gate it did not run or cannot record."""
+) -> tuple[Record, list[str], Counter[str], Counter[str], list[str]]:
+    """The lines `adopt` records on this tree plus unrecordable rule counts and setup notes; an update keeps the head's lines of each gate it did not run or cannot record."""
     from debt_rules import known_rule_lines
 
     groups, ran = run
@@ -682,12 +682,16 @@ def derived(
         root, groups, *found, None if limit is None else limit.gates
     )
     if refused and head is None:
-        return Record(gates, {}), refused, left_out
+        return Record(gates, {}), refused, left_out, Counter(), []
     if head is not None and limit is None:
         for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
             gates.update({key: head.gates[key]} if key in head.gates else {})
-    rules = known_rule_lines(root, base, limit, left_out) if scan_rules else {}
-    return Record(gates, rules), refused, left_out
+    rules, rule_counts, notes = (
+        known_rule_lines(root, base, limit, left_out)
+        if scan_rules
+        else ({}, Counter(), [])
+    )
+    return Record(gates, rules), refused, left_out, rule_counts, notes
 
 
 def gate_keys(groups: list[Group]) -> set[str]:
