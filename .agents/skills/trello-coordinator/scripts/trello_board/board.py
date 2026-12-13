@@ -210,7 +210,7 @@ def strip_links(value: str) -> str:
 
 def normalize_url(raw: str) -> str:
     try:
-        parts = urllib.parse.urlsplit(raw)
+        parts = urllib.parse.urlsplit(raw.rstrip(TRAILING_PUNCT))
     except ValueError:
         return ""
     path = parts.path.rstrip("/")
@@ -226,29 +226,7 @@ def normalize_url(raw: str) -> str:
     return urllib.parse.urlunsplit(parts_out)
 
 
-def strip_emphasis(line_before: str, raw: str, closed: set[str]) -> str:
-    for mark in ("***", "**", "~~", "__"):
-        if (
-            mark[0] not in closed
-            and raw.endswith(mark)
-            and line_before.count(mark) % 2 == 1
-        ):
-            closed.add(mark[0])
-            return raw[: -len(mark)]
-    last = raw[-1]
-    if (
-        last in "*~_"
-        and last not in closed
-        and line_before.endswith(last)
-        and not line_before.endswith(last * 2)
-    ):
-        closed.add(last)
-        return raw[:-1]
-    return raw
-
-
-def trim_bare_url(line_before: str, raw: str) -> str:
-    closed: set[str] = set()
+def trim_bare_url(prefix: str, raw: str) -> str:
     while raw:
         if raw[-1] in TRAILING_PUNCT:
             raw = raw[:-1]
@@ -256,10 +234,11 @@ def trim_bare_url(line_before: str, raw: str) -> str:
         if raw[-1] == ")" and raw.count(")") > raw.count("("):
             raw = raw[:-1]
             continue
-        trimmed = strip_emphasis(line_before, raw, closed)
-        if trimmed == raw:
-            break
-        raw = trimmed
+        if raw[-1] in "*~_" and prefix.endswith(raw[-1]):
+            prefix = prefix[:-1]
+            raw = raw[:-1]
+            continue
+        break
     return raw
 
 
@@ -271,8 +250,7 @@ def source_links(*pieces: str) -> set[str]:
                 found.add(normalized)
         plain = MD_LINK.sub(" ", piece)
         for match in LINK.finditer(plain):
-            line_start = plain.rfind("\n", 0, match.start()) + 1
-            raw = trim_bare_url(plain[line_start : match.start()], match.group(0))
+            raw = trim_bare_url(plain[: match.start()], match.group(0))
             if normalized := normalize_url(raw):
                 found.add(normalized)
     return found
