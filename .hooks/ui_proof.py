@@ -84,35 +84,40 @@ def changed_lines(patch: str) -> list[str]:
     ]
 
 
-def _is_dart_import_only(change: Change, path: PurePosixPath | None = None) -> bool:
-    if change.renamed or change.patch is None or change.text is None:
-        return False
-    target = path or PurePosixPath(change.path)
-    if target.suffix.lower() != ".dart" or "lib" not in target.parts:
-        return False
-    sides = {
-        line[0]
-        for line in change.patch.splitlines()
-        if line[:1] in "+-"
-        and not line.startswith(("+++", "---"))
-        and ("import" in line or "export" in line or ".dart" in line)
-    }
-    if len(sides) < 2:
-        return False
-    from dart_imports import is_dart_import_only_patch
+_DART_STARTS = ("import ", "import'", 'import"', "export ", "export'", 'export"')
 
-    return is_dart_import_only_patch(change.patch, change.text)
+
+def _nonvisual_patch(change: Change, path: PurePosixPath | None = None) -> bool | None:
+    patch, text = change.patch, change.text
+    if patch is None:
+        return None
+    target = path or PurePosixPath(change.path)
+    suffix = target.suffix.lower()
+    if suffix != ".dart" or text is None or change.renamed or "lib" not in target.parts:
+        return is_comment_only_patch(suffix, patch, text)
+    sides: set[str] = set()
+    for raw in patch.splitlines():
+        if raw[:1] not in "+-" or raw.startswith(("+++", "---")):
+            continue
+        body = raw[1:].lstrip()
+        if ".dart'" in body or '.dart"' in body or body.startswith(_DART_STARTS):
+            sides.add(raw[0])
+            if len(sides) == 2:
+                from dart_imports import dart_patch_nonvisual
+
+                return dart_patch_nonvisual(patch, text)
+    return is_comment_only_patch(suffix, patch, text)
 
 
 def is_visible(change: Change) -> bool:
     """Whether the change alters what a user sees: a test file never does; a file with no patch always may."""
     path = PurePosixPath(change.path)
-    if is_test_path(path) or _is_dart_import_only(change, path):
+    if is_test_path(path):
         return False
     if change.patch is None:
         return True
     suffix = path.suffix.lower()
-    comment_only = is_comment_only_patch(suffix, change.patch, change.text)
+    comment_only = _nonvisual_patch(change, path)
     if comment_only is True:
         return False
     lines = changed_lines(change.patch)
@@ -734,9 +739,7 @@ def visible_changes(
             (root / name).read_text(errors="replace")
             if (root / name).is_file()
             else None,
-            renamed=bool(
-                item.get("previous_filename") or item.get("status") == "renamed"
-            ),
+            bool(item.get("previous_filename") or item.get("status") == "renamed"),
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
@@ -767,12 +770,11 @@ def ship_problem(
     from ship_evidence import UI_APPEARANCE_UNCHANGED, motion_problem
 
     changes, visible = visible_changes(root, files, patterns)
-    visible_set = set(visible)
-    if problem := motion_problem(
-        root,
-        [c for c in changes if c.path in visible_set or not _is_dart_import_only(c)],
-        videos,
-    ):
+    shown = set(visible)
+    motion_changes = [
+        c for c in changes if c.path in shown or _nonvisual_patch(c) is not True
+    ]
+    if problem := motion_problem(root, motion_changes, videos):
         return problem
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
