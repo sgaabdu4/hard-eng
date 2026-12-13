@@ -653,7 +653,14 @@ def test_new_findings_fail_the_capture_record(
     assert {FINDING_RULES[rule] for rule in NEW_RULES} == {"States"}
 
 
-def _stub_eval(script: str, events: list[str]) -> str:
+def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
+    import ui_load_frames
+
+    if "sessionStorage.setItem" in script:
+        mode[0] = "empty" if "empty" in script else "hold"
+        return ""
+    if script == ui_load_frames.TEXT_AND_REQUESTS:
+        return json.dumps(["Notice", 1])
     if (
         "foldCandidates()" in script
         and "data-he-ring" not in script
@@ -661,14 +668,17 @@ def _stub_eval(script: str, events: list[str]) -> str:
     ):
         events.append("standalone-fold-eval")
         return json.dumps(json.dumps({"folds": True}))
+    if "root_px" in script:
+        events.append("measure-folds" if "foldCandidates()" in script else "measure")
+        return json.dumps(json.dumps({"found": [], "measured": {}, "folds": True}))
     replies = (
         ("data-he-ring", json.dumps({"missing": [], "boxes": [], "folds": True})),
         ("const NAMES", json.dumps({"blank": False, "parts": {}, "ran": False})),
         ("page.responseStatus", json.dumps([200, False, "http://x/", False])),
-        ("root_px", json.dumps({"found": [], "measured": {}, "folds": True})),
-        ("__heMode", "hold"),
+        ("__heMode", mode[0]),
         ("innerText", "Plots"),
         ("innerHeight", json.dumps(["/", 900, 0])),
+        ("location.origin", "http://x/"),
     )
     answer = next(
         (reply for mark, reply in replies if mark in script),
@@ -686,6 +696,7 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
     import ui_fold
 
     events: list[str] = []
+    mode = ["hold"]
 
     def fake_tool(
         _tool: str,
@@ -707,7 +718,7 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
                 arguments, 0, '{"data": {"violations": []}}', ""
             )
         reply = (
-            _stub_eval(text or arguments[-1], events)
+            _stub_eval(text or arguments[-1], events, mode)
             if arguments[:1] == ("eval",)
             else ""
         )
@@ -717,11 +728,19 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
         events.append("probe")
         return []
 
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
     monkeypatch.setattr(browser, "run_tool", fake_tool)
     monkeypatch.setattr(ui_fold, "fold_findings", fake_probe)
     args = argparse.Namespace(url="http://x/", session="s", state="", ring=[], name="p")
-    browser.capture_page(
-        "agent-browser", tmp_path, args, 1280, {"blank": False, "parts": {}}
-    )
+    browser.capture_all("agent-browser", tmp_path, args)
     assert "standalone-fold-eval" not in events
-    assert events == ["screenshot", "probe"]
+    assert events == [
+        "measure",
+        "measure",
+        "screenshot",
+        "probe",
+        "measure-folds",
+        "probe",
+        "measure-folds",
+        "probe",
+    ]

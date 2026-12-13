@@ -208,6 +208,12 @@ def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
             },
             id="prerender-tool-only-in-the-workspace-root",
         ),
+        pytest.param(
+            {
+                "web/index.html": "<!doctype html><body><script src=./flutter_bootstrap.js async></script></body>\n"
+            },
+            id="unquoted-relative-flutter-loader",
+        ),
         pytest.param({"static/index.html": EMPTY_REACT}, id="authored-entry-in-static"),
     ],
 )
@@ -234,6 +240,12 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
         {
             "web/index.html": '<!doctype html><body><script type="text/plain" data-src="flutter_bootstrap.js"></script></body>\n'
         },
+        {
+            "web/index.html": '<!doctype html><body><script type="text/plain" src="flutter_bootstrap.js"></script></body>\n'
+        },
+        {
+            "docs/index.html": '<!doctype html><body><template><script type="module" src="/demo.js"></script></template></body>\n'
+        },
     ],
     ids=[
         "no-html-file",
@@ -242,6 +254,8 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
         "static-doc-with-classic-script",
         "commented-out-module-loader",
         "deferred-data-src-flutter-loader",
+        "consent-gated-flutter-loader",
+        "module-loader-inside-template",
     ],
 )
 def test_a_project_with_no_html_entry_loads_no_shell_patterns(
