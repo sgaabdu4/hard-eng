@@ -146,3 +146,68 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     monkeypatch.setattr(runner, "language_filter", no_filter)
     assert runner.check_command(arguments) == 0
     assert bool(started) is provided
+
+
+@pytest.mark.parametrize(
+    ("shard", "expected_screens", "expected_settings", "expected_provision"),
+    [
+        ("1", None, False, True),
+        ("12", None, False, True),
+        ("rest", True, True, True),
+        (None, True, True, True),
+        ("merge", False, False, False),
+    ],
+)
+def test_a_numeric_shard_skips_rule_and_settings_checks_while_rest_runs_them(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    shard: str | None,
+    expected_screens: bool | None,
+    expected_settings: bool,
+    expected_provision: bool,
+) -> None:
+    import debt
+    import gitleaks_entries
+
+    configure(runner.ROOT, [])
+    (runner.ROOT / ".gitleaksignore").write_text("stale.py:generic-api-key:1\n")
+    monkeypatch.setattr(gate_config, "load_groups", test_shards.serve([]))
+    seen_rules: list[bool] = []
+    seen_changed: list[set[str]] = []
+    seen_settings: list[str | None] = []
+    seen_provision: list[str | None] = []
+
+    def fake_checked_rules(
+        _root: Path,
+        _base: str | None,
+        screens: bool,
+        _quick: bool,
+        _stage: str | None,
+    ) -> tuple[set[str], list[str]]:
+        seen_rules.append(screens)
+        return set(), []
+
+    def fake_changed(changed: set[str], _quick: bool, _verify: bool) -> None:
+        seen_changed.append(changed)
+
+    def fake_settings(*_args: object) -> None:
+        seen_settings.append(shard)
+
+    def fake_provision(*_args: object) -> None:
+        seen_provision.append(shard)
+
+    def forbid_gitleaks(_timeout: float) -> None:
+        raise AssertionError("numeric shard must not install gitleaks")
+
+    monkeypatch.setattr(debt, "checked_rules", fake_checked_rules)
+    monkeypatch.setattr(runner, "changed_file_rules", fake_changed)
+    monkeypatch.setattr(runner, "provision_tools", fake_provision)
+    monkeypatch.setattr(gitleaks_entries, "ensure_gitleaks", forbid_gitleaks)
+    if expected_settings:
+        monkeypatch.setattr(runner, "judge_settings", fake_settings)
+
+    assert runner.check(base="0" * 40, verify_plan=False, shard=shard) == 0
+    assert seen_rules == ([] if expected_screens is None else [expected_screens])
+    assert bool(seen_changed) is (expected_screens is not None)
+    assert bool(seen_settings) is expected_settings
+    assert bool(seen_provision) is expected_provision
