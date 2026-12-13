@@ -29,16 +29,20 @@ const readFrames = (rules) => {
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) if (!sheet.disabled && applies(sheet.media)) readSheet(sheet);
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
 const META_KEY = new Set(["offset", "computedOffset", "easing", "composite"]);
-const kebab = (k) => k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+const UPPER = /[A-Z]/g;
+const CB_CONTAIN = /layout|paint|strict|content/;
+const CB_WILL = /\b(transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/;
+const kebab = (k) => k.replace(UPPER, (m) => "-" + m.toLowerCase());
 const animProps = (el, name) => {
-  const known = frameProps.get(name);
-  if (known) return known;
-  const seen = new Set();
-  for (const a of el.getAnimations()) {
-    if (a.animationName !== name || !a.effect || !a.effect.getKeyframes) continue;
-    for (const f of a.effect.getKeyframes()) for (const k of Object.keys(f)) if (!META_KEY.has(k)) seen.add(kebab(k));
+  if (unreadSheets) {
+    const seen = new Set();
+    for (const a of el.getAnimations()) {
+      if (a.animationName !== name || !a.effect || !a.effect.getKeyframes) continue;
+      for (const f of a.effect.getKeyframes()) for (const k of Object.keys(f)) if (!META_KEY.has(k)) seen.add(kebab(k));
+    }
+    if (seen.size) return seen;
   }
-  return seen;
+  return frameProps.get(name) || new Set();
 };
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
 const layoutMove = (el, property, ms, bar) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest(bar)) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
@@ -79,24 +83,31 @@ const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-m
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
 if (moves && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
-const fixedCB = (s) => s.transform !== "none" || s.filter !== "none" || s.perspective !== "none" || (s.backdropFilter && s.backdropFilter !== "none") || /layout|paint|strict|content/.test(s.contain || "") || /\b(transform|filter|perspective|backdrop-filter)\b/.test(s.willChange || "");
+const fixedCB = (s) => s.transform !== "none" || (s.translate && s.translate !== "none") || (s.scale && s.scale !== "none") || (s.rotate && s.rotate !== "none") || s.filter !== "none" || s.perspective !== "none" || (s.backdropFilter && s.backdropFilter !== "none") || CB_CONTAIN.test(s.contain || "") || CB_WILL.test(s.willChange || "");
 const absCB = (s) => s.position !== "static" || fixedCB(s);
 const clipped = (n) => {
   if (n.matches(":modal,:popover-open")) return false;
-  const pos = getComputedStyle(n).position;
+  let pos = getComputedStyle(n).position;
   let active = pos !== "fixed" && pos !== "absolute";
   const nb = n.getBoundingClientRect();
   for (let up = n.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
     const us = getComputedStyle(up);
+    if (cutOut(us)) return true;
     if (!active && (pos === "fixed" ? fixedCB(us) : absCB(us))) active = true;
-    if ((active || pos !== "fixed") && cutOut(us)) return true;
-    if (active && us.display !== "inline") {
-      const ub = up.getBoundingClientRect();
-      const cl = ub.left + up.clientLeft, ct = ub.top + up.clientTop, cw = up.clientWidth, ch = up.clientHeight;
-      if (us.overflowX !== "visible" && (cw <= 1 || nb.right <= cl + 0.5 || nb.left >= cl + cw - 0.5)) return true;
-      if (us.overflowY !== "visible" && (ch <= 1 || nb.bottom <= ct + 0.5 || nb.top >= ct + ch - 0.5)) return true;
-    }
-    if (up.matches(":modal,:popover-open")) break;
+    if (active) {
+      if (us.display !== "inline") {
+        const ub = up.getBoundingClientRect();
+        const sx = up.offsetWidth > 0 ? ub.width / up.offsetWidth : 1;
+        const sy = up.offsetHeight > 0 ? ub.height / up.offsetHeight : 1;
+        const cl = ub.left + up.clientLeft * sx, ct = ub.top + up.clientTop * sy;
+        const cw = up.clientWidth * sx, ch = up.clientHeight * sy;
+        if (us.overflowX !== "visible" && (cw <= 1 || nb.right <= cl + 0.5 || nb.left >= cl + cw - 0.5)) return true;
+        if (us.overflowY !== "visible" && (ch <= 1 || nb.bottom <= ct + 0.5 || nb.top >= ct + ch - 0.5)) return true;
+      }
+      if (up.matches(":modal,:popover-open")) break;
+      pos = us.position;
+      active = pos !== "fixed" && pos !== "absolute";
+    } else if (up.matches(":modal,:popover-open")) break;
   }
   return false;
 };
@@ -117,8 +128,10 @@ const hasMotion = (n) => {
 const entering = (root) => {
   if ([root, ...root.querySelectorAll("*")].some((n) => drawn(n) && !clipped(n) && hasMotion(n))) return true;
   if (root.matches(":modal,:popover-open")) return false;
+  const rootPos = getComputedStyle(root).position;
   for (let up = root.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
-    if (overlay(up) && alive(up) && !clipped(up) && hasMotion(up)) return true;
+    const wraps = overlay(up) || (rootPos === "absolute" && up === root.offsetParent && !up.querySelector("main,[role=main]"));
+    if (wraps && alive(up) && !clipped(up) && hasMotion(up)) return true;
   }
   return false;
 };
@@ -153,7 +166,7 @@ const pinned = (node) => {
 if (pressed && pressed !== document.body && (PerformanceObserver.supportedEntryTypes || []).includes("layout-shift")) {
   const after = [];
   try {
-    const obs = new PerformanceObserver((list) => after.push(...list.getEntries()));
+    const obs = new PerformanceObserver(() => {});
     obs.observe({ type: "layout-shift", buffered: true });
     after.push(...obs.takeRecords());
     obs.disconnect();

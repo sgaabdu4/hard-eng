@@ -251,7 +251,7 @@ def test_a_keyframe_animation_of_a_layout_property_is_found(
 def test_a_cross_origin_stylesheet_width_animation_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    (tmp_path / "side.css").write_text(
+    (tmp_path / "pages" / "side.css").write_text(
         "@keyframes side{from{width:80px}to{width:200px}}"
         ".side{animation:side 200ms ease-out forwards}"
     )
