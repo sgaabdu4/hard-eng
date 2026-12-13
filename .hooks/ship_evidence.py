@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -273,32 +273,35 @@ MERGE_ROUTE = (
 )
 
 
+def has_pr_plan(
+    root: Path, plan: Path | None, files: Sequence[Mapping[str, object]]
+) -> bool:
+    """Whether `plan` is a non-removed file changed by this PR."""
+    if plan is None:
+        return False
+    candidate = plan if plan.is_absolute() else root / plan
+    if candidate.is_symlink():
+        return False
+    try:
+        rel = candidate.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return False
+    return rel in {
+        str(item["filename"]) for item in files if item.get("status") != "removed"
+    }
+
+
 def merge_route(commit: str, has_plan: bool) -> str:
-    """The delivered fallback instructions: include `--plan` only when the PR has a committed plan that delivered verifies."""
+    """The delivered fallback instructions: include `--plan` only when the PR changed its plan."""
     look_cmd = (
         "look --plan <plan file> <After images>" if has_plan else "look <After images>"
     )
     closing = (
-        "Any finding on a picture changed by the PR or the follow-up still refuses."
+        "A design finding or a new measure finding on a picture changed by the PR or the follow-up still refuses."
         if has_plan
         else "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
     )
     return MERGE_ROUTE.format(commit=commit[:12], look_cmd=look_cmd, closing=closing)
-
-
-def merge_first_parent(root: Path, merged: str, head_sha: str) -> str | None:
-    """The first parent of `merged` when it is a merge commit whose second parent is `head_sha`, matching `look_passes.merged_point`."""
-    import subprocess
-
-    done = subprocess.run(
-        ["git", "rev-list", "-n", "1", "--parents", merged],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    parts = done.stdout.strip().split()
-    return parts[1] if done.returncode == 0 and parts[2:3] == [head_sha] else None
 
 
 def merged_problem(
@@ -308,9 +311,9 @@ def merged_problem(
     problem: str,
     judged_at: Callable[[str], str | None],
     after_urls: list[str],
+    plan: Path | None,
+    files: Sequence[Mapping[str, object]],
     downloaded: dict[str, bytes] | None = None,
-    *,
-    has_plan: bool = False,
 ) -> str | None:
     """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
     from ui_proof import _download_all, sha256
@@ -333,7 +336,7 @@ def merged_problem(
         if at_later is None:
             return None
         notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
-    route = merge_route(merged, has_plan)
+    route = merge_route(merged, has_pr_plan(root, plan, files))
     return " ".join([f"{problem}. {route}", *notes, *refused])
 
 
