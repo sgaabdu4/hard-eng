@@ -808,25 +808,40 @@ def _assert_scoped_gen_and_empty_reach(
     svc = gate_config.selected_services(tmp_path, groups, {"mobile/app/"}, pre)
     dart = ci_jobs.LanguageFilter(("dart",), ())
     filtered = ci_jobs.language_groups(svc, dart, pre)
-    quick = reports.quick_groups(
-        tmp_path, filtered, True, frozenset(), False, False, pre
-    )
+    quick = reports.quick_groups(tmp_path, filtered, True, frozenset(), False, False)
     assert hits == 1
     assert [(g["path"], [c["name"] for c in g["checks"]]) for g in quick] == [
         ("mobile/app/", ["lock", "lint"]),
         ("mobile", ["build-gen", "generate"]),
-        ("tools/gen", ["lock", "build-gen"]),
     ]
-    no_gen: list[Group] = [
-        {"path": "a", "language": "dart", "depends_on": [], "checks": [lint]}
+    no_gen_anc: list[Group] = [
+        {
+            "path": "mobile",
+            "language": "python",
+            "depends_on": [],
+            "checks": [lint],
+        },
+        {
+            "path": "mobile/app",
+            "language": "dart",
+            "depends_on": ["mobile"],
+            "checks": [lint],
+        },
     ]
-    empty = dependency_graph.generator_reach(no_gen)
+    empty = dependency_graph.generator_reach(no_gen_anc)
     assert empty == {}
-    with mock.patch.object(
-        dependency_graph, "generator_reach", side_effect=AssertionError("rescanned")
+    with (
+        mock.patch.object(
+            gate_config, "generator_reach", side_effect=AssertionError("rescanned")
+        ),
+        mock.patch.object(
+            ci_jobs, "generator_reach", side_effect=AssertionError("rescanned")
+        ),
     ):
-        assert gate_config.selected_services(tmp_path, no_gen, {"a"}, empty) == no_gen
-        assert ci_jobs.language_groups(no_gen, dart, empty) == no_gen
+        assert gate_config.selected_services(
+            tmp_path, no_gen_anc, {"mobile/app"}, empty
+        ) == [no_gen_anc[1]]
+        assert ci_jobs.language_groups(no_gen_anc, dart, empty) == [no_gen_anc[1]]
 
 
 def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
@@ -864,16 +879,16 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
         "depends_on": ["mobile"],
         "checks": [lock, lint, tests],
     }
-    tool: Group = {
-        "path": "tools/gen",
-        "language": "python",
+    ui: Group = {
+        "path": "packages/ui",
+        "language": "js",
         "depends_on": [],
         "checks": [lock, build, tests],
     }
     mobile: Group = {
         "path": "mobile",
         "language": "python",
-        "depends_on": ["tools/gen"],
+        "depends_on": ["packages/ui"],
         "checks": [integ, build, gen, lint],
     }
     pkg_b: Group = {
@@ -888,24 +903,21 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
         "depends_on": [],
         "checks": [gen],
     }
-    reach = dependency_graph.reachable([app, tool, mobile, pkg_b, pkg_a])
+    reach = dependency_graph.reachable([app, ui, mobile, pkg_b, pkg_a])
     ordered = gate_schedule.gate_order(
-        [(app, tests), (mobile, build), (mobile, gen), (tool, build), (tool, tests)],
+        [(app, tests), (mobile, build), (mobile, gen), (ui, build), (ui, tests)],
         reach,
     )
     assert [f"{g['path']}/{c['name']}" for g, c in ordered] == [
-        "tools/gen/build-gen",
         "mobile/build-gen",
         "mobile/generate",
         "mobile/app//tests",
-        "tools/gen/tests",
+        "packages/ui/build-gen",
+        "packages/ui/tests",
     ]
-    lock_only = gate_schedule.gate_order(
-        [(app, lock), (tool, build), (mobile, gen)], reach
-    )
+    lock_only = gate_schedule.gate_order([(app, lock), (mobile, gen)], reach)
     assert [f"{g['path']}/{c['name']}" for g, c in lock_only] == [
         "mobile/app//lock",
-        "tools/gen/build-gen",
         "mobile/generate",
     ]
     sib_build: Gate = {"name": "b-build", "role": "build", "command": ["./b"]}
@@ -915,7 +927,7 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
         "packages/a/generate",
     ]
     assert gate_schedule.waits((mobile, gen), (app, tests), reach)
-    assert gate_schedule.waits((tool, build), (mobile, gen), reach)
+    assert not gate_schedule.waits((ui, build), (mobile, gen), reach)
     assert not gate_schedule.waits((mobile, gen), (mobile, lint), reach)
     assert not gate_schedule.waits((pkg_a, gen), (pkg_b, tests), reach)
     no_get = mock.Mock(get=mock.Mock(side_effect=AssertionError("eager")))
@@ -930,4 +942,4 @@ def test_ancestor_generator_promotion_waits_leave_out_and_reach_reuse(
     kept, left = gate_schedule.leave_out([mobile], drop_lint)
     assert calls == 4 and [c["name"] for _, c in left] == ["lint"]
     assert [c["name"] for c in kept[0]["checks"]] == ["integ", "build-gen", "generate"]
-    _assert_scoped_gen_and_empty_reach(monkeypatch, tmp_path, [app, mobile, tool], lint)
+    _assert_scoped_gen_and_empty_reach(monkeypatch, tmp_path, [app, mobile, ui], lint)
