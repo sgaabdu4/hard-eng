@@ -708,7 +708,7 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
         ),
     )
     for wf_id, update_checks, base_checks, expected in cases:
-        push_runs = [
+        push_runs: list[dict[str, object]] = [
             {"id": 1, "workflow_id": wf_id, "head_branch": "main", "check_suite_id": 42}
         ]
         _mock_github(
@@ -729,6 +729,7 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
         (True, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
         (False, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
         (True, _debt({"./tests": {"test_a.py: FAIL": 1}}, [1]), None),
+        (False, _debt({"./tests": {"test_a.py: FAIL": 1}}, [1]), None),
         (True, _debt({"./lint": {"app.py: E1": 1}}, [5]), None),
     ],
 )

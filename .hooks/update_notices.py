@@ -78,30 +78,63 @@ def _linear_commits(
     return out
 
 
-def _valid_waiting_commit(tree: Path, tip: str, sha: str) -> bool:
+def _valid_first_record_blob(tree: Path, sha: str, record: object) -> bool:
+    import debt
+
+    if (
+        not isinstance(record, debt.Record)
+        or record.pending
+        or not record.lines()
+        or record.schedules != [(record.lines(), 0)]
+    ):
+        return False
+    gates_text = debt.git_file(tree, sha, "hard-eng.gates.json")
+    return gates_text is not None and _recordable_record(gates_text, record)
+
+
+def _load_debt_commit(tree: Path, sha: str) -> tuple[str, object] | None:
+    import json
+
     import debt
     import update_drops
-    from gate_config import DEBT_FILE, WAITING_HEAD
+    from gate_config import DEBT_FILE
 
     if (
         update_drops.git_blob_mode(tree, sha, DEBT_FILE)
         not in update_drops.REGULAR_MODES
     ):
-        return False
+        return None
     raw = debt.git_file(tree, sha, DEBT_FILE)
-    if raw is None or not raw.startswith(WAITING_HEAD):
+    if raw is None:
+        return None
+    try:
+        return raw, debt.parse(json.loads(raw))
+    except (ValueError, TypeError):
+        return None
+
+
+def _valid_first_debt_commit(tree: Path, tip: str, sha: str, companion: bool) -> bool:
+    import debt
+    from gate_config import WAITING_HEAD
+
+    loaded = _load_debt_commit(tree, sha)
+    if loaded is None:
         return False
-    record = debt.base_record(tree, sha)
-    if record is None or not record.pending:
+    raw, record = loaded
+    if not isinstance(record, debt.Record):
         return False
-    before = debt.base_record(tree, tip)
-    if before is None:
-        return not record.gates and not record.rules and not record.schedules
-    return (
-        record.gates == before.gates
-        and record.rules == before.rules
-        and record.schedules == before.schedules
-    )
+    if record.pending:
+        if not raw.startswith(WAITING_HEAD):
+            return False
+        before = debt.base_record(tree, tip)
+        if before is None:
+            return not record.gates and not record.rules and not record.schedules
+        return (
+            record.gates == before.gates
+            and record.rules == before.rules
+            and record.schedules == before.schedules
+        )
+    return companion and _valid_first_record_blob(tree, sha, record)
 
 
 def _commit_zero_valid(
@@ -113,20 +146,6 @@ def _commit_zero_valid(
     if rev_update != rev_base:
         return SOURCE_FILE in files and subject.startswith(UPDATE_SUBJECT)
     return subject == REPAIR_SUBJECT
-
-
-def _valid_folded_first_debt(tree: Path, sha: str) -> bool:
-    import debt
-    import update_drops
-    from gate_config import DEBT_FILE
-
-    if (
-        update_drops.git_blob_mode(tree, sha, DEBT_FILE)
-        not in update_drops.REGULAR_MODES
-    ):
-        return False
-    record = debt.base_record(tree, sha)
-    return record is not None and not record.pending
 
 
 def _valid_debt_commits(
@@ -148,16 +167,18 @@ def _valid_debt_commits(
     follow = debt_commits[1:]
     if len(follow) > 1 and not companion:
         return False
-    first_ok = _valid_waiting_commit(tree, tip, first_sha) or (
-        companion and _valid_folded_first_debt(tree, first_sha)
-    )
     return (
         revision_update
         and first_idx == 0
-        and first_ok
+        and _valid_first_debt_commit(tree, tip, first_sha, companion)
         and all(
             subject == RECORD_SUBJECT and files == {DEBT_FILE}
             for _, _, subject, files in follow
+        )
+        and all(
+            (loaded := _load_debt_commit(tree, sha)) is not None
+            and _valid_first_record_blob(tree, sha, loaded[1])
+            for _, sha, _, _ in follow[:-1]
         )
     )
 
@@ -210,15 +231,14 @@ def _commits_pure(
     )
 
 
-def _recordable_entries(tree: Path) -> bool:
+def _recordable_record(gates_text: str, current: object) -> bool:
     import debt
     import debt_rules
     import debt_update
 
-    current = debt.load_record(tree)
-    if current is None or current.pending:
+    if not isinstance(current, debt.Record) or current.pending:
         return False
-    table = debt_update.gate_table((tree / "hard-eng.gates.json").read_text())
+    table = debt_update.gate_table(gates_text)
     for key, lines in current.gates.items():
         entry = table.get(key)
         if entry is None or not debt.recordable(entry[1]) or debt.never_recorded(lines):
@@ -251,10 +271,12 @@ def _valid_update_debt(
         return False
     if before is None and rev_update == rev_base:
         return False
-    if not _recordable_entries(tree):
-        return False
     current = debt.load_record(tree)
-    if current is None or not current.lines():
+    if (
+        current is None
+        or not current.lines()
+        or not _recordable_record((tree / "hard-eng.gates.json").read_text(), current)
+    ):
         return False
     if before is None:
         return current.schedules == [(current.lines(), 0)]
@@ -648,10 +670,6 @@ def _github_base_failed_checks(
             by_key.setdefault(f"actions:{suite_workflows[suite_id]}:{name}", []).append(
                 run
             )
-            continue
-        app_id, is_actions = _app_id_of(run.get("app"))
-        if app_id is not None and not is_actions:
-            by_key.setdefault(f"app:{app_id}:{name}", []).append(run)
     real_failures = FAILED - {"CANCELLED"}
     for key, candidates in by_key.items():
         latest = newest_run(candidates)
@@ -757,10 +775,12 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
         f"(`git branch <remote-backup> origin/{UPDATE_BRANCH}` for remote cleanup, "
         f"`git branch <local-backup> {UPDATE_BRANCH}` for local-only cleanup). "
         f"Then detach any worktree, delete local `{UPDATE_BRANCH}`, "
-        f"delete remote `{UPDATE_BRANCH}` with "
-        f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse origin/{UPDATE_BRANCH}) origin --delete {UPDATE_BRANCH}`, "
-        f"and run `python3 .hooks/hard-eng.py update`. "
-        f"Cherry-pick any saved cleanup commits onto `{UPDATE_BRANCH}`, then run `{UPDATE_COMMAND}`."
+        f"run `python3 .hooks/hard-eng.py update`, cherry-pick any saved cleanup commits "
+        f"onto `{UPDATE_BRANCH}`, and run `{UPDATE_COMMAND}`. "
+        f"Only if `{UPDATE_COMMAND}` refuses to replace `origin/{UPDATE_BRANCH}` "
+        f"because remote cleanup sits on it, delete remote `{UPDATE_BRANCH}` with "
+        f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse <remote-backup>) origin --delete {UPDATE_BRANCH}` "
+        f"and run `{UPDATE_COMMAND}` again."
     )
     if reason == "base":
         return (

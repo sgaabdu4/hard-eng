@@ -684,7 +684,7 @@ def classify_first_record(
         return "other", None, set()
     if (proven := _verified_update(root, base, names, found)) is not None:
         return "sole", proven, set()
-    if found[0] == found[1] or git_file(root, base, SOURCE_FILE) is None:
+    if found[0] == found[1]:
         return "other", None, set()
     from env_config import env_json_files
     from plans import is_plan_path
