@@ -52,6 +52,7 @@ from scan_findings import (
 from semgrep_report import validate_semgrep
 
 SHELL_OPERATOR = re.compile(r"[;&|]")
+LEFT_TESTS: list[tuple[Group, Gate]] = []
 WARNINGS_LINE = re.compile(r"^Warnings$", re.MULTILINE)
 SCAN_PROGRESS_LINE = re.compile(r"Scanning [1-9][0-9]* files?\.\.\.")
 DART_DECIMATE_VERSION = re.compile(r"dart-decimate( \d+\.\d+\.\d+\S*)?")
@@ -135,6 +136,7 @@ def quick_groups(
 def leave_to_ci(groups: list[Group]) -> list[Group]:
     """The groups without the gates that CI runs; one printed line names those gates."""
     kept, left = leave_out(groups, lambda _, gate: left_to_ci(gate))
+    LEFT_TESTS[:] = [(g, t) for g, t in left if t.get("role") == "tests"]
     if left:
         print(
             "Hard Eng: the full check is left to CI. These gates did not run here: "

@@ -1,5 +1,6 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
+import ast
 import json
 import os
 import shutil
@@ -217,14 +218,45 @@ def _gate_eligible(
     return supported_runner(root / group["path"], group, gate)
 
 
+def _plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
+    """The node that the report gives CI, read from the test file: a method of a test class takes its class. None when the file does not say which."""
+    if group.get("language") != "python" or "::" in node:
+        return node
+    try:
+        body = ast.parse((root / path).read_text()).body
+    except (OSError, SyntaxError, ValueError):
+        return node
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
+    name = node.partition("[")[0]
+    classes = [
+        item.name
+        for item in body
+        if isinstance(item, ast.ClassDef)
+        and item.name.startswith("Test")
+        and any(isinstance(f, kinds) and f.name == name for f in item.body)
+    ]
+    plain = any(isinstance(item, kinds) and item.name == name for item in body)
+    if len(classes) + plain > 1:
+        return None
+    return f"{classes[0]}::{node}" if classes else node
+
+
 def _pick_owner(
     root: Path,
     owners: list[tuple[Group, Gate]],
     path: str,
     node: str,
     since: float | None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> tuple[Group, Gate, str] | None:
     for og, ogt in owners:
+        if any(ogt is gate for _, gate in left):
+            rivals = sum(group["path"] == og["path"] for group, _ in owners)
+            return (
+                (og, ogt, resolved)
+                if rivals == 1 and (resolved := _plan_node(root, og, path, node))
+                else None
+            )
         resolved = resolve_head_node(root, og, ogt, path, node, since=since)
         if resolved is not None:
             return og, ogt, resolved
@@ -241,6 +273,7 @@ def _targets(
     *,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> list[Target]:
     cands = (
         list(candidates)
@@ -249,7 +282,7 @@ def _targets(
     )
     if not cands:
         return []
-    executed = _all_test_groups(groups)
+    executed = [*_all_test_groups(groups), *left]
     if not executed:
         return []
     failed = set(failed_gates)
@@ -272,7 +305,7 @@ def _targets(
             )
         ):
             continue
-        chosen = _pick_owner(root, owners, path, node, since)
+        chosen = _pick_owner(root, owners, path, node, since, left)
         if chosen is None or (pre_fix := _parent_commit(root, fix_sha)) is None:
             continue
         dedup = (
@@ -765,6 +798,7 @@ def regression_red_problems(
     installs: Mapping[str, bool] | None = None,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
@@ -780,6 +814,7 @@ def regression_red_problems(
         installs,
         candidates=candidates,
         since=since,
+        left=left,
     ):
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
@@ -848,6 +883,14 @@ def _full_order_candidates(
     return [], None
 
 
+def left_tests() -> list[tuple[Group, Gate]]:
+    """The tests gates that a full local check left to CI: their Regression rows have no report of this run, so the plan row names the test."""
+    from gate_schedule import CI_LEAVES
+    from reports import LEFT_TESTS
+
+    return [*LEFT_TESTS] if CI_LEAVES.is_set() else []
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -880,5 +923,6 @@ def check_regressions(
             installs=INSTALLS,
             candidates=cands,
             since=since,
+            left=left_tests(),
         )
     )
