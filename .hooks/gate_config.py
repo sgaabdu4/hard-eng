@@ -750,9 +750,9 @@ def validate_manifest_groups(
 
 
 def has_workflows(root: Path, files: list[Path]) -> bool:
-    return any(
-        path.parent == root / ".github/workflows" and path.suffix in {".yml", ".yaml"}
-        for path in files
+    folder = root / ".github/workflows"
+    return folder.is_dir() and any(
+        path.parent == folder and path.suffix in {".yml", ".yaml"} for path in files
     )
 
 
