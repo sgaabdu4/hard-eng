@@ -671,23 +671,30 @@ def classify_first_record(
     root: Path, base: str, names: set[str]
 ) -> tuple[str, tuple[str, str, set[str]] | None, set[str]]:
     """Classify committed non-debt paths and return `(kind, verified_proof, companion_paths)` in one pass without repeating release verification."""
-    from env_config import env_json_files
-    from plans import is_plan_path
+    from local_edits import setup_may_write
+    from update import maybe_installed, update_since
 
     if not names:
         return "sole", None, set()
-    if (proven := verified_update(root, base, names)) is not None:
-        return "sole", proven, set()
-    if git_file(root, base, SOURCE_FILE) is None:
-        return ("sole" if update_alone(root, base, names) else "other"), None, set()
-    if not update_change(root, base):
+    if (found := update_since(root, base)) is None:
+        if git_file(root, base, SOURCE_FILE) is None and all(
+            maybe_installed(name) or setup_may_write(name) for name in names
+        ):
+            return "sole", None, set()
         return "other", None, set()
+    if (proven := _verified_update(root, base, names, found)) is not None:
+        return "sole", proven, set()
+    if found[0] == found[1] or git_file(root, base, SOURCE_FILE) is None:
+        return "other", None, set()
+    from env_config import env_json_files
+    from plans import is_plan_path
+
     env_files = set(env_json_files(sorted(names)))
     if not env_files:
         return "other", None, set()
     companion = env_files | {n for n in names if is_plan_path(Path(n))}
     rest = names - companion
-    if rest and (proven := verified_update(root, base, rest)) is not None:
+    if rest and (proven := _verified_update(root, base, rest, found)) is not None:
         return "env", proven, companion
     return "other", None, set()
 
@@ -860,16 +867,11 @@ def release_lines_only(
             del new.gates[key]
 
 
-def verified_update(
-    root: Path, base: str, names: set[str]
+def _verified_update(
+    root: Path, base: str, names: set[str], found: tuple[str, str]
 ) -> tuple[str, str, set[str]] | None:
-    """The update revision, base revision, and deleted-reference cleanups for `names`, cached under `references`, or None when unproven; raises ValueError when release proof cannot finish."""
     from project_files import keep
-    from update import UNPROVEN, update_since
-
-    if (found := update_since(root, base)) is None:
-        return None
-
+    from update import UNPROVEN
     from update_drops import verified_update_files
 
     def prove() -> tuple[str, str, set[str]] | None:
@@ -887,11 +889,11 @@ def update_alone(root: Path, base: str, names: set[str]) -> bool:
     from local_edits import setup_may_write
     from update import maybe_installed, update_since
 
-    if update_since(root, base) is None:
+    if (found := update_since(root, base)) is None:
         if git_file(root, base, SOURCE_FILE) is not None:
             return False
         return all(maybe_installed(name) or setup_may_write(name) for name in names)
-    return verified_update(root, base, names) is not None
+    return _verified_update(root, base, names, found) is not None
 
 
 def local_base_branch(root: Path) -> str:
