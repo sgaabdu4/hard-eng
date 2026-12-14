@@ -949,7 +949,7 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     backup = "git branch <remote-backup> origin/hard-eng/update"
     local_backup = "git branch <local-backup> hard-eng/update"
     behind = "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main` with cleanup or debt-record commits"
-    detach = "detach any worktree, delete local `hard-eng/update`, run `python3 .hooks/hard-eng.py update`, cherry-pick any saved cleanup commits onto `hard-eng/update`, and run `python3 .hooks/hard-eng.py update-pr`"
+    detach = "detach any worktree, delete local `hard-eng/update`, run `python3 .hooks/hard-eng.py update`, cherry-pick only cleanup commits that `origin/main` does not already carry onto `hard-eng/update` (never old debt-record commits; `python3 .hooks/hard-eng.py update-pr` regenerates debt), and run `python3 .hooks/hard-eng.py update-pr`"
     remote_delete = "Only if `python3 .hooks/hard-eng.py update-pr` refuses to replace `origin/hard-eng/update` because remote cleanup or debt-record commits sit on it, delete remote `hard-eng/update` with `git push --force-with-lease=hard-eng/update:$(git rev-parse <remote-backup>) origin --delete hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
