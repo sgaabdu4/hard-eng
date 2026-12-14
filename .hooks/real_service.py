@@ -12,7 +12,8 @@ from pathlib import Path
 
 RECORDS = "hard-eng/real-service.jsonl"
 RUN_SECONDS = 600
-HOW = "python3 .hooks/hard-eng.py real-service --plan {plan} --target <test project in environments/> -- <command>"
+TARGET = "a test project file in environments/, or with none, the approved test account"
+HOW = "python3 .hooks/hard-eng.py real-service --plan {plan} --target <target> -- <command>"
 
 
 def _git(root: Path, *arguments: str) -> str | None:
@@ -40,10 +41,7 @@ def _target(root: Path, name: str) -> str | None:
         or name.endswith(".schema")
         or (name in NOT_TEST_PROJECTS or (tests and name not in tests))
     ):
-        raise ValueError(
-            f"--target {name} names no test project file in {TEST_ENVIRONMENTS}/; "
-            "name one such as staging, never local or production"
-        )
+        raise ValueError(f"--target {name} is not {TARGET}; never local or production")
     return f"{TEST_ENVIRONMENTS}/{name}.json" if tests else None
 
 
@@ -108,6 +106,7 @@ def _run(root: Path, plan: str, name: str, target: str | None, words: list[str])
         return done.returncode
     entry = {
         "commit": head,
+        "branch": (_git(root, "branch", "--show-current") or "").strip(),
         "plan": plan,
         "target": name,
         "command": words,
@@ -136,7 +135,9 @@ def _passed_line(text: str) -> str | None:
 
 
 def _recorded(root: Path, plan: str) -> bool:
+    """A record of the plan at the head or an ancestor, or made on this branch, whose commits a rebase rewrites."""
     path = _records(root)
+    branch = (_git(root, "branch", "--show-current") or "").strip()
     try:
         lines = path.read_text().splitlines() if path else []
     except OSError:
@@ -148,6 +149,8 @@ def _recorded(root: Path, plan: str) -> bool:
             continue
         if not isinstance(entry, dict) or entry.get("plan") != plan:
             continue
+        if branch and entry.get("branch") == branch:
+            return True
         at = entry.get("commit")
         if (
             isinstance(at, str)
@@ -170,7 +173,7 @@ def record_problem(root: Path, plan: str, base: str | None) -> str | None:
         return None
     return (
         f"{plan}: no record of this run; run it with `{HOW.format(plan=plan)}`, "
-        "which records a run that exits 0 (HE-REAL-SERVICE-RUN)"
+        f"where the target is {TARGET}; it records a run that exits 0 (HE-REAL-SERVICE-RUN)"
     )
 
 
