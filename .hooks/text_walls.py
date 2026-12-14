@@ -14,22 +14,16 @@ from comments import is_test_path
 from flutter_screens import screen_files
 from generated_marks import generated_sources
 from project_files import GIT_LISTING
+from sentence_measure import (
+    CJK_END,
+    CLOSERS,
+    HAS_LETTER_OR_DIGIT,
+    SENTENCE_ENDS,
+    SLOT,
+    measure_line,
+)
 from text_readers import Block, FileBlocks, read
 
-SLOT = ""
-WORD = re.compile(r"\S+")
-HAS_LETTER_OR_DIGIT = re.compile(r"[^\W_]")
-CLOSERS = "\"')]}”’»"
-OPENERS = "\"'“‘("
-SENTENCE_ENDS = (".", "!", "?", "…")
-CJK_ENDS = ("。", "！", "？")
-ABBREVIATIONS = frozenset(
-    ("e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.")
-    + ("approx.", "incl.", "min.", "max.", "a.m.", "p.m.")
-)
-DOTTED = re.compile(r"^(?:[^\W\d_]\.)+$")
-CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿]+")
-CJK_END = re.compile(r"([。！？])")
 KEYS = {
     "words_per_block": 25,
     "sentences_per_block": 3,
@@ -103,50 +97,6 @@ def flatten(parts: list[object]) -> str:
         else:
             out.append(SLOT)
     return "".join(out)
-
-
-def word_weight(token: str) -> int:
-    if SLOT in token:
-        return 1
-    if not HAS_LETTER_OR_DIGIT.search(token):
-        return 0
-    runs = CJK.findall(token)
-    if not runs:
-        return 1
-    rest = HAS_LETTER_OR_DIGIT.search(CJK.sub("", token))
-    return sum((len(run) + 1) // 2 for run in runs) + bool(rest)
-
-
-def ends_sentence(token: str, following: str | None) -> bool:
-    core = token.rstrip(CLOSERS)
-    if core.endswith(CJK_ENDS):
-        return True
-    if not core.endswith(SENTENCE_ENDS):
-        return False
-    if following is None:
-        return True
-    if core.lower() in ABBREVIATIONS or DOTTED.match(core):
-        return False
-    head = following.lstrip(CLOSERS + OPENERS)[:1]
-    return head == SLOT or head.isupper() or head.isdigit() or not head.isalpha()
-
-
-def measure_line(text: str) -> tuple[int, int, int]:
-    tokens = WORD.findall(text)
-    words = sentences = longest = current = 0
-    for index, token in enumerate(tokens):
-        weight = word_weight(token)
-        words += weight
-        current += weight
-        following = tokens[index + 1] if index + 1 < len(tokens) else None
-        if current and ends_sentence(token, following):
-            sentences += 1
-            longest = max(longest, current)
-            current = 0
-    if current:
-        sentences += 1
-        longest = max(longest, current)
-    return words, sentences, longest
 
 
 def measure(parts: list[object]) -> tuple[int, int, int]:
