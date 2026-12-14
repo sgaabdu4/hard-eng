@@ -285,8 +285,11 @@ def test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit(
             site,
             PLOTS,
             (
-                "const poll = () => fetch('/rows.json').catch(() => null);"
-                " poll(); setInterval(poll, 1000);"
+                "let timer; const poll = () => fetch('/rows.json')"
+                ".then((reply) => reply.json()).then((rows) => { if (rows.length) {"
+                " clearInterval(timer); document.getElementById('rows').innerHTML ="
+                " rows.map((row) => `<p>${row}</p>`).join(''); } }, () => null);"
+                " poll(); timer = setInterval(poll, 1000);"
             ),
         ),
     )
