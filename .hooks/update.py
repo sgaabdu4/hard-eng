@@ -806,7 +806,8 @@ def maybe_installed(name: str) -> bool:
 
 def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
     """The installed revision and the revision at the base, when both are commit ids."""
-    from project_files import keep
+    if not os.path.isfile(os.path.join(root, SOURCE_FILE)):
+        return None
 
     def read() -> tuple[str, str] | None:
         try:
