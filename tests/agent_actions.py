@@ -11,6 +11,7 @@ REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
 LINE_PREFIX = re.compile(r"^\d+\s*(?:\t|→|:|-)")
 PATH_LINE = re.compile(r"^([^\s:]+\.md)(?::\d+:|-\d+-)(.*)$")
+SHELL_SEPARATOR = re.compile(r"[;&|\n]")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -196,14 +197,27 @@ def names_path(prefix: str, rel: str) -> bool:
     return rel == clean or rel.endswith(f"/{clean}") or clean.endswith(f"/{rel}")
 
 
+def lone_paths(command: str) -> list[str]:
+    """The exact .md path of each simple command that names only one, so its output has one source."""
+    found: list[str] = []
+    for part in SHELL_SEPARATOR.split(command):
+        paths = [
+            word
+            for raw in part.split()
+            if (word := raw.strip("'\"()<>")).endswith(".md")
+            and not set(word) & set("*?[")
+        ]
+        if len(paths) == 1:
+            found += paths
+    return found
+
+
 def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
-    """Whole lines in ok actions that identify rel itself: a Read of rel, a command that names rel by its exact path, or path-prefixed grep/rg lines for rel."""
+    """Whole lines in ok actions that identify rel itself: a Read of rel, a simple command that names only rel by its exact path, or path-prefixed grep/rg lines for rel."""
     lines: set[str] = set()
     for action in actions:
         literal = action.kind == "command" and any(
-            names_path(word.strip("'\""), rel)
-            for word in action.detail.split()
-            if not set(word) & set("*?[")
+            names_path(path, rel) for path in lone_paths(action.detail)
         )
         if literal or (action.kind == "reference" and names_path(action.detail, rel)):
             lines.update(returned_lines(action.result))
