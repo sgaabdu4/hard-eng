@@ -45,9 +45,10 @@ def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
     valid = agy_plugins.valid_agy_oauth(value)
     if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
         return None
-    port = valid.get("callbackPort")
-    if port is not None and (
-        isinstance(port, bool) or not isinstance(port, int) or port <= 0
+    if "callbackPort" in valid and (
+        isinstance(port := valid["callbackPort"], bool)
+        or not isinstance(port, int)
+        or port <= 0
     ):
         return None
     return valid
@@ -315,7 +316,7 @@ def _mirror_into_claude(
     claude_existing: JsonObject,
     sources: list[JsonObject],
 ) -> set[str]:
-    before, added = json.dumps(claude_current), set[str]()
+    added: set[str] = set()
     names = {key for src in sources for key in src} - set(claude_existing) - skip
     for server in sorted(names):
         if (
@@ -323,7 +324,7 @@ def _mirror_into_claude(
         ) is not None:
             claude_existing[server] = mirrored
             added.add(server)
-    if json.dumps(claude_current) != before:
+    if added:
         changes[".mcp.json"] = json_file(root, claude_current)
     return added
 
@@ -342,21 +343,20 @@ def mirror_peer_mcp_configs(
 ) -> tuple[str, set[str]]:
     from supabase_setup import reject_unsafe_supabase_mcp
 
-    claude_ignored, claude_writable = claude_flags
-    codex_ignored, codex_writable = codex_flags
-    tracked_claude = {} if claude_ignored else claude_snapshot
-    tracked_codex = {} if codex_ignored else codex_snapshot
+    tracked_claude = {} if claude_flags[0] else claude_snapshot
+    tracked_codex = {} if codex_flags[0] else codex_snapshot
     agy_maps = agy_plugins.read_agy_server_maps(root)
     for agy_map in agy_maps:
         reject_unsafe_supabase_mcp(
             agy_map, ".agents/mcp_config.json", require_migration="supabase" in skip
         )
-    if codex_writable:
+    if codex_flags[1]:
         codex_config = _mirror_into_codex(
             changes, skip, codex_config, codex_snapshot, [tracked_claude, *agy_maps]
         )
-    mirrored_claude = (
-        _mirror_into_claude(
+    mirrored_claude: set[str] = set()
+    if claude_flags[1]:
+        mirrored_claude = _mirror_into_claude(
             root,
             changes,
             skip,
@@ -364,9 +364,6 @@ def mirror_peer_mcp_configs(
             claude_existing,
             [tracked_codex, *agy_maps],
         )
-        if claude_writable
-        else set()
-    )
     return codex_config, mirrored_claude
 
 
@@ -444,18 +441,20 @@ def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
 
 
 def _scrub_stdio_display(command: str, args: tuple[str, ...], cwd: str) -> str:
-    from secret_text import key_words
-
     shown: list[str] = [command]
     expect_secret = expect_header = False
     for arg in args:
         shown.append(_scrub_arg(arg, expect_secret, expect_header))
-        is_flag = "=" not in arg and arg.startswith("-")
-        cleaned = arg.lstrip("-")
-        expect_secret = is_flag and bool(
-            cleaned and (set(key_words(cleaned)) & SECRET_FLAG_WORDS)
-        )
-        expect_header = is_flag and arg.lower() in HEADER_FLAGS
+        if "=" not in arg and arg.startswith("-"):
+            from secret_text import key_words
+
+            cleaned = arg.lstrip("-")
+            expect_secret = bool(
+                cleaned and (set(key_words(cleaned)) & SECRET_FLAG_WORDS)
+            )
+            expect_header = arg.lower() in HEADER_FLAGS
+        else:
+            expect_secret = expect_header = False
     text = " ".join(shown)
     return f"{text} [cwd={cwd}]" if cwd != "." else text
 
@@ -681,6 +680,9 @@ def _delimiter_line_delta(
     open_chars: str,
     close_chars: str,
     in_quote: str = "",
+    start_depth: int = 0,
+    *,
+    stop_zero: bool = False,
 ) -> tuple[int, bool, str]:
     delta, seen, length = 0, False, len(segment)
     pos, in_quote = _close_multiline(segment, 0, in_quote) if in_quote else (0, "")
@@ -695,6 +697,8 @@ def _delimiter_line_delta(
             delta, seen = delta + 1, True
         elif ch in close_chars:
             delta -= 1
+            if stop_zero and (seen or start_depth > 0) and start_depth + delta <= 0:
+                return delta, True, ""
         pos += 1
     return delta, seen, in_quote
 
@@ -708,10 +712,9 @@ def _bracket_span(
         line_no, raw = block[idx]
         segment = raw[col:] if idx == start_idx else raw
         delta, line_seen, in_quote = _delimiter_line_delta(
-            segment, is_toml, "[", "]", in_quote
+            segment, is_toml, "[", "]", in_quote, depth, stop_zero=True
         )
-        depth += delta
-        seen = seen or line_seen
+        depth, seen = depth + delta, seen or line_seen
         span.append(line_no)
         if seen and depth <= 0:
             break
@@ -719,13 +722,11 @@ def _bracket_span(
 
 
 def _read_dotted_key(raw: str, pos: int, limit: int) -> tuple[list[str], int] | None:
-    parsed = _read_toml_key(raw, pos, limit)
-    if parsed is None:
+    if (parsed := _read_toml_key(raw, pos, limit)) is None:
         return None
     parts, after = [parsed[0]], _skip_hws(raw, parsed[1])
     while raw[after : after + 1] == ".":
-        nxt = _read_toml_key(raw, _skip_hws(raw, after + 1), limit)
-        if nxt is None:
+        if (nxt := _read_toml_key(raw, _skip_hws(raw, after + 1), limit)) is None:
             return None
         parts.append(nxt[0])
         after = _skip_hws(raw, nxt[1])
@@ -870,12 +871,10 @@ def _compatible_for_provider(
 ) -> bool:
     if agy_plugins.is_disabled_entry(entry):
         return False
-    checks = {
-        "claude": claude_server_from_peer,
-        "codex": codex_server_from_peer,
-    }
-    if fn := checks.get(target_provider):
-        return fn(entry) is not None
+    if target_provider == "claude":
+        return claude_server_from_peer(entry) is not None
+    if target_provider == "codex":
+        return codex_server_from_peer(entry) is not None
     if src_provider == "claude":
         return agy_plugins.agy_server_from_claude(entry) is not None
     return (
@@ -934,24 +933,20 @@ def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[s
                 if j != idx
             ):
                 involved.append((f1, c1, e1, d1))
-        if len(involved) < 2:
-            continue
-        members = _format_mismatch_members(server, involved)
-        hits.append(f"server `{server}` differs across providers ({members})")
+        if len(involved) >= 2:
+            members = _format_mismatch_members(server, involved)
+            hits.append(f"server `{server}` differs across providers ({members})")
     return hits
 
 
 def _eligible_missing_sources(
     items: list[McpOccurrence], providers_with: set[str], target_provider: str
 ) -> list[tuple[str, str, JsonObject]]:
-    source_items = (
-        [item for item in items if item[1] == "claude"]
-        if target_provider == "agy" and "claude" in providers_with
-        else items
-    )
+    if target_provider == "agy" and "claude" in providers_with:
+        items = [item for item in items if item[1] == "claude"]
     return [
         (fname, content, entry)
-        for fname, provider, content, entry in source_items
+        for fname, provider, content, entry in items
         if _compatible_for_provider(provider, target_provider, entry)
     ]
 
@@ -960,8 +955,7 @@ def _missing_provider_hits(
     occurrences: dict[str, list[McpOccurrence]], present_providers: set[str]
 ) -> list[str]:
     hits: list[str] = []
-    for server in sorted(occurrences):
-        items = occurrences[server]
+    for server, items in sorted(occurrences.items()):
         providers_with = {provider for _, provider, _, _ in items}
         for target_provider in ("claude", "codex", "agy"):
             if (
@@ -973,17 +967,19 @@ def _missing_provider_hits(
             if not eligible:
                 continue
             target_file = PROVIDER_FILES[target_provider]
-            places = [
-                f"{fname}:{_target_lines(fname, content, server, entry)[0]}"
-                for fname, content, entry in eligible
-            ]
-            if len(places) == 1:
+            if len(eligible) == 1:
+                fname, content, entry = eligible[0]
+                lno = _target_lines(fname, content, server, entry)[0]
                 hits.append(
-                    f"{places[0]} server `{server}` is missing from {target_file}"
+                    f"{fname}:{lno} server `{server}` is missing from {target_file}"
                 )
             else:
+                sources = ", ".join(
+                    f"{fname}:{_target_lines(fname, content, server, entry)[0]}"
+                    for fname, content, entry in eligible
+                )
                 hits.append(
-                    f"server `{server}` is missing from {target_file} ({', '.join(places)})"
+                    f"server `{server}` is missing from {target_file} ({sources})"
                 )
     return hits
 
