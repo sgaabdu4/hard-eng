@@ -706,43 +706,44 @@ def record_waiting(
     root: Path, base: str | None = None, text: str | None = None
 ) -> bool:
     """Scan with the new release when the update branch holds the waiting mark or a stale first-record env debt, and commit the record; False leaves the branch as it was."""
-    from debt_update import stale_env_record
+    from debt_update import needs_env_rescan
 
     branch = f"refs/heads/{UPDATE_BRANCH}"
     if text is None:
-        shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
-        text = "" if shown is None else "\n".join(shown)
-    if not text or not (
-        text.startswith(WAITING_HEAD)
-        or (base is not None and stale_env_record(root, branch, text, base))
-    ):
+        text = "\n".join(git_lines(root, "show", f"{branch}:{DEBT_FILE}") or [])
+    waiting = text.startswith(WAITING_HEAD)
+    if not text or (not waiting and (base is None or '"HE-ENV-CONFIG"' not in text)):
         return True
-    tip = (git_lines(root, "rev-parse", branch) or [""])[0]
-    generated = SOURCE_FILE in (
-        git_lines(root, "diff-tree", "--no-commit-id", "--name-only", "-r", tip) or []
-    )
-    folding = ["--amend", "--no-edit"] if generated else ["-m", RECORD_SUBJECT]
-    found = branch_worktree(root)
-    worktree = found if found is not None and found.is_dir() else None
-    if worktree is not None and git_lines(worktree, "status", "--porcelain") != []:
+    worktree = found if (found := branch_worktree(root)) and found.is_dir() else None
+    dirty = worktree is not None and git_lines(worktree, "status", "--porcelain") != []
+    if not waiting:
+        rescan = needs_env_rescan(root, branch, text, base, worktree, dirty)
+        if not rescan:
+            return rescan is False
+    if dirty:
         print(
             f"{worktree} holds uncommitted changes on {UPDATE_BRANCH}, so the old findings were not "
             f"recorded and {UPDATE_BRANCH} was not pushed. Commit or remove them, then run `{UPDATE_COMMAND}` again."
         )
         return False
+    tip = (git_lines(root, "rev-parse", branch) or [""])[0]
+    files = (
+        git_lines(root, "diff-tree", "--no-commit-id", "--name-only", "-r", tip) or []
+    )
+    folding = (
+        ["--amend", "--no-edit"] if SOURCE_FILE in files else ["-m", RECORD_SUBJECT]
+    )
     ctx = nullcontext(worktree) if worktree else candidate_worktree(root, branch)
     with ctx as tree:
         if not scan_update(tree, UPDATE_BRANCH, UPDATE_SCAN_SECONDS):
             return False
+        if not git_lines(tree, "status", "--porcelain", "--", DEBT_FILE):
+            return not waiting
         subprocess.run(["git", "add", "-A", "--", DEBT_FILE], cwd=tree, check=True)
-        done = subprocess.run(
-            ["git", "commit", "--quiet", *folding, "--only", "--", DEBT_FILE],
-            cwd=tree,
-            check=False,
-        )
-        if done.returncode:
+        cmd = ["git", "commit", "--quiet", *folding, "--only", "--", DEBT_FILE]
+        if code := subprocess.run(cmd, cwd=tree, check=False).returncode:
             print(
-                f"The commit of the recorded {DEBT_FILE} failed (exit {done.returncode}); {UPDATE_BRANCH} was not pushed."
+                f"The commit of the recorded {DEBT_FILE} failed (exit {code}); {UPDATE_BRANCH} was not pushed."
             )
             return False
         folded = (git_lines(tree, "rev-parse", "HEAD") or [""])[0]
