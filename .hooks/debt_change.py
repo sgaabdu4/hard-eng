@@ -667,24 +667,37 @@ def committed_names(root: Path, base: str) -> set[str]:
     return keep("references", ("committed_names", str(root), base), read)
 
 
+def classify_first_record(
+    root: Path, base: str, names: set[str]
+) -> tuple[str, tuple[str, str, set[str]] | None, set[str]]:
+    """Classify committed non-debt paths and return `(kind, verified_proof, companion_paths)` in one pass without repeating release verification."""
+    from env_config import env_json_files
+    from plans import is_plan_path
+
+    if not names:
+        return "sole", None, set()
+    if (proven := verified_update(root, base, names)) is not None:
+        return "sole", proven, set()
+    if git_file(root, base, SOURCE_FILE) is None:
+        return ("sole" if update_alone(root, base, names) else "other"), None, set()
+    if not update_change(root, base):
+        return "other", None, set()
+    env_files = set(env_json_files(sorted(names)))
+    if not env_files:
+        return "other", None, set()
+    companion = env_files | {n for n in names if is_plan_path(Path(n))}
+    rest = names - companion
+    if rest and (proven := verified_update(root, base, rest)) is not None:
+        return "env", proven, companion
+    return "other", None, set()
+
+
 def first_record_kind(root: Path, base: str) -> str:
     """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
     from project_files import keep
 
     def classify() -> str:
-        from env_config import env_json_files
-        from plans import is_plan_path
-
-        names = committed_names(root, base)
-        if not names or update_alone(root, base, names):
-            return "sole"
-        if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
-            return "other"
-        env_files = set(env_json_files(sorted(names)))
-        if not env_files:
-            return "other"
-        rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
-        return "env" if rest and update_alone(root, base, rest) else "other"
+        return classify_first_record(root, base, committed_names(root, base))[0]
 
     return keep("references", ("first_record_kind", str(root), base), classify)
 
