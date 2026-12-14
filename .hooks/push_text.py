@@ -337,15 +337,14 @@ def push_text_checks(root: Path, base: str | None) -> int:
 
     problems: list[str] = []
     if waiting(root):
-        from debt import debt_point, shrink_problems
+        from debt import shrink_problems
+        from debt_change import update_base_point
 
-        problems += (
-            attempt(
-                problems,
-                lambda: shrink_problems(root, debt_point(root, base), False),
-            )
-            or []
-        )
+        def debt_problems() -> list[str]:
+            point = update_base_point(root, base) if base else base
+            return shrink_problems(root, point, False)
+
+        problems += attempt(problems, debt_problems) or []
     stage = attempt(problems, lambda: change_size.judged_stage(root, base, "Complete"))
     attempt(problems, lambda: plans.validate_records(root, base))
     changed_names = attempt(problems, lambda: validate_rules(root, base))
