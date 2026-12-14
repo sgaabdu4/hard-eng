@@ -17,24 +17,24 @@ PY_MOD_SETUP_NAMES = frozenset(
 )
 
 
+_PyFuncMatch = tuple[
+    list[ast.expr],
+    list[ast.expr],
+    list[ast.stmt],
+    ast.FunctionDef | ast.AsyncFunctionDef,
+]
+
+
 def _find_py_func(
     tree: ast.Module, cls_name: str | None, func_name: str
-) -> (
-    tuple[
-        list[ast.expr],
-        list[ast.expr],
-        list[ast.stmt],
-        ast.FunctionDef | ast.AsyncFunctionDef,
-    ]
-    | None
-):
+) -> tuple[_PyFuncMatch | None, bool]:
     for node in tree.body:
         if (
             cls_name is None
             and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == func_name
         ):
-            return [], list(node.decorator_list), [], node
+            return ([], list(node.decorator_list), [], node), False
         if (
             cls_name is not None
             and isinstance(node, ast.ClassDef)
@@ -50,8 +50,20 @@ def _find_py_func(
                         list(item.decorator_list),
                         node.body,
                         item,
-                    )
-    return None
+                    ), False
+    if cls_name is not None:
+        return None, False
+    matches: list[_PyFuncMatch] = [
+        (list(node.decorator_list), list(item.decorator_list), node.body, item)
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        for item in node.body
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and item.name == func_name
+    ]
+    if len(matches) == 1:
+        return matches[0], False
+    return None, len(matches) > 1
 
 
 def _is_call_named(node: ast.expr, leaf: str) -> ast.Call | None:
@@ -380,9 +392,9 @@ def _eval_py_parametrize(source: str, raw_node: str) -> tuple[bool, bool]:
         tree = ast.parse(source)
     except SyntaxError:
         return False, False
-    found = _find_py_func(tree, cls_name, func_name)
+    found, ambiguous = _find_py_func(tree, cls_name, func_name)
     if found is None:
-        return False, False
+        return (True, False) if ambiguous and not param_id else (False, ambiguous)
     if not param_id:
         return True, False
     cls_decs, func_decs, cls_body, func_node = found
@@ -488,27 +500,51 @@ def _closure_prod_used(
     return prod_used
 
 
+def _exported_all_names(body: list[ast.stmt]) -> set[str]:
+    exported: set[str] = set()
+    for stmt in body:
+        if (
+            "__all__" in _assign_target_names(stmt)
+            and isinstance(stmt, (ast.Assign, ast.AnnAssign))
+            and stmt.value is not None
+        ):
+            try:
+                val = ast.literal_eval(stmt.value)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(val, (list, tuple, set)):
+                exported.update(x for x in val if isinstance(x, str))
+    return exported
+
+
 def _drop_test_only_data(
-    body: list[ast.stmt], stripped: list[ast.AST]
+    body: list[ast.stmt],
+    stripped: list[ast.AST],
+    droppable_funcs: set[str] | frozenset[str] = frozenset(),
 ) -> list[ast.stmt]:
     test_used = {n for st in stripped for n in _stmt_names(st)}
     if not test_used:
         return body
-    prod_used: set[str] = set()
-    assigns: list[tuple[ast.stmt, set[str]]] = []
+    prod_used = _exported_all_names(body)
+    candidates: list[tuple[ast.stmt, set[str]]] = []
     for stmt in body:
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             continue
         if targets := _assign_target_names(stmt):
-            assigns.append((stmt, targets))
+            candidates.append((stmt, targets))
+        elif (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name in droppable_funcs
+        ):
+            candidates.append((stmt, {stmt.name}))
         else:
             prod_used |= _stmt_names(stmt)
-    prod_used = _closure_prod_used(assigns, prod_used)
+    prod_used = _closure_prod_used(candidates, prod_used)
     dropped: set[int] = set()
     changed = True
     while changed:
         changed = False
-        for stmt, targets in assigns:
+        for stmt, targets in candidates:
             if (
                 id(stmt) not in dropped
                 and targets <= test_used
@@ -520,14 +556,13 @@ def _drop_test_only_data(
     return [stmt for stmt in body if id(stmt) not in dropped]
 
 
-def py_non_test_dump(source: str, names: set[str]) -> str | None:
-    """Normalized AST dump of `source` with named tests, fixtures, test-only data, and test-only imports removed."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return None
+def _dump_py_non_test(
+    tree: ast.Module,
+    names: set[str],
+    droppable_funcs: set[str] | frozenset[str] = frozenset(),
+) -> str:
     body, stripped = _strip_py_tests(tree.body, names)
-    body = _drop_test_only_data(body, stripped)
+    body = _drop_test_only_data(body, stripped, droppable_funcs)
     used = {
         sub.id
         for stmt in body
@@ -547,6 +582,28 @@ def py_non_test_dump(source: str, names: set[str]) -> str | None:
         filtered.append(stmt)
     tree.body = filtered
     return ast.dump(tree)
+
+
+def same_py_non_test(before: str, after: str, names: set[str]) -> bool:
+    """True when `before` and `after` have identical non-test Python AST, stripping brand-new test-only helpers added with `names`."""
+    try:
+        before_tree, after_tree = ast.parse(before), ast.parse(after)
+    except SyntaxError:
+        return False
+    before_funcs = {
+        st.name
+        for st in before_tree.body
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    new_funcs = {
+        st.name
+        for st in after_tree.body
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and st.name not in before_funcs
+    }
+    return _dump_py_non_test(before_tree, names) == _dump_py_non_test(
+        after_tree, names, new_funcs
+    )
 
 
 def _func_param_names(node: ast.AST) -> set[str]:

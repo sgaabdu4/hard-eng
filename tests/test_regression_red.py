@@ -432,7 +432,7 @@ def _assert_python_and_js_commands(root: Path, work: Path) -> None:
     assert js_built is not None
     assert "--preload" in js_built[0] and "./tests/setup.ts" in js_built[0]
     assert "--coverage" not in js_built[0]
-    assert js_built[0][-3:] == ["tests/a.test.ts", "-t", r"^cart\ adds\ tax$"]
+    assert js_built[0][-3:] == ["./tests/a.test.ts", "-t", r"^cart\ adds\ tax$"]
 
 
 def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:

@@ -9,14 +9,25 @@ from pathlib import Path, PurePosixPath
 
 from dart_test_report import dart_event_lines, dart_events
 from gate_config import Gate, Group
-from regression_commands import _rel_to
+from regression_commands import (
+    PYTEST_CONFIG_FLAGS,
+    _flag_values,
+    _python_shell_contexts,
+    _rel_to,
+    _uv_exec_dir,
+    pytest_split_args,
+)
 from regression_js_dart import _resolve_grouped_title
 from regression_shell import (
     expand_shell_value,
     is_shell_wrapper,
     shell_segments,
 )
-from regression_swift import _swift_declaring_class, xcode_bundle_arg
+from regression_swift import (
+    _swift_declaring_class,
+    _xcode_target_for,
+    xcode_bundle_arg,
+)
 from reports import junit_root
 from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
@@ -47,30 +58,80 @@ def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool
     return any((base_dir / name).resolve() == target for name in assigned)
 
 
-def _py_mod_match(cn: str, mods: set[str], stem: str, cls_part: str | None) -> bool:
+PYTEST_CFG_NAMES = ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+PYTEST_ROOTDIR_FLAGS = frozenset({"--rootdir"})
+
+
+def _pytest_explicit_rootdirs(
+    eff_cwd: Path, setup_args: list[str], shell_env: Mapping[str, str], root: Path
+) -> list[Path]:
+    dirs: list[Path] = []
+    for raw in _flag_values(setup_args, PYTEST_ROOTDIR_FLAGS):
+        exp = expand_shell_value(raw, eff_cwd, shell_env, root)
+        dirs.append((Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve())
+    for raw in _flag_values(setup_args, PYTEST_CONFIG_FLAGS):
+        exp = expand_shell_value(raw, eff_cwd, shell_env, root)
+        cfg = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+        dirs.append(cfg.parent)
+    return dirs
+
+
+def _py_gate_scope(
+    root: Path, group: Group, gate: Gate, test_path: str
+) -> tuple[bool, set[str]]:
+    pkg_dir = root / group["path"]
+    root_res = root.resolve()
+    test_res = (root / test_path).resolve()
+    test_posix = PurePosixPath(test_path)
+    extra_mods: set[str] = set()
+    contexts = _python_shell_contexts(gate["command"], pkg_dir, repo_root=root)
+    if not contexts:
+        return True, extra_mods
+    matched_any = False
+    for shell_env, _, exec_cwd, tokens, idx, _, _ in contexts:
+        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_env, root)
+        setup_args, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
+        pos_ok = not raw_pos
+        rdirs: list[Path] = []
+        for raw in raw_pos:
+            exp = expand_shell_value(raw, eff_cwd, shell_env, root)
+            cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+            if cand.is_relative_to(root_res):
+                c_posix = PurePosixPath(cand.relative_to(root_res).as_posix())
+                if test_posix == c_posix or test_posix.is_relative_to(c_posix):
+                    pos_ok = True
+                if cand.is_dir() and any(
+                    (cand / name).is_file() for name in PYTEST_CFG_NAMES
+                ):
+                    rdirs.append(cand)
+        if not pos_ok:
+            continue
+        matched_any = True
+        rdirs.extend(_pytest_explicit_rootdirs(eff_cwd, setup_args, shell_env, root))
+        rdirs.append(eff_cwd.resolve())
+        for rdir in rdirs:
+            if test_res.is_relative_to(rdir):
+                sub = test_res.relative_to(rdir).with_suffix("").as_posix()
+                extra_mods.add(sub.replace("/", "."))
+    return matched_any, extra_mods
+
+
+def _py_mod_match(cn: str, mods: set[str], cls_part: str | None) -> bool:
     if cls_part is not None:
         cls_dot = cls_part.replace("::", ".")
-        if cn == cls_dot:
-            return True
         if not cn.endswith(f".{cls_dot}"):
             return False
         mod = cn.removesuffix(f".{cls_dot}")
-        return (
-            mod in mods
-            or mod == stem
-            or any(m.endswith(f".{mod}") or mod.endswith(f".{m}") for m in mods)
-        )
+        return mod in mods or any(mod.endswith(f".{m}") for m in mods)
     if not cn:
         return True
-    if "." not in cn:
-        return cn == stem
     return any(
         cn == m or cn.startswith(f"{m}.") or cn.endswith(f".{m}") or f".{m}." in cn
         for m in mods
     )
 
 
-def _extract_py_class(cn: str, mods: set[str], stem: str) -> str | None:
+def _extract_py_class(cn: str, mods: set[str]) -> str | None:
     if not cn:
         return None
     for m in sorted(mods, key=len, reverse=True):
@@ -81,11 +142,6 @@ def _extract_py_class(cn: str, mods: set[str], stem: str) -> str | None:
         marker = f".{m}."
         if marker in cn:
             return cn.split(marker, 1)[1]
-    if cn.startswith(f"{stem}."):
-        return cn.removeprefix(f"{stem}.")
-    stem_marker = f".{stem}."
-    if stem_marker in cn:
-        return cn.rsplit(stem_marker, 1)[1]
     return None
 
 
@@ -94,7 +150,6 @@ def _py_case_matches(
     rel: str,
     test_path: str,
     mods: set[str],
-    stem: str,
     cls_part: str | None,
     case_name: str,
 ) -> bool:
@@ -112,22 +167,30 @@ def _py_case_matches(
     ):
         return False
     cn = (elem.get("classname") or "").replace("/", ".")
-    return _py_mod_match(cn, mods, stem, cls_part)
+    return _py_mod_match(cn, mods, cls_part)
 
 
 def _py_junit_resolve(
-    xml_root: ET.Element, rel: str, test_path: str, node: str
+    root: Path,
+    group: Group,
+    gate: Gate,
+    xml_root: ET.Element,
+    rel: str,
+    test_path: str,
+    node: str,
 ) -> str | None:
+    in_scope, extra_mods = _py_gate_scope(root, group, gate, test_path)
+    if not in_scope:
+        return None
     cls_part, case_name = node.rsplit("::", 1) if "::" in node else (None, node)
     mods = {
         PurePosixPath(p).with_suffix("").as_posix().replace("/", ".")
         for p in (rel, test_path)
-    }
-    stem = PurePosixPath(rel).stem
+    } | extra_mods
     matched = [
         elem
         for elem in xml_root.findall(".//testcase")
-        if _py_case_matches(elem, rel, test_path, mods, stem, cls_part, case_name)
+        if _py_case_matches(elem, rel, test_path, mods, cls_part, case_name)
     ]
     if not matched or not all(
         c.find("failure") is None
@@ -138,7 +201,7 @@ def _py_junit_resolve(
         return None
     if cls_part is None:
         classes = {
-            _extract_py_class((c.get("classname") or "").replace("/", "."), mods, stem)
+            _extract_py_class((c.get("classname") or "").replace("/", "."), mods)
             for c in matched
         }
         if len(classes) == 1 and (only := next(iter(classes))) is not None:
@@ -286,24 +349,37 @@ def _dart_head_proven(
     return found and not in_run
 
 
+def _xcode_target_matches(target: str, nid: str, ancestors: tuple[str, ...]) -> bool:
+    if any(a.removesuffix(".xctest") == target for a in ancestors):
+        return True
+    parts = nid.split("/")
+    return len(parts) >= 3 and parts[-3].removesuffix(".xctest") == target
+
+
 def _xcode_node_passed(
-    nodes: list[object], cls: str, leaf: str, ancestors: tuple[str, ...] = ()
+    nodes: list[object],
+    target: str,
+    cls: str,
+    leaf: str,
+    ancestors: tuple[str, ...] = (),
 ) -> bool:
     for item in nodes:
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "")
         nid = str(item.get("nodeIdentifier") or "")
-        ntype = item.get("nodeType")
-        if ntype == "Test Case" and item.get("result") == "Passed":
+        if item.get("nodeType") == "Test Case" and item.get("result") == "Passed":
             targets = {f"{cls}/{leaf}", f"{cls}/{leaf}()"}
-            if nid in targets or any(nid.endswith(f"/{t}") for t in targets):
-                return True
-            if cls in ancestors and name in {leaf, f"{leaf}()"}:
+            class_ok = (
+                nid in targets
+                or any(nid.endswith(f"/{t}") for t in targets)
+                or (cls in ancestors and name in {leaf, f"{leaf}()"})
+            )
+            if class_ok and _xcode_target_matches(target, nid, ancestors):
                 return True
         children = item.get("children")
         if isinstance(children, list) and _xcode_node_passed(
-            children, cls, leaf, (*ancestors, name)
+            children, target, cls, leaf, (*ancestors, name)
         ):
             return True
     return False
@@ -313,12 +389,8 @@ def _xcode_test_nodes(
     root: Path,
     group: Group,
     gate: Gate,
-    summary: dict[str, object],
     since: float | None,
 ) -> list[object] | None:
-    embedded = summary.get("testNodes")
-    if isinstance(embedded, list):
-        return embedded
     bundle_rel = xcode_bundle_arg(gate["command"], shell_segments)
     if not bundle_rel:
         return None
@@ -361,6 +433,7 @@ def _xcode_head_proven(
     group: Group,
     gate: Gate,
     rep_path: Path,
+    rel: str,
     test_path: str,
     node: str,
     since: float | None,
@@ -372,25 +445,24 @@ def _xcode_head_proven(
     if not isinstance(summary, dict):
         return False
     passed, failed = summary.get("passedTests"), summary.get("failedTests")
-    skipped = summary.get("skippedTests", 0)
     if not (
         summary.get("result") == "Passed"
         and type(failed) is int
         and failed == 0
-        and type(skipped) is int
-        and skipped == 0
         and type(passed) is int
         and passed > 0
     ):
         return False
-    nodes = _xcode_test_nodes(root, group, gate, summary, since)
+    nodes = _xcode_test_nodes(root, group, gate, since)
     if not nodes:
         return False
     leaf = node.rsplit("::", 1)[-1]
+    pkg_dir = root / group["path"]
+    target = _xcode_target_for(pkg_dir, pkg_dir, rel)
     cls = (
         _swift_declaring_class(root / test_path, leaf) or PurePosixPath(test_path).stem
     )
-    return _xcode_node_passed(nodes, cls, leaf)
+    return _xcode_node_passed(nodes, target, cls, leaf)
 
 
 def resolve_head_node(
@@ -429,7 +501,9 @@ def resolve_head_node(
     if kind == "xcode-tests":
         return (
             node
-            if _xcode_head_proven(root, group, gate, rep_path, test_path, node, since)
+            if _xcode_head_proven(
+                root, group, gate, rep_path, rel, test_path, node, since
+            )
             else None
         )
     try:
@@ -437,26 +511,11 @@ def resolve_head_node(
     except (OSError, ValueError, ET.ParseError):
         return None
     if kind == "python-tests" or group.get("language") == "python":
-        return _py_junit_resolve(xml_root, rel, test_path, node)
+        return _py_junit_resolve(root, group, gate, xml_root, rel, test_path, node)
     return (
         node
         if _generic_junit_proven(root, group, xml_root, rel, test_path, node)
         else None
-    )
-
-
-def head_test_proven(
-    root: Path,
-    group: Group,
-    gate: Gate,
-    test_path: str,
-    node: str,
-    *,
-    since: float | None = None,
-) -> bool:
-    """True when `gate`'s HEAD report proves `test_path::node` ran and passed."""
-    return (
-        resolve_head_node(root, group, gate, test_path, node, since=since) is not None
     )
 
 

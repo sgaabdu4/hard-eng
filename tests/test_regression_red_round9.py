@@ -1,6 +1,7 @@
 """Red-first regressions for round-9 challenge findings (#1106)."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import cast
@@ -17,7 +18,7 @@ from test_regression_red import _fix_plan, _stub_finish_check
 
 
 def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "r9_rep"
     (root / "dart_pkg/test").mkdir(parents=True)
@@ -45,47 +46,65 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
     )
     import regression_reports
 
-    assert regression_reports.head_test_proven(
-        root, dart_group, dart_gate, "dart_pkg/test/tax_test.dart", "computes tax"
+    assert (
+        regression_reports.resolve_head_node(
+            root, dart_group, dart_gate, "dart_pkg/test/tax_test.dart", "computes tax"
+        )
+        is not None
     )
 
     (root / "ios/Tests").mkdir(parents=True)
     (root / "ios/Tests/TaxTests.swift").write_text(
         "class TaxTests { func testTax() {} }\n"
     )
-    xc_payload = {
-        "result": "Passed",
-        "passedTests": 3,
-        "failedTests": 0,
-        "testNodes": [
-            {
-                "name": "TaxTests",
-                "nodeType": "Test Suite",
-                "children": [
-                    {
-                        "name": "testTax()",
-                        "nodeIdentifier": "TaxTests/testTax()",
-                        "nodeType": "Test Case",
-                        "result": "Passed",
-                    }
-                ],
-            }
-        ],
-    }
+    (root / "ios/tests.xcresult").mkdir()
+    xc_payload = {"result": "Passed", "passedTests": 3, "failedTests": 0}
     (root / "ios/xc-summary.json").write_text(json.dumps(xc_payload))
+    xc_nodes = json.dumps(
+        {
+            "testNodes": [
+                {
+                    "name": "Tests.xctest",
+                    "nodeType": "Unit test bundle",
+                    "children": [
+                        {
+                            "name": "TaxTests",
+                            "nodeType": "Test Suite",
+                            "children": [
+                                {
+                                    "name": "testTax()",
+                                    "nodeIdentifier": "TaxTests/testTax()",
+                                    "nodeType": "Test Case",
+                                    "result": "Passed",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout=xc_nodes, stderr="")
+
+    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
     xc_report = {"type": "xcode-tests", "tests": "xc-summary.json"}
     xc_gate = cast(
         Gate,
         {
             "name": "ios-tests",
             "role": "tests",
-            "command": ["xcodebuild", "test"],
+            "command": ["xcodebuild", "test", "-resultBundlePath", "tests.xcresult"],
             "report": xc_report,
         },
     )
     xc_group = cast(Group, {"path": "ios", "language": "swift", "checks": [xc_gate]})
-    assert regression_reports.head_test_proven(
-        root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
+    assert (
+        regression_reports.resolve_head_node(
+            root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
+        )
+        == "testTax"
     )
 
     (root / "py/tests").mkdir(parents=True)
@@ -103,12 +122,18 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
         },
     )
     py_group = cast(Group, {"path": "py", "language": "python", "checks": [py_gate]})
-    assert not regression_reports.head_test_proven(
-        root, py_group, py_gate, "py/tests/test_tax.py", "test_total[cash]"
+    assert (
+        regression_reports.resolve_head_node(
+            root, py_group, py_gate, "py/tests/test_tax.py", "test_total[cash]"
+        )
+        is None
     )
     (root / "py/junit.xml").unlink()
-    assert not regression_reports.head_test_proven(
-        root, py_group, py_gate, "py/tests/test_tax.py", "test_total[coupon]"
+    assert (
+        regression_reports.resolve_head_node(
+            root, py_group, py_gate, "py/tests/test_tax.py", "test_total[coupon]"
+        )
+        is None
     )
 
     (root / "app/tests").mkdir(parents=True)
@@ -131,8 +156,11 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
         },
     )
     sh_group = cast(Group, {"path": "app", "language": "python", "checks": [sh_gate]})
-    assert regression_reports.head_test_proven(
-        root, sh_group, sh_gate, "app/tests/test_nested.py", "test_ok"
+    assert (
+        regression_reports.resolve_head_node(
+            root, sh_group, sh_gate, "app/tests/test_nested.py", "test_ok"
+        )
+        == "test_ok"
     )
 
 
@@ -214,11 +242,13 @@ def test_r9_multi_bun_owner_mixed_pytest_no_probe_and_language_scope(
 
     called: list[str] = []
 
-    def _rec(*_a: object, **_kw: object) -> bool:
+    def _rec(*_a: object, **_kw: object) -> list[str]:
         called.append("ran")
-        return True
+        return ["fail"]
 
-    monkeypatch.setattr(regression_red, "check_regressions", _rec)
+    monkeypatch.setattr(regression_red, "regression_red_problems", _rec)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     _stub_finish_check(monkeypatch)
     for flag in ("--only-language", "--skip-language"):
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", flag, "python"])

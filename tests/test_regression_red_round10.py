@@ -1,6 +1,7 @@
 """Red-first regressions for round-10 challenge findings (#1106)."""
 
 import json
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -29,7 +30,7 @@ def _bun_group(path: str = "web") -> tuple[Group, Gate]:
 
 
 def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "r10_rep"
     (root / "ios/Tests").mkdir(parents=True)
@@ -49,34 +50,59 @@ def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
         },
     )
     xc_group = cast(Group, {"path": "ios", "language": "swift", "checks": [xc_gate]})
-    assert not regression_reports.head_test_proven(
-        root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
-    )
-    (root / "ios/xcode-tests.json").write_text(
-        json.dumps(
-            {
-                "result": "Passed",
-                "passedTests": 1,
-                "failedTests": 0,
-                "testNodes": [
-                    {
-                        "name": "TaxTests",
-                        "nodeType": "Test Suite",
-                        "children": [
-                            {
-                                "name": "testTax()",
-                                "nodeIdentifier": "TaxTests/testTax()",
-                                "nodeType": "Test Case",
-                                "result": "Passed",
-                            }
-                        ],
-                    }
-                ],
-            }
+    assert (
+        regression_reports.resolve_head_node(
+            root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
         )
+        is None
     )
-    assert regression_reports.head_test_proven(
-        root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
+    (root / "ios/tests.xcresult").mkdir()
+    xc_bundle_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["xcodebuild", "test", "-resultBundlePath", "tests.xcresult"],
+            "report": {"type": "xcode-tests", "tests": "xcode-tests.json"},
+        },
+    )
+    xc_bundle_group = cast(
+        Group, {"path": "ios", "language": "swift", "checks": [xc_bundle_gate]}
+    )
+    xc_nodes = json.dumps(
+        {
+            "testNodes": [
+                {
+                    "name": "Tests.xctest",
+                    "nodeType": "Unit test bundle",
+                    "children": [
+                        {
+                            "name": "TaxTests",
+                            "nodeType": "Test Suite",
+                            "children": [
+                                {
+                                    "name": "testTax()",
+                                    "nodeIdentifier": "TaxTests/testTax()",
+                                    "nodeType": "Test Case",
+                                    "result": "Passed",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout=xc_nodes, stderr="")
+
+    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
+    assert (
+        regression_reports.resolve_head_node(
+            root, xc_bundle_group, xc_bundle_gate, "ios/Tests/TaxTests.swift", "testTax"
+        )
+        == "testTax"
     )
 
     (root / "dart_pkg/test").mkdir(parents=True)
@@ -107,11 +133,17 @@ def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
     dart_group = cast(
         Group, {"path": "dart_pkg", "language": "dart", "checks": [dart_gate]}
     )
-    assert regression_reports.head_test_proven(
-        root, dart_group, dart_gate, "dart_pkg/test/a_test.dart", "works"
+    assert (
+        regression_reports.resolve_head_node(
+            root, dart_group, dart_gate, "dart_pkg/test/a_test.dart", "works"
+        )
+        == "works"
     )
-    assert not regression_reports.head_test_proven(
-        root, dart_group, dart_gate, "dart_pkg/test/b_test.dart", "works"
+    assert (
+        regression_reports.resolve_head_node(
+            root, dart_group, dart_gate, "dart_pkg/test/b_test.dart", "works"
+        )
+        is None
     )
 
     (root / "web/tests").mkdir(parents=True)
@@ -121,13 +153,19 @@ def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
         '<testcase name="refund works" classname="" file="tests/a.test.ts"/></testsuite>\n'
     )
     bun_group, bun_gate = _bun_group()
-    assert not regression_reports.head_test_proven(
-        root, bun_group, bun_gate, "web/tests/a.test.ts", "works"
+    assert (
+        regression_reports.resolve_head_node(
+            root, bun_group, bun_gate, "web/tests/a.test.ts", "works"
+        )
+        is None
     )
     bare_gate = cast(Gate, {"name": "tests", "role": "tests", "command": ["pytest"]})
     bare_group = cast(Group, {"path": ".", "language": "python", "checks": [bare_gate]})
-    assert not regression_reports.head_test_proven(
-        root, bare_group, bare_gate, "tests/test_a.py", "test_x"
+    assert (
+        regression_reports.resolve_head_node(
+            root, bare_group, bare_gate, "tests/test_a.py", "test_x"
+        )
+        is None
     )
 
 
@@ -375,8 +413,11 @@ def test_r10_nested_bun_reversed_classname_stacked_dups_asi_and_prod_helper_chai
         '<testcase name="discounts" classname="coupon &gt; cart" file="tests/nested.test.ts"/></testsuite>\n'
     )
     bun_group, bun_gate = _bun_group()
-    assert regression_reports.head_test_proven(
-        root, bun_group, bun_gate, "web/tests/nested.test.ts", "discounts"
+    assert (
+        regression_reports.resolve_head_node(
+            root, bun_group, bun_gate, "web/tests/nested.test.ts", "discounts"
+        )
+        == "discounts"
     )
 
     stacked = (

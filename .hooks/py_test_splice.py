@@ -288,27 +288,10 @@ def _top_assign_map(tree: ast.Module) -> dict[str, tuple[int, int, ast.stmt]]:
     }
 
 
-def _collect_data_closure(
-    seed_nodes: list[ast.AST],
-    head_assigns: dict[str, tuple[int, int, ast.stmt]],
-    prod_used: set[str],
-) -> dict[int, tuple[int, int, ast.stmt]]:
-    chosen: dict[int, tuple[int, int, ast.stmt]] = {}
-    queue: list[ast.AST] = list(seed_nodes)
-    while queue:
-        for name in _stmt_names(queue.pop()):
-            if name in head_assigns and name not in prod_used:
-                entry = head_assigns[name]
-                if id(entry[2]) not in chosen:
-                    chosen[id(entry[2])] = entry
-                    queue.append(entry[2])
-    return chosen
-
-
 def _transitive_prod_used(
-    head_tree: ast.Module, test_names: set[str], candidate_funcs: set[str]
+    tree: ast.Module, test_names: set[str], candidate_funcs: set[str]
 ) -> set[str]:
-    prod_body, _ = _strip_py_tests(head_tree.body, test_names)
+    prod_body, _ = _strip_py_tests(tree.body, test_names)
     defs: list[tuple[ast.stmt, set[str]]] = []
     base_used: set[str] = set()
     for st in prod_body:
@@ -326,64 +309,104 @@ def _transitive_prod_used(
     return _closure_prod_used(defs, base_used)
 
 
-def _module_helper_edits(
-    pre_tree: ast.Module,
-    head_tree: ast.Module,
-    seed_nodes: list[ast.AST],
-    head_lines: list[str],
-    test_names: set[str],
-) -> tuple[list[str], list[ast.AST], set[str]]:
-    pre_funcs = {
-        st.name
-        for st in pre_tree.body
-        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    head_new: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
-    for st in head_tree.body:
+def _top_funcs(
+    tree: ast.Module,
+) -> dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    found: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for st in tree.body:
         if (
             isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
             and st.end_lineno is not None
-            and st.name not in pre_funcs
-            and st.name not in test_names
-            and not _is_module_fixture(st)
         ):
             start = min([st.lineno, *(d.lineno for d in st.decorator_list)])
-            head_new[st.name] = (start, st.end_lineno, st)
-    if not head_new:
-        return [], [], set()
-    prod_used = _transitive_prod_used(head_tree, test_names, set(head_new))
-    chosen: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+            found[st.name] = (start, st.end_lineno, st)
+    return found
+
+
+def _eligible_module_helpers(
+    pre_funcs: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]],
+    head_funcs: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]],
+    fix_funcs: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]],
+    test_names: set[str],
+) -> dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    eligible: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for name, entry in head_funcs.items():
+        if name in test_names or _is_module_fixture(entry[2]):
+            continue
+        if name not in pre_funcs or (
+            name in fix_funcs
+            and ast.dump(pre_funcs[name][2]) == ast.dump(fix_funcs[name][2])
+            and ast.dump(pre_funcs[name][2]) != ast.dump(entry[2])
+        ):
+            eligible[name] = entry
+    return eligible
+
+
+def _module_dep_closure(
+    seed_nodes: list[ast.AST],
+    eligible_funcs: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]],
+    head_assigns: dict[str, tuple[int, int, ast.stmt]],
+    prod_used: set[str],
+) -> tuple[
+    dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]],
+    dict[int, tuple[int, int, ast.stmt]],
+]:
+    chosen_funcs: dict[
+        str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef]
+    ] = {}
+    chosen_assigns: dict[int, tuple[int, int, ast.stmt]] = {}
     queue: list[ast.AST] = list(seed_nodes)
     while queue:
         for name in _stmt_names(queue.pop()):
-            if name in head_new and name not in prod_used and name not in chosen:
-                chosen[name] = head_new[name]
-                queue.append(head_new[name][2])
-    appends = [
-        "\n" + "".join(head_lines[h_s - 1 : h_e])
-        for h_s, h_e, _ in sorted(chosen.values(), key=lambda e: e[0])
-    ]
-    return appends, [e[2] for e in chosen.values()], set(chosen)
+            if name in prod_used:
+                continue
+            if name in eligible_funcs and name not in chosen_funcs:
+                chosen_funcs[name] = eligible_funcs[name]
+                queue.append(eligible_funcs[name][2])
+            if name in head_assigns:
+                entry = head_assigns[name]
+                if id(entry[2]) not in chosen_assigns:
+                    chosen_assigns[id(entry[2])] = entry
+                    queue.append(entry[2])
+    return chosen_funcs, chosen_assigns
 
 
-def _module_data_edits(
+def _module_dep_edits(
     pre_tree: ast.Module,
     head_tree: ast.Module,
+    fix_tree: ast.Module | None,
     seed_nodes: list[ast.AST],
     head_lines: list[str],
     test_names: set[str],
-    helper_names: set[str],
 ) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST]]:
+    pre_funcs, head_funcs = _top_funcs(pre_tree), _top_funcs(head_tree)
+    fix_funcs = _top_funcs(fix_tree) if fix_tree is not None else {}
+    eligible_funcs = _eligible_module_helpers(
+        pre_funcs, head_funcs, fix_funcs, test_names
+    )
     head_assigns = _top_assign_map(head_tree)
-    if not head_assigns:
+    if not eligible_funcs and not head_assigns:
         return [], [], []
+    cand_names = set(eligible_funcs)
+    prod_used = _transitive_prod_used(
+        head_tree, test_names, cand_names
+    ) | _transitive_prod_used(pre_tree, test_names, cand_names)
+    chosen_funcs, chosen_assigns = _module_dep_closure(
+        seed_nodes, eligible_funcs, head_assigns, prod_used
+    )
     pre_assigns = _top_assign_map(pre_tree)
-    prod_used = _transitive_prod_used(head_tree, test_names, helper_names)
-    chosen = _collect_data_closure(seed_nodes, head_assigns, prod_used)
     edits: list[tuple[int, int, list[str]]] = []
-    inserts: list[str] = []
+    new_items: list[tuple[int, list[str]]] = []
     extra: list[ast.AST] = []
-    for h_s, h_e, stmt in sorted(chosen.values(), key=lambda e: e[0]):
+    for name, (h_s, h_e, fn) in sorted(chosen_funcs.items(), key=lambda kv: kv[1][0]):
+        extra.append(fn)
+        snippet = head_lines[h_s - 1 : h_e]
+        if name in pre_funcs:
+            ps, pe, _ = pre_funcs[name]
+            edits.append((ps - 1, pe, snippet))
+        else:
+            new_items.append((h_s, snippet))
+    for h_s, h_e, stmt in sorted(chosen_assigns.values(), key=lambda e: e[0]):
         extra.append(stmt)
         snippet = head_lines[h_s - 1 : h_e]
         matched = next(
@@ -393,19 +416,53 @@ def _module_data_edits(
         if matched is not None:
             edits.append((matched[0] - 1, matched[1], snippet))
         else:
-            inserts.extend(snippet)
-    return edits, inserts, extra
+            new_items.append((h_s, snippet))
+    new_lines = [
+        line for _, snip in sorted(new_items, key=lambda item: item[0]) for line in snip
+    ]
+    return edits, new_lines, extra
+
+
+def _earliest_top_line(
+    head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
+    pre_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
+    pre_classes: dict[str, ast.ClassDef],
+    pre_lines: list[str],
+    top_edits: list[tuple[int, int, list[str]]],
+) -> int | None:
+    starts: list[int] = [start for start, _, _ in top_edits]
+    for cls_name, fn_name in head_nodes:
+        if (cls_name, fn_name) in pre_nodes:
+            if cls_name is None:
+                starts.append(pre_nodes[(None, fn_name)][0] - 1)
+            elif cls_name in pre_classes:
+                starts.append(_class_dec_lines(pre_classes[cls_name], pre_lines)[0])
+    return min(starts) if starts else None
+
+
+def _parse_optional_ast(source: str | None) -> ast.Module | None:
+    if source is None:
+        return None
+    try:
+        return ast.parse(source)
+    except SyntaxError:
+        return None
 
 
 def splice_python_tests(
-    pre_fix_source: str, head_source: str, nodes: set[str]
+    pre_fix_source: str,
+    head_source: str,
+    nodes: set[str],
+    *,
+    fix_source: str | None = None,
 ) -> str | None:
     """Replace named tests in `pre_fix_source` with `head_source` bodies, class/module fixtures, helpers, test data, and missing imports."""
     wanted = {n.split("[", 1)[0] for n in nodes}
-    try:
-        pre_tree, head_tree = ast.parse(pre_fix_source), ast.parse(head_source)
-    except SyntaxError:
+    pre_tree = _parse_optional_ast(pre_fix_source)
+    head_tree = _parse_optional_ast(head_source)
+    if pre_tree is None or head_tree is None:
         return None
+    fix_tree = _parse_optional_ast(fix_source)
     head_nodes = _py_test_nodes(head_tree, wanted)
     if not head_nodes:
         return None
@@ -434,27 +491,25 @@ def splice_python_tests(
     fx_edits, fx_appends, fx_extra = _module_fixture_edits(
         pre_tree, head_tree, seed, head_lines
     )
-    replacements.extend(fx_edits)
-    help_appends, help_extra, help_names = _module_helper_edits(
-        pre_tree, head_tree, [*seed, *fx_extra], head_lines, wanted
+    dep_edits, new_dep_lines, dep_extra = _module_dep_edits(
+        pre_tree, head_tree, fix_tree, [*seed, *fx_extra], head_lines, wanted
     )
-    appends = [*fx_appends, *help_appends, *appends]
-    data_edits, data_inserts, data_extra = _module_data_edits(
-        pre_tree,
-        head_tree,
-        [*seed, *fx_extra, *help_extra],
-        head_lines,
-        wanted,
-        help_names,
+    top_edits = [*fx_edits, *dep_edits]
+    replacements.extend(top_edits)
+    earliest = _earliest_top_line(
+        head_nodes, pre_nodes, pre_classes, pre_lines, top_edits
     )
-    replacements.extend(data_edits)
+    if new_dep_lines:
+        if earliest is not None:
+            replacements.append((earliest, earliest, ["\n", *new_dep_lines]))
+        else:
+            appends = ["\n" + "".join(new_dep_lines), *appends]
+    appends = [*fx_appends, *appends]
     for start, end, snippet in sorted(
         replacements, key=lambda x: (x[0], x[1]), reverse=True
     ):
         pre_lines[start:end] = snippet
-    imports = _missing_test_imports(
-        pre_tree, head_tree, [*seed, *fx_extra, *help_extra, *data_extra]
-    )
+    imports = _missing_test_imports(pre_tree, head_tree, [*seed, *fx_extra, *dep_extra])
     insert_at = max(
         (
             i + 1
@@ -463,18 +518,6 @@ def splice_python_tests(
         ),
         default=0,
     )
-    if data_inserts:
-        after_imports = max(
-            (
-                stmt.end_lineno
-                for stmt in pre_tree.body
-                if isinstance(stmt, (ast.Import, ast.ImportFrom))
-                and stmt.end_lineno is not None
-            ),
-            default=insert_at,
-        )
-        at = min(after_imports, len(pre_lines))
-        pre_lines[at:at] = ["\n", *data_inserts]
     if imports:
         pre_lines[insert_at:insert_at] = imports
     return "".join(pre_lines) + "".join(appends)

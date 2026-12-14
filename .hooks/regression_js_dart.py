@@ -140,11 +140,15 @@ def _bun_invocation(
             ordered_segs.append(seg)
             continue
         if tokens[0] == "cd" and len(tokens) == 2:
-            cand = (exec_cwd / tokens[1]).resolve()
+            raw_dir = expand_shell_value(
+                tokens[1], exp_cwd, {**env_base, **shell_env}, repo_root
+            )
+            cand = (exec_cwd / raw_dir).resolve()
             if cand.is_relative_to(pkg_res):
                 sub = cand.relative_to(pkg_res)
                 exec_cwd = root_pkg / sub
                 exp_cwd = exp_root / sub
+            ordered_segs.append(seg)
             continue
         args, resolved = package_script_invocation(tokens, exec_cwd, bun_only=True)
         inv_env, inv_unsets, clean = split_env_prefix_full(args)
@@ -156,6 +160,13 @@ def _bun_invocation(
             inline: dict[str, str] = {}
             assign_expanded(inline, pref, exp_cwd, {**env_base, **shell_env}, repo_root)
             inline.update(inv_env)
+            if (
+                has_cmd_setup
+                and resolved.resolve() != exec_cwd.resolve()
+                and resolved.resolve().is_relative_to(exec_cwd.resolve())
+            ):
+                rel_sub = resolved.resolve().relative_to(exec_cwd.resolve()).as_posix()
+                ordered_segs.append(["cd", rel_sub])
             return (
                 merged,
                 inline if has_cmd_setup else merged,
@@ -240,12 +251,13 @@ def bun_command(
         expand_shell_value(t, exec_cwd, lookup, tree)
         for t in _keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
     ]
+    bun_file = js_rel if js_rel.startswith(("./", "../", "/")) else f"./{js_rel}"
     cmd = [
         *managed_command(["bun"], resolved_dir),
         *pre_flags,
         "test",
         *post_flags,
-        js_rel,
+        bun_file,
         "-t",
         f"^{re.escape(exact)}$",
     ]
@@ -260,7 +272,7 @@ def bun_command(
         lead = " && ".join(_render_bun_seg(s) for s in prefix_segs)
         tail = f"{assigns} {run_cmd}".strip()
         script = f"{lead} && {tail}" if lead else tail
-        return ["sh", "-c", script], env, exec_cwd
+        return ["sh", "-c", script], env, (work_pkg if prefix_segs else exec_cwd)
     for var in unsets:
         env.pop(var, None)
     env.update(exp_env)

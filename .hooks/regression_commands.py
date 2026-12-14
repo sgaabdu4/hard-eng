@@ -289,6 +289,26 @@ def pytest_split_args(
     return kept, paths
 
 
+UV_ONLINE_VALUE = frozenset({"--upgrade-package", "--refresh-package"})
+UV_ONLINE_BARE = frozenset({"--upgrade", "-U", "--refresh"})
+
+
+def _strip_uv_online_flags(tail: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    i = 0
+    while i < len(tail):
+        tok = tail[i]
+        if tok in UV_ONLINE_VALUE:
+            i += 2
+            continue
+        if tok in UV_ONLINE_BARE or tok.split("=", 1)[0] in UV_ONLINE_VALUE:
+            i += 1
+            continue
+        cleaned.append(tok)
+        i += 1
+    return cleaned
+
+
 def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
     for idx, tok in enumerate(prefix):
         if Path(tok).name != "uv":
@@ -297,10 +317,9 @@ def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
         while j < len(prefix) and prefix[j].startswith("-"):
             j += 2 if prefix[j] in UV_GLOBAL_VALUE else 1
         if j < len(prefix) and prefix[j] == "run":
-            tail = prefix[j + 1 :]
-            if "--no-sync" not in tail:
-                return [*prefix[: j + 1], "--no-sync", *tail]
-            break
+            tail = _strip_uv_online_flags(prefix[j + 1 :])
+            extra = [f for f in ("--no-sync", "--offline") if f not in tail]
+            return [*prefix[: j + 1], *extra, *tail]
     return prefix
 
 
@@ -898,6 +917,7 @@ def build_run(
             test_name,
             is_shell=_is_shell_wrapper,
             segments=shell_segments,
+            repo_root=root,
         )
         return None if built is None else (built, test_env(), work_pkg)
     return None
