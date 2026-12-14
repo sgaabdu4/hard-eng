@@ -298,7 +298,6 @@ def _mock_github(
     base_checks: list[dict[str, object]] | None = None,
     push_runs: list[dict[str, object]] | None = None,
     head_runs: list[dict[str, object]] | None = None,
-    head_suites: list[dict[str, object]] | None = None,
     update_statuses: list[dict[str, object]] | None = None,
     base_statuses: list[dict[str, object]] | None = None,
     task_head_ref: str = "fix/repair",
@@ -340,7 +339,6 @@ def _mock_github(
         if head_runs is None
         else head_runs
     )
-    h_suites: list[dict[str, object]] = head_suites or []
     u_stats: list[dict[str, object]] = update_statuses or []
     b_stats: list[dict[str, object]] = base_statuses or []
     pull = {
@@ -372,10 +370,6 @@ def _mock_github(
                 return json.dumps([{"total_count": len(rows), "workflow_runs": rows}])
             if "/status" in ep:
                 return _status_reply(ep, args, head_sha, base_sha, u_stats, b_stats)
-            if "/check-suites" in ep:
-                return json.dumps(
-                    [{"total_count": len(h_suites), "check_suites": h_suites}]
-                )
             items = u_checks if f"/commits/{head_sha}/check-runs" in ep else on_base
             return json.dumps([{"total_count": len(items), "check_runs": items}])
         raise AssertionError(f"Unexpected gh call: {args!r}")
