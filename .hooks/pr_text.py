@@ -57,14 +57,6 @@ CODE_FENCE = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
-LIST_MARKS = frozenset(("-", "*", "+"))
-BLOCK_STARTS = ("|", "#", ">", "<", "![")
-FORM_LABELS = ("Undo:", "Not checked:", "UI appearance:")
-CODE_INDENT = 4
-CLOSING_WORDS = frozenset(
-    ("close", "closes", "closed", "fix", "fixes", "fixed")
-    + ("resolve", "resolves", "resolved")
-)
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -121,61 +113,6 @@ def _size_problems(body: str) -> list[str]:
     return problems
 
 
-def _block_start(line: str) -> bool:
-    """A stripped line that opens a list item, table row, heading, quote, tag or picture."""
-    head = line.split(" ", 1)[0]
-    return (
-        head in LIST_MARKS
-        or (head[-1:] in ".)" and head[:-1].isdigit())
-        or line.startswith(BLOCK_STARTS)
-    )
-
-
-def _own_line(line: str) -> bool:
-    """A stripped form line, such as `Undo:`, or a closing line, such as `Closes #12`."""
-    words = line.split()
-    number = words[1].partition("#")[2].rstrip(",.;") if len(words) > 1 else ""
-    closing = words[0].lower() in CLOSING_WORDS and number.isdigit()
-    return line.startswith(FORM_LABELS) or closing
-
-
-def _paragraphs(body: str) -> list[str]:
-    """Each paragraph of prose in the visible body, joined, since a soft line break does not end a sentence; a list, quote, table or indented code block runs to the next blank line."""
-    paragraphs: list[str] = []
-    lines: list[str] = []
-    in_block = False
-    for raw in [*_visible(body).split("\n"), ""]:
-        line = raw.strip()
-        indent = len(raw) - len(raw.lstrip(" "))
-        rule = bool(lines and line) and set(line) <= set("=-|: ")
-        ends = not line or rule or _block_start(line) or _own_line(line)
-        if (
-            ends
-            or in_block
-            or (not lines and (indent >= CODE_INDENT or raw[:1] == "\t"))
-        ):
-            if lines and not rule:
-                paragraphs.append(" ".join(lines))
-            lines = []
-            in_block = bool(line) and (in_block or not _own_line(line))
-            continue
-        lines.append(line)
-    return paragraphs
-
-
-def _plain(paragraph: str, slot: str) -> str:
-    """The paragraph with no emphasis marks, and each inline code span as one word that `slot` marks, so it can start a sentence."""
-    parts = paragraph.split("`")
-    if not len(parts) % 2:
-        parts = [paragraph]
-    return "".join(
-        f"{slot}`{part.replace(' ', slot)}`"
-        if index % 2
-        else " ".join(word.strip("*_") for word in part.split(" "))
-        for index, part in enumerate(parts)
-    )
-
-
 def _shown(tokens: list[str], slot: str) -> str:
     return " ".join(token.lstrip(slot).replace(slot, " ") for token in tokens)
 
@@ -186,13 +123,12 @@ def _prose_problems(body: str) -> list[str]:
         PARAGRAPH_SENTENCES,
         SENTENCE_WORDS,
         SLOT,
+        markdown_prose,
         sentence_spans,
-        tokens,
     )
 
     problems: list[str] = []
-    for paragraph in _paragraphs(body):
-        found = tokens(_plain(paragraph, SLOT))
+    for found in markdown_prose(_visible(body)):
         spans = sentence_spans(found)
         problems += [
             f'PR body sentence has {count} words (it starts "{_shown(found[start : start + 6], SLOT)}"); '

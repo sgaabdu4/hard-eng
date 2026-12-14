@@ -25,6 +25,14 @@ CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿]+")
 CJK_END = re.compile(r"([。！？])")
 SENTENCE_WORDS = 20
 PARAGRAPH_SENTENCES = 4
+LIST_MARKS = frozenset(("-", "*", "+"))
+BLOCK_STARTS = ("|", ">", "<", "![")
+FORM_LABELS = ("Undo:", "Not checked:", "UI appearance:", "Before:", "After:")
+CODE_INDENT = 4
+CLOSING_WORDS = frozenset(
+    ("close", "closes", "closed", "fix", "fixes", "fixed")
+    + ("resolve", "resolves", "resolved")
+)
 HOOKS = Path(__file__).resolve().parent
 LIMIT = 120
 JS_MANIFEST = '{"private": true, "dependencies": {"oxc-parser": "0.158.0"}}\n'
@@ -115,6 +123,121 @@ def measure_line(text: str) -> tuple[int, int, int]:
         words += count
         longest = max(longest, count)
     return words, len(spans), longest
+
+
+def _block_kind(line: str) -> str:
+    """`list` for a stripped line that opens a list item, `other` for a table row, quote, tag or picture, else empty."""
+    head = line.split(" ", 1)[0]
+    if head in LIST_MARKS or (head[-1:] in ".)" and head[:-1].isdigit()):
+        return "list"
+    return "other" if line.startswith(BLOCK_STARTS) else ""
+
+
+def _single_line(line: str) -> bool:
+    """A stripped heading, thematic break, form line such as `Undo:`, or line of closing references such as `Closes #12, closes #13`."""
+    marks = len(line) - len(line.lstrip("#"))
+    if 0 < marks <= 6 and line[marks : marks + 1] in ("", " ", "\t"):
+        return True
+    bare = line.replace(" ", "").replace("\t", "")
+    if len(bare) >= 3 and bare[0] in "-*_" and set(bare) == {bare[0]}:
+        return True
+    words = [word.rstrip(",.;").lower() for word in line.split()]
+    return line.startswith(FORM_LABELS) or (
+        len(words) > 1
+        and words[0] in CLOSING_WORDS
+        and all(
+            word in CLOSING_WORDS or word == "and" or word.partition("#")[2].isdigit()
+            for word in words[1:]
+        )
+    )
+
+
+def _underline(line: str) -> bool:
+    """A setext heading underline or a table delimiter row, which make the lines above a heading or a table header."""
+    return set(line) in ({"="}, {"-"}) or (
+        "|" in line and "-" in line and set(line) <= set("-|: ")
+    )
+
+
+def _paragraphs(visible: str) -> list[str]:
+    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines stay indented."""
+    paragraphs: list[str] = []
+    lines: list[str] = []
+    block = ""
+    gap = False
+    for raw in [*visible.split("\n"), ""]:
+        line = raw.strip()
+        if not line:
+            if lines:
+                paragraphs.append(" ".join(lines))
+            lines = []
+            block = "list" if block == "list" else ""
+            gap = True
+            continue
+        after_gap, gap = gap, False
+        inside = raw[:1] in (" ", "\t")
+        indented = len(raw) - len(raw.lstrip(" ")) >= CODE_INDENT or raw[:1] == "\t"
+        if block == "list" and (inside or (not after_gap and not _single_line(line))):
+            continue
+        if block == "other" or (block == "code" and indented):
+            continue
+        if lines and _underline(line):
+            lines = []
+            block = "other" if "|" in line else ""
+            continue
+        single = _single_line(line)
+        block = (
+            ""
+            if single
+            else _block_kind(line) or ("code" if indented and not lines else "")
+        )
+        if single or block:
+            if lines:
+                paragraphs.append(" ".join(lines))
+            lines = []
+            continue
+        lines.append(line)
+    return paragraphs
+
+
+def _unmarked(text: str) -> str:
+    return " ".join(word.strip("*_") for word in text.split(" "))
+
+
+def _tick_run(text: str, start: int) -> int:
+    return len(text) - start - len(text[start:].lstrip("`"))
+
+
+def _plain(paragraph: str) -> str:
+    """The paragraph with no emphasis marks, and each inline code span as one spaced word that SLOT marks, so it can start a sentence and its contents never end one."""
+    out: list[str] = []
+    done = scan = 0
+    while (start := paragraph.find("`", scan)) >= 0:
+        width = _tick_run(paragraph, start)
+        end = start + width
+        while (end := paragraph.find("`", end)) >= 0 and _tick_run(
+            paragraph, end
+        ) != width:
+            end += _tick_run(paragraph, end)
+        if end < 0:
+            scan = start + width
+            continue
+        code = paragraph[start + width : end].strip(" ").replace(" ", SLOT)
+        out += [_unmarked(paragraph[done:start]), f" {SLOT}`{code}` "]
+        done = scan = end + width
+    return "".join([*out, _unmarked(paragraph[done:])])
+
+
+def markdown_prose(visible: str) -> list[list[str]]:
+    """The words of each prose paragraph of visible Markdown; lists, tables, headings, quotes, tags, form lines and indented code are skipped."""
+    return [
+        [
+            part
+            for word in _plain(paragraph).split()
+            for part in ([word] if SLOT in word else CJK_END.sub(r"\1 ", word).split())
+        ]
+        for paragraph in _paragraphs(visible)
+    ]
 
 
 def tool_folder() -> Path:
