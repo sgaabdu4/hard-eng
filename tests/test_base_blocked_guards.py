@@ -758,11 +758,23 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
         assert update_notices.base_blocked(repo, GH_TASK) == expected
 
 
+_INITIAL_ENV_DEBT = _debt(
+    {"./lint": {"app.py: E1": 1}},
+    [3],
+    rules={
+        "HE-ENV-CONFIG": {
+            "environments/local.json:1 is missing": 1,
+            "environments/production.json:1 is missing": 1,
+        }
+    },
+)
+
+
 @pytest.mark.parametrize(
     ("folded", "first_debt", "expected"),
     [
-        (True, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
-        (False, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
+        (True, _INITIAL_ENV_DEBT, (GH_UPDATE, "main")),
+        (False, _INITIAL_ENV_DEBT, (GH_UPDATE, "main")),
         (True, _debt({"./tests": {"test_a.py: FAIL": 1}}, [1]), None),
         (False, _debt({"./tests": {"test_a.py: FAIL": 1}}, [1]), None),
         (True, _debt({"./lint": {"app.py: E1": 1}}, [5]), None),
@@ -802,13 +814,21 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
                 + "\n"
             )
             commit(repo, "add local env config before retry")
-            retry_debt = _debt({"./lint": {"app.py: E1": 3}}, [3])
+            retry_debt = _debt(
+                {"./lint": {"app.py: E1": 1}},
+                [2],
+                rules={
+                    "HE-ENV-CONFIG": {
+                        "environments/production.json:1 is missing": 1,
+                    }
+                },
+            )
             (repo / "hard-eng.debt.json").write_text(
                 json.dumps(retry_debt, indent=2) + "\n"
             )
             commit(repo, update_pr.RECORD_SUBJECT)
     _write_clean_companion_env(repo)
-    second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
+    second_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
     (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
     commit(repo, update_pr.RECORD_SUBJECT)
     head_sha = _push_update(repo, force=True)
