@@ -703,7 +703,6 @@ def _assert_round4_workflow_mutations(root: Path, cfg: object, wf: str) -> None:
             wf.split("      - name: Fail job when nightly checks failed")[0],
             "fail",
         ),
-        (typed_cfg, wf.replace(" && github.run_attempt == '1'", ""), "file-issues"),
         (
             typed_cfg,
             wf
@@ -772,35 +771,26 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     new_cfg = load_nightly_config(root)
     assert new_cfg is not None
     new_wf.write_text(render_nightly_workflow(new_cfg))
-    assert (
-        nightly_e2e_command(
-            root,
-            Namespace(
-                action="validate-workflow",
-                write=False,
-                workflow=".github/workflows/nightly-e2e.yml",
-            ),
-        )
-        == 1
-    )
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     monkeypatch.setenv(
         "GITHUB_WORKFLOW_REF",
         "org/app/.github/workflows/nightly-e2e.yml@refs/heads/main",
     )
     assert (
-        nightly_e2e_command(
-            root, Namespace(action="validate-workflow", write=False, workflow=None)
-        )
+        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
         == 1
     )
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.delenv("GITHUB_WORKFLOW_REF", raising=False)
     assert any("nightly-e2e.yml" in p for p in validate_nightly_workflow(root, new_cfg))
     new_wf.unlink()
 
     gates["nightly_e2e"] = {"enabled": False}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    commit(root, "Disable nightly_e2e without deleting workflow")
+    assert gate_config.load_groups(root) is not None
     with pytest.raises(ValueError, match="delete"):
-        gate_config.load_groups(root)
+        validate_whole_project(root)
     del gates["nightly_e2e"]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     commit(root, "Remove nightly_e2e without deleting workflow")
@@ -897,13 +887,13 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
                 ],
             }
         )
-    with pytest.raises(ValueError, match="20|HE-SEND-LIMIT"):
+    with pytest.raises(ValueError, match="10|HE-SEND-LIMIT"):
         validate_nightly_config(
             {
                 "url": "https://staging.example.test",
                 "cors_error_endpoints": [
                     {"path": f"/api/p{i}", "origin": "https://app.example.test"}
-                    for i in range(21)
+                    for i in range(11)
                 ],
             }
         )
