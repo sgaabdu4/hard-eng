@@ -55,7 +55,7 @@ MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 # `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
 RUNNERS = frozenset({"npm", "pnpm"})
 DIRECT_HARD_ENG_COMMANDS = frozenset(
-    {"check", "impact", "look", "mistakes", "problem", "session", "stop"}
+    {"check", "fold", "impact", "look", "mistakes", "problem", "session", "stop"}
 )
 UV_VALUE_FLAGS = frozenset(
     {
