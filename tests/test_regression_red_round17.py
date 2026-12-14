@@ -35,27 +35,33 @@ def test_a_flutter_widget_test_replays_under_flutter_not_the_generated_vm_step(
     assert picked[0][0] == "flutter"
 
 
-def test_a_cli_test_in_a_mixed_gate_replays_under_its_own_dart_step(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "dart_first", [False, True], ids=["flutter-first", "dart-first"]
+)
+@pytest.mark.parametrize(
+    ("rel", "runner"),
+    [("test/parse_cli_test.dart", "dart"), ("test/orders_widget_test.dart", "flutter")],
+)
+def test_each_test_in_a_mixed_gate_replays_under_the_step_whose_glob_selects_it(
+    tmp_path: Path, rel: str, runner: str, dart_first: bool
 ) -> None:
-    cli = tmp_path / "test/parse_cli_test.dart"
-    cli.parent.mkdir(parents=True)
-    cli.write_text(
+    test_file = tmp_path / rel
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
         "import 'package:test/test.dart';\nvoid main() { test('parses', () {}); }\n"
     )
     flutter = (
         ["flutter", "test", "--machine", "test/*_widget_test.dart"],
-        {},
+        dict[str, str](),
         set[str](),
     )
-    dart_env = {"FIXTURE_DIR": "test/fixtures"}
     dart = (
         ["dart", "test", "--reporter=json", "test/*_cli_test.dart"],
-        dart_env,
+        {"FIXTURE_DIR": "test/fixtures"},
         set[str](),
     )
-    picked = _pick_dart_seg([flutter, dart], "test/parse_cli_test.dart", cli, "parses")
-    assert picked[1] == dart_env
+    steps = [dart, flutter] if dart_first else [flutter, dart]
+    assert _pick_dart_seg(steps, rel, test_file, "parses")[0][0] == runner
 
 
 def test_a_pin_on_a_base_test_ignores_a_comment_naming_it_in_the_refactor(
