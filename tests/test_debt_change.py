@@ -663,6 +663,12 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     assert old_local.call_count == 0
     assert update_pr.record_waiting(project, stale=True) is True
     assert len(seen) == 2
+    _assert_stale_tip_edges(project, stale, monkeypatch)
+
+
+def _assert_stale_tip_edges(
+    project: Path, stale: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
     completed = subprocess.CompletedProcess(
         ["python"], 0, stdout=f"{debt_update.STALE_MARK}\n", stderr="Installed pyyaml\n"
     )
@@ -672,10 +678,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
         )
         assert debt_update.load_tip(
             project, (project, "refs/heads/hard-eng/update", "main")
-        ) == (
-            None,
-            True,
-        )
+        ) == (None, True)
     git(project, "switch", "-q", "hard-eng/update")
     (project / ".hooks/debt_update.py").write_text(
         "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
