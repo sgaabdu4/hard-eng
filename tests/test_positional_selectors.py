@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import real_clock
 import whole_project
 
@@ -162,6 +164,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     ] == ["tests/orders.cy.ts:3"]
 
     cypress_shared_label = (
+        'import { externalSettings } from "./fixtures";\n'
         'describe("orders", () => {\n'
         '  it("checks row", () => {\n'
         '    const label = "Paid";\n'
@@ -181,8 +184,8 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         hit.split(" ")[0]
         for hit in _hits("tests/orders_label.cy.ts", cypress_shared_label)
     ] == [
-        "tests/orders_label.cy.ts:8",
         "tests/orders_label.cy.ts:9",
+        "tests/orders_label.cy.ts:10",
     ]
 
     cheerio_unit = (
@@ -309,15 +312,13 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
 
-    import sys
-
     sys.modules.pop("positional_selectors", None)
     clean_xpath_attr = (
         'import { expect, test } from "@playwright/test";\n'
         "// keep stable locators only\n"
         "const items = [1, 2];\n"
         'test("ok", async ({ page }) => {\n'
-        '  await expect(page.locator("[data-xpath]")).toHaveText("XPATH");\n'
+        '  await expect(page.locator("[data-xpath]")).toHaveText("Use XPATH to select nodes");\n'
         "  await page.evaluate(() => items[0]);\n"
         "});\n"
     )
@@ -335,6 +336,69 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         hit.split(" ")[0]
         for hit in _hits("tests/e2e/locator_only.spec.ts", locator_only)
     ] == ["tests/e2e/locator_only.spec.ts:3"]
+    assert "positional_selector_js" not in sys.modules
+
+
+@pytest.mark.parametrize(
+    ("setup", "argument", "hits"),
+    [
+        ('const labels = { status: "Paid" }\nconst label = labels.status', "label", 1),
+        ("const expectedCount = 1", "expectedCount + 1", 1),
+        (
+            "type ContainsOptions = { matchCase?: boolean }\n"
+            "const options: ContainsOptions & Record<string, unknown> "
+            "= readContainsOptions()",
+            "options",
+            0,
+        ),
+    ],
+)
+def test_cypress_contains_distinguishes_local_content_and_options(
+    setup: str, argument: str, hits: int
+) -> None:
+    spec = f'{setup}\ncy.contains("td:nth-child(2)", {argument})\n'
+    assert len(_hits("tests/orders.cy.ts", spec)) == hits
+
+
+def test_a_cheerio_member_alias_in_a_unit_test_passes() -> None:
+    spec = (
+        'import { load } from "cheerio";\n'
+        'const fixture = { $: load("<invoice/>", { xml: true }) };\n'
+        "const $ = fixture.$;\n"
+        '$("invoice:nth-of-type(2)");\n'
+    )
+    assert _hits("tests/xml.test.ts", spec) == []
+
+
+def test_loop_binding_covers_an_unbraced_conditional_body() -> None:
+    spec = (
+        'import { load } from "cheerio";\n'
+        'it("checks fixture then browser rows", async () => {\n'
+        "  for (const $ of fixtures.map((html) => load(html)))\n"
+        "    if (includeFixture)\n"
+        '      $("tr:nth-child(2)");\n'
+        '  await $("tr:nth-child(3)").click();\n'
+        "});\n"
+    )
+    assert [hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", spec)] == [
+        "test/specs/orders.spec.ts:6"
+    ]
+
+
+def test_stable_selectors_skip_js_binding_resolution() -> None:
+    sys.modules.pop("positional_selector_js", None)
+    wdio = (
+        'import { $, $$ } from "@wdio/globals";\n'
+        'const fixturePath = path.join(__dirname, "table.html");\n'
+        """await $('[data-testid="table"]').$('[data-testid="save"]').click();\n"""
+    )
+    cypress = (
+        'const fixturePath = path.join(__dirname, "table.html");\n'
+        'const label = "Save";\n'
+        'cy.contains("button", label).click();\n'
+    )
+    assert _hits("test/specs/orders.spec.ts", wdio) == []
+    assert _hits("tests/orders.cy.ts", cypress) == []
     assert "positional_selector_js" not in sys.modules
 
 
