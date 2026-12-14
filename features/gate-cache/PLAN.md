@@ -53,7 +53,7 @@ Decisions:
 - [x] A scan that leaves files out keeps the time and memory record of full scans → `tests/test_gate_cache.py::test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans`
 - [x] A file that changes a finding fails after a cached pass → `tests/test_gate_cache.py::test_a_file_that_changes_a_finding_fails_after_a_cached_pass`
 - [x] A changed hook module, not only the Semgrep report module, runs the gate again; since `features/semgrep-reuse`, files that passed with the same rules, tool and bytes stay out of that scan → `tests/test_gate_cache.py::test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed`
-- [x] Changed tool bytes force a full scan → `tests/test_gate_cache.py::test_changed_tool_bytes_scan_every_file` and `tests/test_gate_cache.py::test_the_tool_identity_changes_with_any_package_record`
+- [x] Changed tool bytes force a full scan → `tests/test_gate_cache.py::test_changed_tool_bytes_scan_every_file` and `tests/test_gate_cache.py::test_a_changed_scanner_dependency_changes_the_rules_key` (since `features/semgrep-reuse-repair`, the tool is keyed by each package's name and version)
 - [x] A changed rule pack or rules file forces a full scan → `tests/test_gate_cache.py::test_a_changed_rule_set_scans_every_file`
 - [x] A changed environment forces a full scan → `tests/test_gate_cache.py::test_a_changed_semgrep_variable_scans_every_file`
 - [x] A failed earlier run records nothing, so the next run scans every file; since `features/semgrep-reuse` this holds for a run with a finding, an error or a time-out that names no file → `tests/test_gate_cache.py::test_a_failed_run_records_nothing_so_the_next_run_scans_every_file`
@@ -62,8 +62,8 @@ Decisions:
 - [x] A partly parsed file is never left out and never skips the gate → `tests/test_gate_cache.py::test_a_partly_parsed_file_is_never_left_out_and_never_skips_the_gate`
 - [x] A debt record or a login token runs the whole scan → `tests/test_gate_cache.py::test_a_debt_record_or_a_login_token_runs_the_whole_scan`
 - [x] A scan whose result reads more than the named inputs (`--baseline-commit`, `--pro`, `--project-root`) is not cached → `tests/test_gate_cache.py::test_a_scan_whose_result_reads_more_than_the_named_inputs_is_not_cached`
-- [x] Freshness runs again on a new day, a changed lockfile or a changed index → `tests/test_gate_cache.py::test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index`
-- [x] Freshness of a workspace member runs again when the workspace lockfile above it changes → `tests/test_gate_cache.py::test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes`
+- [x] Freshness runs again on a new day, a changed lockfile or a changed index → `tests/test_freshness_cutoff.py::test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index`
+- [x] Freshness of a workspace member runs again when the workspace lockfile above it changes → `tests/test_freshness_cutoff.py::test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes`
 - [x] A role outside the cached set always runs, secret scans included → `tests/test_gate_cache.py::test_a_role_outside_the_cached_set_always_runs`
 - [x] A skip belongs to the gate run that decided it, since two gates may share a path and name → `tests/test_gate_cache.py::test_a_skip_belongs_to_the_gate_run_that_decided_it`
 - [x] A hook that runs no cached gate never loads the cache → `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
