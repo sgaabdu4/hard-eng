@@ -70,6 +70,34 @@ def test_a_drag_that_keeps_every_rule_passes() -> None:
     assert drag_faults(good_log()) == []
 
 
+def test_a_fast_drag_uses_the_pointerdown_grab_point_before_first_raf() -> None:
+    log = good_log()
+    log["grabbed"] = [40.0, 220.0]
+    log["frames"] = [
+        frame(False, None, [ITEM]),
+        *[
+            frame(
+                True,
+                [40.0, 232.0 + step * 10],
+                [ITEM, [16.0, 212.0 + step * 10, 300.0, 56.0]],
+                sibs=[[16.0, 200.0, 300.0, 56.0]],
+            )
+            for step in range(12)
+        ],
+        *[frame(False, [40.0, 342.0], [[16.0, 322.0, 300.0, 56.0]], anims=1)] * 3,
+    ]
+    assert drag_faults(log) == []
+
+    no_grab = good_log()
+    no_grab["grabbed"] = None
+    assert drag_faults(no_grab) == []
+
+    no_held = good_log()
+    no_held["grabbed"] = [40.0, 220.0]
+    no_held["frames"] = []
+    assert any("no held pointer frame" in fault for fault in drag_faults(no_held))
+
+
 @pytest.mark.parametrize(
     ("first", "fields", "fault"),
     [
