@@ -850,7 +850,14 @@ def first_test_commit(
             branch, path, lambda s: has_py_test(s, raw_node or name)
         )
         if found is None and raw_node in ("", name):
-            return plan_order.first(branch.commits, path, plan_order._test_line(name))
+            declares = re.compile(rf"^[+-]\s*(?:async\s+)?def\s+{re.escape(name)}\s*\(")
+            return plan_order.first(
+                branch.commits,
+                path,
+                lambda touch: (
+                    {line[0] for line in touch.patch if declares.match(line)} == {"+"}
+                ),
+            )
         return found
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
