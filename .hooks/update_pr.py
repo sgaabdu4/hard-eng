@@ -566,6 +566,24 @@ def replaceable_remote(root: Path, base: str) -> tuple[str | None, bool]:
     return lease, fetched
 
 
+def _missing_from_update(
+    root: Path, remote: str, strays: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    missing = git_lines(
+        root,
+        "log",
+        "--format=%H",
+        "--cherry-pick",
+        "--right-only",
+        "--no-merges",
+        f"{UPDATE_BRANCH}...{remote}",
+    )
+    if missing is None:
+        return strays
+    kept = set(missing)
+    return [item for item in strays if item[0] in kept]
+
+
 def update_lease(root: Path, base: str, remote: str) -> str | None:
     tip = git_lines(root, "rev-parse", "--verify", "--quiet", remote)
     if not tip:
@@ -596,11 +614,14 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
         (sha, subject)
         for sha, subject, files in generated_commits(commits)
         if not generated(subject, files)
+        and not (subject == RECORD_SUBJECT and set(files) == {DEBT_FILE})
     ]
     if strays:
         if landed(root, f"origin/{base}", remote):
             return tip[0]
         strays = on_no_other_branch(root, strays)
+    if strays:
+        strays = _missing_from_update(root, remote, strays)
     if strays:
         print(refusal(strays))
         return None

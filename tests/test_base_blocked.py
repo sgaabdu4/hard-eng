@@ -322,7 +322,7 @@ def _mock_github(
         )
     ]
     runs_payload: list[dict[str, object]] = (
-        [{"id": 1, "head_branch": "main", "check_suite_id": 42}]
+        [{"id": 1, "workflow_id": 7, "head_branch": "main", "check_suite_id": 42}]
         if push_runs is None
         else push_runs
     )
@@ -946,7 +946,7 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         update_sha,
         base_checks=[_run(10, "ci", "failure", suite=42)],
     )
-    backup = "git push origin origin/hard-eng/update:refs/heads/<remote-backup>"
+    backup = "git branch <remote-backup> origin/hard-eng/update"
     local_backup = "git branch <local-backup> hard-eng/update"
     behind = "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main` with cleanup commits"
     detach = "detach any worktree, delete local `hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
