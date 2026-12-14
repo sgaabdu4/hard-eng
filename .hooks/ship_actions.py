@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext, suppress
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -162,7 +162,8 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def _local_files(root: Path) -> list[tuple[str, bool]]:
+def local_files(root: Path) -> list[tuple[str, bool]]:
+    """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
     flags = ("--others", "--ignored", "--exclude-standard", "--directory")
     ignored = git(root, "ls-files", "-z", *flags)
     if not ignored:
@@ -184,11 +185,6 @@ def _local_files(root: Path) -> list[tuple[str, bool]]:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             found.append((name, True))
     return found
-
-
-def local_files(root: Path) -> Iterator[tuple[str, bool]]:
-    """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
-    return iter(_local_files(root))
 
 
 DIRECTIVE = re.compile(r"^[ \t]*(?:import|export|part)\s+([^;]*);", re.MULTILINE)
@@ -333,65 +329,115 @@ def _can_copy(
     )
 
 
-def _strip_legacy_dart_links(
+def _same_bytes(first: Path, second: Path) -> bool:
+    with suppress(OSError):
+        return (
+            first.is_file()
+            and first.stat().st_size == second.stat().st_size
+            and first.read_bytes() == second.read_bytes()
+        )
+    return False
+
+
+def _legacy_match(target: Path, name: str, roots: set[Path]) -> Path | None:
+    if target.is_symlink():
+        dest = target.readlink()
+        return (
+            dest if dest.is_absolute() and dest in {r / name for r in roots} else None
+        )
+    if target.is_file():
+        return next((r / name for r in roots if _same_bytes(r / name, target)), None)
+    return None
+
+
+def _strip_legacy_dart_files(
     root: Path,
     checkout: Path,
     wanted: list[tuple[str, bool]],
     cache: list[set[Path]],
-) -> None:
-    links = [
-        n
-        for n, c in wanted
-        if c
-        and n.endswith(".dart")
-        and (checkout / n).is_symlink()
-        and (t := (checkout / n).readlink()).is_absolute()
-        and t.as_posix().endswith(f"/{n}")
-    ]
-    if not links:
-        return
-    roots = {root, root.resolve()} | _main_roots(root, cache)
-    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not legacy:
-        return
-    out = git(checkout, "ls-files", "-z", "--others", "--", *legacy)
-    for name in set(out.split("\0")) - {""}:
+) -> dict[str, Path]:
+    linked = os.path.isfile(f"{root}/.git")
+    if linked:
+        out = git(checkout, "ls-files", "-z", "--others", "--", "*.dart")
+        names = [n for n in out.split("\0") if n]
+    else:
+        names = [
+            n
+            for n, c in wanted
+            if c
+            and n.endswith(".dart")
+            and ((p := checkout / n).is_symlink() or p.is_file())
+        ]
+    if not names:
+        return {}
+    main_roots = _main_roots(root, cache) if linked else set()
+    roots = {root, root.resolve()} | main_roots
+    matched = {
+        name: src
+        for name in names
+        if (src := _legacy_match(checkout / name, name, roots)) is not None
+    }
+    if not matched:
+        return {}
+    untracked = (
+        set(matched)
+        if linked
+        else set(
+            git(checkout, "ls-files", "-z", "--others", "--", *matched).split("\0")
+        )
+        - {""}
+    )
+    wanted_names = {n for n, _ in wanted}
+    extra: dict[str, Path] = {}
+    for name in untracked:
         (checkout / name).unlink()
+        if name not in wanted_names and matched[name] in {r / name for r in main_roots}:
+            extra[name] = matched[name]
+    return extra
 
 
 def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted = _local_files(root)
-    if not wanted:
-        return
+    wanted = local_files(root)
     main_cache: list[set[Path]] = []
-    if replace_legacy:
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache)
-    dart = {
-        n
-        for n, _ in wanted
-        if n.endswith(".dart") and not n.rsplit("/", 1)[-1].startswith(".env")
-    }
+    extra = (
+        _strip_legacy_dart_files(root, checkout, wanted, main_cache)
+        if replace_legacy
+        else {}
+    )
+    if not wanted and not extra:
+        return
+    all_dart = {n for n, _ in wanted if n.endswith(".dart")} | set(extra)
     mains: dict[Path, LocalizationOutput] = {}
-    missing = {
+    generated = {n for n in all_dart if written_by_generator(checkout, n, mains)}
+    need_import = {
         n
-        for n in dart
-        if not ((p := checkout / n).exists() or p.is_symlink())
-        and not written_by_generator(checkout, n, mains)
+        for n in all_dart - generated
+        if n in extra or not n.rsplit("/", 1)[-1].startswith(".env")
+    }
+    missing = {
+        n for n in need_import if not ((p := checkout / n).exists() or p.is_symlink())
     }
     imported = imported_files(checkout, missing) if missing else set()
     resolved, submodules = None, _submodule_paths(checkout)
-    for name, copied in wanted:
-        if name in dart and name not in imported:
+    entries = [(n, c, root / n, False) for n, c in wanted] + [
+        (n, True, src, True) for n, src in extra.items()
+    ]
+    for name, copied, source, from_main in entries:
+        if name in generated or (name in need_import and name not in imported):
             continue
-        source, target = root / name, checkout / name
+        target = checkout / name
         if target.exists() or target.is_symlink():
             continue
         if copied and not source.is_dir():
-            resolved = resolved or root.resolve()
-            if _can_copy(root, source, name, resolved, main_cache) and _safe_parents(
-                checkout, target, submodules
-            ):
+            if from_main:
+                allowed = any(
+                    within_root(source, r) for r in _main_roots(root, main_cache)
+                )
+            else:
+                resolved = resolved or root.resolve()
+                allowed = _can_copy(root, source, name, resolved, main_cache)
+            if allowed and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
         elif target.parent.is_dir() and not any(

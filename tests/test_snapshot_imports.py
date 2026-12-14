@@ -707,10 +707,9 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
         with ship_actions.snapshot(
             linked, rev, ship_actions.snapshot_environment(linked)
         ) as snap:
-            dart = snap / "lib/firebase_options.dart"
-            assert dart.is_file() and not dart.is_symlink()
-            assert dart.read_text() == "const key = 'wt';\n"
-            assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+            _assert_regular_dart(
+                snap, "lib/firebase_options.dart", "const key = 'wt';\n", group
+            )
             chained = snap / "lib/chained.dart"
             assert not chained.exists() and not chained.is_symlink()
     assert spy.call_count == 1
@@ -721,10 +720,9 @@ def test_linked_worktree_snapshot_strips_main_checkout_legacy_dart_symlinks(
     with ship_actions.snapshot(
         linked, rev, ship_actions.snapshot_environment(linked)
     ) as snap:
-        dart = snap / "lib/firebase_options.dart"
-        assert dart.is_file() and not dart.is_symlink()
-        assert dart.read_text() == "const key = 'main';\n"
-        assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+        _assert_regular_dart(
+            snap, "lib/firebase_options.dart", "const key = 'main';\n", group
+        )
         assert (snap / "test/fixtures/.env.dart").read_text() == "const fixture = 1;\n"
     _assert_clean_linked_snapshot_work(tmp_path, linked, rev, hook, monkeypatch)
     _assert_main_only_and_precopied_dart(main, linked, rev, hook, group)
@@ -812,6 +810,15 @@ def _assert_clean_linked_snapshot_work(
         assert (snap / "vendor/sub/lib/alias.dart").is_symlink()
 
 
+def _assert_regular_dart(
+    snap: Path, rel: str, expected: str, group: gate_runner.Group
+) -> None:
+    dart = snap / rel
+    assert dart.is_file() and not dart.is_symlink()
+    assert dart.read_text() == expected
+    assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+
+
 def _assert_main_only_and_precopied_dart(
     main: Path,
     linked: Path,
@@ -835,10 +842,9 @@ def _assert_main_only_and_precopied_dart(
     )
     env = ship_actions.snapshot_environment(linked)
     with ship_actions.snapshot(linked, rev, env) as snap:
-        dart = snap / "lib/firebase_options.dart"
-        assert dart.is_file() and not dart.is_symlink()
-        assert dart.read_text() == "const key = 'main';\n"
-        assert dart.resolve() in gate_runner.production_files(snap.resolve(), group)
+        _assert_regular_dart(
+            snap, "lib/firebase_options.dart", "const key = 'main';\n", group
+        )
         assert not (snap / "lib/scratch.dart").exists()
         assert not (snap / "lib/scratch.dart").is_symlink()
         assert not (snap / "lib/chained.dart").exists()
@@ -846,7 +852,7 @@ def _assert_main_only_and_precopied_dart(
     (linked / "lib/firebase_options.dart").write_text("const key = 'wt';\n")
     hook.write_text(
         "#!/bin/sh\n"
-        "mkdir -p \"$PWD/ios/Runner\"\n"
+        'mkdir -p "$PWD/ios/Runner"\n'
         f"cp '{main.resolve() / 'lib/firebase_options.dart'}' \"$PWD/lib/firebase_options.dart\"\n"
         f"cp '{main.resolve() / 'lib/scratch.dart'}' \"$PWD/lib/scratch.dart\"\n"
         f"cp '{main.resolve() / 'lib/.env.g.dart'}' \"$PWD/lib/.env.g.dart\"\n"

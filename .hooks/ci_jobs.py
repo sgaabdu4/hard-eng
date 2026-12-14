@@ -163,29 +163,38 @@ def language_filter(args: Namespace) -> LanguageFilter:
     return LanguageFilter(tuple(args.only_language), tuple(args.skip_language))
 
 
-def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Group]:
-    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles gate of every folder above it."""
+def language_groups(
+    groups: list[Group],
+    languages: LanguageFilter,
+    reach: dict[str, set[str]] | None = None,
+) -> list[Group]:
+    """Groups of the chosen languages; `only` keeps ancestor lockfiles and declared ancestor generated gates."""
     only, skip = languages
     if not only and not skip:
         return groups
 
-    def chosen(group: Group) -> bool:
-        language = group.get("language")
-        return language not in skip and (not only or language in only)
+    def chosen(g: Group) -> bool:
+        return g.get("language") not in skip and (not only or g.get("language") in only)
 
-    paths = [PurePosixPath(group["path"]) for group in groups if chosen(group)]
+    selected = [(g["path"], PurePosixPath(g["path"])) for g in groups if chosen(g)]
+    if only and reach is None and any("depends_on" in g for g in groups):
+        from dependency_graph import reachable
+
+        reach = reachable([g for g in groups if "depends_on" in g])
+    links = reach or {}
     result: list[Group] = []
     for group in groups:
         if chosen(group):
             result.append(group)
         elif only:
-            installs = [g for g in group["checks"] if g.get("role") == "lockfiles"]
-            if installs and any(
-                PurePosixPath(group["path"]) in p.parents for p in paths
-            ):
+            folder, gpath = PurePosixPath(group["path"]), group["path"]
+            ancestors = [c for c, p in selected if folder in p.parents]
+            roles = {"lockfiles"} if ancestors else set()
+            if any(gpath in links.get(c, ()) for c in ancestors):
+                roles.add("generated")
+            if installs := [g for g in group["checks"] if g.get("role") in roles]:
                 result.append({**group, "checks": installs})
-    names = ", ".join(group["path"] for group in result) or "none"
-    print(f"Language filter: checking {names}")
+    print(f"Language filter: checking {', '.join(g['path'] for g in result) or 'none'}")
     return result
 
 
