@@ -39,6 +39,7 @@ def import_forms(module: str) -> list[re.Pattern[str]]:
 
 PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
+IMPORTER_SUFFIXES = (*SCRIPT_SUFFIXES, ".astro")
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 USED_NAME = re.compile(r"(?:(?<=\.\.\.)|(?<![\w$.]))[A-Za-z_$][\w$]*")
@@ -132,13 +133,107 @@ def local_pdf_part(name: str, code: str, pdf_names: frozenset[str]) -> bool:
     )
 
 
+def image_code(text: str, code: str | None = None) -> bool:
+    return "ImageResponse" in text and used_import(
+        code_of(text) if code is None else code, import_forms(IMAGE_MODULE)
+    )
+
+
+def module_stem(name: str) -> str:
+    stem, suffix = posixpath.splitext(name)
+    return (stem if suffix in SCRIPT_SUFFIXES else name).removesuffix("/index")
+
+
+def _ends_word(text: str, word: str) -> bool:
+    return text.endswith(word) and (
+        len(text) == len(word)
+        or not (text[-len(word) - 1].isalnum() or text[-len(word) - 1] == "_")
+    )
+
+
+def _import_prefix(before: str) -> bool:
+    head = before.rstrip()
+    if _ends_word(head, "from"):
+        return True
+    if head.endswith("("):
+        callee = head[:-1].rstrip()
+        return _ends_word(callee, "import") or _ends_word(callee, "require")
+    return (
+        len(head) < len(before)
+        and head.endswith("import")
+        and not head[:-6].rpartition("\n")[2].strip()
+    )
+
+
+def _module_specs(text: str) -> list[str]:
+    from source_scan import QUOTE_MARKS, blank_spans, scan
+
+    spans = list(scan(text, ".tsx"))
+    code = blank_spans(
+        text, ((start, close) for comment, start, close, _ in spans if comment)
+    )
+    specs: list[str] = []
+    for comment, start, close, _ in spans:
+        if (
+            comment
+            or close - start < 2
+            or text[start] not in QUOTE_MARKS
+            or text[close - 1] != text[start]
+        ):
+            continue
+        module = text[start + 1 : close - 1]
+        if module.startswith((".", "@/", "~/")) and _import_prefix(code[:start]):
+            specs.append(module)
+    return specs
+
+
+def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
+    """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held script whose path ends with the rest; a test that imports one does not count."""
+    scripts = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
+    images = {name for name in scripts if image_code(texts[name])}
+    if not images:
+        return frozenset()
+    from plans import _is_test
+
+    by_last: dict[str, list[tuple[str, str]]] = {}
+    for name in scripts:
+        stem = module_stem(name)
+        by_last.setdefault(stem.rpartition("/")[2], []).append((stem, name))
+    importers: dict[str, set[str]] = {}
+    for name in texts:
+        if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
+            continue
+        folder = posixpath.dirname(name)
+        for module in _module_specs(texts[name]):
+            if module.startswith("."):
+                path = posixpath.normpath(posixpath.join(folder, module))
+                targets = texts.keys() & module_files(path)
+            else:
+                rest = module_stem(module[2:])
+                targets = {
+                    held
+                    for stem, held in by_last.get(rest.rpartition("/")[2], [])
+                    if stem == rest or stem.endswith(f"/{rest}")
+                }
+            for target in targets:
+                importers.setdefault(target, set()).add(name)
+    return frozenset(
+        target
+        for target, names in importers.items()
+        if target not in images and names <= images
+    )
+
+
 def code_of(text: str) -> str:
     """The text without comments; a string is read whole, so a /* inside it opens nothing, and a line comment is matched before a block comment, so a // line that holds /* hides nothing."""
     return COMMENT.sub(lambda hit: hit["string"] or "", text)
 
 
 def exemption(
-    name: str, text: str, pdf_names: frozenset[str] = frozenset()
+    name: str,
+    text: str,
+    pdf_names: frozenset[str] = frozenset(),
+    image_names: frozenset[str] = frozenset(),
 ) -> str | None:
     path = PurePosixPath(name)
     script = name.endswith(SCRIPT_SUFFIXES)
@@ -156,11 +251,7 @@ def exemption(
         return "email"
     if script and server_file(name):
         return "server"
-    if (
-        script
-        and "ImageResponse" in text
-        and used_import(code, import_forms(IMAGE_MODULE))
-    ):
+    if script and (name in image_names or image_code(text, code)):
         return "image"
     if path.suffix in (".ts", ".js") and STANDALONE.search(code):
         return "standalone"

@@ -228,6 +228,19 @@ def json_record(path: Path) -> dict[str, object] | None:
     return keep("records", (str(path),), read)
 
 
+def kept_text(path: Path) -> str:
+    """Read a UTF-8 file once while `records` is open."""
+    if "records" not in KEPT:
+        return path.read_text()
+    store = KEPT["records"]
+    key = ("text", str(path))
+    if key in store and isinstance(text := store[key], str):
+        return text
+    text = path.read_text()
+    store[key] = text
+    return text
+
+
 def tell_once(text: str) -> None:
     """Write the text to the error stream; while a check keeps its listings, each line only one time."""
     if "listings" not in KEPT:

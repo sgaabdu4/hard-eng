@@ -12,18 +12,17 @@ from typing import cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
-from ship_record import SETTING_NAMES
 from shipping import (
     _THREADS_QUERY,
     Delivery,
     Shipment,
     ShippingError,
     ShippingPolicy,
+    _checks,
     _compare,
     _complete_nodes,
     _graphql_pull,
     _PullRequest,
-    _stage_checks,
     load_policy,
     merge_settings,
 )
@@ -65,6 +64,8 @@ def _stale_rebase_report(root: Path, repository: str, base: str, head: str) -> b
 
 def rebase_problem(root: Path, repository: str, base: str, head: str) -> str | None:
     """Why a PR GitHub cannot rebase is refused; None when the repository allows another method."""
+    from ship_record import SETTING_NAMES
+
     try:
         allowed = merge_settings(root, repository, SETTING_NAMES)
     except ShippingError:
@@ -182,10 +183,14 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         raise ShippingError(
             "shipping plan failed native Complete validation"
         ) from error
-    targets = DELIVERY_TARGET_LINE.findall(sections["Verification"])
-    if len(targets) != 1:
+    if (target := _verification_target(sections["Verification"])) is None:
         raise ShippingError(ONE_TARGET)
-    return resolved_plan, targets[0]
+    return resolved_plan, target
+
+
+def _verification_target(verification: str) -> str | None:
+    targets = DELIVERY_TARGET_LINE.findall(verification)
+    return targets[0] if len(targets) == 1 else None
 
 
 def target_problem(target: str, delivery: list[Delivery]) -> str | None:
@@ -196,13 +201,21 @@ def target_problem(target: str, delivery: list[Delivery]) -> str | None:
     return None
 
 
+def missing_target_problem(root: Path) -> str | None:
+    """A Complete plan in a repo with a valid shipping policy needs a Delivery target line."""
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return None
+    return None if policy is None else ONE_TARGET
+
+
 def plan_target_problem(root: Path, verification: str) -> str | None:
     """Why the delivery target in a plan's Verification does not fit the shipping policy."""
-    targets = DELIVERY_TARGET_LINE.findall(verification)
-    if len(targets) != 1:
+    if (target := _verification_target(verification)) is None:
         return ONE_TARGET
     policy = load_policy(root)
-    return None if policy is None else target_problem(targets[0], policy["delivery"])
+    return None if policy is None else target_problem(target, policy["delivery"])
 
 
 def ship_size(root: Path, hotfix: str | None = None) -> tuple[bool, str]:
@@ -600,6 +613,39 @@ def _ui_evidence(
         raise ShippingError(str(error)) from error
 
 
+def _stage_checks(
+    root: Path,
+    repository: str,
+    revision: str,
+    policy: ShippingPolicy,
+    stage: str,
+    branch: str,
+    remote: str,
+    head: str,
+) -> None:
+    """Ready judges the PR head at once; delivered waits while a base check is not done."""
+    if stage != "delivered":
+        return _checks(root, repository, revision, policy, True)
+    from delivered_wait import head_proves, wait_for_delivered_checks
+
+    wait_for_delivered_checks(
+        root,
+        policy["ci_seconds"],
+        revision,
+        branch,
+        remote,
+        lambda commit: _checks(
+            root, repository, commit, policy, True, push_only=True, branch=branch
+        ),
+        lambda: head_proves(
+            root,
+            revision,
+            head,
+            lambda: _checks(root, repository, head, policy, True),
+        ),
+    )
+
+
 def verify_stage_files_and_checks(
     root: Path,
     pull: _PullRequest,
@@ -622,7 +668,9 @@ def verify_stage_files_and_checks(
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
-    _stage_checks(root, repository, revision, policy, stage, pull.base_ref, remote)
+    _stage_checks(
+        root, repository, revision, policy, stage, pull.base_ref, remote, pull.head_sha
+    )
     if (
         stage == "ready"
         and pull.base_ref == pull.default_branch

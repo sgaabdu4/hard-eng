@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import shipping
+import ui_plan_owner
 import ui_proof
 from test_shipping import patch_remote_tip
 from test_ui_quality import full_ship, ready
@@ -213,6 +214,14 @@ def test_a_one_route_surface_still_refuses_another_route(
         ready(fixture.root, fixture)
 
 
+def test_an_unclosed_backtick_in_surface_is_refused_by_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch, ux=surface_ux("/one, `/two"))
+    with pytest.raises(shipping.ShippingError, match="unclosed backtick"):
+        ready(fixture.root, fixture)
+
+
 LONG_SURFACE = (
     "Surface: Existing — /work/calls, /work/people, /work/items/[itemId]/preview, "
     "/work/visits/[visitId], /work/leads/[leadId], /work/cases and /work/numbers, "
@@ -223,7 +232,7 @@ LONG_SURFACE = (
 
 def test_a_long_surface_line_returns_exactly_its_routes() -> None:
     plan = f"## ux_reference\n\nResult: Passed\n{LONG_SURFACE}\nBefore: none\n"
-    assert ui_proof.surface_routes(plan) == [
+    assert ui_plan_owner.surface_routes(plan) == [
         "/work/calls",
         "/work/people",
         "/work/items/[itemId]/preview",
@@ -232,6 +241,37 @@ def test_a_long_surface_line_returns_exactly_its_routes() -> None:
         "/work/cases",
         "/work/numbers",
     ]
+
+
+@pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        ("/work/a record panel, /work/b", ["/work/a", "/work/b"]),
+        ("`/work/a`, `/work/b`", ["/work/a", "/work/b"]),
+        ("`/work/a`, `/work/b`.", ["/work/a", "/work/b"]),
+        ("`/work/a` record panel and `/c/[id]` card", ["/work/a", "/c/[id]"]),
+        ("/settings", ["/settings"]),
+        ("/settings.", ["/settings"]),
+        ("/products;view=grid", ["/products;view=grid"]),
+        ("/wiki/Paris_(Texas)", ["/wiki/Paris_(Texas)"]),
+        ("/api/feed.xml", ["/api/feed.xml"]),
+        ("`/reports?columns=name,date`", ["/reports?columns=name,date"]),
+        ("`/search?q=label:`", ["/search?q=label:"]),
+        (
+            "/dashboard rendered by Dashboard, /settings rendered by Settings",
+            ["/dashboard", "/settings"],
+        ),
+        ("`/settings", []),
+        ("/account, `/settings", []),
+        ("every `/console` route", []),
+        ("the settings page, rendered by `/src/Settings.tsx`", []),
+    ],
+)
+def test_a_surface_line_gives_every_route_after_a_description_and_inside_backticks(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes(plan) == routes
 
 
 @pytest.mark.parametrize(
@@ -250,7 +290,7 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
     captured: str, off: bool
 ) -> None:
     plan = f"## ux_reference\n\n{LONG_SURFACE}\n"
-    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
 
 
 @pytest.mark.parametrize(
@@ -268,7 +308,7 @@ def test_a_capture_of_a_listed_hash_route_passes_and_other_hash_screens_are_refu
     captured: str, off: bool
 ) -> None:
     plan = "## ux_reference\n\nSurface: Existing — / and /#/orders, rendered by `app/Home.tsx`.\n"
-    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
 
 
 JWT = (

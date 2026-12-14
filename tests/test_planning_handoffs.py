@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -455,6 +456,24 @@ def test_a_count_rule_passes_with_its_counts_or_a_reason(
 ) -> None:
     path = tmp_path / "PLAN.md"
     path.write_text(rules_plan(visual_plan, **{rule: verdict}))
+    assert validate_plan(path) == "Complete"
+
+
+def test_a_rule_that_every_screen_change_shows_refuses_na(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    always = ["Hierarchy", "Alignment", "Spacing", "Design_system"]
+    always += ["Craft", "Accessibility", "Widths"]
+    for rule in always:
+        text = rules_plan(visual_plan, **{rule: "N/A — waits for a decision"})
+        (path := tmp_path / "PLAN.md").write_text(text)
+        with pytest.raises(ValueError, match="Handoff: Clarification") as found:
+            validate_plan(path)
+        assert f"UX Rules: {rule.replace('_', ' ')} " in str(found.value)
+        old = finished_before_the_update(tmp_path / rule, text)
+        assert validate_plan(old) == "Complete"
+    text = rules_plan(visual_plan, States="N/A — no such change")
+    (path := tmp_path / "PLAN.md").write_text(text)
     assert validate_plan(path) == "Complete"
 
 
@@ -946,9 +965,11 @@ def test_a_passing_changed_complete_plan_starts_no_word_comparison(
         calls.append(args[0])
         return real_git(directory, *args)
 
-    def counted_validate(path: Path, *, changed: bool = True) -> str:
+    def counted_validate(
+        path: Path, *, changed: bool = True, age: Callable[[], bool] | None = None
+    ) -> str:
         calls.append("validate")
-        return real_validate(path, changed=changed)
+        return real_validate(path, changed=changed, age=age)
 
     monkeypatch.setattr(change_size, "_git_output", counted_git)
     monkeypatch.setattr(change_size, "validate_plan", counted_validate)

@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 from test_browser import page, plain_step, session
-from ui_drag_probe import Frame, Log, drag_faults, log_script
+from ui_drag_probe import READ_JS, Frame, Log, drag_faults, log_script
 
 ITEM = [16.0, 200.0, 300.0, 56.0]
 HEAD = [0.0, 0.0, 390.0, 60.0]
@@ -60,6 +60,7 @@ def good_log() -> Log:
             "image": False,
         },
         "frames": frames,
+        "grabbed": [40.0, 220.0],
         "changes": 0,
         "native": False,
         "order": [3, 7, 7],
@@ -68,6 +69,53 @@ def good_log() -> Log:
 
 def test_a_drag_that_keeps_every_rule_passes() -> None:
     assert drag_faults(good_log()) == []
+
+
+def test_a_fast_drag_uses_the_pointerdown_grab_point_before_first_raf(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    del browser
+    log = good_log()
+    log["frames"] = [
+        frame(False, None, [ITEM]),
+        *[
+            frame(
+                True,
+                [40.0, 232.0 + step * 10],
+                [ITEM, [16.0, 212.0 + step * 10, 300.0, 56.0]],
+                sibs=[[16.0, 200.0, 300.0, 56.0]],
+            )
+            for step in range(12)
+        ],
+        *[frame(False, [40.0, 342.0], [[16.0, 322.0, 300.0, 56.0]], anims=1)] * 3,
+    ]
+    assert drag_faults(log) == []
+
+    no_grab = good_log()
+    no_grab["grabbed"] = None
+    assert any("no held pointer frame" in fault for fault in drag_faults(no_grab))
+
+    no_held = good_log()
+    no_held["frames"] = []
+    assert any("no held pointer frame" in fault for fault in drag_faults(no_held))
+
+    page(tmp_path, "grab.html", GOOD)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "390", "900")
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/grab.html")
+        reply = json.loads(
+            json.loads(plain_step(tmp_path, name, "eval", log_script("#i3", "#i7")))
+        )
+        x, y = (round(value) for value in reply["from"])
+        plain_step(tmp_path, name, "mouse", "move", str(x), str(y))
+        plain_step(tmp_path, name, "mouse", "down")
+        plain_step(tmp_path, name, "mouse", "move", str(x), str(y + 12))
+        plain_step(tmp_path, name, "mouse", "up")
+        recorded = json.loads(json.loads(plain_step(tmp_path, name, "eval", READ_JS)))
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert recorded["grabbed"] == [x, y]
 
 
 @pytest.mark.parametrize(

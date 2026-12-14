@@ -315,8 +315,113 @@ def ux_proof_errors(
         plans._collect(errors, lambda n=name: plans.evidence_field(content, n))
     if not legacy:
         plans._collect(errors, lambda: plans.judged_plan_controls(content, plan, age))
-        plans._collect(errors, lambda: plans.judged_rules(content, age))
+        plans._collect(errors, lambda: judged_rules(content, age))
     return errors
+
+
+ALWAYS_USABILITY_RULES = {
+    "Hierarchy",
+    "Alignment",
+    "Spacing",
+    "Design system",
+    "Craft",
+    "Accessibility",
+    "Widths",
+}
+
+
+def _ux_verdict_errors(
+    given: dict[str, list[tuple[str, str]]],
+    rules: dict[str, list[str]],
+    age: Callable[[], bool] | None,
+) -> list[str]:
+    rule_errors: list[str] = []
+    na_rules: list[str] = []
+    for label, ((verdict, text),) in given.items():
+        if verdict == "Fail":
+            rule_errors.append(
+                f"UX Rules: {label} is Fail; fix the design, inspect it again and judge it again before it is shown"
+            )
+        elif verdict == "Pass" and (absent := uncounted(text, rules[label])):
+            example = ", ".join(f"3 {unit}" for unit in rules[label])
+            rule_errors.append(
+                f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
+            )
+        elif verdict == "N/A" and label in ALWAYS_USABILITY_RULES:
+            na_rules.append(label)
+    if na_rules and (age is None or age()):
+        rule_errors += [
+            f"UX Rules: {label} applies to every screen change; judge Pass or Fail, or set `Status: Draft` with `Handoff: Clarification` and a Blocker"
+            for label in na_rules
+        ]
+    return rule_errors
+
+
+def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
+    """Each Usability rule gets one Pass, Fail or N/A line; a Fail or an N/A on a rule that every screen change shows cannot pass."""
+    if plans.NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
+        return
+    labels = f"\n{content}".count("\nRules:")
+    if labels != 1:
+        raise ValueError(
+            f"UX Rules is missing; judge the inspected image against each Usability rule of {plans.UX_REFERENCE} and add one line per rule; the field is a line that starts with `Rules:`"
+            if not labels
+            else f"plan needs one 'Rules:' field, found {labels}"
+        )
+    rules = dict(plans.usability_rules())
+    given: dict[str, list[tuple[str, str]]] = {}
+    bad = []
+    for line in plans.rule_lines(content):
+        label, verdict, text, problem = plans.split_rule_line(line)
+        if problem:
+            bad.append(f"{label or line[:40]} {problem}")
+        given.setdefault(label, []).append((verdict, text))
+    wrong = [
+        f"{reason}: {', '.join(names)}"
+        for reason, names in (
+            ("not a rule", [label for label in given if label not in rules]),
+            ("no line", [label for label in rules if label not in given]),
+            ("two lines", [label for label, lines in given.items() if len(lines) > 1]),
+            ("bad line", bad),
+        )
+        if names
+    ]
+    if wrong:
+        raise ValueError(
+            "UX Rules needs one `- <rule>: Pass|Fail|N/A — text` line for each Usability rule; "
+            + "; ".join(wrong)
+            + f"; add a line for each rule of {plans.UX_REFERENCE}"
+            + (
+                "; the rule lines stand in one block below `Rules:` with no empty line between them"
+                if any(w.startswith("no line") for w in wrong)
+                else ""
+            )
+        )
+    if rule_errors := _ux_verdict_errors(given, rules, age):
+        raise ValueError("; ".join(rule_errors))
+
+
+def uncounted(text: str, units: list[str]) -> list[str]:
+    """The unit words that have no number directly before them in the Pass text."""
+    words = [word.strip(",.;:()") for word in text.lower().split()]
+    return [
+        unit
+        for unit in units
+        if not any(
+            word in {unit, unit.removesuffix("s")} and words[n - 1].isdigit()
+            for n, word in enumerate(words)
+            if n
+        )
+    ]
+
+
+def judged_rules(content: str, age: Callable[[], bool] | None) -> None:
+    """A Complete plan untouched since the last Hard Eng update may predate the Rules field."""
+    try:
+        ux_rules(content, age)
+    except ValueError:
+        if "\nRules:" in f"\n{content}" or age is None or age():
+            raise
 
 
 ANSWER_STARTS = ("Review declined:", "Decision:")
@@ -389,6 +494,7 @@ def active_plan_errors(
     status: str,
     *,
     changed: bool,
+    age: Callable[[], bool] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if decisions := sections.get("Decisions + authorization", "").strip():
@@ -398,13 +504,7 @@ def active_plan_errors(
         except ValueError as error:
             errors.append(str(error))
     legacy = status == "Complete" and not changed
-    asked: list[bool] = []
-
-    def age() -> bool:
-        asked[:] = asked or [plans.touched_since_update(path)]
-        return asked[0]
-
-    soft = age if status == "Complete" else None
+    soft = (age or plans.lazy_age(path)) if status == "Complete" else None
     errors.extend(
         plans.readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
     )

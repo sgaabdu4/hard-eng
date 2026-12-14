@@ -20,11 +20,13 @@ from dependency_graph import (
 from generated_marks import LISTED, generated_sources, line_counts, listed_with_blobs
 from project_files import (
     GIT_LISTING,
+    KEPT,
     SOURCE_FILE,
     biome_formatters,
     group_locks,
     json_text,
     keep,
+    kept_text,
     parse_project_text,
     project_names,
     read_project_file,
@@ -922,7 +924,7 @@ def load_groups(
     from plans import validate_documents
 
     validate_documents(root)
-    config = parse_config((root / "hard-eng.gates.json").read_text())
+    config = parse_config(kept_text(root / "hard-eng.gates.json"))
     if config.get("scan_git_history", True) is not True:
         raise ValueError(
             "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "
@@ -937,6 +939,8 @@ def load_groups(
         from ci_jobs import load_checked_policy
 
         load_checked_policy(root, config, workflow_checked)
+    elif (records := KEPT.get("records")) is not None:
+        records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, raw)
     LISTED[root] = frozenset(raw), generated_sources(root, names)
@@ -977,20 +981,16 @@ def checked_groups(
     for gate in config["shared"]:
         if gate.get("role") == "secrets-history":
             gate["command"] = new_commits_command(gate["command"], root, base)
-    selected = (
-        groups
-        if all_groups
-        else affected_groups(
+    selected = groups
+    if not all_groups:
+        selected = affected_groups(
             root, groups, base, prove_update=True, dependents=dependents
         )
-    )
     if (
         all_groups
         or base is None
         or not any(
-            gate.get("role") == "freshness"
-            for group in selected
-            for gate in group["checks"]
+            g.get("role") == "freshness" for grp in selected for g in grp["checks"]
         )
     ):
         return selected

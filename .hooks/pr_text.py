@@ -515,11 +515,13 @@ def _release_base(root: Path, base: str | None, shipping_base: str) -> bool:
     )
 
 
-def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
+def local_body_problems(
+    root: Path, body: str, base: str | None, pictures: Path | None
+) -> list[str]:
+    """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`."""
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
-    body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     problems = body_problems(body)
     try:
         policy = load_policy(root, required=False)
@@ -532,7 +534,8 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     if base_error is not None:
         problems.append(base_error)
     if policy is not None and policy["ui_paths"] and base_error is None and not release:
-        ref = base or default_branch_point(root) or "HEAD"
+        fork = base and (_git_out(root, "merge-base", "HEAD", base) or base)
+        ref = fork or default_branch_point(root) or "HEAD"
         try:
             files = _local_changed_files(root, ref)
         except ValueError as error:
@@ -551,6 +554,7 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     policy["ui_paths"],
                     lambda plan: (root / plan).read_text(),
                     gitlab=_local_gitlab_context(root),
+                    pictures=pictures,
                     read_before=lambda old_name: [
                         held_text(root, reference, old_name)
                         for reference in before_refs
@@ -558,6 +562,13 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     root=root,
                 )
             )
+    return problems
+
+
+def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
+    body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
+    pictures = None if body_file == "-" else Path(body_file).resolve().parent
+    problems = local_body_problems(root, body, base, pictures)
     if problems:
         joined = "\n".join(problems)
         print(f"Hard Eng: {joined}", file=sys.stderr)
@@ -713,6 +724,7 @@ def _ui_form_problems(
     gitlab: tuple[str, str | None] | None = None,
     read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
     root: Path,
+    pictures: Path | None = None,
 ) -> list[str]:
     from look import block_problem
     from ship_evidence import (
@@ -731,13 +743,13 @@ def _ui_form_problems(
     urls: list[str] = []
     ui_paths = file_names(files, patterns)
     try:
-        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab)
+        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab, local=pictures)
     except ValueError as error:
         problems.append(str(error))
     after_count = (
         len(urls) // 2
         if urls
-        else (after_attachment_count(body, gitlab) if ui_paths else 0)
+        else (after_attachment_count(body, gitlab, pictures) if ui_paths else 0)
     )
     if after_count and (problem := block_problem(body, after_count)):
         problems.append(problem)

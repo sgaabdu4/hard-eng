@@ -326,8 +326,10 @@ def test_a_session_record_asks_git_only_for_what_it_needs(repository: Path) -> N
         state = repository / f".hard-eng/sessions/{session}.json"
         return json.loads(state.read_text()), started
 
-    assert recorded("clean") == ({"base": head, "dirty": {}}, 1)
-    assert recorded("clean") == ({"base": head, "dirty": {}}, 0)
+    saved, started = recorded("clean")
+    assert (saved["base"], saved["dirty"], started) == (head, {}, 1)
+    assert isinstance(saved["started"], float)
+    assert recorded("clean") == (saved, 0)
     (repository / "kept.py").write_text("value = 2\n")
     (repository / "new.py").write_text("value = 1\n")
     saved, started = recorded("dirty")

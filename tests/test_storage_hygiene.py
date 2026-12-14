@@ -7,9 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import browser_engine
 import gitleaks_scan
 import hot_paths
 import mutation
@@ -692,3 +695,132 @@ def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account
     finally:
         other.chmod(0o755)
     assert tidy_guards.push_copies(scratch) != other
+
+
+def test_prune_shared_caches_sweeps_stale_browser_namespaces_and_isolates_lsof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "tools"
+    home = tmp_path / "home"
+    existing = tmp_path / "existing-checkout"
+    existing.mkdir()
+    ns_root = home / ".agent-browser/namespaces"
+    stale_legacy = ns_root / "he-2222222222"
+    dead_test = ns_root / "he-test-999999"
+    kept_existing = ns_root / browser_engine.checkout_namespace(
+        existing / ".hard-eng/browser"
+    )
+    kept_live = ns_root / "he-3333333333"
+    kept_fresh = ns_root / "he-4444444444"
+    kept_user = ns_root / "user-session"
+    for folder in (
+        stale_legacy,
+        dead_test,
+        kept_existing,
+        kept_live,
+        kept_fresh,
+        kept_user,
+    ):
+        (folder / "run").mkdir(parents=True)
+    (kept_live / "run/s1.pid").write_text(f"{os.getpid()}\n")
+    for folder in (stale_legacy, kept_existing, kept_live, kept_user):
+        os.utime(folder / "run", (OLD, OLD))
+        os.utime(folder, (OLD, OLD))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("AGENT_BROWSER_SOCKET_DIR", raising=False)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(browser_engine, "running_commands", list)
+    monkeypatch.setattr(
+        tidy_guards,
+        "open_paths",
+        lambda: (_ for _ in ()).throw(subprocess.TimeoutExpired(["lsof"], 15)),
+    )
+
+    tidy_guards.prune_shared_caches(
+        shared=tmp_path / "no-list", home=home, opened=set()
+    )
+    assert stale_legacy.is_dir() and dead_test.is_dir()
+
+    tidy_guards.prune_shared_caches(
+        shared=shared,
+        home=home,
+        keep_checkouts=[existing],
+    )
+    assert not stale_legacy.exists()
+    assert not dead_test.exists()
+    assert kept_existing.is_dir()
+    assert kept_live.is_dir()
+    assert kept_fresh.is_dir()
+    assert kept_user.is_dir()
+
+
+def test_tidy_run_sweeps_namespaces_once_without_extra_worktree_listings(
+    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "shared-tools"
+    monkeypatch.setattr(tool_setup, "shared_tool_folder", lambda: shared)
+    monkeypatch.setattr(
+        stale_updates, "prune_shared_caches", tidy_guards.prune_shared_caches
+    )
+    monkeypatch.setattr(browser_engine, "running_commands", list)
+    monkeypatch.setattr(tidy_guards, "open_paths", set)
+
+    real_tidy_run = tidy_guards.tidy_run
+
+    def fake_tidy_run(
+        cwd: Path,
+        limit: float,
+        *command: str,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if command[:1] == ("uv",):
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return real_tidy_run(cwd, limit, *command, env=env)
+
+    monkeypatch.setattr(tidy_guards, "tidy_run", fake_tidy_run)
+    sweep_calls: list[tuple[list[Path], list[Path]]] = []
+    real_sweep = browser_engine.remove_stale_namespaces
+
+    def spy_sweep(
+        keep_checkouts: Iterable[Path],
+        *,
+        dead_checkouts: Iterable[Path] = (),
+        commands: list[str] | None = None,
+    ) -> list[Path]:
+        keep_list, dead_list = list(keep_checkouts), list(dead_checkouts)
+        sweep_calls.append((keep_list, dead_list))
+        return real_sweep(keep_list, dead_checkouts=dead_list, commands=commands)
+
+    wt_calls: list[Path] = []
+    real_worktrees = ship_actions.worktrees
+
+    def spy_worktrees(root: Path) -> list[dict[str, str]]:
+        wt_calls.append(root)
+        return real_worktrees(root)
+
+    monkeypatch.setattr(browser_engine, "remove_stale_namespaces", spy_sweep)
+    monkeypatch.setattr(ship_actions, "worktrees", spy_worktrees)
+
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0][0] == [primary]
+    assert len(wt_calls) == 3
+
+    sweep_calls.clear()
+    wt_calls.clear()
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert sweep_calls == []
+    assert len(wt_calls) == 2
+
+    (primary / ".git" / stale_updates.WORKTREE_STAMP).unlink()
+    wt_calls.clear()
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert sweep_calls == []
+    assert len(wt_calls) == 3
+
+    (shared / tidy_guards.CACHE_PRUNE_STAMP).unlink()
+    wt_calls.clear()
+    stale_updates.Tidy.open(primary, Counter()).run()
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0][0] == [primary]
+    assert len(wt_calls) == 2

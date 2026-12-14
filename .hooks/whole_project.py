@@ -425,10 +425,14 @@ def first_ui_file(root: Path, texts: dict[str, str]) -> str | None:
     ]
     if not names:
         return None
-    from ui_exempt import exemption, pdf_scripts
+    from ui_exempt import exemption, image_parts, pdf_scripts
 
-    pdf_names = pdf_scripts(texts)
-    names = [name for name in names if not exemption(name, texts[name], pdf_names)]
+    pdf_names, image_names = pdf_scripts(texts), image_parts(texts)
+    names = [
+        name
+        for name in names
+        if not exemption(name, texts[name], pdf_names, image_names)
+    ]
     skipped = generated_sources(root, names)
     return next((name for name in names if name not in skipped), None)
 
@@ -489,17 +493,52 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
     ]
 
 
-def workflow_e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    if not any(
-        name.startswith(".github/workflows/")
-        and name.endswith((".yml", ".yaml"))
-        and any(word in text.lower() for word in ("playwright", "cypress", "e2e"))
-        for name, text in texts.items()
-    ):
-        return []
-    from e2e_cleanup import e2e_cleanup_hits
+def _has_e2e_files(texts: dict[str, str]) -> bool:
+    for name, text in texts.items():
+        if name.startswith(UNOWNED):
+            continue
+        low = name.lower()
+        if (
+            low.startswith(".github/workflows/")
+            and low.endswith((".yml", ".yaml"))
+            and any(word in text.lower() for word in ("playwright", "cypress", "e2e"))
+        ):
+            return True
+        if low.endswith("package.json") and any(
+            word in text.lower() for word in ("playwright", "cypress", "e2e")
+        ):
+            return True
+        parts = PurePosixPath(low).parts
+        if any(part in {"e2e", "playwright", "cypress"} for part in parts[:-1]):
+            return True
+        base = parts[-1] if parts else ""
+        if base.startswith(("playwright", "cypress")) or (
+            "e2e" in base
+            and not base.startswith("test_")
+            and not base.endswith("_test.py")
+        ):
+            return True
+        if "@playwright/test" in text and not low.endswith(".py"):
+            return True
+        if low.endswith(".py") and (
+            "import playwright" in text or "from playwright" in text
+        ):
+            return True
+    return False
 
-    return e2e_cleanup_hits(root, texts)
+
+def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
+    if not _has_e2e_files(texts):
+        return []
+    from e2e_cleanup import E2E_CLEANUP_HEADER, e2e_cleanup_hits
+    from e2e_ports import E2E_PORT_HEADER, e2e_port_hits
+
+    kinds: list[tuple[str, list[str]]] = []
+    if cleanup_hits := e2e_cleanup_hits(root, texts):
+        kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
+    if port_hits := e2e_port_hits(texts):
+        kinds.append((E2E_PORT_HEADER, port_hits))
+    return kinds
 
 
 def workflow_kinds(
@@ -515,10 +554,7 @@ def workflow_kinds(
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
-    if cleanup_hits := workflow_e2e_cleanup_hits(root, texts):
-        from e2e_cleanup import E2E_CLEANUP_HEADER
-
-        kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
+    kinds += e2e_project_kinds(root, texts)
     return kinds
 
 

@@ -55,6 +55,35 @@ def test_update_adds_the_cast_rule_to_the_installed_typing_style_gate(
         ]
 
 
+def test_a_javascript_typing_style_gate_keeps_every_template_rule(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    from gate_config import validate_gate
+
+    template = typing_template(installer)
+
+    def check(command: list[str]) -> None:
+        gate: Gate = {
+            "name": "typing-style",
+            "role": "typing-style",
+            "command": command,
+        }
+        validate_gate(gate, tmp_path, set(), "javascript")
+
+    check(list(template))
+    check([*template[:-1], "--only=suspicious/noDebugger", "."])
+    dropped = [
+        *([word for word in template if word != rule] for rule in template[2:]),
+        [*template[:-1], "src"],
+        [*template[:-1], "--max-diagnostics=1", "."],
+        ["bun", "x", *template],
+        ["deno", "task", "biome", "lint", "src"],
+    ]
+    for command in dropped:
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF: JavaScript"):
+            check(command)
+
+
 @pytest.mark.parametrize(
     ("existing", "expected"),
     [

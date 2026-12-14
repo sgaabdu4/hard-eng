@@ -10,7 +10,7 @@ from flutter_screens import flutter_packages
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from ui_audit_rules import whole_design_findings
-from ui_exempt import STRING, code_of, exemption, pdf_scripts
+from ui_exempt import STRING, code_of, exemption, image_parts, pdf_scripts
 from ui_library import (
     BASE_STEP,
     INDEX_NAME,
@@ -242,8 +242,9 @@ def file_findings(
     library: list[str],
     defined: set[str],
     tokens: set[tuple[str, str | float]],
+    image_names: frozenset[str] = frozenset(),
 ) -> list[str]:
-    kind = exemption(name, text)
+    kind = exemption(name, text, image_names=image_names)
     if kind == "pdf":
         return []
     lines = code_lines(text)
@@ -454,8 +455,11 @@ def ui_findings_whole(
     web_judged = [name for name in judged if not name.endswith(NATIVE_SUFFIXES)]
     native_judged = [name for name in judged if name.endswith(NATIVE_SUFFIXES)]
     token_set = {name for name in web_judged if token_file(name, texts[name])}
-    pdf_names = pdf_scripts(texts)
-    kinds = {name: exemption(name, texts[name], pdf_names) for name in web_judged}
+    pdf_names, image_names = pdf_scripts(texts), image_parts(texts)
+    kinds = {
+        name: exemption(name, texts[name], pdf_names, image_names)
+        for name in web_judged
+    }
     exempt_set = {name for name, kind in kinds.items() if kind}
     from ui_atomic import (
         disclosure_findings,
@@ -484,7 +488,9 @@ def ui_findings_whole(
             item
             for name in judged
             if kinds.get(name) != "pdf"
-            for item in file_findings(name, texts[name], library, defined, tokens)
+            for item in file_findings(
+                name, texts[name], library, defined, tokens, image_names
+            )
         ]
         + box_findings(texts, web_judged, library, token_set, exempt_set)
         + screen_style_findings(texts, web_judged, library, token_set, exempt_set)
@@ -759,7 +765,9 @@ def held_class_findings(
                     line, match.start()
                 ):
                     found.append((line_no, bad, match[0], "//" in line))
-    code = _code_lines(name, text) if any(item[3] for item in found) else {}
+    code: dict[int, str] = (
+        _code_lines(name, text) if any(item[3] for item in found) else {}
+    )
     held = [
         (line_no, bad)
         for line_no, bad, quoted, commented in found

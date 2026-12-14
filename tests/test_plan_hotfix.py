@@ -62,6 +62,29 @@ def test_a_hotfix_over_the_size_cap_fails(repository: Path) -> None:
         hotfix_problem(repository, base)
 
 
+def stack_a_feature(root: Path) -> None:
+    write(root, "features/stacked/PLAN.md", follow_up("Ready"))
+    write(root, "src/b.py", "".join(f"y = {n}\n" for n in range(200)))
+    commit(root, "a feature stacked on the hotfix")
+
+
+def test_a_feature_stacked_on_a_hotfix_does_not_count_against_it(
+    repository: Path,
+) -> None:
+    base = hotfix_branch(repository, lines=50)
+    stack_a_feature(repository)
+    hotfix_problem(repository, base)
+
+
+def test_a_hotfix_over_the_cap_still_fails_under_a_stacked_feature(
+    repository: Path,
+) -> None:
+    base = hotfix_branch(repository, lines=260)
+    stack_a_feature(repository)
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
+
+
 def test_a_plan_first_commit_with_long_plans_and_no_code_passes(
     repository: Path,
 ) -> None:
@@ -203,4 +226,53 @@ def test_a_hotfix_into_the_default_branch_is_still_judged_in_full(
     base = hotfix_branch(repository, lines=260)
     default_tip(repository, base)
     with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
+
+
+def test_a_follow_up_plan_added_later_does_not_end_the_hotfix(
+    repository: Path,
+) -> None:
+    write(repository, FIXED, "x = 0\n")
+    base = commit(repository, "app")
+    write(repository, HOTFIX, hotfix())
+    commit(repository, "hotfix plan")
+    write(repository, FOLLOW, follow_up())
+    commit(repository, "its follow-up plan")
+    write(repository, FIXED, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "the hotfix grows past the cap")
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
+
+
+def test_a_hotfix_commit_that_ticks_a_parent_plan_still_counts(
+    repository: Path,
+) -> None:
+    parent = "features/parent/PLAN.md"
+    write(repository, FIXED, "x = 0\n")
+    write(repository, parent, follow_up("Ready"))
+    base = commit(repository, "app and a parent plan")
+    write(repository, HOTFIX, hotfix())
+    write(repository, FOLLOW, follow_up())
+    commit(repository, "hotfix plan")
+    write(repository, parent, follow_up("Ready") + "- [x] the hotfix step\n")
+    write(repository, FIXED, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "the fix, with the parent's row ticked")
+    with pytest.raises(ValueError, match="Hotfix .* more than 200"):
+        hotfix_problem(repository, base)
+
+
+def test_a_hotfix_file_with_a_non_ascii_name_counts_under_a_stack(
+    repository: Path,
+) -> None:
+    named = "src/café.py"
+    write(repository, named, "x = 0\n")
+    base = commit(repository, "app")
+    write(repository, HOTFIX, hotfix().replace(FIXED, named))
+    write(repository, FOLLOW, follow_up())
+    write(repository, named, "".join(f"x = {n}\n" for n in range(260)))
+    commit(repository, "hotfix")
+    stack_a_feature(repository)
+    with pytest.raises(
+        ValueError, match="Hotfix — the change has 259 changed lines in 1 files"
+    ):
         hotfix_problem(repository, base)

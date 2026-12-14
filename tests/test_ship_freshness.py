@@ -202,22 +202,133 @@ def test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step(
     assert "before this PR was opened" in str(blocked.value)
 
 
+def push_repair_update(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """Put the installed revision and debt file on origin/main and push a pure same-revision repair on hard-eng/update."""
+    import update_runner
+
+    marker = root / update.SOURCE_FILE
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"revision": "a" * 40}) + "\n")
+    (root / ".agents/skills/he/references").mkdir(parents=True, exist_ok=True)
+    (root / ".agents/skills/he/references/workflow.md").write_text("base\n")
+    debt_record: dict[str, object] = {
+        "version": 1,
+        "gates": {"ruff": {"a.py: E1": 1}},
+        "rules": dict[str, object](),
+        "schedules": [{"total": 1, "prs": 0}],
+    }
+    (root / "hard-eng.debt.json").write_text(json.dumps(debt_record) + "\n")
+    commit(root, "install on base")
+    git(root, "push", "-q", "origin", "main")
+    base_sha = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-qb", update_runner.UPDATE_BRANCH)
+    (root / ".agents/skills/he/references/workflow.md").write_text("repaired\n")
+    commit(root, update_runner.REPAIR_SUBJECT)
+    head = git(root, "rev-parse", "HEAD")
+    git(root, "push", "-q", "origin", update_runner.UPDATE_BRANCH)
+    git(root, "checkout", "-q", "main")
+    assert git(root, "rev-parse", "HEAD") == base_sha
+
+    def accept_written(
+        _root: Path,
+        _base: str,
+        names: set[str],
+        _found: tuple[str, str],
+        **_kwargs: object,
+    ) -> set[str]:
+        return set(names)
+
+    monkeypatch.setattr(update, "update_wrote", accept_written)
+    monkeypatch.setattr(
+        shipping, "origin_repository", Mock(return_value="fixture/project")
+    )
+    return base_sha, head
+
+
 def base_answers(
     base_conclusion: str,
-    *more: dict[str, str],
+    *more: dict[str, object],
     into: str = "main",
     task: str = "main",
     lint: str = "success",
     total: int = 2,
+    base_sha: str = "",
+    head: str = "",
 ) -> Mock:
     """The update PR into `into` fails `ci`, with the `more` checks beside it; the task PR targets `task`; on the base tip `lint` ends with `lint` on the first page of runs, and `ci` ends with `base_conclusion` on the second page, which only a paged, slurped read gets; each page reports `total` runs."""
 
     def answer(_root: Path, *args: str) -> str:
         if args[:2] == ("pr", "view"):
-            return json.dumps({"baseRefName": task})
+            return json.dumps(
+                {
+                    "baseRefName": task,
+                    "headRefName": "feature/work",
+                    "isCrossRepository": False,
+                }
+            )
         if args[0] == "api":
-            run = {"name": "ci", "status": "completed", "conclusion": base_conclusion}
-            other = {"name": "lint", "status": "completed", "conclusion": lint}
+            endpoint = args[-1]
+            if "/actions/runs" in endpoint:
+                runs = (
+                    [
+                        {
+                            "id": 1,
+                            "workflow_id": 7,
+                            "head_branch": "main",
+                            "check_suite_id": 42,
+                        }
+                    ]
+                    if "event=push" in endpoint
+                    else [
+                        {
+                            "id": 2,
+                            "workflow_id": 7,
+                            "event": "pull_request",
+                            "head_branch": "hard-eng/update",
+                            "check_suite_id": 50,
+                        }
+                    ]
+                )
+                return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
+            if "/status" in endpoint:
+                sha = (
+                    head if head and f"/commits/{head}/status" in endpoint else base_sha
+                )
+                return json.dumps([{"sha": sha, "total_count": 0, "statuses": []}])
+            if head and f"/commits/{head}/check-runs" in endpoint:
+                update_runs: list[dict[str, object]] = [
+                    {
+                        "id": 100,
+                        "name": "ci",
+                        "head_sha": head,
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "check_suite": {"id": 50},
+                    },
+                    *(
+                        {"head_sha": head, "check_suite": {"id": 50}, **entry}
+                        for entry in more
+                    ),
+                ]
+                return json.dumps(
+                    [{"total_count": len(update_runs), "check_runs": update_runs}]
+                )
+            run = {
+                "id": 2,
+                "name": "ci",
+                "head_sha": base_sha,
+                "status": "completed",
+                "conclusion": base_conclusion,
+                "check_suite": {"id": 42},
+            }
+            other = {
+                "id": 1,
+                "name": "lint",
+                "head_sha": base_sha,
+                "status": "completed",
+                "conclusion": lint,
+                "check_suite": {"id": 42},
+            }
             pages = [
                 {"total_count": total, "check_runs": [other]},
                 {"total_count": total, "check_runs": [run]},
@@ -225,36 +336,50 @@ def base_answers(
             slurped = "--paginate" in args and "--slurp" in args
             return json.dumps(pages if slurped else pages[0])
         failed = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
-        pulls = json.loads(update_pull(failed, *more))
+        pulls = json.loads(update_pull(failed))
         pulls[0]["baseRefName"] = into
+        pulls[0]["headRefName"] = "hard-eng/update"
+        if head:
+            pulls[0]["headRefOid"] = head
         return json.dumps(pulls)
 
     return Mock(side_effect=answer)
 
 
-SKIPPED_LINT = {"name": "lint", "status": "COMPLETED", "conclusion": "SKIPPED"}
-REFUSALS: dict[str, Callable[[pytest.MonkeyPatch], Mock]] = {
-    "the base passes": lambda monkeypatch: base_answers("success"),
-    "the update PR targets another base": lambda monkeypatch: base_answers(
-        "failure", into="old"
+SKIPPED_LINT: dict[str, object] = {
+    "id": 101,
+    "name": "lint",
+    "status": "completed",
+    "conclusion": "skipped",
+}
+REFUSALS: dict[str, Callable[[pytest.MonkeyPatch, str, str], Mock]] = {
+    "the base passes": lambda monkeypatch, base_sha, head: base_answers(
+        "success", base_sha=base_sha, head=head
     ),
-    "the task PR targets another base": lambda monkeypatch: base_answers(
-        "failure", task="release"
+    "the update PR targets another base": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", into="old", base_sha=base_sha, head=head)
     ),
-    "a required check is skipped": lambda monkeypatch: (
+    "the task PR targets another base": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", task="release", base_sha=base_sha, head=head)
+    ),
+    "a required check is skipped": lambda monkeypatch, base_sha, head: (
         monkeypatch.setattr(
-            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+            shipping, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
         )
-        or base_answers("failure", SKIPPED_LINT)
+        or base_answers("failure", SKIPPED_LINT, base_sha=base_sha, head=head)
     ),
-    "a required check is skipped and fails on the base": lambda monkeypatch: (
-        monkeypatch.setattr(
-            update_pr, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+    "a required check is skipped and fails on the base": (
+        lambda monkeypatch, base_sha, head: (
+            monkeypatch.setattr(
+                shipping, "load_policy", Mock(return_value={"checks": ["ci", "lint"]})
+            )
+            or base_answers(
+                "failure", SKIPPED_LINT, lint="failure", base_sha=base_sha, head=head
+            )
         )
-        or base_answers("failure", SKIPPED_LINT, lint="failure")
     ),
-    "the base's runs fall short of their total": lambda monkeypatch: base_answers(
-        "failure", total=3
+    "the base's runs fall short of their total": lambda monkeypatch, base_sha, head: (
+        base_answers("failure", total=3, base_sha=base_sha, head=head)
     ),
 }
 
@@ -271,7 +396,8 @@ def test_shipping_goes_on_when_the_update_pr_fails_only_where_the_base_fails(
     capsys: pytest.CaptureFixture[str],
     stage: str,
 ) -> None:
-    answer_with(monkeypatch, base_answers("failure"))
+    base_sha, head = push_repair_update(delivered_worktree[0], monkeypatch)
+    answer_with(monkeypatch, base_answers("failure", base_sha=base_sha, head=head))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(Reached):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)
@@ -288,7 +414,8 @@ def test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes
     stage: str,
     cause: str,
 ) -> None:
-    answer_with(monkeypatch, REFUSALS[cause](monkeypatch))
+    base_sha, head = push_repair_update(delivered_worktree[0], monkeypatch)
+    answer_with(monkeypatch, REFUSALS[cause](monkeypatch, base_sha, head))
     newer = Mock(return_value=("c" * 40, "b" * 40))
     with pytest.raises(ValueError, match="Shipping stays blocked"):
         ship_with_marker(delivered_worktree, monkeypatch, stage, newer)

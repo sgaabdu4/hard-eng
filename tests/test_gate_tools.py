@@ -136,13 +136,19 @@ def test_fixture_gh_ignores_the_developers_sign_in(
 
 
 def javascript_group() -> Group:
+    template = json.loads((TEMPLATES / "hard-eng.javascript.json").read_text())
+    typing = next(
+        gate["command"]
+        for gate in template["packages"][0]["checks"]
+        if gate["role"] == "typing-style"
+    )
     return {
         "path": ".",
         "language": "javascript",
         "sources": ["src"],
         "checks": [
             {"name": "types", "role": "types", "command": ["tsc"]},
-            {"name": "typing", "role": "typing-style", "command": ["biome", "lint"]},
+            {"name": "typing", "role": "typing-style", "command": typing},
             {"name": "format", "role": "format-lint", "command": ["biome", "ci"]},
             {"name": "focused", "role": "focused-tests", "command": ["biome", "lint"]},
             {"name": "tests", "role": "tests", "command": ["node", "test.js"]},

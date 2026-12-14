@@ -13,12 +13,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
-from project_files import parse_project_text, read_project_file
+from project_files import KEPT, kept_text, parse_project_text
+
+if TYPE_CHECKING:
+    from delivered_wait import FailedCheck
 
 REPOSITORY_NAME_PART = re.compile(r"[A-Za-z0-9_.-]+")
 Delivery = TypedDict("Delivery", {"name": str, "command": list[str]})
@@ -76,15 +79,6 @@ class NotOpen(ShippingError):
     def __init__(self, noun: str, pull: _PullRequest) -> None:
         super().__init__(f"{noun} must be open and ready for review")
         self.pull = pull
-
-
-def require_checkout(pull: _PullRequest, noun: str, branch: str, head: str) -> None:
-    if pull.state != "open" or pull.draft:
-        raise NotOpen(noun, pull)
-    if branch != pull.head_ref:
-        raise ShippingError(f"ship from the {noun} branch: git switch {pull.head_ref}")
-    if head != pull.head_sha:
-        raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
 
 
 _CONFIG_KEYS = {
@@ -372,17 +366,25 @@ def _pre_push_checks(value: JsonValue) -> str:
 
 def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
     """Load and strictly validate the existing project's shipping policy."""
-
+    records = KEPT.get("records")
+    key = ("policy", str(root))
+    if records is not None and key in records:
+        cached = cast(ShippingPolicy | None, records[key])
+        if cached is not None or not required:
+            return cached
     path = root / "hard-eng.gates.json"
     if not path.is_file():
         if required:
             raise ShippingError("hard-eng.gates.json is required for shipping")
         return None
     try:
-        payload = read_project_file(path, root)
+        payload = parse_project_text(kept_text(path), "hard-eng.gates.json")
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
-    return _policy_block(payload, required)
+    policy = _policy_block(payload, required)
+    if records is not None:
+        records[key] = policy
+    return policy
 
 
 def _policy_block(payload: object, required: bool) -> ShippingPolicy | None:
@@ -649,6 +651,8 @@ def _checks(
         suite for run in runs if isinstance(suite := run.get("check_suite_id"), int)
     }
     waiting: PendingCheck | None = None
+    failed: FailedCheck | None = None
+    running: PendingCheck | None = None
     for name, candidates in by_name.items():
         run: dict[str, JsonValue] = (
             newest_run(_from_push(candidates, suites)) if candidates else {}
@@ -667,20 +671,40 @@ def _checks(
             raise ShippingError(f"required check truncated: {name}")
         _check_revision(run, revision)
         if run.get("status") != "completed":
-            waiting = waiting or _pending(
+            running = running or _pending(
                 root, repository, run, policy["ci_seconds"], explain
             )
+            waiting = waiting or running
             continue
-        _finished_check(run, name, policy["ci_seconds"])
-    if waiting:
+        finished = _finished_check(run, name, policy["ci_seconds"])
+        failed = failed or finished
+    raise_first(failed, waiting, running)
+
+
+def raise_first(
+    failed: FailedCheck | None,
+    waiting: PendingCheck | None,
+    running: PendingCheck | None,
+) -> None:
+    """A failure comes first and carries a check still running beside it, which can still end skipped; then a missing, cancelled or running check."""
+    if failed is not None:
+        failed.running = running
+        raise failed
+    if waiting is not None:
         raise waiting
 
 
-def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None:
+def _finished_check(
+    run: dict[str, JsonValue], name: str, budget: float
+) -> FailedCheck | None:
     if run.get("conclusion") == "skipped":
         raise ShippingError(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
+    if run.get("conclusion") in ("failure", "timed_out"):
+        from delivered_wait import FailedCheck
+
+        return FailedCheck(name)
     if run.get("conclusion") != "success":
         raise ShippingError(f"required check is not successful: {name}")
     started = _timestamp(run.get("started_at"), f"check {name}")
@@ -688,32 +712,7 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
     duration = completed - started
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
-
-
-def _stage_checks(
-    root: Path,
-    repository: str,
-    revision: str,
-    policy: ShippingPolicy,
-    stage: str,
-    branch: str,
-    remote: str,
-) -> None:
-    """Ready judges the PR head at once; delivered waits while a base check is not done."""
-    if stage != "delivered":
-        return _checks(root, repository, revision, policy, True)
-    from delivered_wait import wait_for_delivered_checks
-
-    wait_for_delivered_checks(
-        root,
-        policy["ci_seconds"],
-        revision,
-        branch,
-        remote,
-        lambda commit: _checks(
-            root, repository, commit, policy, True, push_only=True, branch=branch
-        ),
-    )
+    return None
 
 
 def passed_branch_point(root: Path) -> str | None:
@@ -870,10 +869,11 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
+    from ship_actions import require_checkout
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
 
-    require_checkout(pull, "PR", branch, local_head)
+    require_checkout(root, pull, "PR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     found = route(root, pull, policy["base"])

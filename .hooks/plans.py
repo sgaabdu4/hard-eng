@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
 from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, keep
+from project_files import GIT_LISTING, KEPT, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -322,84 +322,6 @@ def split_rule_line(line: str) -> tuple[str, str, str, str]:
     return label, verdict, text, problem if dash else "needs a dash after the verdict"
 
 
-def ux_rules(content: str) -> None:
-    """Each Usability rule gets one Pass, Fail or N/A line; a Fail cannot be a Passed record."""
-    if NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
-        return
-    labels = f"\n{content}".count("\nRules:")
-    if labels != 1:
-        raise ValueError(
-            f"UX Rules is missing; judge the inspected image against each Usability rule of {UX_REFERENCE} and add one line per rule; the field is a line that starts with `Rules:`"
-            if not labels
-            else f"plan needs one 'Rules:' field, found {labels}"
-        )
-    rules = dict(usability_rules())
-    given: dict[str, list[tuple[str, str]]] = {}
-    bad = []
-    for line in rule_lines(content):
-        label, verdict, text, problem = split_rule_line(line)
-        if problem:
-            bad.append(f"{label or line[:40]} {problem}")
-        given.setdefault(label, []).append((verdict, text))
-    wrong = [
-        f"{reason}: {', '.join(names)}"
-        for reason, names in (
-            ("not a rule", [label for label in given if label not in rules]),
-            ("no line", [label for label in rules if label not in given]),
-            ("two lines", [label for label, lines in given.items() if len(lines) > 1]),
-            ("bad line", bad),
-        )
-        if names
-    ]
-    if wrong:
-        raise ValueError(
-            "UX Rules needs one `- <rule>: Pass|Fail|N/A — text` line for each Usability rule; "
-            + "; ".join(wrong)
-            + f"; add a line for each rule of {UX_REFERENCE}"
-            + (
-                "; the rule lines stand in one block below `Rules:` with no empty line between them"
-                if any(w.startswith("no line") for w in wrong)
-                else ""
-            )
-        )
-    rule_errors: list[str] = []
-    for label, ((verdict, text),) in given.items():
-        if verdict == "Fail":
-            rule_errors.append(
-                f"UX Rules: {label} is Fail; fix the design, inspect it again and judge it again before it is shown"
-            )
-        if verdict == "Pass" and (absent := uncounted(text, rules[label])):
-            example = ", ".join(f"3 {unit}" for unit in rules[label])
-            rule_errors.append(
-                f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
-            )
-    if rule_errors:
-        raise ValueError("; ".join(rule_errors))
-
-
-def uncounted(text: str, units: list[str]) -> list[str]:
-    """The unit words that have no number directly before them in the Pass text."""
-    words = [word.strip(",.;:()") for word in text.lower().split()]
-    return [
-        unit
-        for unit in units
-        if not any(
-            word in {unit, unit.removesuffix("s")} and words[n - 1].isdigit()
-            for n, word in enumerate(words)
-            if n
-        )
-    ]
-
-
-def judged_rules(content: str, age: Callable[[], bool] | None) -> None:
-    """A Complete plan untouched since the last Hard Eng update may predate the Rules field."""
-    try:
-        ux_rules(content)
-    except ValueError:
-        if "\nRules:" in f"\n{content}" or age is None or age():
-            raise
-
-
 def judged_plan_controls(
     content: str, plan: Path | None, age: Callable[[], bool] | None
 ) -> None:
@@ -562,13 +484,28 @@ def touched_since_update(path: Path) -> bool:
         return True
 
 
+def lazy_age(path: Path) -> Callable[[], bool]:
+    asked: list[bool] = []
+
+    def age() -> bool:
+        asked[:] = asked or [touched_since_update(path)]
+        return asked[0]
+
+    return age
+
+
 def reasoned(value: str, name: str) -> None:
     lowered = value.lower()
     if lowered.startswith("none") and not lowered[4:].strip(" \t—–-.:,;"):
         raise ValueError(f"'{name}:' needs a reason; write `None — <reason>`")
 
 
-def validate_plan(path: Path, *, changed: bool = True) -> str:
+def validate_plan(
+    path: Path,
+    *,
+    changed: bool = True,
+    age: Callable[[], bool] | None = None,
+) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
     from plan_runs import active_plan_errors
 
@@ -587,7 +524,9 @@ def validate_plan(path: Path, *, changed: bool = True) -> str:
             errors.extend(draft_handoff(sections)[2])
     else:
         errors.extend(
-            active_plan_errors(path, content, sections, status, changed=changed)
+            active_plan_errors(
+                path, content, sections, status, changed=changed, age=age
+            )
         )
     if errors:
         raise ValueError("; ".join(errors))
@@ -647,14 +586,40 @@ def untested_requirements(root: Path, requirements: set[str]) -> list[str]:
     )
 
 
-def _validate_shipping(root: Path, path: Path, status: str) -> None:
-    content = path.read_text()
-    if status in {"Ready", "Complete"} and DELIVERY_TARGET_FIELD.search(content):
-        from ship_scope import plan_target_problem
+def _validate_target(root: Path, content: str) -> None:
+    from ship_scope import plan_target_problem
 
-        verification = plan_sections(content)["Verification"]
-        if problem := plan_target_problem(root, verification):
-            raise ValueError(problem)
+    verification = plan_sections(content)["Verification"]
+    if problem := plan_target_problem(root, verification):
+        raise ValueError(problem)
+
+
+def _validate_ready_shipping(root: Path, path: Path) -> None:
+    if DELIVERY_TARGET_FIELD.search(content := path.read_text()):
+        _validate_target(root, content)
+
+
+def _validate_complete_shipping(
+    root: Path, path: Path, age: Callable[[], bool], *, edited: bool = True
+) -> None:
+    content = path.read_text()
+    if DELIVERY_TARGET_FIELD.search(content):
+        _validate_target(root, content)
+        return
+    if not edited:
+        return
+    records = KEPT.get("records")
+    key = ("policy", str(root))
+    if (records is not None and key in records and records[key] is None) or not (
+        root / "hard-eng.gates.json"
+    ).is_file():
+        return
+    if not age():
+        return
+    from ship_scope import missing_target_problem
+
+    if problem := missing_target_problem(root):
+        raise ValueError(problem)
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
@@ -662,7 +627,8 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
 
     try:
         edited = str(path.relative_to(root)) in changed
-        status = validate_plan(path, changed=edited)
+        age = lazy_age(path)
+        status = validate_plan(path, changed=edited, age=age)
         scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
             sections = plan_sections(path.read_text())
@@ -678,7 +644,10 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
                     "acceptance names unknown, retired or untested requirements: "
                     + ", ".join(untested)
                 )
-        _validate_shipping(root, path, status)
+        if status == "Complete":
+            _validate_complete_shipping(root, path, age, edited=edited)
+        elif status == "Ready":
+            _validate_ready_shipping(root, path)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
     return status

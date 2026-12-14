@@ -6,8 +6,11 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlparse
+
+if TYPE_CHECKING:
+    from delivered_wait import FailedCheck
 
 from agent_hooks import reject_attribution
 from forge import (
@@ -45,7 +48,7 @@ from shipping import (
     git,
     load_policy,
     newest_run,
-    require_checkout,
+    raise_first,
 )
 
 GITLAB_PENDING_STATUSES = frozenset(
@@ -386,7 +389,9 @@ def _verify_job_result(
             f"required check was skipped; gate its steps, not the job: {name}"
         )
     if status != "success":
-        raise ShippingError(f"required check is not successful: {name}")
+        from delivered_wait import FailedCheck
+
+        raise FailedCheck(name)
     duration = _job_duration(job, name)
     if duration < 0 or duration > budget:
         raise ShippingError(f"required check is outside the CI budget: {name}")
@@ -420,6 +425,8 @@ def gitlab_checks(
     )
     runs = [_pipeline_state(pipeline) for pipeline in pipelines] if push_only else []
     waiting: PendingCheck | None = None
+    failed: FailedCheck | None = None
+    running: PendingCheck | None = None
     for name, candidates in by_name.items():
         job: dict[str, JsonValue] = newest_run(candidates) if candidates else {}
         stopped = push_only and job.get("status") == "canceled"
@@ -428,10 +435,18 @@ def gitlab_checks(
 
             waiting = held(waiting, name, runs, stopped)
             continue
-        pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
+        try:
+            pending = _verify_job_result(job, name, valid_shas, policy["ci_seconds"])
+        except ShippingError as error:
+            from delivered_wait import FailedCheck
+
+            if not isinstance(error, FailedCheck):
+                raise
+            failed = failed or error
+            continue
+        running = running or pending
         waiting = waiting or pending
-    if waiting is not None:
-        raise waiting
+    raise_first(failed, waiting, running)
 
 
 def _stage_gitlab_checks(
@@ -444,10 +459,11 @@ def _stage_gitlab_checks(
     branch: str,
     mr_iid: int,
     remote: str,
+    head: str,
 ) -> None:
     if stage != "delivered":
         return gitlab_checks(root, host, project, revision, policy, mr_iid=mr_iid)
-    from delivered_wait import wait_for_delivered_checks
+    from delivered_wait import head_proves, wait_for_delivered_checks
 
     wait_for_delivered_checks(
         root,
@@ -457,6 +473,12 @@ def _stage_gitlab_checks(
         remote,
         lambda commit: gitlab_checks(
             root, host, project, commit, policy, push_only=True, branch=branch
+        ),
+        lambda: head_proves(
+            root,
+            revision,
+            head,
+            lambda: gitlab_checks(root, host, project, head, policy, mr_iid=mr_iid),
         ),
     )
 
@@ -597,7 +619,9 @@ def _gitlab_ready_state(
     project: str,
     iid: int,
 ) -> list[dict[str, JsonValue]] | None:
-    require_checkout(pull, "MR", branch, local_head)
+    from ship_actions import require_checkout
+
+    require_checkout(root, pull, "MR", branch, local_head)
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
     _check_discussions(root, host, project, iid)
@@ -767,6 +791,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             pull.base_ref,
             iid,
             origin_url,
+            pull.head_sha,
         )
         if stage == "delivered" and target == "Deploy":
             from delivered_wait import delivery

@@ -19,6 +19,7 @@ HOTFIX_LINES = 200
 HEAD_BYTES = 2048
 QUOTED = re.compile(r'"[^"\n]*\w[^"\n]*"|“[^”\n]*\w[^”\n]*”')
 STEPS = "\n## Acceptance + steps\n"
+UNQUOTED = ("git", "-c", "core.quotePath=false")
 
 
 def header(text: str) -> str:
@@ -60,11 +61,11 @@ def follow_up(root: Path, plan: str, text: str) -> tuple[Path | None, str | None
     return found, None
 
 
-def _size(root: Path, point: str, names: list[str]) -> tuple[int, int]:
+def _size(root: Path, span: list[str], names: list[str]) -> tuple[int, int]:
     if not names:
         return 0, 0
     done = subprocess.run(
-        ["git", "diff", "--numstat", "--no-renames", point, "--", *names],
+        [*UNQUOTED, "diff", "--numstat", "--no-renames", *span, "--", *names],
         cwd=root,
         capture_output=True,
         text=True,
@@ -83,6 +84,48 @@ def _size(root: Path, point: str, names: list[str]) -> tuple[int, int]:
     return len(names), lines
 
 
+def stacked_start(root: Path, point: str, own: set[str]) -> str | None:
+    """#1135: after the hotfix plan's first commit, a commit that adds a plan other than the hotfix's and its follow-up starts work stacked on the hotfix."""
+    commits = f"{point}..HEAD"
+    log = subprocess.run(
+        [*UNQUOTED, "log", "--reverse", "--no-renames", "--format=%x00%H"]
+        + ["--name-status", commits],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    started = False
+    for block in log.split("\0")[1:]:
+        commit, *entries = [line for line in block.splitlines() if line]
+        names = [entry.split("\t", 1) for entry in entries]
+        if started and any(
+            state == "A" and name not in own and is_plan_path(Path(name))
+            for state, name in names
+        ):
+            return commit
+        started = started or any(name in own for _, name in names)
+    return None
+
+
+def own_span(
+    root: Path, point: str, own: set[str], changed: set[str]
+) -> tuple[list[str], set[str]]:
+    """The diff range of the hotfix's own commits, and the files they change."""
+    start = stacked_start(root, point, own)
+    if start is None:
+        return [point], changed
+    span = [point, f"{start}^"]
+    listed = subprocess.run(
+        [*UNQUOTED, "diff", "--name-only", "--no-renames", *span],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return span, set(listed.splitlines())
+
+
 def own_problems(
     root: Path, point: str, plan: str, text: str, changed: set[str]
 ) -> list[str]:
@@ -93,8 +136,11 @@ def own_problems(
             f"{plan}: Hotfix: needs the person's words in quotes, as "
             '`Hotfix: "<their words>" — <place>`'
         )
-    if problem := follow_up(root, plan, text)[1]:
+    found, problem = follow_up(root, plan, text)
+    if problem:
         problems.append(problem)
+    own = {plan} | ({found.relative_to(root).as_posix()} if found else set())
+    span, changed = own_span(root, point, own, changed)
     folders = plan_folders(root)
     diff = sorted(
         name
@@ -108,7 +154,7 @@ def own_problems(
             f"{plan}: Hotfix — the change touches {outside[0]}{more}, which no step "
             "names; name it in a step, or move that work to the follow-up plan"
         )
-    files, lines = _size(root, point, diff)
+    files, lines = _size(root, span, diff)
     if files > HOTFIX_FILES or lines > HOTFIX_LINES:
         problems.append(
             f"{plan}: Hotfix — the change has {lines} changed lines in {files} files, "

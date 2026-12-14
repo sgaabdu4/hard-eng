@@ -667,24 +667,44 @@ def committed_names(root: Path, base: str) -> set[str]:
     return keep("references", ("committed_names", str(root), base), read)
 
 
+def classify_first_record(
+    root: Path, base: str, names: set[str]
+) -> tuple[str, tuple[str, str, set[str]] | None, set[str]]:
+    """Classify committed non-debt paths and return `(kind, verified_proof, companion_paths)` in one pass without repeating release verification."""
+    from local_edits import setup_may_write
+    from update import maybe_installed, update_since
+
+    if not names:
+        return "sole", None, set()
+    if (found := update_since(root, base)) is None:
+        if git_file(root, base, SOURCE_FILE) is None and all(
+            maybe_installed(name) or setup_may_write(name) for name in names
+        ):
+            return "sole", None, set()
+        return "other", None, set()
+    if (proven := _verified_update(root, base, names, found)) is not None:
+        return "sole", proven, set()
+    if found[0] == found[1]:
+        return "other", None, set()
+    from env_config import env_json_files
+    from plans import is_plan_path
+
+    env_files = set(env_json_files(sorted(names)))
+    if not env_files:
+        return "other", None, set()
+    companion = env_files | {n for n in names if is_plan_path(Path(n))}
+    rest = names - companion
+    if rest and (proven := _verified_update(root, base, rest, found)) is not None:
+        return "env", proven, companion
+    return "other", None, set()
+
+
 def first_record_kind(root: Path, base: str) -> str:
     """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
     from project_files import keep
 
     def classify() -> str:
-        from env_config import env_json_files
-        from plans import is_plan_path
-
-        names = committed_names(root, base)
-        if not names or update_alone(root, base, names):
-            return "sole"
-        if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
-            return "other"
-        env_files = set(env_json_files(sorted(names)))
-        if not env_files:
-            return "other"
-        rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
-        return "env" if rest and update_alone(root, base, rest) else "other"
+        return classify_first_record(root, base, committed_names(root, base))[0]
 
     return keep("references", ("first_record_kind", str(root), base), classify)
 
@@ -847,88 +867,33 @@ def release_lines_only(
             del new.gates[key]
 
 
+def _verified_update(
+    root: Path, base: str, names: set[str], found: tuple[str, str]
+) -> tuple[str, str, set[str]] | None:
+    from project_files import keep
+    from update import UNPROVEN
+    from update_drops import verified_update_files
+
+    def prove() -> tuple[str, str, set[str]] | None:
+        try:
+            return verified_update_files(root, base, names, found)
+        except UNPROVEN as error:
+            raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
+
+    key = ("verified_update", str(root), base, *found, *sorted(names))
+    return keep("references", key, prove)
+
+
 def update_alone(root: Path, base: str, names: set[str]) -> bool:
     """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
     from local_edits import setup_may_write
-    from project_files import keep
-    from source_trees import tell_unproven
-    from update import UNPROVEN, maybe_installed, update_since, update_wrote
+    from update import maybe_installed, update_since
 
     if (found := update_since(root, base)) is None:
         if git_file(root, base, SOURCE_FILE) is not None:
             return False
         return all(maybe_installed(name) or setup_may_write(name) for name in names)
-
-    def wrote() -> bool:
-        own = {n for n in names if not (maybe_installed(n) or setup_may_write(n))}
-        rest = names - deleted_path_edits(root, base, own, names) if own else names
-        try:
-            written = update_wrote(root, base, rest, found, whole=True, known=True)
-        except (ValueError, TypeError) as error:
-            tell_unproven(error)
-            return False
-        except UNPROVEN as error:
-            raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
-        return written == rest
-
-    key = ("update_alone", str(root), base, *found, *sorted(names))
-    return keep("references", key, wrote)
-
-
-def deleted_path_edits(
-    root: Path, base: str, own: set[str], names: set[str]
-) -> set[str]:
-    """The project files among `own` whose committed text only drops names of paths this change deletes, each with its quote pair and at most one run of commas, spaces, line breaks or newline escapes, or the start of the run after it, beside it, as the update's own removal needs."""
-    import re
-
-    from plans import _git_output
-
-    diff = ["diff", "--name-only", "--diff-filter=D", "--no-renames", base, "HEAD"]
-    gone = set(_git_output(root, *diff, "--").splitlines()) & names
-    if not gone:
-        return set()
-    paths = "|".join(map(re.escape, sorted(gone, key=len, reverse=True)))
-    name = r"[\w./@+-]"
-    hit = re.compile(rf"(?:(?<!{name})|(?<=\\n))(['\"`]?)(?:{paths})\1(?!{name})")
-
-    def dropped(path: str) -> bool:
-        try:
-            old, new = git_file(root, base, path), git_file(root, "HEAD", path)
-        except UnicodeDecodeError:
-            return False
-        if old is None or new is None or len(new) >= len(old):
-            return False
-        return only_drops(old, new, {m.start(): m.end() for m in hit.finditer(old)})
-
-    return {f for f in own - gone if dropped(f)}
-
-
-def joiner_stops(text: str, at: int) -> list[int]:
-    """Each place where the run of commas, spaces, line breaks or newline escapes that starts at `at` may end, `at` first."""
-    stops = [at]
-    while at < len(text):
-        step = 2 if text.startswith("\\n", at) else int(text[at] in " \t\r\n,")
-        if not step:
-            break
-        at += step
-        stops.append(at)
-    return stops
-
-
-def only_drops(old: str, new: str, ends: dict[int, int]) -> bool:
-    """Whether `new` is `old` with some of the spans in `ends` taken out, each with at most one joiner run, or part of the run after it, beside it."""
-    reach: dict[int, set[int]] = {0: {0}}
-    for at, char in enumerate(old):
-        if not (here := reach.pop(at, set())):
-            continue
-        jumps = joiner_stops(old, ends[at]) if at in ends else []
-        if (stop := joiner_stops(old, at)[-1]) > at and stop in ends:
-            jumps.append(ends[stop])
-        for spot in jumps:
-            reach.setdefault(spot, set()).update(here)
-        kept = {j + 1 for j in here if j < len(new) and new[j] == char}
-        reach.setdefault(at + 1, set()).update(kept)
-    return len(new) in reach.get(len(old), set())
+    return _verified_update(root, base, names, found) is not None
 
 
 def local_base_branch(root: Path) -> str:

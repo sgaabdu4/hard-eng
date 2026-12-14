@@ -16,6 +16,19 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
 DECLARATIONS = Path(".hooks/untrusted-input.d.ts")
 CAST_RULE = "--only=nursery/noUnsafeTypeAssertion"
+TYPING_RULES = {
+    "deno": ("Deno", (CAST_RULE,)),
+    "javascript": (
+        "JavaScript",
+        (
+            "--only=suspicious/noVar",
+            "--only=suspicious/noExplicitAny",
+            "--only=suspicious/noImplicitAnyLet",
+            "--only=performance/noAccumulatingSpread",
+            CAST_RULE,
+        ),
+    ),
+}
 TSC_DEAD_CODE_FLAGS = (
     ("--allowUnreachableCode", "false"),
     ("--allowUnusedLabels", "false"),
@@ -151,6 +164,31 @@ def strict_typing_rules(package: Group) -> None:
         typing = role == "typing-style" and "biome" in command
         if typing and rules and CAST_RULE not in command:
             command.insert(rules[-1] + 1, CAST_RULE)
+
+
+def validate_biome_typing(command: list[str], language: str) -> None:
+    """HE-NO-SWITCH-OFF: a typing-style gate runs bare `biome lint` with every template rule over the whole package; `language` is a TYPING_RULES key."""
+    name, rules = TYPING_RULES[language]
+    if command[:2] != ["biome", "lint"]:
+        actual = command[0] if command else ""
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: {name} typing-style gate must invoke `biome lint` directly instead of {actual!r}"
+        )
+    args = command[2:]
+    for needed in (*rules, "--error-on-warnings"):
+        if needed not in args:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: {name} typing-style gate must pass {needed}"
+            )
+    if "." not in args:
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: {name} typing-style gate must target `.` to check the whole package"
+        )
+    for arg in args:
+        if arg not in {".", "--error-on-warnings"} and not arg.startswith("--only="):
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: {name} typing-style gate cannot pass {arg!r}"
+            )
 
 
 def jsonc_config(name: str, text: str) -> dict[str, object]:

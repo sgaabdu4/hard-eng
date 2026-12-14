@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -278,7 +278,7 @@ def _prune_uv_dir(cache_dir: Path, explicit: bool) -> None:
         note(f"pruned uv cache {cache_dir}")
 
 
-def _entry_stale(entry: Path, cutoff: float) -> bool:
+def entry_stale(entry: Path, cutoff: float) -> bool:
     try:
         if entry.stat().st_mtime > cutoff:
             return False
@@ -306,18 +306,27 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
     for entry in plugins.iterdir():
         if entry.is_symlink() or not entry.is_dir():
             continue
-        if inside(entry, opened) or not _entry_stale(entry, cutoff):
+        if inside(entry, opened) or not entry_stale(entry, cutoff):
             continue
         shutil.rmtree(entry, ignore_errors=True)
         note(f"removed stale dart plugin cache {entry}")
+
+
+def _prune_browser_namespaces(keep_checkouts: Iterable[Path]) -> None:
+    from browser_engine import remove_stale_namespaces
+
+    for entry in remove_stale_namespaces(keep_checkouts):
+        note(f"removed stale browser namespace {entry}")
 
 
 def prune_shared_caches(
     shared: Path | None = None,
     home: Path | None = None,
     opened: set[str] | None = None,
+    keep_checkouts: Iterable[Path] | None = None,
+    sweep_namespaces: bool = True,
 ) -> None:
-    """At most once a day, prune unlocked uv caches and stale Dart analyzer plugin caches."""
+    """At most once a day, prune unlocked uv caches, stale Dart analyzer plugin caches and stale browser namespaces."""
     from tool_setup import shared_tool_folder
 
     root = shared_tool_folder() if shared is None else shared
@@ -341,6 +350,9 @@ def prune_shared_caches(
         _prune_dart_plugins(
             user_home, open_paths() if opened is None else opened, time.time()
         )
+    if sweep_namespaces and keep_checkouts is not None:
+        with suppress(*ITEM_ERRORS):
+            _prune_browser_namespaces(keep_checkouts)
 
 
 def quiet_folders(target: Path) -> bool:

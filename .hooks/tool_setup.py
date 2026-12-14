@@ -1,6 +1,5 @@
 """Provision current native tools before concurrent gate execution."""
 
-import fcntl
 import importlib.util
 import json
 import os
@@ -25,6 +24,7 @@ RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
 KEPT_OTHER_VERSIONS = 2
 # Released code before the pins keeps only npm's newest mise in "mise-launcher".
 LAUNCHER_FOLDER = "pinned-mise-launcher"
+LOCAL_STORAGE = "shared"
 UV_LOST_SCANNER = " was not found in the cache and you require "
 TOOL_VERSION_SUFFIX = re.compile(r"@[^@/]+$")
 MISSING_MODULE_NAME = re.compile(r"Cannot find module '([^']+)'")
@@ -142,12 +142,9 @@ OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("javascript", "types"): (("tsgo",), ""),
 }
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
-MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
-    {"darwin": "darwin", "linux": "linux"}[sys.platform],
-    {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}[
-        platform.machine().lower()
-    ],
-)
+_ARCH = {"aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}
+_MACHINE = platform.machine().lower()
+MISE_PACKAGE = f"@jdxcode/mise-{sys.platform}-{_ARCH.get(_MACHINE, _MACHINE)}"
 MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
@@ -466,30 +463,35 @@ def tool_name(tool: str) -> str:
     return TOOL_VERSION_SUFFIX.sub("", tool)
 
 
+def tool_storage(shared: Path) -> Path:
+    return shared if "RUNNER_TEMP" in os.environ else shared / LOCAL_STORAGE
+
+
+def native_data_dir(shared: Path) -> Path:
+    for key in ("HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR"):
+        if value := os.environ.get(key, "").strip():
+            return Path(value)
+    return tool_storage(shared) / "mise/data"
+
+
 def provision_batch(
     batch: list[str], timeout: float, offline: bool | None = None
 ) -> None:
-    shared = shared_tool_folder()
-    persistent = persistent_tool_folder()
+    shared, persistent = shared_tool_folder(), persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
-    storage = shared if "RUNNER_TEMP" in os.environ else checkout_storage(shared)
+    storage = tool_storage(shared)
+    if storage != shared:
+        _hold_storage(shared, storage)
     launchers = (persistent if persistent != shared else storage) / LAUNCHER_FOLDER
     environment = os.environ.copy()
-    for name, directory in {
-        "MISE_DATA_DIR": storage / "mise/data",
-        "MISE_CACHE_DIR": storage / "mise/cache",
-        "MISE_STATE_DIR": storage / "mise/state",
-        "BUN_INSTALL_CACHE_DIR": shared / "bun/cache",
-    }.items():
-        environment.setdefault(name, str(directory))
-    if native_data := os.environ.get("HARD_ENG_NATIVE_DATA_DIR"):
-        environment["MISE_DATA_DIR"] = native_data
+    environment.setdefault("MISE_CACHE_DIR", str(storage / "mise/cache"))
+    environment.setdefault("MISE_STATE_DIR", str(storage / "mise/state"))
+    environment.setdefault("BUN_INSTALL_CACHE_DIR", str(shared / "bun/cache"))
+    environment["MISE_DATA_DIR"] = str(native_data_dir(shared))
     bun_node(storage, environment)
     if shutil.which("gh"):
-        environment.setdefault(
-            "MISE_GITHUB_CREDENTIAL_COMMAND",
-            'gh auth token --hostname "$MISE_CREDENTIAL_HOST"',
-        )
+        cmd = 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
+        environment.setdefault("MISE_GITHUB_CREDENTIAL_COMMAND", cmd)
     if quick_mode() if offline is None else offline:
         try:
             if use_installed_tools(batch, storage, environment, timeout, launchers):
@@ -512,18 +514,33 @@ def temporary_root() -> Path:
     return VISIBLE_TEMP if hidden else root
 
 
-def checkout_storage(shared: Path) -> Path:
-    """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
-    snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
-    checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
-    storage = shared / "shared"
+def _flock(handle: IO[str], exclusive: bool = False, nonblock: bool = False) -> bool:
+    import fcntl
+
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    try:
+        fcntl.flock(handle, mode | (fcntl.LOCK_NB if nonblock else 0))
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _hold_storage(shared: Path, storage: Path) -> None:
     if not HELD:
+        snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
+        checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
         storage.mkdir(parents=True, exist_ok=True)
         prune_tool_versions(storage)
         lock = (storage / "use.lock").open("a")
-        fcntl.flock(lock, fcntl.LOCK_SH)
+        _flock(lock)
         HELD.append(lock)
         prune_checkouts(shared / "checkouts", checkout)
+
+
+def checkout_storage(shared: Path) -> Path:
+    """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
+    storage = shared / LOCAL_STORAGE
+    _hold_storage(shared, storage)
     return storage
 
 
@@ -534,9 +551,7 @@ def prune_tool_versions(storage: Path) -> None:
         return
     pinned = set(TOOL_VERSIONS.values())
     with (storage / "use.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not _flock(lock, exclusive=True, nonblock=True):
             return
         for tool in installs.iterdir():
             if not tool.is_dir():
@@ -582,9 +597,7 @@ def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
         except FileNotFoundError:
             continue
         with lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+            if not _flock(lock, exclusive=True, nonblock=True):
                 continue
             shutil.rmtree(path, ignore_errors=True)
 
@@ -604,7 +617,7 @@ def held_launcher(launchers: Path) -> Generator[Path | None]:
             return
         launchers.mkdir(parents=True, exist_ok=True)
         with (launchers / f"{launcher.name}.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH)
+            _flock(lock)
             if (launcher / MISE_BINARY).is_file():
                 yield launcher
                 return
@@ -691,18 +704,21 @@ def use_installed_tools(
             return False
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
-            fcntl.flock(install, fcntl.LOCK_SH)
+            _flock(install)
             return _resolve_offline(
                 batch, launcher / MISE_BINARY, storage, environment, timeout
             )
 
 
+def _installed_version(executable: Path, resolved: Path, data: Path) -> str:
+    parts = resolved.relative_to(data).parts
+    if len(parts) > 3 and parts[0] == "installs":
+        return parts[2]
+    return executable.parents[1].resolve().name
+
+
 def broken_tools(
-    batch: list[str],
-    data_directory: Path,
-    timeout: float,
-    *,
-    all_tools: bool = False,
+    batch: list[str], data_directory: Path, timeout: float, *, all_tools: bool = False
 ) -> dict[str, tuple[str, str]]:
     """Each installed tool that fails its version check, mapped to `(version, reason)`."""
     names = {spec: name for name, spec in PACKAGES.items()}
@@ -710,30 +726,27 @@ def broken_tools(
     probes = {}
     broken: dict[str, tuple[str, str]] = {}
     for tool in batch:
-        name = names.get(tool_name(tool))
-        if not name:
+        if not (name := names.get(tool_name(tool))):
             continue
         executable = shutil.which(name)
-        if executable and Path(executable).resolve().is_relative_to(resolved_data):
-            # The executable sits in <installs>/<tool>/<version link>/bin.
-            version = Path(executable).parents[1].resolve().name
+        resolved = Path(executable).resolve() if executable else None
+        if executable and resolved and resolved.is_relative_to(resolved_data):
+            version = _installed_version(Path(executable), resolved, resolved_data)
             try:
-                probes[tool] = (
-                    name,
-                    version,
-                    subprocess.Popen(
-                        [executable, VERSION_ARGS.get(name, "--version")],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                    ),
+                if name == "agent-browser":
+                    from browser_engine import native_browser_within
+
+                    executable = native_browser_within(executable, resolved_data)
+                proc = subprocess.Popen(
+                    [executable, VERSION_ARGS.get(name, "--version")],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
                 )
+                probes[tool] = (name, version, proc)
             except OSError as error:
-                broken[tool] = (
-                    version,
-                    f"tool install broken: {name} {version} {error}",
-                )
+                broken[tool] = version, f"tool install broken: {name} {version} {error}"
         elif all_tools:
             broken[tool] = (tool.rpartition("@")[2], f"tool install missing: {name}")
     for tool, (name, version, probe) in probes.items():
@@ -744,10 +757,9 @@ def broken_tools(
             error = probe.communicate()[1] + "\nno answer to --version"
         if probe.returncode == 0:
             continue
-        missing = MISSING_MODULE_NAME.search(error)
         reason = (
-            "missing " + missing[1]
-            if missing
+            f"missing {m[1]}"
+            if (m := MISSING_MODULE_NAME.search(error))
             else (error.strip().splitlines() or [f"exit code {probe.returncode}"])[-1]
         )
         broken[tool] = (version, f"tool install broken: {name} {version} {reason}")
@@ -797,7 +809,7 @@ def provision_pinned(
     ) as mise:
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
-            fcntl.flock(install, fcntl.LOCK_EX)
+            _flock(install, exclusive=True)
             _install_and_export(
                 batch, storage, environment, mise, timeout, try_offline=try_offline
             )
@@ -930,17 +942,9 @@ def mise_launcher(
     version = TOOL_VERSIONS["mise"]
     installation = launchers / version
     with (launchers / f"{version}.lock").open("a") as use:
-        fcntl.flock(use, fcntl.LOCK_SH)
+        _flock(use)
         with (launchers / "install.lock").open("a") as install:
-            try:
-                fcntl.flock(
-                    install,
-                    fcntl.LOCK_EX
-                    | (fcntl.LOCK_NB if (installation / MISE_BINARY).is_file() else 0),
-                )
-            except BlockingIOError:
-                pass
-            else:
+            if _flock(install, True, (installation / MISE_BINARY).is_file()):
                 if not (installation / MISE_BINARY).is_file():
                     shutil.rmtree(installation, ignore_errors=True)
                     install_launcher(installation, environment, timeout)
@@ -991,8 +995,6 @@ def prune_launchers(launchers: Path, current: str) -> None:
             versions.append(path)
     for path in unneeded_versions(versions, {current}):
         with (launchers / f"{path.name}.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+            if not _flock(lock, exclusive=True, nonblock=True):
                 continue
             shutil.rmtree(path, ignore_errors=True)

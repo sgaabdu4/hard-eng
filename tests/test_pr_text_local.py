@@ -1,12 +1,14 @@
 """The local `pr-text --body-file` command: text rules always, the UI evidence form only for a PR into the shipping base."""
 
+import io
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from pr_text import pr_text_command
 from test_pr_text import _GOOD, _VALID, _project
-from test_shipping import _SUMMARY
+from test_shipping import _SUMMARY, _native
 
 
 def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
@@ -71,3 +73,62 @@ def test_a_body_that_does_not_open_with_summary_fails() -> None:
         "    ## Summary\n\n",
     ):
         assert any("`## Summary`" in found for found in body_problems(opening + rest))
+
+
+def _no_block_problem(*_arguments: object) -> None:
+    return None
+
+
+def test_a_local_picture_path_counts_in_a_body_file_not_sent_yet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import look
+    from test_pr_text import _ui_problem
+
+    monkeypatch.setattr(look, "block_problem", _no_block_problem)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    for name in ("before.png", "after.png"):
+        (folder / name).write_bytes(b"png")
+    body = folder / "body.md"
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    body.write_text(_VALID + pair)
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+    (folder / "after.png").unlink()
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
+    assert "after.png" in capsys.readouterr().err
+    (tmp_path / "remote").mkdir()
+    problem, _ = _ui_problem(
+        tmp_path / "remote",
+        monkeypatch,
+        _VALID + pair,
+        [{"filename": "src/App.ts", "patch": "+export const a = 2;"}],
+    )
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
+    (folder / "after.png").write_bytes(b"png")
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_VALID + pair))
+    assert pr_text_command(root, body_file="-", base="HEAD") == 1
+    assert "UI changes require distinct Before and After" in capsys.readouterr().err
+
+
+def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fork(
+    tmp_path: Path,
+) -> None:
+    from pr_text import local_body_problems
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    _native(root, "switch", "-q", "main")
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    _native(root, "add", "--all")
+    _native(root, "commit", "-qm", "screen on the base")
+    _native(root, "switch", "-q", "feature/shipping")
+    assert local_body_problems(root, _VALID, "main", None) == []

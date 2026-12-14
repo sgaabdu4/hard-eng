@@ -41,10 +41,6 @@ CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
     r"innerHTML|textContent|createElement|\.style\b|className|classList"
 )
-SURFACE_ROUTES = re.compile(
-    r"(?m)^Surface: *\w+ — (/[^\s,]*(?:(?:,\s*(?:and\s+)?|\s+and\s+)/[^\s,]*)*)"
-)
-ROUTE_TOKEN = re.compile(r"/[^\s,]*")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -55,16 +51,6 @@ UNCHANGED_LINE = re.compile(
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 Findings = list[dict[str, object]]
 KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("KEPT_CAPTURES", default=None)
-MERGE_ROUTE = (
-    "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
-    "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
-    "(`browser capture` for a web screen, native screenshots for a native one), then run "
-    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again. "
-    "When the screen has findings in parts that the PR did not change, fix the screen on the base branch through a normal PR; "
-    "then in a clean checkout of the base branch at or after that fix, run `browser capture` and `look <After images>`, "
-    "put the After images and the `Look review:` block in the merged PR's body, and run delivered again. "
-    "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
-)
 
 
 @dataclass(frozen=True)
@@ -677,12 +663,6 @@ def look_problem(
     )
 
 
-def surface_routes(plan_text: str) -> list[str]:
-    """Every route that the plan's `Surface: Existing — /a, /b and /c, rendered by ...` line names, or an empty list."""
-    found = SURFACE_ROUTES.search(reference_section(plan_text))
-    return ROUTE_TOKEN.findall(found[1]) if found else []
-
-
 def evidence_problem(
     root: Path,
     head: str,
@@ -814,6 +794,13 @@ def ship_problem(
     pr_files = {str(item["filename"]) for item in files}
     reference = reference_section(plan_text)
     visual = reference and not NOT_APPLICABLE.match(reference)
+    from ui_plan_owner import surface_routes_or_problem
+
+    routes, surface_error = (
+        surface_routes_or_problem(plan_text) if visual else (None, None)
+    )
+    if surface_error:
+        return surface_error
     verified_digest = plan_digest if plan_rel and plan_rel in pr_files else ""
     point = merge_base(root, base_ref, head=head, base_sha=base_sha)
     return evidence_problem(
@@ -822,7 +809,7 @@ def ship_problem(
         body,
         after,
         visible,
-        surface_routes(plan_text) if visual else None,
+        routes,
         plan_rel,
         verified_digest,
         point if count_reads else None,
@@ -936,7 +923,14 @@ def ui_evidence(
     fetch: Callable[[Path, str], tuple[str, bytes]] | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
-    from ship_evidence import attachment_urls
+    from ship_evidence import (
+        attachment_urls,
+        has_pr_plan,
+        keep_captures,
+        kept_captures,
+        merge_route,
+        merged_problem,
+    )
 
     try:
         urls = attachment_urls(
@@ -946,14 +940,11 @@ def ui_evidence(
     except ValueError as error:
         if not merged:
             raise
-        raise ValueError(
-            f"{error}. {MERGE_ROUTE.format(commit=merged[:12])}"
-        ) from error
+        route = merge_route(merged, has_pr_plan(root, plan, files))
+        raise ValueError(f"{error}. {route}") from error
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
-    from ship_evidence import keep_captures, kept_captures, merged_problem
-
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
     downloaded = {url: fetched[url] for url in after} if fetch is not None else {}
     kept = kept_captures(root, pull.head_sha) if merged else None
@@ -991,7 +982,15 @@ def ui_evidence(
     problem = judged_at(pull.head_sha, kept)
     if problem and merged:
         problem = merged_problem(
-            root, pull, merged, problem, judged_at, after, downloaded
+            root,
+            pull,
+            merged,
+            problem,
+            judged_at,
+            after,
+            plan,
+            files,
+            downloaded,
         )
     elif not problem and not merged:
         digests = {sha256(data) for data in downloaded.values()}

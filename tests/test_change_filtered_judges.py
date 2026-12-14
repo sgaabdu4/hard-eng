@@ -1,6 +1,7 @@
 """A run limited to the changed packages still judges each package against every group."""
 
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -78,3 +79,56 @@ def test_a_base_run_judges_the_changed_group_against_every_group(
     assert "second" not in seen[0]
     assert {"first", "second"} <= set(seen[1])
     assert deferred == [True]
+
+
+def test_run_gates_restores_configured_groups_for_later_production_file_calls(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run_gates` must restore `CONFIGURED` after returning or raising so later calls honor explicit `groups=`."""
+    import gate_schedule
+
+    app = tmp_path / "app"
+    app.mkdir()
+    pkg: Group = {
+        "path": "app",
+        "depends_on": [],
+        "checks": [{"name": "suite", "command": [sys.executable, "-c", "pass"]}],
+    }
+    (tmp_path / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [pkg], "shared": []})
+    )
+    assert runner.run_gates([pkg], 60, None) is False
+
+    nested_js = tmp_path / "nested-under-src"
+    (nested_js / "src/functions").mkdir(parents=True)
+    (nested_js / "src/web.ts").write_text("export const web = 1;\n")
+    (nested_js / "src/functions/deno.json").write_text("{}\n")
+    (nested_js / "src/functions/fn.ts").write_text("export const fn = 2;\n")
+    js_group: Group = {
+        "path": ".",
+        "language": "javascript",
+        "sources": ["src"],
+        "checks": [],
+    }
+    deno_group: Group = {
+        "path": "src/functions",
+        "language": "deno",
+        "sources": ["."],
+        "checks": [],
+    }
+    monkeypatch.setattr(runner, "ROOT", nested_js)
+    prod = runner.production_files(nested_js, js_group, groups=[js_group, deno_group])
+    assert prod == {(nested_js / "src/web.ts").resolve()}
+    assert runner.CONFIGURED == []
+
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    assert runner.CONFIGURED == []
+
+    def boom(*_args: object, **_kwargs: object) -> bool:
+        assert runner.CONFIGURED == [pkg]
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(gate_schedule, "run_checks", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        runner.run_gates([pkg], 60, None)
+    assert runner.CONFIGURED == []

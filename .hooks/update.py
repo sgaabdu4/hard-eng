@@ -27,7 +27,6 @@ from project_files import replace_file as atomic_replace_file
 from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
 from update_gates import validate_gates
-from update_notices import base_first_note, newer_notice, stale_error
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -141,14 +140,10 @@ def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
 def latest_verified(previous: str) -> str | None:
     if not upstream_moved(previous):
         return None
-    return next(
-        (
-            revision
-            for revision, _ in newer_commits(previous)
-            if source_trees.verified(revision, verified_revision)
-        ),
-        None,
-    )
+    for revision, _ in newer_commits(previous):
+        if source_trees.verified(revision, verified_revision):
+            return revision
+    return None
 
 
 def moment(text: str | None, what: str) -> datetime:
@@ -177,8 +172,7 @@ def freshness_notice(
     root: Path, opened: str | None, task: str | None = None
 ) -> str | None:
     """The notice for a newer verified revision that came after the pull request at `task` opened at `opened`, or None. Raises when a newer verified revision came before it, unless that PR targets the update base and the update PR fails only where the base fails, or when the installed revision is not a published, verified commit."""
-    marker = root / SOURCE_FILE
-    if not marker.exists():
+    if not (marker := root / SOURCE_FILE).exists():
         return None
     try:
         metadata = json.loads(marker.read_text())
@@ -188,15 +182,19 @@ def freshness_notice(
         if not verified_revision(previous):
             raise ValueError("installed revision has no passing Hard Eng check")
         newest, before = newer_revisions(previous, opened)
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-        raise ValueError(
-            f"Hard Eng freshness could not be verified: {error}"
-        ) from error
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as err:
+        raise ValueError(f"Hard Eng freshness could not be verified: {err}") from err
     if before is not None:
+        from update_notices import base_first_note, stale_error
+
         if task and (note := base_first_note(root, before, task)):
             return note
         raise stale_error(root, before)
-    return None if newest is None else newer_notice(root, newest)
+    if newest is None:
+        return None
+    from update_notices import newer_notice
+
+    return newer_notice(root, newest)
 
 
 def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, Path]:

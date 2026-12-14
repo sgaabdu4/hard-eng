@@ -1,4 +1,4 @@
-"""E2E cleanup: run-id tagging helper, leftovers command check, and hosted E2E CI job gate."""
+"""E2E cleanup: run-id tagging helper, leftovers command check, and hosted E2E full-check dispatch."""
 
 import json
 import os
@@ -9,23 +9,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows and verify no tagged leftovers remain:"
+E2E_CLEANUP_HEADER = "E2E-CLEANUP: Hosted E2E runs must tag created rows, restore mutated accounts in always-run blocks, and verify no leftovers remain:"
 DEFAULT_PREFIX = "he-e2e"
-E2E_JOB_RE = re.compile(r"\b(?:playwright|cypress|e2e)\b", re.IGNORECASE)
-HOSTED_URL_RE = re.compile(
-    r"https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b)[^\s'\"`]+"
-)
-LOCAL_URL_RE = re.compile(
-    r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b", re.IGNORECASE
-)
-TARGET_KEY = re.compile(
-    r"(?:^|_)(?:BASE_?URL|APP_URL|SITE_URL|TARGET_URL)$|^(?:E2E|PLAYWRIGHT|CYPRESS)_\w*URL$",
-    re.IGNORECASE,
-)
-TARGET_FLAG = re.compile(r"--(?:base-?url|baseURL)[= ]+(\S+)", re.IGNORECASE)
-HOSTED_TARGET_WORD = re.compile(r"staging|preview|prod|deployed", re.IGNORECASE)
-LOCAL_STACK_E2E = re.compile(r"\bscripts/local-stack\.sh\s+e2e\b")
-CLEANUP_CMD_RE = re.compile(r"\bhard-eng\.py\s+e2e-cleanup\b")
 TABLE_COUNT_LINE = re.compile(r"^\s*([A-Za-z_][\w.-]*)\s*[:=]\s*(\d+)\s*$")
 
 
@@ -116,11 +101,11 @@ def _parse_leftovers_output(text: str) -> list[tuple[str, int]] | int | None:
 
 
 def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
-    """Run the project's `e2e.leftovers` command and fail if any tagged rows remain."""
+    """Run the project's `e2e.leftovers` command and fail if any tagged rows or changed accounts remain."""
     command = _leftovers_command(root)
     if not command:
         return [
-            "hard-eng.gates.json: e2e.leftovers is missing; declare the command that prints 0 when no tagged E2E leftovers remain"
+            "hard-eng.gates.json: e2e.leftovers is missing; declare the command that prints 0 when no tagged E2E rows or changed accounts remain"
         ]
     env = dict(os.environ)
     if run_id:
@@ -144,7 +129,7 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
     if isinstance(parsed, int):
         if parsed == 0:
             return []
-        return [f"e2e leftovers remain: {parsed} tagged rows"]
+        return [f"e2e leftovers remain: {parsed} tagged rows or changed accounts"]
     nonzero = [(table, count) for table, count in parsed if count > 0]
     if not nonzero:
         return []
@@ -152,104 +137,18 @@ def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
     return [f"e2e leftovers remain: {detail}"]
 
 
-def _job_has_cleanup(job: dict[object, object]) -> bool:
-    steps = job.get("steps")
-    if not isinstance(steps, list):
-        return False
-    for step in steps:
-        if (
-            isinstance(step, dict)
-            and isinstance(step.get("run"), str)
-            and CLEANUP_CMD_RE.search(step["run"])
-        ):
-            return True
-    return False
-
-
-def _job_targets(job: dict[object, object]) -> list[str]:
-    """The settings that name where an E2E job's tests go: URL-like env values, base URL flags and the deploy environment."""
-    listed = job.get("steps")
-    steps = (
-        [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
-    )
-    found = [
-        str(value)
-        for env in (job.get("env"), *(step.get("env") for step in steps))
-        if isinstance(env, dict)
-        for key, value in env.items()
-        if TARGET_KEY.search(str(key))
-    ]
-    found += [
-        flag
-        for step in steps
-        if isinstance(run := step.get("run"), str)
-        for flag in TARGET_FLAG.findall(run)
-    ]
-    environment = job.get("environment")
-    if isinstance(environment, dict):
-        environment = environment.get("name")
-    return [*found, *([str(environment)] if environment else [])]
-
-
-def _job_is_hosted_e2e(job_name: str, job: dict[object, object]) -> bool:
-    serialized = json.dumps(job, default=str)
-    if not (E2E_JOB_RE.search(job_name) or E2E_JOB_RE.search(serialized)):
-        return False
-    if LOCAL_STACK_E2E.search(serialized):
-        return False
-    return any(
-        not LOCAL_URL_RE.search(target)
-        and bool(HOSTED_URL_RE.search(target) or HOSTED_TARGET_WORD.search(target))
-        for target in _job_targets(job)
-    )
-
-
 def e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    """Fail when a hosted E2E workflow job lacks `e2e.leftovers` config or an `e2e-cleanup` step."""
-    import yaml
+    """Fail when a hosted E2E workflow lacks `if: always()` cleanup or `e2e.leftovers`, or a hosted spec mutates account state without an always-run restore."""
+    from e2e_accounts import hosted_spec_hits
+    from e2e_workflows import workflow_cleanup_hits
 
-    found: list[str] = []
-    has_hosted = False
-    for name, text in sorted(texts.items()):
-        if not (
-            name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
-        ):
-            continue
-        if not E2E_JOB_RE.search(text):
-            continue
-        try:
-            workflow = yaml.safe_load(text)
-        except yaml.YAMLError:
-            continue
-        jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
-        if not isinstance(jobs, dict):
-            continue
-        for job_name, job in jobs.items():
-            if not isinstance(job, dict) or not _job_is_hosted_e2e(str(job_name), job):
-                continue
-            has_hosted = True
-            has_step = _job_has_cleanup(job) or any(
-                isinstance(other, dict)
-                and _job_has_cleanup(other)
-                and (
-                    other.get("needs") == job_name
-                    or (
-                        isinstance(other.get("needs"), list)
-                        and job_name in other["needs"]
-                    )
-                )
-                for other in jobs.values()
-            )
-            if not has_step:
-                found.append(
-                    f"{name} job {job_name}: hosted E2E job lacks an e2e-cleanup step; "
-                    "add `python3 .hooks/hard-eng.py e2e-cleanup` (with `if: always()`)"
-                )
+    found, has_hosted, hosted_all, hosted_dirs = workflow_cleanup_hits(texts)
     if has_hosted and _leftovers_command(root) is None:
         found.append(
             "hard-eng.gates.json: hosted E2E job found without `e2e.leftovers`; "
-            'add `"e2e": {"leftovers": [<command>]}` that prints 0 when no tagged rows remain'
+            'add `"e2e": {"leftovers": [<command>]}` that prints 0 when no tagged rows or changed accounts remain'
         )
+    found += hosted_spec_hits(texts, hosted_all=hosted_all, hosted_dirs=hosted_dirs)
     return found
 
 

@@ -39,7 +39,7 @@ from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, witho
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
-from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
+from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
 from python_setup import (
     leave_out_tests,
     require_import_contract,
@@ -335,31 +335,20 @@ def run_projects(
     return next((result for result in results if result.returncode), results[-1])
 
 
-def shard_command(
-    group: Group,
-    gate: Gate,
-    command: list[str],
-    coverage: Path | None,
-    timeout: float,
-) -> tuple[list[str], Path | None]:
-    """A shard gate runs its own files and skips the coverage minimum; others pass through."""
-    if not gate.get("part"):
-        if gate.get("shards"):
-            from shards import require_default_settings, require_no_path
-
-            require_default_settings(ROOT, group, gate, command, variables=False)
-            require_no_path(ROOT, group, gate, command)
-        return command, coverage
-    from shards import part_command
-
-    return part_command(ROOT, group, gate, command, coverage, timeout)
-
-
-def shard_reports(group: Group, gate: Gate) -> None:
+def after_run(
+    group: Group, gate: Gate, command: list[str], timeout: float, rerun: bool
+) -> None:
+    """Keep a shard part's reports, and run the changed test files of a passing full tests run again behind UTC."""
     if gate.get("part"):
         from shards import keep_reports
 
         keep_reports(ROOT, group, gate)
+    if rerun and (
+        base := keep("references", ("freshness base",), lambda: (Path(), ""))[1]
+    ):
+        from zone_rerun import rerun_behind_utc
+
+        rerun_behind_utc(ROOT, group, gate, command, (timeout, base))
 
 
 def prepared_command(
@@ -485,9 +474,12 @@ def run_limited_gate(
         command, coverage_path = related_command(
             command, coverage_path, gate, groups or [group], directory, related_base
         )
-        command, coverage_path = shard_command(
-            group, gate, command, coverage_path, timeout
-        )
+        if gate.get("part") or gate.get("shards"):
+            from shards import shard_command
+
+            command, coverage_path = shard_command(
+                ROOT, group, gate, command, coverage_path, timeout
+            )
         uncut = command
         if gate_config.cached_role(gate):
             from gate_cache import cached_command
@@ -534,7 +526,6 @@ def run_limited_gate(
                     )
                     sys.stdout.flush()
             judge_scanner_log(scanner, log, result.returncode)
-        shard_reports(group, gate)
         unfixed = bool(
             scanner
             and report_path is not None
@@ -552,13 +543,22 @@ def run_limited_gate(
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
-        line = gate_status_line(
-            (group, gate),
-            (result.returncode, unfixed),
-            (time.monotonic() - started, timeout),
-            (tests, command, report_path),
+        after_run(
+            group,
+            gate,
+            command,
+            timeout,
+            tests and not (result.returncode or related_base),
         )
-        print(line, flush=True)
+        print(
+            gate_status_line(
+                (group, gate),
+                (result.returncode, unfixed),
+                (time.monotonic() - started, timeout),
+                (tests, command, report_path),
+            ),
+            flush=True,
+        )
         return result.returncode != 0 and not unfixed
     except (
         ImportError,
@@ -638,31 +638,29 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_config import parse_config
     from gate_schedule import run_checks
 
-    output_lock = threading.Lock()
+    lock = threading.Lock()
     FAILED_GATES.clear()
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
-    CONFIGURED[:] = config["packages"]
-    peaks, observed = gate_memory.scheduling(ROOT, related)
-    twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
         from process_group import emit_rerun
 
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
-        emit_rerun(output_lock, group, gate, all_groups)
+        emit_rerun(lock, group, gate, all_groups)
 
-    result = run_checks(
-        [(group, gate) for group in groups for gate in group["checks"]],
-        lambda group, gate: run_gate(
-            group, gate, timeout, output_lock, groups, related, all_groups
-        ),
-        config["packages"],
-        peaks,
-        observed,
-        twin,
-        note_reused_failure,
-    )
+    CONFIGURED[:] = config["packages"]
+    try:
+        result = run_checks(
+            [(group, gate) for group in groups for gate in group["checks"]],
+            lambda g, k: run_gate(g, k, timeout, lock, groups, related, all_groups),
+            config["packages"],
+            *gate_memory.scheduling(ROOT, related),
+            None if RECORDING.is_set() else partial(same_compiler, ROOT),
+            note_reused_failure,
+        )
+    finally:
+        CONFIGURED.clear()
     gate_memory.report_peaks(ROOT, related)
     return result
 
@@ -695,7 +693,7 @@ def check(
     try:
         require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
-        config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+        config = parse_config(gate_config.kept_text(ROOT / "hard-eng.gates.json"))
         if shard == "merge":
             from shards import proven_shard
 

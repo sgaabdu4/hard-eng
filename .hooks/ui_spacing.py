@@ -157,7 +157,18 @@ for (const [parent, own] of kids) {
     for (let start = 0, i = 1; i <= run.length; i++) {
       if (i < run.length && partShape(run[i]) === partShape(run[start])) continue;
       const kind = run.slice(start, i), gaps = kind.length > 2 && unevenGaps(kind);
-      if (gaps && !kind.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) report({ rule: "uneven-gap", at: gist(kind[0]), axis, gaps: gaps.map((g) => Math.round(g)) });
+      if (gaps) {
+        const autos = kind.filter((el) => SIDE_NAMES.some((side) => autoSide(el, side)));
+        if (autos.length) { for (const el of autos) noteSkip(el, "uneven-gap: auto margin"); }
+        else {
+          const at = gist(kind[0]), roundedGaps = gaps.map((g) => Math.round(g));
+          report(() => {
+            let lo = 0, hi = 0;
+            for (let k = 1; k < gaps.length; k++) { if (gaps[k] < gaps[lo]) lo = k; if (gaps[k] > gaps[hi]) hi = k; }
+            return { rule: "uneven-gap", at, elements: [gist(kind[lo + 1]), gist(kind[hi + 1])], selectors: [pathOf(kind[lo + 1]), pathOf(kind[hi + 1])], axis, gaps: roundedGaps, values: pairPx(gaps[lo], gaps[hi], LIMITS.scale_px), limit: LIMITS.scale_px };
+          }, { rule: "uneven-gap", at, axis, gaps: roundedGaps });
+        }
+      }
       start = i;
     }
   };
@@ -236,15 +247,16 @@ const largestText = (el) => {
 };
 for (const group of repeated) {
   for (const el of group) {
-    if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
+    if (inline(info.get(el).s)) { noteSkip(el, "part-drift: inline element"); continue; }
+    if (screenParts.length >= 60) { noteSkip(el, "part-drift: 60-part capture limit"); continue; }
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
-    if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
+    if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) { noteSkip(el, "part-drift: empty repeated part"); continue; }
     const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : pictureLead(el), lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el), largestText(el)];
     const padding = PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))), gap = rounded(PART_VALUES[4].of(el)), radius = rounded(PART_VALUES[5].of(el));
     const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
     if (seenParts.has(sign)) continue;
     seenParts.add(sign);
-    screenParts.push({ key, at: gist(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
+    screenParts.push({ key, at: gist(el), selector: pathOf(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
   }
 }
 const atRowEdge = (part, parts, side) => {
@@ -259,16 +271,31 @@ const byRowEdge = (parts, spec) => {
   const edge = parts.filter((part) => spec.of(part) <= LIMITS.scale_px && atRowEdge(part, parts, spec.side));
   return [edge, parts.filter((part) => !edge.includes(part))];
 };
-const driftOf = (parts, exact) => {
+const hasSpread = (parts, read) => {
+  let lo = Infinity, hi = -Infinity, count = 0;
+  for (const el of parts) { const v = read(el); if (v !== null) { count++; if (v < lo) lo = v; if (v > hi) hi = v; } }
+  return count > 1 && hi - lo > LIMITS.scale_px;
+};
+const hasDrift = (parts) => PART_VALUES.some((spec) =>
+  hasSpread(parts, spec.of) && (!spec.edge || byRowEdge(parts, spec).some((set) => hasSpread(set, spec.of)))
+);
+const driftOf = (parts) => {
   const best = new Map();
   for (const spec of PART_VALUES) {
-    const read = exact && spec.exact ? spec.exact : spec.of;
-    const all = parts.map(read).filter((v) => v !== null);
-    if (all.length < 2 || Math.max(...all) - Math.min(...all) <= LIMITS.scale_px) continue;
-    for (const values of spec.edge ? byRowEdge(parts, spec).map((set) => set.map(read).filter((v) => v !== null)) : [all]) {
-      if (values.length < 2) continue;
-      const spread = Math.max(...values) - Math.min(...values);
-      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: values.map((v) => Math.round(v)) });
+    const read = spec.exact || spec.of;
+    if (!hasSpread(parts, read)) continue;
+    for (const set of spec.edge ? byRowEdge(parts, spec) : [parts]) {
+      let sLo = Infinity, sHi = -Infinity, loEl = null, hiEl = null;
+      const vals = [];
+      for (const el of set) {
+        const v = read(el);
+        if (v === null) continue;
+        vals.push(Math.round(v));
+        if (v < sLo) { sLo = v; loEl = el; }
+        if (v > sHi) { sHi = v; hiEl = el; }
+      }
+      const spread = vals.length > 1 ? sHi - sLo : 0;
+      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: vals, lo: sLo, hi: sHi, loEl, hiEl });
     }
   }
   return best;
@@ -278,12 +305,15 @@ for (const group of repeated) {
   const bySign = new Map();
   for (const part of group) if (!inline(info.get(part).s)) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);
   for (const built of bySign.values()) {
-    if (built.length < 2 || !driftOf(built).size) continue;
+    if (built.length < 2 || !hasDrift(built)) continue;
     const byShape = new Map();
     for (const part of built) byShape.set(kindOf(part), [...(byShape.get(kindOf(part)) || []), part]);
     for (const parts of byShape.values()) {
       if (parts.length < 2) continue;
-      for (const [what, hit] of driftOf(parts, true)) report({ rule: "part-drift", at: gist(parts[0]), what, ...(hit.side ? { side: hit.side } : {}), values: hit.values });
+      for (const [what, hit] of driftOf(parts)) {
+        const at = gist(parts[0]), sideObj = hit.side ? { side: hit.side } : {};
+        report(() => ({ rule: "part-drift", at, elements: [gist(hit.loEl), gist(hit.hiEl)], selectors: [pathOf(hit.loEl), pathOf(hit.hiEl)], what, ...sideObj, values: hit.values, pair: pairPx(hit.lo, hit.hi, LIMITS.scale_px), limit: LIMITS.scale_px }), { rule: "part-drift", at, what, ...sideObj, values: hit.values });
+      }
     }
   }
 }

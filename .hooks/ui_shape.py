@@ -26,7 +26,25 @@ GEOMETRY_RULES = (
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
-const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
+const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n ? `[name="${n}"]` : ""); };
+const idxMemo = new Map(), pathMemo = new Map();
+const childIndex = (n) => {
+  const hit = idxMemo.get(n);
+  if (hit !== undefined) return hit;
+  if (n.parentElement.firstElementChild === n) return 1;
+  let i = 0;
+  for (const c of n.parentElement.children) idxMemo.set(c, ++i);
+  return idxMemo.get(n);
+};
+const pathOf = (el) => {
+  if (!el.parentElement) return CSS.escape(el.localName);
+  let hit = pathMemo.get(el);
+  if (hit === undefined) {
+    hit = `${pathOf(el.parentElement)} > ${CSS.escape(el.localName)}:nth-child(${childIndex(el)})`;
+    pathMemo.set(el, hit);
+  }
+  return hit;
+};
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -41,10 +59,6 @@ const tapBox = (el) => {
   return { width, height };
 };"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
-const els = [...document.body.querySelectorAll("*")].filter(shownOf);
-const info = new Map();
-for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect() });
-const px1 = (v) => Math.round(v * 10) / 10;
 const gist = (el) => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let n = walker.nextNode();
@@ -54,6 +68,59 @@ const gist = (el) => {
   }
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
+const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "DEFS", "TITLE", "DESC", "METADATA", "LINEARGRADIENT", "RADIALGRADIENT", "STOP", "PATTERN", "CLIPPATH", "MASK", "FILTER", "SYMBOL", "MARKER", "ANIMATE", "ANIMATETRANSFORM", "SET", "VIEW"]);
+const els = [], skipped = [], skippedByEl = new Map();
+const pairPx = (a, b, limit) => {
+  for (const scale of [1, 10, 100]) {
+    const ix = Math.round(a * scale), iy = Math.round(b * scale);
+    if (Math.abs(iy - ix) > limit * scale) return [ix / scale, iy / scale];
+  }
+  return [a, b];
+};
+const noteSkip = (el, why) => {
+  const existing = skippedByEl.get(el);
+  if (existing) {
+    if (!existing.reasons.includes(why)) {
+      existing.reasons.push(why);
+      existing.item.why = existing.reasons.join("; ");
+    }
+    return;
+  }
+  const item = { at: gist(el), selector: pathOf(el), why };
+  skippedByEl.set(el, { item, reasons: [why] });
+  skipped.push(item);
+};
+const skipReason = (el) => {
+  const tag = el.tagName.toUpperCase();
+  if (NON_BOX.has(tag) || framed.has(el) || (modal && !modal.contains(el))) return "";
+  if (el.namespaceURI === "http://www.w3.org/2000/svg" && /^fe/i.test(el.localName)) return "";
+  const s = getComputedStyle(el);
+  if (s.display === "none" || s.visibility === "hidden" || +s.opacity <= 0 || el.closest("[inert]")) return "";
+  if (s.display === "contents") {
+    let p = el.parentElement;
+    while (p && getComputedStyle(p).display === "contents") p = p.parentElement;
+    return !p || alive(p) ? "display: contents has no box" : "";
+  }
+  if (!alive(el)) return "";
+  if (cutOut(s)) return "clipped out";
+  const b = el.getBoundingClientRect();
+  if (b.width === 0 && b.height === 0) return "zero-size box";
+  if (b.height === 0) return "zero-height box";
+  if (b.width === 0) return "zero-width box";
+  if (b.height <= 1 || b.width <= 1) return "box <= 1 px";
+  if (b.right + scrollX <= 0 || b.bottom + scrollY <= 0) return "off-screen";
+  return "";
+};
+for (const el of document.body.querySelectorAll("*")) {
+  if (shownOf(el)) els.push(el);
+  else {
+    const why = skipReason(el);
+    if (why) noteSkip(el, why);
+  }
+}
+const info = new Map();
+for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect() });
+const px1 = (v) => Math.round(v * 10) / 10;
 const near = (list, v) => list.some((x) => Math.abs(x - v) <= LIMITS.scale_px);
 const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]));
 const painted = (el, s) => {
@@ -183,9 +250,9 @@ const fullBleed = (el) => {
   return spans(b, VIEWPORT) || (c !== document.body && spans(b, insideBorder(c)));
 };
 const once = new Set();
-const report = (item) => {
-  const key = JSON.stringify(item);
-  if (!once.has(key)) { once.add(key); found.push(item); }
+const report = (item, keyItem = item) => {
+  const key = JSON.stringify(keyItem);
+  if (!once.has(key)) { once.add(key); found.push(typeof item === "function" ? item() : item); }
 };
 """
 SHAPE_JS = r"""if (SCALE.rounded.length) {

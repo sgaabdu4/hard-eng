@@ -727,34 +727,38 @@ class Tidy:
             elif reason != f"no {label}":
                 note(f"kept build folder {path / relative}: {reason}")
 
-    def trim_targets(self) -> None:
+    def trim_targets(self) -> list[Path]:
         """A failure on one build folder keeps it and goes on; a failed listing stops the repository."""
         from ship_actions import worktrees
 
-        for record in worktrees(self.root):
+        records = worktrees(self.root)
+        for record in records:
             try:
                 self.trim_target(record)
             except ITEM_ERRORS as error:
                 note(f"kept build folder of {record.get('worktree')}: {error}")
+        return [Path(record["worktree"]) for record in records]
 
-    def remove_worktrees(self) -> None:
+    def remove_worktrees(self) -> bool:
         """Merged, clean, idle worktrees go first, so their branches can follow in the same run."""
         from worktree_cleanup import tidy_worktrees
 
         stamp = self.common / WORKTREE_STAMP
         with suppress(FileNotFoundError):
             if not self.forced and not idle(stamp.stat().st_mtime):
-                return
-        if count := tidy_worktrees(self.root, self.tip, self.worktree_pr_merged):
+                return False
+        count = tidy_worktrees(self.root, self.tip, self.worktree_pr_merged)
+        if count:
             self.removed["worktrees"] += count
         stamp.touch()
+        return bool(count)
 
     def run(self) -> None:
-        self.remove_worktrees()
+        swept = self.remove_worktrees()
         self.remove_branches()
-        self.trim_targets()
+        staying = self.trim_targets()
         expire_rescues(self.root, time.time())
-        prune_shared_caches()
+        prune_shared_caches(keep_checkouts=staying, sweep_namespaces=not swept)
 
 
 def tidy(root: Path, forced: bool = False) -> None:

@@ -269,6 +269,108 @@ def test_a_judgement_item_on_a_picture_that_the_change_did_not_touch_does_not_co
     assert not_counted(record) == [{"rule": "Alignment", "item": NEW, "reason": reason}]
 
 
+def pull_request_look(tmp_path: Path, project: Path) -> list[Path]:
+    """Image 1 changed by the pull request `work`, image 2 the same as a clean base capture; the look at the head, with the plan, reads only image 1 and fails it."""
+    branch_off(project)
+    decision_plan(project)
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    images = make_images(project, 2)
+    for image in images:
+        before = image.with_name(f"before-{image.name}")
+        before.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, before, 390, [], "/leads")
+    git(project, "checkout", "-q", "-b", "work")
+    next_head(project)
+    images[0].write_bytes(PNG + b"changed" * 4)
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/leads")
+    install_agent(tmp_path, "claude", 1, answer(1, CRAMPED))
+    record = run_look(project, "claude", images[:1], extra=["--plan", PLAN])
+    assert record["outcome"] == "findings"
+    return images
+
+
+def merged_then_plans(
+    tmp_path: Path, project: Path, images: list[Path], rebase: bool, between: bool
+) -> None:
+    """The base takes `work` by a rebase merge (a new commit with its tree) or a merge commit, captured there; then, when `between`, a merge commit of another branch with its own look; then a plans-only commit that is also the remote base and the head."""
+    git(project, "checkout", "-q", "-")
+    if rebase:
+        replay = git(
+            project, "commit-tree", "work^{tree}", "-p", "HEAD", "-m", "replay"
+        )
+        git(project, "merge", "-q", "--ff-only", replay)
+    else:
+        git(project, "merge", "-q", "--no-ff", "-m", "merge work", "work")
+    for image in images:
+        at_merge = image.with_name(f"merge-{image.name}")
+        at_merge.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, at_merge, 390, [], "/leads")
+    if between:
+        git(project, "checkout", "-q", "-b", "other")
+        next_head(project)
+        other = project / ".hard-eng/browser/other.png"
+        other.write_bytes(PNG + b"other" * 4)
+        install_agent(tmp_path, "claude", 1, good_answer(1))
+        run_look(project, "claude", [other])
+        git(project, "checkout", "-q", "-")
+        git(project, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+    (project / "features/leads/notes.md").write_text("notes\n")
+    git(project, "update-ref", "refs/remotes/origin/main", commit(project, "plans"))
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/leads")
+
+
+UNTOUCHED_ITEM = "image-2.png: the close dialog asks for a note"
+STILL = "Recheck R1: still shown. image-1.png: the card is cramped"
+
+
+@pytest.mark.parametrize("rebase", [False, True])
+@pytest.mark.parametrize(
+    ("fail", "recheck", "outcome", "uncounted", "between"),
+    [
+        (UNTOUCHED_ITEM, GONE, "clean", [UNTOUCHED_ITEM], False),
+        (CRAMPED, STILL, "findings", [], False),
+        (CRAMPED, STILL, "findings", [], True),
+    ],
+)
+def test_a_merged_pull_request_keeps_its_untouched_split_on_a_later_base_commit(
+    tmp_path: Path,
+    project: Path,
+    rebase: bool,
+    fail: str,
+    recheck: str,
+    outcome: str,
+    uncounted: list[str],
+    between: bool,
+) -> None:
+    images = pull_request_look(tmp_path, project)
+    merged_then_plans(tmp_path, project, images, rebase, between)
+    install_agent(tmp_path, "claude", 2, answer(2, fail, recheck))
+    record = run_look(project, "claude", images, extra=["--all", "--plan", PLAN])
+    assert record["outcome"] == outcome
+    reason = "picture not touched by this change"
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": item, "reason": reason} for item in uncounted
+    ]
+
+
+def test_the_merged_point_is_only_for_the_base_line(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_passes
+
+    images = pull_request_look(tmp_path, project)
+    merged_then_plans(tmp_path, project, images, False, False)
+    merge = git(project, "rev-parse", "HEAD~1")
+    later = git(project, "rev-parse", "HEAD")
+    before_merge = git(project, "rev-parse", f"{merge}~1")
+    assert look_passes.base_point(project, later, "", PLAN) == before_merge
+    old_head = git(project, "rev-parse", "work")
+    assert look_passes.base_point(project, old_head, "", PLAN) == ""
+    assert look_passes.base_point(project, later, "", "features/other/PLAN.md") == ""
+
+
 def test_a_measured_item_counts_on_a_picture_in_a_closing_read_or_not_touched() -> None:
     import look_ends
 

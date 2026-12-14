@@ -680,11 +680,6 @@ const backed = (el) => {
     return /^(IMG|VIDEO|CANVAS|SVG|PICTURE)$/i.test(o.tagName) || opaque(s.backgroundColor) || s.backgroundImage !== "none";
   });
 };
-const pathOf = (el) => {
-  const parts = [];
-  for (let n = el; n.parentElement; n = n.parentElement) parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
-  return "html > " + parts.join(" > ");
-};
 const textFacts = new Map();
 const textNames = new Map();
 for (const el of texts) textNames.set(factName(el), (textNames.get(factName(el)) || 0) + 1);
@@ -846,7 +841,7 @@ for (const el of rounded) {
 GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
 return JSON.stringify({ found, measured });
 })()"""
 

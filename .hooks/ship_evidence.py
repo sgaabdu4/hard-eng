@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -13,7 +13,9 @@ from urllib.parse import urlparse
 if TYPE_CHECKING:
     from ui_proof import Change, Described
 
-BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
+BEFORE_AFTER_LABEL = re.compile(
+    r"(?m)^[ \t]*(?:Before|After):[ \t]*(?:\r?\n(?:[ \t]*\r?\n)*[ \t]*)?(?:!?\[[^\]\r\n]*\]\(|<?https?://|/uploads/|/-/project/)"
+)
 UI_APPEARANCE_UNCHANGED = re.compile(
     r"^UI appearance: unchanged(?:[ \t]*—[ \t]*(.*))?$", re.MULTILINE
 )
@@ -36,6 +38,14 @@ _RAW_AFTER = re.compile(
     re.MULTILINE,
 )
 
+
+_LOCAL_LINK = r"(?!https?://|/uploads/|/-/project/)[^)\s?#]+"
+_LOCAL_BEFORE = re.compile(
+    rf"^\s*Before:\s*!\[[^\]\r\n]*\]\(({_LOCAL_LINK})\)\s*$", re.MULTILINE
+)
+_LOCAL_AFTER = re.compile(
+    rf"^\s*After:\s*!\[[^\]\r\n]*\]\(({_LOCAL_LINK})\)\s*$", re.MULTILINE
+)
 
 _GL_UPLOAD_ABS = r"https://[^/\s?#]+/(?:[^)\s?#]+/)?(?:-/project/\d+/)?uploads/[0-9a-f]{32}/[^)\s?#]+"
 _GL_UPLOAD_REL = r"/(?:-/project/\d+/)?uploads/[0-9a-f]{32}/[^)\s?#]+"
@@ -77,6 +87,34 @@ def _resolve_gitlab_urls(
     return resolved
 
 
+def local_picture_links(body: str) -> list[str]:
+    return _LOCAL_BEFORE.findall(body) + _LOCAL_AFTER.findall(body)
+
+
+def _local_pictures(body: str, folder: Path | None) -> tuple[list[str], list[str]]:
+    """The labelled local picture paths of a body that is not sent yet, read from the folder of the body file; ValueError names the first file that does not exist."""
+    if folder is None:
+        return [], []
+    found: list[list[str]] = []
+    for pattern in (_LOCAL_BEFORE, _LOCAL_AFTER):
+        paths = [str(folder / link) for link in pattern.findall(body)]
+        missing = next((path for path in paths if not Path(path).is_file()), None)
+        if missing is not None:
+            raise ValueError(f"The picture file {missing} in the body does not exist")
+        found.append(paths)
+    return found[0], found[1]
+
+
+def _picture_fault(before: list[str], after: list[str], urls: list[str]) -> str:
+    if not before:
+        return "the body has no `Before:` picture"
+    if len(before) != len(after):
+        return f"the Before and After pictures differ in number ({len(before)} and {len(after)})"
+    if len(set(urls)) != len(urls):
+        return "the body repeats a picture link"
+    return ""
+
+
 def attachment_urls(
     body: str,
     paths: list[str],
@@ -85,6 +123,7 @@ def attachment_urls(
     gitlab_host: str | None = None,
     gitlab_project: str | None = None,
     gitlab: tuple[str, str | None] | None = None,
+    local: Path | None = None,
 ) -> list[str]:
     if gitlab is not None:
         gitlab_host, gitlab_project = gitlab
@@ -103,6 +142,7 @@ def attachment_urls(
                 "Unchanged UI requires one comparison note and no Before/After attachments"
             )
         return []
+    own_before, own_after = _local_pictures(body, local)
     if gitlab_host is not None:
         before = _resolve_gitlab_urls(
             _GL_BEFORE.findall(body) + _GL_RAW_BEFORE.findall(body),
@@ -117,17 +157,24 @@ def attachment_urls(
     else:
         before = _BEFORE.findall(body) + _RAW_BEFORE.findall(body)
         after = _AFTER.findall(body) + _RAW_AFTER.findall(body)
+    before += own_before
+    after += own_after
     urls = before + after
-    if not before or len(before) != len(after) or len(set(urls)) != len(urls):
+    fault = _picture_fault(before, after, urls)
+    if fault:
         upload_hint = (
+            "Before the MR exists, a local picture path after each label counts for `pr-text --body-file`, but `glab mr create` does not upload it. "
             "Upload with GitLab MR attachments or `glab api -X POST projects/:id/uploads --form file=@<path>` "
             "and place the returned `/uploads/...` links under `Before:`/`After:` with "
             "`glab mr update <iid> --description-file <body.md>` (`glab mr update --attach` appends unlabelled links at the end) "
             if gitlab_host is not None
-            else "Upload with `gh pr edit <url> --body-file <body.md> --attach <before> --attach <after>` "
+            else "Before the PR exists, put a local picture path after each label in the body file; it counts for `pr-text --body-file`, "
+            "and for `gh pr create` when the command names the same file with `--attach`. "
+            "Once the PR exists, upload with `gh pr edit <url> --body-file <body.md> --attach <before> --attach <after>` "
         )
         raise ValueError(
-            "UI changes require distinct Before and After attachments or an explained unchanged appearance. "
+            "UI changes require distinct Before and After attachments or an explained unchanged appearance: "
+            f"{fault}. "
             "The body needs a `Before:` line and an `After:` line, each followed by its image or video "
             "(a local path in the body file before `--attach`, or an uploaded asset). "
             "An `--attach` with no labelled local reference appends unlabelled images that do not count. "
@@ -139,9 +186,9 @@ def attachment_urls(
 
 
 def after_attachment_count(
-    body: str, gitlab: tuple[str, str | None] | None = None
+    body: str, gitlab: tuple[str, str | None] | None = None, local: Path | None = None
 ) -> int:
-    """Number of unique labelled After attachments in the body, even when Before is missing."""
+    """Number of unique labelled After attachments in the body, even when Before is missing; a local path counts when `local` is set."""
     if gitlab is not None:
         urls = _resolve_gitlab_urls(
             _GL_AFTER.findall(body) + _GL_RAW_AFTER.findall(body),
@@ -150,6 +197,8 @@ def after_attachment_count(
         )
     else:
         urls = _AFTER.findall(body) + _RAW_AFTER.findall(body)
+    if local is not None:
+        urls += [str(local / link) for link in _LOCAL_AFTER.findall(body)]
     return len(dict.fromkeys(urls))
 
 
@@ -212,6 +261,43 @@ def kept_captures(root: Path, head: str) -> Path | None:
     return folder if folder.is_dir() else None
 
 
+MERGE_ROUTE = (
+    "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
+    "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
+    "(`browser capture` for a web screen, native screenshots for a native one), then run "
+    "`{look_cmd}`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again. "
+    "When the screen has findings in parts that the PR did not change, fix the screen on the base branch through a normal PR; "
+    "then in a clean checkout of the base branch at or after that fix, run `browser capture` and `{look_cmd}`, "
+    "put the After images and the `Look review:` block in the merged PR's body, and run delivered again. "
+    "{closing}"
+)
+
+
+def has_pr_plan(
+    root: Path, plan: Path | None, files: Sequence[Mapping[str, object]]
+) -> bool:
+    """Whether this PR changes `plan`, the plan in the checkout that ship already validated."""
+    if plan is None:
+        return False
+    rel = plan.resolve().relative_to(root.resolve()).as_posix()
+    return rel in {
+        str(item["filename"]) for item in files if item.get("status") != "removed"
+    }
+
+
+def merge_route(commit: str, has_plan: bool) -> str:
+    """The delivered fallback instructions: include `--plan` only when the PR changed its plan."""
+    look_cmd = (
+        "look --plan <plan file> <After images>" if has_plan else "look <After images>"
+    )
+    closing = (
+        "A counted design finding or a new measure finding still refuses."
+        if has_plan
+        else "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
+    )
+    return MERGE_ROUTE.format(commit=commit[:12], look_cmd=look_cmd, closing=closing)
+
+
 def merged_problem(
     root: Path,
     pull: Described,
@@ -219,10 +305,12 @@ def merged_problem(
     problem: str,
     judged_at: Callable[[str], str | None],
     after_urls: list[str],
+    plan: Path | None,
+    files: Sequence[Mapping[str, object]],
     downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
     """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
-    from ui_proof import MERGE_ROUTE, _download_all, sha256
+    from ui_proof import _download_all, sha256
 
     notes: list[str] = []
     at_merge = judged_at(merged)
@@ -242,7 +330,7 @@ def merged_problem(
         if at_later is None:
             return None
         notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
-    route = MERGE_ROUTE.format(commit=merged[:12])
+    route = merge_route(merged, has_pr_plan(root, plan, files))
     return " ".join([f"{problem}. {route}", *notes, *refused])
 
 

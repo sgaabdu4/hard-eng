@@ -2,6 +2,7 @@
 
 import argparse
 import functools
+import json
 import os
 import re
 import sys
@@ -215,6 +216,260 @@ def test_look_prepare_takes_one_capture_of_a_screen_change_on_two_routes(
     assert opened == ["http://127.0.0.1:9/account"]
 
 
+@pytest.mark.parametrize("case", ["plain", "library", "two-plans", "existing-capture"])
+def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
+    case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clear_ci(monkeypatch)
+    prose = "every `/console` route"
+    if case == "library":
+        root = library_repo(tmp_path / "work", monkeypatch, surface_ux(prose))
+        commit(root, "library change with prose surface")
+        expected_plan = "PLAN.md"
+    elif case == "two-plans":
+        root = route_plans(tmp_path / "work", (prose, prose))
+        expected_plan = "features/ui-1/PLAN.md"
+    else:
+        root = web_change_repo(tmp_path / "work", ux=surface_ux(prose))
+        expected_plan = "PLAN.md"
+    fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    if case == "existing-capture":
+        browser.dispatch(
+            root, ["capture", "http://127.0.0.1:9", "--session", "s", "--name", "after"]
+        )
+        opened.clear()
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert f"{expected_plan}: `Surface: Existing — {prose}," in out
+    assert "Surface: Existing — /settings, rendered by" in out
+    assert "this change is native" not in out
+    assert opened == []
+
+
+def _mixed_web_swift_repo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swift_path: str = "ios/Toolbar.swift",
+    swift_body: str = 'struct Toolbar: View { var body: some View { Text("New") } }\n',
+) -> tuple[Path, str]:
+    root = web_change_repo(tmp_path / "work")
+    clear_ci(monkeypatch)
+    gates = json.loads((root / "hard-eng.gates.json").read_text())
+    gates["packages"].append({"path": "ios", "language": "swift", "checks": []})
+    gates["shipping"]["ui_paths"] = ["src/**", "ios/**"]
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    target = root / swift_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(swift_body)
+    base_plan = (root / "PLAN.md").read_text()
+    (root / "PLAN.md").unlink()
+    return root, base_plan
+
+
+def _write_surface_plan(root: Path, rel: str, base_plan: str, surface: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            f"Surface: Existing — {surface}",
+        )
+    )
+
+
+def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    _write_surface_plan(
+        root, "features/web/PLAN.md", base_plan, "/settings, rendered by src/App.tsx"
+    )
+    _write_surface_plan(
+        root,
+        "features/native/PLAN.md",
+        base_plan,
+        "Settings toolbar in ios/Toolbar.swift",
+    )
+    commit(root, "mixed web and native plans")
+    fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 0
+    assert opened == ["http://127.0.0.1:9/settings"]
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+    assert (
+        browser.dispatch(
+            root,
+            ["capture", "http://127.0.0.1:9/home", "--session", "s", "--name", "home"],
+        )
+        == 0
+    )
+    pngs = sorted(str(path) for path in (root / ".hard-eng/browser").glob("*.png"))
+    (rev2 := tmp_path / "r2").mkdir()
+    fake_reviewer(rev2, monkeypatch, len(pngs))
+    assert look.look_main(root, ["--host", "claude", *pngs]) == 0
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "/home" in problem
+
+
+def test_malformed_surface_with_candidate_only_swift_file_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(
+        tmp_path,
+        monkeypatch,
+        swift_path="ios/SettingsModel.swift",
+        swift_body='struct SettingsModel { let label = "New" }\n',
+    )
+    _write_surface_plan(
+        root,
+        "features/dashboard/PLAN.md",
+        base_plan,
+        "/dashboard, rendered by src/App.tsx",
+    )
+    _write_surface_plan(
+        root,
+        "features/settings/PLAN.md",
+        base_plan,
+        "`/settings, rendered by ios/SettingsModel.swift",
+    )
+    commit(root, "malformed settings surface with candidate-only swift file")
+    opened = fake_browser(tmp_path, monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert "unclosed backtick" in problem
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    assert "unclosed backtick" in capsys.readouterr().out
+    assert opened == []
+
+
+def test_mixed_multi_native_plan_branch_adds_no_native_scan_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import native_ui
+    import ui_needs
+
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    (root / "ios/Package.swift").write_text(
+        '// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: "App")\n'
+    )
+    (root / "ios/Other.swift").write_text(
+        'struct Other: View { var body: some View { Text("Other") } }\n'
+    )
+    _write_surface_plan(
+        root, "features/web/PLAN.md", base_plan, "/settings, rendered by src/App.tsx"
+    )
+    for folder, swift in (
+        ("native-a", "ios/Toolbar.swift"),
+        ("native-b", "ios/Other.swift"),
+    ):
+        _write_surface_plan(
+            root, f"features/{folder}/PLAN.md", base_plan, f"Native screen in {swift}"
+        )
+    commit(root, "mixed branch with two route-free native plans")
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    package_file = root / "ios/Package.swift"
+    package_reads = 0
+    ls_files_calls = 0
+    real_read_text = Path.read_text
+    real_listed = native_ui.listed_names
+
+    def count_package_read(
+        self: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        nonlocal package_reads
+        if self == package_file:
+            package_reads += 1
+        return real_read_text(self, encoding=encoding, errors=errors)
+
+    def count_listed(repo_root: Path) -> list[str]:
+        nonlocal ls_files_calls
+        ls_files_calls += 1
+        return real_listed(repo_root)
+
+    monkeypatch.setattr(Path, "read_text", count_package_read)
+    monkeypatch.setattr(native_ui, "listed_names", count_listed)
+    result = ui_needs.ui_evidence(root, "origin/main", context)
+    assert isinstance(result, ui_needs.UiEvidence)
+    assert [group.routes for group in result.groups] == [("/settings",)]
+    assert package_reads == 0 and ls_files_calls == 0
+
+
+def test_routed_multi_plan_web_branch_skips_per_file_native_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_needs
+
+    clear_ci(monkeypatch)
+    root = route_plans(tmp_path / "work", ("/account", "/settings"))
+    (root / "src/icon.svg").write_text("<svg viewBox='0 0 10 10'></svg>\n")
+    commit(root, "add svg to routed multi-plan web branch")
+    calls: list[list[str]] = []
+    real_is_native = ui_needs.is_native
+
+    def count_native(paths: list[str], repo_root: Path) -> bool:
+        calls.append(list(paths))
+        return real_is_native(paths, repo_root)
+
+    monkeypatch.setattr(ui_needs, "is_native", count_native)
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    ui_needs.ui_evidence(root, "origin/main", context)
+    assert len(calls) == 1
+
+
+def test_local_complete_check_refuses_a_route_free_web_plan_directly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    prose = "every `/console` route"
+    root = web_change_repo(tmp_path / "work", ux=surface_ux(prose))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert f"PLAN.md: `Surface: Existing — {prose}," in problem
+    assert "look prepare" not in problem
+
+
+def test_look_prepare_refuses_cross_platform_route_free_plan_beside_backend_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
+    (root / "features/settings").mkdir(parents=True)
+    (root / "features/settings/PLAN.md").write_text(
+        base_plan.replace(
+            "Surface: Existing — /account, rendered by app/account/page.tsx",
+            "Surface: Existing — Settings toolbar in ios/Toolbar.swift",
+        )
+    )
+    (root / "features/backend").mkdir(parents=True)
+    (root / "features/backend/PLAN.md").write_text(
+        base_plan.split("## ux_reference\n")[0]
+        + "## ux_reference\n\nN/A — backend only.\n\n## Verification\n"
+        + base_plan.split("## Verification\n")[1]
+    )
+    commit(root, "cross-platform settings plan beside backend plan")
+    opened = fake_browser(tmp_path, monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert "features/settings/PLAN.md: `Surface: Existing — Settings toolbar" in problem
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert "features/settings/PLAN.md: `Surface: Existing — Settings toolbar" in out
+    assert "this change is native" not in out
+    assert opened == []
+
+
 def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
     root = web_change_repo(tmp_path)
     base_plan = (root / "PLAN.md").read_text()
@@ -268,7 +523,10 @@ def test_look_prepare_prints_every_drifted_part_at_every_width_and_stops_once(
     out = capsys.readouterr().out
     assert len(opened) == 2
     assert out.count("look prepare:") == 1
-    lines = re.findall(r"draw the same part \((\w+)\) with (.+?) at (\d+) px", out)
+    lines = re.findall(
+        r"draw the same part \((\w+) `li` and \1 `li`\) with (.+?) \(limit 1 px\) at (\d+) px",
+        out,
+    )
     assert sorted(lines) == sorted(
         (name, lengths, str(width))
         for width in browser.WIDTHS

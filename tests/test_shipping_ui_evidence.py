@@ -200,14 +200,45 @@ def test_missing_ui_evidence_names_the_labels_and_the_upload_command(
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
 
 
-@pytest.mark.parametrize(("labels", "passes"), [("**{}**", True), ("{}:", False)])
+_PICTURE = "![shot](https://github.com/user-attachments/assets/shot)"
+
+
+@pytest.mark.parametrize(
+    ("labels", "content", "passes"),
+    [
+        ("**{}**", _DIAGRAM, True),
+        ("{}:", _DIAGRAM, True),
+        ("{}:", "A plain note.", True),
+        ("{}:", _PICTURE, False),
+        ("{}: " + _PICTURE, "", False),
+        ("{}:", "https://github.com/user-attachments/assets/shot", False),
+        ("{}:", f"/uploads/{'a' * 32}/shot.png", False),
+        ("{}: [loading state]", "", True),
+        ("{}:", "<https://example.com/shot.png>", False),
+    ],
+    ids=[
+        "bold-diagram",
+        "label-diagram",
+        "label-text",
+        "label-picture",
+        "same-line-picture",
+        "label-link",
+        "label-gitlab-upload",
+        "label-bracketed-text",
+        "label-autolink",
+    ],
+)
 def test_bold_diagram_labels_are_no_ui_evidence_labels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels: str, passes: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    labels: str,
+    content: str,
+    passes: bool,
 ) -> None:
     fixture = _fixture(tmp_path, ui_paths=["src/**"])
     note = "UI appearance: unchanged — inspected the same dashboard, state and viewport before/after; no visible difference."
     before, after = labels.format("Before"), labels.format("After")
-    body = f"{note}\n{before}\n\n{_DIAGRAM}\n{after}\n\n{_DIAGRAM}"
+    body = f"{note}\n{before}\n\n{content}\n{after}\n\n{content}"
     message = None if passes else "no Before/After attachments"
     _ready_outcome(fixture, _ui_fake(fixture, body=body), monkeypatch, message)
 
@@ -240,3 +271,51 @@ def test_he_ship_checks_name_the_evidence_label() -> None:
         "`look` judges every `After:` image. Put an extra picture under `Evidence:`; the verifier does not count it in pairs or for `look`."
         in text
     )
+
+
+_ASSET = "https://github.com/user-attachments/assets/{}"
+
+
+@pytest.mark.parametrize(
+    ("body", "fault"),
+    [
+        ("Pictures to follow.", "no `Before:` picture"),
+        (f"After: ![a]({_ASSET.format('one')})", "no `Before:` picture"),
+        (
+            (
+                f"Before: ![a]({_ASSET.format('one')})\n"
+                f"Before: ![b]({_ASSET.format('two')})\n"
+                f"After: ![c]({_ASSET.format('three')})"
+            ),
+            "differ in number (2 and 1)",
+        ),
+        (
+            f"Before: ![a]({_ASSET.format('same')})\nAfter: ![b]({_ASSET.format('same')})",
+            "repeats a picture link",
+        ),
+    ],
+    ids=["nothing", "after-only", "unequal", "repeated"],
+)
+def test_each_missing_picture_fault_has_its_own_message(body: str, fault: str) -> None:
+    from ship_evidence import attachment_urls
+
+    with pytest.raises(ValueError) as caught:
+        attachment_urls(body, ["src/App.ts"], ["src/**"])
+    message = str(caught.value)
+    assert fault in message
+    for other in ("no `Before:` picture", "differ in number", "repeats a picture"):
+        assert (other in message) is (other in fault)
+    assert "`pr-text --body-file`" in message
+    assert "Once the PR exists" in message
+
+
+def test_the_gitlab_hint_names_a_description_that_is_not_sent_yet() -> None:
+    from ship_evidence import attachment_urls
+
+    with pytest.raises(ValueError, match="Before the MR exists"):
+        attachment_urls(
+            "Pictures to follow.",
+            ["src/App.ts"],
+            ["src/**"],
+            gitlab=("gitlab.example.com", "group/app"),
+        )

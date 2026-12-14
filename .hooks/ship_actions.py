@@ -4,6 +4,7 @@ import os
 import plistlib
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -55,11 +56,13 @@ from ship_record import (
 )
 from shipping import (
     FETCH_TIMEOUT,
+    NotOpen,
     Shipment,
     ShippingError,
     ShippingPolicy,
     _pr_url,
     _pull,
+    _PullRequest,
     gh,
     git,
     load_policy,
@@ -736,6 +739,20 @@ def worktrees(root: Path) -> list[dict[str, str]]:
     ]
 
 
+def require_checkout(
+    root: Path, pull: _PullRequest, noun: str, branch: str, head: str
+) -> None:
+    if pull.state != "open" or pull.draft:
+        raise NotOpen(noun, pull)
+    if branch != pull.head_ref:
+        ref = f"refs/heads/{pull.head_ref}"
+        held = [w["worktree"] for w in worktrees(root) if w.get("branch") == ref]
+        step = f"cd {shlex.quote(held[0])}" if held else f"git switch {pull.head_ref}"
+        raise ShippingError(f"ship from the {noun} branch: {step}")
+    if head != pull.head_sha:
+        raise ShippingError(f"{branch} is not at the {noun} head; pull or push it")
+
+
 def unchanged_checkout(shipment: Shipment) -> None:
     from worktree_cleanup import checkout_work, kept_groups
 
@@ -829,7 +846,12 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     print(f"Removed task worktree {shipment.root}", flush=True)
     git(coordinator, "update-ref", "-d", ref, shipment.head_sha)
     print(f"Removed local task branch {shipment.branch}", flush=True)
-    tidy(coordinator, shipment.merged_sha or shipment.base, used)
+    tidy(
+        coordinator,
+        shipment.merged_sha or shipment.base,
+        used,
+        removed=(shipment.root,),
+    )
     from temp_budget import remove_old_test_folders
 
     if note := remove_old_test_folders():

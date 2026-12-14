@@ -11,7 +11,8 @@ import pytest
 from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
-from conftest import SOURCE
+from conftest import SOURCE, commit, default_policy, git
+from gate_config import JsonObject
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -274,6 +275,8 @@ def test_the_hook_passes_each_command_where_bash_runs_no_pr_body_write(
         "gh pr create --title --dry-run --body Summary",
         "cd . && gh pr create --dry-run --title T --body Summary",
         'gh pr create --dry-run --title T --body "$(gh pr edit 12 -F failing.md)"',
+        "gh pr edit 12 --attach a.png",
+        "gh pr create --title T --body-file passing.md --recover saved.json",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
@@ -343,7 +346,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests"):
+for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "rg 'gh pr (create|edit)' .hooks", "python3 -m pytest tests", "git submodule update --init", "git commit -m 'update the create step'"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """
@@ -424,3 +427,299 @@ def test_this_repository_is_found_from_an_ssh_or_https_origin(
     assert pr_create_check._this_repository(tmp_path, "Owner/App")
     assert pr_create_check._this_repository(tmp_path, "github.com/owner/app")
     assert not pr_create_check._this_repository(tmp_path, "owner/other")
+
+
+@pytest.fixture
+def branch_on_develop(repository: Path) -> Path:
+    policy = {**default_policy(), "base": "develop"}
+    (repository / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    git(
+        repository,
+        "update-ref",
+        "refs/remotes/origin/main",
+        commit(repository, "gates"),
+    )
+    git(
+        repository,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    )
+    for number in range(300):
+        (repository / f"develop-{number}.txt").write_text(f"{number}\n")
+    develop = commit(repository, "develop is 300 files ahead of main")
+    git(repository, "update-ref", "refs/remotes/origin/develop", develop)
+    git(repository, "checkout", "-qb", "feature")
+    (repository / "feature.txt").write_text("one file\n")
+    commit(repository, "the branch's own file")
+    (repository / "body.md").write_text(PASSING)
+    return repository
+
+
+@pytest.mark.parametrize("target", ["--base main ", "-B main ", "", "host tool"])
+def test_a_pr_into_a_base_that_inflates_its_files_is_refused(
+    branch_on_develop: Path, target: str
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    problem = (
+        pr_create_check.pr_tool_problem(
+            "mcp__t3-code__pull_request_create",
+            {"title": "T", "body": PASSING, "base": "main"},
+            root,
+            str(root),
+        )
+        if target == "host tool"
+        else pr_create_check.pr_write_problem(
+            f"gh pr create {target}--title T --body-file body.md", str(root), root
+        )
+    )
+    assert (
+        problem is not None and "301 files" in problem and "--base develop" in problem
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --base develop --title T --body-file body.md",
+        "gh pr create --base main --head develop --title T --body-file body.md",
+        "gh pr create --base main --head owner:feature --title T --body-file body.md",
+    ],
+)
+def test_a_pr_into_its_own_base_or_from_another_head_passes(
+    branch_on_develop: Path, command: str
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
+
+
+def test_a_release_or_hotfix_into_the_default_branch_passes(
+    branch_on_develop: Path,
+) -> None:
+    import pr_create_check
+
+    root, command = (
+        branch_on_develop,
+        "gh pr create --base main --title T --body-file body.md",
+    )
+    git(root, "checkout", "-qb", "develop", "refs/remotes/origin/develop")
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
+    git(root, "checkout", "-qb", "hotfix/login", "refs/remotes/origin/main")
+    (root / "login.txt").write_text("fixed\n")
+    commit(root, "the hotfix")
+    assert pr_create_check.pr_write_problem(command, str(root), root) is None
+
+
+def test_a_pr_from_a_named_head_is_measured_from_that_branch(
+    branch_on_develop: Path,
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    git(root, "checkout", "-qb", "other", "refs/remotes/origin/main")
+    command = "gh pr create --base main --head feature --title T --body-file body.md"
+    problem = pr_create_check.pr_write_problem(command, str(root), root)
+    assert problem is not None and "301 files" in problem
+    tool = pr_create_check.pr_tool_problem(
+        "mcp__t3-code__pull_request_create",
+        {"title": "T", "body": PASSING, "base": "main", "head": "feature"},
+        root,
+        str(root),
+    )
+    assert tool is not None and "301 files" in tool
+
+
+def _no_block_problem(*_arguments: object) -> None:
+    return None
+
+
+def _screen_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path]:
+    """A project with a changed screen file, and a body folder that holds a Before and an After picture."""
+    import look
+    from test_pr_text import _project
+
+    monkeypatch.setattr(look, "block_problem", _no_block_problem)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    folder = tmp_path / "body"
+    folder.mkdir()
+    (folder / "before.png").write_bytes(b"png")
+    (folder / "after.png").write_bytes(b"png")
+    return root, folder
+
+
+def test_the_create_hook_refuses_a_screen_change_without_pictures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
+    command = "gh pr create --title T --base HEAD --body-file body.md"
+    (folder / "body.md").write_text(_VALID)
+    problem = pr_create_check.pr_write_problem(command, str(folder), root)
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    (folder / "body.md").write_text(_VALID + pair)
+    attached = f"{command} --attach before.png --attach after.png"
+    assert pr_create_check.pr_write_problem(attached, str(folder), root) is None
+    (folder / "body.md").write_text(_VALID)
+    edit = "gh pr edit 12 --body-file body.md"
+    assert pr_create_check.pr_write_problem(edit, str(folder), root) is not None
+
+
+def test_a_create_command_counts_a_local_picture_only_with_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    (folder / "body.md").write_text(_VALID + pair)
+    create = "gh pr create --title T --base HEAD --body-file body.md"
+    unsent = pr_create_check.pr_write_problem(create, str(folder), root)
+    assert unsent is not None
+    assert "--attach before.png" in unsent
+    one = pr_create_check.pr_write_problem(
+        f"{create} --attach before.png", str(folder), root
+    )
+    assert one is not None
+    assert "--attach after.png" in one
+    both = f"{create} --attach before.png --attach=after.png"
+    assert pr_create_check.pr_write_problem(both, str(folder), root) is None
+    alt = f"{create} --attach 'before.png#Old screen' --attach after.png"
+    assert pr_create_check.pr_write_problem(alt, str(folder), root) is None
+    glab = "glab mr create --title T --target-branch HEAD --description-file body.md"
+    refused = pr_create_check.pr_write_problem(glab, str(folder), root)
+    assert refused is not None
+    assert "uploads" in refused
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("glab mr create --title T --description-file failing.md", LABEL),
+        ("glab mr create --title T --description-file=failing.md", LABEL),
+        ("glab mr update 12 --description-file failing.md", LABEL),
+        ("glab mr update 12 -R group/app --description-file failing.md", ""),
+        ("glab mr create --title T --draft --description-file passing.md", "ready"),
+        ("glab mr create --title T -d 'Summary'", "--description-file"),
+        ("glab mr update 12 --description 'Summary'", "--description-file"),
+        ("glab mr create --title T --description-file passing.md", ""),
+        ("glab mr update 12 --description-file passing.md --attach a.png", ""),
+        ("glab mr update 12 --attach a.png", "--description-file"),
+        (
+            "glab mr create --title T --description-file passing.md --recover",
+            "--description-file",
+        ),
+        ("glab mr update 12 --title New", ""),
+        ("glab mr view 12", ""),
+    ],
+)
+def test_a_glab_mr_write_with_a_failing_description_is_refused(
+    bodies: Path, command: str, refused: str
+) -> None:
+    problem = bash(command, bodies)
+    assert (refused in problem) if refused else (problem == "")
+
+
+def test_a_glab_command_that_writes_no_mr_loads_no_pr_text_module() -> None:
+    script = f"""
+import sys
+sys.path.insert(0, {str(SOURCE / ".hooks")!r})
+import polling
+for command in ("glab mr view 12", "glab mr list --search 'update in:title'", "glab issue create --title T"):
+    polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
+print(*(name in sys.modules for name in ("pr_text", "pr_create_check")))
+"""
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.split() == ["False", "False"]
+
+
+def test_the_create_hook_ignores_a_base_that_names_no_branch_here(
+    tmp_path: Path,
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (tmp_path / "body.md").write_text(_VALID)
+    for command in (
+        "gh pr create --title T --base nowhere --body-file body.md",
+        "glab mr create --title T --target-branch nowhere --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(command, str(tmp_path), root) is None
+
+
+def test_the_pr_tool_runs_the_screen_check(tmp_path: Path) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.ts").write_text("export const a = 2;\n")
+    tool = "mcp__t3-code__pull_request_create"
+    problem = pr_create_check.pr_tool_problem(tool, {"body": _VALID}, root, None)
+    assert problem is not None
+    assert problem.startswith("UI changes require distinct Before and After")
+
+
+def test_the_create_hook_checks_only_the_text_of_a_pr_this_checkout_does_not_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
+    (folder / "body.md").write_text(_VALID)
+    for command in (
+        "gh pr create --title T --base main --head other --body-file body.md",
+        "gh pr create --title T --base nowhere --body-file body.md",
+        "gh pr edit other --body-file body.md",
+        "glab mr create --title T --target-branch main --source-branch other --description-file body.md",
+        "glab mr update other --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(command, str(folder), root) is None
+    tool = "mcp__t3-code__pull_request_create"
+    other: JsonObject = {"body": _VALID, "base": "main", "head": "other"}
+    assert pr_create_check.pr_tool_problem(tool, other, root, None) is None
+    own = (
+        "gh pr create --title T --base main --head feature/shipping --body-file body.md"
+    )
+    assert pr_create_check.pr_write_problem(own, str(folder), root) is not None
+    held: JsonObject = {**other, "head": "feature/shipping"}
+    assert pr_create_check.pr_tool_problem(tool, held, root, None) is not None
+    subprocess.run(["git", "branch", "release"], cwd=root, check=True)
+    for retarget in (
+        "gh pr edit 12 --base release --body-file body.md",
+        "glab mr update 12 --target-branch release --description-file body.md",
+    ):
+        assert pr_create_check.pr_write_problem(retarget, str(folder), root) is None
+
+
+def test_the_create_hook_starts_no_git_process_without_screen_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    from test_pr_text import _VALID, _project
+
+    root = _project(tmp_path)
+    (tmp_path / "body.md").write_text(_VALID)
+
+    def refused(command: list[str], *_: object, **__: object) -> None:
+        raise AssertionError(f"the hook started {command}")
+
+    monkeypatch.setattr(pr_create_check.subprocess, "run", refused)
+    command = "gh pr create --title T --base main --head other --body-file body.md"
+    assert pr_create_check.pr_write_problem(command, str(tmp_path), root) is None
