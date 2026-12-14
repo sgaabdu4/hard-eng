@@ -251,9 +251,9 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
 
         return local_stack_command(root, args.action, args.base, args.supabase_status)
     if args.command == "nightly-e2e":
-        from nightly_e2e import nightly_e2e_command
+        from nightly_e2e_workflow import run_nightly_command
 
-        return nightly_e2e_command(root, args)
+        return run_nightly_command(root, args)
     return None
 
 

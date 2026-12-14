@@ -49,9 +49,11 @@ NEGATED_CLOSE_RE = re.compile(
     r"(?i)(?:\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\b[^.;:!?\n,(—–]*$|\b(?:partially|partly|partial|incomplete(?:ly)?|towards?)\s+$)"
 )
 TRAILING_PARTIAL_RE = re.compile(
-    r"(?i)^\s*(?:[([\-—–,:]+\s*)?(?:partially|partly|partial|incomplete(?:ly)?|wip)\b"
+    r"(?i)^\s*(?:[([\-—–,:]+\s*)?(?:partially|partly|partial|incomplete(?:ly)?|unfinished|wip|not\s+(?:yet\s+)?(?:complete|done|fixed|finished|resolved))\b"
 )
 REVERT_COMMIT_RE = re.compile(r"(?im)^This reverts commit ([0-9a-f]{7,40})\b\.?$")
+REVERT_SUBJ_PREFIX_RE = re.compile(r'^Revert\s+"(?:\\.|[^"])*"\s*')
+REPORT_TOKENS = (CORS_REPORT_PATH, SUITE_REPORT_PATH, "HARD_ENG_NIGHTLY_FINDINGS")
 SCRUB_PIPE = (
     'python3 -c \'import pathlib, sys; sys.path.insert(0, ".hooks"); '
     "from nightly_e2e import scrub_text; "
@@ -207,18 +209,14 @@ def _check_schedule(wf: str, parsed: dict[object, object], want_cron: str) -> li
     return []
 
 
-def _is_suite_step(step: object) -> bool:
-    if not isinstance(step, dict):
-        return False
-    env = step.get("env")
-    return (
-        step.get("id") == "suite"
-        or (isinstance(env, dict) and "HARD_ENG_NIGHTLY_FINDINGS" in env)
-        or (
-            isinstance(r := step.get("run"), str)
-            and "HARD_ENG_NIGHTLY_FINDINGS" in _active_shell(r)
-        )
+def _has_non_root_workdir(obj: Mapping[object, object]) -> bool:
+    defs = obj.get("defaults")
+    wd = (
+        defs["run"].get("working-directory")
+        if isinstance(defs, dict) and isinstance(defs.get("run"), dict)
+        else None
     )
+    return wd is not None and str(wd).strip() not in ("", ".", "./")
 
 
 def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list[str]:
@@ -274,12 +272,7 @@ def _checkout_step_ok(steps: list[object], idxs: list[int]) -> bool:
         return False
     if "if" in step or not _forbids_soft_fail(step):
         return False
-    w = step.get("with")
-    return w is None or (
-        isinstance(w, dict)
-        and set(w) <= {"persist-credentials"}
-        and w.get("persist-credentials", False) is False
-    )
+    return step.get("with") == {"persist-credentials": False}
 
 
 def _single_step_ok(
@@ -295,6 +288,9 @@ def _single_step_ok(
         return False
     if not _step_run_matches(step, expected):
         return False
+    wd = step.get("working-directory")
+    if wd is not None and str(wd).strip() not in ("", ".", "./"):
+        return False
     soft_ok = (
         (step.get("continue-on-error") is True)
         if soft_fail
@@ -309,6 +305,26 @@ def _single_step_ok(
         isinstance(actual := (step.get("env") or {}), dict) and actual == want_env
     )
     return soft_ok and if_ok and env_ok
+
+
+def _report_leak_issues(
+    wf: str, steps: list[object], roles: Mapping[str, list[int]]
+) -> list[str]:
+    allowed = {*roles["cors"], *roles["suite"], *roles["file"]}
+    post_suite = {*roles["file"], *roles["cleanup"], *roles["fail"]}
+    suite_end = max(roles["suite"], default=-1)
+    for i, step in enumerate(steps):
+        if suite_end >= 0 and i > suite_end and i not in post_suite:
+            return [f"{wf}: unexpected step after `suite` may expose raw report"]
+        if i not in allowed and isinstance(step, dict):
+            blob = json.dumps(
+                {k: step[k] for k in ("run", "env", "with") if k in step}, default=str
+            )
+            if any(tok in blob for tok in REPORT_TOKENS):
+                return [
+                    f"{wf}: only generated producer/filing steps may access nightly report files or HARD_ENG_NIGHTLY_FINDINGS"
+                ]
+    return []
 
 
 def _order_issue(wf: str, roles: Mapping[str, list[int]]) -> list[str]:
@@ -334,10 +350,8 @@ def _step_roles(steps: list[object]) -> dict[str, list[int]]:
             continue
         if PINNED_CHECKOUT_RE.match(str(s.get("uses") or "")):
             roles["checkout"].append(i)
-        if (sid := s.get("id")) in ("validate", "cors"):
+        if (sid := s.get("id")) in ("validate", "cors", "suite"):
             roles[str(sid)].append(i)
-        if _is_suite_step(s):
-            roles["suite"].append(i)
         if isinstance(r := s.get("run"), str):
             sh = _active_shell(r)
             if FILE_ISSUES_STEP_RE.search(sh):
@@ -399,12 +413,14 @@ def _producer_contract_issues(
 def _step_contract_issues(
     wf: str, job: dict[object, object], steps: list[object], config: NightlyConfig
 ) -> list[str]:
-    issues: list[str] = []
     exp, roles = _expected_step_map(config), _step_roles(steps)
-    if not _checkout_step_ok(steps, roles["checkout"]):
-        issues.append(
-            f"{wf}: nightly-e2e job requires one strict SHA-pinned actions/checkout step without ref/repository/persist-credentials overrides"
-        )
+    issues = (
+        []
+        if _checkout_step_ok(steps, roles["checkout"])
+        else [
+            f"{wf}: nightly-e2e job requires one strict SHA-pinned actions/checkout step with persist-credentials: false"
+        ]
+    )
     fenv = cast(Mapping[object, object], exp["file"]["env"])
     checks: tuple[tuple[str, str | None, Mapping[object, object], str], ...] = (
         (
@@ -432,14 +448,17 @@ def _step_contract_issues(
             "missing strict final failure step checking configured producer outcomes",
         ),
     )
-    for key, wif, wenv, msg in checks:
+    issues.extend(
+        f"{wf}: nightly-e2e job {msg}"
+        for k, wif, wenv, msg in checks
         if not _single_step_ok(
-            steps, roles[key], exp[key], soft_fail=False, want_if=wif, want_env=wenv
-        ):
-            issues.append(f"{wf}: nightly-e2e job {msg}")
+            steps, roles[k], exp[k], soft_fail=False, want_if=wif, want_env=wenv
+        )
+    )
     return [
         *issues,
         *_producer_contract_issues(wf, steps, roles, exp, config),
+        *_report_leak_issues(wf, steps, roles),
         *_order_issue(wf, roles),
         *_timeout_budget_issues(wf, job.get("timeout-minutes"), steps),
     ]
@@ -448,28 +467,36 @@ def _step_contract_issues(
 def _job_contract_issues(
     wf: str, job: dict[object, object], config: NightlyConfig
 ) -> list[str]:
-    issues: list[str] = []
-    if "if" in job:
-        issues.append(f"{wf}: nightly-e2e job must not set `if`")
-    if not _forbids_soft_fail(job):
-        issues.append(f"{wf}: nightly-e2e job must not set `continue-on-error`")
-    if job.get("permissions") != {"contents": "read", "issues": "write"}:
-        issues.append(
-            f"{wf}: nightly-e2e job must declare exact permissions contents: read and issues: write"
-        )
     env = job.get("env") if isinstance(job.get("env"), dict) else {}
-    if str(env.get("E2E_BASE_URL") or "").rstrip("/") != config["url"]:
-        issues.append(
-            f"{wf}: nightly-e2e env.E2E_BASE_URL must match configured url ({config['url']})"
-        )
-    if str(env.get("HARD_ENG_E2E_RUN_ID") or "") != "nightly-${{ github.run_id }}":
-        issues.append(
-            f"{wf}: nightly-e2e env.HARD_ENG_E2E_RUN_ID must equal `nightly-${{{{ github.run_id }}}}`"
-        )
-    if str(job.get("environment") or "") != config["environment"]:
-        issues.append(
-            f"{wf}: nightly-e2e environment must match configured environment ({config['environment']!r})"
-        )
+    rules = (
+        ("if" in job, "must not set `if`"),
+        (
+            "strategy" in job,
+            "must not declare `strategy` (matrix fan-out races HE-SEND-LIMIT)",
+        ),
+        (
+            _has_non_root_workdir(job),
+            "defaults.run.working-directory must stay at checkout root",
+        ),
+        (not _forbids_soft_fail(job), "must not set `continue-on-error`"),
+        (
+            job.get("permissions") != {"contents": "read", "issues": "write"},
+            "must declare exact permissions contents: read and issues: write",
+        ),
+        (
+            str(env.get("E2E_BASE_URL") or "").rstrip("/") != config["url"],
+            f"env.E2E_BASE_URL must match configured url ({config['url']})",
+        ),
+        (
+            str(env.get("HARD_ENG_E2E_RUN_ID") or "") != "nightly-${{ github.run_id }}",
+            "env.HARD_ENG_E2E_RUN_ID must equal `nightly-${{ github.run_id }}`",
+        ),
+        (
+            str(job.get("environment") or "") != config["environment"],
+            f"environment must match configured environment ({config['environment']!r})",
+        ),
+    )
+    issues = [f"{wf}: nightly-e2e job {msg}" for bad, msg in rules if bad]
     steps = raw if isinstance(raw := job.get("steps"), list) else []
     return [*issues, *_step_contract_issues(wf, job, steps, config)]
 
@@ -505,19 +532,18 @@ def _is_nightly_runtime() -> bool:
     ).startswith("nightly-")
 
 
-def _step_is_nightly_entry(step: object, has_schedule: bool) -> bool:
+def _step_is_nightly_entry(step: object) -> bool:
     if not isinstance(step, dict) or not isinstance(run := step.get("run"), str):
         return False
     flat = " ".join(LINE_CONT_RE.sub(" ", _active_shell(run)).split())
     return any(
-        m.group(1) in ("validate-workflow", "file-issues")
-        or (has_schedule and "--responses" not in flat)
+        m.group(1) in ("validate-workflow", "file-issues") or "--responses" not in flat
         for m in NIGHTLY_ENTRY_RE.finditer(flat)
     )
 
 
 def _is_nightly_workflow_text(text: str) -> bool:
-    if "hard-eng.py" not in text or "nightly-e2e" not in text:
+    if "schedule" not in text or "hard-eng.py" not in text or "nightly-e2e" not in text:
         return False
     import yaml
 
@@ -528,9 +554,10 @@ def _is_nightly_workflow_text(text: str) -> bool:
     if not isinstance(parsed, dict) or not isinstance(jobs := parsed.get("jobs"), dict):
         return False
     tr = parsed.get("on", parsed.get(True))
-    has_sched = tr == "schedule" or (isinstance(tr, (list, dict)) and "schedule" in tr)
+    if not (tr == "schedule" or (isinstance(tr, (list, dict)) and "schedule" in tr)):
+        return False
     return any(
-        _step_is_nightly_entry(step, has_sched)
+        _step_is_nightly_entry(step)
         for job in jobs.values()
         if isinstance(job, dict) and isinstance(steps := job.get("steps"), list)
         for step in steps
@@ -592,14 +619,18 @@ def validate_nightly_workflow(
         issues.append(f"{wf}: pin actions/checkout to a 40-char SHA")
     if parsed.get("permissions") != {}:
         issues.append(f"{wf}: declare top-level `permissions: {{}}`")
+    if _has_non_root_workdir(parsed):
+        issues.append(
+            f"{wf}: workflow defaults.run.working-directory must stay at checkout root"
+        )
     return [*issues, *_jobs_contract_issues(wf, parsed.get("jobs"), config)]
 
 
 def nightly_workflow_hits(root: Path, texts: Mapping[str, str]) -> list[str]:
     """Check `.github/workflows/*.y*ml` nightly E2E files against `hard-eng.gates.json`."""
-    from nightly_e2e import load_nightly_config
+    from project_files import nightly_config_for
 
-    cfg = load_nightly_config(root)
+    cfg = nightly_config_for(root)
     configured = canonical_workflow_path(cfg["workflow"]) if cfg else None
     hits: list[str] = []
     for name in sorted(texts):
@@ -730,13 +761,6 @@ def _operative_closes(text: str, *, line_start: bool = False) -> set[int]:
     }
 
 
-def _revert_prefix_depth(first_line: str) -> int:
-    depth, rest = 0, first_line.lstrip().lower()
-    while rest.startswith("revert "):
-        depth, rest = depth + 1, rest[7:].lstrip("\"' ")
-    return depth
-
-
 def _commit_deltas_for(
     msg: str, commit_deltas: Mapping[str, list[tuple[int, set[int]]]]
 ) -> list[tuple[int, set[int]]]:
@@ -748,14 +772,15 @@ def _commit_deltas_for(
             if sha.startswith(target)
             for sign, nums in prev
         ]
+        lines = msg.splitlines()
+        subj = REVERT_SUBJ_PREFIX_RE.sub("", lines[0].lstrip())
         body = "\n".join(
-            ln for ln in msg.splitlines()[1:] if not REVERT_COMMIT_RE.match(ln)
+            [subj, *(ln for ln in lines[1:] if not REVERT_COMMIT_RE.match(ln))]
         )
         if own := _operative_closes(body):
             deltas.append((1, own))
         return deltas
-    rev_depth = _revert_prefix_depth(msg.splitlines()[0])
-    return [((-1 if rev_depth % 2 == 1 else 1), _operative_closes(msg))]
+    return [(1, _operative_closes(msg))]
 
 
 def branch_closing_issues(root: Path, base: str, texts: Sequence[str]) -> set[int]:
@@ -939,7 +964,7 @@ def _cmd_file_issues(root: Path, args: Namespace) -> int:
     )
     for fp, url in res.filed:
         print(f"  {fp} -> {url}")
-    return 0
+    return 1 if confirmed else 0
 
 
 def _disabled_workflow_path(root: Path) -> str:
@@ -957,34 +982,43 @@ def _disabled_workflow_path(root: Path) -> str:
     return DEFAULT_WORKFLOW
 
 
-def run_nightly_command(root: Path, args: Namespace) -> int:
-    """Dispatch `python3 .hooks/hard-eng.py nightly-e2e <action>`."""
+def _validate_command(root: Path) -> int:
     from nightly_e2e import load_nightly_config
 
+    nightly_run = _is_nightly_runtime()
+    if nightly_run and os.environ.get("GITHUB_ACTIONS") == "true":
+        from gitlab_ci import require_ci_checkout
+
+        hint = "remove `ref:` from the checkout step and any step that moves HEAD before the check"
+        require_ci_checkout(
+            root, "GITHUB_SHA", "GITHUB_WORKSPACE", "GITHUB_REPOSITORY", hint
+        )
+    running_wf = _running_workflow_from_env() if nightly_run else None
+    if (cfg := load_nightly_config(root)) is None:
+        for wf in dict.fromkeys(
+            p for p in (running_wf, _disabled_workflow_path(root)) if p
+        ):
+            if (p := root / wf).is_file() and _is_nightly_workflow_text(
+                p.read_text(encoding="utf-8", errors="replace")
+            ):
+                print(
+                    f"{wf}: nightly_e2e is disabled; delete {wf} to stop scheduled GitHub Actions runs",
+                    file=sys.stderr,
+                )
+                return 1
+        raise ValueError("nightly_e2e is not enabled in hard-eng.gates.json")
+    return workflow_command(
+        root, cfg, "validate-workflow", False, running_workflow=running_wf
+    )
+
+
+def run_nightly_command(root: Path, args: Namespace) -> int:
+    """Dispatch `python3 .hooks/hard-eng.py nightly-e2e <action>`."""
     action = str(args.action)
     if action == "render-workflow":
         return workflow_command(root, _require_config(root), action, bool(args.write))
     if action == "validate-workflow":
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            from gitlab_ci import require_ci_checkout
-
-            hint = "remove `ref:` from the checkout step and any step that moves HEAD before the check"
-            require_ci_checkout(
-                root, "GITHUB_SHA", "GITHUB_WORKSPACE", "GITHUB_REPOSITORY", hint
-            )
-        running_wf = _running_workflow_from_env() if _is_nightly_runtime() else None
-        if (cfg := load_nightly_config(root)) is None:
-            for wf in dict.fromkeys(
-                p for p in (running_wf, _disabled_workflow_path(root)) if p
-            ):
-                if (root / wf).is_file():
-                    print(
-                        f"{wf}: nightly_e2e is disabled; delete {wf} to stop scheduled GitHub Actions runs",
-                        file=sys.stderr,
-                    )
-                    return 1
-            raise ValueError("nightly_e2e is not enabled in hard-eng.gates.json")
-        return workflow_command(root, cfg, action, False, running_workflow=running_wf)
+        return _validate_command(root)
     return (
         _cmd_cors_check(root, args)
         if action == "cors-check"

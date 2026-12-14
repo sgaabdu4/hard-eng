@@ -23,8 +23,12 @@ def test_workflow_contract_drift_timeouts_cron_scrub_and_opt_out(
 ) -> None:
     import tool_setup
     import yaml
-    from nightly_e2e import NightlyConfig, load_nightly_config, nightly_e2e_command
-    from nightly_e2e_workflow import render_nightly_workflow, validate_nightly_workflow
+    from nightly_e2e import NightlyConfig, load_nightly_config
+    from nightly_e2e_workflow import (
+        render_nightly_workflow,
+        run_nightly_command,
+        validate_nightly_workflow,
+    )
 
     origin = "https://app.example.test"
     base_cfg: dict[str, object] = {
@@ -96,7 +100,7 @@ def test_workflow_contract_drift_timeouts_cron_scrub_and_opt_out(
         tool_setup, "ensure_python_runtime", lambda: called_runtime.append(True)
     )
     assert (
-        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        run_nightly_command(root, Namespace(action="validate-workflow", write=False))
         == 0
     )
     assert called_runtime == [True]
@@ -237,9 +241,11 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
     res = confirm_findings([timeout_f], lambda _item: cors_f)
     assert res.confirmed == [] and len(res.transient_blips) == 1
 
+    import nightly_e2e_workflow
+
     root = _setup_repo(tmp_path, "cors-offline")
     with pytest.raises(ValueError, match="origin"):
-        nightly_e2e.nightly_e2e_command(
+        nightly_e2e_workflow.run_nightly_command(
             root,
             Namespace(
                 action="cors-check",
@@ -265,7 +271,7 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
             }
         )
     )
-    code = nightly_e2e.nightly_e2e_command(
+    code = nightly_e2e_workflow.run_nightly_command(
         root,
         Namespace(
             action="cors-check",
@@ -377,7 +383,7 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(
     res = _run_cli(
         root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=env
     )
-    assert res.returncode == 0
+    assert res.returncode == 1
     calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
     assert not any(c[:2] == ["issue", "create"] for c in calls)
 
@@ -387,7 +393,7 @@ def test_scrubbing_evidence_send_limit_label_and_strict_findings(
     res2 = _run_cli(
         root, "nightly-e2e", "file-issues", "--findings", str(findings_f), env=fresh_env
     )
-    assert res2.returncode == 0
+    assert res2.returncode == 1
     fresh_calls = [json.loads(line) for line in fresh_log.read_text().splitlines()]
     assert any(c[:2] == ["issue", "create"] for c in fresh_calls)
     assert not any("--force" in c for c in fresh_calls)
@@ -725,10 +731,13 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     from nightly_e2e import (
         NightlyConfig,
         load_nightly_config,
-        nightly_e2e_command,
         validate_nightly_config,
     )
-    from nightly_e2e_workflow import render_nightly_workflow, validate_nightly_workflow
+    from nightly_e2e_workflow import (
+        render_nightly_workflow,
+        run_nightly_command,
+        validate_nightly_workflow,
+    )
     from whole_project import validate_whole_project
 
     origin = "https://app.example.test"
@@ -777,7 +786,7 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
         "org/app/.github/workflows/nightly-e2e.yml@refs/heads/main",
     )
     assert (
-        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        run_nightly_command(root, Namespace(action="validate-workflow", write=False))
         == 1
     )
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
@@ -905,13 +914,15 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
         for line in audit_doc.splitlines()
     )
 
+    import nightly_e2e_workflow
+
     root = _setup_repo(
         tmp_path,
         "r4-rf",
         extra_gates={"nightly_e2e": {"url": "https://staging.example.test"}},
     )
     with pytest.raises(ValueError, match="cross-origin|origin"):
-        nightly_e2e.nightly_e2e_command(
+        nightly_e2e_workflow.run_nightly_command(
             root,
             Namespace(
                 action="cors-check",
@@ -960,7 +971,7 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
         )
     )
     assert (
-        nightly_e2e.nightly_e2e_command(
+        nightly_e2e_workflow.run_nightly_command(
             root,
             Namespace(
                 action="cors-check",

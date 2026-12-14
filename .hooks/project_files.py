@@ -139,7 +139,11 @@ NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
 
-def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
+def register_nightly(
+    root: Path, raw: object, *, once: bool = False
+) -> "NightlyConfig | None":
+    if once and (NIGHTLY_UNCONFIGURED[0] is root or root in NIGHTLY_CONFIGS):
+        return None if NIGHTLY_UNCONFIGURED[0] is root else NIGHTLY_CONFIGS[root]
     if isinstance(raw, dict) and raw.get("enabled") is False:
         NIGHTLY_UNCONFIGURED[0] = root
         if NIGHTLY_CONFIGS:
