@@ -3,6 +3,7 @@
 import json
 import posixpath
 import re
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from e2e_accounts import (
@@ -23,14 +24,34 @@ E2E_JOB_RE = re.compile(
     r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser[-_\s]+tests?)(?:[^a-z]|$)",
     re.IGNORECASE,
 )
-E2E_WF_PREFILTER = re.compile(
-    r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser|acceptance)(?:[^a-z]|$)",
-    re.IGNORECASE,
+STEM_WORD_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z0-9]|$)|[A-Z]?[a-z]+|\d+")
+BROWSER_TEST_WORDS = frozenset(
+    {"browser", "ui", "smoke"}
+    | {
+        f"{p}{s}"
+        for p in ("browser", "ui", "smoke")
+        for s in ("test", "tests", "spec", "specs")
+    }
 )
-BROWSER_TEST_STEM = re.compile(
-    r"(?:^|[-_.])(?:browser|ui|smoke)(?:[-_.]?(?:tests?|specs?))?(?:$|[-_.])|run[-_]smoke",
-    re.IGNORECASE,
-)
+MAKE_TARGET_HEADER = re.compile(r"^([^:=#\t][^:=#]*?):(?!=)(.*)$")
+_MAKE_OPTS: dict[
+    str, tuple[set[str], tuple[str, ...], set[str], tuple[str, ...], tuple[str, ...]]
+] = {
+    "make": (
+        {"-C", "--directory"},
+        ("--directory=",),
+        {"-f", "--file", "--makefile"},
+        ("--file=", "--makefile="),
+        ("GNUmakefile", "makefile", "Makefile"),
+    ),
+    "just": (
+        {"-d", "--working-directory"},
+        ("--working-directory=",),
+        {"-f", "--justfile"},
+        ("--justfile=",),
+        ("justfile", "Justfile", ".justfile"),
+    ),
+}
 PY_RUNNER_RE = re.compile(r"\b(?:pytest|unittest)\b", re.IGNORECASE)
 JS_PW_CMD_RE = re.compile(
     r"""(?:^|[\s/"'])playwright(?:@[^\s/"']+)?(?:\s|$)""", re.IGNORECASE
@@ -94,25 +115,22 @@ PkgInfo = tuple[dict[str, dict[str, str]], dict[str, set[str]]]
 def str_env(mapping: object) -> dict[str, str]:
     if not isinstance(mapping, dict):
         return {}
-    out: dict[str, str] = {}
-    for k, v in mapping.items():
-        if v is not None:
-            out[str(k)] = str(v)
-    return out
+    return {str(k): str(v) for k, v in mapping.items() if v is not None}
+
+
+def _defaults_run_str(mapping: dict[object, object], key: str) -> str:
+    defaults = mapping.get("defaults")
+    run = defaults.get("run") if isinstance(defaults, dict) else None
+    val = run.get(key) if isinstance(run, dict) else None
+    return val.strip() if isinstance(val, str) else ""
 
 
 def defaults_working_dir(mapping: dict[object, object]) -> str:
-    defaults = mapping.get("defaults")
-    run = defaults.get("run") if isinstance(defaults, dict) else None
-    wd = run.get("working-directory") if isinstance(run, dict) else None
-    return wd.strip() if isinstance(wd, str) else ""
+    return _defaults_run_str(mapping, "working-directory")
 
 
 def defaults_shell(mapping: dict[object, object]) -> str:
-    defaults = mapping.get("defaults")
-    run = defaults.get("run") if isinstance(defaults, dict) else None
-    shell = run.get("shell") if isinstance(run, dict) else None
-    return shell.strip().lower() if isinstance(shell, str) else ""
+    return _defaults_run_str(mapping, "shell").lower()
 
 
 def step_working_dir(step: dict[object, object], default_wd: str) -> str:
@@ -141,13 +159,11 @@ def norm_wd_key(wd: str) -> str:
 
 def job_steps(job: dict[object, object]) -> list[dict[object, object]]:
     listed = job.get("steps")
-    if not isinstance(listed, list):
-        return []
-    steps: list[dict[object, object]] = []
-    for item in listed:
-        if isinstance(item, dict):
-            steps.append(item)
-    return steps
+    return (
+        [item for item in listed if isinstance(item, dict)]
+        if isinstance(listed, list)
+        else []
+    )
 
 
 def _step_quote_char(
@@ -183,10 +199,8 @@ def _flatten_shell_quotes(run: str) -> str:
 def shell_lines(run: str) -> list[str]:
     from workflow_shell import logical_shell_lines
 
-    lines: list[str] = []
-    for _, line, _ in logical_shell_lines(run):
-        lines.append(line)
-    return _flatten_shell_quotes("\n".join(lines)).splitlines()
+    joined = "\n".join(line for _, line, _ in logical_shell_lines(run))
+    return _flatten_shell_quotes(joined).splitlines()
 
 
 def scan_dir_flags(
@@ -250,11 +264,10 @@ def segment_cleanup_args(tokens: list[str], wd: str = "") -> list[str] | None:
         return args[2:]
     if not head.startswith("python"):
         return None
-    idx = len(args)
-    for pos in range(1, len(args)):
-        if args[pos] not in PY_SKIP_FLAGS:
-            idx = pos
-            break
+    idx = next(
+        (pos for pos in range(1, len(args)) if args[pos] not in PY_SKIP_FLAGS),
+        len(args),
+    )
     if (
         idx + 1 < len(args)
         and _is_repo_hard_eng_script(args[idx], eff_wd)
@@ -279,17 +292,10 @@ def _calls_any_script(
 
 
 def _pkg_e2e_keys(cmds: dict[str, str]) -> set[str]:
-    direct: set[str] = set()
-    for k, cmd in cmds.items():
-        if run_has_tests(cmd, "", ({}, {})):
-            direct.add(k)
+    direct = {k for k, cmd in cmds.items() if run_has_tests(cmd, "", ({}, {}))}
     if not direct:
         return set()
-    matched: set[str] = set()
-    for k in cmds:
-        if k in direct or _calls_any_script(cmds, k, direct):
-            matched.add(k)
-    return matched
+    return {k for k in cmds if k in direct or _calls_any_script(cmds, k, direct)}
 
 
 def package_scripts_and_e2e(texts: dict[str, str]) -> PkgInfo:
@@ -308,6 +314,10 @@ def package_scripts_and_e2e(texts: dict[str, str]) -> PkgInfo:
         if e2e_keys := _pkg_e2e_keys(cmds):
             pkg_e2e[key] = e2e_keys
     return pkg_cmds, pkg_e2e
+
+
+def _base_runner_name(name: str) -> str:
+    return name.split("@", 1)[0] if "@" in name and not name.startswith("@") else name
 
 
 def _pkg_mgr_call(
@@ -335,7 +345,7 @@ def _pkg_mgr_call(
         script_idx, eff_wd = scan_dir_flags(rest, idx + 1, eff_wd, PKG_MGR_VALUE_FLAGS)
         return eff_wd, (rest[script_idx] if script_idx < len(rest) else None), None
     if head in {"pnpm", "yarn", "bun"}:
-        if sub in {"playwright", "cypress"}:
+        if _base_runner_name(sub) in {"playwright", "cypress"}:
             return eff_wd, None, rest[idx:]
         return eff_wd, sub, None
     return eff_wd, None, None
@@ -368,10 +378,11 @@ def _pkg_mgr_runs_test(
 
 
 def _is_e2e_script_stem(stem: str) -> bool:
-    return bool(
-        (E2E_SCRIPT_STEM.search(stem) or BROWSER_TEST_STEM.search(stem))
-        and not NON_TEST_TARGET.search(stem)
-    )
+    if NON_TEST_TARGET.search(stem):
+        return False
+    if E2E_SCRIPT_STEM.search(stem):
+        return True
+    return any(tok.lower() in BROWSER_TEST_WORDS for tok in STEM_WORD_RE.findall(stem))
 
 
 def _is_python_e2e_args(
@@ -393,9 +404,7 @@ def _is_python_e2e_args(
         idx += 1
     if any(UNIT_PYTEST_ARG.search(tok) for tok in targets):
         return False
-    if require_explicit:
-        return any(E2E_PY_ARG.search(tok) for tok in targets)
-    if targets:
+    if require_explicit or targets:
         return any(E2E_PY_ARG.search(tok) for tok in targets)
     return not wd or bool(E2E_PY_ARG.search(wd))
 
@@ -403,12 +412,10 @@ def _is_python_e2e_args(
 def _runner_segment_is_test(
     head: str, args: list[str], wd: str = "", *, require_explicit: bool = False
 ) -> bool:
-    if head == "playwright":
+    runner = _base_runner_name(head)
+    if runner in {"playwright", "cypress"}:
         sub = next((a for a in args[1:] if not a.startswith("-")), "")
-        return sub in {"", "test"}
-    if head == "cypress":
-        sub = next((a for a in args[1:] if not a.startswith("-")), "")
-        return sub in {"", "run", "open"}
+        return sub in ({"", "test"} if runner == "playwright" else {"", "run", "open"})
     if head == "pytest":
         return _is_python_e2e_args(
             "pytest", args, wd, require_explicit=require_explicit
@@ -537,63 +544,163 @@ def _segment_target_env(tokens: list[str]) -> tuple[bool, dict[str, str]]:
     return is_export, found
 
 
-def _referenced_script_text(cmds: list[tuple[str, str]], texts: dict[str, str]) -> str:
-    from workflow_shell import split_shell_segments
-
-    parts: list[str] = []
-    for cmd, cmd_wd in cmds:
-        for logical in shell_lines(cmd):
-            for seg in split_shell_segments(logical):
-                for tok in seg.tokens:
-                    if not tok.startswith("-"):
-                        rel = join_wd(cmd_wd, tok)
-                        if rel in texts:
-                            parts.append(texts[rel])
-    return "\n".join(parts)
+def _flag_val(
+    args: list[str], idx: int, flags: set[str], eq_prefixes: tuple[str, ...]
+) -> tuple[str | None, int]:
+    tok = args[idx]
+    if tok in flags and idx + 1 < len(args):
+        return args[idx + 1], idx + 2
+    if tok.startswith(eq_prefixes):
+        return tok.split("=", 1)[1], idx + 1
+    return None, idx
 
 
-def _default_configs_for_cmds(
-    cmds: list[tuple[str, str]], texts: dict[str, str]
+def _parse_make_call(
+    head: str, rest: list[str], wd: str
+) -> tuple[str, str | None, set[str]]:
+    dir_flags, dir_eq, file_flags, file_eq, _ = _MAKE_OPTS[head]
+    eff_wd, makefile, targets, idx = wd, None, set(), 0
+    while idx < len(rest):
+        tok = rest[idx]
+        if tok == "--":
+            targets.update(a for a in rest[idx + 1 :] if "=" not in a)
+            break
+        val, nxt = _flag_val(rest, idx, dir_flags, dir_eq)
+        if val is not None:
+            eff_wd, idx = join_wd(eff_wd, val), nxt
+            continue
+        val, nxt = _flag_val(rest, idx, file_flags, file_eq)
+        if val is not None:
+            makefile, idx = val, nxt
+            continue
+        if tok.startswith("-"):
+            idx += 2 if tok in {"-I", "--include-dir"} and idx + 1 < len(rest) else 1
+            continue
+        if "=" not in tok:
+            targets.add(tok)
+        idx += 1
+    return eff_wd, makefile, targets
+
+
+def _extract_make_recipes(content: str, targets: set[str], *, is_make: bool) -> str:
+    lines: list[str] = []
+    in_recipe = False
+    prefix_chars = "@-+" if is_make else "@-"
+    for raw in content.splitlines():
+        if raw.startswith("\t") or (in_recipe and raw.startswith(" ")):
+            if in_recipe:
+                lines.append(raw.lstrip(" \t").lstrip(prefix_chars))
+            continue
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        hit = MAKE_TARGET_HEADER.match(raw)
+        if hit is None or hit[1].lstrip().startswith("."):
+            in_recipe = False
+            continue
+        words = hit[1].split()
+        in_recipe = bool((set(words) if is_make else set(words[:1])) & targets)
+        if in_recipe and ";" in hit[2] and (inline := hit[2].split(";", 1)[1].strip()):
+            lines.append(inline.lstrip(prefix_chars))
+    return "\n".join(lines)
+
+
+def _make_recipe_text(
+    tokens: list[str], wd: str, texts: dict[str, str]
+) -> tuple[str, str] | None:
+    from workflow_shell import skip_launcher_prefix
+
+    args, eff_wd = strip_uv_run_with_dir(skip_launcher_prefix(tokens), wd)
+    if not args or (head := PurePosixPath(args[0]).name.lower()) not in _MAKE_OPTS:
+        return None
+    eff_wd, makefile, targets = _parse_make_call(head, args[1:], eff_wd)
+    if not targets:
+        return None
+    names = (makefile,) if makefile else _MAKE_OPTS[head][4]
+    content = next(
+        (texts[rel] for name in names if (rel := join_wd(eff_wd, name)) in texts), None
+    )
+    if content is None:
+        return None
+    recipe = _extract_make_recipes(content, targets, is_make=(head == "make"))
+    return (recipe, eff_wd) if recipe else None
+
+
+def _segment_ref_script_text(tokens: list[str], wd: str, texts: dict[str, str]) -> str:
+    return "\n".join(
+        texts[rel]
+        for tok in tokens
+        if not tok.startswith("-") and (rel := join_wd(wd, tok)) in texts
+    )
+
+
+def _explicit_configs(text: str, wd: str, texts: dict[str, str]) -> list[str]:
+    explicit: list[str] = []
+    for raw in CONFIG_FLAG.findall(text):
+        resolved = join_wd(wd, raw)
+        if resolved in texts and resolved not in explicit:
+            explicit.append(resolved)
+    return explicit
+
+
+def _default_configs_in_dir(
+    wd: str, texts: dict[str, str], *, want_pw: bool, want_cy: bool
 ) -> list[str]:
-    joined = "\n".join(cmd for cmd, _ in cmds)
-    want_pw = bool(JS_PW_CMD_RE.search(joined))
-    want_cy = bool(JS_CY_CMD_RE.search(joined))
-    if not (want_pw or want_cy):
-        if PY_RUNNER_RE.search(joined):
-            return []
-        ref_text = _referenced_script_text(cmds, texts)
-        if not ref_text:
-            return []
-        want_pw = bool(JS_PW_CMD_RE.search(ref_text))
-        want_cy = bool(JS_CY_CMD_RE.search(ref_text))
-        if not (want_pw or want_cy):
-            return []
-    dirs: list[str] = []
-    for _, cmd_wd in cmds[1:] if len(cmds) > 1 else cmds:
-        key = norm_wd_key(cmd_wd)
-        if key not in dirs:
-            dirs.append(key)
+    target_dir = norm_wd_key(wd)
     found: list[str] = []
     for name in texts:
         path = PurePosixPath(name)
         parent = "" if path.parent.as_posix() == "." else path.parent.as_posix()
-        if parent not in dirs:
-            continue
-        if (want_pw and DEFAULT_PW_CONFIG.match(path.name)) or (
-            want_cy and DEFAULT_CY_CONFIG.match(path.name)
+        if parent == target_dir and (
+            (want_pw and DEFAULT_PW_CONFIG.match(path.name))
+            or (want_cy and DEFAULT_CY_CONFIG.match(path.name))
         ):
             found.append(name)
     return found
 
 
-def _step_configs(cmds: list[tuple[str, str]], texts: dict[str, str]) -> list[str]:
-    explicit: list[str] = []
-    for cmd, cmd_wd in cmds:
-        for raw in CONFIG_FLAG.findall(cmd):
-            resolved = join_wd(cmd_wd, raw)
-            if resolved in texts and resolved not in explicit:
-                explicit.append(resolved)
-    return explicit or _default_configs_for_cmds(cmds, texts)
+def _segment_configs(
+    seg_tokens: list[str], seg_text: str, wd: str, texts: dict[str, str]
+) -> list[str]:
+    if explicit := _explicit_configs(seg_text, wd, texts):
+        return explicit
+    want_pw, want_cy = (
+        bool(JS_PW_CMD_RE.search(seg_text)),
+        bool(JS_CY_CMD_RE.search(seg_text)),
+    )
+    if not (want_pw or want_cy):
+        if PY_RUNNER_RE.search(seg_text) or not (
+            ref_text := _segment_ref_script_text(seg_tokens, wd, texts)
+        ):
+            return []
+        if explicit := _explicit_configs(ref_text, wd, texts):
+            return explicit
+        want_pw, want_cy = (
+            bool(JS_PW_CMD_RE.search(ref_text)),
+            bool(JS_CY_CMD_RE.search(ref_text)),
+        )
+        if not (want_pw or want_cy):
+            return []
+    return _default_configs_in_dir(wd, texts, want_pw=want_pw, want_cy=want_cy)
+
+
+def _cmd_configs(cmd: str, wd: str, texts: dict[str, str]) -> list[str]:
+    from workflow_shell import split_shell_segments
+
+    found: list[str] = []
+    for logical in shell_lines(cmd):
+        for seg in split_shell_segments(logical):
+            for cfg in _segment_configs(seg.tokens, " ".join(seg.tokens), wd, texts):
+                if cfg not in found:
+                    found.append(cfg)
+    return found
+
+
+@dataclass(frozen=True)
+class _ScopeCtx:
+    deploy_env: str
+    texts: dict[str, str]
+    pkgs: PkgInfo
 
 
 def _job_environment_name(job: dict[object, object]) -> str:
@@ -609,10 +716,21 @@ def _target_values_hosted(targets: list[str]) -> bool | None:
             HOSTED_URL_RE.search(t) or HOSTED_TARGET_WORD.search(t)
         ):
             return True
-    for t in targets:
-        if LOCAL_URL_RE.search(t):
-            return False
-    return None
+    return False if any(LOCAL_URL_RE.search(t) for t in targets) else None
+
+
+def _env_target_verdict(
+    eff_env: dict[str, str], deploy_env: str
+) -> tuple[bool | None, set[str]]:
+    env_pairs = [(key, val) for key, val in eff_env.items() if TARGET_KEY.search(key)]
+    targets = [val for _, val in env_pairs] + ([deploy_env] if deploy_env else [])
+    verdict = _target_values_hosted(targets)
+    local_keys = (
+        {key for key, val in env_pairs if LOCAL_URL_RE.search(val)}
+        if verdict is False
+        else set()
+    )
+    return verdict, local_keys
 
 
 def _segment_target_verdict(
@@ -625,113 +743,15 @@ def _segment_target_verdict(
     is_exp, seg_env = _segment_target_env(seg_tokens)
     if is_exp:
         exported.update(seg_env)
-    cli_targets = [
-        *TARGET_FLAG.findall(seg_text),
-        *CYPRESS_CONFIG_URL.findall(seg_text),
-    ]
-    cli_verdict = _target_values_hosted(cli_targets)
+    cli_verdict = _target_values_hosted(
+        [*TARGET_FLAG.findall(seg_text), *CYPRESS_CONFIG_URL.findall(seg_text)]
+    )
     if cli_verdict is not None:
         return cli_verdict, not cli_verdict, set()
-    eff_env = {**step_env, **exported, **seg_env}
-    env_pairs = [(key, val) for key, val in eff_env.items() if TARGET_KEY.search(key)]
-    targets = [val for _, val in env_pairs]
-    if deploy_env:
-        targets.append(deploy_env)
-    verdict = _target_values_hosted(targets)
-    local_keys = (
-        {key for key, val in env_pairs if LOCAL_URL_RE.search(val)}
-        if verdict is False
-        else set()
+    verdict, local_keys = _env_target_verdict(
+        {**step_env, **exported, **seg_env}, deploy_env
     )
     return verdict, False, local_keys
-
-
-def _eval_target_segment(
-    seg_tokens: list[str],
-    seg_text: str,
-    wd: str,
-    step_env: dict[str, str],
-    exported: dict[str, str],
-    deploy_env: str,
-    pkgs: PkgInfo,
-    *,
-    expand_pkg: bool,
-) -> tuple[bool | None, bool, set[str]]:
-    if expand_pkg and (pkg := _expanded_pkg_script(seg_tokens, wd, pkgs[0])):
-        cli_verdict = _target_values_hosted(
-            [*TARGET_FLAG.findall(seg_text), *CYPRESS_CONFIG_URL.findall(seg_text)]
-        )
-        if cli_verdict is not None:
-            return cli_verdict, not cli_verdict, set()
-        _, seg_env = _segment_target_env(seg_tokens)
-        return _cmd_targets_verdict(
-            pkg[0],
-            pkg[1],
-            {**step_env, **exported, **seg_env},
-            deploy_env,
-            pkgs,
-            expand_pkg=False,
-        )
-    return _segment_target_verdict(seg_tokens, seg_text, step_env, exported, deploy_env)
-
-
-def _cmd_targets_verdict(
-    cmd: str,
-    wd: str,
-    step_env: dict[str, str],
-    deploy_env: str,
-    pkgs: PkgInfo,
-    *,
-    expand_pkg: bool = True,
-) -> tuple[bool | None, bool, set[str]]:
-    from workflow_shell import split_shell_segments
-
-    all_segs = [
-        seg for logical in shell_lines(cmd) for seg in split_shell_segments(logical)
-    ]
-    non_local_test_segs = [
-        seg
-        for seg in all_segs
-        if not LOCAL_STACK_E2E.search(" ".join(seg.tokens))
-        and segment_is_test_cmd(seg.tokens, wd, pkgs)
-    ]
-    has_test = bool(non_local_test_segs)
-    saw_local_stack = any(
-        LOCAL_STACK_E2E.search(" ".join(seg.tokens)) for seg in all_segs
-    )
-    if saw_local_stack and not has_test:
-        return False, True, set()
-    exported: dict[str, str] = {}
-    saw_local = False
-    all_cli_local = has_test
-    local_env_keys: set[str] = set()
-    for seg in all_segs:
-        seg_text = " ".join(seg.tokens)
-        if LOCAL_STACK_E2E.search(seg_text):
-            continue
-        if has_test and seg not in non_local_test_segs:
-            is_exp, seg_env = _segment_target_env(seg.tokens)
-            if is_exp:
-                exported.update(seg_env)
-            continue
-        verdict, from_cli, env_keys = _eval_target_segment(
-            seg.tokens,
-            seg_text,
-            wd,
-            step_env,
-            exported,
-            deploy_env,
-            pkgs,
-            expand_pkg=expand_pkg,
-        )
-        if verdict is True:
-            return True, False, set()
-        if not from_cli:
-            all_cli_local = False
-        if verdict is False:
-            saw_local = True
-            local_env_keys |= env_keys
-    return (False if saw_local else None), (saw_local and all_cli_local), local_env_keys
 
 
 def _local_overrides_config(cfg_code: str, local_env_keys: set[str]) -> bool:
@@ -741,35 +761,162 @@ def _local_overrides_config(cfg_code: str, local_env_keys: set[str]) -> bool:
     return any(key in val for val in base_vals for key in local_env_keys)
 
 
-def _step_is_hosted(
-    step: dict[object, object],
-    base_env: dict[str, str],
-    job_wd: str,
-    deploy_env: str,
+def _configs_scope(
+    cfgs: list[str], wd: str, texts: dict[str, str]
+) -> tuple[bool, set[str]]:
+    dirs: set[str] = set()
+    for cfg_name in cfgs:
+        dirs |= config_test_dirs(cfg_name, texts[cfg_name])
+    if not dirs and (norm_wd := norm_wd_key(wd)):
+        dirs.add(norm_wd)
+    return (not dirs), dirs
+
+
+def _hosted_for_configs(
+    cfgs: list[str],
+    wd: str,
+    verdict: bool | None,
+    local_env_keys: set[str],
     texts: dict[str, str],
-    pkgs: PkgInfo,
-) -> bool:
+) -> tuple[bool, bool, set[str]]:
+    if verdict is True:
+        return True, *_configs_scope(cfgs, wd, texts)
+    saw_local = verdict is False
+    hosted_cfgs = [
+        cfg_name
+        for cfg_name in cfgs
+        if config_is_hosted(cfg_code := strip_comments(cfg_name, texts[cfg_name]))
+        and (not saw_local or not _local_overrides_config(cfg_code, local_env_keys))
+    ]
+    if not hosted_cfgs:
+        return False, False, set()
+    return True, *_configs_scope(hosted_cfgs, wd, texts)
+
+
+def _pkg_segment_hosted(
+    seg_tokens: list[str],
+    wd: str,
+    pkg: tuple[str, str],
+    env_pair: tuple[dict[str, str], dict[str, str]],
+    ctx: _ScopeCtx,
+    *,
+    expand_make: bool,
+) -> tuple[bool, bool, set[str]]:
+    seg_text = " ".join(seg_tokens)
+    cli_verdict = _target_values_hosted(
+        [*TARGET_FLAG.findall(seg_text), *CYPRESS_CONFIG_URL.findall(seg_text)]
+    )
+    if cli_verdict is False:
+        return False, False, set()
+    outer_cfgs = _explicit_configs(seg_text, pkg[1], ctx.texts) or _explicit_configs(
+        seg_text, wd, ctx.texts
+    )
+    if cli_verdict is True:
+        cfgs = outer_cfgs or _cmd_configs(pkg[0], pkg[1], ctx.texts)
+        return True, *_configs_scope(cfgs, pkg[1], ctx.texts)
+    _, seg_env = _segment_target_env(seg_tokens)
+    eff_env = {**env_pair[0], **env_pair[1], **seg_env}
+    if outer_cfgs:
+        verdict, local_keys = _env_target_verdict(eff_env, ctx.deploy_env)
+        return _hosted_for_configs(outer_cfgs, pkg[1], verdict, local_keys, ctx.texts)
+    return _cmd_hosted_info(
+        pkg[0], pkg[1], eff_env, ctx, expand_pkg=False, expand_make=expand_make
+    )
+
+
+def _eval_segment_hosted(
+    seg_tokens: list[str],
+    wd: str,
+    env_pair: tuple[dict[str, str], dict[str, str]],
+    ctx: _ScopeCtx,
+    *,
+    expand_pkg: bool,
+    expand_make: bool,
+) -> tuple[bool, bool, set[str]]:
+    if expand_pkg and (pkg := _expanded_pkg_script(seg_tokens, wd, ctx.pkgs[0])):
+        return _pkg_segment_hosted(
+            seg_tokens, wd, pkg, env_pair, ctx, expand_make=expand_make
+        )
+    if expand_make and (recipe := _make_recipe_text(seg_tokens, wd, ctx.texts)):
+        _, seg_env = _segment_target_env(seg_tokens)
+        eff_env = {**env_pair[0], **env_pair[1], **seg_env}
+        return _cmd_hosted_info(
+            recipe[0], recipe[1], eff_env, ctx, expand_pkg=expand_pkg, expand_make=False
+        )
+    seg_text = " ".join(seg_tokens)
+    verdict, from_cli, local_env_keys = _segment_target_verdict(
+        seg_tokens, seg_text, env_pair[0], env_pair[1], ctx.deploy_env
+    )
+    if verdict is False and from_cli:
+        return False, False, set()
+    cfgs = _segment_configs(seg_tokens, seg_text, wd, ctx.texts)
+    return _hosted_for_configs(cfgs, wd, verdict, local_env_keys, ctx.texts)
+
+
+def _split_cmd_segs(
+    cmd: str, wd: str, pkgs: PkgInfo
+) -> tuple[list[list[str]], set[int], bool]:
+    from workflow_shell import split_shell_segments
+
+    all_segs: list[list[str]] = []
+    test_set: set[int] = set()
+    saw_local_stack = False
+    for logical in shell_lines(cmd):
+        for seg in split_shell_segments(logical):
+            idx = len(all_segs)
+            all_segs.append(seg.tokens)
+            if LOCAL_STACK_E2E.search(" ".join(seg.tokens)):
+                saw_local_stack = True
+            elif segment_is_test_cmd(seg.tokens, wd, pkgs):
+                test_set.add(idx)
+    return all_segs, test_set, saw_local_stack
+
+
+def _cmd_hosted_info(
+    cmd: str,
+    wd: str,
+    step_env: dict[str, str],
+    ctx: _ScopeCtx,
+    *,
+    expand_pkg: bool = True,
+    expand_make: bool = True,
+) -> tuple[bool, bool, set[str]]:
+    all_segs, test_set, saw_local_stack = _split_cmd_segs(cmd, wd, ctx.pkgs)
+    if saw_local_stack and not test_set:
+        return False, False, set()
+    exported: dict[str, str] = {}
+    any_hosted, hosted_all = False, False
+    hosted_dirs: set[str] = set()
+    for idx, tokens in enumerate(all_segs):
+        if LOCAL_STACK_E2E.search(" ".join(tokens)):
+            continue
+        if test_set and idx not in test_set:
+            is_exp, seg_env = _segment_target_env(tokens)
+            if is_exp:
+                exported.update(seg_env)
+            continue
+        is_h, all_h, dirs = _eval_segment_hosted(
+            tokens,
+            wd,
+            (step_env, exported),
+            ctx,
+            expand_pkg=expand_pkg,
+            expand_make=expand_make,
+        )
+        if is_h:
+            any_hosted, hosted_all = True, hosted_all or all_h
+            hosted_dirs |= dirs
+    return any_hosted, hosted_all, hosted_dirs
+
+
+def _step_hosted_info(
+    step: dict[object, object], base_env: dict[str, str], job_wd: str, ctx: _ScopeCtx
+) -> tuple[bool, bool, set[str]]:
     run = step.get("run")
     if not isinstance(run, str):
-        return False
+        return False, False, set()
     step_wd = step_working_dir(step, job_wd)
-    step_env = {**base_env, **str_env(step.get("env"))}
-    verdict, from_cli, local_env_keys = _cmd_targets_verdict(
-        run, step_wd, step_env, deploy_env, pkgs
-    )
-    if verdict is True:
-        return True
-    saw_local = verdict is False
-    if saw_local and from_cli:
-        return False
-    cmds = direct_pkg_cmds(run, step_wd, pkgs[0])
-    for cfg_name in _step_configs(cmds, texts):
-        cfg_code = strip_comments(cfg_name, texts[cfg_name])
-        if config_is_hosted(cfg_code) and (
-            not saw_local or not _local_overrides_config(cfg_code, local_env_keys)
-        ):
-            return True
-    return False
+    return _cmd_hosted_info(run, step_wd, {**base_env, **str_env(step.get("env"))}, ctx)
 
 
 def job_is_hosted_e2e(
@@ -805,17 +952,10 @@ def job_is_hosted_e2e(
         ):
             other_run_steps.append(s)
     base_env = {**str_env(workflow_env), **str_env(job.get("env"))}
-    deploy_env = _job_environment_name(job)
-    check_steps = test_steps or other_run_steps
-    if check_steps:
-        return any(
-            _step_is_hosted(s, base_env, job_wd, deploy_env, texts, pkgs)
-            for s in check_steps
-        )
-    targets = [val for key, val in base_env.items() if TARGET_KEY.search(key)]
-    if deploy_env:
-        targets.append(deploy_env)
-    return _target_values_hosted(targets) is True
+    ctx = _ScopeCtx(_job_environment_name(job), texts, pkgs)
+    if check_steps := test_steps or other_run_steps:
+        return any(_step_hosted_info(s, base_env, job_wd, ctx)[0] for s in check_steps)
+    return _env_target_verdict(base_env, ctx.deploy_env)[0] is True
 
 
 def job_hosted_scope(
@@ -825,30 +965,19 @@ def job_hosted_scope(
     texts: dict[str, str],
     pkgs: PkgInfo,
 ) -> tuple[bool, set[str]]:
-    pkg_cmds, _ = pkgs
     job_wd = defaults_working_dir(job) or workflow_wd
     base_env = {**str_env(workflow_env), **str_env(job.get("env"))}
-    deploy_env = _job_environment_name(job)
-    runs: list[tuple[str, str]] = []
-    for step in job_steps(job):
-        if (
-            step_runs_tests(step, job_wd, pkgs)
-            and isinstance(run := step.get("run"), str)
-            and _step_is_hosted(step, base_env, job_wd, deploy_env, texts, pkgs)
-        ):
-            runs.append((run, step_working_dir(step, job_wd)))
-    if not runs:
-        return True, set()
+    ctx = _ScopeCtx(_job_environment_name(job), texts, pkgs)
+    saw_hosted = False
     dirs: set[str] = set()
-    for run, wd in runs:
-        cmds = direct_pkg_cmds(run, wd, pkg_cmds)
-        step_dirs: set[str] = set()
-        for cfg_name in _step_configs(cmds, texts):
-            step_dirs |= config_test_dirs(cfg_name, texts[cfg_name])
-        norm_wd = norm_wd_key(wd)
-        if not step_dirs and norm_wd:
-            step_dirs.add(norm_wd)
-        if not step_dirs:
+    for step in job_steps(job):
+        if not step_runs_tests(step, job_wd, pkgs):
+            continue
+        is_h, all_h, step_dirs = _step_hosted_info(step, base_env, job_wd, ctx)
+        if not is_h:
+            continue
+        saw_hosted = True
+        if all_h:
             return True, set()
         dirs |= step_dirs
-    return False, dirs
+    return (True, set()) if not saw_hosted else (False, dirs)

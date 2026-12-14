@@ -415,19 +415,23 @@ def _conftest_fixtures(name: str, texts: dict[str, str]) -> dict[str, PyFixture]
 
 
 def _resolve_fixture_teardowns(
-    fname: str, fixtures: dict[str, PyFixture], seen: frozenset[str] = frozenset()
+    fname: str,
+    fixtures: dict[str, PyFixture],
+    seen: frozenset[str] = frozenset(),
+    *,
+    is_dep: bool = False,
 ) -> list[tuple[str, tuple[Span, ...], str, tuple[Span, ...], bool]]:
     fx = fixtures.get(fname)
     if fx is None or fname in seen:
         return []
     next_seen = seen | {fname}
     found: list[tuple[str, tuple[Span, ...], str, tuple[Span, ...], bool]] = (
-        [(fx.td_text, fx.td_spans, fx.origin, fx.origin_spans, fx.autouse)]
+        [(fx.td_text, fx.td_spans, fx.origin, fx.origin_spans, is_dep and fx.autouse)]
         if fx.td_text
         else []
     )
     for dep in fx.uses:
-        found.extend(_resolve_fixture_teardowns(dep, fixtures, next_seen))
+        found.extend(_resolve_fixture_teardowns(dep, fixtures, next_seen, is_dep=True))
     return found
 
 
@@ -564,14 +568,11 @@ def _fixture_pairs_for_fn(
     reg_name = _fixture_registered_name(node)
     explicit = set(used_fixtures(ctx.text, node)) - _parametrize_arg_names(node)
     autouse_only: set[str] = set()
-    pair_scope = fn_span
     if node.name not in active_map and reg_name not in active_map:
         explicit |= ctx.module_usefixtures | extra_usefixtures
         for fname, fx in active_map.items():
             if fx.autouse and fname not in explicit:
                 autouse_only.add(fname)
-    elif own_td := _fixture_teardown_spans(node, ctx.offsets):
-        pair_scope = (fn_span[0], own_td[0][0])
     pairs: list[AlwaysPair] = []
     for bucket, is_auto in ((explicit, False), (autouse_only, True)):
         bucket.discard(node.name)
@@ -582,16 +583,16 @@ def _fixture_pairs_for_fn(
                 td_spans,
                 origin,
                 origin_spans,
-                fx_auto,
+                dep_auto,
             ) in _resolve_fixture_teardowns(fname, active_map):
                 pairs.append(
                     AlwaysPair(
-                        pair_scope,
+                        fn_span,
                         td_spans,
                         td_text,
                         origin,
                         origin_spans,
-                        is_auto or fx_auto,
+                        is_auto or dep_auto,
                     )
                 )
     return pairs

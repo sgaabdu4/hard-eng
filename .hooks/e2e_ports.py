@@ -37,7 +37,7 @@ LOCAL_VAR_URL = re.compile(
     re.IGNORECASE,
 )
 PORT_PROP = re.compile(
-    r"""(?<![\w$])(['"]?)(?:port|(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT)\1\s*:\s*([^,\n};]+(?:\n[ \t]*[?:][^,\n};]+)*)"""
+    r"""(?<![\w$])(['"]?)(?:port|(?:E2E_|APP_|SERVER_|WEB_|DEV_)?PORT)\1\s*:\s*([^,\n};]+(?:\n[ \t]*(?:[?:]|&&|\|\|)[^,\n};]+)*)"""
 )
 SHORTHAND_PORT_PROP = re.compile(r"(?<=[{,\s])port(?=\s*[,}])")
 POS_PORT_LITERAL = re.compile(r"^['\"]?([1-9]\d{1,4})['\"]?$")
@@ -151,19 +151,15 @@ CONFIG_TEST_MATCH_RE = re.compile(
 QUOTED_GLOB_RE = re.compile(r"""(['"])([^'"\n]+)\1""")
 WEBSERVER_KEY_RE = re.compile(r"\bwebServer\s*:\s*([\[{])")
 E2E_SPEC_FILENAME = re.compile(r"\.e2e\.[^/]+$", re.IGNORECASE)
-E2E_WF_PORT_HINT = re.compile(
+E2E_WF_PREFILTER = re.compile(
     r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser|acceptance)(?:[^a-z]|$)",
-    re.IGNORECASE,
-)
-NON_E2E_SCRIPT_STEM = re.compile(
-    r"(?:^|[-_.])(?:deploy|release|report|publish|migrate)(?:$|[-_.])",
     re.IGNORECASE,
 )
 CONFIG_DIR_RE = re.compile(
     r"""\b(?:testDir\s*:\s*(['"])(?:\./)?([^'"\\]+)\1|specPattern\s*:\s*(['"])(?:\./)?([A-Za-z0-9_./-]+?)/\*)"""
 )
 PKG_E2E_CMD = re.compile(r"\b(?:playwright|cypress)\b", re.IGNORECASE)
-TERNARY_Q = re.compile(r"(?<!\?)\?(?!\?)")
+TERNARY_Q = re.compile(r"(?<!\?)\?(?![?.])")
 SHELL_VAR_BRACE = re.compile(r"\$\{[^}]*\}")
 SHELL_ECHO_LINE = re.compile(
     r"""^([ \t]*(?:echo|printf)\b)((?:"[^"\n`$]*"|'[^'\n]*'|[^\n;|&`$])*)""",
@@ -234,7 +230,7 @@ def _matches_test_glob(path: PurePosixPath, test_matches: set[tuple[str, str]]) 
             rel = PurePosixPath(posix[len(base) + 1 :])
         else:
             continue
-        if rel.match(pat.removeprefix("**/")):
+        if rel.match(pat.removeprefix("./").removeprefix("**/")):
             return True
     return False
 
@@ -279,6 +275,9 @@ def _is_stmt_boundary(text: str, index: int, pos: int) -> bool:
     if ch in (";", "}"):
         return True
     if ch == "\n":
+        next_line = text[index + 1 : pos].lstrip(" \t")
+        if next_line.startswith(("?", ":", "&&", "||")):
+            return False
         prev_start = text.rfind("\n", 0, index) + 1
         prev_line = text[prev_start:index].rstrip(" \t\r")
         return not prev_line or prev_line[-1] not in CONTINUATION_END
@@ -315,6 +314,11 @@ def _statement_prefix(text: str, pos: int) -> str:
     return segment
 
 
+def _env_port_cond(cond: str) -> bool:
+    parts = [part.strip() for part in cond.split("&&") if part.strip()]
+    return bool(parts) and all(ENV_PORT_VAR.search(part) for part in parts)
+
+
 def _has_env_guard(text: str, pos: int) -> bool:
     prefix = _statement_prefix(text, pos)
     if FREE_PORT_HELPER.search(prefix):
@@ -325,11 +329,7 @@ def _has_env_guard(text: str, pos: int) -> bool:
         cond = prefix[: last_q.start()]
         after_q = prefix[last_q.end() :]
         if ":" in after_q:
-            env_part = (
-                prefix
-                if ENV_PORT_VAR.search(cond) and "&&" not in cond
-                else after_q.rsplit(":", 1)[-1]
-            )
+            env_part = prefix if _env_port_cond(cond) else after_q.rsplit(":", 1)[-1]
         else:
             env_part = after_q
     else:
@@ -352,9 +352,7 @@ def _ternary_fixed_port(expr: str) -> str | None:
         return None
     if t_lit := POS_PORT_LITERAL.match(true_br.strip()):
         return t_lit[1]
-    if (f_lit := POS_PORT_LITERAL.match(false_br.strip())) and (
-        not ENV_PORT_VAR.search(cond) or "&&" in cond
-    ):
+    if (f_lit := POS_PORT_LITERAL.match(false_br.strip())) and not _env_port_cond(cond):
         return f_lit[1]
     return None
 
@@ -803,6 +801,21 @@ def _webserver_blocks(code: str) -> list[str]:
     return blocks
 
 
+def _collect_config_test_matches(
+    code: str, match_bases: list[str], test_matches: set[tuple[str, str]]
+) -> None:
+    for match in CONFIG_TEST_MATCH_RE.finditer(code):
+        globs = (
+            [m[2] for m in QUOTED_GLOB_RE.finditer(match[1])]
+            if match[1]
+            else [match[3]]
+        )
+        for glob in globs:
+            if glob and not glob.startswith("*/*") and "*" in glob:
+                for match_base in match_bases:
+                    test_matches.add((match_base, glob))
+
+
 def _collect_one_config_meta(
     name: str,
     text: str,
@@ -813,20 +826,14 @@ def _collect_one_config_meta(
 ) -> None:
     base = PurePosixPath(name).parent.as_posix()
     code = strip_comments(name, text)
+    match_bases: list[str] = []
     for match in CONFIG_DIR_RE.finditer(code):
         if raw_dir := match[2] or match[4]:
             normed = _norm_config_dir(base, raw_dir)
+            match_bases.append(normed)
             if normed != ".":
                 test_dirs.add(normed)
-    for match in CONFIG_TEST_MATCH_RE.finditer(code):
-        globs = (
-            [m[2] for m in QUOTED_GLOB_RE.finditer(match[1])]
-            if match[1]
-            else [match[3]]
-        )
-        for glob in globs:
-            if glob and not glob.startswith("*/*") and "*" in glob:
-                test_matches.add((base, glob))
+    _collect_config_test_matches(code, match_bases or [base], test_matches)
     for block in _webserver_blocks(code) or [code]:
         cwd_m = CONFIG_CWD_RE.search(block)
         target_dir = _norm_config_dir(base, cwd_m[2]) if cwd_m else base
@@ -890,7 +897,7 @@ def _config_targets(name: str, base: str, text: str, texts: dict[str, str]) -> s
 
 
 def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
-    if not E2E_WF_PORT_HINT.search(text):
+    if not E2E_WF_PREFILTER.search(text):
         return set()
     import yaml
 
@@ -909,7 +916,7 @@ def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
         if not isinstance(job, dict) or not isinstance(steps := job.get("steps"), list):
             continue
         job_body = {k: v for k, v in job.items() if k != "needs"}
-        if not E2E_WF_PORT_HINT.search(
+        if not E2E_WF_PREFILTER.search(
             f"{job_name} {json.dumps(job_body, default=str)}"
         ):
             continue
@@ -918,11 +925,7 @@ def _workflow_script_targets(text: str, texts: dict[str, str]) -> set[str]:
             if isinstance(step, dict) and isinstance(run := step.get("run"), str):
                 wd = step.get("working-directory")
                 base = wd.strip() if isinstance(wd, str) and wd.strip() else job_wd
-                found |= {
-                    target
-                    for target in _cmd_script_targets(run, base, texts)
-                    if not NON_E2E_SCRIPT_STEM.search(PurePosixPath(target).stem)
-                }
+                found |= _cmd_script_targets(run, base, texts)
     return found
 
 
@@ -937,10 +940,8 @@ def _file_targets(
         entries = _package_e2e_scripts(
             text, meta[0].get(base, set()), meta[1].get(base, [])
         )
-        return (
-            set().union(*(_cmd_script_targets(cmd, base, texts) for _, cmd in entries))
-            if entries
-            else set()
+        return set().union(
+            *(_cmd_script_targets(cmd, base, texts) for _, cmd in entries)
         )
     if is_e2e_config(path):
         return _config_targets(name, base, text, texts)
@@ -981,12 +982,8 @@ def _file_port_and_teardown_hits(
 def e2e_port_hits(texts: dict[str, str]) -> list[str]:
     """Fail when an E2E config or script hard-codes a localhost port or kills servers by port or name."""
     meta = _config_script_metadata(texts)
-    referenced: set[str] = (
-        set().union(
-            *(_file_targets(name, text, texts, meta) for name, text in texts.items())
-        )
-        if texts
-        else set()
+    referenced: set[str] = set().union(
+        *(_file_targets(name, text, texts, meta) for name, text in texts.items())
     )
     return [
         hit
