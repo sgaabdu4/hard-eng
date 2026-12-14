@@ -1,4 +1,4 @@
-"""Test-source inspection shared by plan_order and regression_red: grouped JS/Dart titles, loop-scoped template matching, inline Rust/Python boundaries, and Pin rows."""
+"""Test-source inspection shared by plan_order_full and regression_red: grouped JS/Dart titles, loop-scoped template matching, and inline Rust/Python boundaries."""
 
 from __future__ import annotations
 
@@ -7,23 +7,13 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import (
-    has_py_test,
-    py_non_test_dump,
-    splice_python_tests,
-)
+from py_test_boundaries import has_py_test, py_non_test_dump
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
-    from plan_order import Branch, OrderedRows
+    from plan_order import Branch
 
-__all__ = ["has_py_test", "splice_python_tests"]
-
-PIN_ROW = "- [ ] Pin:"
-PIN_FORM = (
-    f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
-    "`<test path>::<test>` and each file that the refactor changes"
-)
+__all__ = ["has_py_test"]
 
 RUST_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 RUST_OUTER_ATTR = re.compile(r"^\s*#\s*\[")
@@ -52,8 +42,16 @@ TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
         rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(group|test|testWidgets)({_MOD})\b"
     ),
 }
-FOR_LOOP_EXPR = re.compile(r"\bfor\s*\([^()]*\b(?:of|in)\s+([^);]+)\)")
-FOREACH_EXPR = re.compile(r"(\[[^\]]*\]|[A-Za-z_$][\w$.]*)\s*\.\s*forEach\s*\(")
+FOR_LOOP_EXPR = re.compile(
+    r"\bfor\s*\(\s*(?:(?:const|let|var|final)\s+)?([^()]*?)\s+\b(?:of|in)\s+([^);]+)\)"
+)
+FOREACH_EXPR = re.compile(
+    r"(\[[^\]]*\]|[A-Za-z_$][\w$.]*)\s*\.\s*forEach\s*\(\s*(?:async\s+)?(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))"
+)
+DESTRUCT_OBJ = re.compile(r"\{([^}]+)\}")
+DESTRUCT_ARR = re.compile(r"\[([^\]]+)\]")
+IDENT_RE = re.compile(r"^[A-Za-z_$][\w$]*$")
+ASI_CONT = ("=", ",", "+", "?", ":", "(", "[", "{", "&&", "||", "??")
 
 
 def _scan_regex_end(text: str, start: int) -> int | None:
@@ -267,32 +265,83 @@ def _resolve_var_init(prefix: str, var_name: str) -> str | None:
             depth = max(0, depth - 1)
         elif ch == ";" and depth == 0:
             return prefix[start:i]
+        elif ch == "\n" and depth == 0:
+            so_far = prefix[start:i].rstrip()
+            if so_far and not so_far.endswith(ASI_CONT):
+                return prefix[start:i]
         i += 1
     return prefix[start:]
 
 
-def _enclosing_loop_expr(prefix: str) -> str | None:
-    candidates: list[tuple[int, str]] = []
-    for pat in (FOR_LOOP_EXPR, FOREACH_EXPR):
-        for match in pat.finditer(prefix):
-            tail = prefix[match.end() :]
-            balance = tail.count("{") - tail.count("}")
-            if balance >= 0 and not (balance == 0 and "}" in tail):
-                candidates.append((match.start(), match.group(1).strip()))
-    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+def _parse_destruct_map(binding: str) -> tuple[dict[str, str], dict[str, int]]:
+    obj_map: dict[str, str] = {}
+    arr_map: dict[str, int] = {}
+    if match := DESTRUCT_OBJ.search(binding):
+        for raw in match.group(1).split(","):
+            part = raw.strip().lstrip(".")
+            if not part:
+                continue
+            if ":" in part:
+                prop, local = part.split(":", 1)
+                prop_name = prop.strip().strip("'\"")
+                local_name = local.strip().split("=", 1)[0].strip()
+            else:
+                prop_name = local_name = part.split("=", 1)[0].strip()
+            if IDENT_RE.match(local_name) and prop_name:
+                obj_map[local_name] = prop_name
+    elif amatch := DESTRUCT_ARR.search(binding):
+        for idx, raw in enumerate(amatch.group(1).split(",")):
+            local_name = raw.strip().lstrip(".").split("=", 1)[0].strip()
+            if IDENT_RE.match(local_name):
+                arr_map[local_name] = idx
+    return obj_map, arr_map
 
 
-def _template_scope_text(
-    text: str, span: tuple[int, int], table_arg: str | None
-) -> str | None:
-    prefix = text[: span[0]]
-    expr = table_arg.strip() if table_arg else _enclosing_loop_expr(prefix)
-    if not expr:
+def _enclosing_loop(
+    prefix: str,
+) -> tuple[str, dict[str, str], dict[str, int], str | None] | None:
+    candidates: list[tuple[int, str, str]] = []
+    for match in FOR_LOOP_EXPR.finditer(prefix):
+        tail = prefix[match.end() :]
+        balance = tail.count("{") - tail.count("}")
+        if balance >= 0 and not (balance == 0 and "}" in tail):
+            candidates.append((match.start(), match.group(2).strip(), match.group(1)))
+    for match in FOREACH_EXPR.finditer(prefix):
+        tail = prefix[match.end() :]
+        balance = tail.count("{") - tail.count("}")
+        if balance >= 0 and not (balance == 0 and "}" in tail):
+            binding = match.group(2) or match.group(3) or ""
+            candidates.append((match.start(), match.group(1).strip(), binding))
+    if not candidates:
         return None
+    _, expr, binding = max(candidates, key=lambda item: item[0])
+    obj_map, arr_map = _parse_destruct_map(binding)
+    b_clean = binding.strip()
+    loop_var = b_clean if IDENT_RE.match(b_clean) else None
+    return expr, obj_map, arr_map, loop_var
+
+
+def _template_scope(
+    text: str, span: tuple[int, int], table_arg: str | None
+) -> tuple[str | None, dict[str, str], dict[str, int], str | None]:
+    prefix = text[: span[0]]
+    obj_map: dict[str, str] = {}
+    arr_map: dict[str, int] = {}
+    loop_var: str | None = None
+    if table_arg:
+        expr = table_arg.strip()
+        after = text[span[1] : span[1] + 120]
+        if cb := re.search(r",\s*(?:async\s+)?\(([^)]*)\)\s*=>", after):
+            obj_map, arr_map = _parse_destruct_map(cb.group(1))
+    else:
+        loop = _enclosing_loop(prefix)
+        if loop is None:
+            return None, {}, {}, None
+        expr, obj_map, arr_map, loop_var = loop
     inner = expr.strip("() ")
-    if re.fullmatch(r"[A-Za-z_$][\w$]*", inner):
-        return _resolve_var_init(prefix, inner)
-    return expr
+    if IDENT_RE.match(inner):
+        return _resolve_var_init(prefix, inner), obj_map, arr_map, loop_var
+    return expr, obj_map, arr_map, loop_var
 
 
 INTERP_EXPR = re.compile(r"\$\{([^}]+)\}")
@@ -345,6 +394,110 @@ def _prop_pairs_present(scope: str, prop_pairs: list[tuple[str, str]]) -> bool:
     return all(_prop_cap_matches(scope, prop, cap) for prop, cap in prop_pairs)
 
 
+def _value_in_text(text: str, cap: str) -> bool:
+    return bool(
+        re.search(
+            rf"""(?:["'`]{re.escape(cap)}["'`]|(?<![\w$]){re.escape(cap)}(?![\w$]))""",
+            text,
+        )
+    )
+
+
+def _scan_array_row(inner: str, start: int) -> tuple[list[str], int]:
+    parts: list[str] = []
+    i, n, depth, seg = start + 1, len(inner), 1, start + 1
+    while i < n and depth > 0:
+        c = inner[i]
+        if c in "\"'`":
+            i = _scan_quoted_end(inner, i, c)
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                parts.append(inner[seg:i])
+                return parts, i + 1
+        elif c == "," and depth == 1:
+            parts.append(inner[seg:i])
+            seg = i + 1
+        i += 1
+    return parts, i
+
+
+def _array_rows(scope: str) -> list[list[str]]:
+    inner = scope.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    rows: list[list[str]] = []
+    i, n = 0, len(inner)
+    while i < n:
+        ch = inner[i]
+        if ch in "\"'`":
+            i = _scan_quoted_end(inner, i, ch)
+        elif ch == "[":
+            row, i = _scan_array_row(inner, i)
+            rows.append(row)
+        else:
+            i += 1
+    return rows
+
+
+def _arr_pairs_present(scope: str, arr_pairs: list[tuple[int, str]]) -> bool:
+    rows = _array_rows(scope)
+    return bool(rows) and any(
+        all(idx < len(r) and _value_in_text(r[idx], cap) for idx, cap in arr_pairs)
+        for r in rows
+    )
+
+
+def _standalone_cap_matches(prefix: str, expr: str, cap: str) -> bool:
+    name = expr.strip()
+    if m := PROP_ACCESS.search(name):
+        base = name[: m.start()].strip()
+        if not IDENT_RE.match(base):
+            return False
+        init = _resolve_var_init(prefix, base)
+        return init is not None and _prop_cap_matches(
+            init, m.group(1) or m.group(2), cap
+        )
+    if not IDENT_RE.match(name):
+        return False
+    init = _resolve_var_init(prefix, name)
+    return init is not None and _value_in_text(init, cap)
+
+
+def _classify_loop_cap(
+    prefix: str,
+    clean: str,
+    cap: str,
+    destr: dict[str, str],
+    arr_destr: dict[str, int],
+    loop_var: str | None,
+) -> tuple[str, object] | None:
+    if (m := PROP_ACCESS.search(clean)) is not None:
+        base = clean[: m.start()].strip()
+        if (
+            loop_var is not None
+            and base != loop_var
+            and IDENT_RE.match(base)
+            and _resolve_var_init(prefix, base) is not None
+        ):
+            return ("ok", None) if _standalone_cap_matches(prefix, clean, cap) else None
+        return ("prop", (m.group(1) or m.group(2), cap))
+    if clean in destr:
+        return ("prop", (destr[clean], cap))
+    if clean in arr_destr:
+        return ("arr", (arr_destr[clean], cap))
+    if (
+        clean != loop_var
+        and IDENT_RE.match(clean)
+        and _resolve_var_init(prefix, clean) is not None
+    ):
+        return ("ok", None) if _standalone_cap_matches(prefix, clean, cap) else None
+    return ("plain", cap)
+
+
 def _caps_present(
     text: str,
     span: tuple[int, int],
@@ -352,27 +505,39 @@ def _caps_present(
     exprs: list[str],
     caps: list[str],
 ) -> bool:
-    scope = _template_scope_text(text, span, table_arg)
+    prefix = text[: span[0]]
+    scope, destr, arr_destr, loop_var = _template_scope(text, span, table_arg)
     if scope is None:
-        return False
+        return (
+            False
+            if table_arg
+            else all(
+                _standalone_cap_matches(prefix, e, c)
+                for e, c in zip(exprs, caps, strict=False)
+                if c
+            )
+        )
     prop_pairs: list[tuple[str, str]] = []
+    arr_pairs: list[tuple[int, str]] = []
     plain_caps: list[str] = []
     for expr, cap in zip(exprs, caps, strict=False):
         if not cap:
             continue
-        if (m := PROP_ACCESS.search(expr.strip())) is not None:
-            prop_pairs.append((m.group(1) or m.group(2), cap))
-        else:
-            plain_caps.append(cap)
+        res = _classify_loop_cap(prefix, expr.strip(), cap, destr, arr_destr, loop_var)
+        if res is None:
+            return False
+        kind, payload = res
+        if kind == "prop" and isinstance(payload, tuple):
+            prop_pairs.append(payload)
+        elif kind == "arr" and isinstance(payload, tuple):
+            arr_pairs.append(payload)
+        elif kind == "plain" and isinstance(payload, str):
+            plain_caps.append(payload)
     if prop_pairs and not _prop_pairs_present(scope, prop_pairs):
         return False
-    return all(
-        re.search(
-            rf"""(?:["'`]{re.escape(cap)}["'`]|(?<![\w$]){re.escape(cap)}(?![\w$]))""",
-            scope,
-        )
-        for cap in plain_caps
-    )
+    if arr_pairs and not _arr_pairs_present(scope, arr_pairs):
+        return False
+    return all(_value_in_text(scope, cap) for cap in plain_caps)
 
 
 def _title_matches(
@@ -546,105 +711,3 @@ def test_only_commit(root: Path, sha: str, path: str, names: set[str]) -> bool:
     before = plan_order._held(root, f"{sha}^", path) or ""
     after = plan_order._held(root, sha, path) or ""
     return same_non_test_code(path, before, after, names)
-
-
-def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
-    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
-        return None
-    norm = PurePosixPath(raw).as_posix()
-    return norm if (norm in changed or (root / norm).is_file()) else None
-
-
-def full_ordered_rows(
-    sections: dict[str, str],
-    label: str,
-    keep_file: Callable[[str], str | None] | None = None,
-) -> tuple[list[tuple[str, str, str, frozenset[str]]], bool]:
-    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized paths."""
-    import plan_order
-
-    found: list[tuple[str, str, str, frozenset[str]]] = []
-    bad = False
-    keep = keep_file or (
-        lambda w: plan_order._norm_path(w) if w and not w.isspace() else None
-    )
-    for rest in plan_order.CHECKBOX_REST.findall(
-        sections.get("Acceptance + steps", "")
-    ):
-        if not rest.strip().startswith(label):
-            continue
-        tests = row_references(rest)
-        files = frozenset(
-            norm
-            for word in rest.split("`")[1::2]
-            if "::" not in word and (norm := keep(word)) is not None
-        )
-        if not tests or not files:
-            bad = True
-            continue
-        found += [(path, leaf, node, files) for path, leaf, node in tests]
-    return found, bad
-
-
-def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows | None:
-    """Each `Pin:` row's test and refactored repository files; None when the plan has no `Pin:` row."""
-    import plan_order
-
-    rows, bad = plan_order.ordered_rows(
-        sections, "Pin:", keep_file=lambda raw: _is_repo_file(root, changed, raw)
-    )
-    return (rows, bad) if rows or bad else None
-
-
-def row_references(rest: str) -> list[tuple[str, str, str]]:
-    """Normalized `(path, leaf_name, raw_node)` for each backticked `path::...` reference on one row."""
-    import plan_order
-
-    by_pair: dict[tuple[str, str], list[str]] = {}
-    for token in rest.split("`")[1::2]:
-        raw_path, sep, raw_node = token.partition("::")
-        if sep and raw_path and not any(ch.isspace() for ch in raw_path):
-            leaf = raw_node.rsplit("::", 1)[-1].split("[", 1)[0]
-            by_pair.setdefault((plan_order._norm_path(raw_path), leaf), []).append(
-                raw_node
-            )
-    return [
-        (
-            norm := plan_order._norm_path(path),
-            leaf,
-            (by_pair.get((norm, leaf)) or [leaf]).pop(0),
-        )
-        for path, leaf in plan_order.line_references(rest)
-    ]
-
-
-def unresolved_param_problem(
-    root: Path, plan: str, kind: str, path: str, node: str
-) -> str | None:
-    """Refusal when a Python parametrized test node uses dynamic parametrization that history cannot prove."""
-    if not (path.endswith(".py") and "[" in node):
-        return None
-    from py_test_boundaries import py_case_unresolvable
-
-    head_file = root / path
-    if head_file.is_file() and py_case_unresolvable(
-        head_file.read_text(errors="replace"), node
-    ):
-        return (
-            f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
-            "that cannot be resolved from history; use static values or explicit ids"
-        )
-    return None
-
-
-def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
-    """A Pin row names a pin test that lands before the first commit changing any file the row names."""
-    import plan_order
-
-    problems: list[str] = []
-    for plan, (rows, bad) in pin_rows.items():
-        if bad:
-            problems.append(f"{plan}: a Pin row needs an acceptance row {PIN_FORM}")
-            continue
-        problems += plan_order.row_order_problems(branch, plan, rows, "pin")[0]
-    return problems

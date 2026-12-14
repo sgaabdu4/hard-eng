@@ -16,11 +16,12 @@ from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, write
 from test_regression_red import (
-    RAN_ROOT,
+    PY_REPORT,
     _fix_plan,
     _ordered_red,
     _python_group,
     _stub_finish_check,
+    _write_py_report,
 )
 
 
@@ -57,7 +58,8 @@ def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
         "def test_h(want: int) -> None:\n    assert helper() == want\n",
     )
     commit(repository, "parametrize inline test with new import")
-    assert _ordered_red(repository, base, [_python_group()], ran=RAN_ROOT) == []
+    _write_py_report(repository, "tests/mod.py", ["test_h[1]"])
+    assert _ordered_red(repository, base, [_python_group()]) == []
     write(
         repository,
         "tests/mod.py",
@@ -66,7 +68,8 @@ def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
         "def test_h(want: int) -> None:\n    assert helper() >= want\n",
     )
     commit(repository, "accidentally weaken inline test")
-    assert _ordered_red(repository, base, [_python_group()], ran=RAN_ROOT) == [
+    _write_py_report(repository, "tests/mod.py", ["test_h[0]"])
+    assert _ordered_red(repository, base, [_python_group()]) == [
         f"`tests/mod.py::test_h` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
 
@@ -131,7 +134,12 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
             "checks": [
                 cast(
                     Gate,
-                    {"name": "js-tests", "role": "tests", "command": ["bun", "test"]},
+                    {
+                        "name": "js-tests",
+                        "role": "tests",
+                        "command": ["bun", "test"],
+                        "report": {"type": "lcov-tests", "tests": "bun.xml"},
+                    },
                 )
             ],
         },
@@ -150,12 +158,21 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
     )
     sub_pre = commit(repository, "child weak test")
     write(repository, "sub/src/m.py", "V = 1\n")
-    commit(repository, "child fix")
+    fix_sha = commit(repository, "child fix")
 
-    owner = regression_red._owner_for(
-        "tests/calc.test.ts", regression_red._all_test_groups(full)
+    import plan_order
+
+    (repository / "bun.xml").write_text(
+        '<testsuite file="tests/calc.test.ts">'
+        '<testcase name="works" file="tests/calc.test.ts"/></testsuite>\n'
     )
-    assert owner is not None and owner[0]["language"] == "javascript"
+    js_cand = plan_order.RegressionCandidate(
+        "tests/calc.test.ts", "works", "works", frozenset({"web/a.ts"}), fix_sha
+    )
+    js_targets = regression_red._targets(
+        repository, sub_base, full, [], None, None, candidates=[js_cand]
+    )
+    assert len(js_targets) == 1 and js_targets[0].group["language"] == "javascript"
 
     write(
         repository,
@@ -164,7 +181,7 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
     )
     assert (
         regression_red.regression_red_problems(
-            repository, sub_base, [root_py], shard="rest", ran={"./tests": False}
+            repository, sub_base, [root_py], shard="rest"
         )
         == []
     )
@@ -173,20 +190,9 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
     s1_dir = shards.shard_folder(repository, "1", sub_py_shard1)
     s1_dir.mkdir(parents=True, exist_ok=True)
     (s1_dir / "shard-files.txt").write_text("tests/test_z.py\n")
-    shard1 = _ordered_red(
-        repository,
-        sub_base,
-        [sub_py_shard1],
-        shard="1",
-        ran={"sub/tests@shard": False},
-    )
-    shard2 = _ordered_red(
-        repository,
-        sub_base,
-        [sub_py_shard2],
-        shard="2",
-        ran={"sub/tests@shard": False},
-    )
+    _write_py_report(repository, "sub/tests/test_z.py", ["test_v"], pkg="sub", part="1")
+    shard1 = _ordered_red(repository, sub_base, [sub_py_shard1], shard="1")
+    shard2 = _ordered_red(repository, sub_base, [sub_py_shard2], shard="2")
     assert shard2 == []
     assert shard1 == [
         f"`sub/tests/test_z.py::test_v` passes on the code before the fix at `{sub_pre[:12]}`; it does not reproduce the bug."
@@ -419,7 +425,6 @@ def test_round4_inline_class_setup_and_shard_first_only(
     repository: Path,
 ) -> None:
     import shards
-    import test_boundaries
 
     pre_src = (
         "def calc(x: int) -> int:\n    return x\n\n"
@@ -435,7 +440,9 @@ def test_round4_inline_class_setup_and_shard_first_only(
         "    def test_tax(self, x: int) -> None:\n"
         "        assert calc(x) == 2\n"
     )
-    spliced = test_boundaries.splice_python_tests(
+    import py_test_splice
+
+    spliced = py_test_splice.splice_python_tests(
         pre_src, head_src, {"TestTotals::test_tax"}
     )
     assert spliced is not None
@@ -463,26 +470,10 @@ def test_round4_inline_class_setup_and_shard_first_only(
     commit(repository, "add reg test b")
     write(repository, "app.py", "def v() -> int:\n    return 2\n")
     commit(repository, "fix app")
-    py_gate1 = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": ["pytest"],
-            "shards": 2,
-            "part": "1",
-        },
-    )
-    py_gate2 = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": ["pytest"],
-            "shards": 2,
-            "part": "2",
-        },
-    )
+    py_gate1 = _python_group(part="1", cmd=["pytest"])["checks"][0]
+    py_gate1["shards"] = 2
+    py_gate2 = _python_group(part="2", cmd=["pytest"])["checks"][0]
+    py_gate2["shards"] = 2
     g1 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate1]})
     g2 = cast(Group, {"path": ".", "language": "python", "checks": [py_gate2]})
     write(
@@ -491,13 +482,9 @@ def test_round4_inline_class_setup_and_shard_first_only(
     s1_dir = shards.shard_folder(repository, "1", g1)
     s1_dir.mkdir(parents=True, exist_ok=True)
     (s1_dir / "shard-files.txt").write_text("tests/test_b.py\n")
-    assert (
-        _ordered_red(repository, base, [g2], shard="2", ran={"./tests@shard": False})
-        == []
-    )
-    shard1 = _ordered_red(
-        repository, base, [g1], shard="1", ran={"./tests@shard": False}
-    )
+    _write_py_report(repository, "tests/test_b.py", ["test_v"], part="1")
+    assert _ordered_red(repository, base, [g2], shard="2") == []
+    shard1 = _ordered_red(repository, base, [g1], shard="1")
     assert len(shard1) == 1 and "passes on the code before the fix" in shard1[0]
 
 
@@ -734,8 +721,6 @@ def test_round4_submodule_checkout_and_xcode_cleanup(
 
 
 def test_round5_inline_setup_method_and_qualified_scope() -> None:
-    import test_boundaries
-
     pre_src = (
         "def calc(x: int) -> int:\n    return x\n\n"
         "class TestTotals:\n"
@@ -757,7 +742,9 @@ def test_round5_inline_setup_method_and_qualified_scope() -> None:
         "    def test_tax(self) -> None:\n"
         "        assert False\n"
     )
-    spliced = test_boundaries.splice_python_tests(
+    import py_test_splice
+
+    spliced = py_test_splice.splice_python_tests(
         pre_src, head_src, {"TestTotals::test_tax"}
     )
     assert spliced is not None
@@ -830,7 +817,13 @@ def test_round5_python_config_shell_env_uv_rel_and_gate_routing(
     assert "-qq" not in exp_built[0][2]
 
     unit_gate = cast(
-        Gate, {"name": "unit", "role": "tests", "command": ["pytest", "tests/unit"]}
+        Gate,
+        {
+            "name": "unit",
+            "role": "tests",
+            "command": ["pytest", "tests/unit"],
+            "report": {"type": "python-tests", "tests": "unit.xml"},
+        },
     )
     int_gate = cast(
         Gate,
@@ -838,16 +831,18 @@ def test_round5_python_config_shell_env_uv_rel_and_gate_routing(
             "name": "integration",
             "role": "tests",
             "command": ["pytest", "tests/integration"],
+            "report": {"type": "python-tests", "tests": "int.xml"},
         },
     )
     multi_group = cast(
         Group, {"path": ".", "language": "python", "checks": [unit_gate, int_gate]}
     )
-    picked = regression_red._owner_for(
+    picked = regression_red._ranked_owners(
         "tests/integration/test_api.py",
         regression_red._all_test_groups([multi_group]),
+        root,
     )
-    assert picked is not None and picked[1]["name"] == "integration"
+    assert picked and picked[0][1]["name"] == "integration"
 
 
 def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
@@ -954,7 +949,13 @@ def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
     write(repository, "tests/conftest.py", "raise RuntimeError('local untracked')\n")
 
     qq_gate = cast(
-        Gate, {"name": "tests", "role": "tests", "command": ["pytest", "-qq"]}
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["pytest", "-qq"],
+            "report": {"type": "python-tests", "tests": PY_REPORT},
+        },
     )
     qq_group = cast(Group, {"path": ".", "language": "python", "checks": [qq_gate]})
     write(
@@ -962,7 +963,8 @@ def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
         "hard-eng.gates.json",
         json.dumps({"packages": [qq_group], "shared": []}),
     )
-    probs = _ordered_red(repository, base, [qq_group], ran={"./tests": False})
+    _write_py_report(repository, "tests/test_a.py", ["test_weak"])
+    probs = _ordered_red(repository, base, [qq_group])
     assert probs == [
         f"`tests/test_a.py::test_weak` passes on the code before the fix at `{pre_sha[:12]}`; it does not reproduce the bug."
     ]

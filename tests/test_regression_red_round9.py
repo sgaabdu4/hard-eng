@@ -43,25 +43,48 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
     dart_group = cast(
         Group, {"path": "dart_pkg", "language": "dart", "checks": [dart_gate]}
     )
-    assert regression_red._head_test_proven(
+    import regression_reports
+
+    assert regression_reports.head_test_proven(
         root, dart_group, dart_gate, "dart_pkg/test/tax_test.dart", "computes tax"
     )
 
-    (root / "ios").mkdir(parents=True)
-    (root / "ios/xcode-tests.json").write_text(
-        json.dumps({"result": "Passed", "passedTests": 3, "failedTests": 0})
+    (root / "ios/Tests").mkdir(parents=True)
+    (root / "ios/Tests/TaxTests.swift").write_text(
+        "class TaxTests { func testTax() {} }\n"
     )
+    xc_payload = {
+        "result": "Passed",
+        "passedTests": 3,
+        "failedTests": 0,
+        "testNodes": [
+            {
+                "name": "TaxTests",
+                "nodeType": "Test Suite",
+                "children": [
+                    {
+                        "name": "testTax()",
+                        "nodeIdentifier": "TaxTests/testTax()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    }
+                ],
+            }
+        ],
+    }
+    (root / "ios/xc-summary.json").write_text(json.dumps(xc_payload))
+    xc_report = {"type": "xcode-tests", "tests": "xc-summary.json"}
     xc_gate = cast(
         Gate,
         {
-            "name": "tests",
+            "name": "ios-tests",
             "role": "tests",
             "command": ["xcodebuild", "test"],
-            "report": {"type": "xcode-tests", "tests": "xcode-tests.json"},
+            "report": xc_report,
         },
     )
     xc_group = cast(Group, {"path": "ios", "language": "swift", "checks": [xc_gate]})
-    assert regression_red._head_test_proven(
+    assert regression_reports.head_test_proven(
         root, xc_group, xc_gate, "ios/Tests/TaxTests.swift", "testTax"
     )
 
@@ -80,11 +103,11 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
         },
     )
     py_group = cast(Group, {"path": "py", "language": "python", "checks": [py_gate]})
-    assert not regression_red._head_test_proven(
+    assert not regression_reports.head_test_proven(
         root, py_group, py_gate, "py/tests/test_tax.py", "test_total[cash]"
     )
     (root / "py/junit.xml").unlink()
-    assert not regression_red._head_test_proven(
+    assert not regression_reports.head_test_proven(
         root, py_group, py_gate, "py/tests/test_tax.py", "test_total[coupon]"
     )
 
@@ -108,7 +131,7 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
         },
     )
     sh_group = cast(Group, {"path": "app", "language": "python", "checks": [sh_gate]})
-    assert regression_red._head_test_proven(
+    assert regression_reports.head_test_proven(
         root, sh_group, sh_gate, "app/tests/test_nested.py", "test_ok"
     )
 
@@ -178,7 +201,6 @@ def test_r9_multi_bun_owner_mixed_pytest_no_probe_and_language_scope(
         [w_grp],
         [],
         None,
-        {"web/unit": False, "web/integration": False},
         None,
         candidates=[cand],
     )
@@ -293,7 +315,7 @@ def test_r9_interp_object_prop_fixture_params_moved_class_and_module_data(
     assert test_boundaries.test_only_commit(
         repository, pin_sha, "src/inline.py", {"test_calc"}
     )
-    from py_test_boundaries import splice_python_tests
+    from py_test_splice import splice_python_tests
 
     pre_src = "def calc(x: int) -> int:\n    return x + 1\n"
     head_src = (repository / "src/inline.py").read_text()

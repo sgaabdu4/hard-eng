@@ -192,8 +192,26 @@ def setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
                 for p in _flag_values(tokens[idx + 1 :], PYTEST_CONFIG_FLAGS)
             )
     elif lang == "dart":
+        wrapped = _is_shell_wrapper(gate["command"])
+        dart_env: dict[str, str] = {}
         for seg in shell_segments(gate["command"]):
-            entries.extend((root_pkg, p) for p in _flag_values(seg, DART_FILE_FLAGS))
+            pref, unsets, toks = _split_env_prefix_full(seg)
+            if not toks:
+                _assign_expanded(dart_env, pref, root_pkg, os.environ, root)
+                continue
+            if toks[0] == "export":
+                _apply_shell_export(dart_env, toks, root_pkg, os.environ, root)
+                continue
+            seg_env = {k: v for k, v in dart_env.items() if k not in unsets}
+            _assign_expanded(seg_env, pref, root_pkg, os.environ, root)
+            lookup = {**os.environ, **seg_env}
+            entries.extend(
+                (
+                    root_pkg,
+                    _expand_shell_value(p, root_pkg, lookup, root) if wrapped else p,
+                )
+                for p in _flag_values(seg, DART_FILE_FLAGS)
+            )
     paths: set[str] = set()
     root_resolved = root.resolve()
     for base_dir, raw in entries:
@@ -870,7 +888,7 @@ def build_run(
     if lang == "javascript":
         return bun_command(root, tree, root_pkg, gate, test_path, test_name)
     if lang == "dart":
-        return dart_command(root_pkg, work_pkg, gate, rel, test_name)
+        return dart_command(root_pkg, work_pkg, gate, rel, test_name, tree=tree)
     if lang == "swift":
         built = swift_command(
             root_pkg,

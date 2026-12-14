@@ -12,7 +12,9 @@ from test_plan_order import FIX, PLAN, TEST, fix_plan, pin_plan, write
 
 
 def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     write(repository, FIX, "TOTAL = 0\n")
     base = commit(repository, "start")
@@ -28,12 +30,14 @@ def test_push_cache_does_not_hide_late_pin_and_mutation_still_enforces(
     change_size.judged_stage(repository, base, "Ready", quick=False)
 
     monkeypatch.delenv("HARD_ENG_PUSH_REF")
+    assert regression_red.check_regressions(repository, base, [], [], None) is True
+    assert f"pin first — `{TEST}::test_tax_pin`" in capsys.readouterr().out
     with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
-        change_size.judged_stage(repository, base, "Ready", quick=False)
+        plan_order.order_problem(repository, base)
 
     monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
     with pytest.raises(ValueError, match=f"pin first — `{TEST}::test_tax_pin`"):
-        change_size.judged_stage(repository, base, "Ready", quick=False)
+        plan_order.order_problem(repository, base)
 
 
 def test_inline_rust_and_python_test_boundaries(repository: Path) -> None:
@@ -433,14 +437,17 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
     )
     base = commit(repository, "round5 base")
 
-    # 1. Full branch_cache pass satisfies push, while push-only does not satisfy load_full
+    # 1. Push-only branch_cache pass triggers full order check and writes .full cache in regression_red
+    import regression_red
+
     full_key = branch_cache.state_key(repository, base, [])
     assert full_key is not None
     branch_cache.remember(full_key)
     assert branch_cache.passed(full_key) is True
-    assert branch_cache.load_full(full_key, repository, base) is False
-    branch_cache.save_full(full_key, repository, base)
-    assert branch_cache.load_full(full_key, repository, base) is True
+    full_marker = full_key[0].with_name(full_key[1] + ".full")
+    assert not full_marker.exists()
+    cands, err = regression_red._full_order_candidates(repository, base)
+    assert cands == [] and err is None and full_marker.is_file()
     assert branch_cache.passed(full_key) is True
 
     # 2. Module-level CASES variable in parametrize
@@ -512,8 +519,6 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
 def test_round6_template_vs_literal_class_cases_and_multiline_class_setup(
     repository: Path,
 ) -> None:
-    import test_boundaries
-
     write(repository, "src/tax.ts", "export const x = 0;\n")
     write(
         repository,
@@ -582,7 +587,9 @@ def test_round6_template_vs_literal_class_cases_and_multiline_class_setup(
         "    def setup_method(self) -> None:\n        self.v = 1\n"
         "    def test_tax(self) -> None:\n        assert self.v == 1\n"
     )
-    spliced = test_boundaries.splice_python_tests(
+    import py_test_splice
+
+    spliced = py_test_splice.splice_python_tests(
         pre_ml, head_ml, {"TestTotals::test_tax"}
     )
     assert spliced is not None
@@ -629,10 +636,10 @@ def test_round6_shell_quoting_cfg_cd_routing_pbxgroup_untracked_and_push_partial
         },
     )
     multi = cast(Group, {"path": ".", "language": "python", "checks": [u_gate, i_gate]})
-    owned = regression_red._owner_for(
+    owned = regression_red._ranked_owners(
         "app/tests/integration/test_a.py", [(multi, u_gate), (multi, i_gate)], root
     )
-    assert owned is not None and owned[1]["name"] == "int"
+    assert owned and owned[0][1]["name"] == "int"
 
     cfg_gate = cast(
         Gate,

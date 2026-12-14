@@ -1,13 +1,22 @@
 """HEAD test-report proof and pre-fix red-run verdict parsing across Python, Bun, Dart, and Swift (#1106)."""
 
 import json
+import os
+import subprocess
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from dart_test_report import dart_event_lines, dart_events
 from gate_config import Gate, Group
 from regression_commands import _rel_to
 from regression_js_dart import _resolve_grouped_title
+from regression_shell import (
+    expand_shell_value,
+    is_shell_wrapper,
+    shell_segments,
+)
+from regression_swift import _swift_declaring_class, xcode_bundle_arg
 from reports import junit_root
 from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
@@ -40,11 +49,12 @@ def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool
 
 def _py_mod_match(cn: str, mods: set[str], stem: str, cls_part: str | None) -> bool:
     if cls_part is not None:
-        if cn == cls_part:
+        cls_dot = cls_part.replace("::", ".")
+        if cn == cls_dot:
             return True
-        if not cn.endswith(f".{cls_part}"):
+        if not cn.endswith(f".{cls_dot}"):
             return False
-        mod = cn.removesuffix(f".{cls_part}")
+        mod = cn.removesuffix(f".{cls_dot}")
         return (
             mod in mods
             or mod == stem
@@ -60,39 +70,82 @@ def _py_mod_match(cn: str, mods: set[str], stem: str, cls_part: str | None) -> b
     )
 
 
-def _py_junit_proven(xml_root: ET.Element, rel: str, test_path: str, node: str) -> bool:
-    cls_part, case_name = node.split("::", 1) if "::" in node else (None, node)
+def _extract_py_class(cn: str, mods: set[str], stem: str) -> str | None:
+    if not cn:
+        return None
+    for m in sorted(mods, key=len, reverse=True):
+        if cn == m or cn.endswith(f".{m}"):
+            return None
+        if cn.startswith(f"{m}."):
+            return cn.removeprefix(f"{m}.")
+        marker = f".{m}."
+        if marker in cn:
+            return cn.split(marker, 1)[1]
+    if cn.startswith(f"{stem}."):
+        return cn.removeprefix(f"{stem}.")
+    stem_marker = f".{stem}."
+    if stem_marker in cn:
+        return cn.rsplit(stem_marker, 1)[1]
+    return None
+
+
+def _py_case_matches(
+    elem: ET.Element,
+    rel: str,
+    test_path: str,
+    mods: set[str],
+    stem: str,
+    cls_part: str | None,
+    case_name: str,
+) -> bool:
+    nm = elem.get("name") or ""
+    if "[" in case_name:
+        if nm != case_name:
+            return False
+    elif nm != case_name and not nm.startswith(f"{case_name}["):
+        return False
+    f_attr = (elem.get("file") or "").replace("\\", "/")
+    if (
+        f_attr
+        and f_attr not in {rel, test_path}
+        and not test_path.endswith(f"/{f_attr}")
+    ):
+        return False
+    cn = (elem.get("classname") or "").replace("/", ".")
+    return _py_mod_match(cn, mods, stem, cls_part)
+
+
+def _py_junit_resolve(
+    xml_root: ET.Element, rel: str, test_path: str, node: str
+) -> str | None:
+    cls_part, case_name = node.rsplit("::", 1) if "::" in node else (None, node)
     mods = {
         PurePosixPath(p).with_suffix("").as_posix().replace("/", ".")
         for p in (rel, test_path)
     }
     stem = PurePosixPath(rel).stem
-    exact_param = "[" in case_name
-    matched: list[ET.Element] = []
-    for elem in xml_root.findall(".//testcase"):
-        nm = elem.get("name") or ""
-        if exact_param:
-            if nm != case_name:
-                continue
-        elif nm != case_name and not nm.startswith(f"{case_name}["):
-            continue
-        f_attr = (elem.get("file") or "").replace("\\", "/")
-        if (
-            f_attr
-            and f_attr not in {rel, test_path}
-            and not test_path.endswith(f"/{f_attr}")
-        ):
-            continue
-        cn = (elem.get("classname") or "").replace("/", ".")
-        if not _py_mod_match(cn, mods, stem, cls_part):
-            continue
-        matched.append(elem)
-    return bool(matched) and all(
+    matched = [
+        elem
+        for elem in xml_root.findall(".//testcase")
+        if _py_case_matches(elem, rel, test_path, mods, stem, cls_part, case_name)
+    ]
+    if not matched or not all(
         c.find("failure") is None
         and c.find("error") is None
         and c.find("skipped") is None
         for c in matched
-    )
+    ):
+        return None
+    if cls_part is None:
+        classes = {
+            _extract_py_class((c.get("classname") or "").replace("/", "."), mods, stem)
+            for c in matched
+        }
+        if len(classes) == 1 and (only := next(iter(classes))) is not None:
+            return f"{only.replace('.', '::')}::{node}"
+        if len(classes) > 1 and None not in classes:
+            return None
+    return node
 
 
 def _path_matches_attr(attr: str, rel: str, test_path: str) -> bool:
@@ -102,18 +155,50 @@ def _path_matches_attr(attr: str, rel: str, test_path: str) -> bool:
     return (
         norm in {rel, test_path}
         or test_path.endswith(f"/{norm}")
-        or norm.endswith(f"/{rel}")
+        or norm.endswith((f"/{rel}", f"/{test_path}"))
     )
+
+
+def _junit_case_matches(
+    lang: str | None,
+    nm: str,
+    cn: str,
+    exact: str,
+    leaf: str,
+    swift_cls: str | None,
+) -> bool:
+    if lang == "javascript":
+        if not cn:
+            return nm == exact
+        parts = [p.strip() for p in cn.split(">") if p.strip()]
+        cands = {
+            " ".join([*parts, nm]),
+            " > ".join([*parts, nm]),
+            " ".join([*reversed(parts), nm]),
+            " > ".join([*reversed(parts), nm]),
+        }
+        return exact in cands or (">" in leaf and leaf in cands)
+    if lang == "swift":
+        if nm not in {leaf, f"{leaf}()"}:
+            return False
+        if swift_cls and cn:
+            return cn == swift_cls or cn.endswith(f".{swift_cls}")
+        return True
+    return nm == exact
 
 
 def _generic_junit_proven(
     root: Path, group: Group, xml_root: ET.Element, rel: str, test_path: str, node: str
 ) -> bool:
+    lang = group.get("language")
     leaf = node.rsplit("::", 1)[-1]
     exact = (
         _resolve_grouped_title(root / test_path, leaf, JS_GROUPS)
-        if group.get("language") == "javascript"
+        if lang == "javascript"
         else leaf
+    )
+    swift_cls = (
+        _swift_declaring_class(root / test_path, leaf) if lang == "swift" else None
     )
     pairs: list[tuple[ET.Element, str]] = []
     suites = xml_root.findall(".//testsuite")
@@ -130,9 +215,8 @@ def _generic_junit_proven(
         if not _path_matches_attr(f_attr, rel, test_path):
             continue
         nm = (elem.get("name") or "").strip()
-        if nm in {exact, leaf, f"{leaf}()"} or nm.endswith(
-            (f" > {leaf}", f" {leaf}", f".{leaf}", f"/{leaf}")
-        ):
+        cn = (elem.get("classname") or "").strip()
+        if _junit_case_matches(lang, nm, cn, exact, leaf, swift_cls):
             matched.append(elem)
     return bool(matched) and all(
         c.find("failure") is None
@@ -142,6 +226,23 @@ def _generic_junit_proven(
     )
 
 
+def _dart_done_matches(
+    event: Mapping[str, object],
+    tests: dict[object, tuple[str, str]],
+    rel: str,
+    test_path: str,
+    exact: str,
+) -> bool:
+    if (
+        event.get("hidden") is not False
+        or event.get("skipped") is not False
+        or event.get("result") != "success"
+    ):
+        return False
+    sp, name = tests.get(event.get("testID"), ("", ""))
+    return _path_matches_attr(sp, rel, test_path) and name == exact
+
+
 def _dart_head_proven(
     root: Path, rep_path: Path, rel: str, test_path: str, node: str
 ) -> bool:
@@ -149,41 +250,121 @@ def _dart_head_proven(
         events = dart_events(rep_path)
     except (OSError, ValueError):
         return False
-    if (
-        not events
-        or events[-1].get("type") != "done"
-        or events[-1].get("success") is not True
-    ):
-        return False
-    suites = {
-        s.get("id"): str(s.get("path") or "")
-        for e in events
-        if e.get("type") == "suite" and isinstance(s := e.get("suite"), dict)
-    }
-    tests = {
-        t.get("id"): (suites.get(t.get("suiteID"), ""), str(t.get("name") or ""))
-        for e in events
-        if e.get("type") == "testStart" and isinstance(t := e.get("test"), dict)
-    }
     leaf = node.rsplit("::", 1)[-1]
     exact = _resolve_grouped_title(root / test_path, leaf, DART_GROUPS)
-    for e in events:
-        if (
-            e.get("type") != "testDone"
-            or e.get("hidden") is not False
-            or e.get("skipped") is not False
-            or e.get("result") != "success"
+    suites: dict[object, str] = {}
+    tests: dict[object, tuple[str, str]] = {}
+    matched = found = in_run = False
+    for event in events:
+        etype = event.get("type")
+        if etype == "start":
+            if in_run:
+                return False
+            suites.clear()
+            tests.clear()
+            matched, in_run = False, True
+        elif etype == "suite" and isinstance(s := event.get("suite"), dict):
+            in_run = True
+            suites[s.get("id")] = str(s.get("path") or "")
+        elif etype == "testStart" and isinstance(t := event.get("test"), dict):
+            in_run = True
+            tests[t.get("id")] = (
+                suites.get(t.get("suiteID"), ""),
+                str(t.get("name") or ""),
+            )
+        elif etype == "testDone" and _dart_done_matches(
+            event, tests, rel, test_path, exact
         ):
+            matched = True
+        elif etype == "done":
+            if event.get("success") is not True:
+                return False
+            found = found or matched
+            suites.clear()
+            tests.clear()
+            matched, in_run = False, False
+    return found and not in_run
+
+
+def _xcode_node_passed(
+    nodes: list[object], cls: str, leaf: str, ancestors: tuple[str, ...] = ()
+) -> bool:
+    for item in nodes:
+        if not isinstance(item, dict):
             continue
-        sp, name = tests.get(e.get("testID"), ("", ""))
-        if not _path_matches_attr(sp, rel, test_path):
-            continue
-        if name in {exact, leaf} or name.endswith(f" {leaf}"):
+        name = str(item.get("name") or "")
+        nid = str(item.get("nodeIdentifier") or "")
+        ntype = item.get("nodeType")
+        if ntype == "Test Case" and item.get("result") == "Passed":
+            targets = {f"{cls}/{leaf}", f"{cls}/{leaf}()"}
+            if nid in targets or any(nid.endswith(f"/{t}") for t in targets):
+                return True
+            if cls in ancestors and name in {leaf, f"{leaf}()"}:
+                return True
+        children = item.get("children")
+        if isinstance(children, list) and _xcode_node_passed(
+            children, cls, leaf, (*ancestors, name)
+        ):
             return True
     return False
 
 
-def _xcode_head_proven(rep_path: Path) -> bool:
+def _xcode_test_nodes(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    summary: dict[str, object],
+    since: float | None,
+) -> list[object] | None:
+    embedded = summary.get("testNodes")
+    if isinstance(embedded, list):
+        return embedded
+    bundle_rel = xcode_bundle_arg(gate["command"], shell_segments)
+    if not bundle_rel:
+        return None
+    pkg_dir = root / group["path"]
+    if is_shell_wrapper(gate["command"]):
+        bundle_rel = expand_shell_value(bundle_rel, pkg_dir, os.environ, root)
+    bundle = (
+        Path(bundle_rel) if Path(bundle_rel).is_absolute() else pkg_dir / bundle_rel
+    )
+    if not bundle.exists():
+        return None
+    if since is not None and bundle.stat().st_mtime < since - 1.0:
+        return None
+    try:
+        done = subprocess.run(
+            [
+                "xcrun",
+                "xcresulttool",
+                "get",
+                "test-results",
+                "tests",
+                "--path",
+                str(bundle),
+            ],
+            cwd=root / group["path"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    nodes = data.get("testNodes") if isinstance(data, dict) else None
+    return nodes if isinstance(nodes, list) else None
+
+
+def _xcode_head_proven(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    rep_path: Path,
+    test_path: str,
+    node: str,
+    since: float | None,
+) -> bool:
     try:
         summary = json.loads(rep_path.read_text())
     except (OSError, ValueError):
@@ -192,7 +373,7 @@ def _xcode_head_proven(rep_path: Path) -> bool:
         return False
     passed, failed = summary.get("passedTests"), summary.get("failedTests")
     skipped = summary.get("skippedTests", 0)
-    return (
+    if not (
         summary.get("result") == "Passed"
         and type(failed) is int
         and failed == 0
@@ -200,6 +381,67 @@ def _xcode_head_proven(rep_path: Path) -> bool:
         and skipped == 0
         and type(passed) is int
         and passed > 0
+    ):
+        return False
+    nodes = _xcode_test_nodes(root, group, gate, summary, since)
+    if not nodes:
+        return False
+    leaf = node.rsplit("::", 1)[-1]
+    cls = (
+        _swift_declaring_class(root / test_path, leaf) or PurePosixPath(test_path).stem
+    )
+    return _xcode_node_passed(nodes, cls, leaf)
+
+
+def resolve_head_node(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    test_path: str,
+    node: str,
+    *,
+    since: float | None = None,
+) -> str | None:
+    """Return the verified nodeid when `gate`'s HEAD report proves `test_path::node` ran and passed, else None."""
+    part = gate.get("part")
+    rel = _rel_to(test_path, group["path"])
+    if (
+        isinstance(part, str)
+        and part.isdecimal()
+        and not _shard_has_file(root, group, part, test_path)
+    ):
+        return None
+    report = gate.get("report")
+    tests_rel = report.get("tests") if isinstance(report, dict) else None
+    if not isinstance(tests_rel, str) or not tests_rel:
+        return None
+    candidates = [root / group["path"] / tests_rel]
+    if isinstance(part, str) and part.isdecimal():
+        candidates.insert(0, shard_folder(root, part, group) / tests_rel)
+    rep_path = next((p for p in candidates if p.is_file()), None)
+    if rep_path is None:
+        return None
+    if since is not None and rep_path.stat().st_mtime < since - 1.0:
+        return None
+    kind = report.get("type", "") if isinstance(report, dict) else ""
+    if kind == "dart-tests":
+        return node if _dart_head_proven(root, rep_path, rel, test_path, node) else None
+    if kind == "xcode-tests":
+        return (
+            node
+            if _xcode_head_proven(root, group, gate, rep_path, test_path, node, since)
+            else None
+        )
+    try:
+        xml_root = junit_root(rep_path)
+    except (OSError, ValueError, ET.ParseError):
+        return None
+    if kind == "python-tests" or group.get("language") == "python":
+        return _py_junit_resolve(xml_root, rel, test_path, node)
+    return (
+        node
+        if _generic_junit_proven(root, group, xml_root, rel, test_path, node)
+        else None
     )
 
 
@@ -212,39 +454,10 @@ def head_test_proven(
     *,
     since: float | None = None,
 ) -> bool:
-    """True when `gate`'s HEAD report (and shard file list, if sharded) proves `test_path::node` ran and passed."""
-    part = gate.get("part")
-    rel = _rel_to(test_path, group["path"])
-    if (
-        isinstance(part, str)
-        and part.isdecimal()
-        and not _shard_has_file(root, group, part, test_path)
-    ):
-        return False
-    report = gate.get("report")
-    tests_rel = report.get("tests") if isinstance(report, dict) else None
-    if not isinstance(tests_rel, str) or not tests_rel:
-        return True
-    candidates = [root / group["path"] / tests_rel]
-    if isinstance(part, str) and part.isdecimal():
-        candidates.insert(0, shard_folder(root, part, group) / tests_rel)
-    rep_path = next((p for p in candidates if p.is_file()), None)
-    if rep_path is None:
-        return False
-    if since is not None and rep_path.stat().st_mtime < since - 1.0:
-        return False
-    kind = report.get("type", "") if isinstance(report, dict) else ""
-    if kind == "dart-tests":
-        return _dart_head_proven(root, rep_path, rel, test_path, node)
-    if kind == "xcode-tests":
-        return _xcode_head_proven(rep_path)
-    try:
-        xml_root = junit_root(rep_path)
-    except (OSError, ValueError, ET.ParseError):
-        return False
-    if kind == "python-tests" or group.get("language") == "python":
-        return _py_junit_proven(xml_root, rel, test_path, node)
-    return _generic_junit_proven(root, group, xml_root, rel, test_path, node)
+    """True when `gate`'s HEAD report proves `test_path::node` ran and passed."""
+    return (
+        resolve_head_node(root, group, gate, test_path, node, since=since) is not None
+    )
 
 
 def dart_json_verdict(output: str) -> str | None:

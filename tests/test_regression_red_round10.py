@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import cast
 
 import plan_order
-import py_test_boundaries
+import py_test_splice
 import pytest
 import regression_commands
 import regression_red
@@ -13,6 +13,19 @@ import regression_reports
 from conftest import commit
 from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
+
+
+def _bun_group(path: str = "web") -> tuple[Group, Gate]:
+    gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["bun", "test"],
+            "report": {"type": "lcov-tests", "tests": "bun.xml"},
+        },
+    )
+    return cast(Group, {"path": path, "language": "javascript", "checks": [gate]}), gate
 
 
 def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
@@ -107,18 +120,7 @@ def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
         '<testsuite file="tests/a.test.ts">'
         '<testcase name="refund works" classname="" file="tests/a.test.ts"/></testsuite>\n'
     )
-    bun_gate = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": ["bun", "test"],
-            "report": {"type": "lcov-tests", "tests": "bun.xml"},
-        },
-    )
-    bun_group = cast(
-        Group, {"path": "web", "language": "javascript", "checks": [bun_gate]}
-    )
+    bun_group, bun_gate = _bun_group()
     assert not regression_reports.head_test_proven(
         root, bun_group, bun_gate, "web/tests/a.test.ts", "works"
     )
@@ -268,7 +270,7 @@ def test_r10_transitive_prod_const_test_helper_splice_bun_dart_and_swift_flags(
         "def make_cart():\n    return BASE_RATE\n"
         "def test_r():\n    assert calc() == make_cart()\n"
     )
-    spliced = py_test_boundaries.splice_python_tests(pre_src, head_src, {"test_r"})
+    spliced = py_test_splice.splice_python_tests(pre_src, head_src, {"test_r"})
     assert spliced is not None
     assert "BASE_RATE = 1" in spliced and "BASE_RATE = 2" not in spliced
     assert "def make_cart():" in spliced
@@ -355,3 +357,54 @@ def test_r10_transitive_prod_const_test_helper_splice_bun_dart_and_swift_flags(
     assert sw_built is not None
     assert "--skip-update" in sw_built[0]
     assert "--disable-automatic-resolution" in sw_built[0]
+
+
+def test_r10_nested_bun_reversed_classname_stacked_dups_asi_and_prod_helper_chain(
+    tmp_path: Path,
+) -> None:
+    import py_test_boundaries
+    import test_boundaries
+
+    root = tmp_path / "r10_edge"
+    (root / "web/tests").mkdir(parents=True)
+    (root / "web/tests/nested.test.ts").write_text(
+        'describe("cart", () => {\n  describe("coupon", () => {\n    test("discounts", () => {});\n  });\n});\n'
+    )
+    (root / "web/bun.xml").write_text(
+        '<testsuite file="tests/nested.test.ts">'
+        '<testcase name="discounts" classname="coupon &gt; cart" file="tests/nested.test.ts"/></testsuite>\n'
+    )
+    bun_group, bun_gate = _bun_group()
+    assert regression_reports.head_test_proven(
+        root, bun_group, bun_gate, "web/tests/nested.test.ts", "discounts"
+    )
+
+    stacked = (
+        "import pytest\n"
+        "@pytest.mark.parametrize('region', ['US'])\n"
+        "@pytest.mark.parametrize('x', [pytest.param(1, id='cash'), pytest.param(2, id='cash')])\n"
+        "def test_s(x, region): assert x and region\n"
+    )
+    assert py_test_boundaries.has_py_test(stacked, "test_s[cash1-US]")
+    assert not py_test_boundaries.has_py_test(stacked, "test_s[cash-US1]")
+
+    asi_js = (
+        'const mode = "coupon"\nconst other = "cash"\ntest(`uses ${mode}`, () => {})\n'
+    )
+    assert test_boundaries.match_test_title(asi_js, "uses cash", is_dart=False) is None
+    assert (
+        test_boundaries.match_test_title(asi_js, "uses coupon", is_dart=False)
+        == "uses coupon"
+    )
+
+    pre_p = "def calc():\n    return 1\ndef test_c():\n    assert calc() == 2\n"
+    head_p = (
+        "def helper_b():\n    return 2\n"
+        "def helper_a():\n    return helper_b()\n"
+        "def calc():\n    return helper_a()\n"
+        "def test_c():\n    assert calc() == helper_b()\n"
+    )
+    sp = py_test_splice.splice_python_tests(pre_p, head_p, {"test_c"})
+    assert (
+        sp is not None and "def helper_b():" not in sp and "def helper_a():" not in sp
+    )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 from typing import cast
 
@@ -17,7 +16,11 @@ from test_regression_red import _fix_plan, _python_group
 def test_r8_shard_membership_and_per_row_exclusions(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import plan_order
     import regression_red
+    import shards
+    from project_files import keeping
+    from test_regression_red import _write_py_report
 
     write(repository, "app.py", "def val() -> int:\n    return 0\n")
     write(repository, "tests/helpers.py", "def make() -> int:\n    return 1\n")
@@ -25,31 +28,22 @@ def test_r8_shard_membership_and_per_row_exclusions(
     write(
         repository, "tests/test_b.py", "def test_b_base() -> None:\n    assert True\n"
     )
-    g1 = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": [sys.executable, "-m", "pytest"],
-            "shards": 2,
-            "part": "1",
-        },
-    )
-    g2 = cast(Gate, {**g1, "part": "2"})
-    grp1 = cast(Group, {"path": ".", "language": "python", "checks": [g1]})
-    grp2 = cast(Group, {"path": ".", "language": "python", "checks": [g2]})
+    grp1, grp2 = _python_group(part="1"), _python_group(part="2")
+    grp1["checks"][0]["shards"] = grp2["checks"][0]["shards"] = 2
     write(
         repository,
         "hard-eng.gates.json",
         json.dumps({"packages": [grp1], "shared": []}),
     )
     base = commit(repository, "r8 base")
-
-    plan_text = _fix_plan(
-        "- [ ] Regression: `tests/test_a.py::test_fix_app` `app.py`\n"
-        "- [ ] Regression: `tests/test_b.py::test_fix_helper` `tests/helpers.py`"
+    write(
+        repository,
+        "features/r8/PLAN.md",
+        _fix_plan(
+            "- [ ] Regression: `tests/test_a.py::test_fix_app` `app.py`\n"
+            "- [ ] Regression: `tests/test_b.py::test_fix_helper` `tests/helpers.py`"
+        ),
     )
-    write(repository, "features/r8/PLAN.md", plan_text)
     commit(repository, "plan")
     write(
         repository,
@@ -66,16 +60,21 @@ def test_r8_shard_membership_and_per_row_exclusions(
     write(repository, "tests/helpers.py", "def make() -> int:\n    return 2\n")
     commit(repository, "fix both")
 
-    import plan_order
-    import shards
-    from project_files import keeping
-
-    shard1_dir = shards.shard_folder(repository, "1", grp1)
-    shard1_dir.mkdir(parents=True, exist_ok=True)
-    (shard1_dir / "shard-files.txt").write_text("tests/test_a.py\n")
-    shard2_dir = shards.shard_folder(repository, "2", grp2)
-    shard2_dir.mkdir(parents=True, exist_ok=True)
-    (shard2_dir / "shard-files.txt").write_text("tests/test_b.py\n")
+    for part, grp, fname, tname in (
+        ("1", grp1, "tests/test_a.py", "test_fix_app"),
+        ("2", grp2, "tests/test_b.py", "test_fix_helper"),
+    ):
+        sdir = shards.shard_folder(repository, part, grp)
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / "shard-files.txt").write_text(f"{fname}\n")
+        _write_py_report(repository, fname, [tname], part=part)
+    _write_py_report(repository, "tests/test_a.py", ["test_fix_app"])
+    (repository / "coverage/tests.xml").write_text(
+        "<testsuite>"
+        '<testcase classname="tests.test_a" name="test_fix_app"/>'
+        '<testcase classname="tests.test_b" name="test_fix_helper"/>'
+        "</testsuite>\n"
+    )
 
     seen_targets: list[tuple[str, frozenset[str]]] = []
 
@@ -88,15 +87,11 @@ def test_r8_shard_membership_and_per_row_exclusions(
     monkeypatch.setattr(regression_red, "_run_group", fake_group)
     with keeping("references"):
         plan_order.order_problem(repository, base)
-        regression_red.regression_red_problems(
-            repository, base, [grp1], shard="1", ran={"./tests@shard": False}
-        )
+        regression_red.regression_red_problems(repository, base, [grp1], shard="1")
         assert [p for p, _ in seen_targets] == ["tests/test_a.py"]
 
         seen_targets.clear()
-        regression_red.regression_red_problems(
-            repository, base, [grp2], shard="2", ran={"./tests@shard": False}
-        )
+        regression_red.regression_red_problems(repository, base, [grp2], shard="2")
         assert [p for p, _ in seen_targets] == ["tests/test_b.py"]
 
         groups_seen: list[list[str]] = []
@@ -108,9 +103,7 @@ def test_r8_shard_membership_and_per_row_exclusions(
             return []
 
         monkeypatch.setattr(regression_red, "_run_group", capture_groups)
-        regression_red.regression_red_problems(
-            repository, base, [_python_group(".")], ran={"./tests": False}
-        )
+        regression_red.regression_red_problems(repository, base, [_python_group(".")])
         assert len(groups_seen) == 2
 
 
@@ -152,9 +145,7 @@ def test_r8_probe_eligibility_cleanups_and_branch_cache_zero_push_probe(
     import regression_reports
 
     assert not hasattr(regression_commands, "pytest_selects_test")
-    assert (
-        regression_red.regression_red_problems(repository, base, [both], ran={}) == []
-    )
+    assert regression_red.regression_red_problems(repository, base, [both]) == []
     assert not hasattr(regression_commands, "bun_invocation")
     assert not hasattr(regression_commands, "sync_xcode_test_sources")
     assert (
@@ -198,8 +189,10 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
         "class TestWholesale:\n    def test_tax(self) -> None:\n        assert True\n",
     )
     commit(repository, "wholesale test after plan")
-    found = plan_order.judged(
-        repository, {"features/w/PLAN.md", "tests/test_cls.py"}, read_pins=True
+    import plan_order_full
+
+    found = plan_order_full._full_judged(
+        repository, {"features/w/PLAN.md", "tests/test_cls.py"}
     )
     assert found.plans == {
         "features/w/PLAN.md": [("tests/test_cls.py", "TestWholesale::test_tax")]
@@ -211,7 +204,7 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
             repository, base, {"features/w/PLAN.md", "tests/test_cls.py"}
         ),
     )
-    assert plan_order.plan_first(branch, found.plans) == []
+    assert plan_order_full.full_plan_first(branch, found.plans) == []
 
     write(repository, "src/loop.ts", "export const v = 1;\n")
     write(
@@ -229,7 +222,10 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
         'const fixtures = { cash: 1, coupon: 2 };\nfor (const kind of ["coupon", "cash"]) {\n  test(`adds tax with ${kind}`, () => { expect(fixtures).toBeDefined(); });\n}\n',
     )
     commit(repository, "add cash to loop after refactor")
-    p_loop = test_boundaries.pin_first(
+    import plan_order_full
+    import py_test_splice
+
+    p_loop = plan_order_full.pin_first(
         plan_order.Branch(
             repository,
             base2,
@@ -274,7 +270,7 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
         "calc.py", pre_inline, with_fix, {"test_pin"}
     )
     head_inline = with_fix.replace("return x", "return x * 2")
-    spliced = test_boundaries.splice_python_tests(pre_inline, head_inline, {"test_pin"})
+    spliced = py_test_splice.splice_python_tests(pre_inline, head_inline, {"test_pin"})
     assert spliced is not None and "def cart()" in spliced
 
 
@@ -404,6 +400,7 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
             "name": "unit",
             "role": "tests",
             "command": ["sh", "-c", 'pytest "$PWD/app/tests/unit"'],
+            "report": {"type": "python-tests", "tests": "u.xml"},
         },
     )
     i_pwd = cast(
@@ -412,12 +409,13 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
             "name": "int",
             "role": "tests",
             "command": ["sh", "-c", 'pytest "$PWD/app/tests/integration"'],
+            "report": {"type": "python-tests", "tests": "i.xml"},
         },
     )
-    owned = regression_red._owner_for(
+    owned = regression_red._ranked_owners(
         "app/tests/integration/t.py", [(py_g, u_pwd), (py_g, i_pwd)], root
     )
-    assert owned is not None and owned[1]["name"] == "int"
+    assert owned and owned[0][1]["name"] == "int"
 
 
 def test_r8_bun_dart_swift_extension_pkg_path_xcode_groups_and_symlink_pbx(
@@ -456,10 +454,10 @@ def test_r8_bun_dart_swift_extension_pkg_path_xcode_groups_and_symlink_pbx(
             "command": ["bun", "--cwd=api", "run", "test"],
         },
     )
-    owned_js = regression_red._owner_for(
+    owned_js = regression_red._ranked_owners(
         "api/tests/a.test.ts", [(js_g, web_gt), (js_g, api_gt)], root
     )
-    assert owned_js is not None and owned_js[1]["name"] == "api"
+    assert owned_js and owned_js[0][1]["name"] == "api"
 
     web_built = regression_commands.build_run(
         root, work, js_g, web_gt, "web/tests/a.test.ts", "t", "t"

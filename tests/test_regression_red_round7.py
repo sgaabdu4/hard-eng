@@ -115,7 +115,6 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
             [grp],
             ["./unit"],
             None,
-            {"./integration": False},
             None,
         )
     assert len(targets) == 1 and targets[0].gate["name"] == "integration"
@@ -143,7 +142,10 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         "# Plan\n## Acceptance\n- [ ] `tests/cart.test.ts::cart > adds tax`\n",
     )
     commit(repository, "plan after test")
-    plan_probs = plan_order.plan_first(
+    import plan_order_full
+    import py_test_splice
+
+    plan_probs = plan_order_full.full_plan_first(
         plan_order.Branch(
             repository,
             base,
@@ -176,7 +178,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         'for (const kind of ["coupon", "cash"]) {\n  test(`adds tax with ${kind}`, () => {});\n}\n',
     )
     commit(repository, "late cash row in template")
-    p1 = test_boundaries.pin_first(
+    p1 = plan_order_full.pin_first(
         plan_order.Branch(
             repository,
             base2,
@@ -217,7 +219,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         'test("adds tax with cash", () => {});\n',
     )
     commit(repository, "rewrite to literal after refactor")
-    p2 = test_boundaries.pin_first(
+    p2 = plan_order_full.pin_first(
         plan_order.Branch(
             repository,
             base3,
@@ -250,7 +252,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         'test.each([1, 2])("handles small refunds", () => {});\n',
     )
     commit(repository, "late test.each")
-    p3 = test_boundaries.pin_first(
+    p3 = plan_order_full.pin_first(
         plan_order.Branch(
             repository,
             base4,
@@ -302,7 +304,7 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         "    def test_bug(self):\n"
         "        assert total(self.cart) == 6\n"
     )
-    spliced = test_boundaries.splice_python_tests(
+    spliced = py_test_splice.splice_python_tests(
         pre_py, head_py, {"TestInline::test_bug"}
     )
     assert spliced is not None and "def make_cart" in spliced
