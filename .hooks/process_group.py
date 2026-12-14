@@ -699,8 +699,8 @@ def state_path(root: Path, name: str) -> Path:
 
 @contextmanager
 def check_lock_file(root: Path) -> Generator[tuple[IO[str], bool]]:
-    """Open this checkout's check lock and try to take it; the flag says another check holds it."""
-    with state_path(root, "hard-eng-check.lock").open("w") as lock:
+    """Open this checkout's check lock and try to take it; the flag says another check holds it. Opening leaves the lock's change time alone."""
+    with open(state_path(root, "hard-eng-check.lock"), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -708,6 +708,13 @@ def check_lock_file(root: Path) -> Generator[tuple[IO[str], bool]]:
         else:
             held = False
         yield lock, held
+
+
+def hold(lock: IO[str], held: bool) -> None:
+    """Wait for the check lock when another check holds it, then mark its change time as this check's start."""
+    if held:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    os.utime(lock.name)
 
 
 def lock_stamp(root: Path, key: str) -> str:
@@ -815,20 +822,13 @@ def record_pass(
     record = Path(lock.name).with_name(PASSED_FILE)
     with suppress(OSError):
         temporary = record.with_name(f"{PASSED_FILE}.tmp")
-        temporary.write_text(
-            json.dumps(
-                {
-                    "head": start[0],
-                    "base": start[1],
-                    "time": start[2],
-                    "gates": [
-                        [group["path"], gate["name"]]
-                        for group in groups
-                        for gate in group["checks"]
-                    ],
-                }
-            )
-        )
+        gates = [
+            [group["path"], gate["name"]]
+            for group in groups
+            for gate in group["checks"]
+        ]
+        payload = {"head": start[0], "base": start[1], "time": start[2], "gates": gates}
+        temporary.write_text(json.dumps(payload))
         temporary.replace(record)
 
 
@@ -881,7 +881,7 @@ def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | N
 
 
 def lock_and_pass(root: Path) -> tuple[bool, tuple[str, str, int] | None, str]:
-    """Whether another check holds this checkout's lock, the fresh full pass of the record beside it, and the lock's path; each check opens the lock, which marks its change time."""
+    """Whether another check holds this checkout's lock, the fresh full pass of the record beside it, and the lock's path; each check marks the lock's change time once it holds the lock."""
     with check_lock_file(root) as (lock, held):
         return held, fresh_pass(Path(lock.name).with_name(PASSED_FILE)), lock.name
 

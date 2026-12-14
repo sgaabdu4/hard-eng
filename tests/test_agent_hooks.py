@@ -4,6 +4,7 @@ import fcntl
 import http.client
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -360,9 +361,10 @@ def test_stop_does_not_wait_behind_a_running_check(
     payload: JsonObject = {"session_id": "busy"}
     with (repository / ".git/hard-eng-check.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
+        os.utime(held.name, ns=(0, 0))
         output = agent_hooks.completion(repository, payload)
     assert output["decision"] == "block"
-    assert "may predate your last edits" in str(output["reason"])
+    assert "may have started before your last edit" in str(output["reason"])
     assert "passed" not in str(output)
     check.assert_not_called()
     assert agent_hooks.completion(repository, payload).get("decision") != "block"

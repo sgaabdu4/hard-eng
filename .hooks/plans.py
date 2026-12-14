@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
-from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
+from plan_parent import design_notice, may_ride_along, scope_problem
 from project_files import GIT_LISTING, KEPT, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
@@ -440,35 +440,18 @@ def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
 
             if held_by_base(root, path):
                 continue
-        unfinished |= (noted := design_notice(root, path, errors, stuck))[1]
+        noted = design_notice(root, path, errors, stuck)
+        if noted[1] and not selected:
+            from plan_waits import inherited
+
+            if inherited(root, [path]):
+                continue
+        unfinished |= noted[1]
         messages.append(f"{path.relative_to(root)}: {noted[0]}")
     notice = (
         "Hard Eng: Planning incomplete — " + " | ".join(messages) if messages else ""
     )
     return notice, unfinished
-
-
-def build_in_progress(root: Path, changed: set[str]) -> bool:
-    """Ready plans with pending verification are mid-build, not finished."""
-    paths = plan_files(root)
-    selected = [path for path in paths if str(path.relative_to(root)) in changed]
-
-    def building(text: str) -> bool:
-        sections = plan_sections(text, allow_placeholders=True)
-        return (
-            header_status(text) == "Ready"
-            and field(sections["Verification"], "Result") == "Pending"
-        )
-
-    try:
-        contents = carried_by_steps(root, selected or paths, building)
-        # Complete plans are validated as usual; the unfinished ones decide.
-        active = [
-            text for text in contents if plan_status(text) not in {None, "Complete"}
-        ]
-        return bool(active) and all(building(text) for text in active)
-    except (OSError, ValueError, KeyError):
-        return False
 
 
 def touched_since_update(path: Path) -> bool:

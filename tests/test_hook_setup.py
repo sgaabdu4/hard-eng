@@ -742,9 +742,9 @@ def test_agy_stop_contract_maps_block_to_continue_and_respects_idle_and_continua
         assert agent_hooks.handle_event(repository, "stop", "agy") == 0
         assert json.loads(capsys.readouterr().out) == {}
 
-    seen: list[bool] = []
+    seen: list[str | None] = []
 
-    def record_check(_root: Path, _base: str, building: bool) -> tuple[int, str]:
+    def record_check(_root: Path, _base: str, building: str | None) -> tuple[int, str]:
         seen.append(building)
         return (0, "Hard Eng: quick checks passed")
 
@@ -772,7 +772,7 @@ def test_agy_stop_contract_maps_block_to_continue_and_respects_idle_and_continua
     )
     assert agent_hooks.handle_event(repository, "stop", "agy") == 0
     assert json.loads(capsys.readouterr().out) == {}
-    assert seen == [False]
+    assert seen == [None]
 
 
 AGY_STOP = {

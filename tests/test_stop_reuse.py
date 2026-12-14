@@ -2,11 +2,12 @@
 
 import fcntl
 import json
+import os
 from pathlib import Path
 from types import ModuleType
 
 import agent_hooks
-import plans
+import plan_parent
 import pytest
 from conftest import PASSED_AT, add_origin, commit, freeze_pass_clock, git
 from gate_config import JsonObject
@@ -105,10 +106,10 @@ def test_a_stop_runs_its_check_when_no_full_pass_covers_it(
         (repository / "work.py").write_text("value = 2\n")
     if case == "build":
 
-        def building(*_: object) -> bool:
-            return True
+        def building(*_: object) -> str:
+            return "Ready"
 
-        monkeypatch.setattr(plans, "build_in_progress", building)
+        monkeypatch.setattr(plan_parent, "stop_stage", building)
     shown: list[JsonObject] = []
 
     def stop() -> int:
@@ -126,6 +127,7 @@ def test_a_held_check_lock_blocks_a_stop_with_a_full_pass(repository: Path) -> N
     record_pass(repository, head, base)
     with (repository / ".git/hard-eng-check.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
+        os.utime(held.name, ns=(0, 0))
         blocked = agent_hooks.completion(repository, payload, "claude")
     assert blocked["decision"] == "block"
     assert "holds this checkout's lock" in str(blocked["reason"])

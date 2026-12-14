@@ -1,6 +1,5 @@
 """Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it; `fold [--base <ref>] [--max <n>]` joins the branch's commits under the commit limit with the same tree."""
 
-import fcntl
 import os
 import subprocess
 import sys
@@ -577,13 +576,13 @@ def run_limited_gate(
 
 @contextmanager
 def check_lock(root: Path) -> Generator[IO[str]]:
-    """Gates write fixed report paths, so one check runs per checkout at a time."""
-    from process_group import check_lock_file
+    """Gates write fixed report paths, so one check runs per checkout at a time; the lock's change time marks when the holder started."""
+    from process_group import check_lock_file, hold
 
     with check_lock_file(root) as (lock, held):
         if held:
             print("Waiting for another Hard Eng check in this checkout", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        hold(lock, held)
         yield lock
 
 

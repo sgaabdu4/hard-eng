@@ -288,6 +288,26 @@ PROSE_FORMS = (
         '"show your reasoning"',
     ),
 )
+BUDGET_FORMS = (
+    (
+        re.compile(
+            r"(?i)\byour token budget\s*(?:of|is|:)\s*~?\d"
+            r"|\byour budget\s*(?:of|is|:)\s*~?\d[\d,.]*\s*k?\s+tokens\b"
+            r"|^\W*token budget\s*:\s*~?\d"
+        ),
+        "a token budget written into the prompt (token budget)",
+    ),
+    (
+        re.compile(
+            r"(?i)\byou have\s+~?\d[\d,.]*\s*k?\s+"
+            r"(?:tokens?|turns?|steps?|minutes?|tool calls?|messages?)"
+            r"\s+(?:left|remaining|to finish)\b"
+            r"|\b\d+\s+(?:tokens?|turns?|steps?|tool calls?|messages?)"
+            r"\s+(?:left|remain(?:ing)?)\b"
+        ),
+        "a countdown written into the prompt (countdown)",
+    ),
+)
 CHECK_WORK = re.compile(
     r"(?i)\b(?:double[- ]check|re-?verify|re-?check) your "
     r"(?:work|answers?|output|response|solution|reasoning)\b"
@@ -316,6 +336,7 @@ def line_forms(line: str) -> list[str]:
         forms.append(f"{count} capital boosters on one line (boosters)")
     plain = EMPHASIS.sub("", prose)
     forms += [label for pattern, label in PROSE_FORMS if pattern.search(plain)]
+    forms += [label for pattern, label in BUDGET_FORMS if pattern.search(plain)]
     for sentence in SENTENCE_END.split(EMPHASIS.sub("", CODE_SPAN.sub("`span`", line))):
         if "`span`" not in sentence and (found := CHECK_WORK.search(sentence)):
             forms.append(f'"{found[0]}" with no named check (check your work)')
