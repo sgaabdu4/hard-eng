@@ -501,13 +501,11 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
 
     reached = reached_hook_files(capture_with_a_query)
     assert capture_threads() == threads
-    assert reached == (
-        set(capture_fresh.TAKING_FILES)
-        | IMAGE_NEUTRAL_HOOK_FILES
-        | ENGINE_PIN_HOOK_FILES
-        | {".hooks/capture_fresh.py"}
-    )
-    assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
+    extras = IMAGE_NEUTRAL_HOOK_FILES | ENGINE_PIN_HOOK_FILES
+    expected = set(capture_fresh.TAKING_FILES) | extras | {".hooks/capture_fresh.py"}
+    assert reached == expected
+    setup_names = {"bun_node", "link_bun_outside_mise", "native_browser_within"}
+    assert tool_setup_reached_names() == setup_names
     assert not IMAGE_NEUTRAL_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not ENGINE_PIN_HOOK_FILES & capture_fresh.TAKING_FILES
     assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES

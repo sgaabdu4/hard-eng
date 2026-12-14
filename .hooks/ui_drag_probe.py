@@ -3,7 +3,7 @@
 import json
 import re
 from itertools import pairwise
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 Box = list[float]
 
@@ -39,6 +39,7 @@ Start = TypedDict(
 class Log(TypedDict):
     start: Start
     frames: list[Frame]
+    grabbed: NotRequired[Box | None]
     changes: int
     native: bool
     order: list[int]
@@ -81,13 +82,13 @@ const log = {
     overflow: list.scrollHeight > list.clientHeight + 1
       || list.getBoundingClientRect().bottom - view[1] + scroller.scrollTop > view[3] + 1,
     viewport: innerHeight, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, image: media },
-  frames: [], changes: 0, native: false, order: [[...list.children].indexOf(item), -1, [...list.children].indexOf(to)],
+  frames: [], grabbed: null, changes: 0, native: false, order: [[...list.children].indexOf(item), -1, [...list.children].indexOf(to)],
 };
 let pointer = null, down = false, ticking = true;
 const at = (e) => { if (e.isTrusted && (e.clientX || e.clientY)) pointer = [e.clientX, e.clientY]; };
 const on = {
   pointermove: at, dragover: at, drag: at,
-  pointerdown: (e) => { at(e); if (e.isTrusted) down = true; },
+  pointerdown: (e) => { at(e); if (e.isTrusted) { down = true; if (!log.grabbed && (e.clientX || e.clientY)) log.grabbed = [e.clientX, e.clientY]; } },
   pointerup: (e) => { at(e); if (e.isTrusted) down = false; },
   dragstart: (e) => { if (e.isTrusted) log.native = true; },
   dragend: (e) => { if (e.isTrusted) down = false; },
@@ -298,9 +299,10 @@ def drag_faults(log: Log) -> list[str]:
     """Each way the logged drag breaks the Drag row of ux.md; empty when it passes."""
     faults = _start_faults(log["start"])
     frames = log["frames"]
-    grabbed = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
-    if grabbed is None:
+    first_held = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
+    if first_held is None:
         return [*faults, "no held pointer frame was logged; the drag did not start"]
+    grabbed = log.get("grabbed") or first_held
     faults += _held_faults(log, grabbed)
     if not _room_made(log):
         faults.append("no frame showed siblings making room or a drop marker")
