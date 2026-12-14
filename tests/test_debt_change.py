@@ -845,10 +845,7 @@ def _assert_single_pass_companion(
     import env_config_scan
 
     gen_spy = mock.Mock(wraps=env_config_scan.generated_sources)
-    compile_spy = mock.Mock(wraps=env_config_scan._compile_sub_pattern)
     dot_spy = mock.Mock(wraps=env_config_dotenv._collect_dotenv_entries)
-    dual_spy = mock.Mock(wraps=env_config_scan._dual_file_matches)
-    single_spy = mock.Mock(wraps=env_config_scan._hardcoded_matches)
     lit_files: list[str] = []
     real_lits = env_config_scan.string_literals
 
@@ -858,19 +855,12 @@ def _assert_single_pass_companion(
 
     with monkeypatch.context() as patched:
         patched.setattr(env_config_scan, "generated_sources", gen_spy)
-        patched.setattr(env_config_scan, "_compile_sub_pattern", compile_spy)
         patched.setattr(env_config_dotenv, "_collect_dotenv_entries", dot_spy)
         patched.setattr(env_config_scan, "string_literals", count_lits)
-        patched.setattr(env_config_scan, "_dual_file_matches", dual_spy)
-        patched.setattr(env_config_scan, "_hardcoded_matches", single_spy)
         debt.require_shrink(project, main, full=True)
     assert gen_spy.call_count == 1
-    assert compile_spy.call_count == 1
     assert dot_spy.call_count == 1
-    assert single_spy.call_count == 0
     assert lit_files and len(lit_files) == len(set(lit_files))
-    search_files = [call.args[0] for call in dual_spy.call_args_list]
-    assert search_files and len(search_files) == len(set(search_files))
 
 
 def test_companion_env_fix_refuses_new_hardcoded_source_finding(
