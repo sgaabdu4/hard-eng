@@ -378,7 +378,7 @@ def _module_dep_edits(
     seed_nodes: list[ast.AST],
     head_lines: list[str],
     test_names: set[str],
-) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST]]:
+) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST], list[int]]:
     pre_funcs, head_funcs = _top_funcs(pre_tree), _top_funcs(head_tree)
     fix_funcs = _top_funcs(fix_tree) if fix_tree is not None else {}
     eligible_funcs = _eligible_module_helpers(
@@ -386,7 +386,7 @@ def _module_dep_edits(
     )
     head_assigns = _top_assign_map(head_tree)
     if not eligible_funcs and not head_assigns:
-        return [], [], []
+        return [], [], [], []
     cand_names = set(eligible_funcs)
     prod_used = _transitive_prod_used(
         head_tree, test_names, cand_names
@@ -396,6 +396,7 @@ def _module_dep_edits(
     )
     pre_assigns = _top_assign_map(pre_tree)
     edits: list[tuple[int, int, list[str]]] = []
+    assign_starts: list[int] = []
     new_items: list[tuple[int, list[str]]] = []
     extra: list[ast.AST] = []
     for name, (h_s, h_e, fn) in sorted(chosen_funcs.items(), key=lambda kv: kv[1][0]):
@@ -415,12 +416,13 @@ def _module_dep_edits(
         )
         if matched is not None:
             edits.append((matched[0] - 1, matched[1], snippet))
+            assign_starts.append(matched[0] - 1)
         else:
             new_items.append((h_s, snippet))
     new_lines = [
         line for _, snip in sorted(new_items, key=lambda item: item[0]) for line in snip
     ]
-    return edits, new_lines, extra
+    return edits, new_lines, extra, assign_starts
 
 
 def _earliest_top_line(
@@ -428,9 +430,9 @@ def _earliest_top_line(
     pre_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
     pre_classes: dict[str, ast.ClassDef],
     pre_lines: list[str],
-    top_edits: list[tuple[int, int, list[str]]],
+    assign_starts: list[int],
 ) -> int | None:
-    starts: list[int] = [start for start, _, _ in top_edits]
+    starts: list[int] = list(assign_starts)
     for cls_name, fn_name in head_nodes:
         if (cls_name, fn_name) in pre_nodes:
             if cls_name is None:
@@ -491,13 +493,13 @@ def splice_python_tests(
     fx_edits, fx_appends, fx_extra = _module_fixture_edits(
         pre_tree, head_tree, seed, head_lines
     )
-    dep_edits, new_dep_lines, dep_extra = _module_dep_edits(
+    dep_edits, new_dep_lines, dep_extra, dep_assign_starts = _module_dep_edits(
         pre_tree, head_tree, fix_tree, [*seed, *fx_extra], head_lines, wanted
     )
-    top_edits = [*fx_edits, *dep_edits]
-    replacements.extend(top_edits)
+    replacements.extend(fx_edits)
+    replacements.extend(dep_edits)
     earliest = _earliest_top_line(
-        head_nodes, pre_nodes, pre_classes, pre_lines, top_edits
+        head_nodes, pre_nodes, pre_classes, pre_lines, dep_assign_starts
     )
     if new_dep_lines:
         if earliest is not None:
