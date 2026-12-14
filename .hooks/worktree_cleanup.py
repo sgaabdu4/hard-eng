@@ -480,7 +480,7 @@ class Action(NamedTuple):
 class Plan(NamedTuple):
     actions: list[Action]
     kept: list[str]
-    worktrees: tuple[Path, ...] = ()
+    worktrees: tuple[Path, ...]
 
 
 def run_command(command: list[str], cwd: Path) -> Ran:

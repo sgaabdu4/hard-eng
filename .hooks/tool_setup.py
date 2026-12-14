@@ -24,6 +24,7 @@ RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
 KEPT_OTHER_VERSIONS = 2
 # Released code before the pins keeps only npm's newest mise in "mise-launcher".
 LAUNCHER_FOLDER = "pinned-mise-launcher"
+LOCAL_STORAGE = "shared"
 UV_LOST_SCANNER = " was not found in the cache and you require "
 TOOL_VERSION_SUFFIX = re.compile(r"@[^@/]+$")
 MISSING_MODULE_NAME = re.compile(r"Cannot find module '([^']+)'")
@@ -141,12 +142,9 @@ OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("javascript", "types"): (("tsgo",), ""),
 }
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
-MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
-    {"darwin": "darwin", "linux": "linux"}[sys.platform],
-    {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}[
-        platform.machine().lower()
-    ],
-)
+_ARCH = {"aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}
+_MACHINE = platform.machine().lower()
+MISE_PACKAGE = f"@jdxcode/mise-{sys.platform}-{_ARCH.get(_MACHINE, _MACHINE)}"
 MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
@@ -165,8 +163,17 @@ def quick_mode() -> bool:
 
 
 def yaml_python(*arguments: str) -> list[str]:
-    base = ["uv", "run", "--no-project", "--with", "pyyaml", "--python"]
-    return [*base, sys.executable, "python", *arguments]
+    return [
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        "pyyaml",
+        "--python",
+        sys.executable,
+        "python",
+        *arguments,
+    ]
 
 
 def ensure_python_runtime() -> None:
@@ -456,12 +463,15 @@ def tool_name(tool: str) -> str:
     return TOOL_VERSION_SUFFIX.sub("", tool)
 
 
+def tool_storage(shared: Path) -> Path:
+    return shared if "RUNNER_TEMP" in os.environ else shared / LOCAL_STORAGE
+
+
 def native_data_dir(shared: Path) -> Path:
-    """The MISE_DATA_DIR provisioning selects for native tools."""
     for key in ("HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR"):
         if value := os.environ.get(key, "").strip():
             return Path(value)
-    return (shared if "RUNNER_TEMP" in os.environ else shared / "shared") / "mise/data"
+    return tool_storage(shared) / "mise/data"
 
 
 def provision_batch(
@@ -470,7 +480,9 @@ def provision_batch(
     shared = shared_tool_folder()
     persistent = persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
-    storage = shared if "RUNNER_TEMP" in os.environ else checkout_storage(shared)
+    storage = tool_storage(shared)
+    if storage != shared:
+        checkout_storage(shared)
     launchers = (persistent if persistent != shared else storage) / LAUNCHER_FOLDER
     environment = os.environ.copy()
     environment.setdefault("MISE_CACHE_DIR", str(storage / "mise/cache"))
@@ -479,10 +491,8 @@ def provision_batch(
     environment["MISE_DATA_DIR"] = str(native_data_dir(shared))
     bun_node(storage, environment)
     if shutil.which("gh"):
-        environment.setdefault(
-            "MISE_GITHUB_CREDENTIAL_COMMAND",
-            'gh auth token --hostname "$MISE_CREDENTIAL_HOST"',
-        )
+        cmd = 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
+        environment.setdefault("MISE_GITHUB_CREDENTIAL_COMMAND", cmd)
     if quick_mode() if offline is None else offline:
         try:
             if use_installed_tools(batch, storage, environment, timeout, launchers):
@@ -516,7 +526,7 @@ def checkout_storage(shared: Path) -> Path:
     """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
     snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
     checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
-    storage = shared / "shared"
+    storage = shared / LOCAL_STORAGE
     if not HELD:
         storage.mkdir(parents=True, exist_ok=True)
         prune_tool_versions(storage)
@@ -705,11 +715,7 @@ def _installed_version(executable: Path, resolved: Path, data: Path) -> str:
 
 
 def broken_tools(
-    batch: list[str],
-    data_directory: Path,
-    timeout: float,
-    *,
-    all_tools: bool = False,
+    batch: list[str], data_directory: Path, timeout: float, *, all_tools: bool = False
 ) -> dict[str, tuple[str, str]]:
     """Each installed tool that fails its version check, mapped to `(version, reason)`."""
     names = {spec: name for name, spec in PACKAGES.items()}
@@ -748,12 +754,8 @@ def broken_tools(
             error = probe.communicate()[1] + "\nno answer to --version"
         if probe.returncode == 0:
             continue
-        missing = MISSING_MODULE_NAME.search(error)
-        reason = (
-            "missing " + missing[1]
-            if missing
-            else (error.strip().splitlines() or [f"exit code {probe.returncode}"])[-1]
-        )
+        last = (error.strip().splitlines() or [f"exit code {probe.returncode}"])[-1]
+        reason = f"missing {m[1]}" if (m := MISSING_MODULE_NAME.search(error)) else last
         broken[tool] = (version, f"tool install broken: {name} {version} {reason}")
     return broken
 
