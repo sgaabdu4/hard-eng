@@ -1,9 +1,6 @@
 """What ship says about a Hard Eng release that is newer than the installed one."""
 
-from __future__ import annotations
-
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
@@ -13,11 +10,6 @@ from update_runner import (
     last_result,
     update_running,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Set as AbstractSet
-
-    from gate_config import JsonValue
 
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
@@ -519,7 +511,7 @@ def _suite_id_of(suite: object) -> int | None:
 
 
 def _required_github_checks_ok(
-    latest: dict[tuple[str, tuple[int, str, str]], dict[str, JsonValue]],
+    latest: dict[tuple[str, tuple[int, str, str]], tuple[str, str]],
     statuses: dict[str, str],
     required: list[str],
     blocked_outcomes: set[str],
@@ -527,13 +519,10 @@ def _required_github_checks_ok(
     req_set = set(required)
     if not req_set <= ({name for name, _ in latest} | set(statuses)):
         return False
-    for (name, _), run in latest.items():
+    for (name, _), (status, conclusion) in latest.items():
         if name not in req_set:
             continue
-        if (
-            str(run.get("status") or "").lower() != "completed"
-            or str(run.get("conclusion") or "").upper() in blocked_outcomes
-        ):
+        if status != "completed" or conclusion in blocked_outcomes:
             return False
     return all(
         state in {"SUCCESS", "FAILURE", "ERROR"}
@@ -544,7 +533,8 @@ def _required_github_checks_ok(
 
 def _github_update_failed_checks(
     root: Path, repository: str, head: str, required: list[str], pr_number: int
-) -> set[tuple[str, str]] | None:
+) -> set[str] | None:
+    from gate_config import JsonValue
     from shipping import _api_items, _check_revision, newest_run
     from update_pr import FAILED, SKIPPED
 
@@ -561,20 +551,25 @@ def _github_update_failed_checks(
         if suite_id is None or suite_id not in applicable:
             continue
         grouped.setdefault((name, applicable[suite_id]), []).append(run)
-    latest = {key: newest_run(runs) for key, runs in grouped.items()}
+    latest: dict[tuple[str, tuple[int, str, str]], tuple[str, str]] = {}
+    for key, runs in grouped.items():
+        newest = newest_run(runs)
+        latest[key] = (
+            str(newest.get("status") or "").lower(),
+            str(newest.get("conclusion") or "").upper(),
+        )
     statuses = _github_commit_statuses(root, repository, head, "update statuses")
     if not _required_github_checks_ok(
         latest, statuses, required, SKIPPED | {"CANCELLED"}
     ):
         return None
     real_failures = FAILED - {"CANCELLED"}
-    failed: set[tuple[str, str]] = {
-        ("actions", name)
-        for (name, _), run in latest.items()
-        if str(run.get("status") or "").lower() == "completed"
-        and str(run.get("conclusion") or "").upper() in real_failures
+    failed = {
+        f"actions:{name}"
+        for (name, _), (status, conclusion) in latest.items()
+        if status == "completed" and conclusion in real_failures
     } | {
-        ("status", ctx)
+        f"status:{ctx}"
         for ctx, state in statuses.items()
         if state in {"FAILURE", "ERROR"}
     }
@@ -583,12 +578,13 @@ def _github_update_failed_checks(
 
 def _github_base_failed_checks(
     root: Path, repository: str, base: str, tip: str
-) -> set[tuple[str, str]]:
+) -> set[str]:
+    from gate_config import JsonValue
     from shipping import _api_items, _check_revision, _push_runs, newest_run
     from update_pr import FAILED
 
-    failed: set[tuple[str, str]] = {
-        ("status", ctx)
+    failed = {
+        f"status:{ctx}"
         for ctx, state in _github_commit_statuses(
             root, repository, tip, "base statuses"
         ).items()
@@ -624,7 +620,7 @@ def _github_base_failed_checks(
             str(latest.get("status") or "").lower() == "completed"
             and str(latest.get("conclusion") or "").upper() in real_failures
         ):
-            failed.add(("actions", name))
+            failed.add(f"actions:{name}")
     return failed
 
 
@@ -633,8 +629,8 @@ def _block_reason(
     tip: str,
     rev_base: str,
     rev_update: str,
-    failed: AbstractSet[object],
-    on_base: AbstractSet[object],
+    failed: set[str],
+    on_base: set[str],
 ) -> str | None:
     import update_drops
     from gate_config import DEBT_FILE
