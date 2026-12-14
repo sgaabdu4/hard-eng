@@ -86,16 +86,7 @@ POSITIONAL_SELECTOR_HEADER = (
 )
 SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
 XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //", ".//")
-XPATH_STRATEGY_MARKS = (
-    ".XPATH",
-    "By.xpath",
-    '"xpath"',
-    "'xpath'",
-    "`xpath`",
-    '"XPATH"',
-    "'XPATH'",
-    "document.evaluate",
-)
+XPATH_STRATEGY_MARKS = ("By.xpath", "document.evaluate")
 SELECTOR_CALL_HINTS = (
     "locator",
     "frameLocator",
@@ -623,6 +614,22 @@ def shared_fixtures(texts: dict[str, str], name: str) -> dict[str, "Fixture"]:
     return found
 
 
+def _has_unquoted_xpath(text: str) -> bool:
+    pos = text.find("XPATH")
+    while pos >= 0:
+        before = text[pos - 1 : pos]
+        after = text[pos + 5 : pos + 6]
+        if (
+            before not in "\"'`"
+            and after not in "\"'`"
+            and not (before.isalnum() or before == "_")
+            and not (after.isalnum() or after == "_")
+        ):
+            return True
+        pos = text.find("XPATH", pos + 5)
+    return False
+
+
 def positional_selector_hits(name: str, text: str) -> list[str]:
     """Each line where a UI or E2E test uses a positional selector or coordinate click."""
     kind = language(name)
@@ -636,6 +643,8 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         and (
             any(mark in text for mark in XPATH_OPEN_MARKS)
             or any(mark in text for mark in XPATH_STRATEGY_MARKS)
+            or (kind == "python" and ('"xpath"' in text or "'xpath'" in text))
+            or _has_unquoted_xpath(text)
         )
     )
     has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
