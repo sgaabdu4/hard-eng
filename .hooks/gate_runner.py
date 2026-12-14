@@ -28,7 +28,7 @@ from dart_boundaries import (
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from gate_config import DEBT_FILE, Gate, GateConfig, Group, nonproduction_source
+from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
 from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
@@ -651,14 +651,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
-def _debt_base(base: str | None) -> str | None:
-    if not (base and os.path.isfile(f"{ROOT}/{DEBT_FILE}")):
-        return base
-    from debt_change import update_base_point
-
-    return update_base_point(ROOT, base)
-
-
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -744,9 +736,7 @@ def check(
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
-                rules = checked_rules(
-                    ROOT, _debt_base(base), shard != "merge", quick, plan_stage
-                )
+                rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
             before_gates(groups, quick, base)

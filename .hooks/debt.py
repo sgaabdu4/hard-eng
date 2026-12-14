@@ -841,29 +841,42 @@ class RuleFindings(ValueError):
 def checked_rules(
     root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
 ) -> tuple[set[str], list[str]]:
-    """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file, a bad base and a waiting mark stop first. The quick check stops at once."""
+    """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file, a bad base and a waiting mark stop first. The quick check stops at once. The debt rule judges a follow-up update push from its branch point; the changed-line rules keep `base`."""
     from comments import validate_rules
 
     if quick:
-        require_shrink(root, base, full=False)
+        require_shrink(root, debt_point(root, base), full=False)
         return validate_rules(root, base, screens, full=False, stage=stage), []
     current = load_record(root)
-    if current is not None and current.pending:
-        refused = shrink_problems(root, base, True, current=current, loaded=True)
-        if WAITING_ASK in refused:
-            raise ValueError("\n".join(refused))
-        try:
-            changed = validate_rules(root, base, screens, full=True, stage=stage)
-        except RuleFindings as found:
-            return found.changed, [*refused, str(found)]
-        return changed, refused
+    pending = current is not None and current.pending
+    refused = _debt_refusals(root, base, current) if pending else []
+    if WAITING_ASK in refused:
+        raise ValueError("\n".join(refused))
     rule_errors: list[str] = []
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
         changed, rule_errors = found.changed, [str(found)]
-    refused = shrink_problems(root, base, True, current=current, loaded=True)
+    if not pending:
+        refused = _debt_refusals(root, base, current)
     return changed, [*refused, *rule_errors]
+
+
+def _debt_refusals(root: Path, base: str | None, current: Record | None) -> list[str]:
+    try:
+        point = debt_point(root, base)
+    except ValueError as error:
+        return [str(error)]
+    return shrink_problems(root, point, True, current=current, loaded=True)
+
+
+def debt_point(root: Path, base: str | None) -> str | None:
+    """The base the debt rule judges from: a follow-up push on a sole or companion-env update branch counts from its branch point."""
+    if not (base and os.path.isfile(f"{root}/{DEBT_FILE}")):
+        return base
+    from debt_change import update_base_point
+
+    return update_base_point(root, base)
 
 
 def refused_at_end(refused: list[str]) -> bool:
