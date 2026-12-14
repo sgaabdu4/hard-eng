@@ -4,7 +4,6 @@ import builtins
 import json
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -907,20 +906,8 @@ def test_quick_check_skips_debt_update_import_without_env_debt(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main, _, _, _ = _predebt_env_update(project)
-    real_import = builtins.__import__
-    imported: list[str] = []
-
-    def track_import(
-        name: str,
-        globals_: Mapping[str, object] | None = None,
-        locals_: Mapping[str, object] | None = None,
-        fromlist: Sequence[str] = (),
-        level: int = 0,
-    ) -> object:
-        imported.append(name)
-        return real_import(name, globals_, locals_, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", track_import)
+    spy = mock.Mock(wraps=builtins.__import__)
+    monkeypatch.setattr(builtins, "__import__", spy)
     debt.require_shrink(project, main, full=False)
-    assert "debt_update" not in imported
-    assert "debt_rules" not in imported
+    imported = {call.args[0] for call in spy.call_args_list if call.args}
+    assert not ({"debt_update", "debt_rules"} & imported)
