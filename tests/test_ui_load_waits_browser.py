@@ -172,6 +172,11 @@ ICON_NOTICE = (
     '<svg width=24 height=24><path d="M2 2h20v20H2z"></path></svg>'
     + NOTICE.format("No plots yet")
 )
+BADGE_NOTICE = (
+    '<div style="width:24px;margin:24px;padding:8px"><span style="display:block;'
+    'width:24px;height:24px;background:#888"></span></div>'
+    + NOTICE.format("No plots yet")
+)
 ROWS_OR_KEEP = (
     "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { if (rows.length) "
     + SHOW
@@ -354,6 +359,7 @@ HIDE_SPIN = (
         ),
         (HEADER + MAIN.replace("BODY", CLEAR_BOX), ROWS_OR_KEEP, []),
         (HEADER + MAIN.replace("BODY", ICON_NOTICE), ROWS_OR_KEEP, []),
+        (HEADER + MAIN.replace("BODY", BADGE_NOTICE), ROWS_OR_KEEP, []),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -377,6 +383,7 @@ HIDE_SPIN = (
         "empty-with-the-held-text-and-no-loading-view",
         "empty-keeps-a-clear-box-that-only-holds-space",
         "empty-keeps-a-first-view-notice-with-an-svg-icon",
+        "empty-keeps-a-first-view-notice-with-a-painted-icon-in-a-badge",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
