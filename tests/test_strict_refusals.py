@@ -9,6 +9,7 @@ from types import ModuleType
 import pytest
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, change, commit, configure, gate, git, init
+from debt_rules import never_recorded, rule_key
 from gitleaks_entries import validate_entries
 from requirement_registry import registry_entries
 from switch_off_forms import RETRY_FORMS, SWITCHES
@@ -889,3 +890,21 @@ def test_exact_and_generator_suffix_marks_still_hide_generated_output(
     validate_whole_project(
         project(tmp_path, {".gitattributes": attributes, name: HIDDEN})
     )
+
+
+def test_check_fails_the_project_and_the_finding_is_never_old_debt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    workflow = (
+        "on:\n  push:\n    branches: [develop]\njobs:\n  ship:\n"
+        "    runs-on: ubuntu-latest\n    environment: production\n"
+        "    steps:\n      - run: ./deploy.sh\n"
+    )
+    root = project(tmp_path, {".github/workflows/deploy.yml": workflow})
+    with pytest.raises(ValueError, match="CI production deploy"):
+        validate_whole_project(root)
+    # Imported after the check so this file still loads on the tree before the fix.
+    from release_deploys import RELEASE_HEADER
+
+    assert never_recorded(rule_key(RELEASE_HEADER), "any hit")
