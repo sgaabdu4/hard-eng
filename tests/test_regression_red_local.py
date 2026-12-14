@@ -179,3 +179,59 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
         regression_red._plan_node(tmp_path, group, "tests/test_checks.py", "test_total")
         is None
     )
+
+
+def prove_a_row_once(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, list[regression_red.Target]]:
+    base, _pre_fix = _setup_calc_fix(
+        repository,
+        "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(1) == 2\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    replayed = spy_on_replays(monkeypatch)
+    assert not local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax"]
+    replayed.clear()
+    return base, replayed
+
+
+def test_a_second_local_check_replays_no_row_that_the_first_one_proved(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, replayed = prove_a_row_once(repository, monkeypatch)
+    assert not local_complete(repository, base, monkeypatch)
+    assert replayed == []
+
+
+def test_a_changed_test_file_or_test_input_is_replayed_again(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, replayed = prove_a_row_once(repository, monkeypatch)
+    write(repository, "tests/conftest.py", "VALUE = 1\n")
+    commit(repository, "a test input changes")
+    assert not local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax"]
+    replayed.clear()
+    write(
+        repository,
+        "tests/test_calc.py",
+        "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(2) == 4\n",
+    )
+    commit(repository, "the test changes")
+    assert not local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax"]
+
+
+def test_a_row_that_failed_the_red_check_is_replayed_every_time(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _pre_fix = _setup_calc_fix(
+        repository,
+        "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(0) == 0\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    replayed = spy_on_replays(monkeypatch)
+    assert local_complete(repository, base, monkeypatch)
+    assert local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax", "test_tax"]
