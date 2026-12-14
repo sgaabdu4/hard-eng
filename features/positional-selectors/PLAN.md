@@ -64,7 +64,7 @@ Review declined: .hooks/positional_selector_js.py:497 .hooks/positional_selector
 
 Result: Passed
 Evidence: On `origin/develop` (`1aa153235`), `tests/test_real_clock.py` and `tests/test_real_clock_messages.py` pass and `.hooks/real_clock.py` checks only real-clock reads and fixed-time waits with no positional-selector rule.
-Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased onto `origin/develop` (`94476739e`). The rebase retained the new first-party entries on develop and added both selector modules.
+Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased onto `origin/develop` (`774782127`). The rebase retained the new first-party entries on develop and added both selector modules.
 
 ## Risks + recovery
 
@@ -82,6 +82,8 @@ Hook measurement: Against develop `4fd4182bf`, the installed-project case passed
 Rebased proof: The 54 direct positional-selector, fixed-wait and real-clock tests passed on `02371a908`. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance and hot paths passed. Both false-positive fixtures agree with JavaScript runtime behavior.
 Review: The review of `0951854b4` reproduced nine findings. Both false-positive tests failed before the fix at `66cbf1cd7`. The fix preserves unknown Cypress overrides and keeps a local `attach()` result out of WebdriverIO selector bindings. The coordinator declined seven missed forms, which remain in the Later rows.
 Closing review: A fresh Codex session reviewed `a66366bc3` after Claude and Antigravity returned early. Four regression tests reproduced false findings from unknown Cypress spreads and shorthand, local WebdriverIO-like helpers, and shadowed session variables. The closing fixes invalidate overwritten Cypress properties and require an imported WebdriverIO factory with the nearest local session binding. The coordinator ended review rounds after these fixes.
+Closing-fix proof: On code revision `026cdce68`, 139 focused tests passed, including all 17 selector tests. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, hot paths, and local Complete passed on the rebase onto `774782127`. All four closing fixtures also matched JavaScript runtime behavior.
+Closing-fix hook measurement: Against `774782127`, pre-push, session, stop, and guard met the work-count and CPU limits. Stop used a temporary clone with a real project change. The first guard CPU result exceeded the control band, and an isolated three-run comparison passed. Native pre-push separately refused delivery because the closing fixes have no independent review record.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
