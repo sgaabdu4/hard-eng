@@ -569,7 +569,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
         return [{"rule": "text-size", "at": "Use your garden account"}], False
 
     places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
-    assert state_pages(step, measure, plots, places, list) == {
+    assert state_pages(step, measure, plots, places, list, (), None) == {
         390: {"error": None, "empty": None}
     }
 
@@ -632,7 +632,9 @@ def test_a_script_file_that_ran_past_the_block_stops_the_capture(
 
     monkeypatch.setattr(ui_load_frames, "page_frame", kept)
     with pytest.raises(ValueError, match="close session kept and capture again"):
-        ui_load_frames.frames_before_code(reply, "http://127.0.0.1:1/", None, "kept")
+        ui_load_frames.frames_before_code(
+            reply, "http://127.0.0.1:1/", None, "kept", False
+        )
 
 
 def test_new_findings_fail_the_capture_record(
@@ -730,7 +732,9 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
     monkeypatch.setattr(browser, "WIDTHS", (1280,))
     monkeypatch.setattr(browser, "run_tool", fake_tool)
     monkeypatch.setattr(ui_fold, "fold_findings", fake_probe)
-    args = argparse.Namespace(url="http://x/", session="s", state="", ring=[], name="p")
+    args = argparse.Namespace(
+        url="http://x/", session="s", state="", ring=[], name="p", steps=[]
+    )
     browser.capture_all("agent-browser", tmp_path, args)
     assert "standalone-fold-eval" not in events
     assert events == [
@@ -815,3 +819,135 @@ def test_click_steps_dispatch_directly_to_capture_stepped_page(
         tmp_path / f"s-{width}.png" for width in browser.WIDTHS
     ]
     assert seen == list(browser.WIDTHS)
+
+
+def test_wait_only_states_capture_uses_fresh_session_and_reloads_state_per_width(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    script = (
+        "const ok = document.cookie.includes('role=admin') && !sessionStorage.getItem('seen');"
+        "sessionStorage.setItem('seen', '1');"
+        "if (ok) document.getElementById('rows').insertAdjacentHTML('beforeend', '<p id=welcome>Welcome</p>');"
+    )
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", ROWS), script)
+    state_file = tmp_path / "admin.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "cookies": [
+                    {
+                        "name": "role",
+                        "value": "admin",
+                        "domain": "127.0.0.1",
+                        "path": "/",
+                        "expires": -1,
+                        "httpOnly": False,
+                        "secure": False,
+                        "sameSite": "Lax",
+                    }
+                ],
+                "origins": [],
+            }
+        )
+    )
+    states = tmp_path / "states.json"
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "first",
+                    "url": f"{site}/plots.html",
+                    "steps": [["wait", "#welcome"]],
+                }
+            ]
+        )
+    )
+    code = browser.browser_command(
+        tmp_path,
+        [
+            "capture",
+            "--states",
+            str(states),
+            "--state",
+            str(state_file),
+            "--session",
+            session(),
+            "--ring",
+            "#welcome",
+        ],
+    )
+    folder = tmp_path / ".hard-eng/browser"
+    assert code == findings_code(folder, "first")
+    assert sorted(p.name for p in folder.glob("first-*.png")) == [
+        "first-1280.png",
+        "first-390.png",
+        "first-768.png",
+    ]
+
+
+def test_wait_only_states_capture_waits_on_debounced_states_and_records_unreached(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    debounced = (
+        "setTimeout(() => fetch('/rows.json').then((r) => r.json()).then((rows) => {"
+        "document.getElementById('rows').innerHTML = rows.length"
+        " ? rows.map((row) => `<p>${row}</p>`).join('') + '<p id=search-complete>Done</p>'"
+        f" : {SMALL.format('No plots match')!r} + '<p id=search-complete>Done</p>';"
+        "}).catch(() => {"
+        f"document.getElementById('rows').innerHTML = {SMALL.format('Could not load plots')!r} + '<p id=search-complete>Done</p>';"
+        "}), 800);"
+    )
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), debounced)
+    states = tmp_path / "states.json"
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "search",
+                    "url": f"{site}/plots.html",
+                    "steps": [["wait", "#search-complete"]],
+                }
+            ]
+        )
+    )
+    code = browser.browser_command(
+        tmp_path, ["capture", "--states", str(states), "--session", session()]
+    )
+    folder = tmp_path / ".hard-eng/browser"
+    assert code == 1
+    found = json.loads((folder / "search-1280.json").read_text())["findings"]
+    assert ("error", "text-size", "Could not load plots") in state_items(found)
+    assert ("empty", "text-size", "No plots match") in state_items(found)
+
+    unreached = (
+        "setTimeout(() => fetch('/rows.json').then((r) => r.json()).then((rows) => {"
+        "document.getElementById('rows').innerHTML = rows.length"
+        " ? rows.map((row) => `<p>${row}</p>`).join('') + '<p id=only-loaded>Done</p>'"
+        " : '<p>No plots match</p><p id=only-loaded>Done</p>';"
+        "}).catch(() => {"
+        "document.getElementById('rows').innerHTML = '<p>Could not load plots</p>';"
+        "}), 700);"
+    )
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", BONES), unreached)
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "miss",
+                    "url": f"{site}/plots.html",
+                    "steps": [["wait", "#only-loaded"]],
+                }
+            ]
+        )
+    )
+    code = browser.browser_command(
+        tmp_path, ["capture", "--states", str(states), "--session", session()]
+    )
+    record = json.loads((folder / "miss-1280.json").read_text())
+    assert code == findings_code(folder, "miss")
+    assert "error" in record.get("states_not_reached", [])
+    assert "empty" not in record.get("states_not_reached", [])
+    assert "never reached its wait step" in capsys.readouterr().err

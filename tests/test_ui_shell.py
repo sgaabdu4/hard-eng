@@ -127,6 +127,13 @@ EMPTY_REACT = VITE.replace("MOUNT", '<div id="root"></div>')
         ),
         pytest.param(
             {
+                "index.html": "<!doctype html><body><style-guide><h1>Design system</h1></style-guide>"
+                '<script type="module" src="/src/main.tsx"></script></body>\n'
+            },
+            id="custom-style-element-shell",
+        ),
+        pytest.param(
+            {
                 "web/index.html": KINDS["flutter"][1]
                 .replace(
                     '<script src="flutter_bootstrap.js" async></script>',
@@ -220,6 +227,20 @@ def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
                 '<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>\n'
             },
             id="template-tag-inside-quoted-attribute",
+        ),
+        pytest.param(
+            {
+                "index.html": '<!doctype html><head><script type="application/ld+json">{"d":"</script"}</script></head>'
+                '<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>\n'
+            },
+            id="json-ld-prefix-before-module-loader",
+        ),
+        pytest.param(
+            {
+                "index.html": '<!doctype html><head><style>.a{content:"</style"}</style></head>'
+                '<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>\n'
+            },
+            id="style-prefix-before-module-loader",
         ),
         pytest.param({"static/index.html": EMPTY_REACT}, id="authored-entry-in-static"),
     ],
