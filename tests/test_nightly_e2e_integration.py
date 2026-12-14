@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from argparse import Namespace
 from pathlib import Path
 
@@ -26,6 +27,7 @@ CONFIG = {
             "token",
         ),
         ("    env:\n", "    env:\n      GITHUB_TOKEN: ${{ github.token }}\n", "token"),
+        ("    env:\n", "    env:\n      CI_AUTH: ${{ github['token'] }}\n", "token"),
         (" # v7.0.1", "-preview # v7.0.1", "checkout"),
         ("        id: suite\n", "        id: suite\n        shell: sh\n", "shell"),
         (
@@ -254,3 +256,139 @@ def test_outage_refuses_to_trust_a_partial_deferral(
     )
     result = nightly_e2e_repair.repair_first_problem(tmp_path, cfg, [plan], "HEAD")
     assert result and "could not check open" in result
+
+
+def test_suite_command_is_literal_and_can_write_its_first_report(
+    tmp_path: Path,
+) -> None:
+    import yaml
+    from nightly_e2e import validate_nightly_config
+    from nightly_e2e_workflow import render_nightly_workflow
+
+    with pytest.raises(ValueError, match="literal|GitHub expression"):
+        validate_nightly_config(
+            CONFIG | {"command": ["echo", "${{ vars.TEST_FILTER }}"]}
+        )
+    cfg = validate_nightly_config(CONFIG)
+    assert cfg is not None
+    steps = yaml.safe_load(render_nightly_workflow(cfg))["jobs"]["nightly-e2e"]["steps"]
+    suite = next(step for step in steps if step.get("id") == "suite")
+    assert "mkdir -p .hard-eng" in suite["run"]
+    assert steps[0]["timeout-minutes"] > 0
+
+
+def test_standalone_probes_do_not_claim_workflow_ownership(tmp_path: Path) -> None:
+    from nightly_e2e_workflow import nightly_workflow_hits
+
+    text = (
+        "on:\n  schedule:\n    - cron: '0 3 * * MON'\njobs:\n  check:\n    steps:\n"
+        "      - run: python3 .hooks/hard-eng.py nightly-e2e cors-check --url https://stage.example.test/items --origin https://app.example.test\n"
+    )
+    assert nightly_workflow_hits(tmp_path, {".github/workflows/weekly.yml": text}) == []
+
+
+def test_pr_run_id_does_not_require_the_merge_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nightly_e2e import load_nightly_config
+    from nightly_e2e_workflow import render_nightly_workflow, run_nightly_command
+
+    root = _setup_repo(tmp_path, "pr-audit", extra_gates={"nightly_e2e": CONFIG})
+    cfg = load_nightly_config(root)
+    assert cfg is not None
+    nightly = root / cfg["workflow"]
+    nightly.parent.mkdir(parents=True)
+    nightly.write_text(render_nightly_workflow(cfg))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("HARD_ENG_E2E_RUN_ID", "nightly-pr-example")
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF", "org/app/.github/workflows/check.yml@refs/pull/10/merge"
+    )
+    assert run_nightly_command(root, Namespace(action="validate-workflow")) == 0
+
+
+def test_staging_confirmation_parameter_is_private() -> None:
+    from nightly_e2e import scrub_text, validate_nightly_config
+
+    url = "/verify?items[]=one&token_hash=sample-confirmation"
+    with pytest.raises(ValueError, match="credential|secret"):
+        validate_nightly_config(
+            CONFIG | {"cors_error_endpoints": [{"path": url, "origin": ORIGIN}]}
+        )
+    assert "sample-confirmation" not in scrub_text(f"GET {url} failed")
+    assert "sample-confirmation" not in scrub_text(f"GET {ORIGIN}{url} failed")
+
+
+def test_scrubs_nested_addresses_and_header_pairs() -> None:
+    from nightly_e2e import scrub_text
+
+    text = 'report {"billingAddress": {"street": "Sample Street", "city": "Sample City"}, "headers":[["Set-Cookie", "sample-cookie"], ["content-type", "text/plain"]]}'
+    cleaned = scrub_text(text)
+    assert "Sample Street" not in cleaned and "Sample City" not in cleaned
+    assert "sample-cookie" not in cleaned and "text/plain" in cleaned
+    assert scrub_text(cleaned) == cleaned
+
+
+def test_oauth_provider_migration_keeps_distinct_routes() -> None:
+    from nightly_e2e import failure_fingerprint
+
+    assert failure_fingerprint(
+        "/auth/callback/azure-ad-b2c", "cors"
+    ) != failure_fingerprint("/auth/callback/azure-ad-b2c-v2", "cors")
+
+
+def test_wip_commit_does_not_grant_repair_credit(tmp_path: Path) -> None:
+    from nightly_e2e_repair import branch_closing_issues
+
+    root = _setup_repo(tmp_path, "wip-repair")
+    (root / "fix.py").write_text("FIXED = False\n")
+    commit(root, "WIP: Fix #42")
+    assert branch_closing_issues(root, "HEAD~1", []) == set()
+
+
+def test_disabled_config_does_not_validate_retained_settings() -> None:
+    from nightly_e2e import validate_nightly_config
+
+    assert validate_nightly_config({"enabled": False, "retired_key": True}) is None
+
+
+def test_offline_schedule_does_not_load_nightly_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import whole_project
+
+    root = _setup_repo(tmp_path, "offline-schedule")
+    monkeypatch.setitem(sys.modules, "nightly_e2e_workflow", None)
+    monkeypatch.setattr(whole_project, "NIGHTLY_UNCONFIGURED", [root])
+    text = (
+        "on:\n  schedule:\n    - cron: '0 3 * * MON'\njobs:\n  check:\n    steps:\n"
+        "      - run: python3 .hooks/hard-eng.py nightly-e2e cors-check --responses results.json --origin https://app.example.test\n"
+    )
+    assert (
+        whole_project.workflow_kinds(
+            root, {".github/workflows/weekly.yml": text}, set()
+        )
+        == []
+    )
+
+
+def test_issue_lookup_stops_when_the_page_budget_is_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shipping
+    from nightly_e2e import list_open_nightly_issues
+
+    pages: list[str] = []
+
+    def full_page(root: Path, *args: str) -> str:
+        pages.append(args[-1])
+        return (
+            'HTTP/2.0 200 OK\nLink: <https://example.test/next>; rel="next"\n\n'
+            + json.dumps([{"number": n} for n in range(1, 101)])
+        )
+
+    monkeypatch.setattr(shipping, "gh", full_page)
+    with pytest.raises(ValueError, match="page budget"):
+        list_open_nightly_issues(tmp_path)
+    assert len(pages) == 5
