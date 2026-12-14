@@ -1,0 +1,79 @@
+# One sentence measure for PR text
+
+Status: Draft
+
+## Outcome + scope
+
+A PR body that an agent writes now, through the create hook or `pr-text --body-file`, is refused when a prose sentence has more than 20 words or a prose paragraph has more than 4 sentences, and the refusal names the first words. The sentence measure of HE-NO-TEXT-WALLS moves to one small module that both checks use. Non-goals: CI's `pr text` check, `ship ready` and the GitLab text check keep today's rules; no Stop rule, no word list, no commit message check.
+Journeys: N/A — a refusal message of a local command and a hook; no user-facing journey.
+
+## Sources + coverage
+
+Sources: issue #1122 with its triage comment of 12 Dec 2026, read in full; the coordinator's #1122 brief of 13 Dec 2026 (settled points 1 and 2, the leaf module, the paragraph splitter and the 21-word first test), read in full; the coordinator's message of 14 Dec 2026 ("Keep it small: one measure for text people read, reusing what HE-OUTPUT-PLAIN and the pr-text check already do; no new hook work"), read in full
+Reviewer: Pending — the coordinator starts the second reader at this plan's first commit; builders start no subagents.
+Deliverables: None
+
+- #1122 Mechanism 1, the `text_walls` sentence measure as the one owner: In scope — Logic: the sentence measure has one owner, and screen-text results stay the same
+- #1122 Mechanism 2, `pr-text` refuses a sentence over 20 words or a paragraph over 4 sentences: In scope — Logic: the create hook and `pr-text --body-file` refuse the long sentence
+- #1122 Mechanism 2, the paragraph limit of `he-ship/references/checks.md:109`: In scope — Logic: a written PR body refuses a paragraph over 4 sentences
+- #1122 Mechanism 2, CI's `pr text` check: Proposal — CI, `ship ready` and the GitLab text check keep today's rules, because they read a body that can be older than the update, and a CI run on each push cannot tell an old body from a new one; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- #1122 Mechanism 2, pre-push for commit messages: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
+- #1122 Mechanism 3, Trello calls the same measure with its own limits: Open — the Trello package imports no `.hooks` module today, and its splitter also splits before a lowercase word; merge it here or leave Trello as it is?
+- #1122 Mechanism 4, the Stop rule and a "done" reply with no `Not checked:` line: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
+- #1122 Mechanism 5, the word list: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
+- #1122 Tests, an over-limit sentence fails with its first words: In scope — Logic: a written PR body refuses a sentence over 20 words and names its first words
+- #1122 Tests, code, tables and form lines pass: In scope — Logic: lists, tables, headings, quotes, form lines, code, folded blocks and Mermaid are not measured
+- #1122 Cost, hooks no slower: In scope — Logic: hook work stays at or under develop
+- Coordinator settled point 1, an update does not newly block an open PR: In scope — Logic: CI, `ship ready` and the GitLab text check judge an open PR's body as before
+- Coordinator settled point 2, no import-time work in the create hook: In scope — Logic: the create hook loads the measure and compiles its regexes only when it judges a body
+- HE-OUTPUT-PLAIN and the PR text rule say what is now checked: In scope — Logic: the PR text rule and HE-OUTPUT-PLAIN name the two paths that measure sentences
+
+## Repository context
+
+Owners: `.hooks/text_walls.py:19-161` holds the measure (`WORD`, `word_weight`, `ends_sentence`, `measure_line`) beside screen-file code, and imports `comments`, `flutter_screens`, `generated_marks`, `project_files` and `text_readers` at the top. `comments.py:859` loads it only when a screen file changed. `.hooks/pr_text.py:217` `body_problems` feeds CI (`pull_problem`), `ship ready` (`ship_scope.py:531`) and GitLab (`gitlab_ship.py:614,866,944`), so the new limits stay out of it. The two write paths are `pr_create_check._body_problem` (the create hook and the host PR tool) and `pr_text._local_pr_text` (`pr-text --body-file`).
+Same cause: N/A — a new check; no earlier fix of this cause. Searched `.hooks` and `.agents/skills/*/scripts` for other sentence splitters: only `trello_board/config.py:53` (`SENTENCE_END`), see Single source.
+Single source: the sentence measure moves to `.hooks/sentence_measure.py`, which imports only `re`; `text_walls` and `pr_text` import it. The PR text limits (20 and 4) live in that module beside the measure and in `checks.md:109`. Copy found: `.agents/skills/trello-coordinator/scripts/trello_board/config.py:88-112` (`refuse_wall`) splits sentences on its own; it is the Open row and the Blocker below.
+
+## Decisions + authorization
+
+Blockers: Trello copy — the Trello package imports no `.hooks` module, and its splitter splits before a lowercase word where `text_walls` does not. (a) Merge it here: a path line in `trello.py` reaches `.hooks/sentence_measure.py`, and card text such as "e.g. this" no longer splits. (b) Leave Trello as it is in this PR, recorded as excluded by the coordinator. Recommendation: (b), because the coordinator asked for a small change and the Trello limits (25 and 3) differ.
+Handoff: Clarification
+Authority: Pending — the coordinator's message of 14 Dec 2026 asks for this plan before any build ("report the plan before you build").
+
+## Acceptance + steps
+
+- [ ] Logic: a written PR body refuses a sentence over 20 words and names its first words → `tests/test_pr_text.py::test_a_written_body_refuses_a_sentence_over_twenty_words` fails before the change: a 21-word sentence passes; after it, 21 words fail with the first words and 20 words pass
+- [ ] Logic: a written PR body refuses a paragraph over 4 sentences → `tests/test_pr_text.py::test_a_written_body_refuses_a_paragraph_over_four_sentences`: 5 sentences fail, 4 pass; soft line breaks inside a paragraph do not end a sentence
+- [ ] Logic: lists, tables, headings, quotes, form lines, code, folded blocks and Mermaid are not measured → `tests/test_pr_text.py::test_the_sentence_measure_skips_lists_tables_headings_and_form_lines`: a 30-word list item, table row, heading, quote, `Undo:` line, `Not checked:` line, `Closes #1` line, fenced block, `<details>` block and Mermaid label pass
+- [ ] Logic: CI, `ship ready` and the GitLab text check judge an open PR's body as before → `tests/test_pr_text.py::test_ci_and_ship_do_not_measure_sentences`: the 21-word body gives the same result through `pull_problem` and `body_problem` as on develop
+- [ ] Logic: the create hook and `pr-text --body-file` refuse the long sentence → `tests/test_pr_create_check.py::test_the_create_hook_refuses_a_sentence_over_twenty_words` (gh create, gh edit, glab create and the host PR tool) and `tests/test_pr_text.py::test_pr_text_body_file_refuses_a_sentence_over_twenty_words`
+- [ ] Logic: the create hook loads the measure and compiles its regexes only when it judges a body → `tests/test_pr_create_check.py::test_a_non_pr_command_loads_no_sentence_measure`: after a non-PR command and after `import pr_text`, `sentence_measure` is not in `sys.modules`
+- [ ] Logic: the sentence measure has one owner, and screen-text results stay the same → move commit first; `tests/test_text_walls.py`, `tests/test_text_walls_update.py` and `tests/performance/test_text_walls_speed.py` pass unchanged; no other `ends_sentence` or `word_weight` in `.hooks`
+- [ ] Logic: hook work stays at or under develop → `hook_work.py --base origin/develop` on an installed project, and on an installed project with a changed screen file (the path that loads `text_walls`): pre-push, session and guard read "counts head <= base: yes"; if the screen-file case shows one more import, the plan names the offset in the same hook before Complete
+- [ ] Logic: the PR text rule and HE-OUTPUT-PLAIN name the two paths that measure sentences → `checks.md:109` and HE-OUTPUT-PLAIN in `requirements.md` say the create hook and `pr-text --body-file` refuse it, and CI and `ready` do not; each test that reads those files passes, with `tests/test_skill_links.py` and `biome ci .agents/skills`
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending — Draft check on develop 94476739e runs before the report. Reach probe (no repo change): the planned measure over the 60 latest merged PR bodies of this repo refused 11 bodies, 15 sentences of 21 to 31 words and no paragraph over 4 sentences. Each was read: all are real sentences over 20 words; none came from a form line, a path, a version, a list or a table.
+Execution: one builder, this session, from the newest develop, which now holds #1277 (its `_body_problem` in `pr_create_check.py` has two branches, `local_body_problems` and `body_problems`; the write-path measure covers both). Order: the move commit, the 21-word failing test, the measure in the write paths, then the other rows; each code-defect review runs through `challenge`.
+
+## Risks + recovery
+
+A body edited in the web page or sent by an API call is not measured; CI does not catch it. This is the cost of settled point 1. The leaf module adds one small import where `text_walls` loads (only when a screen file changed); the hook-work row measures it. Recovery: revert the PR; no stored state.
+
+## ux_reference
+
+N/A — no screen; the change is a refusal message of a local command and a hook.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey; the hook and command tests run the real entry points.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI call.
+Retro: Pending
+
+Delivery target: PR
+Delivery: Pending — required remote proof.
