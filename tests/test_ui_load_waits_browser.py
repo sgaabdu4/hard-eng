@@ -2,6 +2,7 @@
 
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -92,7 +93,12 @@ def test_wait_only_states_leave_no_first_visit_mark_and_count_a_reached_wait_as_
     path: str,
 ) -> None:
     monkeypatch.setattr(browser, "WIDTHS", (1280,))
-    rows = state_script(FETCH_ROWS, "data", NOTICE.format("No plots yet"), "")
+    rows = state_script(
+        FETCH_ROWS,
+        "data",
+        NOTICE.format("No plots yet"),
+        "document.querySelector('main h1').style.color = '#ccc';",
+    )
     write_site(tmp_path, HEADER + FIRST_VISIT + MAIN.replace("BODY", BONES), rows)
     target = site.replace("127.0.0.1", "localhost") + "/plots.html"
     serve = Site.do_GET
@@ -110,7 +116,7 @@ def test_wait_only_states_leave_no_first_visit_mark_and_count_a_reached_wait_as_
     findings = record["findings"]
     assert isinstance(findings, list)
     assert [f for f in findings if f["rule"] == "frame-moved"] == []
-    assert state_items(findings) == []
+    assert state_items(findings) == [("error", "contrast", "main > h1")]
     assert "states_not_reached" not in record
 
 
@@ -129,6 +135,36 @@ GROW = (
     " if (bar) bar.style.width = `${(parseFloat(bar.style.width) % 90) + 1}%`; }, 100); "
 )
 GOAL = '<progress value=60 max=100 aria-label="Watering goal"></progress>'
+DRAWN_BAR = '<div style="height:8px;width:120px;margin:4px 0;background:#2a6"></div>'
+BARS = (
+    "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { "
+    + SHOW
+    + "rows.map(() => '"
+    + DRAWN_BAR
+    + "').join('') || '"
+    + NOTICE.format("No plots yet")
+    + "'; }, () => {});"
+)
+LOADING_BAR = (
+    '<div role=progressbar aria-label="Plots on the way"'
+    ' style="width:120px;height:8px;background:#ccc"></div>'
+)
+SHADOW_BAR = (
+    "customElements.define('plot-bar', class extends HTMLElement { connectedCallback() {"
+    " if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '"
+    + LOADING_BAR
+    + "'; } }); "
+)
+SPIN = (
+    "<style>@keyframes turn{to{transform:rotate(1turn)}}"
+    "@media (prefers-reduced-motion:reduce){.spin{animation:none}}</style>"
+    '<div class=spin style="width:24px;height:24px;background:#ccc;'
+    'animation:turn 1s linear infinite"></div>'
+)
+HIDE_SPIN = (
+    "const show = (rows) => { const spin = document.querySelector('.spin');"
+    " if (rows.length) spin.remove(); else spin.style.visibility = 'hidden'; "
+)
 
 
 @pytest.mark.parametrize(
@@ -182,6 +218,38 @@ GOAL = '<progress value=60 max=100 aria-label="Watering goal"></progress>'
             ),
             [("empty", "tap-size", "Clear filters")],
         ),
+        (
+            PLOTS.replace("</nav>", GOAL + "</nav>").replace(
+                BONES,
+                '<div aria-busy=true style="width:40px;height:40px;background:#ccc"></div>',
+            ),
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
+        (
+            MAIN.replace("<h1>Plots</h1>", "").replace("BODY", LOADING_BAR),
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
+        (
+            PLOTS.replace("<h1>Plots</h1>", "<h1>Plots</h1>" + SPIN),
+            state_script(
+                FETCH_ROWS,
+                "data",
+                ICON.format("Clear filters"),
+                "document.querySelector('.spin').remove(); " + FAILED_NOTICE,
+            ).replace("const show = (rows) => { ", HIDE_SPIN),
+            [
+                ("empty", "tap-size", "Clear filters"),
+                ("loading", "motion-limits", "div"),
+                ("loading", "near-edge", "Plots"),
+            ],
+        ),
+        (
+            HEADER + MAIN.replace("BODY", "<plot-bar></plot-bar>"),
+            SHADOW_BAR + BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -191,6 +259,10 @@ GOAL = '<progress value=60 max=100 aria-label="Watering goal"></progress>'
         "empty-keeps-a-growing-progress-bar",
         "empty-clears-its-only-busy-mark",
         "empty-list-under-an-always-shown-meter",
+        "failure-keeps-a-chart-spinner-under-a-shared-meter",
+        "failure-keeps-the-only-mark-on-a-page-with-no-text",
+        "empty-hides-a-spinner-that-keeps-turning",
+        "failure-keeps-a-bar-inside-a-shadow-root",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -209,7 +281,36 @@ def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
     assert "states_not_reached" not in record
 
 
+BACKOFF = (
+    LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
+    + " const load = (gaps) => fetch('/rows.json').then((reply) => reply.json())"
+    ".then((data) => show(data), () => { if (gaps.length) {"
+    " setTimeout(() => load(gaps.slice(1)), gaps[0]); return; } "
+    + SHOW
+    + f"'{SMALL.format('Plots failed to load')}'; }}); load([1000, 2000, 4000]);"
+)
+
+
+@pytest.mark.parametrize("slow", [False, True], ids=["prompt", "slow-loaded-open"])
 def test_an_app_that_retries_with_backoff_reaches_its_error_state(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    slow: bool,
+) -> None:
+    if slow:
+        slow_rows(monkeypatch, 4, lambda asked: asked == 1)
+    found, record = capture_plots(
+        tmp_path, browser, monkeypatch, (site, PLOTS, BACKOFF)
+    )
+    assert [item for item in found if item[0] == "error"] == [
+        ("error", "text-size", "Plots failed to load")
+    ]
+    assert "states_not_reached" not in record
+
+
+def test_a_failure_that_changes_its_view_under_a_polling_widget_is_measured(
     tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     found, record = capture_plots(
@@ -219,41 +320,61 @@ def test_an_app_that_retries_with_backoff_reaches_its_error_state(
         (
             site,
             PLOTS,
-            LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
-            + " const load = (gaps) => fetch('/rows.json').then((reply) => reply.json())"
-            ".then((data) => show(data), () => { if (gaps.length) {"
-            " setTimeout(() => load(gaps.slice(1)), gaps[0]); return; } "
-            + SHOW
-            + f"'{SMALL.format('Plots failed to load')}'; }}); load([1000, 2000, 4000]);",
+            state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                SHOW + f"'{ICON.format('Try again')}';",
+            )
+            + " setInterval(() => fetch('/rows.json').catch(() => null), 2000);",
         ),
     )
-    assert found == [("error", "text-size", "Plots failed to load")]
+    assert found == [("error", "tap-size", "Try again")]
     assert "states_not_reached" not in record
 
 
-def slow_rows(monkeypatch: pytest.MonkeyPatch, delay: float) -> None:
-    """The test server answers every rows request after the first one `delay` seconds late, as a slow data service does."""
+def slow_rows(
+    monkeypatch: pytest.MonkeyPatch,
+    delay: float,
+    late: Callable[[int], bool],
+    body: bool = False,
+) -> None:
+    """The test server answers each rows request whose number `late` picks `delay` seconds late, as a slow data service does; with `body`, it sends the headers at once and only the body late."""
     serve, asked = Site.do_GET, [0]
 
     def answer(handler: Site) -> None:
         if handler.path == "/rows.json":
             asked[0] += 1
-            if asked[0] > 1:
-                ready = threading.Event()
-                threading.Timer(delay, ready.set).start()
-                ready.wait()
-        serve(handler)
+        if handler.path != "/rows.json" or not late(asked[0]):
+            serve(handler)
+            return
+        ready = threading.Event()
+        threading.Timer(delay, ready.set).start()
+        reply = handler.send_head() if body else None
+        if reply is None:
+            ready.wait()
+            serve(handler)
+            return
+        with reply:
+            handler.wfile.write(reply.read(1))
+            ready.wait()
+            handler.copyfile(reply, handler.wfile)
 
     monkeypatch.setattr(Site, "do_GET", answer)
 
 
 @pytest.mark.parametrize(
-    ("empty", "expected"),
+    ("empty", "body", "expected"),
     [
-        (NOTICE.format("No plots yet"), []),
-        (BONES, [("empty", "empty-not-shown", "page")]),
+        (NOTICE.format("No plots yet"), False, []),
+        (BONES, False, [("empty", "empty-not-shown", "page")]),
+        (NOTICE.format("No plots yet"), True, []),
     ],
-    ids=["then-shows-its-notice", "then-keeps-the-skeleton"],
+    ids=[
+        "then-shows-its-notice",
+        "then-keeps-the-skeleton",
+        "then-shows-its-notice-after-a-slow-body",
+    ],
 )
 def test_an_empty_reply_pending_past_the_quiet_time_is_judged_after_it_lands(
     tmp_path: Path,
@@ -261,9 +382,10 @@ def test_an_empty_reply_pending_past_the_quiet_time_is_judged_after_it_lands(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     empty: str,
+    body: bool,
     expected: list[tuple[str, str, str]],
 ) -> None:
-    slow_rows(monkeypatch, 6)
+    slow_rows(monkeypatch, 8, lambda asked: asked > 1, body)
     found, record = capture_plots(
         tmp_path,
         browser,
