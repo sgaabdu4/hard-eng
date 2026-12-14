@@ -82,7 +82,8 @@ REAL = "Real service"
 REAL_HELP = (
     "write one line under Verification: `Real service: Required — <service>: <the "
     "calls that will run>`, `Real service: Passed — <service>: <what ran and what "
-    "the service returned>` or `Real service: N/A — <reason that the change calls "
+    "the service returned>` after a run through `python3 .hooks/hard-eng.py "
+    "real-service`, which records it, or `Real service: N/A — <reason that the change calls "
     "no outside service>`. With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
@@ -182,8 +183,8 @@ def staging_skip_problem(plan: Path) -> str | None:
     )
 
 
-def staging_skip_check(root: Path, changed: set[str]) -> None:
-    """The full check refuses each changed plan whose user skip names a service with a test project; the quick check behind the Stop hook leaves it out."""
+def staging_skip_check(root: Path, changed: set[str], records: bool = False) -> None:
+    """The full check refuses each changed plan whose user skip names a service with a test project, and with `records`, asked for Complete, each new `Real service: Passed` line with no run record; the quick check behind the Stop hook leaves both out."""
     from plan_parent import changed_parents
     from plans import is_plan_path
 
@@ -191,12 +192,20 @@ def staging_skip_check(root: Path, changed: set[str]) -> None:
         from plan_progress import required_ticks_only
 
         changed = changed - required_ticks_only(root, None, parents)
-    problems = [
-        f"{name}: {problem}"
+    names = [
+        name
         for name in sorted(changed)
         if is_plan_path(Path(name)) and (root / name).is_file()
+    ]
+    problems = [
+        f"{name}: {problem}"
+        for name in names
         if (problem := staging_skip_problem(root / name)) is not None
     ]
+    if records:
+        from real_service import record_problems
+
+        problems += record_problems(root, names)
     if problems:
         raise ValueError("\n".join(problems))
 

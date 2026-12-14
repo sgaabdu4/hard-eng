@@ -353,6 +353,13 @@ def resolve_scope(
         )
     if problem := target_problem(target, policy["delivery"]):
         raise ShippingError(problem)
+    if infer and resolved_plan is not None:
+        from plans import default_branch_point
+        from real_service import record_problem
+
+        name = resolved_plan.resolve().relative_to(root.resolve()).as_posix()
+        if problem := record_problem(root, name, default_branch_point(root)):
+            raise ShippingError(problem)
     return resolved_plan, target, fetch() if pull is None else pull
 
 
