@@ -9,6 +9,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
+from command_words import PACKAGE_COMMANDS
 from gate_config import Gate
 from project_setup import (
     package_directory,
@@ -147,7 +148,13 @@ def _expand_bun_script_segs(
         name_idx = (
             2
             if len(args) > 2 and args[1] in {"run", "run-script"}
-            else (1 if len(args) > 1 and not args[1].startswith("-") else None)
+            else (
+                1
+                if len(args) > 1
+                and not args[1].startswith("-")
+                and args[1] not in PACKAGE_COMMANDS
+                else None
+            )
         )
         if name_idx is not None:
             raw = project_scripts(resolved).get(args[name_idx])
@@ -446,7 +453,7 @@ def _pick_dart_seg(
         return test_segs[0]
     rel_posix = PurePosixPath(rel)
     is_browser = _dart_is_browser(test_file)
-    best_key: tuple[int, int, int, int] = (-1, -1, -1, -1)
+    best_key: tuple[int, int, int, int, int] = (-1, -1, -1, -1, -1)
     best = test_segs[0]
     for idx, entry in enumerate(test_segs):
         toks = entry[0]
@@ -464,7 +471,8 @@ def _pick_dart_seg(
             )
         name_score = _dart_name_score(toks, exact)
         browser_score = 1 if _seg_uses_chrome(toks) == is_browser else 0
-        key = (path_score, name_score, browser_score, idx)
+        runner_score = 1 if Path(toks[0]).name == "flutter" else 0
+        key = (path_score, name_score, browser_score, runner_score, idx)
         if key > best_key:
             best_key = key
             best = entry
