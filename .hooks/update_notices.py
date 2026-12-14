@@ -80,10 +80,13 @@ def _linear_commits(
 
 def _valid_waiting_commit(tree: Path, tip: str, sha: str) -> bool:
     import debt
-    import debt_change
+    import update_drops
     from gate_config import DEBT_FILE, WAITING_HEAD
 
-    if debt_change.git_blob_mode(tree, sha, DEBT_FILE) not in debt_change.REGULAR_MODES:
+    if (
+        update_drops.git_blob_mode(tree, sha, DEBT_FILE)
+        not in update_drops.REGULAR_MODES
+    ):
         return False
     raw = debt.git_file(tree, sha, DEBT_FILE)
     if raw is None or not raw.startswith(WAITING_HEAD):
@@ -204,11 +207,11 @@ def _valid_update_debt(
     tree: Path, tip: str, rev_base: str, rev_update: str, non_debt: set[str]
 ) -> bool:
     import debt
-    import debt_change
+    import update_drops
     import debt_update
     from gate_config import DEBT_FILE
 
-    mode = debt_change.git_blob_mode(tree, "HEAD", DEBT_FILE)
+    mode = update_drops.git_blob_mode(tree, "HEAD", DEBT_FILE)
     before = debt.base_record(tree, tip)
     changed_gates = debt_update.changed_gate_keys(tree, tip, non_debt)
     hook_changed = any(name.startswith(".hooks/") for name in non_debt)
@@ -218,7 +221,7 @@ def _valid_update_debt(
             and set(before.gates) <= changed_gates
             and (not before.rules or hook_changed)
         )
-    if mode not in debt_change.REGULAR_MODES:
+    if mode not in update_drops.REGULAR_MODES:
         return False
     if before is None and rev_update == rev_base:
         return False
@@ -264,7 +267,7 @@ def _required_checks(tree: Path, tip: str) -> list[str]:
 def _verified_update_tree(
     root: Path, tip: str, head_sha: str, is_gitlab: bool
 ) -> tuple[str, str, list[str], tuple[frozenset[str], frozenset[str]] | None] | None:
-    import debt_change
+    import update_drops
     from gate_config import DEBT_FILE
     from shipping import _sha
     from update_pr import fetch_update_branch, git_lines, holds
@@ -287,7 +290,7 @@ def _verified_update_tree(
         return None
     with candidate_worktree(root, head, hooks=False) as tree:
         non_debt = changed - {DEBT_FILE}
-        proven = debt_change.verified_update_files(tree, tip, non_debt)
+        proven = update_drops.verified_update_files(tree, tip, non_debt)
         if proven is None:
             return None
         rev_update, base_rev, deleted_refs = proven
@@ -569,14 +572,14 @@ def _block_reason(
     failed: set[str],
     on_base: set[str],
 ) -> str | None:
-    import debt_change
+    import update_drops
     from gate_config import DEBT_FILE
 
     if failed <= on_base:
         return "base"
     if rev_base != rev_update:
         return "upgrade"
-    if debt_change.git_blob_mode(root, tip, DEBT_FILE) is None:
+    if update_drops.git_blob_mode(root, tip, DEBT_FILE) is None:
         return "first_debt"
     return None
 
