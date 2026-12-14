@@ -614,17 +614,18 @@ def shared_fixtures(texts: dict[str, str], name: str) -> dict[str, "Fixture"]:
     return found
 
 
-def _has_unquoted_xpath(text: str) -> bool:
+def _has_xpath_strategy(text: str) -> bool:
+    if "find_element" not in text and "findElement" not in text:
+        return False
     pos = text.find("XPATH")
     while pos >= 0:
-        before = text[pos - 1 : pos]
-        after = text[pos + 5 : pos + 6]
-        if (
-            before not in "\"'`"
-            and after not in "\"'`"
-            and not (before.isalnum() or before == "_")
-            and not (after.isalnum() or after == "_")
-        ):
+        before = pos - 1
+        while before >= 0 and text[before].isspace():
+            before -= 1
+        after = pos + 5
+        while after < len(text) and text[after].isspace():
+            after += 1
+        if before >= 0 and text[before] in "(.=" and text.startswith((",", ")"), after):
             return True
         pos = text.find("XPATH", pos + 5)
     return False
@@ -644,7 +645,7 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
             any(mark in text for mark in XPATH_OPEN_MARKS)
             or any(mark in text for mark in XPATH_STRATEGY_MARKS)
             or (kind == "python" and ('"xpath"' in text or "'xpath'" in text))
-            or _has_unquoted_xpath(text)
+            or _has_xpath_strategy(text)
         )
     )
     has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)

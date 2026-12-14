@@ -19,6 +19,7 @@ Deliverables: None
 - #924 comment, refuse coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`): In scope — Coordinate clicks (`mouse.click(x, y)` and Flutter `tapAt(Offset(...))`) fail while comments, strings, and semantic finders pass
 - #924 comment, error wording naming stable replacements: In scope — Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering
 - #924 comment, prove the check on three real installed projects before refusing: In scope — Real-project verification across three installed projects confirms real hits and zero false positives
+- #924, Cypress two-argument calls with content from another module: Later — coordinator, closing-round brief permits a follow-up where part remains open. The scanner cannot distinguish imported content from imported options without reading the other module.
 - `AGENTS.override.md:17`, hook-entry work budget (`hook_work.py`): In scope — Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`)
 
 ## Repository context
@@ -37,6 +38,8 @@ Decision: Narrow positional-selector string scanning to direct string, template,
 Review declined: .hooks/real_clock.py:627 :: `document.evaluate` is itself an explicit DOM XPath call, so loading `.hooks/positional_selectors.py` during full `check` for a file containing `document.evaluate` and `[` is intentional and adds zero work to clean Playwright tests using `page.locator` and `page.evaluate`.
 Review declined: .hooks/real_clock.py:625 .hooks/real_clock.py:651 .hooks/ship_actions.py:539 features/positional-selectors/PLAN.md:47 :: `AGENTS.override.md:17` defines the hook work budget by `hook_work.py` (`session`, `guard`, `stop`, and `pre-push` on an installed project, all passing `counts head <= base: yes`). When `pre-push` falls back to a full `check` without a saved pass, `whole_blocks` intentionally runs the `#924` positional-selector check alongside `clock_hits` and `wait_hits`; `.hooks/real_clock.py` keeps zero added module-level regexes, shares one `names` pass, and imports `.hooks/positional_selectors.py` lazily only on trigger substrings.
 Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal Hard Eng CLI helper in Hard Eng's own test suite, not a browser/DOM/Playwright/Cypress/Selenium/Flutter selector API; scanning arbitrary helper arguments would bring back non-selector false positives. Standard browser/DOM selector calls in fixture-only tests are checked without needing a direct UI import.
+Review declined: .hooks/positional_selectors.py:468 tests/test_positional_selectors.py:176 imported Cypress content :: Unknown two-argument Cypress calls can use the first argument as literal content and an imported object as options. The check now covers local labels and arithmetic, and the negative fixture imports its options. Resolving the type of an imported argument is deferred.
+Review declined: .hooks/positional_selectors.py:72 .hooks/positional_selector_js.py:27 duplicated member pattern :: Both expressions recognize the same tokens. Moving the pattern changes structure alone.
 
 ## Acceptance + steps
 
@@ -52,11 +55,11 @@ Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal 
 
 Result: Passed
 Evidence: On `origin/develop` (`1aa153235`), `tests/test_real_clock.py` and `tests/test_real_clock_messages.py` pass and `.hooks/real_clock.py` checks only real-clock reads and fixed-time waits with no positional-selector rule.
-Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased cleanly onto `origin/develop` (`d43f92f6feba`).
+Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased onto `origin/develop` (`4fd4182bf`). The rebase retained the new first-party entries on develop and added both selector modules.
 
 ## Risks + recovery
 
-A positional selector rule flags valid BEM classes or inline CSS fixtures → require a hash digit at selector boundaries for CSS-module classes, skip `{`/`}` strings, and verify across three real installed projects before completion.
+A positional selector rule can flag valid BEM classes or inline CSS fixtures. Match the supported CSS module name shapes only in selector arguments, and check the results across three installed projects.
 
 ## ux_reference
 

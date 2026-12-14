@@ -345,9 +345,11 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         ('const labels = { status: "Paid" }\nconst label = labels.status', "label", 1),
         ("const expectedCount = 1", "expectedCount + 1", 1),
         (
-            "type ContainsOptions = { matchCase?: boolean }\n"
-            "const options: ContainsOptions & Record<string, unknown> "
-            "= readContainsOptions()",
+            (
+                "type ContainsOptions = { matchCase?: boolean }\n"
+                "const options: ContainsOptions & Record<string, unknown> "
+                "= readContainsOptions()"
+            ),
             "options",
             0,
         ),
