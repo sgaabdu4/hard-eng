@@ -72,6 +72,8 @@ N/A — no app UI or visual screen changes; this change adds CLI/hook checks and
 
 ## Verification
 
+Rule text: The Writing Great Skills Reader reviewed the revised journey guidance. Its findings restored the allowed-origin boundary, the metering condition, browser Back, cached sync, input coverage and transactional email. The Codex `nightly-e2e-rules --judge` case passed. The Claude case was blocked because Claude was signed out. The E2E skill is 6,621 bytes under the 6,737-byte source limit.
+
 Review declined: .hooks/nightly_e2e_workflow.py:108 .hooks/nightly_e2e_workflow.py:759 tests/test_nightly_e2e_workflow.py:377 Rerun the entire custom suite before accepting its confirmed report :: Reports from project suites declare confirmation at the suite boundary. Hard Eng retries its own CORS probes. A generic second invocation could repeat setup or mutations. Built-in browser probe retries remain in the Later row.
 Review declined: .hooks/nightly_e2e.py:742 .hooks/nightly_e2e.py:768 Remove automatic issue label creation :: Label creation is an existing supported path and the duplicate-label response is handled. Removing it would require a separate manual setup step for projects that rely on this path.
 

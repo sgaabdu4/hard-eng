@@ -1,23 +1,22 @@
 # Full-app E2E audit and opt-in nightly staging E2E
 
-Apply alongside [E2E](../SKILL.md) and [hosted data](hosted-data.md) only when the user explicitly requests a full-app `/e2e` audit or configures opt-in nightly staging E2E. Normal PR checks and repositories without a hosted staging target skip both with zero extra work.
+Apply alongside [E2E](../SKILL.md) and [hosted data](hosted-data.md). Use the journey checks for changed behavior. Run the full-app sweep on explicit request and the nightly workflow on opt-in.
+
+## Journey checks
+
+- **Duplicate mutations and quota**: trace one action to one backend mutation and one quota unit when metered, including on rapid double-taps or repeat submits. Check that the UI stays responsive.
+- **Delete and hard reload**: delete through the UI, wait for completion and hard reload. Run sync for cached or offline-first views that sync. Prove the item stays deleted and visibility scope stays unchanged.
+- **Edge inputs**: on forms, search bars and editors, check empty, whitespace-only and punctuation-only inputs. Enter 1,000+ characters of realistic text to check wrapping, overflow and length feedback. Check that script-like text renders as plain text. After a confirmed submission, use browser Back and check for duplicate submission or broken state.
+- **Auth and transactional email**: during real-service proof, check SPF, DKIM and DMARC on the sending domain. Verify the message arrived in a test account.
 
 ## Fast opt-in full-app audit
 
 Run on explicit user request only (never automatically during normal PR checks or CI, and never in place of focused PR journey proof).
 
 - **Shared browser + parallel route sweep**: reuse one saved sign-in (`python3 .hooks/hard-eng.py browser signin <role> --session S`) across routes via `--state`. Sweep independent read-only routes in parallel sessions within the 4-session checkout limit, and close every plain session when done (never `close --all`).
-- **Automatic zero-token listeners**: collect defects mechanically before spending tokens on images:
+- **Automatic zero-token listeners**: collect defects mechanically before spending tokens on images. Apply the [journey checks](#journey-checks) on relevant routes. Use the network trace to count requests.
   - **Network + CORS on error responses**: flag unexpected 4xx/429/5xx failures and verify CORS-enabled endpoints return exact `Access-Control-Allow-Origin` on 4xx/429/5xx responses (`python3 .hooks/hard-eng.py nightly-e2e cors-check --url https://<host>/<path> --origin https://<origin>` or `--responses FILE --origin https://<origin>` with `"serves_cors": true`).
-  - **Duplicate mutations + quota accounting**: assert 1 user action triggers 1 backend mutation (and consumes 1 quota unit when metered); rapid double-tap or repeat submit stays responsive without freezing or double-charging.
   - **Console + layout faults**: run evidence-free DOM, console and overflow checks during the initial route sweep (for example `browser --session S eval ...` for uncaught errors, failed dynamic chunks and clipped/overlapping nodes); never run screenshot-capturing checks on clean routes.
-- **Edge-input matrix**: on interactive forms, search bars and editors, test:
-  - empty, whitespace-only and punctuation-only input;
-  - 1,000+ character realistic text (wrapping, overflow and length errors);
-  - HTML/script-like strings (`<script>alert(1)</script>`, `"><img src=x onerror=alert(1)>`) rendered as plain text;
-  - browser Back navigation after a confirmed submission (no duplicate submit or broken state).
-- **Delete + hard-reload tombstones**: on stateful or cached CRUD views, delete an item through the UI, wait for completion, hard-reload (and run sync if cached/offline-first), and assert the item stays deleted with its visibility/privacy scope unchanged.
-- **Auth-email deliverability**: during real-service proof for apps that send auth or transactional email, check SPF, DKIM and DMARC records on the sending domain and verify an actual delivered test-account message rather than a job-queued status alone.
 - **Evidence on confirmed findings only**: capture red-bordered screenshots (`--ring SELECTOR`) locally only after confirming a defect, never on clean routes. Scrub tokens, credentials, cookies, emails, phone numbers and local home paths from all artifacts.
 
 ## Opt-in nightly staging E2E
@@ -77,3 +76,4 @@ Opt in only for repositories with a hosted `https://` staging target. Libraries,
   - the plan or non-reverted branch commits fix an open issue with an operative closing declaration (`Closes #<n>`), or
   - the plan records an explicit user deferral naming each open issue (`#<n>`) before the quoted user words: `Nightly E2E: N/A — user, this session: <reason> (#<n>), "<user sentence>"`.
 - `Draft` planning stays allowed so the agent can ask the user whether to fix the nightly issue first or defer it.
+- If GitHub cannot list open issues, restore access before `Ready` or `Complete` can verify a fix or deferral.
