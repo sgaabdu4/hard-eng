@@ -30,7 +30,11 @@ VIEW_SCRIPT = (
     " const spun = new Set(document.getAnimations().filter((run) => run.playState === 'running'"
     " && run.effect && run.effect.getComputedTiming().iterations === Infinity).map((run) => run.effect.target));"
     " const seen = document.body ? all(document.body) : [];"
-    f" const marks = seen.filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(key);"
+    " const path = (el) => { const parts = []; for (let node = el; node.parentNode; ) {"
+    " const parent = node.parentNode; parts.push(`${node.localName}:${[...parent.children].indexOf(node)}`);"
+    " node = parent instanceof ShadowRoot ? parent.host : parent; } return parts.reverse().join('>'); };"
+    " const roots = [document.documentElement, document.body].filter(Boolean);"
+    f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(path);"
     " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
 )
 VIEW = VIEW_SCRIPT.replace(
@@ -92,7 +96,7 @@ class Held(NamedTuple):
     text: str
     layout: int
     marks: list[str]
-    loaded: list[str]
+    loaded: list[str] | None
     loading: bool
 
 
@@ -297,9 +301,9 @@ def held_page(
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: a mark the loaded page also shows is no loading mark, and a held page with no loading mark and the loaded page's text is no loading view; a loaded page still busy at the settle limit is no reference, so the held page stays as it was read."""
+    """The held page read against the open loaded page: a mark the loaded page also shows is no loading mark, and a held page with no loading mark and the loaded page's text is no loading view; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
-        return held
+        return held._replace(loaded=None)
     loaded = json.loads(step("eval", MARKS))
     marks = [mark for mark in held.marks if mark not in loaded]
     other = held.text != json.loads(step("eval", PAGE_TEXT))
@@ -354,20 +358,23 @@ def past_held(
 def still_held(
     step: Callable[..., str], opened: tuple[bool, str] | None, held: Held
 ) -> bool:
-    if opened is None:
+    if opened is None or not held.loading:
         return False
     text, requests = json.loads(step("eval", TEXT_AND_REQUESTS))
     return requests > 0 and in_loading_view(step, held, text)
 
 
 def in_loading_view(step: Callable[..., str], held: Held, text: str) -> bool:
-    """Whether the open page with `text` still shows the held loading view: the held text with a mark the loaded page lacks, or with no loading mark on the held page and the held layout."""
+    """Whether the open page with `text` still shows the held loading view: the held text with a mark the loaded page lacks, or with no loading mark on the held page and the held layout; with unknown loaded marks, the held text alone."""
     if not held.loading or text != held.text:
         return False
+    if held.loaded is None:
+        return True
+    loaded = held.loaded
+    if held.marks:
+        return any(mark not in loaded for mark in json.loads(step("eval", MARKS)))
     layout, marks = json.loads(step("eval", VIEW))
-    return any(mark not in held.loaded for mark in marks) or (
-        not held.marks and layout == held.layout
-    )
+    return layout == held.layout or any(mark not in loaded for mark in marks)
 
 
 def _wait_ready(
@@ -421,8 +428,8 @@ def kept_view(
     page: tuple[bool, str] | None,
     landed: str,
 ) -> StatePage | None:
-    """A state page that went quiet on the held loading view (`in_loading_view`), so the user still sees loading; None for any other page."""
-    if page is None or page[1] != landed:
+    """A state page that went quiet on the held loading view (`in_loading_view`), so the user still sees loading; None for any other page, and when the loaded marks are unknown."""
+    if page is None or page[1] != landed or not held.loading or held.loaded is None:
         return None
     if not in_loading_view(step, held, json.loads(step("eval", PAGE_TEXT))):
         return None

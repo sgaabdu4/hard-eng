@@ -66,7 +66,7 @@ window.fetch = (input, init) => {
     realFetch(input, init).then(
       (reply) => {
         const done = (copy) => { entry.end = performance.now(); resolve(copy); };
-        if (jsonReply(reply.status, reply.headers.get("content-type"))) emptyReply(reply).then(done);
+        if (jsonReply(reply.status, reply.headers.get("content-type"))) emptyReply(reply).then(done, (error) => { entry.end = performance.now(); reject(error); });
         else done(reply);
       },
       (error) => { entry.end = performance.now(); reject(error); },
