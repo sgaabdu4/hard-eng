@@ -87,6 +87,22 @@ Evidence: Rebased onto develop at `94476739e`. The two round-7 tests failed on t
 - Ruff formatting, lint, complexity and annotations, Pyrefly, Semgrep performance rules, Biome and the local Complete gate passed. The full test, performance and security gates run in CI.
 - Hook work on `a2e76e61e` passed counts and CPU checks for pre-push, session and guard. Stop passed with a nonempty comparison. The subsequent pagination regex change loads in the opted-in module. Its focused tests and performance scan passed.
 - Rebased three more times, last onto develop at `75f8c3b57`. After the rebase onto `ad4623b81`, 463 focused tests passed (nightly, E2E workflow, cleanup, ports, accounts, project files, plan E2E and shipping), and the 57 nightly tests passed after the last fix. Hook work on the cite-or-die case at `0dc396dc9` read yes for pre-push (557,879 against 557,881 calls), session and guard; the stop case found nothing to check. Later commits changed only the opt-in nightly module and the plan. The Complete check passed on the final head, and the final Codex review read clean. The guard CPU difference was outside the control band while its calls were equal at 4,709. The Claude and Codex `nightly-e2e-rules --judge` cases passed. A review of the rebased head found a cleanup change that broke the shared hosted E2E check. It was reverted, and an empty secret header no longer hides the next line (red test first).
+- Hook work on the pushed head `90af81401` against develop `ca0e91854`, cite-or-die case, counts of Python calls (base, head). Imports, file opens, process starts, git starts and regex compiles were equal on every entry.
+
+  | Entry | Calls | Verdict |
+  | --- | --- | --- |
+  | pre-push | 558,466, 558,464 | counts head <= base: yes; CPU inside the control band: yes |
+  | session | 257,484, 257,494 | counts head <= base: yes; CPU inside the control band: yes |
+  | guard | 4,709, 4,709 | counts head <= base: yes; CPU inside the control band: yes |
+  | Stop, default case | 36,028, 36,028 | no verdict: nothing to check |
+
+  Stop with a nonempty comparison (case changes from an older base commit):
+
+  | Entry | Calls | Verdict |
+  | --- | --- | --- |
+  | Stop | 472,580, 472,578 | counts head <= base: yes; CPU inside the control band: no |
+
+  The Stop CPU result was outside the control band while the counts were equal, under load. An earlier one-run measure read 11 extra pre-push calls with a noise estimate of 0. Its profile showed only subprocess polling calls, and the full run above reads yes.
 - Two fresh Codex sessions reported findings. Hard Eng treats those reviews as single-use records, so they cannot seed the requested delta-only closing round. The exact-head push review remains blocked.
 Review declined: .hooks/nightly_e2e.py:624 Deleting a misfiled issue during triage restores a budget slot on same-day manual rerun :: Unattended runs are bounded to once per UTC day (`valid_cron` requires a fixed integer minute and hour with no automatic retry loop), so unattended execution can never exceed `max_issues_per_run`; `_count_sent_today` counts open and closed issues independent of labels. Tracking hard-deleted issues across ephemeral GitHub Actions runners when a person manually reruns filing after admin-deleting an issue cannot be done under least-privilege `permissions: {contents: read, issues: write}` (no `contents: write`, no PAT, no artifact upload per `ci_secret_upload.py`, and counter issues would themselves be sends), and `HE-SEND-LIMIT` defines unattended code as running without a person starting each run; the hard-delete manual-rerun boundary is documented in `.agents/skills/e2e/references/audit-nightly.md` and the `github.run_attempt == '1'` workaround was removed.
 Review declined: .hooks/nightly_e2e_workflow.py:64 .hooks/nightly_e2e_workflow.py:110 Run the filer from a fresh checkout apart from the suite :: The suite is the project's own staging code and already runs with the project's checkout and its dependencies; a hostile dependency there can change any later input. The token reaches only the filer step, which has `issues: write` and runs the validated Hard Eng command. A second checkout would add a step to the contract without a threat this feature owns.
