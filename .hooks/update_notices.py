@@ -645,9 +645,9 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
     url, base, reason = blocked
     follow = (
         f"After it merges, run `{UPDATE_COMMAND}`. "
-        f"If `{UPDATE_BRANCH}` stays behind `origin/{base}`, save any extra commits first: "
-        f"`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`. "
-        f"Then detach its worktree, delete `{UPDATE_BRANCH}`, and run `python3 .hooks/hard-eng.py update`. "
+        f"If `{UPDATE_BRANCH}` or `origin/{UPDATE_BRANCH}` stays behind `origin/{base}`, "
+        f"save it first: `git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`. "
+        f"Then detach any worktree, delete local `{UPDATE_BRANCH}`, and run `python3 .hooks/hard-eng.py update`. "
         f"Cherry-pick any cleanup commits from `<backup>` onto `{UPDATE_BRANCH}`, then run `{UPDATE_COMMAND}`."
     )
     if reason == "base":
