@@ -5,8 +5,11 @@ import re
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
+from gate_config import JsonObject
+
 GATES_FILE = "hard-eng.gates.json"
 ASKS_COMPLETE = "; this check requires Complete"
+NEWER_CHECK = "Hard Eng: a check that started after your last edit holds this checkout's lock, so it checks these changes. Read its exit notice + fix its findings. Don't claim done before it passes."
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
@@ -405,3 +408,48 @@ def stop_stage(root: Path, changed: set[str], history: bool = False) -> str | No
         return min(map(header_status, active.values()), key=STAGES.index)
     except (OSError, ValueError, KeyError):
         return None
+
+
+def own_stage_rerun(
+    scope: tuple[Path, str],
+    run: Callable[[Path, str, str | None], tuple[int, str]],
+    first: tuple[int, str],
+) -> tuple[str | None, int, str]:
+    """After a Complete refusal, plans that the branch took unchanged run the check again at their own stage."""
+    if stage := stop_stage(scope[0], judged_scope(*scope), history=True):
+        return stage, *run(*scope, stage)
+    return None, *first
+
+
+def check_after_edits(root: Path, lock: str, names: list[str]) -> bool:
+    """The check that holds the lock started after the last change of each changed file, its mode too; a deleted file's last change is its folder's."""
+    from process_group import lock_time
+
+    if (started := lock_time(lock)) is None or not names:
+        return False
+    for name in names:
+        path = root / name
+        while not path.exists(follow_symlinks=False) and path != root:
+            path = path.parent
+        if path.lstat().st_ctime_ns >= started:
+            return False
+    return True
+
+
+def held_lock_reply(
+    root: Path,
+    held: tuple[str, list[str], Path | None],
+    building: str | None,
+    decisions: Callable[[Path, list[str], Path | None], str],
+) -> JsonObject:
+    """The Stop's reply while another check holds the lock: a pass when that check started after each edit, else a block naming the check to start."""
+    lock, names, state = held
+    if check_after_edits(root, lock, names):
+        if shown := decisions(root, names, state):
+            return {"decision": "block", "reason": NEWER_CHECK + shown}
+        return {"systemMessage": NEWER_CHECK}
+    step = f"check --plan-stage {building}" if building else "check"
+    return {
+        "decision": "block",
+        "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, and it may have started before your last edit, so this turn's changes are not checked. Start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+    }

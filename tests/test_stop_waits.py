@@ -1,7 +1,9 @@
 """A Stop judges a plan that waits on an outside fix, or that the branch took unchanged from its start, at that plan's own stage, and passes while a check newer than the last edit holds the lock."""
 
 import os
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import agent_hooks
 import pytest
@@ -269,3 +271,37 @@ def test_a_held_lock_stop_loads_no_plan_waits(
     responses = held_stop(repository, check_first=check_first)
     assert ("decision" in responses[0]) is check_first, responses[0]
     assert "plan_waits" not in sys.modules
+
+
+@pytest.mark.parametrize(
+    "check_first", [True, False], ids=["before-edit", "after-edit"]
+)
+def test_a_held_lock_stop_imports_nothing_new_after_it_finds_the_lock_held(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, check_first: bool
+) -> None:
+    import builtins
+
+    import process_group
+
+    seen: list[list[str]] = [[]]
+    real_import, real_lock = builtins.__import__, process_group.lock_and_pass
+
+    def counted(
+        name: str,
+        names: Mapping[str, object] | None = None,
+        local: Mapping[str, object] | None = None,
+        wanted: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        seen[-1].append(name)
+        return real_import(name, names, local, wanted, level)
+
+    def found(root: Path) -> tuple[bool, tuple[str, str, int] | None, str]:
+        seen.append([])
+        return real_lock(root)
+
+    monkeypatch.setattr(builtins, "__import__", counted)
+    monkeypatch.setattr(process_group, "lock_and_pass", found)
+    held_stop(repository, check_first=check_first)
+    before, *after = seen
+    assert {name for names in after for name in names} <= set(before)

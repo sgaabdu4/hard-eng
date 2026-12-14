@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import override
+from typing import IO, override
 from unittest.mock import Mock
 
 import agent_hooks
@@ -230,3 +230,25 @@ except FileNotFoundError:
 """
     runner = subprocess.run([sys.executable, "-c", script], check=False)
     assert runner.returncode == 128 + signal.SIGTERM
+
+
+def test_an_uncontended_check_takes_the_lock_once_and_marks_its_start(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    import gate_runner
+
+    taken: list[int] = []
+    real = fcntl.flock
+
+    def counted(lock: IO[str], operation: int) -> None:
+        taken.append(operation)
+        real(lock, operation)
+
+    monkeypatch.setattr(fcntl, "flock", counted)
+    with gate_runner.check_lock(repository) as lock:
+        os.utime(lock.name, ns=(0, 0))
+    assert taken == [fcntl.LOCK_EX | fcntl.LOCK_NB]
+    with gate_runner.check_lock(repository) as lock:
+        assert process_group.lock_time(lock.name)
