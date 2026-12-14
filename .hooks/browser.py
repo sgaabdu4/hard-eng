@@ -44,8 +44,6 @@ TIMEOUT = 600
 STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
-type StateMeasure = Callable[[], tuple[list[dict[str, object]], bool]]
-type Findings = Callable[[], list[dict[str, object]]]
 PORTS = {"http": 80, "https": 443}
 NO_REPLY = "the command reached the daemon but no response came back"
 READABLE_KINDS = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
@@ -663,20 +661,20 @@ def capture_page(
     from ui_shell import wait_for_app
 
     folder = output_folder(root)
-    step, measure, _ = tool_steps(tool, root, args)
-    step("set", "viewport", str(width), "900")
+    step, measure, _ = load.tool_steps(tool, root, args.session)
+    fresh = bool(args.steps)
     blank, loading, held_found, held_text = load.held_page(
-        step, lambda: measure()[0], args.url, width, args.session
+        step, lambda: measure()[0], args.url, width, args.session, fresh, args.state
     )
-    landed, limited = load.loaded_open(step, args.url, width)
+    landed, limited = load.loaded_open(step, args.url, width, fresh, args.state)
     if args.state:
         refuse_sign_in_page(root, args, landed, width)
     if limited:
         wait_for_app(tool, folder, args.session, width, wait=False)
-    if wait_steps := getattr(args, "steps", ()):
+    if args.steps:
         from browser_states import take_steps
 
-        take_steps(tool, folder, args.session, wait_steps)
+        take_steps(tool, folder, args.session, args.steps)
         landed, busy = load.check_settled(step, width)
         if args.state:
             refuse_sign_in_page(root, args, landed, width)
@@ -704,31 +702,6 @@ def capture_page(
         frames=frames,
     )
     return image, landed, held_text
-
-
-def tool_steps(
-    tool: str, root: Path, args: argparse.Namespace, check_folds: bool = False
-) -> tuple[Callable[..., str], StateMeasure, Findings]:
-    """A step of the capture's session that fails on a tool error, its page measure, and its fold probe."""
-    from ui_scale import design_scale
-
-    folder = output_folder(root)
-
-    def step(*arguments: str, text: str | None = None) -> str:
-        return require(run_tool(tool, folder, args.session, *arguments, text=text))
-
-    def measure() -> tuple[list[dict[str, object]], bool]:
-        found, _, has_folds = measure_page(
-            tool, folder, args.session, design_scale(root), check_folds=check_folds
-        )
-        return found, has_folds
-
-    def probe() -> list[dict[str, object]]:
-        from ui_fold import fold_findings
-
-        return fold_findings(tool, folder, args.session)
-
-    return step, measure, probe
 
 
 def refuse_sign_in_page(
@@ -791,22 +764,32 @@ def refuse_dead_local_server(url: str) -> None:
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
-        if any(step[:1] == ["click"] for step in getattr(args, "steps", ())):
+        if any(step[:1] == ["click"] for step in args.steps):
             from browser_states import capture_stepped_page
 
             for width in WIDTHS:
                 images.append(capture_stepped_page(tool, root, args, width))
             return images
-        from ui_load_frames import add_states, frames_before_code, state_pages
+        from ui_load_frames import (
+            add_states,
+            frames_before_code,
+            state_pages,
+            tool_steps,
+        )
 
-        step, measure, probe = tool_steps(tool, root, args, check_folds=True)
-        before = frames_before_code(step, args.url, args.state, args.session)
+        step, measure, probe = tool_steps(tool, root, args.session, check_folds=True)
+        before = frames_before_code(
+            step, args.url, args.state, args.session, bool(args.steps)
+        )
         places: dict[int, tuple[Path, str, str]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
             places[width] = (image.with_suffix(".json"), landed, held)
-        add_states(state_pages(step, measure, args.url, places, probe), places)
+        add_states(
+            state_pages(step, measure, args.url, places, probe, args.steps, args.state),
+            places,
+        )
     except BaseException:
         forget(images)
         raise

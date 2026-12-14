@@ -86,7 +86,7 @@ def prerendered(texts: dict[str, str], folder: PurePosixPath) -> bool:
 TOKEN = re.compile(
     r"<!--(?P<comment>.*?)-->"
     r"|<[!?][^>]*>"
-    r"|<(?P<raw>script|style)\b(?P<raw_attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*)>.*?(?:</(?P=raw)\s*>|\Z)"
+    r"|<(?P<raw>script|style)(?=[\s/>])(?:\"[^\"]*\"|'[^']*'|[^'\">])*>.*?(?:</(?P=raw)(?=[\s/>])[^>]*>|\Z)"
     r"|<(?P<close>/)?(?P<tag>[A-Za-z][\w:-]*)(?P<attrs>(?:\"[^\"]*\"|'[^']*'|[^'\">])*)>"
     r"|(?P<text>[^<]+)",
     re.DOTALL | re.IGNORECASE,

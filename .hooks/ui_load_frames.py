@@ -3,7 +3,7 @@
 import json
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -24,6 +24,20 @@ FRAME_PARTS = (
 CONTENT = "article,section,aside,dialog,li,[role=dialog]"
 MOVE_PX = 1
 MOVES = 3
+WAIT_READY_JS = """(async () => {
+const sel = SEL_JSON;
+const stopBy = performance.now() + WAIT_MS;
+const ready = () => {
+  try {
+    const el = document.querySelector(sel);
+    if (!el || !el.checkVisibility({ checkVisibilityCSS: true })) return false;
+    const box = el.getBoundingClientRect();
+    return box.width > 0 || box.height > 0;
+  } catch { return false; }
+};
+while (!ready() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
+return ready();
+})()"""
 FRAME_SCRIPT = """(() => {
 BLANK_JS
 const VISIBLE = { checkOpacity: true, checkVisibilityCSS: true };
@@ -48,6 +62,34 @@ return JSON.stringify({ blank, parts, ran });
 
 Finding = dict[str, object]
 Frame = dict[str, object]
+type StateMeasure = Callable[[], tuple[list[Finding], bool]]
+type Findings = Callable[[], list[Finding]]
+
+
+def tool_steps(
+    tool: str, root: Path, session: str, check_folds: bool = False
+) -> tuple[Callable[..., str], StateMeasure, Findings]:
+    """A step of the capture's session that fails on a tool error, its page measure, and its fold probe."""
+    from browser import measure_page, output_folder, require, run_tool
+    from ui_scale import design_scale
+
+    folder = output_folder(root)
+
+    def step(*arguments: str, text: str | None = None) -> str:
+        return require(run_tool(tool, folder, session, *arguments, text=text))
+
+    def measure() -> tuple[list[Finding], bool]:
+        found, _, has_folds = measure_page(
+            tool, folder, session, design_scale(root), check_folds=check_folds
+        )
+        return found, has_folds
+
+    def probe() -> list[Finding]:
+        from ui_fold import fold_findings
+
+        return fold_findings(tool, folder, session)
+
+    return step, measure, probe
 
 
 def frame_script() -> str:
@@ -63,8 +105,30 @@ def page_frame(step: Callable[..., str]) -> Frame:
     return json.loads(json.loads(step("eval", "--stdin", text=frame_script())))
 
 
+def fresh_open(
+    step: Callable[..., str],
+    width: int,
+    state: str | None,
+    origin_url: str | None = None,
+) -> None:
+    """Start a fresh session at `width` with `--state` reloaded; when `origin_url` is given, land on it with scripts blocked and follow its redirects, then clear what inline code stored in sessionStorage, so the next open runs on the app's origin as a first visit."""
+    step("close")
+    saved = ["--state", state] if state else []
+    step(*saved, "set", "viewport", str(width), "900")
+    if origin_url is not None:
+        step(*BLOCK_SCRIPTS)
+        step("open", origin_url)
+        step("wait", "--load", "load")
+        step("eval", "sessionStorage.clear()")
+        step("network", "unroute", "**")
+
+
 def frames_before_code(
-    step: Callable[..., str], url: str, state: str | None, session: str
+    step: Callable[..., str],
+    url: str,
+    state: str | None,
+    session: str,
+    fresh_widths: bool,
 ) -> dict[int, Frame]:
     """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
     from browser import WIDTHS
@@ -72,10 +136,12 @@ def frames_before_code(
     saved = ["--state", state] if state else []
     frames: dict[int, Frame] = {}
     for width in WIDTHS:
-        first = width == WIDTHS[0]
+        fresh = width == WIDTHS[0] or fresh_widths
+        if fresh_widths and width != WIDTHS[0]:
+            step("close")
         for arguments in (
-            (*(saved if first else []), "set", "viewport", str(width), "900"),
-            *([BLOCK_SCRIPTS] if first else []),
+            (*(saved if fresh else []), "set", "viewport", str(width), "900"),
+            *([BLOCK_SCRIPTS] if fresh else []),
             ("open", url),
             ("wait", "--load", "load"),
         ):
@@ -176,8 +242,14 @@ def held_page(
     url: str,
     width: int,
     session: str,
+    fresh: bool,
+    state: str | None,
 ) -> tuple[bool, Frame, list[Finding], str]:
     """Open the page with its data requests held; its blank flag, frame parts, findings and text."""
+    if fresh:
+        fresh_open(step, width, state, url)
+    else:
+        step("set", "viewport", str(width), "900")
     held = state_open(step, url, ("eval", HOLD_ON), "hold")
     if held is None:
         raise ValueError(
@@ -203,8 +275,16 @@ def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
     return landed, limited
 
 
-def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bool]:
+def loaded_open(
+    step: Callable[..., str],
+    url: str,
+    width: int,
+    fresh: bool,
+    state: str | None,
+) -> tuple[str, bool]:
     """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+    if fresh:
+        fresh_open(step, width, state)
     step("open", url)
     step("wait", "--load", "load")
     return check_settled(step, width)
@@ -232,27 +312,75 @@ def still_held(
     return text == held and requests > 0
 
 
+def _wait_ready(
+    step: Callable[..., str],
+    opened: tuple[bool, str] | None,
+    wait_steps: Sequence[Sequence[str]],
+) -> tuple[bool, str] | None:
+    """Apply wait-only readiness steps with a bounded timeout on empty and error opens; None when a numeric wait is longer than that bound, a selector never appears or the page navigates away."""
+    if opened is None or not wait_steps:
+        return opened
+    limit = RETRY_WAITS * 1000
+    for wait_step in wait_steps:
+        target = wait_step[1]
+        if target.isdigit():
+            if int(target) > limit:
+                return None
+            step("wait", target)
+            continue
+        script = WAIT_READY_JS.replace("SEL_JSON", json.dumps(target)).replace(
+            "WAIT_MS", str(limit)
+        )
+        try:
+            ready = bool(json.loads(step("eval", "--stdin", text=script)))
+        except ValueError as error:
+            if "navigated" not in str(error):
+                raise
+            return None
+        if not ready:
+            return None
+    _, blank, landed, _ = settled_after_moves(step)
+    return blank, landed
+
+
+def _judge_state(
+    step: Callable[..., str],
+    measure: Callable[[], tuple[list[Finding], bool]],
+    landed: str,
+    probe: Callable[[], list[Finding]],
+    page: tuple[bool, str] | None,
+) -> StatePage | None:
+    if page is None or page[1] != landed:
+        return None
+    found = measured_in_place(step, measure, landed, probe)
+    return None if found is None else (page[0], found)
+
+
 def state_pages(
     step: Callable[..., str],
     measure: Callable[[], tuple[list[Finding], bool]],
     url: str,
     places: dict[int, tuple[Path, str, str]],
     probe: Callable[[], list[Finding]],
+    wait_steps: Sequence[Sequence[str]],
+    auth_state: str | None,
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never moves past the held page or leaves while it is measured is None."""
+    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
-    step(*FAIL_DATA)
+    if not wait_steps:
+        step(*FAIL_DATA)
     for state, setup in (("error", ()), ("empty", EMPTY_ON)):
         for width, (_, landed, held) in places.items():
-            step("set", "viewport", str(width), "900")
+            if wait_steps:
+                fresh_open(step, width, auth_state, url if setup else None)
+                if not setup:
+                    step(*FAIL_DATA)
+            else:
+                step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
-            page = past_held(step, opened, held)
-            pages[width][state] = None
-            if page is not None and page[1] == landed:
-                found = measured_in_place(step, measure, landed, probe)
-                if found is not None:
-                    pages[width][state] = (page[0], found)
-        if not setup:
+            page = past_held(step, _wait_ready(step, opened, wait_steps), held)
+            pages[width][state] = _judge_state(step, measure, landed, probe, page)
+        if not setup and not wait_steps:
             step("network", "unroute", "**")
     return pages
 
@@ -284,8 +412,9 @@ def add_states(
         if missed:
             payload["states_not_reached"] = missed
             print(
-                f"browser: the {' and '.join(missed)} state at width {width} left the page "
-                "or never moved past the held page, so its faults were not measured; "
+                f"browser: the {' and '.join(missed)} state at width {width} left the page, "
+                "never reached its wait step or never moved past the held page, so its "
+                "faults were not measured; "
                 "its record names it",
                 file=sys.stderr,
             )
