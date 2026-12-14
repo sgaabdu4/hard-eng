@@ -92,6 +92,8 @@ def test_a_failed_download_is_refused_with_its_reason_and_leaves_nothing(
 def test_old_browser_copies_go_unless_pinned_or_in_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for key in ("HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR", "RUNNER_TEMP"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     browsers = browser_engine.browsers_folder()
     pinned = browsers / f"chrome-headless-shell-{SHELL_VERSION}"
@@ -104,7 +106,7 @@ def test_old_browser_copies_go_unless_pinned_or_in_use(
     used = browsers / "chrome-158.0.8127.107"
     markers = tmp_path / "shared"
     markers.mkdir()
-    versions = markers / "mise/data/installs/npm-agent-browser"
+    versions = markers / "shared/mise/data/installs/npm-agent-browser"
     kept_tool = versions / TOOL_VERSIONS["agent-browser"] / "bin/agent-browser"
     old_tool, used_tool = versions / "0.44.0", versions / "0.43.0"
     for folder in [pinned, *old, used, kept_tool.parent, old_tool, used_tool]:
@@ -582,12 +584,16 @@ def test_browser_engine_imports_without_fcntl_and_resolves_windows_shim(
         "probed = []\n"
         "class FakeProbe:\n"
         "    returncode = 0\n"
+        "    stderr = ''\n"
         "    def __init__(self, cmd, **_kw): probed.append(cmd)\n"
-        "    def communicate(self, timeout=None): return ('', '')\n"
+        "    def communicate(self, timeout=None): return ('', self.stderr)\n"
         "shutil.which = lambda _name: sys.argv[1]\n"
         "subprocess.Popen = FakeProbe\n"
         f"broken = tool_setup.broken_tools(['npm:agent-browser@{version}'], Path(sys.argv[4]), 5, all_tools=True)\n"
-        "print(json.dumps({'out': out, 'probed': probed, 'broken': broken}))\n"
+        "FakeProbe.returncode = 1\n"
+        "FakeProbe.stderr = 'probe failed\\n'\n"
+        f"failed = tool_setup.broken_tools(['npm:agent-browser@{version}'], Path(sys.argv[4]), 5, all_tools=True)\n"
+        "print(json.dumps({'out': out, 'probed': probed, 'broken': broken, 'failed': failed}))\n"
     )
     done = subprocess.run(
         [
@@ -605,8 +611,14 @@ def test_browser_engine_imports_without_fcntl_and_resolves_windows_shim(
     )
     assert json.loads(done.stdout) == {
         "out": [expected, expected, expected],
-        "probed": [[expected, "--version"]],
+        "probed": [[expected, "--version"], [expected, "--version"]],
         "broken": {},
+        "failed": {
+            f"npm:agent-browser@{version}": [
+                version,
+                f"tool install broken: agent-browser {version} probe failed",
+            ]
+        },
     }
 
 
@@ -638,7 +650,7 @@ def test_broken_tools_probes_agent_browser_native_binary_directly(
     outer_bin = outer / "node_modules" / target.package_name / "bin" / target.file
     outer_bin.parent.mkdir(parents=True)
     outer_bin.write_bytes(b"#!/bin/sh\necho 0.45.0\n")
-    outer_bin.chmod(0o755)
+    outer_bin.chmod(0o644)
     broken_data = outer / "mise-data"
     broken_install = broken_data / "installs/npm-agent-browser" / version
     broken_entry, broken_pkg = _fake_agent_browser_install(broken_install)
@@ -648,6 +660,8 @@ def test_broken_tools_probes_agent_browser_native_binary_directly(
     assert f"npm:agent-browser@{version}" in tool_setup.broken_tools(
         [f"npm:agent-browser@{version}"], broken_data, 10, all_tools=True
     )
+    assert stat.S_IMODE(outer_bin.stat().st_mode) == 0o644
+    assert not os.access(outer_bin, os.X_OK)
 
 
 def test_agent_browser_uses_native_binary_for_real_installed_tool(
@@ -675,9 +689,11 @@ def test_agent_browser_uses_native_binary_for_real_installed_tool(
 def test_remove_old_browsers_finds_version_folder_from_native_binary_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
 ) -> None:
+    for key in ("HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR", "RUNNER_TEMP"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     markers = tmp_path / "shared"
-    versions = markers / "mise/data/installs/npm-agent-browser"
+    versions = markers / "shared/mise/data/installs/npm-agent-browser"
     kept_tool = versions / TOOL_VERSIONS["agent-browser"] / relative
     old_tool, used_tool, newer_tool = (
         versions / "0.44.0",
@@ -717,6 +733,39 @@ def test_remove_old_browsers_finds_version_folder_from_native_binary_path(
     linked_tool = linked_versions / TOOL_VERSIONS["agent-browser"] / relative
     assert browser_engine.remove_old_browsers(str(linked_tool), markers, commands) == []
     assert linked_sibling.is_dir()
+
+    dev_store, native_store = tmp_path / "dev-mise", tmp_path / "native-mise"
+    dev_tool = (
+        dev_store
+        / "installs/npm-agent-browser"
+        / TOOL_VERSIONS["agent-browser"]
+        / relative
+    )
+    dev_old = dev_store / "installs/npm-agent-browser/0.44.0"
+    native_tool = (
+        native_store
+        / "installs/npm-agent-browser"
+        / TOOL_VERSIONS["agent-browser"]
+        / relative
+    )
+    native_old = native_store / "installs/npm-agent-browser/0.44.0"
+    for folder in (dev_tool.parent, dev_old, native_tool.parent, native_old):
+        folder.mkdir(parents=True)
+    dev_tool.write_bytes(b"native")
+    native_tool.write_bytes(b"native")
+    monkeypatch.setenv("MISE_DATA_DIR", str(dev_store))
+    monkeypatch.setenv("HARD_ENG_NATIVE_DATA_DIR", str(native_store))
+    assert browser_engine.remove_old_browsers(str(dev_tool), markers, []) == []
+    assert dev_old.is_dir()
+    assert browser_engine.remove_old_browsers(str(native_tool), markers, []) == [
+        native_old
+    ]
+    monkeypatch.delenv("HARD_ENG_NATIVE_DATA_DIR")
+    markers_old = versions / "0.42.0"
+    markers_old.mkdir()
+    assert browser_engine.remove_old_browsers(str(kept_tool), markers, []) == []
+    assert markers_old.is_dir()
+    assert browser_engine.remove_old_browsers(str(dev_tool), markers, []) == [dev_old]
 
 
 def _age_dir(folder: Path, stamp: float) -> None:
