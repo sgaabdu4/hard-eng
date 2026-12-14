@@ -735,7 +735,7 @@ def migrate_project_workflows(
         if path.is_symlink() or relative == hard_eng:
             continue
         moved = migrate_tool_environment(original := path.read_text())
-        if ci_mise_cache.CALLER_WORKFLOW in moved:
+        if ci_mise_cache.calls_hard_eng(moved):
             if required is None:
                 called = changes.get(hard_eng) or (
                     (root / hard_eng).read_text() if (root / hard_eng).is_file() else ""
