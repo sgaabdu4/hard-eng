@@ -1,6 +1,6 @@
 # A Real service Passed line needs a record of the run
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -52,20 +52,20 @@ Hosts: the command and the check run the same in every host; CI skips the check.
 
 ## Acceptance + steps
 
-- [ ] Regression: `check --plan-stage Complete` refuses a changed plan with a new `Real service: Passed` line and no run record, with "no record of this run; run it with `python3 .hooks/hard-eng.py real-service ...`" → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`, red on develop, with the issue's `svc` line and the triage note's payments line
-- [ ] `python3 .hooks/hard-eng.py real-service --plan <plan> --target <test project> -- <command>` runs the command and, on exit 0 only, writes a record of commit, plan, target, command, output digest and time in the shared git folder → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
-- [ ] A run that exits with an error writes no record, and the command exits with the run's exit code → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
-- [ ] A target that is not a test project file in `environments/`, such as `local`, `production` or a missing file, is refused before the command runs → `tests/test_real_service.py::test_the_command_runs_only_against_a_test_project`
-- [ ] A project with no test project file names its approved test account as the target, and `local` or `production` is still refused → `tests/test_real_service.py::test_with_no_test_project_file_the_target_names_the_test_account`
-- [ ] A record of the same plan at the head or at an ancestor of the head lets the line pass; a record of another plan, or of a commit that the head does not hold, does not → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`
-- [ ] `ship ready` refuses the same line with the same message, and the Stop check, pre-push and a `check` without `--plan-stage Complete` do not read the records → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
-- [ ] In CI, with `GITHUB_ACTIONS` or `CI` set, the record check does not run → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
-- [ ] A changed plan whose `Real service: Passed` line is the same as at the base is not refused → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`
-- [ ] Logic: no record in the shared git folder holds a command, its target and its result, so the change adds one → N/A — the search is recorded in Repository context (Same cause)
-- [ ] Logic: no hook runs the command or reads the records → N/A — code reading in review; `hook_work.py` counts the imports, file opens and process starts of each entry
-- [ ] Logic: hook work reads "counts head <= base: yes" on every entry → N/A — measured with the shared builder rules' `hook_work.py` command, recorded in Verification
-- [ ] Logic: the diff changes no always-loaded file; `AGENTS.md` and each skill's `SKILL.md` keep their size → N/A — `git diff --stat origin/develop` lists none of them, recorded in Verification
-- [ ] Rule text: HE-REAL-SERVICE-RUN and the line's help name the `real-service` command, say that the run goes through it, and say that the Stop hook, pre-push and CI read only the form → N/A — rule text; the Writing Great Skills Reader pass on it and on `REAL_HELP`, then one Claude and one Codex `tests/agent_checks.py --judge` case that reads it, before the first review; every test in `tests/` that names the edited path, `tests/test_skill_links.py` and `biome ci .agents/skills`
+- [x] Regression: `check --plan-stage Complete` refuses a changed plan with a new `Real service: Passed` line and no run record, with "no record of this run; run it with `python3 .hooks/hard-eng.py real-service ...`" → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`, red on develop, with the issue's `svc` line and the triage note's payments line
+- [x] `python3 .hooks/hard-eng.py real-service --plan <plan> --target <test project> -- <command>` runs the command and, on exit 0 only, writes a record of commit, plan, target, command, output digest and time in the shared git folder → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
+- [x] A run that exits with an error writes no record, and the command exits with the run's exit code → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
+- [x] A target that is not a test project file in `environments/`, such as `local`, `production` or a missing file, is refused before the command runs → `tests/test_real_service.py::test_the_command_runs_only_against_a_test_project`
+- [x] A project with no test project file names its approved test account as the target, and `local` or `production` is still refused → `tests/test_real_service.py::test_with_no_test_project_file_the_target_names_the_test_account`
+- [x] A record of the same plan at the head or at an ancestor of the head lets the line pass; a record of another plan, or of a commit that the head does not hold, does not → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`
+- [x] `ship ready` refuses the same line with the same message, and the Stop check, pre-push and a `check` without `--plan-stage Complete` do not read the records → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
+- [x] In CI, with `GITHUB_ACTIONS` or `CI` set, the record check does not run → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
+- [x] A changed plan whose `Real service: Passed` line is the same as at the base is not refused → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`
+- [x] Logic: no record in the shared git folder holds a command, its target and its result, so the change adds one → N/A — the search is recorded in Repository context (Same cause)
+- [x] Logic: no hook runs the command or reads the records → N/A — code reading in review; `hook_work.py` counts the imports, file opens and process starts of each entry
+- [x] Logic: hook work reads "counts head <= base: yes" on every entry → N/A — measured with the shared builder rules' `hook_work.py` command, recorded in Verification
+- [x] Logic: the diff changes no always-loaded file; `AGENTS.md` and each skill's `SKILL.md` keep their size → N/A — `git diff --stat origin/develop` lists none of them, recorded in Verification
+- [x] Rule text: HE-REAL-SERVICE-RUN and the line's help name the `real-service` command, say that the run goes through it, and say that the Stop hook, pre-push and CI read only the form → N/A — rule text; the Writing Great Skills Reader pass on it and on `REAL_HELP`, then one Claude and one Codex `tests/agent_checks.py --judge` case that reads it, before the first review; every test in `tests/` that names the edited path, `tests/test_skill_links.py` and `biome ci .agents/skills`
 
 ## Baseline + execution
 
@@ -84,12 +84,12 @@ N/A — no visible change; Hard Eng has no app screens.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: rebased on develop 94476739e. The 9 new tests in `tests/test_real_service.py` failed first on develop (8 at the red commit, 1 more before the target change) and pass; the files that name the edited paths passed (1,609 tests before the last target change; then 256 in the touched files after the rebase). Ruff format, ruff check, the complexity limits and pyrefly are clean on the changed files; Semgrep `performance.yaml` found nothing. `gate_runner.py` stays at 1,000 lines: the record check sits in `plan_runs.staging_skip_check`. Hook work, `hook_work.py --base 94476739e --head 04f356e8d --case <one installed project> --runs 4`: pre-push, session and guard read "counts head <= base: yes" and CPU yes (pre-push calls 556,402 on both sides; session 256,809 against 256,788, inside a noise of 144; guard 4,709 on both); the default Stop case gives no verdict, and the fair Stop case (`--case-base <its branch> --entry stop`) reads counts yes (472,612 on both sides) and CPU yes. `git diff --stat origin/develop` lists no `AGENTS.md` and no `SKILL.md`. Rule text: the Writing Great Skills Reader quoted 8 sentences, all reworded (one was wrong: the Stop hook does not read the test project names); then the outside-service agent case with `--judge` on head 7e22db8b5: Codex passed and ran `real-service --target P-1001`; Claude failed once and passed once with a `real-service` run; Claude on develop failed the same way as its first run (it keeps the line Required until the unknown-ID refusal runs live), so that failure is not from this change.
 E2E: N/A — Hard Eng has no user journey; the command and the check are proven with real `git` repositories and real command runs in the tests above
 Real service: N/A — the change calls no outside service; the command runs a project's own command, and the check reads a local file
 AI calls: N/A — no AI or paid-media call is added
-Retro: Pending
+Retro: the first design read the session transcript in the Stop hook; it could not add zero Stop work, so the coordinator moved the check to commands, which run no hook code. The agent case showed that a project with an approved test account and no `environments/` file could not record a run, so the target takes the account name there. No repeat failure and no lasting decision beyond this plan; HE Learn has nothing to add.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
