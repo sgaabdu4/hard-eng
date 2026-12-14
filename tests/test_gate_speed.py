@@ -982,3 +982,15 @@ def test_a_session_start_config_load_makes_no_more_calls_than_before(
     commit(repository, "Add the product documents")
     calls = count_hook_calls(lambda: gate_config.load_groups(repository, starting=True))
     assert calls <= DEVELOP_SESSION_START_CALLS, calls
+
+
+def test_a_project_without_a_workflow_folder_looks_at_no_listed_file(
+    tmp_path: Path,
+) -> None:
+    files = [tmp_path / f"src/module{index}.py" for index in range(300)]
+    calls = count_hook_calls(lambda: gate_config.has_workflows(tmp_path, files))
+    assert calls <= 5, calls
+    (tmp_path / ".github/workflows").mkdir(parents=True)
+    assert gate_config.has_workflows(
+        tmp_path, [*files, tmp_path / ".github/workflows/ci.yml"]
+    )
