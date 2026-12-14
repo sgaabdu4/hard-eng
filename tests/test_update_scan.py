@@ -1,0 +1,88 @@
+"""#1322: the update scan has no fixed total; each gate keeps its own limit, and a recording reuses an unchanged pass from the gate store."""
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+import update_pr
+from conftest import commit, git
+from gate_config import DEBT_FILE
+from test_debt_schedule import made_up_release
+from test_debt_update import BRANCH, RECORDED, RECORDS, marked_tip, update_branch
+from test_gate_cache import Semgrep
+
+
+def test_a_scan_longer_than_any_fixed_total_records_and_reaches_the_push(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made_up_release(monkeypatch)
+    tip = update_branch(repository, RECORDS)
+    real: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+
+    def an_hour_long(
+        command: list[str], **options: object
+    ) -> subprocess.CompletedProcess[str]:
+        limit = options.get("timeout")
+        if "adopt" in command and isinstance(limit, float | int):
+            raise subprocess.TimeoutExpired(command, limit)
+        return real(command, **options)
+
+    def lease(_root: Path, _base: str) -> tuple[str, bool]:
+        return "lease", True
+
+    monkeypatch.setattr(subprocess, "run", an_hour_long)
+    monkeypatch.setattr(update_pr, "tip_refusal", marked_tip)
+    monkeypatch.setattr(update_pr, "replaceable_remote", lease)
+    assert update_pr.push_lease(repository, "main", True) == ("lease", True)
+    assert git(repository, "rev-parse", BRANCH) != tip
+    assert json.loads(git(repository, "show", f"{BRANCH}:{DEBT_FILE}")) == RECORDED
+
+
+def stand_in(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Semgrep:
+    for name in list(os.environ):
+        if name.startswith("SEMGREP_"):
+            monkeypatch.delenv(name)
+    unsaved = runner.ROOT.parent / f"{runner.ROOT.name}-no-semgrep-login.yml"
+    monkeypatch.setenv("SEMGREP_SETTINGS_FILE", str(unsaved))
+    return Semgrep(runner, monkeypatch)
+
+
+def recorded(runner: ModuleType, semgrep: Semgrep) -> bool:
+    runner.RECORDING.set()
+    try:
+        return semgrep.run(runner)
+    finally:
+        runner.RECORDING.clear()
+
+
+def test_a_recording_reuses_an_unchanged_security_pass(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    semgrep = stand_in(runner, monkeypatch)
+    assert not recorded(runner, semgrep)
+    assert not recorded(runner, semgrep)
+    assert len(semgrep.scans) == 1
+
+
+def test_a_rerun_in_a_new_worktree_reuses_the_security_pass_and_rescans_a_change(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = runner.ROOT
+    semgrep = stand_in(runner, monkeypatch)
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "fixture@example.invalid")
+    commit(root, "sources")
+    assert not recorded(runner, semgrep)
+    for name in ("candidate", "changed"):
+        other = root.parent / f"{root.name}-{name}"
+        git(root, "worktree", "add", "-q", "--detach", str(other))
+        monkeypatch.setattr(runner, "ROOT", other)
+        if name == "changed":
+            (other / "a.py").write_text("A = 2\n")
+        assert not recorded(runner, semgrep)
+    assert len(semgrep.scans) == 2
+    assert not any(part.startswith("--exclude=/a.py") for part in semgrep.scans[-1])
