@@ -1,5 +1,6 @@
 """The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
+import sys
 import time
 from argparse import REMAINDER, ArgumentParser, Namespace
 from collections.abc import Callable
@@ -129,17 +130,23 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     )
     changing.add_argument("--key", help="Row ID field; defaults to $id, else id")
     changing.add_argument("--yes", action="store_true", help="Apply after the dry run")
-    service = add_parser(
-        "real-service",
-        help="Run the changed calls one time against a test project; a run that exits 0 is recorded for the plan's Real service: Passed line",
-    )
-    service.add_argument("--plan", required=True, help="The plan that the run proves")
-    service.add_argument(
-        "--target",
-        required=True,
-        help="A test project file in environments/, without .json; with none, the approved test account",
-    )
-    service.add_argument("words", nargs=REMAINDER, help="After --: the command to run")
+    # Built only when named, so the hook and CI paths that build these parsers do no added work.
+    if sys.argv[1:2] in (["real-service"], ["-h"], ["--help"]):
+        service = add_parser(
+            "real-service",
+            help="Run the changed calls one time against a test project; a run that exits 0 is recorded for the plan's Real service: Passed line",
+        )
+        service.add_argument(
+            "--plan", required=True, help="The plan that the run proves"
+        )
+        service.add_argument(
+            "--target",
+            required=True,
+            help="A test project file in environments/, without .json; with none, the approved test account",
+        )
+        service.add_argument(
+            "words", nargs=REMAINDER, help="After --: the command to run"
+        )
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
