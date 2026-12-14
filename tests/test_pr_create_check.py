@@ -385,7 +385,7 @@ sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
 def run(command):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}, "cwd": {str(tmp_path)!r}}})
-    print(*(name in sys.modules for name in ("sentence_measure", "pr_text")))
+    print(*(name in sys.modules for name in ("text_readers", "pr_text", "text_reader_programs")))
 run("git status")
 run("gh pr edit 12 --title T")
 run("gh pr create --title T --body-file long.md")
@@ -393,7 +393,11 @@ run("gh pr create --title T --body-file long.md")
     done = subprocess.run(
         [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
     )
-    assert done.stdout.splitlines() == ["False False", "False False", "True True"]
+    assert done.stdout.splitlines() == [
+        "False False False",
+        "False False False",
+        "True True False",
+    ]
 
 
 @pytest.mark.parametrize(

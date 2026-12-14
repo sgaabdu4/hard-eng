@@ -1,19 +1,30 @@
-"""HE-NO-TEXT-WALLS: run the reader of a screen language; the reader returns the text parts and never counts."""
+"""HE-NO-TEXT-WALLS: the sentence measure that screen text and written PR text share, and the reader of a screen language, which returns the text parts and never counts."""
 
-import fcntl
-import hashlib
 import json
 import os
-import platform
+import re
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 
-from text_reader_programs import DART_READER, JS_READER
-
+SLOT = ""
+WORD = re.compile(r"\S+")
+HAS_LETTER_OR_DIGIT = re.compile(r"[^\W_]")
+CLOSERS = "\"')]}”’»"
+OPENERS = "\"'“‘("
+SENTENCE_ENDS = (".", "!", "?", "…")
+CJK_ENDS = ("。", "！", "？")
+ABBREVIATIONS = frozenset(
+    ("e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.")
+    + ("approx.", "incl.", "min.", "max.", "a.m.", "p.m.")
+)
+DOTTED = re.compile(r"^(?:[^\W\d_]\.)+$")
+CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿]+")
+CJK_END = re.compile(r"([。！？])")
+SENTENCE_WORDS = 20
+PARAGRAPH_SENTENCES = 4
 HOOKS = Path(__file__).resolve().parent
 LIMIT = 120
 JS_MANIFEST = '{"private": true, "dependencies": {"oxc-parser": "0.158.0"}}\n'
@@ -51,6 +62,61 @@ class FileBlocks(TypedDict):
     blocks: list[Block]
 
 
+def word_weight(token: str) -> int:
+    if SLOT in token:
+        return 1
+    if not HAS_LETTER_OR_DIGIT.search(token):
+        return 0
+    runs = CJK.findall(token)
+    if not runs:
+        return 1
+    rest = HAS_LETTER_OR_DIGIT.search(CJK.sub("", token))
+    return sum((len(run) + 1) // 2 for run in runs) + bool(rest)
+
+
+def ends_sentence(token: str, following: str | None) -> bool:
+    core = token.rstrip(CLOSERS)
+    if core.endswith(CJK_ENDS):
+        return True
+    if not core.endswith(SENTENCE_ENDS):
+        return False
+    if following is None:
+        return True
+    if core.lower() in ABBREVIATIONS or DOTTED.match(core):
+        return False
+    head = following.lstrip(CLOSERS + OPENERS)[:1]
+    return head == SLOT or head.isupper() or head.isdigit() or not head.isalpha()
+
+
+def sentence_spans(tokens: list[str]) -> list[tuple[int, int]]:
+    """The word count and first token index of each sentence."""
+    spans: list[tuple[int, int]] = []
+    current = start = 0
+    for index, token in enumerate(tokens):
+        current += word_weight(token)
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        if current and ends_sentence(token, following):
+            spans.append((current, start))
+            current, start = 0, index + 1
+    if current:
+        spans.append((current, start))
+    return spans
+
+
+def tokens(text: str) -> list[str]:
+    """The words of a text, with a space after each CJK sentence end so it splits there."""
+    return WORD.findall(CJK_END.sub(r"\1 ", text))
+
+
+def measure_line(text: str) -> tuple[int, int, int]:
+    spans = sentence_spans(tokens(text))
+    words = longest = 0
+    for count, _ in spans:
+        words += count
+        longest = max(longest, count)
+    return words, len(spans), longest
+
+
 def tool_folder() -> Path:
     from tool_setup import persistent_tool_folder
 
@@ -58,6 +124,8 @@ def tool_folder() -> Path:
 
 
 def install_js(staging: Path) -> None:
+    from text_reader_programs import JS_READER
+
     environment = dict(os.environ)
     environment.setdefault(
         "BUN_INSTALL_CACHE_DIR", str(tool_folder() / "bun" / "cache")
@@ -82,6 +150,7 @@ def install_js(staging: Path) -> None:
 
 def compile_dart(staging: Path) -> None:
     from dart_coverage import run_dart
+    from text_reader_programs import DART_READER
 
     if shutil.which("dart") is None:
         raise ValueError(NEEDS_DART)
@@ -105,6 +174,8 @@ def reader_folder(
     prefix: str, parts: list[bytes], build: Callable[[Path], None]
 ) -> Path:
     """The folder with an installed reader, built once for each pin and program."""
+    import hashlib
+
     digest = hashlib.sha256()
     for part in parts:
         digest.update(hashlib.sha256(part).digest())
@@ -112,6 +183,9 @@ def reader_folder(
     folder = root / f"{prefix}-{digest.hexdigest()[:12]}"
     if (folder / READY[prefix]).is_file():
         return folder
+    import fcntl
+    import tempfile
+
     root.mkdir(parents=True, exist_ok=True)
     with (root / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -157,7 +231,11 @@ def run_reader(
 
 def read(kind: str, query: dict[str, object]) -> list[FileBlocks]:
     """One reader process reads every file of the query."""
+    from text_reader_programs import DART_READER, JS_READER
+
     if kind == "dart":
+        import platform
+
         folder = reader_folder(
             "dart",
             [

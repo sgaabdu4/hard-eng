@@ -182,7 +182,7 @@ def _shown(tokens: list[str], slot: str) -> str:
 
 def _prose_problems(body: str) -> list[str]:
     """Name each prose sentence over the word limit and each paragraph over the sentence limit."""
-    from sentence_measure import (
+    from text_readers import (
         PARAGRAPH_SENTENCES,
         SENTENCE_WORDS,
         SLOT,

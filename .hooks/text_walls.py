@@ -14,14 +14,16 @@ from comments import is_test_path
 from flutter_screens import screen_files
 from generated_marks import generated_sources
 from project_files import GIT_LISTING
-from sentence_measure import (
+from text_readers import (
     CLOSERS,
     HAS_LETTER_OR_DIGIT,
     SENTENCE_ENDS,
     SLOT,
+    Block,
+    FileBlocks,
     measure_line,
+    read,
 )
-from text_readers import Block, FileBlocks, read
 
 KEYS = {
     "words_per_block": 25,
