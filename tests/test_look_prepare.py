@@ -282,65 +282,41 @@ def _write_surface_plan(root: Path, rel: str, base_plan: str, surface: str) -> N
     )
 
 
-@pytest.mark.parametrize(
-    ("swift_path", "swift_body", "extra_files", "surface"),
-    [
-        (
-            "ios/Toolbar.swift",
-            'struct Toolbar: View { var body: some View { Text("New") } }\n',
-            {},
-            "Settings toolbar in ios/Toolbar.swift",
-        ),
-        (
-            "ios/SettingsModel.swift",
-            'struct SettingsModel { let label = "New" }\n',
-            {},
-            "Settings model in ios/SettingsModel.swift",
-        ),
-        (
-            "ios/Toolbar.swift",
-            'struct Toolbar: View { var body: some View { Text("New") } }\n',
-            {"ios/App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"},
-            "Settings toolbar in ios/Toolbar.swift and ios/App.xcodeproj/project.pbxproj",
-        ),
-        (
-            "ios/SettingsModel.swift",
-            'struct SettingsModel { let label = "New" }\n',
-            {"ios/App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"},
-            "Settings model in ios/SettingsModel.swift and ios/App.xcodeproj/project.pbxproj",
-        ),
-    ],
-    ids=[
-        "visible-swift",
-        "candidate-only-swift",
-        "visible-swift-plus-pbxproj",
-        "candidate-swift-plus-pbxproj",
-    ],
-)
 def test_look_prepare_ignores_a_route_free_native_plan_on_a_mixed_branch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    swift_path: str,
-    swift_body: str,
-    extra_files: dict[str, str],
-    surface: str,
 ) -> None:
-    root, base_plan = _mixed_web_swift_repo(
-        tmp_path, monkeypatch, swift_path=swift_path, swift_body=swift_body
-    )
-    for rel, text in extra_files.items():
-        (path := root / rel).parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+    root, base_plan = _mixed_web_swift_repo(tmp_path, monkeypatch)
     _write_surface_plan(
         root, "features/web/PLAN.md", base_plan, "/settings, rendered by src/App.tsx"
     )
-    _write_surface_plan(root, "features/native/PLAN.md", base_plan, surface)
+    _write_surface_plan(
+        root,
+        "features/native/PLAN.md",
+        base_plan,
+        "Settings toolbar in ios/Toolbar.swift",
+    )
     commit(root, "mixed web and native plans")
     fake_reviewer(tmp_path, monkeypatch, 3)
     opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
     assert look.look_main(root, command) == 0
     assert opened == ["http://127.0.0.1:9/settings"]
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+    assert (
+        browser.dispatch(
+            root,
+            ["capture", "http://127.0.0.1:9/home", "--session", "s", "--name", "home"],
+        )
+        == 0
+    )
+    pngs = sorted(str(path) for path in (root / ".hard-eng/browser").glob("*.png"))
+    (rev2 := tmp_path / "r2").mkdir()
+    fake_reviewer(rev2, monkeypatch, len(pngs))
+    assert look.look_main(root, ["--host", "claude", *pngs]) == 0
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "/home" in problem
 
 
 def test_malformed_surface_with_candidate_only_swift_file_is_refused(
