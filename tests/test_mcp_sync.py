@@ -686,8 +686,6 @@ def test_r6_acyclic_signature_token_bundle_and_no_probes(
     for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
         monkeypatch.delenv(var, raising=False)
 
-    assert project_files.is_plugin_mcp_path(".agents/plugins/demo/mcp_config.json")
-    assert not project_files.is_plugin_mcp_path(".agents/plugins/demo/other.json")
     acyclic = subprocess.run(
         [
             sys.executable,
@@ -703,6 +701,8 @@ def test_r6_acyclic_signature_token_bundle_and_no_probes(
         check=False,
     )
     assert acyclic.returncode == 0, acyclic.stderr
+    assert project_files.is_plugin_mcp_path(".agents/plugins/demo/mcp_config.json")
+    assert not project_files.is_plugin_mcp_path(".agents/plugins/demo/other.json")
 
     sig = inspect.signature(mcp_setup.configure_agy_mcp)
     assert sig.parameters["claude_ignored"].default is inspect.Parameter.empty
