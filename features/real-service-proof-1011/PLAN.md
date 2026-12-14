@@ -10,7 +10,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is in the Stop check o
 ## Sources + coverage
 
 Sources: issue #1011 with its comment of 9 Dec, read in full; the coordinator's brief for #1011 of 12 Dec, read in full; the coordinator's triage note for #1011, read in full
-Reviewer: Pending — the coordinator starts the second reader at this plan's first commit
+Reviewer: Pending
 Deliverables: None
 
 - Issue #1011 problem and reproduction, `Real service: Passed — svc: called create, got 201` with no run passes: In scope — Regression: a `Real service: Passed` line that this session adds and that names no run of this session is held by the Stop check
@@ -34,14 +34,14 @@ Single source: the transcript reader → `person_words.py`, extended with the ru
 
 ## Decisions + authorization
 
-Blockers: None
+Blockers: Reviewer Pending — the coordinator starts the second reader at this plan's first commit, f8a86749c; repair its findings before Ready
 Decision: the existing run record is the agent's own transcript. Codex writes one `CommandExecution` item for each command, with `command` and `exit_code`; Claude Code writes a `tool_use` entry with an `input.command` field and a `tool_result` marked `is_error` when the command fails. The Stop check already reads these files for skip quotes.
 Decision: a command counts only from a shell tool call's command field (Claude Code `input.command`, Codex `CommandExecution.command`), so the edit that writes the plan line, the agent's message and a tool result do not count. Spaces are folded before the compare.
 Decision: the check reads only a `Real service: Passed` line that this session adds, as the skip check does; an unchanged line and a plan with no such line add no work.
 Decision: a run by hand passes with the person's words in double quotes, read by the existing quote check, so no new form is needed for it.
 Decision: a host whose transcript Hard Eng cannot read is not held, as with skip lines today; the rule text names the covered hosts.
 Decision: #1011 stays open (`Refs #1011`), because `check` still passes the reproduction line and the record command of the issue is a Later row.
-Handoff: Approval
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 Hosts: the Stop check runs in Claude Code and Codex; both transcript forms are read.
 
