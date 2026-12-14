@@ -134,7 +134,8 @@ def _block_start(line: str) -> bool:
 def _own_line(line: str) -> bool:
     """A stripped form line, such as `Undo:`, or a closing line, such as `Closes #12`."""
     words = line.split()
-    closing = len(words) > 1 and words[0].lower() in CLOSING_WORDS and "#" in words[1]
+    number = words[1].partition("#")[2].rstrip(",.;") if len(words) > 1 else ""
+    closing = words[0].lower() in CLOSING_WORDS and number.isdigit()
     return line.startswith(FORM_LABELS) or closing
 
 
@@ -170,7 +171,7 @@ def _plain(paragraph: str, slot: str) -> str:
     return "".join(
         f"{slot}`{part.replace(' ', slot)}`"
         if index % 2
-        else part.replace("**", "").replace("__", "").replace("*", "")
+        else " ".join(word.strip("*_") for word in part.split(" "))
         for index, part in enumerate(parts)
     )
 
