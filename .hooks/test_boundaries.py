@@ -28,9 +28,6 @@ REGEX_PREV_WORDS = frozenset(
     | {"await", "yield", "else", "do"}
 )
 _MOD = r"(?:\.(?:only|skip|each|concurrent|serial|failing|if|skipIf))*"
-TODO_TEST_RE = re.compile(
-    r"""\b(?:test|it)\.todo\s*\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"""
-)
 _ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
@@ -43,6 +40,9 @@ TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
         rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(group|test|testWidgets)({_MOD})\b"
     ),
 }
+JS_TODO_TOKENS = re.compile(
+    rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD}\.todo)?\b"
+)
 FOR_LOOP_EXPR = re.compile(
     r"\bfor\s*\(\s*(?:(?:const|let|var|final)\s+)?([^()]*?)\s+\b(?:of|in)\s+([^);]+)\)"
 )
@@ -139,8 +139,17 @@ def _mask_js_regex(text: str) -> str:
 
 def _skip_ws(text: str, pos: int) -> int:
     n = len(text)
-    while pos < n and text[pos] in " \t\r\n":
-        pos += 1
+    while pos < n:
+        if text[pos] in " \t\r\n":
+            pos += 1
+        elif text.startswith("//", pos):
+            nl = text.find("\n", pos + 2)
+            pos = n if nl < 0 else nl + 1
+        elif text.startswith("/*", pos):
+            end = text.find("*/", pos + 2)
+            pos = n if end < 0 else end + 2
+        else:
+            break
     return pos
 
 
@@ -183,13 +192,14 @@ def _read_call_title(text: str, pos: int) -> tuple[str, bool, int, int] | None:
 
 
 def _extract_declarations(
-    text: str, group_calls: tuple[str, ...]
+    text: str, group_calls: tuple[str, ...], *, todo_only: bool = False
 ) -> list[tuple[tuple[str, ...], str, bool, tuple[int, int], str | None]]:
     scanned = text if group_calls == DART_GROUPS else _mask_js_regex(text)
+    pattern = JS_TODO_TOKENS if todo_only else TITLE_TOKENS[group_calls]
     stack: list[tuple[int, str]] = []
     found: list[tuple[tuple[str, ...], str, bool, tuple[int, int], str | None]] = []
     depth = 0
-    for match in TITLE_TOKENS[group_calls].finditer(scanned):
+    for match in pattern.finditer(scanned):
         brace, call, mods = match.group(1), match.group(2), match.group(3) or ""
         if brace == "{":
             depth += 1
@@ -199,7 +209,7 @@ def _extract_declarations(
             while stack and depth <= stack[-1][0]:
                 stack.pop()
             continue
-        if not call:
+        if not call or (todo_only and call not in group_calls and not mods):
             continue
         table_arg: str | None = None
         parsed = _read_call_title(scanned, match.end())
@@ -866,13 +876,36 @@ def _first_blob_match(
     return None
 
 
-def has_todo_placeholder(text: str, name: str, *, is_dart: bool) -> bool:
-    """True when `text` only declares `name` as a `test.todo`/`it.todo` placeholder with no runnable test."""
-    if match_test_title(text, name, is_dart=is_dart) is not None:
+def _mask_todo_decls(text: str) -> str:
+    spans = [
+        span
+        for _, _, _, span, _ in _extract_declarations(text, JS_GROUPS, todo_only=True)
+    ]
+    if not spans:
+        return text
+    chars = list(text)
+    for start, end in spans:
+        for i in range(start, end):
+            if chars[i] != "\n":
+                chars[i] = " "
+    return "".join(chars)
+
+
+def has_todo_placeholder(text: str, name: str) -> bool:
+    """True when `text` only declares `name` as a JS/TS `test.todo`/`it.todo` placeholder with no runnable test."""
+    if match_test_title(text, name, is_dart=False) is not None:
         return False
-    todos = " ".join(TODO_TEST_RE.findall(text))
-    leaf = name.rsplit(" > ", 1)[-1]
-    return bool(todos and re.search(rf"""["'`]{re.escape(leaf)}["'`]""", todos))
+    decls = _extract_declarations(text, JS_GROUPS, todo_only=True)
+    if " > " in name or " › " in name:
+        parts = tuple(p.strip() for p in name.replace(" › ", " > ").split(" > "))
+        need_groups, leaf = parts[:-1], parts[-1]
+        return any(
+            title == leaf
+            and len(groups) >= len(need_groups)
+            and groups[-len(need_groups) :] == need_groups
+            for groups, title, _, _, _ in decls
+        )
+    return any(title == name for _, title, _, _, _ in decls)
 
 
 def first_test_commit(
@@ -894,17 +927,10 @@ def first_test_commit(
         if found is not None:
             return found
         pat = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
-        return plan_order.first(
-            branch.commits,
+        return _first_blob_match(
+            branch,
             path,
-            lambda touch: bool(
-                pat.search(
-                    TODO_TEST_RE.sub(
-                        "",
-                        "\n".join(line[1:] for line in touch.patch if line[:1] == "+"),
-                    )
-                )
-            ),
+            lambda s: bool(pat.search(s if is_dart else _mask_todo_decls(s))),
         )
     return plan_order.first(branch.commits, path, plan_order._test_line(name))
 

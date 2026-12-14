@@ -223,6 +223,8 @@ def bun_command(
     gate: Gate,
     test_path: str,
     test_name: str,
+    *,
+    exact: str | None = None,
 ) -> tuple[list[str], dict[str, str], Path] | None:
     """Build a single-test `bun test` command, expanding dynamic env/flag values in the detached tree."""
     from regression_commands import _rel_to, test_env
@@ -244,7 +246,8 @@ def bun_command(
     exec_cwd = tree / sub_rel
     js_rel = _rel_to(test_path, sub_posix)
     test_idx = args.index("test", 1)
-    exact = _resolve_grouped_title(exec_cwd / js_rel, test_name, JS_GROUPS)
+    if exact is None:
+        exact = _resolve_grouped_title(exec_cwd / js_rel, test_name, JS_GROUPS)
     exp_env = expand_shell_env(bun_env, exec_cwd, env, tree)
     lookup = {**env, **exp_env}
     pre_flags = [
@@ -361,19 +364,27 @@ def dart_command(
             else tokens
         )
         exp_segs.append((exp_toks, seg_env, unsets))
-    joined = " ".join(gate["command"])
-    has_flutter = "flutter" in joined
-    has_chrome = any(_seg_uses_chrome(toks) for toks, _, _ in exp_segs)
-    mixed = has_chrome and len(exp_segs) > 1
+    test_segs = [
+        item
+        for item in exp_segs
+        if any(Path(t).name in {"dart", "flutter"} for t in item[0])
+        and "test" in item[0]
+    ] or exp_segs
+    has_flutter = any(
+        Path(t).name == "flutter" for toks, _, _ in test_segs for t in toks
+    )
+    has_chrome = any(_seg_uses_chrome(toks) for toks, _, _ in test_segs)
+    has_non_chrome = any(not _seg_uses_chrome(toks) for toks, _, _ in test_segs)
+    mixed = has_chrome and has_non_chrome
     is_browser = mixed and _dart_is_browser(work_pkg / rel)
     selected = _dart_selected_segs(
-        [toks for toks, _, _ in exp_segs],
+        [toks for toks, _, _ in test_segs],
         mixed=mixed,
         is_browser=is_browser,
         has_flutter=has_flutter,
     )
     selected_ids = {id(s) for s in selected}
-    for toks, seg_env, unsets in exp_segs:
+    for toks, seg_env, unsets in test_segs:
         if id(toks) in selected_ids:
             for var in unsets:
                 env.pop(var, None)

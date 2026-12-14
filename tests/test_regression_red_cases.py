@@ -407,8 +407,9 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
         "testTax",
     )
     assert ios_built is not None
-    assert "reports/custom.xcresult" not in ios_built[0][2]
-    assert ios_built[0][2].count("-resultBundlePath") == 1
+    ios_joined = " ".join(ios_built[0])
+    assert "reports/custom.xcresult" not in ios_joined
+    assert ios_joined.count("-resultBundlePath") == 1
 
     swift_testing_pass = (
         "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 seconds\n"
@@ -608,7 +609,7 @@ def test_round4_swift_dart_commands_and_loading_title(tmp_path: Path) -> None:
         "testTax",
     )
     assert xc_built is not None
-    assert "-only-testing:CartTests/TaxTests/testTax" in xc_built[0][2]
+    assert "-only-testing:CartTests/TaxTests/testTax" in " ".join(xc_built[0])
 
     spm_gate = cast(
         Gate, {"name": "tests", "role": "tests", "command": ["swift", "test"]}

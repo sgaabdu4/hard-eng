@@ -473,7 +473,9 @@ def _strip_py_tests(
                 else:
                     methods.append(item)
             if cls_stripped:
-                methods = _drop_test_only_data(methods, cls_stripped)
+                methods = _drop_test_only_data(
+                    methods, cls_stripped, cls_name=node.name
+                )
                 stripped.extend(cls_stripped)
             if not methods:
                 stripped.append(node)
@@ -490,8 +492,22 @@ def _stmt_names(node: ast.AST) -> set[str]:
     return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
 
 
+def _class_stmt_names(node: ast.AST, cls_name: str) -> set[str]:
+    names = _stmt_names(node)
+    for sub in ast.walk(node):
+        if (
+            isinstance(sub, ast.Attribute)
+            and isinstance(sub.value, ast.Name)
+            and sub.value.id in {"self", "cls", cls_name}
+        ):
+            names.add(sub.attr)
+    return names
+
+
 def _closure_prod_used(
-    assigns: list[tuple[ast.stmt, set[str]]], prod_used: set[str]
+    assigns: list[tuple[ast.stmt, set[str]]],
+    prod_used: set[str],
+    cls_name: str | None = None,
 ) -> set[str]:
     changed = True
     while changed:
@@ -499,7 +515,9 @@ def _closure_prod_used(
         for stmt, targets in assigns:
             if targets & prod_used:
                 before = len(prod_used)
-                prod_used |= _stmt_names(stmt)
+                prod_used |= (
+                    _class_stmt_names(stmt, cls_name) if cls_name else _stmt_names(stmt)
+                )
                 changed = changed or len(prod_used) > before
     return prod_used
 
@@ -511,14 +529,12 @@ def _collect_literal_strs(expr: ast.expr | None, out: set[str]) -> None:
         _collect_literal_strs(expr.left, out)
         _collect_literal_strs(expr.right, out)
         return
-    try:
-        val = ast.literal_eval(expr)
-    except (ValueError, TypeError):
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        for elt in expr.elts:
+            _collect_literal_strs(elt, out)
         return
-    if isinstance(val, str):
-        out.add(val)
-    elif isinstance(val, (list, tuple, set)):
-        out.update(x for x in val if isinstance(x, str))
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        out.add(expr.value)
 
 
 def _exported_all_names(body: list[ast.stmt]) -> set[str]:
@@ -551,8 +567,12 @@ def _drop_test_only_data(
     body: list[ast.stmt],
     stripped: list[ast.AST],
     droppable_funcs: set[str] | frozenset[str] = frozenset(),
+    cls_name: str | None = None,
 ) -> list[ast.stmt]:
-    test_used = {n for st in stripped for n in _stmt_names(st)}
+    def refs(st: ast.AST) -> set[str]:
+        return _class_stmt_names(st, cls_name) if cls_name else _stmt_names(st)
+
+    test_used = {n for st in stripped for n in refs(st)}
     if not test_used:
         return body
     prod_used = _exported_all_names(body)
@@ -568,8 +588,8 @@ def _drop_test_only_data(
         ):
             candidates.append((stmt, {stmt.name}))
         else:
-            prod_used |= _stmt_names(stmt)
-    prod_used = _closure_prod_used(candidates, prod_used)
+            prod_used |= refs(stmt)
+    prod_used = _closure_prod_used(candidates, prod_used, cls_name)
     dropped: set[int] = set()
     changed = True
     while changed:
@@ -581,7 +601,7 @@ def _drop_test_only_data(
                 and targets.isdisjoint(prod_used)
             ):
                 dropped.add(id(stmt))
-                test_used |= _stmt_names(stmt)
+                test_used |= refs(stmt)
                 changed = True
     return [stmt for stmt in body if id(stmt) not in dropped]
 

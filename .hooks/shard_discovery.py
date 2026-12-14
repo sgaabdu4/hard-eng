@@ -2,6 +2,7 @@
 
 import os
 import shlex
+from collections.abc import Sequence
 from fnmatch import fnmatchcase
 from glob import has_magic
 from pathlib import Path
@@ -107,6 +108,24 @@ def pytest_config(directory: Path) -> tuple[Path, str, dict[str, object]]:
                 continue
             return base, os.path.relpath(candidate, folder), found or {}
     return folder, "", {}
+
+
+def pytest_config_for_paths(
+    directory: Path, paths: Sequence[Path]
+) -> tuple[Path, str, dict[str, object]]:
+    """Pytest config resolved from the common ancestor of existing collection `paths`, or `directory`."""
+    dirs = [
+        (p if p.is_dir() else p.parent).resolve()
+        for p in paths
+        if p.exists() or p.parent.exists()
+    ]
+    start = directory
+    if dirs:
+        try:
+            start = Path(os.path.commonpath(dirs))
+        except ValueError:
+            start = directory
+    return pytest_config(start)
 
 
 def pytest_addopts(directory: Path) -> tuple[str, list[str]]:

@@ -19,7 +19,6 @@ from regression_commands import (
 from regression_js_dart import _resolve_grouped_title
 from regression_shell import (
     expand_shell_value,
-    is_shell_wrapper,
     shell_segments,
 )
 from regression_shell import (
@@ -28,10 +27,10 @@ from regression_shell import (
 from regression_swift import (
     _swift_declaring_class,
     _xcode_target_for,
-    expand_tool_shell_arg,
-    xcode_bundle_arg,
+    resolve_xcode_bundle,
 )
 from reports import junit_root
+from shard_discovery import pytest_config
 from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
 
@@ -61,13 +60,6 @@ def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool
     return any((base_dir / name).resolve() == target for name in assigned)
 
 
-PYTEST_CFG_NAMES = (
-    "pytest.ini",
-    ".pytest.ini",
-    "pyproject.toml",
-    "tox.ini",
-    "setup.cfg",
-)
 PYTEST_ROOTDIR_FLAGS = frozenset({"--rootdir"})
 
 
@@ -86,13 +78,9 @@ def _pytest_explicit_rootdirs(
 
 
 def _discover_pytest_root(start: Path, bound: Path) -> Path | None:
-    cur = start if start.is_dir() else start.parent
-    while True:
-        if any((cur / name).is_file() for name in PYTEST_CFG_NAMES):
-            return cur
-        if cur == bound or cur == cur.parent or not cur.is_relative_to(bound):
-            return None
-        cur = cur.parent
+    folder = start if start.is_dir() else start.parent
+    base, name, _ = pytest_config(folder)
+    return base if name and base.is_relative_to(bound) else None
 
 
 def _context_pos_scope(
@@ -426,18 +414,12 @@ def _xcode_test_nodes(
     group: Group,
     gate: Gate,
     since: float | None,
-) -> list[object] | None:
-    bundle_rel = xcode_bundle_arg(gate["command"], shell_segments)
-    if not bundle_rel:
-        return None
+) -> tuple[list[object], Path] | None:
     pkg_dir = root / group["path"]
-    if is_shell_wrapper(gate["command"]):
-        bundle_rel = expand_tool_shell_arg(
-            gate["command"], shell_segments, "xcodebuild", bundle_rel, pkg_dir, root
-        )
-    bundle = (
-        Path(bundle_rel) if Path(bundle_rel).is_absolute() else pkg_dir / bundle_rel
-    )
+    resolved = resolve_xcode_bundle(gate["command"], shell_segments, pkg_dir, root)
+    if resolved is None:
+        return None
+    bundle, exec_cwd = resolved
     if not bundle.exists():
         return None
     if since is not None and bundle.stat().st_mtime < since - 1.0:
@@ -463,7 +445,7 @@ def _xcode_test_nodes(
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     nodes = data.get("testNodes") if isinstance(data, dict) else None
-    return nodes if isinstance(nodes, list) else None
+    return (nodes, exec_cwd) if isinstance(nodes, list) else None
 
 
 def _xcode_head_proven(
@@ -491,12 +473,15 @@ def _xcode_head_proven(
         and passed > 0
     ):
         return False
-    nodes = _xcode_test_nodes(root, group, gate, since)
+    found = _xcode_test_nodes(root, group, gate, since)
+    if found is None:
+        return False
+    nodes, exec_cwd = found
     if not nodes:
         return False
     leaf = node.rsplit("::", 1)[-1]
     pkg_dir = root / group["path"]
-    target = _xcode_target_for(pkg_dir, pkg_dir, rel)
+    target = _xcode_target_for(pkg_dir, pkg_dir, rel, live_cwd=exec_cwd)
     cls = (
         _swift_declaring_class(root / test_path, leaf) or PurePosixPath(test_path).stem
     )

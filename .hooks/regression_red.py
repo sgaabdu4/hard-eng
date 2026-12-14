@@ -571,8 +571,14 @@ def _remove_worktree(root: Path, tree: Path) -> None:
 
 
 def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
+    lang = item.group.get("language")
+    exact = (
+        _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
+        if lang == "javascript"
+        else None
+    )
     built = build_run(
-        root, tree, item.group, item.gate, item.path, item.name, item.node
+        root, tree, item.group, item.gate, item.path, item.name, item.node, exact=exact
     )
     if built is None:
         return (
@@ -580,7 +586,6 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             f"at `{item.pre_fix[:12]}`"
         )
     cmd, env, work_cwd = built
-    lang = item.group.get("language")
     is_xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
     bundle = work_cwd / XCODE_RESULT_BUNDLE
     junit_path = tree.resolve().parent / (
@@ -638,7 +643,6 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             item.pre_fix,
         )
     if lang == "javascript":
-        exact = _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
         return judge_junit(
             junit_path,
             ran.returncode,
