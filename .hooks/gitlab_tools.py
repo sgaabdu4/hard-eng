@@ -175,8 +175,8 @@ def gitlab_sharded_hard_eng_prereqs(
     from gitlab_ci import (
         GITLAB_CI_FILE,
         GITLAB_MANAGED_MARKER,
-        _gitlab_jobs,
         _parse_pipeline,
+        gitlab_job_names,
     )
     from shards import shard_count
 
@@ -224,7 +224,7 @@ def gitlab_sharded_hard_eng_prereqs(
             *(f"hard-eng-tests {i}/{shards}" for i in range(1, shards + 1)),
         }
     )
-    extra_jobs = set(_gitlab_jobs(data)) - set(managed)
+    extra_jobs = set(gitlab_job_names(data)) - set(managed)
     return prereqs, prereqs | {"hard-eng"} | extra_jobs
 
 

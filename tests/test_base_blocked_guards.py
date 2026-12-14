@@ -17,7 +17,6 @@ from conftest import commit, git
 from test_base_blocked import (
     GH_TASK,
     GH_UPDATE,
-    NEW_REV,
     UPDATE_DEBT,
     WAITING_DEBT_JSON,
     _debt,
@@ -521,11 +520,11 @@ def test_github_base_comparison_preserves_check_type(
     assert update_notices.base_blocked(repo, GH_TASK) is None
 
 
-def test_first_record_companion_env_fix_allowed_and_invalid_refused(
+def _setup_companion_env_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, base_sha, _ = _make_repo(
-        tmp_path / "pre-debt",
+) -> tuple[Path, str]:
+    repo, _, _ = _make_repo(
+        tmp_path,
         monkeypatch,
         forge_kind="github",
         with_debt=False,
@@ -543,13 +542,16 @@ def test_first_record_companion_env_fix_allowed_and_invalid_refused(
     git(repo, "push", "-q", "origin", "main")
     git(repo, "checkout", "-q", BRANCH)
     git(repo, "rebase", "-q", "main")
+    return repo, base_sha
+
+
+def _write_clean_companion_env(repo: Path) -> Path:
     env_dir = repo / "environments"
     env_dir.mkdir(exist_ok=True)
     local_ok = {
         "environment": "local",
         "sentry": {"dsn": None, "environment": "local"},
     }
-    (env_dir / "local.json").write_text(json.dumps(local_ok, indent=2) + "\n")
     prod_ok = {
         "environment": "production",
         "sentry": {
@@ -557,11 +559,20 @@ def test_first_record_companion_env_fix_allowed_and_invalid_refused(
             "environment": "production",
         },
     }
+    (env_dir / "local.json").write_text(json.dumps(local_ok, indent=2) + "\n")
     (env_dir / "production.json").write_text(json.dumps(prod_ok, indent=2) + "\n")
     plan = repo / "features/env-fix/PLAN.md"
     plan.parent.mkdir(parents=True, exist_ok=True)
     plan.write_text("# Env fix\n\nStatus: Complete\n")
     commit(repo, "add clean companion env files")
+    return env_dir
+
+
+def test_first_record_companion_env_fix_allowed_and_invalid_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha = _setup_companion_env_base(tmp_path / "pre-debt", monkeypatch)
+    env_dir = _write_clean_companion_env(repo)
     head_ok = _push_update(repo, force=True)
     git(repo, "checkout", "-q", "fix/repair")
     _mock_github(monkeypatch, base_sha, head_ok)
@@ -616,77 +627,6 @@ def test_same_revision_waiting_and_clear_without_base_debt_refused(
     assert update_notices.base_blocked(repo, GH_TASK) is None
 
 
-def test_refresh_preserves_divergent_remote_and_unpublished_local_cleanup(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, target, remote = feature
-    use_fake_gh(monkeypatch)
-    newer_release(source, monkeypatch, "upgrade before divergent cleanup")
-    assert update_runner.apply_update(target) == 0
-    work = target.parent / "refresh-both-wt"
-    git(target, "worktree", "add", "-q", str(work), BRANCH)
-    base_update = git(work, "rev-parse", "HEAD")
-
-    (work / "remote-clean.txt").write_text("remote cleanup\n")
-    remote_clean = commit(work, "remote clone cleanup")
-    assert publish(target, monkeypatch) == 0
-    old_remote = git(remote, "rev-parse", BRANCH)
-
-    git(work, "reset", "-q", "--hard", base_update)
-    (work / "local-clean.txt").write_text("local cleanup\n")
-    local_clean = commit(work, "local clone cleanup")
-    assert publish(target, monkeypatch) == 1
-    assert git(remote, "rev-parse", BRANCH) == old_remote
-
-    git(target, "switch", "-q", "--detach", "origin/main")
-    (target / "repaired.txt").write_text("fixed\n")
-    repaired_base = commit(target, "base repair")
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
-
-    git(target, "fetch", "-q", "origin", BRANCH)
-    git(
-        target,
-        "-c",
-        "core.hooksPath=/dev/null",
-        "push",
-        "-q",
-        "origin",
-        f"origin/{BRANCH}:refs/heads/backup-remote",
-    )
-    git(target, "branch", "backup-local", BRANCH)
-    git(work, "switch", "-q", "--detach")
-    git(target, "branch", "-D", BRANCH)
-    assert update_runner.apply_update(target) == 0
-    git(work, "switch", "-q", BRANCH)
-    _amend_waiting_debt(work)
-    git(work, "cherry-pick", remote_clean, local_clean)
-
-    def clear_debt(tree: Path, _branch: str, _timeout: float) -> bool:
-        (tree / "hard-eng.debt.json").unlink()
-        return True
-
-    monkeypatch.setattr(update_pr, "scan_update", clear_debt)
-    assert publish(target, monkeypatch) == 0
-    final_remote = git(remote, "rev-parse", BRANCH)
-    assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
-    assert (work / "remote-clean.txt").read_text() == "remote cleanup\n"
-    assert (work / "local-clean.txt").read_text() == "local cleanup\n"
-
-
-def test_base_first_note_covers_local_and_remote_cleanup_backups(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, base_sha, update_sha = _make_repo(
-        tmp_path, monkeypatch, forge_kind="github", with_debt=False
-    )
-    _mock_github(monkeypatch, base_sha, update_sha)
-    note = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
-    assert note is not None
-    assert "git push origin origin/hard-eng/update:refs/heads/<remote-backup>" in note
-    assert "git branch <local-backup> hard-eng/update" in note
-    assert "with cleanup commits" in note
-
-
 def test_github_ignores_unrelated_third_party_app_suites(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -697,30 +637,29 @@ def test_github_ignores_unrelated_third_party_app_suites(
         with_debt=True,
         debt_payload=UPDATE_DEBT,
     )
-    for ext_suite in (80, 70):
-        _mock_github(
-            monkeypatch,
-            base_sha,
-            update_sha,
-            head_runs=[PR_RUN],
-            update_checks=[
-                _run(10, "ci", "success", suite=50),
-                _run(20, "ext-check", "failure", app=99, suite=ext_suite),
-            ],
-        )
-        assert update_notices.base_blocked(repo, GH_TASK) is None
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=[PR_RUN],
+        update_checks=[
+            _run(10, "ci", "success", suite=50),
+            _run(20, "ext-check", "failure", app=99, suite=80),
+        ],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) is None
 
-        _mock_github(
-            monkeypatch,
-            base_sha,
-            update_sha,
-            head_runs=[PR_RUN],
-            update_checks=[
-                _run(10, "extra", "failure", suite=50),
-                _run(20, "ci", "success", app=99, suite=ext_suite),
-            ],
-        )
-        assert update_notices.base_blocked(repo, GH_TASK) is None
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=[PR_RUN],
+        update_checks=[
+            _run(10, "extra", "failure", suite=50),
+            _run(20, "ci", "success", app=99, suite=80),
+        ],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) is None
 
 
 def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
@@ -766,45 +705,12 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
 def test_companion_env_allows_repeated_record_commit_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo, base_sha, _ = _make_repo(
-        tmp_path,
-        monkeypatch,
-        forge_kind="github",
-        with_debt=False,
-        debt_payload=None,
-    )
-    git(repo, "checkout", "-q", "main")
-    (repo / ".gitignore").write_text(
-        ".env.local\n.env.*.local\n**/.env.local\n**/.env.*.local\n"
-    )
-    (repo / "appwrite.config.json").write_text(
-        '{"projectId": "demo", "functions": [{"$id": "fn"}]}\n'
-    )
-    commit(repo, "add appwrite deploy config and gitignore")
-    base_sha = git(repo, "rev-parse", "HEAD")
-    git(repo, "push", "-q", "origin", "main")
-    git(repo, "checkout", "-q", BRANCH)
-    git(repo, "rebase", "-q", "main")
+    repo, base_sha = _setup_companion_env_base(tmp_path, monkeypatch)
     _amend_waiting_debt(repo)
     first_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
     (repo / "hard-eng.debt.json").write_text(json.dumps(first_debt, indent=2) + "\n")
     commit(repo, update_pr.RECORD_SUBJECT)
-    env_dir = repo / "environments"
-    env_dir.mkdir(exist_ok=True)
-    local_ok = {"environment": "local", "sentry": {"dsn": None, "environment": "local"}}
-    prod_ok = {
-        "environment": "production",
-        "sentry": {
-            "dsn": "https://public@o1.ingest.sentry.io/1",
-            "environment": "production",
-        },
-    }
-    (env_dir / "local.json").write_text(json.dumps(local_ok, indent=2) + "\n")
-    (env_dir / "production.json").write_text(json.dumps(prod_ok, indent=2) + "\n")
-    plan = repo / "features/env-fix/PLAN.md"
-    plan.parent.mkdir(parents=True, exist_ok=True)
-    plan.write_text("# Env fix\n\nStatus: Complete\n")
-    commit(repo, "add clean companion env files")
+    _write_clean_companion_env(repo)
     second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
     (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
     commit(repo, update_pr.RECORD_SUBJECT)

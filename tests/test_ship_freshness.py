@@ -270,7 +270,14 @@ def base_answers(
             endpoint = args[-1]
             if "/actions/runs" in endpoint:
                 runs = (
-                    [{"id": 1, "head_branch": "main", "check_suite_id": 42}]
+                    [
+                        {
+                            "id": 1,
+                            "workflow_id": 7,
+                            "head_branch": "main",
+                            "check_suite_id": 42,
+                        }
+                    ]
                     if "event=push" in endpoint
                     else [
                         {

@@ -847,27 +847,38 @@ def release_lines_only(
             del new.gates[key]
 
 
-def update_alone(root: Path, base: str, names: set[str]) -> bool:
-    """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
-    from local_edits import setup_may_write
+def verified_update(
+    root: Path, base: str, names: set[str]
+) -> tuple[str, str, set[str]] | None:
+    """The update revision, base revision, and deleted-reference cleanups for `names`, cached under `references`, or None when unproven; raises ValueError when release proof cannot finish."""
     from project_files import keep
-    from update import UNPROVEN, maybe_installed, update_since
+    from update import UNPROVEN, update_since
 
     if (found := update_since(root, base)) is None:
-        if git_file(root, base, SOURCE_FILE) is not None:
-            return False
-        return all(maybe_installed(name) or setup_may_write(name) for name in names)
+        return None
 
     from update_drops import verified_update_files
 
-    def wrote() -> bool:
+    def prove() -> tuple[str, str, set[str]] | None:
         try:
-            return verified_update_files(root, base, names, found) is not None
+            return verified_update_files(root, base, names, found)
         except UNPROVEN as error:
             raise ValueError(NOT_PROVEN.format(str(error).rstrip("."))) from error
 
-    key = ("update_alone", str(root), base, *found, *sorted(names))
-    return keep("references", key, wrote)
+    key = ("verified_update", str(root), base, *found, *sorted(names))
+    return keep("references", key, prove)
+
+
+def update_alone(root: Path, base: str, names: set[str]) -> bool:
+    """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
+    from local_edits import setup_may_write
+    from update import maybe_installed, update_since
+
+    if update_since(root, base) is None:
+        if git_file(root, base, SOURCE_FILE) is not None:
+            return False
+        return all(maybe_installed(name) or setup_may_write(name) for name in names)
+    return verified_update(root, base, names) is not None
 
 
 def local_base_branch(root: Path) -> str:
