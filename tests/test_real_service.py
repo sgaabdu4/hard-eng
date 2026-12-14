@@ -75,6 +75,7 @@ def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
     head = commit(root, "the run line says Passed")
     problem = record_problem(root, PLAN, base)
     assert problem is not None and problem.startswith(NO_RECORD)
+    assert "the approved test account" in problem
     assert record_problems(root, [PLAN]) == [problem]
     record(root, "features/other/PLAN.md", head)
     git(root, "switch", "-qc", "elsewhere", base)
@@ -126,6 +127,24 @@ def test_the_command_records_only_a_run_that_exits_0(tmp_path: Path) -> None:
     assert len(records(root)) == 1
 
 
+def test_a_record_still_counts_after_its_branch_is_rewritten(tmp_path: Path) -> None:
+    from real_service import record_problem
+
+    root, base = project(tmp_path, REQUIRED)
+    (root / PLAN).write_text(plan_text(LINES[0]))
+    commit(root, "the run line says Passed")
+    run = [sys.executable, "-c", "print('201')"]
+    done = real_service(root, "--plan", PLAN, "--target", "staging", "--", *run)
+    assert done.returncode == 0, done.stderr
+    git(root, "commit", "-q", "--amend", "-m", "the same change, rewritten")
+    assert record_problem(root, PLAN, base) is None
+
+    git(root, "switch", "-qc", "other", base)
+    (root / PLAN).write_text(plan_text(LINES[1]))
+    commit(root, "another task with the same plan path")
+    assert record_problem(root, PLAN, base) is not None
+
+
 @pytest.mark.parametrize("target", ["local", "production", "missing", "../staging"])
 def test_the_command_runs_only_against_a_test_project(
     tmp_path: Path, target: str
@@ -137,6 +156,7 @@ def test_the_command_runs_only_against_a_test_project(
     )
     assert done.returncode == 2
     assert "environments/" in done.stderr
+    assert "the approved test account" in done.stderr
     assert not marker.exists() and records(root) == []
 
 
