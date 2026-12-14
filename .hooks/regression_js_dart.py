@@ -18,6 +18,7 @@ from regression_shell import (
     expand_shell_env,
     expand_shell_value,
     is_shell_wrapper,
+    keep_flags,
     shell_quote_arg,
     shell_segments,
     split_env_prefix_full,
@@ -224,7 +225,7 @@ def bun_command(
     test_name: str,
 ) -> tuple[list[str], dict[str, str], Path] | None:
     """Build a single-test `bun test` command, expanding dynamic env/flag values in the detached tree."""
-    from regression_commands import _keep_flags, _rel_to, test_env
+    from regression_commands import _rel_to, test_env
 
     env = test_env()
     pkg_rel = root_pkg.resolve().relative_to(root.resolve())
@@ -248,11 +249,11 @@ def bun_command(
     lookup = {**env, **exp_env}
     pre_flags = [
         expand_shell_value(t, exec_cwd, lookup, tree)
-        for t in _keep_flags(args[1:test_idx], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
+        for t in keep_flags(args[1:test_idx], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
     ]
     post_flags = [
         expand_shell_value(t, exec_cwd, lookup, tree)
-        for t in _keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
+        for t in keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
     ]
     bun_file = js_rel if js_rel.startswith(("./", "../", "/")) else f"./{js_rel}"
     bun_junit = str(tree.resolve().parent / BUN_JUNIT_FILE)
@@ -334,7 +335,7 @@ def dart_command(
     tree: Path | None = None,
 ) -> tuple[list[str], dict[str, str], Path]:
     """Build a single-test `dart test` or `flutter test` command while preserving gate env exports."""
-    from regression_commands import _keep_flags, test_env
+    from regression_commands import test_env
 
     exact = _resolve_grouped_title(work_pkg / rel, test_name, DART_GROUPS)
     pattern = f"^{re.escape(exact)}$"
@@ -342,15 +343,7 @@ def dart_command(
     segs = shell_segments(gate["command"])
     env = test_env()
     shell_env: dict[str, str] = {}
-    joined = " ".join(gate["command"])
-    has_flutter = "flutter" in joined
-    has_chrome = any(_seg_uses_chrome(s) for s in segs)
-    mixed = has_chrome and len(segs) > 1
-    is_browser = mixed and _dart_is_browser(work_pkg / rel)
-    selected = _dart_selected_segs(
-        segs, mixed=mixed, is_browser=is_browser, has_flutter=has_flutter
-    )
-    selected_ids = {id(s) for s in selected}
+    exp_segs: list[tuple[list[str], dict[str, str], set[str]]] = []
     for seg in segs:
         pref, unsets, tokens = split_env_prefix_full(seg)
         if not tokens:
@@ -359,18 +352,34 @@ def dart_command(
         if tokens[0] == "export":
             apply_shell_export(shell_env, tokens, work_pkg, env, tree)
             continue
-        if id(seg) in selected_ids:
+        seg_env = {k: v for k, v in shell_env.items() if k not in unsets}
+        assign_expanded(seg_env, pref, work_pkg, env, tree)
+        lookup = {**env, **seg_env}
+        exp_toks = (
+            [expand_shell_value(tok, work_pkg, lookup, tree) for tok in tokens]
+            if wrapped
+            else tokens
+        )
+        exp_segs.append((exp_toks, seg_env, unsets))
+    joined = " ".join(gate["command"])
+    has_flutter = "flutter" in joined
+    has_chrome = any(_seg_uses_chrome(toks) for toks, _, _ in exp_segs)
+    mixed = has_chrome and len(exp_segs) > 1
+    is_browser = mixed and _dart_is_browser(work_pkg / rel)
+    selected = _dart_selected_segs(
+        [toks for toks, _, _ in exp_segs],
+        mixed=mixed,
+        is_browser=is_browser,
+        has_flutter=has_flutter,
+    )
+    selected_ids = {id(s) for s in selected}
+    for toks, seg_env, unsets in exp_segs:
+        if id(toks) in selected_ids:
             for var in unsets:
                 env.pop(var, None)
-                shell_env.pop(var, None)
-            assign_expanded(shell_env, pref, work_pkg, env, tree)
-    env.update(shell_env)
+            env.update(seg_env)
     flags = DART_SETUP_VALUE | ({"--platform", "-p"} if not mixed else set())
-    setup = [
-        expand_shell_value(tok, work_pkg, env, tree) if wrapped else tok
-        for seg in selected
-        for tok in _keep_flags(seg, flags)
-    ]
+    setup = [tok for seg in selected for tok in keep_flags(seg, flags)]
     if is_browser:
         runner = [*managed_command(["dart"], root_pkg), "test", "--platform=chrome"]
     else:

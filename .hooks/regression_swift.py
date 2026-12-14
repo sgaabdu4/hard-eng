@@ -542,12 +542,18 @@ def prepare_swiftpm(root_pkg: Path, work_pkg: Path, pkg_arg: str | None) -> None
         shutil.copy2(src_res_file, dst_res_file)
 
 
+XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
+
+
 def xcode_bundle_arg(
     cmd: list[str], segments: Callable[[list[str]], list[list[str]]]
 ) -> str | None:
     """Return the `-resultBundlePath` value from an `xcodebuild` gate command, if any."""
     for seg in segments(cmd):
-        if not any(Path(tok).name == "xcodebuild" for tok in seg):
+        if not (
+            any(Path(tok).name == "xcodebuild" for tok in seg)
+            and XCODE_TEST_ACTIONS.intersection(seg)
+        ):
             continue
         for i, tok in enumerate(seg):
             if tok == "-resultBundlePath" and i + 1 < len(seg):
@@ -599,7 +605,12 @@ def expand_tool_shell_arg(
         matched = (
             _is_swift_test_toks(toks)
             if tool == "swift-test"
-            else any(Path(t).name == tool for t in toks)
+            else (
+                any(Path(t).name == tool for t in toks)
+                and (
+                    tool != "xcodebuild" or bool(XCODE_TEST_ACTIONS.intersection(toks))
+                )
+            )
         )
         if matched:
             seg_env = {k: v for k, v in shell_env.items() if k not in unsets}

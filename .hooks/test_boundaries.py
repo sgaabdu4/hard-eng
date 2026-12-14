@@ -28,6 +28,9 @@ REGEX_PREV_WORDS = frozenset(
     | {"await", "yield", "else", "do"}
 )
 _MOD = r"(?:\.(?:only|skip|each|concurrent|serial|failing|if|skipIf))*"
+TODO_TEST_RE = re.compile(
+    r"""\b(?:test|it)\.todo\s*\(\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"""
+)
 _ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
@@ -863,6 +866,15 @@ def _first_blob_match(
     return None
 
 
+def has_todo_placeholder(text: str, name: str, *, is_dart: bool) -> bool:
+    """True when `text` only declares `name` as a `test.todo`/`it.todo` placeholder with no runnable test."""
+    if match_test_title(text, name, is_dart=is_dart) is not None:
+        return False
+    todos = " ".join(TODO_TEST_RE.findall(text))
+    leaf = name.rsplit(" > ", 1)[-1]
+    return bool(todos and re.search(rf"""["'`]{re.escape(leaf)}["'`]""", todos))
+
+
 def first_test_commit(
     branch: Branch, path: str, name: str, raw_node: str = ""
 ) -> int | None:
@@ -879,10 +891,20 @@ def first_test_commit(
             path,
             lambda s: match_test_title(s, name, is_dart=is_dart) is not None,
         )
-        return (
-            found
-            if found is not None
-            else plan_order.first(branch.commits, path, plan_order._test_line(name))
+        if found is not None:
+            return found
+        pat = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+        return plan_order.first(
+            branch.commits,
+            path,
+            lambda touch: bool(
+                pat.search(
+                    TODO_TEST_RE.sub(
+                        "",
+                        "\n".join(line[1:] for line in touch.patch if line[:1] == "+"),
+                    )
+                )
+            ),
         )
     return plan_order.first(branch.commits, path, plan_order._test_line(name))
 

@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
 from py_test_boundaries import py_case_unresolvable
-from test_boundaries import first_test_commit, test_only_commit
+from test_boundaries import (
+    TEMPLATE_SUFFIXES,
+    first_test_commit,
+    has_todo_placeholder,
+    test_only_commit,
+)
 
 if TYPE_CHECKING:
     from plan_order import Branch, RegressionCandidate
@@ -97,16 +102,28 @@ def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows
 def unresolved_param_problem(
     root: Path, plan: str, kind: str, path: str, node: str
 ) -> str | None:
-    """Refusal when a Python parametrized test node uses dynamic parametrization that history cannot prove."""
-    if not (path.endswith(".py") and "[" in node):
-        return None
+    """Refusal when a Python parametrized test node uses dynamic parametrization or a JS/TS test is only `test.todo`."""
     head_file = root / path
-    if head_file.is_file() and py_case_unresolvable(
-        head_file.read_text(errors="replace"), node
+    if not head_file.is_file():
+        return None
+    if path.endswith(".py") and "[" in node:
+        if py_case_unresolvable(head_file.read_text(errors="replace"), node):
+            return (
+                f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
+                "that cannot be resolved from history; use static values or explicit ids"
+            )
+        return None
+    suffix = PurePosixPath(path).suffix.lower()
+    if (
+        suffix in TEMPLATE_SUFFIXES
+        and suffix != ".dart"
+        and has_todo_placeholder(
+            head_file.read_text(errors="replace"), node, is_dart=False
+        )
     ):
         return (
-            f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
-            "that cannot be resolved from history; use static values or explicit ids"
+            f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo` "
+            "placeholder, not a runnable test"
         )
     return None
 

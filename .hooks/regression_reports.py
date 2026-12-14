@@ -10,7 +10,6 @@ from dart_test_report import dart_event_lines, dart_events
 from gate_config import Gate, Group
 from regression_commands import (
     PYTEST_CONFIG_FLAGS,
-    _flag_values,
     _python_shell_contexts,
     _rel_to,
     _uv_exec_dir,
@@ -22,6 +21,9 @@ from regression_shell import (
     expand_shell_value,
     is_shell_wrapper,
     shell_segments,
+)
+from regression_shell import (
+    flag_values as _flag_values,
 )
 from regression_swift import (
     _swift_declaring_class,
@@ -59,7 +61,13 @@ def _shard_has_file(root: Path, group: Group, part: str, test_path: str) -> bool
     return any((base_dir / name).resolve() == target for name in assigned)
 
 
-PYTEST_CFG_NAMES = ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
+PYTEST_CFG_NAMES = (
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+)
 PYTEST_ROOTDIR_FLAGS = frozenset({"--rootdir"})
 
 
