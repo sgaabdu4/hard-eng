@@ -21,6 +21,27 @@ from test_plan_order import PLAN, ROW, plan, write
 from test_regression_red_round9 import _stub_xcode_bundle
 
 
+def _smoke_tax_gate(root: Path) -> tuple[Group, Gate]:
+    (root / "coverage").mkdir(exist_ok=True)
+    (root / "coverage/junit.xml").write_text(
+        '<testsuite><testcase classname="smoke.test_tax.TestTax" name="test_total"/></testsuite>\n'
+    )
+    gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "pytest",
+                "tests/smoke/test_tax.py",
+                "--junitxml=coverage/junit.xml",
+            ],
+            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
+        },
+    )
+    return cast(Group, {"path": ".", "language": "python", "checks": [gate]}), gate
+
+
 def test_r12_implicit_pytest_root_multi_pytest_and_shard_no_pkg_fallback(
     repository: Path, tmp_path: Path
 ) -> None:
@@ -39,24 +60,7 @@ def test_r12_implicit_pytest_root_multi_pytest_and_shard_no_pkg_fallback(
     write(repository, "app.py", "def v(): return 2\n")
     fix_sha = commit(repository, "r12 fix app")
 
-    (repository / "coverage").mkdir(exist_ok=True)
-    (repository / "coverage/junit.xml").write_text(
-        '<testsuite><testcase classname="smoke.test_tax.TestTax" name="test_total"/></testsuite>\n'
-    )
-    imp_gate = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": [
-                "pytest",
-                "tests/smoke/test_tax.py",
-                "--junitxml=coverage/junit.xml",
-            ],
-            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
-        },
-    )
-    grp = cast(Group, {"path": ".", "language": "python", "checks": [imp_gate]})
+    grp, imp_gate = _smoke_tax_gate(repository)
     assert (
         regression_reports.resolve_head_node(
             repository, grp, imp_gate, "tests/smoke/test_tax.py", "test_total"
@@ -406,24 +410,7 @@ def test_r13_dot_pytest_addopts_and_shell_guard(
     )
     write(repository, "unit.ini", "[pytest]\n")
     write(repository, "int.ini", "[pytest]\naddopts = --junitxml=coverage/junit.xml\n")
-    (repository / "coverage").mkdir(exist_ok=True)
-    (repository / "coverage/junit.xml").write_text(
-        '<testsuite><testcase classname="smoke.test_tax.TestTax" name="test_total"/></testsuite>\n'
-    )
-    dot_gate = cast(
-        Gate,
-        {
-            "name": "tests",
-            "role": "tests",
-            "command": [
-                "pytest",
-                "tests/smoke/test_tax.py",
-                "--junitxml=coverage/junit.xml",
-            ],
-            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
-        },
-    )
-    grp = cast(Group, {"path": ".", "language": "python", "checks": [dot_gate]})
+    grp, dot_gate = _smoke_tax_gate(repository)
     assert (
         regression_reports.resolve_head_node(
             repository, grp, dot_gate, "tests/smoke/test_tax.py", "test_total"

@@ -199,3 +199,57 @@ def apply_shell_export(
 ) -> None:
     exports = {m.group(1): m.group(2) for t in tokens[1:] if (m := ENV_ASSIGN.match(t))}
     assign_expanded(shell_env, exports, exec_cwd, env_base, repo_root)
+
+
+def flag_values(args: list[str], flags: frozenset[str]) -> list[str]:
+    values: list[str] = []
+    take = False
+    for tok in args:
+        if take:
+            values.append(tok)
+            take = False
+        elif tok in flags:
+            take = True
+        elif "=" in tok:
+            flag, _, value = tok.partition("=")
+            if flag in flags and value:
+                values.append(value)
+    return values
+
+
+def keep_flags(
+    args: list[str],
+    value_flags: frozenset[str],
+    bare_flags: frozenset[str] = frozenset(),
+) -> list[str]:
+    kept: list[str] = []
+    take = False
+    for tok in args:
+        if take:
+            kept.append(tok)
+            take = False
+        elif tok in value_flags:
+            kept.append(tok)
+            take = True
+        elif tok.split("=", 1)[0] in value_flags or tok in bare_flags:
+            kept.append(tok)
+    return kept
+
+
+def shell_post_setup_guard(guard_str: str) -> str:
+    """Emit POSIX shell statements re-sanitizing PYTEST_ADDOPTS and prepending `guard_str` to PYTHONPATH."""
+    import sys as _sys
+
+    hooks_dir = str(Path(__file__).resolve().parent)
+    py_code = (
+        f"import shlex,sys;sys.path.insert(0,{hooks_dir!r});"
+        "from regression_commands import pytest_split_args;"
+        "print(shlex.join(pytest_split_args(shlex.split(sys.argv[1]))[0]))"
+    )
+    py_exe = shlex.quote(_sys.executable)
+    return (
+        f'if [ -n "${{PYTEST_ADDOPTS:-}}" ]; then '
+        f'PYTEST_ADDOPTS="$({py_exe} -c {shlex.quote(py_code)} "$PYTEST_ADDOPTS")"; '
+        f"export PYTEST_ADDOPTS; fi; "
+        f'PYTHONPATH="{guard_str}"${{PYTHONPATH:+":$PYTHONPATH"}}; export PYTHONPATH; '
+    )

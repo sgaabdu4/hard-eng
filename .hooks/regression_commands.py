@@ -22,6 +22,7 @@ from regression_js_dart import (
 )
 from regression_shell import (
     SHELL_DYNAMIC,
+    shell_post_setup_guard,
     shell_segments,
 )
 from regression_shell import (
@@ -35,6 +36,9 @@ from regression_shell import (
 )
 from regression_shell import (
     expand_shell_value as _expand_shell_value,
+)
+from regression_shell import (
+    flag_values as _flag_values,
 )
 from regression_shell import (
     is_shell_wrapper as _is_shell_wrapper,
@@ -148,22 +152,6 @@ def supported_runner(root_pkg: Path, group: Group, gate: Gate) -> bool:
     return False
 
 
-def _flag_values(args: list[str], flags: frozenset[str]) -> list[str]:
-    values: list[str] = []
-    take = False
-    for tok in args:
-        if take:
-            values.append(tok)
-            take = False
-        elif tok in flags:
-            take = True
-        elif "=" in tok:
-            flag, _, value = tok.partition("=")
-            if flag in flags and value:
-                values.append(value)
-    return values
-
-
 def setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
     lang = group.get("language")
     root_pkg = root / group["path"]
@@ -219,25 +207,6 @@ def setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
         if candidate.is_relative_to(root_resolved):
             paths.add(candidate.relative_to(root_resolved).as_posix())
     return paths
-
-
-def _keep_flags(
-    args: list[str],
-    value_flags: frozenset[str],
-    bare_flags: frozenset[str] = frozenset(),
-) -> list[str]:
-    kept: list[str] = []
-    take = False
-    for tok in args:
-        if take:
-            kept.append(tok)
-            take = False
-        elif tok in value_flags:
-            kept.append(tok)
-            take = True
-        elif tok.split("=", 1)[0] in value_flags or tok in bare_flags:
-            kept.append(tok)
-    return kept
 
 
 def _looks_like_py_path(tok: str, cwd: Path | None) -> bool:
@@ -459,6 +428,28 @@ def _resolved_pos_path(
     return None
 
 
+def _cfg_raw_addopts(
+    work_cwd: Path,
+    args: list[str],
+    lookup: Mapping[str, str],
+    repo_root: Path | None,
+    fallback_cwd: Path | None = None,
+) -> list[str] | None:
+    cfg_paths = _flag_values(args, PYTEST_CONFIG_FLAGS)
+    if not cfg_paths:
+        return None
+    exp = _expand_shell_value(cfg_paths[-1], work_cwd, lookup, repo_root)
+    for base in (work_cwd, *(p for p in (fallback_cwd,) if p is not None)):
+        cfg_file = Path(exp) if Path(exp).is_absolute() else base / exp
+        if cfg_file.is_file():
+            try:
+                table = _pytest_table(cfg_file)
+            except (OSError, ValueError):
+                return []
+            return _addopts_from_table(table) if table is not None else []
+    return None
+
+
 def _junit_arg_matches(
     tokens: list[str],
     idx: int,
@@ -467,16 +458,21 @@ def _junit_arg_matches(
     lookup: Mapping[str, str],
     repo_root: Path | None,
     report_rel: str,
+    cfg_cwd: Path | None = None,
 ) -> bool:
     expected = (pkg_dir / report_rel).resolve()
-    for raw in _flag_values(
-        tokens[idx + 1 :], frozenset({"--junitxml", "--junit-xml"})
-    ):
-        exp = _expand_shell_value(raw, eff_cwd, lookup, repo_root)
-        cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
-        if cand == expected:
-            return True
-    return False
+    args = tokens[idx + 1 :]
+    cfg_opts = _cfg_raw_addopts(eff_cwd, args, lookup, repo_root, cfg_cwd)
+    if cfg_opts is None:
+        cfg_opts = pytest_addopts(eff_cwd)[1] or (
+            pytest_addopts(cfg_cwd)[1] if cfg_cwd is not None else []
+        )
+    vals = _flag_values([*cfg_opts, *args], frozenset({"--junitxml", "--junit-xml"}))
+    if not vals:
+        return False
+    exp = _expand_shell_value(vals[-1], eff_cwd, lookup, repo_root)
+    cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+    return cand == expected
 
 
 def pytest_report_contexts(
@@ -486,6 +482,7 @@ def pytest_report_contexts(
     base_env: Mapping[str, str] | None = None,
     *,
     repo_root: Path | None = None,
+    cfg_pkg: Path | None = None,
 ) -> list[PyContext]:
     """Narrow multiple pytest contexts to those writing `gate`'s declared JUnit report when any matches."""
     if len(contexts) <= 1:
@@ -510,6 +507,7 @@ def pytest_report_contexts(
             {**(base_env or {}), **ctx[0]},
             repo_root,
             report_rel,
+            cfg_pkg,
         )
     ]
     return matched or contexts
@@ -523,13 +521,14 @@ def _python_shell_context(
     *,
     repo_root: Path | None = None,
     gate: Gate | None = None,
+    cfg_pkg: Path | None = None,
 ) -> PyContext | None:
     contexts = _python_shell_contexts(cmd, work_pkg, base_env, repo_root=repo_root)
     if not contexts:
         return None
     if gate is not None:
         contexts = pytest_report_contexts(
-            contexts, work_pkg, gate, base_env, repo_root=repo_root
+            contexts, work_pkg, gate, base_env, repo_root=repo_root, cfg_pkg=cfg_pkg
         )
     if len(contexts) == 1 or rel is None:
         return contexts[0]
@@ -669,18 +668,11 @@ def _filtered_addopts(
     repo_root: Path | None = None,
     override_opts: list[str] | None = None,
 ) -> list[str]:
-    cfg_paths = _flag_values(setup_args, PYTEST_CONFIG_FLAGS)
-    raw_cfg: list[str] | None = None
-    if override_opts is None and cfg_paths:
-        exp = _expand_shell_value(cfg_paths[-1], work_cwd, shell_lookup, repo_root)
-        cfg_file = Path(exp)
-        cfg_file = cfg_file if cfg_file.is_absolute() else work_cwd / cfg_file
-        if cfg_file.is_file():
-            try:
-                table = _pytest_table(cfg_file)
-            except (OSError, ValueError):
-                table = None
-            raw_cfg = _addopts_from_table(table) if table is not None else []
+    raw_cfg = (
+        _cfg_raw_addopts(work_cwd, setup_args, shell_lookup, repo_root)
+        if override_opts is None
+        else None
+    )
     cfg_opts = (
         override_opts
         if override_opts is not None
@@ -758,22 +750,27 @@ def _rewrite_shell_assigns(
     return SHELL_ASSIGN_TOK.sub(repl, text)
 
 
-def _shell_post_setup_guard(guard_str: str) -> str:
-    import sys as _sys
-
-    hooks_dir = str(Path(__file__).resolve().parent)
-    py_code = (
-        f"import shlex,sys;sys.path.insert(0,{hooks_dir!r});"
-        "from regression_commands import pytest_split_args;"
-        "print(shlex.join(pytest_split_args(shlex.split(sys.argv[1]))[0]))"
-    )
-    py_exe = shlex.quote(_sys.executable)
-    return (
-        f'if [ -n "${{PYTEST_ADDOPTS:-}}" ]; then '
-        f'PYTEST_ADDOPTS="$({py_exe} -c {shlex.quote(py_code)} "$PYTEST_ADDOPTS")"; '
-        f"export PYTEST_ADDOPTS; fi; "
-        f'PYTHONPATH="{guard_str}"${{PYTHONPATH:+":$PYTHONPATH"}}; export PYTHONPATH; '
-    )
+def _render_target_pytest(
+    seg: str,
+    rendered: str,
+    guard_str: str,
+    resolved_venv: Path | None,
+    exec_cwd: Path,
+    shell_lookup: Mapping[str, str],
+    *,
+    has_setup: bool,
+    chain_guard: bool,
+) -> str:
+    lead = SHELL_ENV_LEAD.match(seg)
+    raw_lead = lead.group(1) if lead else ""
+    cleaned = _rewrite_shell_assigns(
+        raw_lead, guard_str, resolved_venv, exec_cwd, shell_lookup
+    ).strip()
+    body = f"{cleaned} {rendered}" if cleaned else rendered
+    if not has_setup:
+        return body
+    guarded = shell_post_setup_guard(guard_str) + body
+    return f"{{ {guarded}; }}" if chain_guard else guarded
 
 
 def _rewrite_shell_pytest(
@@ -812,14 +809,16 @@ def _rewrite_shell_pytest(
         _, clean = _split_env_prefix(tokens)
         is_pytest = any(Path(tok).name in {"pytest", "py.test"} for tok in clean)
         if seg_no == target_seg:
-            lead = SHELL_ENV_LEAD.match(seg)
-            raw_lead = lead.group(1) if lead else ""
-            cleaned = _rewrite_shell_assigns(
-                raw_lead, guard_str, resolved_venv, exec_cwd, shell_lookup
-            ).strip()
-            body = f"{cleaned} {rendered}" if cleaned else rendered
-            if has_setup:
-                body = _shell_post_setup_guard(guard_str) + body
+            body = _render_target_pytest(
+                seg,
+                rendered,
+                guard_str,
+                resolved_venv,
+                exec_cwd,
+                shell_lookup,
+                has_setup=has_setup,
+                chain_guard=bool(kept and prev_sep.strip().startswith(("&&", "||"))),
+            )
             if kept and prev_sep:
                 kept.append(prev_sep)
             kept.append(body)
@@ -874,7 +873,13 @@ def _python_command(
 ) -> tuple[list[str], dict[str, str], Path] | None:
     env = test_env()
     ctx = _python_shell_context(
-        gate["command"], work_pkg, rel, env, repo_root=tree, gate=gate
+        gate["command"],
+        work_pkg,
+        rel,
+        env,
+        repo_root=tree,
+        gate=gate,
+        cfg_pkg=root_pkg,
     )
     if ctx is None:
         return None

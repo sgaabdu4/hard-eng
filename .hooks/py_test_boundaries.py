@@ -504,6 +504,23 @@ def _closure_prod_used(
     return prod_used
 
 
+def _collect_literal_strs(expr: ast.expr | None, out: set[str]) -> None:
+    if expr is None:
+        return
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        _collect_literal_strs(expr.left, out)
+        _collect_literal_strs(expr.right, out)
+        return
+    try:
+        val = ast.literal_eval(expr)
+    except (ValueError, TypeError):
+        return
+    if isinstance(val, str):
+        out.add(val)
+    elif isinstance(val, (list, tuple, set)):
+        out.update(x for x in val if isinstance(x, str))
+
+
 def _exported_all_names(body: list[ast.stmt]) -> set[str]:
     exported: set[str] = set()
     for stmt in body:
@@ -511,13 +528,22 @@ def _exported_all_names(body: list[ast.stmt]) -> set[str]:
             "__all__" in _assign_target_names(stmt)
             and isinstance(stmt, (ast.Assign, ast.AnnAssign))
             and stmt.value is not None
+        ) or (
+            isinstance(stmt, ast.AugAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "__all__"
         ):
-            try:
-                val = ast.literal_eval(stmt.value)
-            except (ValueError, TypeError):
-                continue
-            if isinstance(val, (list, tuple, set)):
-                exported.update(x for x in val if isinstance(x, str))
+            _collect_literal_strs(stmt.value, exported)
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and isinstance(stmt.value.func.value, ast.Name)
+            and stmt.value.func.value.id == "__all__"
+            and stmt.value.func.attr in {"append", "extend"}
+            and len(stmt.value.args) == 1
+        ):
+            _collect_literal_strs(stmt.value.args[0], exported)
     return exported
 
 

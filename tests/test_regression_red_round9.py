@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -47,8 +48,12 @@ def _stub_xcode_bundle(
         }
     )
 
-    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+    real_run = cast(Callable[..., subprocess.CompletedProcess[str]], subprocess.run)
+
+    def _fake_xc(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        if cmd and cmd[0] == "xcrun":
+            return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+        return real_run(cmd, **kw)
 
     monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
 
