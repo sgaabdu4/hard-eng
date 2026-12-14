@@ -42,6 +42,7 @@ from regression_swift import (
     prepare_swiftpm,
     swift_package_rel,
     sync_xcode_test_sources,
+    xcode_pbx_paths,
 )
 from test_boundaries import JS_GROUPS
 from tool_setup import managed_command
@@ -524,6 +525,26 @@ def _apply_diff_entry(
         overlay_entry(root, root_resolved, tree_resolved, rel)
 
 
+def _sync_xcode_for_items(
+    root: Path, tree: Path, overlaid: set[str], all_fixed: set[str], items: list[Target]
+) -> None:
+    xcode_pbxs: set[Path] = set()
+    for item in items:
+        if item.group.get("language") == "swift" and "xcodebuild" in " ".join(
+            item.gate["command"]
+        ):
+            xcode_pbxs.update(
+                xcode_pbx_paths(
+                    tree / item.group["path"],
+                    item.gate,
+                    shell_segments,
+                    repo_root=tree,
+                )
+            )
+    if xcode_pbxs:
+        sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pbxs)
+
+
 def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
     """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
     all_fixed = {f for item in items for f in item.files}
@@ -560,14 +581,7 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
         if rel not in all_fixed:
             overlay_entry(root, root_resolved, tree_resolved, rel)
             overlaid.add(rel)
-    xcode_pkgs = {
-        item.group["path"]
-        for item in items
-        if item.group.get("language") == "swift"
-        and "xcodebuild" in " ".join(item.gate["command"])
-    }
-    if xcode_pkgs:
-        sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pkgs)
+    _sync_xcode_for_items(root, tree, overlaid, all_fixed, items)
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
 

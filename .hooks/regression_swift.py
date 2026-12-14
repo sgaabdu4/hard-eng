@@ -45,8 +45,11 @@ PBX_NAME = re.compile(r'\bname\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_IDS = re.compile(r"\b([0-9A-Za-z_]{4,})\b")
 
 
-def _scan_balanced(text: str, open_pos: int, open_ch: str, close_ch: str) -> int | None:
+def _scan_balanced(
+    text: str, open_pos: int, open_ch: str, close_ch: str
+) -> tuple[int, str] | None:
     depth, i, n = 1, open_pos, len(text)
+    top: list[str] = []
     while i < n and depth > 0:
         ch = text[i]
         if ch == '"':
@@ -61,7 +64,9 @@ def _scan_balanced(text: str, open_pos: int, open_ch: str, close_ch: str) -> int
         elif ch == close_ch:
             depth -= 1
             if depth == 0:
-                return i
+                return i, "".join(top)
+        elif depth == 1:
+            top.append(ch)
         i += 1
     return None
 
@@ -70,11 +75,10 @@ def _pbx_blocks(text: str, isa: str) -> list[tuple[str, str, int, int]]:
     out: list[tuple[str, str, int, int]] = []
     isa_pat = re.compile(rf"\bisa\s*=\s*{re.escape(isa)}\s*;")
     for m in PBX_OBJ_START.finditer(text):
-        close = _scan_balanced(text, m.end(), "{", "}")
-        if close is not None:
-            block = text[m.start() : close + 1]
-            if isa_pat.search(block):
-                out.append((m.group(1), block, m.start(), close + 1))
+        res = _scan_balanced(text, m.end(), "{", "}")
+        if res is not None and isa_pat.search(res[1]):
+            close = res[0]
+            out.append((m.group(1), text[m.start() : close + 1], m.start(), close + 1))
     return out
 
 
@@ -559,57 +563,109 @@ def _safe_pbx_file(tree_res: Path, pbx: Path) -> bool:
         return False
 
 
+XCWORKSPACE_REF = re.compile(
+    r'location\s*=\s*"(?:group|container|self):([^"]+\.xcodeproj)"'
+)
+
+
+def _workspace_pbx_paths(ws_path: Path) -> set[Path]:
+    data = ws_path / "contents.xcworkspacedata"
+    if not data.is_file():
+        return set()
+    base = ws_path.parent
+    return {
+        pbx
+        for rel in XCWORKSPACE_REF.findall(data.read_text(errors="replace"))
+        if (pbx := (base / rel / "project.pbxproj").resolve()).is_file()
+    }
+
+
+def xcode_pbx_paths(
+    work_pkg: Path,
+    gate: Gate,
+    segments: Callable[[list[str]], list[list[str]]],
+    *,
+    repo_root: Path | None = None,
+) -> set[Path]:
+    """Return the exact detached `project.pbxproj` path(s) built by an `xcodebuild` gate."""
+    ctx = _swift_tool_context(
+        gate["command"], segments, "xcodebuild", work_pkg, repo_root
+    )
+    if ctx is None:
+        return {
+            p.resolve()
+            for p in work_pkg.glob("*.xcodeproj/project.pbxproj")
+            if p.is_file()
+        }
+    toks, exec_cwd, seg_env = ctx
+    lookup = {**os.environ, **seg_env}
+    found: set[Path] = set()
+    explicit = False
+    for i, tok in enumerate(toks):
+        if tok not in {"-project", "-workspace"} or i + 1 >= len(toks):
+            continue
+        explicit = True
+        raw = expand_shell_value(toks[i + 1], exec_cwd, lookup, repo_root)
+        target = Path(raw) if Path(raw).is_absolute() else exec_cwd / raw
+        if tok == "-project":
+            pbx = target / "project.pbxproj"
+            if pbx.is_file():
+                found.add(pbx.resolve())
+        else:
+            found.update(_workspace_pbx_paths(target))
+    if explicit or found:
+        return found
+    return {
+        p.resolve() for p in exec_cwd.glob("*.xcodeproj/project.pbxproj") if p.is_file()
+    }
+
+
 def sync_xcode_test_sources(
     root: Path,
     tree: Path,
     overlaid: set[str],
     all_fixed: set[str],
-    xcode_pkgs: set[str] | None = None,
+    pbx_paths: set[Path] | None = None,
 ) -> None:
     """Carry newly added test-target Swift source entries and ancestor PBXGroups from HEAD's pbxproj into the pre-fix tree."""
     swifts = {p for p in overlaid if p.endswith(".swift") and p not in all_fixed}
     if not swifts:
         return
     root_res, tree_res = root.resolve(), tree.resolve()
-    roots = (
-        [tree_res / p for p in sorted(xcode_pkgs)]
-        if xcode_pkgs is not None
-        else [tree_res]
+    candidates = (
+        sorted(pbx_paths)
+        if pbx_paths is not None
+        else sorted(tree_res.rglob("*.xcodeproj/project.pbxproj"))
     )
-    seen: set[Path] = set()
-    for base in roots:
-        if not base.is_dir():
+    for pbx in candidates:
+        if not _safe_pbx_file(tree_res, pbx):
             continue
-        for pbx in sorted(base.rglob("*.xcodeproj/project.pbxproj")):
-            if pbx in seen or not _safe_pbx_file(tree_res, pbx):
-                continue
-            seen.add(pbx)
-            rel_pbx = pbx.relative_to(tree_res).as_posix()
-            head_pbx = root_res / rel_pbx
-            if (
-                rel_pbx in all_fixed
-                or not head_pbx.is_file()
-                or not _safe_pbx_file(root_res, head_pbx)
-            ):
-                continue
-            pkg_rel = pbx.parent.parent.relative_to(tree_res).as_posix()
-            local = {
-                s if pkg_rel == "." else s.removeprefix(f"{pkg_rel}/")
-                for s in swifts
-                if pkg_rel == "." or s.startswith(f"{pkg_rel}/")
-            }
-            updated = _sync_one_pbxproj(
-                head_pbx.read_text(errors="replace"),
-                pbx.read_text(errors="replace"),
-                local,
-            )
-            if updated is not None:
-                pbx.write_text(updated)
+        rel_pbx = pbx.relative_to(tree_res).as_posix()
+        head_pbx = root_res / rel_pbx
+        if (
+            rel_pbx in all_fixed
+            or not head_pbx.is_file()
+            or not _safe_pbx_file(root_res, head_pbx)
+        ):
+            continue
+        pkg_rel = pbx.parent.parent.relative_to(tree_res).as_posix()
+        local = {
+            s if pkg_rel == "." else s.removeprefix(f"{pkg_rel}/")
+            for s in swifts
+            if pkg_rel == "." or s.startswith(f"{pkg_rel}/")
+        }
+        updated = _sync_one_pbxproj(
+            head_pbx.read_text(errors="replace"),
+            pbx.read_text(errors="replace"),
+            local,
+        )
+        if updated is not None:
+            pbx.write_text(updated)
 
 
 def _balanced_call_body(text: str, open_pos: int) -> str:
-    close = _scan_balanced(text, open_pos, "(", ")")
-    return text[open_pos:close] if close is not None else text[open_pos:]
+    res = _scan_balanced(text, open_pos, "(", ")")
+    return text[open_pos : res[0]] if res is not None else text[open_pos:]
 
 
 def _swift_package_target(root_pkg: Path, work_pkg: Path, rel_test: str) -> str | None:

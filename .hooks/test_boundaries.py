@@ -28,21 +28,20 @@ REGEX_PREV_WORDS = frozenset(
     | {"await", "yield", "else", "do"}
 )
 _MOD = r"(?:\.(?:only|each|concurrent|serial|failing|if|skipIf))*"
+_MOD_JS = r"(?:\.(?:only|skip|todo|each|concurrent|serial|failing|if|skipIf))*"
+SKIP_MOD = re.compile(r"\.(?:skip|todo)(?:\.|$)")
 _ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
 )
 TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
     JS_GROUPS: re.compile(
-        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD})\b"
+        rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD_JS})\b"
     ),
     DART_GROUPS: re.compile(
         rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(group|test|testWidgets)({_MOD})\b"
     ),
 }
-JS_TODO_TOKENS = re.compile(
-    rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD}\.(?:todo|skip))?\b"
-)
 FOR_LOOP_EXPR = re.compile(
     r"\bfor\s*\(\s*(?:(?:const|let|var|final)\s+)?([^()]*?)\s+\b(?:of|in)\s+([^);]+)\)"
 )
@@ -191,41 +190,74 @@ def _read_call_title(text: str, pos: int) -> tuple[str, bool, int, int] | None:
     return text[i + 1 : end - 1], quote == "`", i, end
 
 
+def _parse_decl_title(
+    text: str, scanned: str, pos: int, mods: str
+) -> tuple[str, bool, int, int, str | None] | None:
+    table_arg: str | None = None
+    parsed = _read_call_title(scanned, pos)
+    if (
+        parsed is None
+        and any(m in mods for m in _ARG_MODS)
+        and (after := _skip_call_arg(scanned, pos)) is not None
+    ):
+        table_arg = text[pos:after] if ".each" in mods else None
+        parsed = _read_call_title(scanned, after)
+    return (*parsed, table_arg) if parsed is not None else None
+
+
+def _pop_closed_groups(
+    stack: list[tuple[int, str]], depth: int, skip_depth: int | None
+) -> int | None:
+    while stack and depth <= stack[-1][0]:
+        stack.pop()
+    return None if (skip_depth is not None and depth <= skip_depth) else skip_depth
+
+
+def _push_group(
+    stack: list[tuple[int, str]],
+    depth: int,
+    title: str,
+    is_skipped: bool,
+    skip_depth: int | None,
+    scanned: str,
+    t_end: int,
+) -> int | None:
+    nxt = _skip_ws(scanned, t_end)
+    if nxt < len(scanned) and scanned[nxt] == ")":
+        return skip_depth
+    stack.append((depth, title))
+    return depth if (is_skipped and skip_depth is None) else skip_depth
+
+
 def _extract_declarations(
     text: str, group_calls: tuple[str, ...], *, todo_only: bool = False
 ) -> list[tuple[tuple[str, ...], str, bool, tuple[int, int], str | None]]:
     scanned = text if group_calls == DART_GROUPS else _mask_js_regex(text)
-    pattern = JS_TODO_TOKENS if todo_only else TITLE_TOKENS[group_calls]
     stack: list[tuple[int, str]] = []
     found: list[tuple[tuple[str, ...], str, bool, tuple[int, int], str | None]] = []
     depth = 0
-    for match in pattern.finditer(scanned):
+    skip_depth: int | None = None
+    for match in TITLE_TOKENS[group_calls].finditer(scanned):
         brace, call, mods = match.group(1), match.group(2), match.group(3) or ""
         if brace == "{":
             depth += 1
             continue
         if brace == "}":
             depth = max(0, depth - 1)
-            while stack and depth <= stack[-1][0]:
-                stack.pop()
+            skip_depth = _pop_closed_groups(stack, depth, skip_depth)
             continue
-        if not call or (todo_only and call not in group_calls and not mods):
+        if not call:
             continue
-        table_arg: str | None = None
-        parsed = _read_call_title(scanned, match.end())
-        if (
-            parsed is None
-            and any(m in mods for m in _ARG_MODS)
-            and (after := _skip_call_arg(scanned, match.end())) is not None
-        ):
-            table_arg = text[match.end() : after] if ".each" in mods else None
-            parsed = _read_call_title(scanned, after)
+        parsed = _parse_decl_title(text, scanned, match.end(), mods)
         if parsed is None:
             continue
-        title, is_backtick, t_start, t_end = parsed
+        title, is_backtick, t_start, t_end, table_arg = parsed
+        is_skipped = group_calls == JS_GROUPS and bool(SKIP_MOD.search(mods))
         if call in group_calls:
-            stack.append((depth, title))
-        else:
+            skip_depth = _push_group(
+                stack, depth, title, is_skipped, skip_depth, scanned, t_end
+            )
+        elif (is_skipped or skip_depth is not None) == todo_only:
             found.append(
                 (
                     tuple(t for _, t in stack),
