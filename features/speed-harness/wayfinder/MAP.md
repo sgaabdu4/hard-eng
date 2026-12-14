@@ -10,8 +10,7 @@ Domain: Hard Eng checks, hooks and CI. Skills: he-plan, research, he-build. Part
 
 ## Decisions so far
 
-- [HE-SEND-LIMIT stays guidance](send-limit-check.md)
-- [HE-SLOWNESS-BUG check: missing weight and per-gate seconds](slowness-check.md)
+- [HE-SLOWNESS-BUG check: missing weight, per-gate seconds and a CI per-file limit](slowness-check.md)
 - [Merges stay serial](merge-throughput.md)
 
 ## Not yet specified
@@ -24,7 +23,7 @@ Domain: Hard Eng checks, hooks and CI. Skills: he-plan, research, he-build. Part
 
 ## Tickets
 
-- [Promote HE-SEND-LIMIT to a check](send-limit-check.md): grilling, closed
+- [Promote HE-SEND-LIMIT to a check](send-limit-check.md): research, open
 - [Machine check for HE-SLOWNESS-BUG](slowness-check.md): grilling, closed
 - [Merge throughput](merge-throughput.md): grilling, closed
 - [Rule reach for the cost, offline and byte rules](rule-reach.md): research, open

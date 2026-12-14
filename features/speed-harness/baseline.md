@@ -48,3 +48,25 @@ Machine: the maintainer's Mac, develop `94476739e`. Load average was 103 to 130 
 | Per-file Semgrep reuse | `.hooks/gate_cache.py` (`semgrep_plan`, `left_out`) | already built; a key covers the whole rule set, tool and ignore files |
 | Rule-set keys in the local store, last 14 days | count of `files-*.json` | 83 keys; 11 rule-file commits on develop in the same time |
 | Security gate in a fresh worktree, this plan | `check --static --gate ./security` | the scan got no `--exclude`, so it reused no file; stopped after 12 min at load 111 to 130; the cause is not found yet |
+
+## Installed projects
+
+Read-only `python3 .hooks/hard-eng.py ci-usage --repo <owner/name> --runs 150` on three installed projects, plus the gate times printed in one recent passing PR run of each. Names are left out. Single runs: each slice measures again before it starts.
+
+| Project | Stack | CI result |
+| --- | --- | --- |
+| A | Bun web app and Bun functions in one repository; self-hosted runners | Hard Eng job median 551 s, p90 859 s (run time median 468 s). Slowest gates in one run: Bun `tests` 263 s and 224 s, `security` 205 s and 181 s, `lint:boundaries` 114 s; other `tests` gates 40 s to 42 s |
+| B | web app with deploy functions; self-hosted runners | gate job median 127 s, p90 374 s; deploy jobs 9 s to 70 s |
+| C | Flutter app with an Appwrite backend; self-hosted macOS VM for tests | `Analyze & Test` median 840 s, p90 2,116 s on PRs. Slowest gates in one run: Flutter `tests` 1,027 s; type and lint gates 71 s to 158 s; `workspace-lockfiles` 145 s |
+
+No Vitest or Deno tests gate is among the slow gates of A, B or C.
+
+## First-party list
+
+| What | Command | Result |
+| --- | --- | --- |
+| Commits that edit the `known_first_party` line | `git log --since=2026-11-30 origin/develop -- pyproject.toml`, then the line in each diff | 120 of 123 |
+| Deptry with no list, roots `. .hooks .agents/starters/python` | `uv run --no-sync --with deptry deptry … --config <copy without the list>` | deptry 0.25.1: 570 files, no issue |
+| Deptry with no list, roots `. .hooks` | same | 2 issues, both the Python starter's own `main` module |
+| Deptry today | `uv run --no-sync --with deptry deptry .` | 294 files, no issue; `.hooks` itself is not scanned |
+| Time, 2 runs each | `/usr/bin/time -p` | today 0.83 s and 0.90 s; with the extra roots 1.22 s and 1.37 s (load about 60 to 90) |
