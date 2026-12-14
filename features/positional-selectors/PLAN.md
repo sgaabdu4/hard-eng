@@ -87,10 +87,11 @@ Closing review: A fresh Codex session reviewed `a66366bc3` after Claude and Anti
 Closing-fix proof: On code revision `026cdce68`, 139 focused tests passed, including all 17 selector tests. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, hot paths, and local Complete passed on the rebase onto `774782127`. All four closing fixtures also matched JavaScript runtime behavior.
 Closing-fix hook measurement: Against `774782127`, pre-push, session, stop, and guard met the work-count and CPU limits. Stop used a temporary clone with a real project change. The first guard CPU result exceeded the control band, and an isolated three-run comparison passed. Native pre-push separately refused delivery because the closing fixes have no independent review record.
 Final-head review: The review of `bf02f5fc8` reproduced two new false findings. A nested Cypress options spread kept obsolete content. A fixture parameter shadowed a WebdriverIO session. Cypress `contains()` and WebdriverIO dollar matching moved to Later, including their dedicated tests. The remaining tests cover Cypress `cy.get()`, CSS position, indexed XPath, hashed CSS modules, coordinate clicks, and debt reporting.
+Removal proof: Both reproductions returned no findings on `77a70bbac`. All 46 direct tests and all 127 focused tests passed. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, and hot paths passed. All four hook entries met work-count and CPU limits against `774782127`, with Stop measured separately on a temporary clone with a real change.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
-Retro: (1) Real-project calibration before implementation caught BEM `.block__element` classes (325 hits on one installed project) and inline `<style>` fixtures, preventing false positives on the first pass. (2) No escaped bug — new check extending `#924`.
+Retro: Real-project calibration caught BEM classes and inline CSS fixtures. Review reproduced false findings that survived the Cypress and WebdriverIO binding fixes. Both unreliable call families were removed, and both reproductions now pass.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
