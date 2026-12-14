@@ -786,7 +786,10 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
 
 def update_base_point(root: Path, base: str) -> str:
     """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
-    if not os.path.isfile(os.path.join(root, SOURCE_FILE)) or update_change(root, base):
+    from update import recorded_revisions
+
+    revs = recorded_revisions(root, base)
+    if revs is None or revs[0] != revs[1]:
         return base
     from plans import default_branch_point
 
