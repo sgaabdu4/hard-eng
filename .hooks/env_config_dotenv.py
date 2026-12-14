@@ -132,11 +132,10 @@ def tracked_git_paths(root: Path) -> set[str] | None:
 def _collect_dotenv_entries(
     root: Path,
     names: list[str],
-    active_envs: list[str] | None,
     tracked: set[str] | None,
 ) -> tuple[list[str], list[str]]:
     findings: list[str] = []
-    tracked_variants: list[str] = []
+    candidates: list[str] = []
     for name in sorted(set(names) | (tracked or set())):
         if name.startswith(UNOWNED) or (tracked is not None and name not in tracked):
             continue
@@ -155,33 +154,46 @@ def _collect_dotenv_entries(
             findings.append(
                 f"{name}:1 is a symlink; remove tracked environment files outside {ENV_DIR}/"
             )
-        elif is_dotenv_variant(base, active_envs):
-            tracked_variants.append(name)
-    return findings, tracked_variants
+        elif low_base.startswith(".env.") and not low_base.endswith(
+            DOTENV_EXAMPLE_SUFFIXES
+        ):
+            candidates.append(name)
+    return findings, candidates
 
 
-def dotenv_findings(
+def variant_findings(
+    candidates: list[str], active_envs: list[str] | None = None
+) -> list[str]:
+    """Return findings for tracked non-symlink `.env.<env>` candidates matching `active_envs`."""
+    return [
+        f"{name}:1 stores environment config outside {ENV_DIR}/; "
+        f"move non-secret values into {ENV_DIR}/<name>.json and secrets into .env.local or CI"
+        for name in candidates
+        if is_dotenv_variant(PurePosixPath(name).name, active_envs)
+    ]
+
+
+def dotenv_scan_state(
     root: Path,
     names: list[str],
     active_envs: list[str] | None = None,
     tracked_paths: set[str] | None = None,
-    *,
-    check_gitignore: bool = True,
-) -> list[str]:
-    """Check tracked `.env*` hygiene (including symlinks) and `.gitignore` coverage."""
+) -> tuple[list[str], list[str], list[str]]:
+    """Check tracked `.env*` hygiene and `.gitignore`, returning `(findings, fixed_hits, variant_candidates)` for reuse."""
     tracked = tracked_git_paths(root) if tracked_paths is None else tracked_paths
-    findings, tracked_variants = _collect_dotenv_entries(
-        root, names, active_envs, tracked
-    )
-    for name in tracked_variants:
-        if not has_symlink_component(root, name):
-            findings.append(
-                f"{name}:1 stores environment config outside {ENV_DIR}/; "
-                f"move non-secret values into {ENV_DIR}/<name>.json and secrets into .env.local or CI"
+    entries, candidates = _collect_dotenv_entries(root, names, tracked)
+    gitignore = (
+        []
+        if gitignore_covers_local_env(root)
+        else [
+            (
+                ".gitignore:1 does not ignore .env.local and .env.*.local (root and nested); "
+                "add `.env.local` and `.env.*.local` to .gitignore"
             )
-    if check_gitignore and not gitignore_covers_local_env(root):
-        findings.append(
-            ".gitignore:1 does not ignore .env.local and .env.*.local (root and nested); "
-            "add `.env.local` and `.env.*.local` to .gitignore"
-        )
-    return findings
+        ]
+    )
+    return (
+        [*entries, *variant_findings(candidates, active_envs), *gitignore],
+        [*entries, *gitignore],
+        candidates,
+    )

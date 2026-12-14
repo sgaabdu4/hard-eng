@@ -891,16 +891,16 @@ def deleted_path_edits(
     name = r"[\w./@+-]"
     hit = re.compile(rf"(?:(?<!{name})|(?<=\\n))(['\"`]?)(?:{paths})\1(?!{name})")
 
-    def dropped(old: str | None, new: str | None) -> bool:
+    def dropped(path: str) -> bool:
+        try:
+            old, new = git_file(root, base, path), git_file(root, "HEAD", path)
+        except UnicodeDecodeError:
+            return False
         if old is None or new is None or len(new) >= len(old):
             return False
         return only_drops(old, new, {m.start(): m.end() for m in hit.finditer(old)})
 
-    return {
-        f
-        for f in own - gone
-        if dropped(git_file(root, base, f), git_file(root, "HEAD", f))
-    }
+    return {f for f in own - gone if dropped(f)}
 
 
 def joiner_stops(text: str, at: int) -> list[int]:

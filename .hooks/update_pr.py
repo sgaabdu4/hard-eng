@@ -266,7 +266,6 @@ def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
             (root, branch, base)
             if text
             and not text.startswith(WAITING_HEAD)
-            and '"HE-ENV-CONFIG"' in text
             and git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None
             else None
         )

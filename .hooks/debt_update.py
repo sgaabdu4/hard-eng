@@ -579,8 +579,6 @@ try:
 except (OSError, ValueError, TypeError, KeyError) as error:
     sys.exit(str(error))
 if len(sys.argv) > 3:
-    if record is None:
-        sys.exit("hard-eng.debt.json is missing during stale check")
     from debt_update import stale_env_record
     if stale_env_record(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], record, sys.argv[5]):
         print({STALE_MARK!r})
@@ -613,10 +611,7 @@ def load_tip(
 def stale_env_record(
     tree: Path, root: Path, branch: str, record: Record, base: str
 ) -> bool:
-    """True when a pre-debt update branch's recorded HE-ENV-CONFIG lines hold a blocking or obsolete entry beside committed `environments/<name>.json` fixes."""
-    recorded = record.rules.get("HE-ENV-CONFIG")
-    if not recorded:
-        return False
+    """True when a pre-debt update branch's recorded HE-ENV-CONFIG lines differ from live non-blocking findings or still hold a blocking entry beside committed `environments/<name>.json` fixes."""
     from env_config import env_json_files
     from plans import _git_output
 
@@ -636,6 +631,7 @@ def stale_env_record(
     from debt_rules import env_blocking_finding, old_count, rule_form
     from env_config import env_config_findings
 
+    recorded = record.rules.get("HE-ENV-CONFIG", Counter())
     if any(env_blocking_finding(hit) for hit in recorded):
         return True
     live: Counter[str] = Counter()
@@ -644,7 +640,7 @@ def stale_env_record(
             line, count, _ = old_count(hit, {})
             live[rule_form(line)] += count
     saved = Counter(rule_form(line) for line in recorded.elements())
-    return bool(saved - live)
+    return saved != live
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
