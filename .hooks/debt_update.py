@@ -146,13 +146,21 @@ def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") ->
 
 
 def changed_gate_keys(
-    root: Path, base: str, written: set[str] | None = None
+    root: Path,
+    base: str,
+    written: set[str] | None = None,
+    *,
+    current_table: dict[str, tuple[str, Gate]] | None = None,
 ) -> set[str]:
     """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update. Given `written`, the names the release wrote in a change that also holds the project's own work, only those names count."""
     entries = written is None or "hard-eng.gates.json" in written
     tools = written is None or ".hooks/tool_setup.py" in written
     old = gate_table(git_file(root, base, "hard-eng.gates.json"))
-    new = gate_table((root / "hard-eng.gates.json").read_text())
+    new = (
+        gate_table((root / "hard-eng.gates.json").read_text())
+        if current_table is None
+        else current_table
+    )
     before = pins(git_file(root, base, ".hooks/tool_setup.py") if tools else None)
     after = pins((root / ".hooks/tool_setup.py").read_text() if tools else None)
     moved = {
