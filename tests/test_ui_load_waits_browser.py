@@ -165,6 +165,10 @@ SVG_BAR = (
     '<svg role=progressbar aria-label="{}" width=24 height=24>'
     '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
 )
+NAMED_BAR = (
+    "<div role=progressbar class=bar aria-labelledby={}"
+    ' style="width:120px;height:8px;margin:24px 0;background:#ccc"></div>'
+)
 REPLACE_WAIT = (
     "const put = (html) => { const box = document.createElement('div');"
     " box.innerHTML = html; document.getElementById('wait').replaceWith(...box.children); };"
@@ -305,6 +309,30 @@ HIDE_SPIN = (
             REPLACE_WAIT,
             [("error", "tap-size", "Try again")],
         ),
+        (
+            HEADER
+            + "<main><h2 id=goal-name>Watering goal</h2><h2 id=chart-name>Plots</h2>"
+            + "<div id=rows>"
+            + NAMED_BAR.format("chart-name")
+            + "</div>"
+            + NAMED_BAR.format("goal-name")
+            + "</main>",
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
+        (
+            HEADER
+            + "<main><h1>Plots</h1><div aria-busy=true id=wait"
+            + ' style="width:40px;height:40px;background:#ccc"></div>'
+            + GOAL.replace("<progress", "<progress id=goal class=pending")
+            + "</main>",
+            "document.getElementById('goal').className = 'pending'; "
+            + REPLACE_WAIT.replace(
+                "put(rows.length",
+                "(document.getElementById('goal').className = 'ready', put)(rows.length",
+            ),
+            [("error", "tap-size", "Try again")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -323,6 +351,8 @@ HIDE_SPIN = (
         "failure-keeps-an-svg-bar-beside-an-svg-goal-bar",
         "failure-keeps-the-whole-page-busy",
         "failure-shows-a-retry-where-the-chart-adds-siblings-before-the-meter",
+        "failure-keeps-a-chart-bar-named-by-its-heading",
+        "failure-shows-a-retry-beside-a-meter-whose-class-changes-on-load",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -369,7 +399,7 @@ def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
     assert kept_view(step, "error", held, opened, opened[1]) is None
 
 
-def test_an_emptied_reply_that_cannot_be_rebuilt_still_settles(
+def test_a_bodyless_205_reply_reaches_the_page_in_the_empty_open(
     tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     serve = Site.do_GET
@@ -391,9 +421,15 @@ def test_an_emptied_reply_that_cannot_be_rebuilt_still_settles(
         tmp_path,
         browser,
         monkeypatch,
-        (site, PLOTS, f"fetch('/reset').catch(() => null).then(() => {{ {rows} }});"),
+        (
+            site,
+            PLOTS,
+            f"fetch('/reset').then(() => {{ {rows} }}, () => {{ "
+            + SHOW
+            + f"'{SMALL.format('Reset failed')}'; }});",
+        ),
     )
-    assert found == []
+    assert found == [("error", "text-size", "Reset failed")]
     assert "states_not_reached" not in record
 
 
