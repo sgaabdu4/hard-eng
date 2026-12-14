@@ -47,7 +47,8 @@ CJK_END = re.compile(r"([。！？])")
 SENTENCE_WORDS = 20
 PARAGRAPH_SENTENCES = 4
 LIST_MARKS = frozenset(("-", "*", "+"))
-BLOCK_STARTS = ("|", ">", "<", "![")
+BLOCK_STARTS = ("|", ">", "![")
+RAW_TAGS = frozenset(("pre", "script", "style", "textarea"))
 BLOCK_FIRSTS = "-*+|><!0123456789"
 CODE_INDENT = 4
 HOOKS = Path(__file__).resolve().parent
@@ -131,11 +132,19 @@ def measure_line(text: str) -> tuple[int, int, int]:
 
 
 def _block_kind(line: str) -> str:
-    """`list` for a stripped line that opens a list item, `other` for a table row, quote, tag or picture, else empty."""
+    """`list` for a stripped line that opens a list item, `tag` for an HTML tag, `other` for a table row, quote or picture, else empty."""
     head = line.split(None, 1)[0]
     if head in LIST_MARKS or (head[-1:] in ".)" and head[:-1].isdigit()):
         return "list"
+    if line[0] == "<":
+        return "tag"
     return "other" if line.startswith(BLOCK_STARTS) else ""
+
+
+def _columns(raw: str) -> int:
+    """The width of a line's leading blanks, with each tab out to the next multiple of 4."""
+    wide = raw.expandtabs(4)
+    return len(wide) - len(wide.lstrip(" "))
 
 
 def _heading_or_break(line: str) -> bool:
@@ -154,14 +163,18 @@ def _underline(line: str) -> bool:
 
 
 def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
-    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone and ends any block; a quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines are indented to the item's text."""
+    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone and ends any block; a quote, table or tag runs to the next blank line, a `<pre>`, `<script>`, `<style>` or `<textarea>` to its closing tag, indented code to the next shallower line, and a list on through blank lines while its lines are indented to the item's text."""
     paragraphs: list[str] = []
     lines: list[str] = []
     block = ""
     gap = False
     content = 0
+    raw_end = ""
     for raw in [*visible.split("\n"), ""]:
         line = raw.strip()
+        if block == "raw":
+            block = "" if raw_end in line.lower() else "raw"
+            continue
         if not line:
             if lines:
                 paragraphs.append(" ".join(lines))
@@ -174,12 +187,17 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
         indented = indent >= CODE_INDENT or raw[:1] == "\t"
         heading = line[0] in "#-*_" and _heading_or_break(line)
         single = heading or own_line(line)
+        nested = raw[:1] in (" ", "\t")
         if block == "list" and (
-            (after_gap and (indent >= content or raw[:1] == "\t"))
-            or (not after_gap and not single)
+            (after_gap and _columns(raw) >= content)
+            or (not after_gap and not (single and not nested))
         ):
             continue
-        if (block == "other" and not heading) or (block == "code" and indented):
+        if (
+            block == "tag"
+            or (block == "other" and not heading)
+            or (block == "code" and indented)
+        ):
             continue
         if lines and line[0] in "=-|:" and _underline(line):
             lines = []
@@ -188,7 +206,16 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
         kind = _block_kind(line) if line[0] in BLOCK_FIRSTS else ""
         block = "" if single else kind or ("code" if indented and not lines else "")
         if block == "list":
-            content = indent + len(line.split(None, 1)[0]) + 1
+            wide = raw.expandtabs(4)
+            start = _columns(wide) + len(line.split(None, 1)[0])
+            content = start + max(_columns(wide[start:]), 1)
+        elif (
+            block == "tag"
+            and (name := line[1:].lower().split(">", 1)[0].split(None, 1)[:1])
+            and name[0] in RAW_TAGS
+        ):
+            raw_end = f"</{name[0]}>"
+            block = "tag" if raw_end in line.lower() else "raw"
         if single or block:
             if lines:
                 paragraphs.append(" ".join(lines))
