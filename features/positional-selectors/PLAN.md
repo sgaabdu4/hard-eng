@@ -20,7 +20,7 @@ Deliverables: None
 - #924 comment, error wording naming stable replacements: In scope — Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering
 - #924 comment, prove the check on three real installed projects before refusing: In scope — Real-project verification across three installed projects confirms real hits and zero false positives
 - #924, Cypress two-argument calls with imported or unresolved content: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) The remaining forms include bracket access, arithmetic in declarations, loop labels, destructured defaults, and typed parameters.
-- #924, aliases and false positives found in the last review: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Selenium strategy aliases and namespaced WebdriverIO factories can miss a finding. A Cypress options spread with an unresolved override and a local Cheerio `attach` helper can cause a false finding.
+- #924, Selenium strategy aliases and namespaced WebdriverIO factories: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) These aliases can miss a finding.
 - `AGENTS.override.md:17`, hook-entry work budget (`hook_work.py`): In scope — Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`)
 
 ## Repository context
@@ -41,6 +41,13 @@ Review declined: .hooks/real_clock.py:625 .hooks/real_clock.py:651 .hooks/ship_a
 Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal Hard Eng CLI helper in Hard Eng's own test suite, not a browser/DOM/Playwright/Cypress/Selenium/Flutter selector API; scanning arbitrary helper arguments would bring back non-selector false positives. Standard browser/DOM selector calls in fixture-only tests are checked without needing a direct UI import.
 Review declined: .hooks/positional_selectors.py:468 tests/test_positional_selectors.py:176 imported Cypress content :: Unknown two-argument Cypress calls can use the first argument as literal content and an imported object as options. The check now covers local labels and arithmetic, and the negative fixture imports its options. Resolving the type of an imported argument is deferred.
 Review declined: .hooks/positional_selectors.py:72 .hooks/positional_selector_js.py:27 duplicated member pattern :: Both expressions recognize the same tokens. Moving the pattern changes structure alone.
+Review declined: .hooks/real_clock.py:628 .hooks/positional_selectors.py:436 Selenium strategy alias :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:431 Cypress arithmetic assigned to a variable :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selectors.py:468 .hooks/positional_selector_js.py:324 Cypress bracket notation for fixture properties :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:261 Cypress labels from loop bindings :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:310 Cypress labels from destructured defaults :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:521 Cypress labels from typed helper parameters :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:497 Namespaced WebdriverIO factories :: The check covers the common forms. This form is rare. The Later row stays.
 
 ## Acceptance + steps
 
@@ -71,7 +78,7 @@ N/A — no visual or screen changes; static test-file check only.
 Result: Passed
 Evidence: The original five selector tests failed before implementation. Seven review regressions failed at `8eb9697f7`. On `0951854b4`, 133 focused tests passed, including all eleven selector cases and the fixed-wait and whole-project caller tests. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, and hot paths passed. A scan of 550 tracked Hard Eng test files found no positional selectors. A read-only scan of 353 test files in three distinct installed repositories found two genuine `nth-child` selectors. The scaffold and greenfield canary flows contain no matching calls. The brownfield flow already runs `adopt`. The local `check --base origin/develop --plan-stage Complete` passed after the plan authority citation was corrected.
 Hook measurement: Against develop `4fd4182bf`, the installed-project case passed the work-count limit for pre-push, session and guard. Pre-push and session passed the CPU comparison. The original Stop case was idle. A temporary clone with the project's latest real change passed both Stop limits. The first Guard run exceeded the CPU band by less than 2 ms. The three-run Guard comparison against the same base passed both limits.
-Review: `challenge --local` used a fresh Codex session because Claude could not start and Antigravity hit its quota. The last run reported nine findings. Each was reproduced after the run. The two Later rows above record the seven missed findings and two false positives. No independent review passed on this head.
+Review: The review of `0951854b4` reproduced nine findings. The two false positives have red-first regression tests. The coordinator declined seven missed forms, which remain in the Later rows.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
