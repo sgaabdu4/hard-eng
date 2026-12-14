@@ -1,5 +1,7 @@
 """HE-NO-TEXT-WALLS: screen text comes in short blocks, counted by one measure and one settings reader."""
 
+from __future__ import annotations
+
 import json
 import re
 import subprocess
@@ -8,7 +10,7 @@ from collections import Counter
 from collections.abc import Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from comments import is_test_path
 from flutter_screens import screen_files
@@ -20,11 +22,12 @@ from text_readers import (
     HAS_LETTER_OR_DIGIT,
     SENTENCE_ENDS,
     SLOT,
-    Block,
-    FileBlocks,
     measure_line,
     read,
 )
+
+if TYPE_CHECKING:
+    from text_readers import Block, FileBlocks
 
 KEYS = {
     "words_per_block": 25,

@@ -10,11 +10,9 @@ import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from gate_config import JsonObject, JsonValue
 from project_files import GIT_LISTING
-from source_scan import split_outside
 
 if TYPE_CHECKING:
     from shipping import _PullRequest
@@ -155,6 +153,8 @@ def _diagrams(body: str) -> list[str]:
 
 
 def _flow_statements(block: str) -> list[str]:
+    from source_scan import split_outside
+
     lines = [line.strip() for line in block.split("\n")]
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]
@@ -827,6 +827,8 @@ def _ui_form_problems(
 
 
 def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
+    from urllib.parse import quote
+
     from shipping import gh
 
     endpoint = (
@@ -839,6 +841,8 @@ def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
 def _merge_base_ref(
     root: Path, owner: str, name: str, base_sha: str, head_sha: str
 ) -> str | None:
+    from urllib.parse import quote
+
     from shipping import gh
 
     if not head_sha:

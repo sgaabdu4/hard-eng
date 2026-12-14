@@ -1,13 +1,33 @@
-"""HE-NO-TEXT-WALLS: the sentence measure that screen text and written PR text share, and the reader of a screen language, which returns the text parts and never counts."""
+"""HE-NO-TEXT-WALLS: the sentence measure that screen text and written PR text share, and the readers of a screen language and of written PR Markdown, which return the text parts and never count."""
+
+from __future__ import annotations
 
 import json
 import os
 import re
-import shutil
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import TypedDict
+
+    class Block(TypedDict):
+        line: int
+        lines: list[int]
+        kind: str
+        name: str
+        parts: list[object]
+        clamp: int | None
+        tap: bool
+        user: bool
+
+    class FileBlocks(TypedDict):
+        path: str
+        error: str | None
+        blocks: list[Block]
+
 
 SLOT = ""
 WORD = re.compile(r"\S+")
@@ -51,23 +71,6 @@ NEEDS_DART = (
 LABELS = {"js": "TSX and JSX", "dart": "Dart"}
 READY = {"js": "node_modules/oxc-parser/package.json", "dart": "reader.exe"}
 READ_FAILED = "HE-NO-TEXT-WALLS: the {kind} reader failed: {error}"
-
-
-class Block(TypedDict):
-    line: int
-    lines: list[int]
-    kind: str
-    name: str
-    parts: list[object]
-    clamp: int | None
-    tap: bool
-    user: bool
-
-
-class FileBlocks(TypedDict):
-    path: str
-    error: str | None
-    blocks: list[Block]
 
 
 def word_weight(token: str) -> int:
@@ -267,6 +270,8 @@ def install_js(staging: Path) -> None:
 
 
 def compile_dart(staging: Path) -> None:
+    import shutil
+
     from dart_coverage import run_dart
     from text_reader_programs import DART_READER
 
@@ -302,6 +307,7 @@ def reader_folder(
     if (folder / READY[prefix]).is_file():
         return folder
     import fcntl
+    import shutil
     import tempfile
 
     root.mkdir(parents=True, exist_ok=True)
@@ -349,6 +355,8 @@ def run_reader(
 
 def read(kind: str, query: dict[str, object]) -> list[FileBlocks]:
     """One reader process reads every file of the query."""
+    import shutil
+
     from text_reader_programs import DART_READER, JS_READER
 
     if kind == "dart":
