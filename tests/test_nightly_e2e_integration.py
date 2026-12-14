@@ -423,3 +423,14 @@ def test_yaml_list_cookie_header_values_are_scrubbed() -> None:
     assert "staging-key-7f3a9c" not in cleaned
     assert "theme=dark" not in cleaned
     assert "Accept: */*" in cleaned
+
+
+def test_header_with_a_value_keeps_the_next_list_item() -> None:
+    from nightly_e2e import scrub_text
+
+    cleaned = scrub_text(
+        "- Authorization: staging-key-7f3a9c\n"
+        "- Access-Control-Allow-Origin: https://app.example.test\n"
+    )
+    assert "staging-key-7f3a9c" not in cleaned
+    assert "Access-Control-Allow-Origin: https://app.example.test" in cleaned
