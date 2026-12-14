@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from operator import itemgetter
 from pathlib import Path
+from typing import cast
 
 import agent_hooks
 import hook_chain
@@ -22,7 +23,7 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
-from project_files import keep, tell_once
+from project_files import KEPT, keep, tell_once
 from project_files import replace_file as atomic_replace_file
 from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
@@ -806,25 +807,24 @@ def maybe_installed(name: str) -> bool:
 
 def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
     """The installed revision and the revision at the base, when both are commit ids."""
-    if not os.path.isfile(os.path.join(root, SOURCE_FILE)):
-        return None
-
-    def read() -> tuple[str, str] | None:
-        try:
-            rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
-            cmd = ["git", "show", f"{base}:{SOURCE_FILE}"]
-            raw = subprocess.check_output(
-                cmd, cwd=root, text=True, stderr=subprocess.DEVNULL
-            )
-            prev = json.loads(raw).get("revision")
-        except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
-            return None
+    key = ("recorded_revisions", str(root), base)
+    if (refs := KEPT.get("references")) is not None and key in refs:
+        return cast(tuple[str, str] | None, refs[key])
+    found: tuple[str, str] | None = None
+    try:
+        rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+        cmd = ["git", "show", f"{base}:{SOURCE_FILE}"]
+        prev = json.loads(
+            subprocess.check_output(cmd, cwd=root, text=True, stderr=subprocess.DEVNULL)
+        ).get("revision")
         ok = isinstance(rev, str) and isinstance(prev, str)
         if ok and COMMIT_ID.fullmatch(rev) and COMMIT_ID.fullmatch(prev):
-            return rev, prev
-        return None
-
-    return keep("references", ("recorded_revisions", str(root), base), read)
+            found = rev, prev
+    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
+        pass
+    if refs is not None:
+        refs[key] = found
+    return found
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:
