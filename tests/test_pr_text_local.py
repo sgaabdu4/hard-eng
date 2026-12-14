@@ -283,6 +283,24 @@ def test_paths_and_versions_count_as_one_word() -> None:
         ("Show `已保存。请继续` here. Then sync. Run tests. Open the PR.\n", False),
         ("One fact. Two facts here. Three now. Four end.\n***\nFive end.\n", False),
         (f"{_LONG}- - -\n", True),
+        (
+            (
+                "The hook reads `config.json`'s shipping policy before it decides whether "
+                "to attach screenshots to the pull request body on create.\n"
+            ),
+            False,
+        ),
+        (
+            (
+                "The Markdown reader now keeps a literal \\` before the command name so it "
+                "can show the delimiter to writers who use `gh pr edit` in examples.\n"
+            ),
+            True,
+        ),
+        (f"| a | b |\n|---|---|\n### Proof\n{_LONG}", True),
+        (f"> A quote.\n### Proof\n{_LONG}", True),
+        (f"1. Run the local check.\n\n  {_LONG}", True),
+        (f"### Proof\n1.\t{_words(21)}\n", False),
         (f"- item\n\n  {_words(30)}\n", False),
         (
             (
@@ -319,6 +337,12 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "CJK in code",
         "thematic break",
         "spaced break under prose",
+        "possessive after code",
+        "escaped backtick",
+        "heading under a table",
+        "heading under a quote",
+        "paragraph outside a numbered list",
+        "tab after a list number",
         "list item paragraph",
         "picture lines",
         "issue number lead",
