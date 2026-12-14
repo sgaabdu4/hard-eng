@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
@@ -447,6 +448,28 @@ def update_change(root: Path, base: str) -> bool:
     return found is not None and found[0] != found[1]
 
 
+def judge_keeps_gate(root: Path, key: str) -> bool:
+    """The update judge of this change keeps the base's lines of the gate `key`, as its update does not run it."""
+    from debt_change import judged_update
+    from debt_update import update_run
+    from gate_config import load_groups
+    from plans import default_branch_point
+    from project_files import KEPT
+
+    named = cast(
+        "tuple[Path, str] | None", KEPT.get("references", {}).get(("freshness base",))
+    )
+    base = named[1] if named and named[0] == root and named[1] else None
+    if not (base := base or default_branch_point(root)):
+        return False
+    try:
+        if not judged_update(root, base):
+            return False
+        return key not in gate_keys(update_run(root, load_groups(root), base))
+    except ValueError:
+        return False
+
+
 def print_new(
     new: Counter[str], recorded: Counter[str], spelling: dict[str, list[str]]
 ) -> None:
@@ -535,7 +558,9 @@ def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bo
     if fixed := old - by_form(current, ruff):
         from debt_change import fixed_line_problem
 
-        if fixed_line_problem(root, group, gate, fixed):
+        if not judge_keeps_gate(root, key) and fixed_line_problem(
+            root, group, gate, fixed
+        ):
             return True
     print(
         f"DEBT {gate['name']} @ {group['path']}: the failure above holds only the "
