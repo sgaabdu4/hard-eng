@@ -106,13 +106,14 @@ def _load_debt_commit(tree: Path, sha: str) -> tuple[str, debt.Record] | None:
     import debt
     import update_drops
     from gate_config import DEBT_FILE
+    from project_files import git_file
 
     if (
         update_drops.git_blob_mode(tree, sha, DEBT_FILE)
         not in update_drops.REGULAR_MODES
     ):
         return None
-    raw = debt.git_file(tree, sha, DEBT_FILE)
+    raw = git_file(tree, sha, DEBT_FILE)
     if raw is None:
         return None
     return raw, debt.parse(json.loads(raw))
@@ -275,14 +276,14 @@ def _valid_update_debt(
     head_gate_table: Callable[[], dict[str, tuple[str, Gate]]],
 ) -> bool:
     import debt
-    import debt_update
     import update_drops
+    import update_gates
     from gate_config import DEBT_FILE
 
     mode = update_drops.git_blob_mode(tree, "HEAD", DEBT_FILE)
     before = debt.base_record(tree, tip)
     table = head_gate_table()
-    changed_gates = debt_update.changed_gate_keys(
+    changed_gates = update_gates.changed_gate_keys(
         tree, tip, non_debt, current_table=table
     )
     hook_changed = any(name.startswith(".hooks/") for name in non_debt)
@@ -315,15 +316,14 @@ def _valid_update_debt(
 
 
 def _required_checks(tree: Path, tip: str) -> list[str]:
-    import debt
-    from project_files import parse_project_text
+    from project_files import git_file, parse_project_text
     from shipping import _policy_block, load_policy
 
     checks: set[str] = set()
     policy = load_policy(tree, required=False)
     if policy:
         checks.update(policy["checks"])
-    base_text = debt.git_file(tree, tip, "hard-eng.gates.json")
+    base_text = git_file(tree, tip, "hard-eng.gates.json")
     if base_text is not None:
         base_policy = _policy_block(
             parse_project_text(base_text, "hard-eng.gates.json"), False
@@ -399,10 +399,10 @@ def _verified_update_tree(
 
         def head_gate_table() -> dict[str, tuple[str, Gate]]:
             if not table_cache:
-                import debt_update
+                import update_gates
 
                 table_cache.append(
-                    debt_update.gate_table((tree / "hard-eng.gates.json").read_text())
+                    update_gates.gate_table((tree / "hard-eng.gates.json").read_text())
                 )
             return table_cache[0]
 

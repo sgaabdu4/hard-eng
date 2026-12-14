@@ -477,8 +477,10 @@ def _assert_first_record_refusals(
         (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
         _, refused = debt.checked_rules(project, main, False, False, None)
         assert any(ALONE in msg for msg in refused)
+        import update_gates
+
         patched.setattr(
-            debt_update, "changed_gate_keys", mock.Mock(return_value={"./lint"})
+            update_gates, "changed_gate_keys", mock.Mock(return_value={"./lint"})
         )
         with pytest.raises(ValueError, match="no old finding of ./lint"):
             debt_update.judge_update(project, main, ([], []), (set(), {}))

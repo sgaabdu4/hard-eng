@@ -213,7 +213,7 @@ def merged_update(root: Path, tip: str) -> bool:
 
 
 def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
-    """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale first-record env debt."""
+    """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale env debt."""
     from debt_update import load_tip
 
     branch = f"refs/heads/{UPDATE_BRANCH}"
@@ -223,11 +223,7 @@ def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
             mark.read_text(encoding="utf-8", errors="replace") if mark.is_file() else ""
         )
         stale_args = (
-            (root, branch, base)
-            if text
-            and not text.startswith(WAITING_HEAD)
-            and git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None
-            else None
+            (root, branch, base) if text and not text.startswith(WAITING_HEAD) else None
         )
         refusal, stale = load_tip(tip, stale_args)
         return refusal, text, stale
@@ -241,16 +237,17 @@ def fix_steps(root: Path) -> str:
             f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
             f"be committed on {UPDATE_BRANCH}): fix other checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
         )
-    existing = branch_worktree(root)
-    if existing is not None:
-        where = f"in {existing}"
-    else:
-        path = root.parent / f"{root.name}-hard-eng-update"
-        where = f"in its own worktree (`git worktree add {path} {UPDATE_BRANCH}`)"
+    where = (
+        f"in {existing}"
+        if (existing := branch_worktree(root)) is not None
+        else f"in its own worktree (`git worktree add {root.parent / f'{root.name}-hard-eng-update'} {UPDATE_BRANCH}`)"
+    )
     return (
-        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run "
-        f"`{UPDATE_COMMAND}` from that worktree to push the fix. Once it merges, the next update "
-        "detaches that worktree when it is clean, so the branch can move."
+        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
+        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
+        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
+        f"(or they count against {DEBT_FILE}). Once it merges, the next update detaches that worktree "
+        "when it is clean, so the branch can move."
     )
 
 
@@ -641,7 +638,7 @@ def scan_update(root: Path, branch: str, timeout: float) -> bool:
 
 
 def record_waiting(root: Path, text: str | None = None, *, stale: bool = False) -> bool:
-    """Scan with the new release when the update branch holds the waiting mark or a stale first-record env debt, and commit the record; False leaves the branch as it was."""
+    """Scan with the new release when the update branch holds the waiting mark or stale env debt, and commit the record; False leaves the branch as it was."""
     branch = f"refs/heads/{UPDATE_BRANCH}"
     if text is None:
         text = "\n".join(git_lines(root, "show", f"{branch}:{DEBT_FILE}") or [])

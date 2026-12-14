@@ -938,7 +938,7 @@ def is_caller_permission_migration(before: str, after: str) -> bool:
 
 def migrated_callers(root: Path, base: str, names: list[str]) -> set[str]:
     """Regular sibling workflows whose diff from `base` migrates Hard Eng caller permissions."""
-    from debt import git_file
+    from project_files import git_file
     from update import contained
 
     return {
@@ -955,7 +955,7 @@ def migrated_callers(root: Path, base: str, names: list[str]) -> set[str]:
 
 def is_caller_workflow(root: Path, base: str, name: str) -> bool:
     """Whether `name` is a sibling workflow invoking hard-eng.yml at `base` or HEAD."""
-    from debt import git_file
+    from project_files import git_file
     from update import is_sibling_workflow
 
     if not is_sibling_workflow(name):
