@@ -689,14 +689,12 @@ def first_record_kind(root: Path, base: str) -> str:
     return keep("references", ("first_record_kind", str(root), base), classify)
 
 
-def _clean_env_fix(
-    root: Path, base: str, record: Record, *, check_disk: bool = True
-) -> bool:
+def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
     if not record.rules.get("HE-ENV-CONFIG") and not check_disk:
         return True
     from debt_rules import clean_env_fix
 
-    return clean_env_fix(root, base, record, check_disk=check_disk)
+    return clean_env_fix(root, record, check_disk=check_disk)
 
 
 def first_record_update(root: Path, base: str) -> bool:
@@ -765,7 +763,7 @@ def beside_other_work(
     if not git_file(root, base, SOURCE_FILE):
         return False
     kind = first_record_kind(root, base)
-    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, base, new))
+    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, new))
 
 
 def new_file_problems(
@@ -779,7 +777,7 @@ def new_file_problems(
         clean_env = (
             kind == "env"
             and not current.pending
-            and _clean_env_fix(root, base, current, check_disk=full)
+            and _clean_env_fix(root, current, check_disk=full)
         )
         if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
             return []

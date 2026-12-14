@@ -587,6 +587,9 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_deploy_predebt(project)
+    repo_root = Path(__file__).resolve().parents[1]
+    for doc in ("PRODUCT.md", "DESIGN.md"):
+        shutil.copyfile(repo_root / doc, project / doc)
     commit(project, "deploy config before debt")
     add_origin(project)
     git(project, "fetch", "-q", "origin")
@@ -641,7 +644,6 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     old_local = mock.Mock(return_value=True)
     monkeypatch.setattr(debt_update, "stale_env_record", old_local)
     monkeypatch.setattr(update_pr, "scan_update", fake_scan)
-    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, None)))
     monkeypatch.setattr(
         update_runner,
         "update_base",
@@ -659,11 +661,19 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     assert update_pr.push_lease(project, "main", True) == ("", False)
     assert len(seen) == 1
     assert old_local.call_count == 0
-    monkeypatch.setattr(
-        debt_update, "needs_env_rescan", mock.Mock(return_value=True), raising=False
-    )
-    assert update_pr.push_lease(project, "main", True) == ("", False)
+    assert update_pr.record_waiting(project, stale=True) is True
     assert len(seen) == 2
+    git(project, "switch", "-q", "hard-eng/update")
+    (project / ".hooks/debt_update.py").write_text(
+        "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
+    )
+    commit(project, "guard stale_env_record against existing-debt base")
+    git(project, "switch", "-q", "main")
+    (project / debt.DEBT_FILE).write_text(json.dumps(stale))
+    base_with_debt = commit(project, "base already holds debt record")
+    git(project, "update-ref", "refs/remotes/origin/main", base_with_debt)
+    refusal, _, is_stale = update_pr.tip_refusal(project, "main")
+    assert refusal is None and is_stale is False
 
 
 def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
@@ -857,7 +867,8 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     _brownfield_appwrite_base(project)
     (project / "src").mkdir()
     (project / "src/client.ts").write_text(
-        'export const API_URL = "https://api.example.com";\n'
+        'export const LEGACY_API = "https://legacy.example.com";\n'
+        'export const FAILOVER_API = "https://failover.example.com";\n'
     )
     main = commit(project, "brownfield base with hardcoded api url")
     git(project, "switch", "-qc", "hard-eng/update")
@@ -881,7 +892,7 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
                     "dsn": "https://abc123@o1.ingest.sentry.io/42",
                     "environment": "production",
                 },
-                "apiUrl": "https://api.example.com",
+                "apiUrl": "https://failover.example.com",
             }
         )
         + "\n"
@@ -891,15 +902,22 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     plan.write_text("# Env fix\n\nStatus: Complete\n")
     commit(project, "Add env configs whose apiUrl matches unchanged source")
     live = env_config.env_config_findings(project)
-    assert any("src/client.ts:1 hard-codes apiUrl" in hit for hit in live)
+    assert any("src/client.ts:2 hard-codes apiUrl" in hit for hit in live)
     assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
     assert ALONE in capsys.readouterr().out
     rules = debt_rules.rule_lines(project, main)
     forged = debt.Record({"./lint": debt.Counter({"a.py:N:N: F1 bad": 1})}, rules, [])
     forged.schedules = [(forged.lines(), 0)]
     (project / debt.DEBT_FILE).write_text(forged.text())
-    with pytest.raises(ValueError, match=ALONE):
-        debt.require_shrink(project, main, full=True)
+    for full in (False, True):
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(project, main, full=full)
+    assert debt_rules.env_blocking_finding(
+        ".: multiple config files read or hold environment values (a.ts, b.ts)"
+    )
+    assert debt_rules.env_blocking_finding(
+        ".env.staging:1 stores environment config outside environments/"
+    )
 
 
 def test_quick_check_skips_debt_update_import_without_env_debt(
