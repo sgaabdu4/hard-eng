@@ -61,6 +61,15 @@ def sentence_spans(tokens: list[str]) -> list[tuple[int, int]]:
     return spans
 
 
+def tokens(text: str) -> list[str]:
+    """The words of a text, with a space after each CJK sentence end so it splits there."""
+    return WORD.findall(CJK_END.sub(r"\1 ", text))
+
+
 def measure_line(text: str) -> tuple[int, int, int]:
-    counts = [words for words, _ in sentence_spans(WORD.findall(text))]
-    return sum(counts), len(counts), max(counts, default=0)
+    spans = sentence_spans(tokens(text))
+    return (
+        sum(count for count, _ in spans),
+        len(spans),
+        max((count for count, _ in spans), default=0),
+    )
