@@ -638,31 +638,30 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_config import parse_config
     from gate_schedule import run_checks
 
-    output_lock = threading.Lock()
+    lock = threading.Lock()
     FAILED_GATES.clear()
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
-    CONFIGURED[:] = config["packages"]
-    peaks, observed = gate_memory.scheduling(ROOT, related)
-    twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
         from process_group import emit_rerun
 
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
-        emit_rerun(output_lock, group, gate, all_groups)
+        emit_rerun(lock, group, gate, all_groups)
 
-    result = run_checks(
-        [(group, gate) for group in groups for gate in group["checks"]],
-        lambda group, gate: run_gate(
-            group, gate, timeout, output_lock, groups, related, all_groups
-        ),
-        config["packages"],
-        peaks,
-        observed,
-        twin,
-        note_reused_failure,
-    )
+    previous = list(CONFIGURED)
+    CONFIGURED[:] = config["packages"]
+    try:
+        result = run_checks(
+            [(group, gate) for group in groups for gate in group["checks"]],
+            lambda g, k: run_gate(g, k, timeout, lock, groups, related, all_groups),
+            config["packages"],
+            *gate_memory.scheduling(ROOT, related),
+            None if RECORDING.is_set() else partial(same_compiler, ROOT),
+            note_reused_failure,
+        )
+    finally:
+        CONFIGURED[:] = previous
     gate_memory.report_peaks(ROOT, related)
     return result
 
