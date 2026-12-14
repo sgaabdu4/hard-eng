@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import IO
 
+import gate_cache
 import gate_config
 import gate_times
 import pytest
@@ -37,6 +38,7 @@ SECURITY: Gate = {
     "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
 }
 SOURCES = {"a.py": "A = 1\n", "b.py": "B = 22\n", "c.py": "C = 333333\n"}
+SEMGREP_TOOL = gate_cache.semgrep_tool
 
 
 class Semgrep:
@@ -444,6 +446,63 @@ def test_the_tool_identity_changes_with_any_package_record(tmp_path: Path) -> No
     (tmp_path / "rich-14.0.0.dist-info/RECORD").write_text("rich/x.py,sha256=b,1\n")
     assert gate_cache.environment_identity(tmp_path, "3.15.2") != first
     assert gate_cache.environment_identity(tmp_path / "missing", "3.15.2") is None
+
+
+def built_site(folder: Path, packages: dict[str, str]) -> Path:
+    """A uvx environment's site folder: each package's RECORD lists one built file with its hash and size."""
+    site = folder / "lib/python3.15/site-packages"
+    for name, built in packages.items():
+        (site / f"{name}.dist-info").mkdir(parents=True)
+        (site / f"{name}.dist-info/RECORD").write_text(
+            f"{built}\n{name}.dist-info/RECORD,,\n"
+        )
+    return site
+
+
+def uvx_answers(
+    monkeypatch: pytest.MonkeyPatch, sites: list[Path]
+) -> Callable[[], None]:
+    """Answer the uvx site question with the next site, as a new gate process would after uv built a new environment."""
+    import gate_cache
+
+    answers = iter(sites)
+
+    def run(*_arguments: object, **_options: object) -> SimpleNamespace:
+        return SimpleNamespace(returncode=0, stdout=f"{next(answers)}\n3.15.3\n")
+
+    monkeypatch.setattr(gate_cache, "semgrep_tool", SEMGREP_TOOL)
+    monkeypatch.setattr(gate_cache, "subprocess", SimpleNamespace(run=run))
+    return gate_cache.TOOL_IDENTITIES.clear
+
+
+SEMGREP_1_187 = {
+    "semgrep-1.187.0": "semgrep/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0",
+    "sse_starlette-3.8.0": "sse_starlette/sse.py,sha256=b2,1",
+}
+CLIB_BUILDS = (
+    "_ruamel_yaml.cpython-315-darwin.so,sha256=963-XyQOflRbqEN93urQlhDqWDLrB-WMAgm_Y_VHt9o,415712",
+    "_ruamel_yaml.cpython-315-darwin.so,sha256=igQ5_WIoM7AwCjJjB7S5tM662awALT3M0M9BxKfISDU,415696",
+)
+
+
+def test_the_rules_key_holds_when_only_the_changing_input_moves(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    sites = [
+        built_site(
+            tmp_path / f"env-{build}",
+            {**SEMGREP_1_187, "ruamel_yaml_clib-0.2.15": built},
+        )
+        for build, built in enumerate(CLIB_BUILDS)
+    ]
+    new_process = uvx_answers(monkeypatch, sites)
+    assert not semgrep.run(runner)
+    new_process()
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 1
 
 
 FRESHNESS: Gate = {
