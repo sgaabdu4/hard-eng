@@ -36,18 +36,25 @@ from test_debt_schedule import (
 )
 from test_debt_update import answers
 from test_update_pr_refusal import (
+    ENV_LINT as LINT,
+)
+from test_update_pr_refusal import (
     assert_stale_tip_edges,
     env_debt,
     install_candidate_hooks,
+    record_env_lint,
+    setup_existing_debt_base,
+)
+from test_update_pr_refusal import (
+    setup_deploy_predebt as _setup_deploy_predebt,
+)
+from test_update_pr_refusal import (
+    write_env_plan as _write_env_plan,
 )
 from test_updates import select_release
 
 __all__ = ["project"]
 
-LINT: Group = {
-    "path": ".",
-    "checks": [{"name": "lint", "role": "lint", "command": ["ruff"]}],
-}
 FOUND = {"./lint": "a.py:1:1: F1 bad\n"}
 ALONE = "holds the Hard Eng update alone"
 
@@ -408,21 +415,6 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
     assert update.update_since(project, base) == (NEW, OLD)
 
 
-def _setup_deploy_predebt(project: Path) -> None:
-    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
-    (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
-    (project / "hard-eng.gates.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "shipping": default_policy(),
-                "shared": [LINT["checks"][0]],
-                "packages": [],
-            }
-        )
-    )
-
-
 def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
     _setup_deploy_predebt(project)
     (project / ".hooks/tool_setup.py").write_text(
@@ -558,20 +550,6 @@ def _assert_non_env_companion_refused(
     commit(project, "plan-only edit beside first record")
     assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
     assert ALONE in capsys.readouterr().out
-
-
-def _write_env_plan(
-    project: Path,
-    local_text: str = '{"sentry": {"dsn": null, "environment": "local"}}\n',
-    prod_text: str = '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n',
-) -> None:
-    envs = project / "environments"
-    envs.mkdir(exist_ok=True)
-    (envs / "local.json").write_text(local_text)
-    (envs / "production.json").write_text(prod_text)
-    plan = project / "features/env-fix/PLAN.md"
-    plan.parent.mkdir(parents=True, exist_ok=True)
-    plan.write_text("# Env fix\n\nStatus: Complete\n")
 
 
 def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
@@ -962,3 +940,38 @@ def test_quick_check_skips_debt_update_import_without_env_debt(
     debt.require_shrink(project, main, full=False)
     imported = {call.args[0] for call in spy.call_args_list if call.args}
     assert not ({"debt_update", "debt_rules"} & imported)
+
+
+def test_companion_env_waiting_hop_refuses_split_schedule(project: Path) -> None:
+    main = setup_existing_debt_base(project, with_base_env_debt=True)
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    base_rec = debt.load_record(project)
+    assert base_rec is not None
+    (project / debt.DEBT_FILE).write_text(
+        debt.Record(base_rec.gates, base_rec.rules, base_rec.schedules, "main").text()
+    )
+    commit(project, "Update Hard Eng leaving waiting mark")
+    _write_env_plan(project)
+    commit(project, "Add clean environment configs and plan")
+    assert record_env_lint(project)[0] == 0
+    saved = json.loads((project / debt.DEBT_FILE).read_text())
+    added = sum(saved["rules"]["HE-ENV-CONFIG"].values())
+    assert added >= 2 and saved["schedules"] == [
+        {"total": 12, "prs": 0},
+        {"total": added, "prs": 0},
+    ]
+    git(project, "add", debt.DEBT_FILE)
+    commit(project, "Record companion env update after waiting hop")
+    assert debt_update.judge_update(project, main, ([LINT], []), (set(), {})) == 0
+    split = {
+        **saved,
+        "schedules": [
+            {"total": 12, "prs": 0},
+            {"total": 1, "prs": 0},
+            {"total": added - 1, "prs": 0},
+        ],
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(split))
+    with pytest.raises(ValueError, match="keeps each schedule"):
+        debt_update.judge_update(project, main, ([LINT], []), (set(), {}))
