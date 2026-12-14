@@ -276,16 +276,10 @@ MERGE_ROUTE = (
 def has_pr_plan(
     root: Path, plan: Path | None, files: Sequence[Mapping[str, object]]
 ) -> bool:
-    """Whether `plan` is a non-removed file changed by this PR."""
+    """Whether this PR changes `plan`, the plan in the checkout that ship already validated."""
     if plan is None:
         return False
-    candidate = plan if plan.is_absolute() else root / plan
-    if candidate.is_symlink():
-        return False
-    try:
-        rel = candidate.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return False
+    rel = plan.resolve().relative_to(root.resolve()).as_posix()
     return rel in {
         str(item["filename"]) for item in files if item.get("status") != "removed"
     }
@@ -297,7 +291,7 @@ def merge_route(commit: str, has_plan: bool) -> str:
         "look --plan <plan file> <After images>" if has_plan else "look <After images>"
     )
     closing = (
-        "A design finding or a new measure finding on a picture changed by the PR or the follow-up still refuses."
+        "A counted design finding or a new measure finding still refuses."
         if has_plan
         else "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
     )
