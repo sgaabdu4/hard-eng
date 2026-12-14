@@ -239,7 +239,10 @@ def _plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
         and any(isinstance(f, kinds) and f.name == name for f in item.body)
     ]
     plain = any(isinstance(item, kinds) and item.name == name for item in body)
-    if len(classes) + plain > 1:
+    parents = {
+        ast.unparse(b) for c in body if isinstance(c, ast.ClassDef) for b in c.bases
+    }
+    if len(classes) + plain > 1 or parents & set(classes):
         return None
     return f"{classes[0]}::{node}" if classes else node
 
