@@ -12,10 +12,9 @@ from debt import (
     Record,
     added_schedule,
     base_record,
+    follow_up_point,
     growth,
     parse,
-    resolved_update_base,
-    update_base_point,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
@@ -749,6 +748,26 @@ def _clean_env_fix(
     from debt_rules import clean_env_fix
 
     return clean_env_fix(root, base, record, check_disk=check_disk)
+
+
+def follow_up_update_base(root: Path, base: str, point: str) -> str:
+    """Promote `base` to `point` when `HEAD` sits past a sole or companion-env update commit."""
+    if not ancestor(root, base, "HEAD") or not ancestor(root, point, base):
+        return base
+    return point if first_record_kind(root, point) in {"sole", "env"} else base
+
+
+def update_base_point(root: Path, base: str) -> str:
+    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
+    point = follow_up_point(root, base)
+    return base if point is None else follow_up_update_base(root, base, point)
+
+
+def resolved_update_base(root: Path, base: str) -> tuple[str, bool]:
+    """Resolve `base` through `join_target` and follow-up update-branch promotion, returning `(resolved, promoted)`."""
+    target = join_target(root, base) or base
+    promoted = update_base_point(root, target)
+    return promoted, promoted != target
 
 
 def _parse_record(raw: str | None) -> Record | None:

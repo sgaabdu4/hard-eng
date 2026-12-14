@@ -784,34 +784,21 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
     changes[DEBT_FILE] = mark.text()
 
 
-def update_base_point(root: Path, base: str) -> str:
-    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
+def follow_up_point(root: Path, base: str) -> str | None:
+    """Return the shipping branch point when `base` keeps the same marker past an update commit."""
     from update import recorded_revisions
 
     revs = recorded_revisions(root, base)
     if revs is None or revs[0] != revs[1]:
-        return base
+        return None
     from plans import default_branch_point
 
     point = default_branch_point(root)
-    if point is None or point == base or not update_change(root, point):
-        return base
-    from debt_change import ancestor, first_record_kind
-
-    if not ancestor(root, base, "HEAD") or not ancestor(root, point, base):
-        return base
-    return point if first_record_kind(root, point) in {"sole", "env"} else base
-
-
-def resolved_update_base(root: Path, base: str) -> tuple[str, bool]:
-    """Resolve `base` through `join_target` and follow-up update-branch promotion, returning `(resolved, promoted)`."""
-    if os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result":
-        from debt_change import join_target
-
-        target = join_target(root, base) or base
-    else:
-        target = base
-    return (promoted := update_base_point(root, target)), promoted != target
+    return (
+        point
+        if point is not None and point != base and update_change(root, point)
+        else None
+    )
 
 
 def judged_update(root: Path, base: str) -> bool:
@@ -820,7 +807,11 @@ def judged_update(root: Path, base: str) -> bool:
         from debt_change import first_record_kind
 
         return first_record_kind(root, base) in {"sole", "env"}
-    return resolved_update_base(root, base)[1]
+    if (point := follow_up_point(root, base)) is None:
+        return False
+    from debt_change import follow_up_update_base
+
+    return follow_up_update_base(root, base, point) != base
 
 
 def counted_schedules(
@@ -960,7 +951,12 @@ def shrink_problems(
     loaded: bool = False,
 ) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import dropped_foreign_mark, kept_mark, refuse_new_debt
+    from debt_change import (
+        dropped_foreign_mark,
+        kept_mark,
+        refuse_new_debt,
+        update_base_point,
+    )
 
     if not loaded:
         current = load_record(root)

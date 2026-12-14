@@ -456,7 +456,12 @@ def replace_file(
 def git_stdout(root: Path, *args: str) -> str | None:
     """Run git in root and return stdout when exit code is 0, else None."""
     done = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
     )
     return done.stdout if done.returncode == 0 else None
 

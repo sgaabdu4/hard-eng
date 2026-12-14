@@ -920,7 +920,7 @@ def env_config_quick_check(
             if any(
                 " hard-codes " in hit and hit not in remaining for hit in before_found
             ):
-                from debt import resolved_update_base
+                from debt_change import resolved_update_base
                 from env_config_values import env_json_files
 
                 if changed_env := env_json_files(sorted(changed)):
