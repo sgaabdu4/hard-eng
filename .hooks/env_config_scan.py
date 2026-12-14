@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import re
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from comments import UNOWNED
 from env_config_names import ENV_DIR
@@ -304,6 +305,60 @@ def _boundary_ok(text: str, start: int, end: int, kind: str) -> bool:
     return not after or not (after.isalnum() or after == "_")
 
 
+type HardcodedMatch = tuple[str, int, str, str, str]
+
+
+class SourceFacts(NamedTuple):
+    """Reusable per-tree production source facts independent of `environments/*.json` contents."""
+
+    symlinks: list[str]
+    production: list[str]
+    package_roots: set[str]
+    env_reads: dict[str, list[int]]
+    explicit_owners: tuple[set[str], list[str]] | None
+
+
+def _hardcoded_matches(
+    name: str,
+    text: str,
+    targets: list[TargetEntry],
+    *,
+    matcher: TargetMatcher | None = None,
+) -> list[tuple[int, str, str, str]]:
+    if not targets:
+        return []
+    exact_map, pattern, sub_map = (
+        matcher if matcher is not None else compile_target_matcher(targets)
+    )
+    matches: list[tuple[int, str, str, str]] = []
+    seen: set[tuple[int, str, str, str]] = set()
+    for line_no, literal in string_literals(name, text):
+        stripped = literal.strip()
+        if not stripped:
+            continue
+        if (exact := exact_map.get(stripped)) is not None:
+            env, label = exact
+            key = (line_no, env, label, stripped)
+            if key not in seen:
+                seen.add(key)
+                matches.append(key)
+        if pattern is None:
+            continue
+        for match in pattern.finditer(literal):
+            matched_value = match.group(0).lower()
+            found = sub_map.get(matched_value)
+            if found is None or not _boundary_ok(
+                literal, match.start(), match.end(), found[2]
+            ):
+                continue
+            env, label, _ = found
+            key = (line_no, env, label, matched_value)
+            if key not in seen:
+                seen.add(key)
+                matches.append(key)
+    return matches
+
+
 def hardcoded_value_hits(
     name: str,
     text: str,
@@ -312,44 +367,19 @@ def hardcoded_value_hits(
     matcher: TargetMatcher | None = None,
 ) -> list[tuple[int, str]]:
     """Return `(line_no, message)` pairs for hard-coded environment values found in `name`."""
-    if not targets:
-        return []
-    exact_map, pattern, sub_map = (
-        matcher if matcher is not None else compile_target_matcher(targets)
-    )
     hits: list[tuple[int, str]] = []
     seen: set[tuple[int, str, str]] = set()
-    for line_no, literal in string_literals(name, text):
-        stripped = literal.strip()
-        if not stripped:
-            continue
-        if (exact := exact_map.get(stripped)) is not None:
-            env, label = exact
-            if (line_no, env, label) not in seen:
-                seen.add((line_no, env, label))
-                hits.append(
-                    (
-                        line_no,
-                        f"{name}:{line_no} hard-codes {label} from {ENV_DIR}/{env}.json; read it from the config owner",
-                    )
+    for line_no, env, label, _ in _hardcoded_matches(
+        name, text, targets, matcher=matcher
+    ):
+        if (line_no, env, label) not in seen:
+            seen.add((line_no, env, label))
+            hits.append(
+                (
+                    line_no,
+                    f"{name}:{line_no} hard-codes {label} from {ENV_DIR}/{env}.json; read it from the config owner",
                 )
-        if pattern is None:
-            continue
-        for match in pattern.finditer(literal):
-            found = sub_map.get(match.group(0).lower())
-            if found is None or not _boundary_ok(
-                literal, match.start(), match.end(), found[2]
-            ):
-                continue
-            env, label, _ = found
-            if (line_no, env, label) not in seen:
-                seen.add((line_no, env, label))
-                hits.append(
-                    (
-                        line_no,
-                        f"{name}:{line_no} hard-codes {label} from {ENV_DIR}/{env}.json; read it from the config owner",
-                    )
-                )
+            )
     return hits
 
 
@@ -404,6 +434,7 @@ def _implicit_canonical_owners(
     targets: list[TargetEntry],
     package_roots: set[str],
     matcher: TargetMatcher | None,
+    env_reads: dict[str, list[int]] | None = None,
 ) -> tuple[set[str], list[str]]:
     by_pkg: dict[str, list[str]] = {}
     for name in production_names:
@@ -415,8 +446,12 @@ def _implicit_canonical_owners(
         active = [
             name
             for name in files
-            if env_read_lines(name, texts[name])
-            or hardcoded_value_hits(name, texts[name], targets, matcher=matcher)
+            if (
+                env_reads[name]
+                if env_reads is not None
+                else env_read_lines(name, texts[name])
+            )
+            or _hardcoded_matches(name, texts[name], targets, matcher=matcher)
         ]
         if len(active) <= 1:
             exempt.update(active if active else files[:1])
@@ -443,6 +478,64 @@ def _source_symlink_findings(root: Path, all_names: list[str]) -> list[str]:
     ]
 
 
+def collect_source_facts(
+    root: Path, all_names: list[str], texts: dict[str, str], owners: list[str]
+) -> SourceFacts:
+    """Collect production source paths, package roots, symlinks, and direct env reads once."""
+    symlinks = _source_symlink_findings(root, all_names)
+    production = _production_names(root, texts)
+    package_roots = _discover_package_roots(root, all_names)
+    env_reads = {name: env_read_lines(name, texts[name]) for name in production}
+    explicit = (
+        validate_owner_patterns(owners, production, package_roots) if owners else None
+    )
+    return SourceFacts(symlinks, production, package_roots, env_reads, explicit)
+
+
+def evaluate_source_facts(
+    facts: SourceFacts,
+    texts: dict[str, str],
+    parsed: dict[str, FlatEnv],
+) -> tuple[list[str], list[HardcodedMatch]]:
+    """Evaluate environment-dependent owner and hardcoded-value findings reusing `SourceFacts`."""
+    findings = list(facts.symlinks)
+    targets = extract_hardcoded_targets(parsed)
+    matcher = compile_target_matcher(targets) if targets else None
+    owner_files, owner_errors = (
+        facts.explicit_owners
+        if facts.explicit_owners is not None
+        else _implicit_canonical_owners(
+            facts.production,
+            texts,
+            targets,
+            facts.package_roots,
+            matcher,
+            facts.env_reads,
+        )
+    )
+    findings.extend(owner_errors)
+    hardcoded: list[HardcodedMatch] = []
+    for name in facts.production:
+        if name in owner_files:
+            continue
+        for line_no in facts.env_reads[name]:
+            findings.append(
+                f"{name}:{line_no} reads environment variables outside a config owner; "
+                "move reads into the package config owner (or declare it in shipping.config_owners)"
+            )
+        seen: set[tuple[int, str, str]] = set()
+        for line_no, env, label, matched_value in _hardcoded_matches(
+            name, texts[name], targets, matcher=matcher
+        ):
+            hardcoded.append((name, line_no, env, label, matched_value))
+            if (line_no, env, label) not in seen:
+                seen.add((line_no, env, label))
+                findings.append(
+                    f"{name}:{line_no} hard-codes {label} from {ENV_DIR}/{env}.json; read it from the config owner"
+                )
+    return findings, hardcoded
+
+
 def scan_source_findings(
     root: Path,
     all_names: list[str],
@@ -452,34 +545,29 @@ def scan_source_findings(
     added: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[str]:
     """Scan production sources (or only added lines when `added` is given) for env reads and hard-coded values."""
-    findings = _source_symlink_findings(root, all_names) if added is None else []
+    if added is None:
+        return evaluate_source_facts(
+            collect_source_facts(root, all_names, texts, owners), texts, parsed
+        )[0]
     production = _production_names(root, texts)
     package_roots = _discover_package_roots(root, all_names)
     targets = extract_hardcoded_targets(parsed)
     matcher = compile_target_matcher(targets) if targets else None
-    owner_files, owner_errors = (
+    owner_files, _ = (
         validate_owner_patterns(owners, production, package_roots)
         if owners
         else _implicit_canonical_owners(
             production, texts, targets, package_roots, matcher
         )
     )
-    if added is None:
-        findings.extend(owner_errors)
-    scan_list = (
-        [name for name in production if name in added]
-        if added is not None
-        else production
-    )
-    for name in scan_list:
-        if name in owner_files:
+    findings: list[str] = []
+    for name in production:
+        if name not in added or name in owner_files:
             continue
-        allowed_lines = (
-            {line_no for line_no, _ in added[name]} if added is not None else None
-        )
+        allowed_lines = {line_no for line_no, _ in added[name]}
         text = texts[name]
         for line_no in env_read_lines(name, text):
-            if allowed_lines is None or line_no in allowed_lines:
+            if line_no in allowed_lines:
                 findings.append(
                     f"{name}:{line_no} reads environment variables outside a config owner; "
                     "move reads into the package config owner (or declare it in shipping.config_owners)"
@@ -487,6 +575,6 @@ def scan_source_findings(
         for line_no, message in hardcoded_value_hits(
             name, text, targets, matcher=matcher
         ):
-            if allowed_lines is None or line_no in allowed_lines:
+            if line_no in allowed_lines:
                 findings.append(message)
     return findings

@@ -578,9 +578,11 @@ try:
     record = debt.load_record(Path(sys.argv[2]))
 except (OSError, ValueError, TypeError, KeyError) as error:
     sys.exit(str(error))
-if len(sys.argv) > 3 and record is not None:
+if len(sys.argv) > 3:
+    if record is None:
+        sys.exit("hard-eng.debt.json is missing during stale check")
     from debt_update import stale_env_record
-    if stale_env_record(Path(sys.argv[3]), sys.argv[4], record, sys.argv[5]):
+    if stale_env_record(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], record, sys.argv[5]):
         print({STALE_MARK!r})
 """
 
@@ -608,13 +610,12 @@ def load_tip(
     return None, bool(stale) and STALE_MARK in result.stdout.splitlines()
 
 
-def stale_env_record(root: Path, branch: str, record: Record, base: str) -> bool:
-    """True when a pre-debt update branch holds a stale blocking `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
-    from debt_rules import env_blocking_finding
-
-    if not any(
-        env_blocking_finding(hit) for hit in record.rules.get("HE-ENV-CONFIG", ())
-    ):
+def stale_env_record(
+    tree: Path, root: Path, branch: str, record: Record, base: str
+) -> bool:
+    """True when a pre-debt update branch's recorded HE-ENV-CONFIG lines hold a blocking or obsolete entry beside committed `environments/<name>.json` fixes."""
+    recorded = record.rules.get("HE-ENV-CONFIG")
+    if not recorded:
         return False
     from env_config import env_json_files
     from plans import _git_output
@@ -630,7 +631,20 @@ def stale_env_record(root: Path, branch: str, record: Record, base: str) -> bool
         )
     except subprocess.CalledProcessError:
         return False
-    return bool(env_json_files(diff.splitlines()))
+    if not env_json_files(diff.splitlines()):
+        return False
+    from debt_rules import env_blocking_finding, old_count, rule_form
+    from env_config import env_config_findings
+
+    if any(env_blocking_finding(hit) for hit in recorded):
+        return True
+    live: Counter[str] = Counter()
+    for hit in env_config_findings(tree):
+        if not env_blocking_finding(hit):
+            line, count, _ = old_count(hit, {})
+            live[rule_form(line)] += count
+    saved = Counter(rule_form(line) for line in recorded.elements())
+    return bool(saved - live)
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:

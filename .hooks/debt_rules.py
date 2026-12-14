@@ -329,19 +329,22 @@ def clean_env_fix(
     from env_config import companion_env_findings, env_json_files
 
     changed_env = set(env_json_files(sorted(committed_names(root, base))))
-    live, base_hits = companion_env_findings(
+    compared = companion_env_findings(
         root,
         base,
         changed_env,
         has_recorded=bool(recorded),
         blocking=env_blocking_finding,
     )
-    if any(env_blocking_finding(hit) for hit in live):
+    if compared is None:
         return False
-    if base_hits is None:
+    live, base_hits, live_hardcoded, base_hardcoded = compared
+    if not live and not recorded:
         return True
     allowed = [hit for hit in base_hits if not env_blocking_finding(hit)]
-    if Counter(live) - Counter(allowed):
+    if Counter(live) - Counter(allowed) or Counter(live_hardcoded) - Counter(
+        base_hardcoded
+    ):
         return False
     if not recorded:
         return True
