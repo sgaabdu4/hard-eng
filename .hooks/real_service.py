@@ -40,6 +40,7 @@ def _target(root: Path, name: str) -> str | None:
         Path(name).name != name
         or name.endswith(".schema")
         or (name in NOT_TEST_PROJECTS or (tests and name not in tests))
+        or folder.is_symlink()
         or (folder / f"{name}.json").is_symlink()
     ):
         raise ValueError(f"--target {name} is not {TARGET}; never local or production")
@@ -132,7 +133,11 @@ def _passed_line(text: str) -> str | None:
     from plan_runs import REAL, RUN_LINE
     from plans import field
 
-    verification = text.partition("\n## Verification\n")[2].partition("\n## ")[0]
+    lines = text.splitlines()
+    heads = [at for at, line in enumerate(lines) if line.rstrip() == "## Verification"]
+    after = lines[heads[0] + 1 :] if heads else []
+    ends = [at for at, line in enumerate(after) if line.startswith("## ")]
+    verification = "\n".join(after[: ends[0]] if ends else after)
     try:
         match = RUN_LINE.fullmatch(field(verification, REAL))
     except ValueError:
@@ -148,9 +153,7 @@ def _old_line(root: Path, base: str, plan: str, line: str) -> bool:
     """True when the plan at `base`, or a plan that the branch removed, as a move does, holds the same line."""
     from plans import is_plan_path
 
-    gone = _git(
-        root, "diff", "--name-only", "--no-renames", "--diff-filter=D", base, "HEAD"
-    )
+    gone = _git(root, "diff", "--name-only", "--no-renames", "--diff-filter=D", base)
     return any(
         _passed_line(_git(root, "show", f"{base}:{name}") or "") == line
         for name in [plan, *(gone or "").splitlines()]
