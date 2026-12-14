@@ -1,10 +1,13 @@
 """`shipping._fetch_remote_base` when another worktree fetches the same branch at the same moment."""
 
+import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import shipping
+import update_runner
 from conftest import commit, git, init
 
 RACE = " ! 75f8c3b..a0e6c43  main -> origin/main  (unable to update local ref)\n"
@@ -86,3 +89,27 @@ def test_a_ref_that_ends_in_the_wanted_name_does_not_stand_in_for_it(
     git(clone, "update-ref", "refs/remotes/origin/rel", newest)
     with pytest.raises(shipping.ShippingError, match="couldn't find remote ref"):
         shipping._fetch_remote_base(clone, "rel", str(remote))
+
+
+def lose_every_fetch_after_it_updates_the_ref(
+    directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git on the path whose fetch updates the ref and then fails, as when another worktree wins the lock."""
+    real = shutil.which("git")
+    shim = directory / "git"
+    shim.write_text(
+        f'#!/bin/sh\nif [ "$1" = fetch ]; then {real} "$@" >/dev/null 2>&1\n'
+        f'echo "{RACE.strip()}" >&2; exit 1; fi\nexec {real} "$@"\n'
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_the_update_base_fetch_accepts_a_lost_ref_lock_race_the_same_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _remote, clone, _older, newest = remote_and_clone(tmp_path)
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    lose_every_fetch_after_it_updates_the_ref(shims, monkeypatch)
+    assert update_runner.fetch_base(clone, "main") == newest
