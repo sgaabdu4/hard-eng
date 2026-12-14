@@ -17,6 +17,7 @@ Deliverables: None
 - Issue suggestion 1 and the triage note's smallest fix, a fixed command that runs a named one-time script against a test project named in `environments/` and records commit, target, command, output digest and time in the shared git folder: In scope — `python3 .hooks/hard-eng.py real-service --plan <plan> --target <test project> -- <command>` runs the command and, on exit 0 only, writes a record of commit, plan, target, command, output digest and time in the shared git folder
 - Comment item 3 and the triage note, a run that ends inconclusive writes no passing record: In scope — A run that exits with an error writes no record, and the command exits with the run's exit code
 - Comment item 2, a target name stops a local or stand-in run from passing as the real one: In scope — A target that is not a test project file in `environments/`, such as `local`, `production` or a missing file, is refused before the command runs
+- HE-REAL-SERVICE-RUN, a run with a test account that the person approved, which a project may hold outside `environments/`: In scope — A project with no test project file names its approved test account as the target, and `local` or `production` is still refused
 - Issue suggestion 2 and the triage note, a matching record for the current head or an ancestor: In scope — A record of the same plan at the head or at an ancestor of the head lets the line pass; a record of another plan, or of a commit that the head does not hold, does not
 - Coordinator's answer on the Blocker, the check lives in `check --plan-stage Complete` and `ship`, and Stop and pre-push keep today's text check: In scope — `ship ready` refuses the same line with the same message, and the Stop check, pre-push and a `check` without `--plan-stage Complete` do not read the records
 - Coordinator's answer on the Blocker, CI has no local record and skips this one check: In scope — In CI, with `GITHUB_ACTIONS` or `CI` set, the record check does not run
@@ -42,6 +43,7 @@ Decision: the coordinator refused added Stop work (14 Dec), so the transcript de
 Decision: the record is one JSON line for each conclusive run in `<git common dir>/hard-eng/real-service.jsonl`, with `commit` (HEAD at the run), `plan`, `target`, `command`, `digest` (SHA-256 of the output) and `time`. The command runs with a 600 second limit and the variable `HARD_ENG_TARGET` set to the target file, prints the output, and writes the record only on exit 0.
 Decision: a record matches when its `plan` is the plan's path and its `commit` is the head or an ancestor of the head. Which files are service files is not known, so a later code change does not void a record; the real run is one time, as the rule says.
 Decision: only a `Real service: Passed` line that differs from the plan at the base is checked, so an old Complete plan that a change edits is not refused.
+Decision: a project with no test project file names its approved test account as the target, with no `HARD_ENG_TARGET`; the outside-service agent case is such a project, and a test project file there would turn on every HE-ENV-CONFIG rule (local and production files, Sentry keys). With test project files, the target must be one of them.
 Decision: a run by hand writes no record. In a project with a test project file the user cannot skip the run, so the run goes through the command; the rule text drops "or by hand" and names the command.
 Decision: `ship ready` on GitLab does not call `resolve_scope`, so it does not read the records; a project on GitLab still gets the refusal from `check --plan-stage Complete`.
 Decision: #1011 stays open (`Refs #1011`): the reproduction line is refused by the Complete check and `ship ready`, but comment items 1 and 4 are Later rows.
@@ -54,6 +56,7 @@ Hosts: the command and the check run the same in every host; CI skips the check.
 - [ ] `python3 .hooks/hard-eng.py real-service --plan <plan> --target <test project> -- <command>` runs the command and, on exit 0 only, writes a record of commit, plan, target, command, output digest and time in the shared git folder → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
 - [ ] A run that exits with an error writes no record, and the command exits with the run's exit code → `tests/test_real_service.py::test_the_command_records_only_a_run_that_exits_0`
 - [ ] A target that is not a test project file in `environments/`, such as `local`, `production` or a missing file, is refused before the command runs → `tests/test_real_service.py::test_the_command_runs_only_against_a_test_project`
+- [ ] A project with no test project file names its approved test account as the target, and `local` or `production` is still refused → `tests/test_real_service.py::test_with_no_test_project_file_the_target_names_the_test_account`
 - [ ] A record of the same plan at the head or at an ancestor of the head lets the line pass; a record of another plan, or of a commit that the head does not hold, does not → `tests/test_real_service.py::test_a_passed_line_needs_a_run_record`
 - [ ] `ship ready` refuses the same line with the same message, and the Stop check, pre-push and a `check` without `--plan-stage Complete` do not read the records → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
 - [ ] In CI, with `GITHUB_ACTIONS` or `CI` set, the record check does not run → `tests/test_real_service.py::test_only_the_complete_check_and_ship_ready_read_the_records`
@@ -73,7 +76,7 @@ Execution: one builder in this worktree, branch `fix/real-service-proof-1011` fr
 ## Risks + recovery
 
 Risk: a true run is refused because its record is on another machine or in another clone, whose shared git folder differs. Recovery: the message gives the command, so the run is made again in this clone; the record stays local by design, as CI has none.
-Risk: a project with no test project file in `environments/` cannot record a run. Recovery: the refusal names the command and its `--target`; HE-ENV-CONFIG already asks for the test project file, and with none the user decides a skip as today.
+Risk: a run by hand, such as in a vendor dashboard, cannot make a record, so its `Passed` line is refused. Recovery: the rule text asks for the calls as one command; with no way to script them, the person decides a skip as today, where no test project file names the service.
 
 ## ux_reference
 
