@@ -1,0 +1,68 @@
+# Restore signal handlers after in-process runs, accept a shared-ref fetch race, run the red-first check locally
+
+Status: Ready
+
+## Outcome + scope
+
+A test run in one process keeps its SIGALRM and SIGTERM handlers, so a time limit or a job cancel still stops it. `project_compare.main`, `hook_work.main` and `release_canary.time_limit` put the earlier handlers back when they end. A fetch of a base branch that loses a ref-lock race to another worktree counts as done when the tracking ref holds the commit the remote advertises. A local full check that leaves the tests gate to CI still runs the `Regression:` row tests on each pre-fix tree. Non-goals: the handlers that a hook process keeps until it exits.
+
+## Sources + coverage
+
+Sources: N/A — the request is two faults found on 14 Dec, no user source. A time limit of 6,600 seconds fired inside an update test, and the run went on for 27 more minutes. The red-first check never ran in a local full check, so two PRs lost a CI round. Two `ship --stage merge` runs failed with "unable to update local ref" right after a good merge.
+
+## Repository context
+
+Owners: `project_compare.py`, `hook_work.py`, `release_canary.py` (SIGALRM, SIGTERM, SIGHUP handlers); `.hooks/shipping.py` `_fetch_remote_base` (fetch of the base); `tests/conftest.py` (test isolation); `.hooks/regression_red.py` and `.hooks/reports.py` (the red-first check and the gates left to CI).
+Same cause: handlers: `signal.signal(` found in `project_compare.py`, `hook_work.py`, `release_canary.py`, `.hooks/process_group.py`, `.hooks/update_runner.py`, `.hooks/agent_hooks.py`, `.hooks/join_merge.py`. `agent_hooks.run_check` and `join_merge` already restore in `finally`. `process_group.exit_when_stopped` and `update_runner` keep their handler until the hook process exits on purpose; a restore inside them would open a gap before exit, so the test run restores them (row 4). Same cause: fetch: `ship_actions` line 104 fetches into no ref, so it holds no ref lock. `update_runner.fetch_base` writes the base tracking ref under `--force` and fails the same way, and fails the same way, but `update_runner.py` is at its line limit (last row); `update_pr.fetch_update_branch` fails closed. CI-only duties of `process_group.finish_check`: `plans.plan_skips` and the plan stage run in every full check; `ci_duties` (gate edits) runs only in CI because its gates ran there, and a gate that edits files locally leaves the edit in the working tree to commit; the red-first check was the one gap.
+Single source: the check that a tracking ref holds the advertised commit lives once, in `shipping._fetch_remote_base`.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the coordinator asked for all three fixes in one PR.
+
+Review declined: .hooks/shipping.py:795 the recovery also accepts a fetch that failed for another reason, such as a timeout, while the ref is current :: the callers need the postcondition that every requested tracking ref holds the commit that `ls-remote` advertises now, and the fetch error text varies between git versions, so a match on its text would miss real races.
+Review declined: release_canary.py:761 a lookup that starts with less time left on the run deadline than on its own limit can outlast that deadline :: the lookup keeps its own 120 second limit, the run deadline is put back when it ends, and the plan only needs the deadline to survive the lookup; arming the shorter of the two would add a mode to a file at its line limit.
+
+## Acceptance + steps
+
+- [ ] Regression: `project_compare.main` leaves SIGTERM, SIGHUP and SIGALRM changed; `project_compare.py` → `tests/test_signal_restore.py::test_project_compare_main_puts_the_signal_handlers_back`
+- [ ] Regression: `hook_work.main` leaves the same three signals changed; `hook_work.py` → `tests/test_signal_restore.py::test_hook_work_main_puts_the_signal_handlers_back`
+- [ ] Regression: the lookup time limit leaves SIGALRM on its own handler; `release_canary.py` → `tests/test_signal_restore.py::test_the_lookup_time_limit_puts_the_alarm_handler_back`
+- [ ] Regression: the lookup time limit cancels the alarm that the run set before it; `release_canary.py` → `tests/test_signal_restore.py::test_the_lookup_time_limit_keeps_the_deadline_of_the_run`
+- [ ] Regression: a test that installs the hook stop handlers leaves them for the next test; `tests/conftest.py` → `tests/test_signal_restore.py::test_the_hook_that_ends_each_test_puts_the_handlers_back`
+- [ ] The same hook restores the handlers when the test raises → `tests/test_signal_restore.py::test_the_hook_that_ends_each_test_puts_the_handlers_back_when_the_test_raises`
+- [ ] Regression: a fetch that loses the ref-lock race fails although the tracking ref holds the advertised commit; `.hooks/shipping.py` → `tests/test_shipping_fetch.py::test_a_fetch_that_loses_the_ref_lock_race_passes_when_the_ref_holds_the_advertised_commit`
+- [ ] A failed fetch with the tracking ref at an older commit still raises → `tests/test_shipping_fetch.py::test_a_fetch_that_fails_with_the_ref_at_an_older_commit_still_raises`
+- [ ] A stale ref below the wanted name does not stand in for it → `tests/test_shipping_fetch.py::test_a_stale_ref_below_the_wanted_name_does_not_stand_in_for_it`
+- [ ] Regression: a local full check that leaves the tests gate to CI never runs the red-first check, so a Regression test that cannot load on the pre-fix tree passes it; `.hooks/regression_red.py` and `.hooks/reports.py` → `tests/test_regression_red_local.py::test_a_regression_test_that_cannot_load_on_the_pre_fix_tree_fails_the_local_check`
+- [ ] The same local check passes a Regression test that fails by assertion on the pre-fix tree, and replays only that test → `tests/test_regression_red_local.py::test_a_regression_test_that_fails_by_assertion_on_the_pre_fix_tree_passes_the_local_check`
+- [ ] A test in a class is replayed with its class, as CI reads it from the report → `tests/test_regression_red_local.py::test_a_regression_test_in_a_class_is_replayed_with_its_class`
+- [ ] The node of a plan row is read from the test file: a method of a `Test` class takes its class, also with a parameter → `tests/test_regression_red_local.py::test_the_node_of_a_plan_row_is_read_from_the_test_file`
+- [ ] A test that two tests gates of one package could own is left to CI → `tests/test_regression_red_local.py::test_a_test_that_two_tests_gates_could_own_is_left_to_ci`
+- [ ] N/A — reason: `update_runner.fetch_base` and `update_pr.fetch_update_branch` keep their fetch; `update_runner.py` holds 998 of 1,000 allowed lines, so a fix there needs a file split that this change does not own, and `fetch_update_branch` returns False on a failed fetch so each caller keeps its safe path; both are reported as a follow-up
+
+## Baseline + execution
+
+Result: Passed
+Evidence: 2026-12-14, develop 75f8c3b57: the coordinator read both faults in a full run and in two merge runs; no test of this change failed before it.
+Execution: One builder, this session.
+
+## Risks + recovery
+
+A fetch that fails for another reason while the ref already holds the commit now passes; the ref then holds the advertised commit, so the next step reads the right tree. A revert restores the old behavior.
+
+## ux_reference
+
+N/A — no visible UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey changes.
+Real service: N/A — the change calls no outside service.
+Retro: Pending
+Delivery target: Merge
+Delivery: Pending
