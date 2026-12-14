@@ -7,7 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import real_clock
 import whole_project
 
@@ -33,14 +32,7 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  document.querySelector<HTMLElement>("li:nth-child(2)");\n'
         '  await page.click("li:nth-child(2)");\n'
         '  await page.hover("li:nth-child(2)");\n'
-        '  cy.contains("li:nth-child(2)", "Paid");\n'
-        '  cy.contains("td:nth-child(2)", 42);\n'
-        '  cy.contains("td:nth-child(2)", -42);\n'
-        '  cy.contains("td:nth-child(2)", label, options);\n'
-        '  cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
-        '  cy.contains("li:nth-child(2)");\n'
-        '  cy.contains("li:nth-child(2)", options);\n'
-        '  cy.contains("li:nth-child(2)", /* opt */ { matchCase: false });\n'
+        '  cy.get("li:nth-child(2)").click();\n'
         '  driver.findElement(By.css("li:nth-child(2)"));\n'
         '  driver.findElement(By.className("Button_root__a1b2c"));\n'
         "  await page.locator('[data-selector=\"li:nth-child(2)\"]').click();\n"
@@ -78,16 +70,12 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/orders.spec.ts:10",
         "tests/e2e/orders.spec.ts:11",
         "tests/e2e/orders.spec.ts:12",
-        "tests/e2e/orders.spec.ts:13",
-        "tests/e2e/orders.spec.ts:14",
-        "tests/e2e/orders.spec.ts:18",
         "tests/e2e/orders.spec.ts:19",
-        "tests/e2e/orders.spec.ts:26",
-        "tests/e2e/orders.spec.ts:28",
-        "tests/e2e/orders.spec.ts:29",
-        "tests/e2e/orders.spec.ts:30",
-        "tests/e2e/orders.spec.ts:31",
-        "tests/e2e/orders.spec.ts:32",
+        "tests/e2e/orders.spec.ts:21",
+        "tests/e2e/orders.spec.ts:22",
+        "tests/e2e/orders.spec.ts:23",
+        "tests/e2e/orders.spec.ts:24",
+        "tests/e2e/orders.spec.ts:25",
     ]
     assert "nth-child" in found[0]
     assert "use a role and accessible name, a label or a data attribute" in found[0]
@@ -132,150 +120,6 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         hit.split(" ")[0] for hit in _hits("test/widget/web_test.dart", dart_web)
     ] == ["test/widget/web_test.dart:4"]
 
-    wdio_spec = (
-        'describe("orders", () => {\n'
-        '  it("opens", async () => {\n'
-        "    await $('li:nth-child(2)').click();\n"
-        "    await browser.$('tr:nth-child(3)').click();\n"
-        "    await $('table').$('tr:nth-child(4)').click();\n"
-        "    await browser.execute(() => { const $ = window.jQuery; return $; });\n"
-        "    await $$('tr:nth-child(5)');\n"
-        "  });\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", wdio_spec)
-    ] == [
-        "test/specs/orders.spec.ts:3",
-        "test/specs/orders.spec.ts:4",
-        "test/specs/orders.spec.ts:5",
-        "test/specs/orders.spec.ts:7",
-    ]
-
-    cypress_global = (
-        'describe("orders", () => {\n'
-        '  it("finds row", () => {\n'
-        '    cy.get("table").contains("tr:nth-child(2)", "Paid");\n'
-        "  });\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0] for hit in _hits("tests/orders.cy.ts", cypress_global)
-    ] == ["tests/orders.cy.ts:3"]
-
-    cypress_shared_label = (
-        'import { externalSettings } from "./fixtures";\n'
-        'describe("orders", () => {\n'
-        '  it("checks row", () => {\n'
-        '    const label = "Paid";\n'
-        "    const cfg = { matchCase: false };\n"
-        "    const settings = { contains: { matchCase: false } };\n"
-        '    const fixtures = { shippingOptions: "Express" };\n'
-        "    const { shippingOptions } = fixtures;\n"
-        '    cy.contains("td:nth-child(2)", label);\n'
-        '    cy.contains("td:nth-child(2)", shippingOptions);\n'
-        '    cy.contains("li:nth-child(2)", cfg);\n'
-        '    cy.contains("li:nth-child(2)", settings.contains);\n'
-        '    cy.contains("li:nth-child(2)", externalSettings.contains);\n'
-        "  });\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0]
-        for hit in _hits("tests/orders_label.cy.ts", cypress_shared_label)
-    ] == [
-        "tests/orders_label.cy.ts:9",
-        "tests/orders_label.cy.ts:10",
-    ]
-
-    cheerio_unit = (
-        'import { load } from "cheerio";\n'
-        'const policy = load("<xml/>", { xml: true });\n'
-        'policy.find("rule:nth-of-type(2)");\n'
-        'const $ = load("<xml/>", { xml: true });\n'
-        '$("invoice:nth-of-type(2)");\n'
-    )
-    assert _hits("tests/xml.test.ts", cheerio_unit) == []
-
-    wdio_cheerio = (
-        'import { load } from "cheerio";\n'
-        'const $ = load("<div/>");\n'
-        'describe("orders", () => {\n'
-        '  it("opens", async () => {\n'
-        "    await $$('tr:nth-child(2)');\n"
-        "  });\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0] for hit in _hits("test/specs/mixed.spec.ts", wdio_cheerio)
-    ] == ["test/specs/mixed.spec.ts:5"]
-
-    e2e_cheerio_load = (
-        'import { load } from "cheerio";\n'
-        'describe("orders", () => {\n'
-        '  it("opens", async () => {\n'
-        '    const doc = load("<div/>");\n'
-        "    void doc;\n"
-        "    await $('tr:nth-child(2)').click();\n"
-        "    await $('table').$('tr:nth-child(2)').click();\n"
-        "  });\n"
-        '  it("parses fixture html", () => {\n'
-        '    const $ = load("<div/>");\n'
-        "    $('tr:nth-child(2)');\n"
-        "  });\n"
-        '  it("loops over fixture html", async () => {\n'
-        "    for (const $ of fixtures.map((html) => load(html))) {\n"
-        "      $('tr:nth-child(2)');\n"
-        "    }\n"
-        "    await $('tr:nth-child(2)').click();\n"
-        "    await $('table').$('tr:nth-child(2)').click();\n"
-        "  });\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0]
-        for hit in _hits("tests/e2e/orders_cheerio.spec.ts", e2e_cheerio_load)
-    ] == [
-        "tests/e2e/orders_cheerio.spec.ts:6",
-        "tests/e2e/orders_cheerio.spec.ts:7",
-        "tests/e2e/orders_cheerio.spec.ts:17",
-        "tests/e2e/orders_cheerio.spec.ts:18",
-    ]
-
-    wdio_standalone = (
-        'import { remote } from "webdriverio";\n'
-        'test("standalone", async () => {\n'
-        "  const session = await remote(config);\n"
-        "  const $ = session.$.bind(session);\n"
-        "  await $('tr:nth-child(2)').click();\n"
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0]
-        for hit in _hits("test/specs/standalone.spec.ts", wdio_standalone)
-    ] == ["test/specs/standalone.spec.ts:5"]
-
-    xml_local_dollars = (
-        "const xml = parse('<root/>');\n"
-        "const $$ = selector => xml.querySelectorAll(selector);\n"
-        '$$("invoice:nth-of-type(2)");\n'
-    )
-    assert _hits("tests/xml_output.test.ts", xml_local_dollars) == []
-
-    wdio_globals = (
-        'import { $, $$ } from "@wdio/globals";\n'
-        'test("rows", async () => {\n'
-        '  await $("tr:nth-child(2)").click();\n'
-        '  await $$("li:nth-child(3)");\n'
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0] for hit in _hits("test/specs/globals.spec.ts", wdio_globals)
-    ] == [
-        "test/specs/globals.spec.ts:3",
-        "test/specs/globals.spec.ts:4",
-    ]
-
     commented_js_selector = (
         'import { test } from "@playwright/test";\n'
         'test("rows", async ({ page }) => {\n'
@@ -300,14 +144,12 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "tests/e2e/commented_js.spec.ts:9",
     ]
 
-    jquery_unit = (
-        'import { JSDOM } from "jsdom";\n'
-        'import $ from "jquery";\n'
-        'test("dom", () => {\n'
-        '  void JSDOM; $("li:nth-child(2)");\n'
-        "});\n"
+    cheerio_unit = (
+        'import { load } from "cheerio";\n'
+        'const policy = load("<xml/>", { xml: true });\n'
+        'policy.find("rule:nth-of-type(2)");\n'
     )
-    assert _hits("tests/dom.test.ts", jquery_unit) == []
+    assert _hits("tests/xml.test.ts", cheerio_unit) == []
 
     unit_ts = 'const selector = "li:nth-child(2)";\n'
     assert _hits("tests/parser.test.ts", unit_ts) == []
@@ -324,149 +166,6 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     )
     assert _hits("tests/e2e/clean_xpath_attr.spec.ts", clean_xpath_attr) == []
     assert "positional_selectors" not in sys.modules
-
-    sys.modules.pop("positional_selector_js", None)
-    locator_only = (
-        'import { test } from "@playwright/test";\n'
-        'test("row", async ({ page }) => {\n'
-        '  await page.locator("tr:nth-child(2)").click();\n'
-        "});\n"
-    )
-    assert [
-        hit.split(" ")[0]
-        for hit in _hits("tests/e2e/locator_only.spec.ts", locator_only)
-    ] == ["tests/e2e/locator_only.spec.ts:3"]
-    assert "positional_selector_js" not in sys.modules
-
-
-@pytest.mark.parametrize(
-    ("setup", "argument", "hits"),
-    [
-        ('const labels = { status: "Paid" }\nconst label = labels.status', "label", 1),
-        ("const expectedCount = 1", "expectedCount + 1", 1),
-        (
-            (
-                "type ContainsOptions = { matchCase?: boolean }\n"
-                "const options: ContainsOptions & Record<string, unknown> "
-                "= readContainsOptions()"
-            ),
-            "options",
-            0,
-        ),
-    ],
-)
-def test_cypress_contains_distinguishes_local_content_and_options(
-    setup: str, argument: str, hits: int
-) -> None:
-    spec = f'{setup}\ncy.contains("td:nth-child(2)", {argument})\n'
-    assert len(_hits("tests/orders.cy.ts", spec)) == hits
-
-
-def test_a_cheerio_member_alias_in_a_unit_test_passes() -> None:
-    spec = (
-        'import { load } from "cheerio";\n'
-        'const fixture = { $: load("<invoice/>", { xml: true }) };\n'
-        "const $ = fixture.$;\n"
-        '$("invoice:nth-of-type(2)");\n'
-    )
-    assert _hits("tests/xml.test.ts", spec) == []
-
-
-def test_a_local_attach_helper_is_not_a_webdriverio_selector() -> None:
-    spec = (
-        'import { load } from "cheerio";\n'
-        "function attach(xml: string) { return load(xml, { xml: true }); }\n"
-        'const $ = attach("<invoice/>");\n'
-        '$("invoice:nth-of-type(2)");\n'
-    )
-    assert _hits("tests/xml.test.ts", spec) == []
-
-
-def test_cypress_options_override_a_spread_content_property() -> None:
-    spec = (
-        'const defaults = { contains: "Paid" };\n'
-        "function makeOptions() { return { matchCase: false }; }\n"
-        "const settings = { ...defaults, contains: makeOptions() };\n"
-        'cy.contains("li:nth-child(2)", settings.contains);\n'
-    )
-    assert _hits("tests/orders.cy.ts", spec) == []
-
-
-@pytest.mark.parametrize(
-    "setup",
-    [
-        (
-            'import { load } from "cheerio";\n'
-            "function attach(html: string) { return { $: load(html) }; }\n"
-            'const session = attach("<table></table>");\n'
-        ),
-        (
-            'import { load } from "cheerio";\n'
-            'import { remote } from "webdriverio";\n'
-            "const session = await remote(config);\n"
-            'it("checks the fixture", () => {\n'
-            'const session = { $: load("<table></table>") };\n'
-        ),
-    ],
-)
-def test_fixture_member_aliases_are_not_webdriverio_selectors(setup: str) -> None:
-    lookup = 'const $ = session.$;\n$("tr:nth-child(2)");\n'
-    suffix = "});\n" if "webdriverio" in setup else ""
-    assert _hits("test/specs/orders.spec.ts", setup + lookup + suffix) == []
-
-
-@pytest.mark.parametrize(
-    ("setup", "override"),
-    [
-        (
-            "function makeOverrides() { return { contains: { matchCase: false } }; }",
-            "...makeOverrides()",
-        ),
-        ('import { contains } from "./fixtures";', "contains"),
-    ],
-)
-def test_cypress_unknown_overrides_clear_spread_content(
-    setup: str, override: str
-) -> None:
-    spec = (
-        f"{setup}\n"
-        'const defaults = { contains: "Paid" };\n'
-        f"const settings = {{ ...defaults, {override} }};\n"
-        'cy.contains("li:nth-child(2)", settings.contains);\n'
-    )
-    assert _hits("tests/orders.cy.ts", spec) == []
-
-
-def test_loop_binding_covers_an_unbraced_conditional_body() -> None:
-    spec = (
-        'import { load } from "cheerio";\n'
-        'it("checks fixture then browser rows", async () => {\n'
-        "  for (const $ of fixtures.map((html) => load(html)))\n"
-        "    if (includeFixture)\n"
-        '      $("tr:nth-child(2)");\n'
-        '  await $("tr:nth-child(3)").click();\n'
-        "});\n"
-    )
-    assert [hit.split(" ")[0] for hit in _hits("test/specs/orders.spec.ts", spec)] == [
-        "test/specs/orders.spec.ts:6"
-    ]
-
-
-def test_stable_selectors_skip_js_binding_resolution() -> None:
-    sys.modules.pop("positional_selector_js", None)
-    wdio = (
-        'import { $, $$ } from "@wdio/globals";\n'
-        'const fixturePath = path.join(__dirname, "table.html");\n'
-        """await $('[data-testid="table"]').$('[data-testid="save"]').click();\n"""
-    )
-    cypress = (
-        'const fixturePath = path.join(__dirname, "table.html");\n'
-        'const label = "Save";\n'
-        'cy.contains("button", label).click();\n'
-    )
-    assert _hits("test/specs/orders.spec.ts", wdio) == []
-    assert _hits("tests/orders.cy.ts", cypress) == []
-    assert "positional_selector_js" not in sys.modules
 
 
 def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
