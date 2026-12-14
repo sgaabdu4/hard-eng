@@ -1,6 +1,6 @@
 # One sentence measure for PR text
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -9,7 +9,7 @@ Journeys: N/A — a refusal message of a local command and a hook; no user-facin
 
 ## Sources + coverage
 
-Sources: issue #1122 with its triage comment of 12 Dec 2026, read in full; the coordinator's #1122 brief of 13 Dec 2026 (settled points 1 and 2, the leaf module, the paragraph splitter and the 21-word first test), read in full; the coordinator's message of 14 Dec 2026 ("Keep it small: one measure for text people read, reusing what HE-OUTPUT-PLAIN and the pr-text check already do; no new hook work"), read in full
+Sources: issue #1122 with its triage comment of 12 Dec 2026, read in full; the coordinator's #1122 brief of 13 Dec 2026 (settled points 1 and 2, the leaf module, the paragraph splitter and the 21-word first test), read in full; the coordinator's message of 14 Dec 2026 ("Keep it small: one measure for text people read, reusing what HE-OUTPUT-PLAIN and the pr-text check already do; no new hook work"), read in full; the coordinator's rulings of 14 Dec 2026 (Trello left out with a Later row, build now, trim `requirements.md` before the HE-OUTPUT-PLAIN edit), read in full
 Reviewer: Pending — the coordinator starts the second reader at this plan's first commit; builders start no subagents.
 Deliverables: None
 
@@ -18,7 +18,7 @@ Deliverables: None
 - #1122 Mechanism 2, the paragraph limit of `he-ship/references/checks.md:109`: In scope — Logic: a written PR body refuses a paragraph over 4 sentences
 - #1122 Mechanism 2, CI's `pr text` check: Proposal — CI, `ship ready` and the GitLab text check keep today's rules, because they read a body that can be older than the update, and a CI run on each push cannot tell an old body from a new one; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - #1122 Mechanism 2, pre-push for commit messages: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
-- #1122 Mechanism 3, Trello calls the same measure with its own limits: Open — the Trello package imports no `.hooks` module today, and its splitter also splits before a lowercase word; merge it here or leave Trello as it is?
+- #1122 Mechanism 3, Trello calls the same measure with its own limits: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator chose to leave Trello out of this PR, so `trello_board/config.py` `refuse_wall` stays a second sentence split: the Trello package imports no `.hooks` module, its split also breaks before a lowercase word, and its limits are 25 and 3
 - #1122 Mechanism 4, the Stop rule and a "done" reply with no `Not checked:` line: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
 - #1122 Mechanism 5, the word list: Later — user, issue #1122 triage comment of 12 Dec 2026 ("The Stop measure, the word list and commit messages are dropped")
 - #1122 Tests, an over-limit sentence fails with its first words: In scope — Logic: a written PR body refuses a sentence over 20 words and names its first words
@@ -32,13 +32,14 @@ Deliverables: None
 
 Owners: `.hooks/text_walls.py:19-161` holds the measure (`WORD`, `word_weight`, `ends_sentence`, `measure_line`) beside screen-file code, and imports `comments`, `flutter_screens`, `generated_marks`, `project_files` and `text_readers` at the top. `comments.py:859` loads it only when a screen file changed. `.hooks/pr_text.py:217` `body_problems` feeds CI (`pull_problem`), `ship ready` (`ship_scope.py:531`) and GitLab (`gitlab_ship.py:614,866,944`), so the new limits stay out of it. The two write paths are `pr_create_check._body_problem` (the create hook and the host PR tool) and `pr_text._local_pr_text` (`pr-text --body-file`).
 Same cause: N/A — a new check; no earlier fix of this cause. Searched `.hooks` and `.agents/skills/*/scripts` for other sentence splitters: only `trello_board/config.py:53` (`SENTENCE_END`), see Single source.
-Single source: the sentence measure moves to `.hooks/sentence_measure.py`, which imports only `re`; `text_walls` and `pr_text` import it. The PR text limits (20 and 4) live in that module beside the measure and in `checks.md:109`. Copy found: `.agents/skills/trello-coordinator/scripts/trello_board/config.py:88-112` (`refuse_wall`) splits sentences on its own; it is the Open row and the Blocker below.
+Single source: the sentence measure moves to `.hooks/sentence_measure.py`, which imports only `re`; `text_walls` and `pr_text` import it. The PR text limits (20 and 4) live in that module beside the measure and in `checks.md:109`. Copy found: `.agents/skills/trello-coordinator/scripts/trello_board/config.py:88-112` (`refuse_wall`) splits sentences on its own; it stays, as the Trello Later row says.
 
 ## Decisions + authorization
 
-Blockers: Trello copy — the Trello package imports no `.hooks` module, and its splitter splits before a lowercase word where `text_walls` does not. (a) Merge it here: a path line in `trello.py` reaches `.hooks/sentence_measure.py`, and card text such as "e.g. this" no longer splits. (b) Leave Trello as it is in this PR, recorded as excluded by the coordinator. Recommendation: (b), because the coordinator asked for a small change and the Trello limits (25 and 3) differ.
-Handoff: Clarification
-Authority: Pending — the coordinator's message of 14 Dec 2026 asks for this plan before any build ("report the plan before you build").
+Blockers: None.
+Decision: Trello keeps its own split in this PR (the coordinator chose option b over a merge that needs a path from `trello.py` to `.hooks`).
+Handoff: Approval
+Authority: Autonomous — the coordinator's rulings of 14 Dec 2026 in this session: build #1122 on `fix/text-measure`, red test first, the planned `hook_work` measure, one PR into develop.
 
 ## Acceptance + steps
 
