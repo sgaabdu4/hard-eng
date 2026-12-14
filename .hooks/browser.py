@@ -9,11 +9,16 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gate_config import GateConfig, parse_config
+
+if TYPE_CHECKING:
+    from ui_load_frames import Held
+
+type CapturedPage = tuple[Path, str, Held]
 
 TOOL = "agent-browser"
 INIT_SCRIPTS = "AGENT_BROWSER_INIT_SCRIPTS"
@@ -654,7 +659,7 @@ def capture_page(
     args: argparse.Namespace,
     width: int,
     before: dict[str, object],
-) -> tuple[Path, str, tuple[str, Sequence[object]]]:
+) -> CapturedPage:
     """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text and layout."""
     import ui_load_frames as load
     from browser_notes import pointer_file
@@ -687,7 +692,7 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    held = load.loading_view(step, held)
+    held = load.loading_view(step, held, limited)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     image = shoot_page(
@@ -782,7 +787,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         before = frames_before_code(
             step, args.url, args.state, args.session, bool(args.steps)
         )
-        places: dict[int, tuple[Path, str, tuple[str, Sequence[object]]]] = {}
+        places: dict[int, CapturedPage] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)

@@ -64,7 +64,11 @@ window.fetch = (input, init) => {
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
-      (reply) => { entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
+      (reply) => {
+        const done = (copy) => { entry.end = performance.now(); resolve(copy); };
+        if (jsonReply(reply.status, reply.headers.get("content-type"))) emptyReply(reply).then(done);
+        else done(reply);
+      },
       (error) => { entry.end = performance.now(); reject(error); },
     );
   }));

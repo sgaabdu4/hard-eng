@@ -28,7 +28,7 @@ Deliverables: None
 - Second reader 5, traffic that never goes quiet: In scope — a held page whose data traffic never goes quiet ends at the retry limit
 - Second reader 6, each new finding fails the capture and is not also unreached: In scope — a state that goes quiet in the held loading view records its not-shown fault
 - Second reader 8, the held early shell and its error text: In scope — an early shell is judged as loading, and its error text is measured
-- Second reader 9, the import proof for every changed module: In scope — no timed hook loads the changed code
+- Second reader 9, the import proof for every changed module: In scope — no timed hook does new work
 ## Repository context
 
 Owners: `.hooks/ui_load_frames.py` owns the state opens (`state_pages`, `past_held`, `still_held`, `add_states`); `.hooks/browser.py` (`capture_page`) passes each width's held page to them; `.hooks/ui_measure.py` `FINDING_RULES` owns rule names and their owner; `.agents/skills/e2e/references/browser.md` describes the state rules. `ui_load_frames` is imported only by `.hooks/browser.py`.
@@ -41,7 +41,7 @@ Blockers: None
 Handoff: Approval
 Authority: Coordinator task message of 14 Dec 2026 (build #1261 on `fix/failure-not-shown-1261` from develop), its ruling of 14 Dec 2026: "build 3", and its answer to the second reader of 14 Dec 2026.
 Decision: 5 s is the quiet window because React Query, a common data library, retries a failed query by default 3 times, 1 s, 2 s and 4 s apart; a gap up to 4 s must not look like a quiet page.
-Decision: a page still shows the loading view when a loading mark shows (a busy mark, a progress bar, or a running endless animation), or when neither the held page nor it has a mark and its layout signature (each drawn element's tag and offset box) equals the held one. A growing progress bar so stays loading, and a page that clears its only busy mark is final even when nothing moved. The held page is read against the loaded page first (`loading_view`): a mark the loaded page also shows does not count, and a held page with no such mark and the loaded page's text is no loading view, so a page with no data request or one that shows saved rows is measured. The busy mark selector moves to one constant, `BUSY` in `.hooks/ui_flash.py`, which the flash frame log and the state open both read.
+Decision: a loading mark is a shown element (any size, so an empty busy container counts) that is a busy mark, a progress bar, or the target of a running endless animation, also inside open shadow roots, keyed by its tag and offset box. The held page is read against the loaded page first (`loading_view`): a mark the loaded page also shows does not count, and a held page that is blank, or has no other mark and the loaded page's text, is no loading view, so a page with no data request or one that shows saved rows is measured. A loaded page still busy at the settle limit is no reference, so the held page stays as read. A state page still shows the loading view (`in_loading_view`) when it has the held text and a mark the loaded page lacks, or the held text, no held mark and the held layout signature. A growing progress bar so stays loading, and a page that clears its only busy mark is final even when nothing moved. The retry wait goes on only while the page still shows that view, so a page that changed its view under a polling widget is measured. The busy mark selector moves to one constant, `BUSY` in `.hooks/ui_flash.py`, which the flash frame log and the state open both read.
 Decision: a state with wait selector steps that reaches them counts as reached and is measured; only the numeric wait path goes on to the held check.
 
 ## Acceptance + steps
@@ -50,12 +50,13 @@ Decision: a state with wait selector steps that reaches them counts as reached a
 - [ ] Logic: a held page that shows the loaded page's text, or only a mark the loaded page also shows, is no loading view, so its states are measured → `tests/test_ui_shell_browser.py::test_capture_waits_for_the_app` + `tests/test_ui_loading_browser.py::test_state_opens_leave_the_held_and_loaded_pages_alone` + `tests/test_ui_load_waits_browser.py::test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached` (empty-list-under-an-always-shown-meter case)
 - [ ] Logic: a data request pending past 5 s is judged only after it lands → `tests/test_ui_load_waits_browser.py::test_an_empty_reply_pending_past_the_quiet_time_is_judged_after_it_lands`
 - [ ] Logic: an app that retries with React Query's default backoff still reaches its error state, and error-after-retries keeps passing → `tests/test_ui_load_waits_browser.py::test_an_app_that_retries_with_backoff_reaches_its_error_state` + `tests/test_ui_loading_browser.py::test_empty_and_error_states_pass_the_same_measure_rules`
+- [ ] Logic: a failure that changes its view under a polling widget is measured, and a slow loaded open keeps the retry wait → `tests/test_ui_load_waits_browser.py::test_a_failure_that_changes_its_view_under_a_polling_widget_is_measured` + `tests/test_ui_load_waits_browser.py::test_an_app_that_retries_with_backoff_reaches_its_error_state` (slow-loaded-open case)
 - [ ] Logic: a held page whose data traffic never goes quiet ends at the retry limit → `tests/test_ui_load_waits_browser.py::test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit`
 - [ ] Logic: a reached wait selector is a page with the held text that left the loading view, so it is measured as reached → `tests/test_ui_load_waits_browser.py::test_wait_only_states_leave_no_first_visit_mark_and_count_a_reached_wait_as_reached`
 - [ ] Logic: an early shell is judged as loading, and its error text is measured → `tests/test_ui_load_waits_browser.py::test_an_early_shell_is_judged_as_loading_and_its_error_text_is_measured`
 - [ ] Logic: the two rule names belong to the States owner → `tests/test_ui_load_waits_browser.py::test_the_held_state_faults_belong_to_the_states_owner`
 - [ ] The capture time of the quiet failed page and the quiet still-loading empty page drops → N/A — a timing, not a test; the `failure-keeps-the-held-view` and `empty-keeps-the-skeleton` cases at 1280, two runs each side, in Verification
-- [ ] Proof that no timed hook loads the changed code → N/A — not a test; the import trace and `hook_work.py` in Verification
+- [ ] Proof that no timed hook does new work: `.hooks/browser.py` is imported by the pre-push runner, so its new type is a lazy `type` alias with a type-check-only import → N/A — not a test; the import trace and `hook_work.py` in Verification
 
 ## Baseline + execution
 
@@ -81,6 +82,8 @@ E2E: N/A — no user journey; the browser tests drive real captures of local tes
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
 Retro: Pending
+Review declined: .hooks/browser.py:666 .hooks/browser.py:690 .hooks/ui_load_frames.py:419 skip the held and loaded snapshots for captures with a selector wait :: one text read and one view read per width, small next to the settle waits; skipping them would pass the wait steps into the held and loaded opens for no change in any finding.
+Review declined: tests/test_ui_load_waits_browser.py:242 delay directly in the slow-reply handler :: a direct delay is the fixed wait that `.hooks/real_clock.py` refuses in tests; the timer models a data service that answers later.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.

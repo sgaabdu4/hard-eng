@@ -544,7 +544,7 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
 def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
     stops: bool,
 ) -> None:
-    from ui_load_frames import MODE, TEXT_AND_REQUESTS, Held, state_pages
+    from ui_load_frames import MODE, PAGE_TEXT, TEXT_AND_REQUESTS, Held, state_pages
 
     plots, sign_in = "http://127.0.0.1/plots.html", "http://localhost/signin.html"
     moved = [False]
@@ -558,6 +558,8 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             return json.dumps("empty")
         if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
             return json.dumps(["Plots failed to load", 1])
+        if arguments[:2] == ("eval", PAGE_TEXT):
+            return json.dumps("Plots failed to load")
         if arguments[0] == "eval" and "location" in arguments[-1]:
             return json.dumps(sign_in if moved[0] else plots)
         return ""
@@ -568,7 +570,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             raise ValueError("eval failed: the page navigated during the script")
         return [{"rule": "text-size", "at": "Use your garden account"}], False
 
-    held: Held = ("Rows arrive soon", [0, False, False])
+    held = Held("Rows arrive soon", 0, [], [], True)
     places = {390: (Path("plots-390.json"), plots, held)}
     assert state_pages(step, measure, plots, places, list, (), None) == {
         390: {"error": None, "empty": None}
@@ -583,9 +585,9 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
 def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
     requests: int, last_wait: bool
 ) -> None:
-    from ui_load_frames import RETRY_WAITS, TEXT_AND_REQUESTS, past_held
+    from ui_load_frames import RETRY_WAITS, TEXT_AND_REQUESTS, VIEW, Held, past_held
 
-    opened, held = (False, "http://x/plots"), "Rows arrive soon"
+    opened, held = (False, "http://x/plots"), Held("Rows arrive soon", 0, [], [], True)
     calls = {"text": 0, "wait": 0}
 
     def step(*arguments: str, text: str = "") -> str:
@@ -594,7 +596,9 @@ def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
         if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
             calls["text"] += 1
             late = last_wait and calls["text"] > RETRY_WAITS
-            return json.dumps(["Plots failed to load" if late else held, requests])
+            return json.dumps(["Plots failed to load" if late else held.text, requests])
+        if arguments[:2] == ("eval", VIEW):
+            return json.dumps([0, []])
         if arguments[:2] == ("wait", "1000"):
             calls["wait"] += 1
         return ""
@@ -663,6 +667,8 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
         return ""
     if script == ui_load_frames.TEXT_AND_REQUESTS:
         return json.dumps(["Notice", 1])
+    if script in (ui_load_frames.VIEW, ui_load_frames.MARKS):
+        return json.dumps([0, []] if script == ui_load_frames.VIEW else [])
     if (
         "foldCandidates()" in script
         and "data-he-ring" not in script
