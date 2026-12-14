@@ -250,6 +250,16 @@ HIDE_SPIN = (
             SHADOW_BAR + BARS,
             [("error", "failure-not-shown", "page")],
         ),
+        (
+            HEADER
+            + "<main><h1>Plots</h1><div style=position:relative>"
+            + LOADING_BAR.replace("Plots on the way", "Watering goal")
+            + "</div><div id=rows style=position:relative>"
+            + LOADING_BAR
+            + "</div></main>",
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -263,6 +273,7 @@ HIDE_SPIN = (
         "failure-keeps-the-only-mark-on-a-page-with-no-text",
         "empty-hides-a-spinner-that-keeps-turning",
         "failure-keeps-a-bar-inside-a-shadow-root",
+        "failure-keeps-a-chart-bar-placed-like-the-goal-bar-in-its-card",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
