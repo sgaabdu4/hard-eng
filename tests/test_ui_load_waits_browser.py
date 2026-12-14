@@ -1,6 +1,7 @@
 """HE-UI loading states with wait steps: a too-long wait is not reached, and the setup open leaves no first-visit mark on the app's origin, also after a redirect."""
 
 import json
+import threading
 from pathlib import Path
 from types import ModuleType
 
@@ -10,8 +11,12 @@ from test_ui_loading_browser import (
     BONES,
     FETCH_ROWS,
     HEADER,
+    LIST_PAGE,
     MAIN,
     NOTICE,
+    SHOW,
+    SMALL,
+    state_items,
     state_script,
     write_site,
 )
@@ -38,6 +43,18 @@ def test_a_numeric_wait_longer_than_the_state_limit_is_unreached() -> None:
     assert sent == []
 
 
+def capture_record(
+    tmp_path: Path, browser: ModuleType, arguments: list[str], name: str
+) -> dict[str, object]:
+    """The 1280 record of a one-width capture, after its exit code matches its findings."""
+    code = browser.browser_command(
+        tmp_path, ["capture", *arguments, "--session", session()]
+    )
+    record = json.loads((tmp_path / f".hard-eng/browser/{name}-1280.json").read_text())
+    assert code == (1 if record["findings"] else 0)
+    return record
+
+
 def capture_states(
     tmp_path: Path, url: str, browser: ModuleType, name: str, wait: str
 ) -> dict[str, object]:
@@ -45,16 +62,29 @@ def capture_states(
     states.write_text(
         json.dumps([{"name": name, "url": url, "steps": [["wait", wait]]}])
     )
-    code = browser.browser_command(
-        tmp_path, ["capture", "--states", str(states), "--session", session()]
+    return capture_record(tmp_path, browser, ["--states", str(states)], name)
+
+
+def capture_plots(
+    tmp_path: Path,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    page: tuple[str, str, str],
+) -> tuple[list[tuple[object, object, object]], dict[str, object]]:
+    """Every finding as (state, rule, place) and the record of a page at `site` with `body` and `script`, at 1280 only."""
+    site, body, script = page
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    write_site(tmp_path, body, script)
+    record = capture_record(
+        tmp_path, browser, [f"{site}/plots.html", "--name", "plots"], "plots"
     )
-    record = json.loads((tmp_path / f".hard-eng/browser/{name}-1280.json").read_text())
-    assert code == (1 if record["findings"] else 0)
-    return record
+    findings = record["findings"]
+    assert isinstance(findings, list)
+    return sorted((f.get("state", ""), f["rule"], f["at"]) for f in findings), record
 
 
 @pytest.mark.parametrize("path", ["/plots.html", "/go"], ids=["direct", "redirect"])
-def test_wait_only_states_leave_no_first_visit_mark_and_keep_a_held_view_unreached(
+def test_wait_only_states_leave_no_first_visit_mark_and_count_a_reached_wait_as_reached(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
@@ -80,4 +110,213 @@ def test_wait_only_states_leave_no_first_visit_mark_and_keep_a_held_view_unreach
     findings = record["findings"]
     assert isinstance(findings, list)
     assert [f for f in findings if f["rule"] == "frame-moved"] == []
-    assert record.get("states_not_reached", []) == ["error"]
+    assert state_items(findings) == []
+    assert "states_not_reached" not in record
+
+
+PLOTS = HEADER + MAIN.replace("BODY", BONES)
+ICON = (
+    '<button aria-label="{}"'
+    ' style="min-width:0;min-height:0;width:20px;height:20px"></button>'
+)
+FAILED_NOTICE = SHOW + "'Plots failed to load';"
+BAR = (
+    '<div id=bar role=progressbar aria-label="Plots on the way"'
+    ' style="height:8px;width:10%;background:#ccc"></div>'
+)
+GROW = (
+    "setInterval(() => { const bar = document.getElementById('bar');"
+    " if (bar) bar.style.width = `${(parseFloat(bar.style.width) % 90) + 1}%`; }, 100); "
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "script", "expected"),
+    [
+        (
+            PLOTS,
+            state_script(FETCH_ROWS, "data", NOTICE.format("No plots yet"), ""),
+            [("error", "failure-not-shown", "page")],
+        ),
+        (
+            PLOTS,
+            state_script(
+                FETCH_ROWS,
+                "data",
+                NOTICE.format("No plots yet"),
+                SHOW + f"'{ICON.format('Try again')}';",
+            ),
+            [("error", "tap-size", "Try again")],
+        ),
+        (
+            PLOTS,
+            state_script(
+                FETCH_ROWS, "data", ICON.format("Clear filters"), FAILED_NOTICE
+            ),
+            [("empty", "tap-size", "Clear filters")],
+        ),
+        (
+            PLOTS,
+            state_script(FETCH_ROWS, "data", BONES, FAILED_NOTICE),
+            [("empty", "empty-not-shown", "page")],
+        ),
+        (
+            HEADER + MAIN.replace("BODY", BAR),
+            GROW + state_script(FETCH_ROWS, "data", BAR, FAILED_NOTICE),
+            [("empty", "empty-not-shown", "page")],
+        ),
+        (
+            HEADER + MAIN.replace("<div id=rows>", "<div id=rows aria-busy=true>"),
+            state_script(FETCH_ROWS, "data", "", FAILED_NOTICE).replace(
+                "const show = (rows) => { ",
+                "const show = (rows) => {"
+                " document.getElementById('rows').removeAttribute('aria-busy'); ",
+            ),
+            [],
+        ),
+    ],
+    ids=[
+        "failure-keeps-the-held-view",
+        "failure-shows-an-icon-only-retry",
+        "empty-list-keeps-the-held-text",
+        "empty-keeps-the-skeleton",
+        "empty-keeps-a-growing-progress-bar",
+        "empty-clears-its-only-busy-mark",
+    ],
+)
+def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    script: str,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    found, record = capture_plots(
+        tmp_path, browser, monkeypatch, (site, body.replace("BODY", ""), script)
+    )
+    assert found == expected
+    assert "states_not_reached" not in record
+
+
+def test_an_app_that_retries_with_backoff_reaches_its_error_state(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found, record = capture_plots(
+        tmp_path,
+        browser,
+        monkeypatch,
+        (
+            site,
+            PLOTS,
+            LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
+            + " const load = (gaps) => fetch('/rows.json').then((reply) => reply.json())"
+            ".then((data) => show(data), () => { if (gaps.length) {"
+            " setTimeout(() => load(gaps.slice(1)), gaps[0]); return; } "
+            + SHOW
+            + f"'{SMALL.format('Plots failed to load')}'; }}); load([1000, 2000, 4000]);",
+        ),
+    )
+    assert found == [("error", "text-size", "Plots failed to load")]
+    assert "states_not_reached" not in record
+
+
+def slow_rows(monkeypatch: pytest.MonkeyPatch, delay: float) -> None:
+    """The test server answers every rows request after the first one `delay` seconds late, as a slow data service does."""
+    serve, asked = Site.do_GET, [0]
+
+    def answer(handler: Site) -> None:
+        if handler.path == "/rows.json":
+            asked[0] += 1
+            if asked[0] > 1:
+                ready = threading.Event()
+                threading.Timer(delay, ready.set).start()
+                ready.wait()
+        serve(handler)
+
+    monkeypatch.setattr(Site, "do_GET", answer)
+
+
+@pytest.mark.parametrize(
+    ("empty", "expected"),
+    [
+        (NOTICE.format("No plots yet"), []),
+        (BONES, [("empty", "empty-not-shown", "page")]),
+    ],
+    ids=["then-shows-its-notice", "then-keeps-the-skeleton"],
+)
+def test_an_empty_reply_pending_past_the_quiet_time_is_judged_after_it_lands(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    empty: str,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    slow_rows(monkeypatch, 6)
+    found, record = capture_plots(
+        tmp_path,
+        browser,
+        monkeypatch,
+        (site, PLOTS, state_script(FETCH_ROWS, "data", empty, FAILED_NOTICE)),
+    )
+    assert found == expected
+    assert "states_not_reached" not in record
+
+
+def test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found, record = capture_plots(
+        tmp_path,
+        browser,
+        monkeypatch,
+        (
+            site,
+            PLOTS,
+            (
+                "const poll = () => fetch('/rows.json').catch(() => null);"
+                " poll(); setInterval(poll, 1000);"
+            ),
+        ),
+    )
+    assert found == []
+    assert record["states_not_reached"] == ["error", "empty"]
+
+
+ROOT = "document.getElementById('root')"
+SHELL_BODY = (
+    f"{HEADER}<main id=root data-early-shell><h1>Plots</h1>"
+    f"{SMALL.format('Garden plots open soon')}</main>"
+)
+SHELL_SCRIPT = (
+    f"const show = (html) => {{ {ROOT}.innerHTML = '<h1>Plots</h1>' + html;"
+    f" {ROOT}.removeAttribute('data-early-shell'); }};"
+    " fetch('/rows.json').then((reply) => reply.json()).then((rows) =>"
+    " show(rows.length ? rows.map((row) => `<p>${row}</p>`).join('')"
+    f" : '{NOTICE.format('No plots yet')}'),"
+    f" () => show('{SMALL.format('Plots failed to load')}'));"
+)
+
+
+def test_an_early_shell_is_judged_as_loading_and_its_error_text_is_measured(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found, record = capture_plots(
+        tmp_path, browser, monkeypatch, (site, SHELL_BODY, SHELL_SCRIPT)
+    )
+    assert found == [
+        ("error", "text-size", "Plots failed to load"),
+        ("loading", "text-size", "Garden plots open soon"),
+    ]
+    assert "states_not_reached" not in record
+
+
+def test_the_held_state_faults_belong_to_the_states_owner() -> None:
+    from ui_measure import FINDING_RULES
+
+    assert {
+        rule: FINDING_RULES.get(rule)
+        for rule in ("failure-not-shown", "empty-not-shown")
+    } == {"failure-not-shown": "States", "empty-not-shown": "States"}

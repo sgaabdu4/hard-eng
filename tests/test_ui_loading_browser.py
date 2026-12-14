@@ -544,7 +544,7 @@ def test_state_opens_leave_the_held_and_loaded_pages_alone(
 def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
     stops: bool,
 ) -> None:
-    from ui_load_frames import MODE, TEXT_AND_REQUESTS, state_pages
+    from ui_load_frames import MODE, TEXT_AND_REQUESTS, Held, state_pages
 
     plots, sign_in = "http://127.0.0.1/plots.html", "http://localhost/signin.html"
     moved = [False]
@@ -568,7 +568,8 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             raise ValueError("eval failed: the page navigated during the script")
         return [{"rule": "text-size", "at": "Use your garden account"}], False
 
-    places = {390: (Path("plots-390.json"), plots, "Rows arrive soon")}
+    held: Held = ("Rows arrive soon", [0, False])
+    places = {390: (Path("plots-390.json"), plots, held)}
     assert state_pages(step, measure, plots, places, list, (), None) == {
         390: {"error": None, "empty": None}
     }
