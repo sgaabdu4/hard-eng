@@ -2,7 +2,6 @@
 
 import inspect
 import json
-import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -19,6 +18,7 @@ import test_boundaries
 from conftest import commit
 from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
+from test_regression_red_round9 import _stub_xcode_bundle
 
 
 def test_r12_implicit_pytest_root_multi_pytest_and_shard_no_pkg_fallback(
@@ -237,35 +237,7 @@ def test_r12_xcode_shell_bundle_sync_group_workspace_and_swift_build_cfg(
     (root / "ios/summary.json").write_text(
         json.dumps({"result": "Passed", "passedTests": 1, "failedTests": 0})
     )
-    xc_nodes = json.dumps(
-        {
-            "testNodes": [
-                {
-                    "name": "AppUnitTests.xctest",
-                    "nodeType": "Unit test bundle",
-                    "children": [
-                        {
-                            "name": "CheckoutTests",
-                            "nodeType": "Test Suite",
-                            "children": [
-                                {
-                                    "name": "testTotal()",
-                                    "nodeIdentifier": "CheckoutTests/testTotal()",
-                                    "nodeType": "Test Case",
-                                    "result": "Passed",
-                                }
-                            ],
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-
-    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=xc_nodes, stderr="")
-
-    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
+    _stub_xcode_bundle(monkeypatch, "AppUnitTests", "CheckoutTests", "testTotal")
     monkeypatch.setenv("GITHUB_WORKSPACE", str(root.resolve()))
     xc_gate = cast(
         Gate,
