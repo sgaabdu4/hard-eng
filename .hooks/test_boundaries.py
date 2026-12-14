@@ -846,9 +846,12 @@ def first_test_commit(
     import plan_order
 
     if path.endswith(".py"):
-        return _first_blob_match(
+        found = _first_blob_match(
             branch, path, lambda s: has_py_test(s, raw_node or name)
         )
+        if found is None and raw_node in ("", name):
+            return plan_order.first(branch.commits, path, plan_order._test_line(name))
+        return found
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"
