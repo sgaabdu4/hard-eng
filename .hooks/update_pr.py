@@ -51,7 +51,6 @@ MERGE_METHODS = (
 )
 REPAIR_TITLE = "Repair the Hard Eng installation"
 RECORD_SUBJECT = "Record the old findings of the Hard Eng update"
-UPDATE_SCAN_SECONDS = 1800
 KEEP_BRANCH = "hard-eng-update-commits"
 
 
@@ -613,22 +612,14 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     return tip[0]
 
 
-def scan_update(root: Path, branch: str, timeout: float) -> bool:
-    """Run the new release's `adopt --update` in the tree of the update branch; True when it recorded."""
+def scan_update(root: Path, branch: str) -> bool:
+    """Run the new release's `adopt --update` in the tree of the update branch; True when it recorded. Each gate stops at its own limit, and a rerun reuses the passes the gate store holds."""
     command = ["python3", ".hooks/hard-eng.py", "adopt", "--update"]
     print(
         f"Recording the project's old findings with the new release in {DEBT_FILE}; on a large project this takes a few minutes.",
         flush=True,
     )
-    try:
-        done = subprocess.run(
-            command, cwd=root, timeout=timeout, check=False, env=handover()
-        )
-    except subprocess.TimeoutExpired:
-        print(
-            f"Recording the old findings ran past {int(timeout)} seconds; {branch} was not pushed."
-        )
-        return False
+    done = subprocess.run(command, cwd=root, check=False, env=handover())
     if done.returncode:
         print(
             f"Recording the old findings failed (exit {done.returncode}); {branch} was not pushed."
@@ -661,7 +652,7 @@ def record_waiting(root: Path, text: str | None = None, *, stale: bool = False) 
     )
     ctx = nullcontext(worktree) if worktree else candidate_worktree(root, branch)
     with ctx as tree:
-        if not scan_update(tree, UPDATE_BRANCH, UPDATE_SCAN_SECONDS):
+        if not scan_update(tree, UPDATE_BRANCH):
             return False
         if not git_lines(tree, "status", "--porcelain", "--", DEBT_FILE):
             return not waiting

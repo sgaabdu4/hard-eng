@@ -472,7 +472,7 @@ def run_limited_gate(
                     (group, gate),
                     command,
                     (directory, report_path),
-                    bool(related_base) or RECORDING.is_set(),
+                    bool(related_base),
                     started,
                 )
             ) is None:

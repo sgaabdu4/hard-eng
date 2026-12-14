@@ -292,7 +292,7 @@ def test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_a
     path = target / debt.DEBT_FILE
     before = path.read_text() if path.exists() else None
     if handed:
-        assert update_pr.scan_update(target, "hard-eng/update", 600)
+        assert update_pr.scan_update(target, "hard-eng/update")
         record = debt.parse(json.loads(path.read_text()))
         assert (record.pending, record.schedules) == ("", [(2, 0)])
         assert ALONE not in capfd.readouterr().err
@@ -592,7 +592,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     seen: list[Path] = []
     refreshed = env_debt({MARKER: marker_hits, "HE-ENV-CONFIG": {gi_hit: 1}})
 
-    def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+    def fake_scan(tree: Path, _branch: str) -> bool:
         seen.append(tree)
         (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
         return True

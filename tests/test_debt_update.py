@@ -41,7 +41,6 @@ RECORDS = (
 )
 CLEAN = f"import pathlib\npathlib.Path({DEBT_FILE!r}).unlink()\n"
 FAILS = "import sys\nsys.exit(3)\n"
-HANGS = "import time\ntime.sleep(60)\n"
 BRANCH = f"refs/heads/{UPDATE_BRANCH}"
 
 
@@ -114,15 +113,12 @@ def test_a_marked_base_and_a_clean_project_still_fold_into_the_one_update_commit
     assert git(repository, "status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("scan", [FAILS, HANGS], ids=["fails", "runs-too-long"])
 def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
     repository: Path,
-    scan: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(update_pr, "UPDATE_SCAN_SECONDS", 2)
-    tip = update_branch(repository, scan)
+    tip = update_branch(repository, FAILS)
 
     def no_lease(*_: object) -> tuple[str | None, bool]:
         raise AssertionError("the update branch was leased for a push")

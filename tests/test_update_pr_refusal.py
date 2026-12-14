@@ -963,7 +963,7 @@ def test_existing_debt_update_pr_retry_refreshes_stale_env_debt_once(
     git(project, "switch", "-q", "main")
     seen: list[Path] = []
 
-    def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+    def fake_scan(tree: Path, _branch: str) -> bool:
         seen.append(tree)
         (tree / debt.DEBT_FILE).write_text(refreshed_text)
         return True
