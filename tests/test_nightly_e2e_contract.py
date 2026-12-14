@@ -26,8 +26,8 @@ def _assert_workflow_contract_round5(root: Path, cfg: object, wf: str) -> None:
         "          rc=$?\n", '          cat "$log"\n          rc=$?\n', 1
     )
     cat_cleanup = wf.replace(
-        '          python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1\n          rc=$?\n',
-        '          python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1\n          cat "$log"\n          rc=$?\n',
+        "python3 .hooks/hard-eng.py e2e-cleanup |& ",
+        "python3 .hooks/hard-eng.py e2e-cleanup 2>&1\n          ",
     )
     drop_cors_arg = wf.replace(
         'python3 .hooks/hard-eng.py nightly-e2e file-issues --findings "${files[@]}"',
@@ -306,8 +306,8 @@ def _assert_round6_workflow_guards(root: Path, cfg: object, wf: str) -> None:
         (
             typed,
             wf.replace(
-                "      - name: Verify no tagged E2E leftovers remain\n",
-                "      - name: Verify no tagged E2E leftovers remain\n        env:\n          HARD_ENG_E2E_RUN_ID: other\n",
+                "          NIGHTLY_VALIDATION_OUTCOME: ${{ steps.validate.outcome }}\n",
+                "          NIGHTLY_VALIDATION_OUTCOME: ${{ steps.validate.outcome }}\n          HARD_ENG_E2E_RUN_ID: other\n",
             ),
             "e2e-cleanup",
         ),

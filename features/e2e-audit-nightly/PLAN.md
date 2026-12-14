@@ -36,7 +36,10 @@ Single source: Secret patterns reuse `.hooks/secret_text.py` (`SECRET_VALUE_RE`,
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous — coordinator assignment for Hard Eng issue #1285, backed by standing authority in `docs/adr/0003-the-codebase-is-the-agents-own.md` ("This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it."); hold locally without pushing, opening PR, merging, or watching.
+Authority: Autonomous — the coordinator assigned issue #1285 and authorized pushing the branch and opening the PR into `develop`. The coordinator owns the merge.
+
+Later: Ship a built-in browser route runner for hosted projects. The nightly workflow currently runs the project's configured E2E command, and the audit guide specifies the journeys that command should cover.
+Later: Attach verified screenshots to unattended issues when a trusted evidence upload path exists. Interactive audits already capture confirmed findings locally.
 
 ## Acceptance + steps
 
