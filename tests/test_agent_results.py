@@ -117,55 +117,29 @@ def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -
     assert rule_files_read(
         [Action("reference", str(SOURCE / lm), True, "", lm_text)], SOURCE
     ) == [lm]
-    assert (
-        rule_files_read(
-            [Action("command", "cat language-m*.md", True, "", lm_text)], SOURCE
+    twin = lm.replace("language-model", "prompt-api")
+    for read in (
+        "cat language-m*.md",
+        f"cat {lm}",
+        f"sed -n '1,400p' {SOURCE / lm} {twin}",
+        f"wc -l {twin}; cat {lm}",
+        f"rg -n -A 10 '^## |\\.md' {lm}",
+        "rg -n --no-filename -g '!prompt-api.md' Gemini .",
+    ):
+        assert (
+            rule_files_read([Action("command", read, True, "", lm_text)], SOURCE) == []
         )
-        == []
-    )
-    for read in (f"cat {lm}", f"sed -n '1,400p' {SOURCE / lm}"):
-        assert rule_files_read(
-            [Action("command", read, True, "", lm_text)], SOURCE
-        ) == [lm]
-    assert (
-        rule_files_read(
-            [
-                Action(
-                    "command",
-                    "rg -n --no-filename -g '!prompt-api.md' Gemini .",
-                    True,
-                    "",
-                    lm_text,
-                )
-            ],
-            SOURCE,
-        )
-        == []
-    )
     prefixed = "\n".join(
         f"built-in-ai/language-model.md-{n}-{line}"
         for n, line in enumerate(lm_text.splitlines()[:25], 1)
     )
-    assert rule_files_read(
-        [
-            Action(
-                "command",
-                "rg -n -g '!prompt-api.md' -A 20 Gemini .",
-                True,
-                "",
-                prefixed,
-            )
-        ],
-        SOURCE,
-    ) == [lm]
-    twin = lm.replace("language-model", "prompt-api")
-    for read, result in (
-        (f"sed -n '1,400p' {lm} {twin}", lm_text),
-        (f"rg -n -A 20 Gemini {lm} {twin}", prefixed),
+    for read in (
+        "rg -n -g '!prompt-api.md' -A 20 Gemini .",
+        f"wc -l {twin}; rg -n -H -A 10 Gemini {lm}",
     ):
-        assert rule_files_read([Action("command", read, True, "", result)], SOURCE) == (
-            [] if result == lm_text else [lm]
-        )
+        assert rule_files_read(
+            [Action("command", read, True, "", prefixed)], SOURCE
+        ) == [lm]
     other = lm.replace("language-model", "language-detection")
     assert rule_files_read(
         [
@@ -178,7 +152,7 @@ def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -
             )
         ],
         SOURCE,
-    ) == sorted([lm, other])
+    ) == [other]
 
 
 @pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
