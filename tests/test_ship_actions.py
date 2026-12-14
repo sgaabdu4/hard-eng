@@ -458,7 +458,10 @@ def test_initial_push_uses_current_remote_base_and_exact_revision(
     git(root, "update-ref", "refs/remotes/origin/main", old_base)
     git(root, "switch", "-qc", "feature/initial")
     plan = root / "PLAN.md"
-    plan.write_text(plan.read_text() + "\nCurrent task changes the fixture text.\n")
+    plan.write_text(
+        plan.read_text()
+        + "Delivery target: Merge\n\nCurrent task changes the fixture text.\n"
+    )
     (root / "task.txt").write_text("committed")
     if missing_base:
         shipping_policy["base"] = "missing"
@@ -814,7 +817,9 @@ def test_new_branch_behind_its_base_is_judged_on_its_own_changes(
     git(root, "remote", "add", "origin", str(remote))
     git(root, "switch", "-qc", "feature")
     (root / "features/own").mkdir(parents=True)
-    (root / "features/own/PLAN.md").write_text(completed_plan)
+    (root / "features/own/PLAN.md").write_text(
+        completed_plan + "Delivery target: Merge\n"
+    )
     (root / "app.py").write_text("print('own work')\n")
     revision = commit(root, "own work").strip()
     from conftest import record_challenge

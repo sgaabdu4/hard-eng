@@ -593,7 +593,7 @@ def test_commit_secrets_check_command_keeps_references_and_listings_active(
 
     root, base = _ci_secret_repo(tmp_path)
     git(root, "switch", "-qc", "work")
-    (root / "PLAN.md").write_text(completed_plan)
+    (root / "PLAN.md").write_text(completed_plan + "Delivery target: Merge\n")
     (root / "change.py").write_text("value = 2\n")
     commit(root, "work")
     seen_active: list[tuple[bool, bool]] = []

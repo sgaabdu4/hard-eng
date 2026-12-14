@@ -146,7 +146,7 @@ def pre_push_feature(
     root = pre_push_repo(tmp_path, shipping_policy)
     base = git(root, "rev-parse", "main").strip()
     git(root, "switch", "-qc", "feature")
-    (root / "PLAN.md").write_text(completed_plan)
+    (root / "PLAN.md").write_text(completed_plan + "Delivery target: Merge\n")
     return root, base
 
 

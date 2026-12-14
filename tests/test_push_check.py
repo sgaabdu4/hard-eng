@@ -258,6 +258,9 @@ class Pushed:
             (hooks / source.name).write_bytes(source.read_bytes())
         (self.root / ".gitignore").write_text("__pycache__/\ninstalled.flag\n")
         self.write_config()
+        (self.root / "PLAN.md").write_text(
+            (self.root / "PLAN.md").read_text() + "Delivery target: Merge\n"
+        )
         for name, text in (files or {}).items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)

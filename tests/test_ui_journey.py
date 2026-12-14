@@ -50,7 +50,7 @@ def test_raw_button_to_library_journey_end_to_end(
             "\n## Do's and Don'ts\n\nUse the tokens.\n"
         )
     commit(root, "base")
-    (root / "PLAN.md").write_text(completed_plan)
+    (root / "PLAN.md").write_text(completed_plan + "Delivery target: Merge\n")
     assert full_check(root).returncode == 0
     screen = root / "src/screens/Extra.tsx"
     screen.write_text(
@@ -95,6 +95,7 @@ def test_raw_button_to_library_journey_end_to_end(
             "Deliverables: None\n\n- DESIGN.md accent colour: Proposal — add an accent "
             "colour; yes — user, chat of 11 December\n",
         )
+        + "Delivery target: Merge\n"
     )
     passed = full_check(root)
     assert passed.returncode == 0, passed.stdout + passed.stderr

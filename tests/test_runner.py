@@ -284,6 +284,9 @@ def test_each_gate_may_use_the_configured_budget(
     budget: float,
 ) -> None:
     policy = default_policy() | {"ci_seconds": 2700.0, "pre_push_seconds": 900.0}
+    (tmp_path / "PLAN.md").write_text(
+        (tmp_path / "PLAN.md").read_text() + "Delivery target: Merge\n"
+    )
     (tmp_path / "hard-eng.gates.json").write_text(
         json.dumps(
             {"packages": [], "shared": [gate("tests", "pass")], "shipping": policy}
