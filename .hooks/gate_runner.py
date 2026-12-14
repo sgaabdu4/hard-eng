@@ -14,23 +14,13 @@ from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
+import ci_jobs
 import gate_config
 import gate_times
 import swift_setup
 import untrusted_input
 from browser import add_browser_command
-from ci_jobs import (
-    NO_LANGUAGES,
-    LanguageFilter,
-    add_language_filters,
-    add_scope_options,
-    add_shard_option,
-    add_text_commands,
-    language_filter,
-    language_groups,
-    merging_in_workflow,
-    shard_scope,
-)
+from ci_jobs import NO_LANGUAGES, LanguageFilter
 from dart_boundaries import (
     leave_out_copies,
     validate_dart_boundaries,
@@ -661,6 +651,14 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     return result
 
 
+def _debt_base(base: str | None) -> str | None:
+    if not (base and os.path.isfile(f"{ROOT}/{DEBT_FILE}")):
+        return base
+    from debt_change import update_base_point
+
+    return update_base_point(ROOT, base)
+
+
 @keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
@@ -723,13 +721,13 @@ def check(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
-                workflow_checked=merging_in_workflow(shard),
+                workflow_checked=ci_jobs.merging_in_workflow(shard),
                 all_groups=gate is not None,
             )
             groups = process_group.select_gate(
                 quick_groups(
                     ROOT,
-                    language_groups(every, languages, config["packages"]),
+                    ci_jobs.language_groups(every, languages, config["packages"]),
                     quick,
                     installed,
                     static,
@@ -743,15 +741,12 @@ def check(
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
             )
-            part = shard_scope(shard) == "part"
+            part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
-                ref = base
-                if base and os.path.isfile(f"{ROOT}/{DEBT_FILE}"):
-                    from debt_change import update_base_point
-
-                    ref = update_base_point(ROOT, base)
-                rules = checked_rules(ROOT, ref, shard != "merge", quick, plan_stage)
+                rules = checked_rules(
+                    ROOT, _debt_base(base), shard != "merge", quick, plan_stage
+                )
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
             before_gates(groups, quick, base)
@@ -889,7 +884,7 @@ def check_command(args: "Namespace") -> int:
     from process_group import drop_git_location, exit_when_stopped
     from tool_setup import ensure_python_runtime
 
-    if not merging_in_workflow(args.shard):
+    if not ci_jobs.merging_in_workflow(args.shard):
         ensure_python_runtime()
     exit_when_stopped()
     if args.commit_secrets:
@@ -903,7 +898,7 @@ def check_command(args: "Namespace") -> int:
         dependents=not args.without_dependents,
         related_tests=args.related_tests,
         quick=args.quick or args.static,
-        languages=language_filter(args),
+        languages=ci_jobs.language_filter(args),
         shard=args.shard,
         static=args.static,
         full=args.full,
@@ -935,21 +930,21 @@ def main() -> int:
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
     checks = commands.add_parser("check", help="Run applicable native checks")
-    add_shard_option(add_language_filters(checks))
+    ci_jobs.add_shard_option(ci_jobs.add_language_filters(checks))
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
-    add_scope_options(checks)
+    ci_jobs.add_scope_options(checks)
     if sys.argv[1:2] != ["check"]:
         impacts = commands.add_parser(
             "impact",
             help="Print docs_only, tools, runner and apple for the change, for CI jobs",
         )
-        add_shard_option(add_language_filters(impacts))
+        ci_jobs.add_shard_option(ci_jobs.add_language_filters(impacts))
         impacts.add_argument("--base", required=True)
         from deliver import add_deliver_commands
 
         add_deliver_commands(commands.add_parser)
-        add_text_commands(commands.add_parser)
+        ci_jobs.add_text_commands(commands.add_parser)
         add_browser_command(commands.add_parser)
         for event in ("session", "stop"):
             hook = commands.add_parser(event, help=f"Handle a native {event} hook")
@@ -958,7 +953,7 @@ def main() -> int:
     if args.command == "check":
         return check_command(args)
     if args.command == "impact":
-        return impact(args.base, language_filter(args), args.shard)
+        return impact(args.base, ci_jobs.language_filter(args), args.shard)
     if args.command == "mutation":
         from ship_actions import mutate
 

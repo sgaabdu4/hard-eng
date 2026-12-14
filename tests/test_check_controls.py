@@ -101,9 +101,10 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
     monkeypatch.setattr(debt_change, "judged_update", forbid_judged)
     assert runner.proven_elsewhere(head, quick=True) is True
 
-    monkeypatch.setattr(
-        release_history, "update_candidate", lambda _root, ref: (ref, False)
-    )
+    def direct_candidate(_root: Path, ref: str) -> tuple[str, bool]:
+        return ref, False
+
+    monkeypatch.setattr(release_history, "update_candidate", direct_candidate)
     monkeypatch.setattr(debt_change, "judged_update", _always_true)
     audited: list[str | None] = []
 
