@@ -109,7 +109,7 @@ Proof: check
 
 Agent replies, reports, PR texts and other text for people use plain, simplified technical English: one idea per sentence, active voice and common words. Reports state changes, proof and gaps. Text for agents (skills, AGENTS.md, briefs) keeps the Writing Great Skills style.
 
-No check because: whether a word is plain depends on the reader; a list of banned words also flags names that the text needs. One exception: the create hook and `pr-text --body-file` refuse a PR body sentence over 20 words or a paragraph over 4 sentences.
+No check because: whether a word is plain depends on the reader; a list of banned words also flags names that the text needs. Exception: the create hook and `pr-text --body-file` refuse PR body sentences over 20 words and paragraphs over 4 sentences.
 
 Example: a PR summary says "refactored the polymorphic abstraction layer to facilitate extensibility" instead of naming what changed and how it was tested.
 
