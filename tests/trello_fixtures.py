@@ -8,7 +8,17 @@ from types import ModuleType
 
 import pytest
 from conftest import add_origin, commit, git, init
-from trello_fakes import CONFIG, KEY, NOW, SCRIPTS, TOKEN, FakeTrello, Mods, Project
+from trello_fakes import (
+    CONFIG,
+    KEY,
+    NOW,
+    SCRIPTS,
+    TOKEN,
+    FakeTrello,
+    Mods,
+    Project,
+    make_card,
+)
 
 CLAIM_REF = "refs/trello-coordinator/claim"
 
@@ -36,6 +46,33 @@ def load_health() -> ModuleType:
 
 def origin_of(project: Project) -> Path:
     return project.main.parent / "origin.git"
+
+
+def claim_commit(project: Project) -> str:
+    return git(origin_of(project), "for-each-ref", "--format=%(objectname)", CLAIM_REF)
+
+
+def private_remote(_place: object) -> bool:
+    return True
+
+
+def make_note(tmp_path: Path) -> Path:
+    note = tmp_path / "claim-note.txt"
+    note.write_text("Planned text")
+    return note
+
+
+def run_and_remember(project: Project, tmp_path: Path) -> None:
+    project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
+    assert project.run("check").code == 0
+    assert (
+        project.run(
+            "comment", "1", str(make_note(tmp_path)), "--run", project.run_id
+        ).code
+        == 0
+    )
+    (project.state / "handover.md").write_text("card 1: worker thread t1\n")
+    assert project.finish().payload == {"finished": True}
 
 
 def drop_claim(*projects: Project) -> None:
