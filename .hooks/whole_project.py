@@ -30,7 +30,7 @@ from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, NIGHTLY_UNCONFIGURED
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
@@ -452,44 +452,42 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
-def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
-    workflows = [
+def workflow_mise_token_hits(workflows: dict[str, str], skipped: set[str]) -> list[str]:
+    names = [
         name
-        for name in texts
-        if is_workflow(name)
-        and name not in skipped
-        and not name.startswith(UNOWNED)
-        and "mise" in texts[name]
+        for name, text in workflows.items()
+        if name not in skipped and not name.startswith(UNOWNED) and "mise" in text
     ]
-    if not workflows:
+    if not names:
         return []
     from ci_cache import mise_token_hits
 
     return [
-        hit for name in sorted(workflows) for hit in mise_token_hits(name, texts[name])
+        hit for name in sorted(names) for hit in mise_token_hits(name, workflows[name])
     ]
 
 
-def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
-    pipelines = [
+def workflow_secret_upload_hits(
+    pipelines: dict[str, str], skipped: set[str]
+) -> list[str]:
+    names = [
         name
-        for name in texts
-        if (is_workflow(name) or name == ".gitlab-ci.yml")
-        and name not in skipped
+        for name, text in pipelines.items()
+        if name not in skipped
         and not name.startswith(UNOWNED)
         and (
-            ("upload-artifact" in texts[name] and "secrets" in texts[name].lower())
-            or (name == ".gitlab-ci.yml" and "artifacts" in texts[name])
+            ("upload-artifact" in text and "secrets" in text.lower())
+            or (name == ".gitlab-ci.yml" and "artifacts" in text)
         )
     ]
-    if not pipelines:
+    if not names:
         return []
     from ci_secret_upload import secret_upload_hits
 
     return [
         hit
-        for name in sorted(pipelines)
-        for hit in secret_upload_hits(name, texts[name])
+        for name in sorted(names)
+        for hit in secret_upload_hits(name, pipelines[name])
     ]
 
 
@@ -538,16 +536,6 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
         kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
     if port_hits := e2e_port_hits(texts):
         kinds.append((E2E_PORT_HEADER, port_hits))
-    if any(
-        name.startswith(".github/workflows/")
-        and name.endswith((".yml", ".yaml"))
-        and "nightly-e2e" in text
-        for name, text in texts.items()
-    ):
-        from nightly_e2e_workflow import nightly_workflow_hits
-
-        if nightly_hits := nightly_workflow_hits(root, texts):
-            kinds.append((E2E_CLEANUP_HEADER, nightly_hits))
     return kinds
 
 
@@ -555,12 +543,22 @@ def workflow_kinds(
     root: Path, texts: dict[str, str], skipped: set[str]
 ) -> list[tuple[str, list[str]]]:
     """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
+    workflows = {
+        name: text
+        for name, text in texts.items()
+        if name.startswith(".github/workflows/") and is_workflow(name)
+    }
     kinds: list[tuple[str, list[str]]] = []
-    if mise_hits := workflow_mise_token_hits(texts, skipped):
+    if mise_hits := workflow_mise_token_hits(workflows, skipped):
         from ci_cache import MISE_TOKEN_HEADER
 
         kinds.append((MISE_TOKEN_HEADER, mise_hits))
-    if upload_hits := workflow_secret_upload_hits(texts, skipped):
+    pipelines = (
+        {**workflows, ".gitlab-ci.yml": texts[".gitlab-ci.yml"]}
+        if ".gitlab-ci.yml" in texts
+        else workflows
+    )
+    if upload_hits := workflow_secret_upload_hits(pipelines, skipped):
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
@@ -575,6 +573,16 @@ def workflow_kinds(
 
         gates = texts.get("hard-eng.gates.json", "")
         kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))
+    has_nightly = NIGHTLY_UNCONFIGURED[0] is not root
+    for text in workflows.values():
+        if not has_nightly and "hard-eng.py" in text and "nightly-e2e" in text:
+            has_nightly = True
+    if workflows and has_nightly:
+        from e2e_cleanup import E2E_CLEANUP_HEADER
+        from nightly_e2e_workflow import nightly_workflow_hits
+
+        if nightly_hits := nightly_workflow_hits(root, workflows):
+            kinds.append((E2E_CLEANUP_HEADER, nightly_hits))
     return kinds
 
 

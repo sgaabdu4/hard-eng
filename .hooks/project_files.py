@@ -137,7 +137,6 @@ GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
-NIGHTLY_TEXTS: dict[Path, str] = {}
 
 
 def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
@@ -149,24 +148,6 @@ def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
     from nightly_e2e import sync_nightly
 
     return sync_nightly(root, raw)
-
-
-def register_nightly_text(root: Path, text: str) -> None:
-    if NIGHTLY_TEXTS.get(root) == text and (
-        root in NIGHTLY_CONFIGS or NIGHTLY_UNCONFIGURED[0] == root
-    ):
-        return
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    if isinstance(data, dict) and "nightly_e2e" in data:
-        register_nightly(root, data["nightly_e2e"])
-    else:
-        NIGHTLY_UNCONFIGURED[0] = root
-        if NIGHTLY_CONFIGS:
-            NIGHTLY_CONFIGS[root] = None
-    NIGHTLY_TEXTS[root] = text
 
 
 def nightly_config_for(root: Path) -> "NightlyConfig | None":
@@ -333,26 +314,15 @@ def json_record(path: Path) -> dict[str, object] | None:
     return keep("records", (str(path),), read)
 
 
-def kept_text(path: Path, root: Path | None = None) -> str:
+def kept_text(path: Path) -> str:
     """Read a UTF-8 file once while `records` is open."""
     if "records" not in KEPT:
-        text = path.read_text()
-        if root is not None:
-            if '"nightly_e2e"' not in text:
-                NIGHTLY_UNCONFIGURED[0] = root
-            else:
-                register_nightly_text(root, text)
-        return text
+        return path.read_text()
     store = KEPT["records"]
     key = ("text", str(path))
     if key in store and isinstance(text := store[key], str):
         return text
     text = path.read_text()
-    if root is not None:
-        if '"nightly_e2e"' not in text:
-            NIGHTLY_UNCONFIGURED[0] = root
-        else:
-            register_nightly_text(root, text)
     store[key] = text
     return text
 
@@ -446,12 +416,26 @@ def syntax_error(name: str, error: Exception) -> ValueError:
 
 
 def parse_project_text[T](
-    text: str, name: str, parse: Callable[[str], T] = json.loads
+    text: str,
+    name: str,
+    parse: Callable[[str], T] = json.loads,
+    *,
+    root: Path | None = None,
 ) -> T:
     try:
-        return parse(text)
+        parsed = parse(text)
     except syntax_errors() as error:
         raise syntax_error(name, error) from error
+    if root is not None:
+        if '"nightly_e2e"' not in text or not (
+            isinstance(parsed, dict) and "nightly_e2e" in parsed
+        ):
+            NIGHTLY_UNCONFIGURED[0] = root
+            if NIGHTLY_CONFIGS:
+                NIGHTLY_CONFIGS[root] = None
+        else:
+            register_nightly(root, parsed["nightly_e2e"])
+    return parsed
 
 
 def repository_name(path: Path, root: Path | None) -> str:
