@@ -278,6 +278,7 @@ def _mock_github(
     base_checks: list[dict[str, object]] | None = None,
     push_runs: list[dict[str, object]] | None = None,
     head_runs: list[dict[str, object]] | None = None,
+    head_suites: list[dict[str, object]] | None = None,
     update_statuses: list[dict[str, object]] | None = None,
     base_statuses: list[dict[str, object]] | None = None,
     task_head_ref: str = "fix/repair",
@@ -319,6 +320,7 @@ def _mock_github(
         if head_runs is None
         else head_runs
     )
+    h_suites: list[dict[str, object]] = head_suites or []
     u_stats: list[dict[str, object]] = update_statuses or []
     b_stats: list[dict[str, object]] = base_statuses or []
     pull = {
@@ -364,6 +366,10 @@ def _mock_github(
                             "statuses": b_stats,
                         }
                     ]
+                )
+            if "/check-suites" in ep:
+                return json.dumps(
+                    [{"total_count": len(h_suites), "check_suites": h_suites}]
                 )
             items = u_checks if f"/commits/{head_sha}/check-runs" in ep else on_base
             return json.dumps([{"total_count": len(items), "check_runs": items}])
@@ -705,13 +711,16 @@ def test_github_retries_cancellation_and_explicit_origin_repository(
     assert update_notices.base_blocked(repo, GH_TASK) is None
 
     for checks in (
-        [_run(10, "ci", "failure"), _run(20, "ci", "success")],
+        [_run(10, "ci", "failure", suite=50), _run(20, "ci", "success", suite=50)],
         [
-            _run(10, "ci", "success"),
-            _run(20, "ci", "cancelled"),
-            _run(30, "extra", "failure"),
+            _run(10, "ci", "success", suite=50),
+            _run(20, "ci", "cancelled", suite=50),
+            _run(30, "extra", "failure", suite=50),
         ],
-        [_run(10, "ci", "failure"), _run(20, "ci", None, status="in_progress")],
+        [
+            _run(10, "ci", "failure", suite=50),
+            _run(20, "ci", None, status="in_progress", suite=50),
+        ],
     ):
         _mock_github(monkeypatch, base_sha, update_sha, update_checks=checks)
         assert update_notices.base_blocked(repo, GH_TASK) is None
@@ -781,15 +790,18 @@ TAMPER_DEBT: dict[str, object] = {
 
 def _github_tamper_checks(case: str) -> list[dict[str, object]]:
     table = {
-        "canceled-only": [_run(100, "ci", "cancelled")],
+        "canceled-only": [_run(100, "ci", "cancelled", suite=50)],
         "canceled-required-beside-failure": [
-            _run(100, "ci", "cancelled"),
-            _run(101, "extra", "failure"),
+            _run(100, "ci", "cancelled", suite=50),
+            _run(101, "extra", "failure", suite=50),
         ],
-        "missing-required-check": [_run(101, "extra", "failure")],
-        "skipped-required": [_run(100, "ci", "skipped"), _run(101, "extra", "failure")],
+        "missing-required-check": [_run(101, "extra", "failure", suite=50)],
+        "skipped-required": [
+            _run(100, "ci", "skipped", suite=50),
+            _run(101, "extra", "failure", suite=50),
+        ],
     }
-    return table.get(case, [_run(100, "ci", "failure")])
+    return table.get(case, [_run(100, "ci", "failure", suite=50)])
 
 
 def _gitlab_tamper_jobs(case: str) -> list[dict[str, object]]:
