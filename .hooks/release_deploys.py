@@ -31,7 +31,7 @@ NOT_DEPLOYS = {"verify", "prepare", "access", "stop"}
 BRANCH_SIDES = {"github.ref", "$CI_COMMIT_BRANCH", "$CI_COMMIT_REF_NAME"}
 RELEASE_SIDES = {"github.event.repository.default_branch", "$CI_DEFAULT_BRANCH"}
 NARROWING = ("ref", "needs.", "inputs.", "vars.", "env.", "steps.", "$CI_", "$")
-STATUS_CALLS = ("always()", "cancelled()", "failure()")
+STATUS_CALLS = ("always()", "cancelled()", "failure()", "!success()")
 UNREADABLE = ["a limit the reader cannot follow"]
 ANY = "a push to any branch"
 ITEMS = "-"
@@ -266,7 +266,7 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
         picks, skips = chosen(child(job, "environment"), release)
         results = [judged(own, release), picks]
         gates = [own]
-        if not any(s in own for s in STATUS_CALLS):
+        if not any(s in own.replace(" ", "") for s in STATUS_CALLS):
             gates += [
                 inline(child(child(jobs, n), "if")) for n in listed(child(job, "needs"))
             ]
@@ -282,8 +282,6 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
 
 def push_only(conditions: list[str], events: set[str]) -> bool:
     """True when every pull request event of the workflow is ruled out by at least one condition's every `||` arm."""
-    if not events:
-        return False
     arms_by_cond = [
         outside_negations(c.replace('"', "'")).split("||") for c in conditions
     ]
@@ -306,9 +304,10 @@ def outside_negations(text: str) -> str:
     text = " ".join(text.split()).replace("! (", "!(")
     start = text.find("!(")
     while start >= 0:
-        depth, end = 0, start + 1
+        depth, quoted, end = 0, False, start + 1
         for end in range(start + 1, len(text)):
-            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            quoted ^= text[end] == "'"
+            depth += 0 if quoted else {"(": 1, ")": -1}.get(text[end], 0)
             if depth == 0:
                 break
         text = text[:start] + text[end + 1 :]
