@@ -1,3 +1,8 @@
+# check-quick-fail.out
+
+Raw output; ANSI color codes removed.
+
+```text
 Secret history scan covers commits since 4fd4182.
 Checking every package: .hooks/zz_baseline_fault.py changes how every package is checked.
 Size: big, because it adds, deletes or renames the file .hooks/zz_baseline_fault.py; a plan is needed.
@@ -53,7 +58,7 @@ Found 2 errors.
 FAIL annotations (exit 1; elapsed 0.365s; limit 600s per command) @ .
 Rerun: python3 .hooks/hard-eng.py check --gate ./annotations --base origin/develop
 OUTPUT ./shipped-format
-[0m[34mChecked 236 files in 228[0m[0m[2m[34mms[0m[0m[34m.[0m[0m[34m No fixes applied.[0m
+Checked 236 files in 228ms. No fixes applied.
 PASS shipped-format (exit 0; elapsed 0.395s; limit 600s per command) @ .
 OUTPUT ./format
 824 files already formatted
@@ -100,8 +105,9 @@ ERROR `f` is missing an annotation for parameter `x` [implicit-any-parameter]
 FAIL types (exit 1; elapsed 3.870s; limit 600s per command) @ .
 Rerun: python3 .hooks/hard-eng.py check --gate ./types --base origin/develop
 OUTPUT ./secrets-files
-[90m1:56PM[0m [32mINF[0m [1mscanned ~28468625 bytes (28.47 MB) in 2.84s[0m
-[90m1:56PM[0m [32mINF[0m [1mno leaks found[0m
+1:56PM INF scanned ~28468625 bytes (28.47 MB) in 2.84s
+1:56PM INF no leaks found
 PASS secrets-files (exit 0; elapsed 20.335s; limit 600s per command) @ .
 Hard Eng: repository changes need an applicable PLAN.md; use the HE Plan template
 Hard Eng: verification failed in ./annotations, ./lint, ./types; the next stage is blocked.
+```

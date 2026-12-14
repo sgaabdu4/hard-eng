@@ -1,3 +1,8 @@
+# check-quick-timed-2.out
+
+Raw output; ANSI color codes removed.
+
+```text
   6.06 CHECK ./secrets-files
   6.07 CHECK ./lint
   6.08 CHECK ./format
@@ -15,7 +20,7 @@
   6.36 Checked 231 files in 99ms. No fixes applied.
   6.36 PASS shipped-focused-tests (exit 0; elapsed 0.267s; limit 600s per command) @ .
   6.38 OUTPUT ./shipped-format
-  6.38 [0m[34mChecked 236 files in 143[0m[0m[2m[34mms[0m[0m[34m.[0m[0m[34m No fixes applied.[0m
+  6.38 Checked 236 files in 143ms. No fixes applied.
   6.38 PASS shipped-format (exit 0; elapsed 0.296s; limit 600s per command) @ .
   6.40 OUTPUT ./lint
   6.40 All checks passed!
@@ -24,6 +29,7 @@
   8.35  INFO 0 diagnostics (3 suppressed)
   8.35 PASS types (exit 0; elapsed 2.267s; limit 600s per command) @ .
  23.86 OUTPUT ./secrets-files
- 23.86 [90m2:08PM[0m [32mINF[0m [1mscanned ~28511854 bytes (28.51 MB) in 2.65s[0m
- 23.86 [90m2:08PM[0m [32mINF[0m [1mno leaks found[0m
+ 23.86 2:08PM INF scanned ~28511854 bytes (28.51 MB) in 2.65s
+ 23.86 2:08PM INF no leaks found
  23.86 PASS secrets-files (exit 0; elapsed 17.794s; limit 600s per command) @ .
+```
