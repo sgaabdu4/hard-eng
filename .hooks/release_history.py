@@ -134,9 +134,12 @@ def follow_up_point(root: Path, base: str) -> str | None:
     return _branch_update_point(root, base)
 
 
-def has_update_candidate(root: Path, base: str) -> bool:
-    """Whether `base` or a follow-up shipping branch point moved the installed Hard Eng marker."""
+def update_candidate(root: Path, base: str) -> tuple[str, bool] | None:
+    """Return `(target, follow_up)` when `base` or a follow-up shipping branch point moved the Hard Eng marker, else None."""
     revs = recorded_revisions(root, base)
-    return revs is not None and (
-        revs[0] != revs[1] or _branch_update_point(root, base) is not None
-    )
+    if revs is None:
+        return None
+    if revs[0] != revs[1]:
+        return base, False
+    point = _branch_update_point(root, base)
+    return None if point is None else (point, True)

@@ -879,14 +879,14 @@ def test_fix_steps_with_existing_debt_guides_env_json_and_step_passes(
     )
     commit(work, "Follow-up clean environment update")
     assert debt_change.judged_update(work, pushed) is True
-    debt.require_shrink(work, pushed, full=True)
+    debt.require_shrink(work, debt_change.update_base_point(work, pushed), full=True)
     assert debt_update.judge_update(work, pushed, ([], []), (set(), {})) == 0
     (work / "lib").mkdir()
     (work / "lib/extra.py").write_text("value = 1\n")
     commit(work, "Follow-up non-env edit must count")
     assert debt_change.judged_update(work, pushed) is False
     with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
-        debt.require_shrink(work, pushed, full=True)
+        debt.require_shrink(work, debt_change.update_base_point(work, pushed))
 
 
 def debt_json(
@@ -897,13 +897,14 @@ def debt_json(
     *,
     include_marker: bool = True,
 ) -> str:
-    rules: dict[str, dict[str, int]] = (
-        {MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}}
-        if include_marker
-        else {}
-    )
-    if extra_rules:
-        rules.update(extra_rules)
+    rules: dict[str, dict[str, int]] = {
+        **(
+            {MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}}
+            if include_marker
+            else {}
+        ),
+        **(extra_rules or {}),
+    }
     payload: dict[str, object] = {
         "version": 1,
         **({"pending": pending} if pending else {}),

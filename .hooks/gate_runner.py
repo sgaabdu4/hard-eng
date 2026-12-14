@@ -17,6 +17,7 @@ from typing import IO, TYPE_CHECKING, TextIO
 import gate_config
 import gate_times
 import swift_setup
+import untrusted_input
 from browser import add_browser_command
 from ci_jobs import (
     NO_LANGUAGES,
@@ -37,18 +38,11 @@ from dart_boundaries import (
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from gate_config import Gate, GateConfig, Group, nonproduction_source
+from gate_config import DEBT_FILE, Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
 from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
-from untrusted_input import (
-    next_route_types,
-    project_command,
-    reject_jsdoc_casts,
-    typescript_projects,
-    validate_typescript,
-)
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -163,7 +157,7 @@ def prepare_command(
         if not files:
             return []
         if gate.get("role") == "typing-style":
-            reject_jsdoc_casts(ROOT / group["path"], files)
+            untrusted_input.reject_jsdoc_casts(ROOT / group["path"], files)
         command = [
             value
             for argument in command
@@ -205,9 +199,11 @@ def prepare_command(
                 ),
             ]
         elif language == "javascript":
-            next_route_types(directory, timeout)
+            untrusted_input.next_route_types(directory, timeout)
             expected = production_files(directory, group, groups=groups)
-            validate_typescript(ROOT, command, directory, expected, timeout)
+            untrusted_input.validate_typescript(
+                ROOT, command, directory, expected, timeout
+            )
     validate_dart_boundaries(command, ROOT / group["path"], timeout)
     require_import_contract(ROOT / group["path"], group, gate)
     return command
@@ -310,7 +306,7 @@ def run_projects(
 
     projects: list[list[str]] = [[]]
     if gate.get("role") == "types" and group.get("language") == "javascript":
-        projects = typescript_projects(ROOT, command, directory)
+        projects = untrusted_input.typescript_projects(ROOT, command, directory)
     space = None
     if gate.get("role") == "tests":
         from temp_budget import budget_bytes
@@ -319,7 +315,7 @@ def run_projects(
     results = [
         run_gate_command(
             gate.get("role"),
-            project_command(command, project),
+            untrusted_input.project_command(command, project),
             directory,
             timeout,
             stdout,
@@ -608,7 +604,7 @@ def proven_elsewhere(
     full: bool = False,
 ) -> bool:
     """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
-    from release_history import has_update_candidate
+    from release_history import update_candidate
     from update import check_scaffold_update
 
     if base is None:
@@ -621,11 +617,11 @@ def proven_elsewhere(
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or (not proven and judge is None):
         return proven
-    if not has_update_candidate(ROOT, base):
+    if (candidate := update_candidate(ROOT, base)) is None:
         return False if full else proven
     from debt_change import judged_update
 
-    judged = judged_update(ROOT, base)
+    judged = judged_update(ROOT, base, candidate)
     if judge is None or not judged:
         return False if full and not judged else proven
     return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
@@ -636,12 +632,11 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     """Gate chains of separate packages overlap; None when dependency setup failed."""
     import gate_memory
     from compiler_twin import same_compiler
-    from gate_config import parse_config
     from gate_schedule import run_checks
 
     lock = threading.Lock()
     FAILED_GATES.clear()
-    config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+    config = gate_config.parse_config((ROOT / "hard-eng.gates.json").read_text())
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
@@ -687,14 +682,14 @@ def check(
     import process_group
     from ci_setup import push_base, require_ci_base
     from debt import checked_rules, judged_late, judging_job, refused_at_end
-    from gate_config import load_groups, parse_config
-    from gate_times import gate_budget
     from reports import quick_groups
 
     try:
         require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
-        config = parse_config(gate_config.kept_text(ROOT / "hard-eng.gates.json"))
+        config = gate_config.parse_config(
+            gate_config.kept_text(ROOT / "hard-eng.gates.json")
+        )
         if shard == "merge":
             from shards import proven_shard
 
@@ -724,7 +719,7 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            every = load_groups(
+            every = gate_config.load_groups(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
@@ -744,14 +739,19 @@ def check(
                 shard,
                 config["packages"],
             )
-            timeout = timeout or gate_budget(ROOT)
+            timeout = timeout or gate_times.gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
             )
             part = shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
-                rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+                ref = base
+                if base and os.path.isfile(f"{ROOT}/{DEBT_FILE}"):
+                    from debt_change import update_base_point
+
+                    ref = update_base_point(ROOT, base)
+                rules = checked_rules(ROOT, ref, shard != "merge", quick, plan_stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
             before_gates(groups, quick, base)
@@ -860,13 +860,14 @@ def adopt(
 ) -> int:
     """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
+    from debt_change import resolved_update_base
     from debt_update import judge_update, unrun, update_run
-    from gate_config import load_groups
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
-        groups = load_groups(ROOT)
+        groups = gate_config.load_groups(ROOT)
+        judged = resolved_update_base(ROOT, judged) if judged else None
         update = update or judged is not None
         run = update_run(ROOT, groups, judged, chosen) if update else groups
         timeout = gate_times.gate_budget(ROOT)

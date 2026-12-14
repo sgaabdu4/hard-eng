@@ -18,7 +18,7 @@ from debt import (
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
 from project_files import git_file, keep
-from release_history import follow_up_point
+from release_history import follow_up_point, update_candidate
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UNCHANGED = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {{}}, which this Hard Eng update did not change; repair the new findings instead"
@@ -750,9 +750,9 @@ def _clean_env_fix(
     return clean_env_fix(root, base, record, check_disk=check_disk)
 
 
-def update_base_point(root: Path, base: str) -> str:
+def update_base_point(root: Path, base: str, point: str | None = None) -> str:
     """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
-    point = follow_up_point(root, base)
+    point = follow_up_point(root, base) if point is None else point
     if (
         point is None
         or not ancestor(root, base, "HEAD")
@@ -767,13 +767,18 @@ def resolved_update_base(root: Path, base: str) -> str:
     return update_base_point(root, join_target(root, base) or base)
 
 
-def judged_update(root: Path, base: str) -> bool:
+def judged_update(
+    root: Path, base: str, candidate: tuple[str, bool] | None = None
+) -> bool:
     """The change holds only a Hard Eng update, or an update with non-schema `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
-    target = update_base_point(root, base)
-    return update_change(root, target) and first_record_kind(root, target) in {
-        "sole",
-        "env",
-    }
+    if (found := candidate or update_candidate(root, base)) is None:
+        return False
+    target, follow_up = found
+    return (
+        update_base_point(root, base, target) != base
+        if follow_up
+        else first_record_kind(root, target) in {"sole", "env"}
+    )
 
 
 def _parse_record(raw: str | None) -> Record | None:
@@ -989,10 +994,8 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
         and not update_change(root, target)
         and merged_record(root, target) is None
     ):
-        if (promoted := update_base_point(root, target)) != target:
-            return promoted
         raise ValueError(
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, target))
         )
-    return update_base_point(root, target) if target is not None else None
+    return target
