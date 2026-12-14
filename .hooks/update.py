@@ -140,14 +140,10 @@ def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
 def latest_verified(previous: str) -> str | None:
     if not upstream_moved(previous):
         return None
-    return next(
-        (
-            revision
-            for revision, _ in newer_commits(previous)
-            if source_trees.verified(revision, verified_revision)
-        ),
-        None,
-    )
+    for revision, _ in newer_commits(previous):
+        if source_trees.verified(revision, verified_revision):
+            return revision
+    return None
 
 
 def moment(text: str | None, what: str) -> datetime:
@@ -188,15 +184,17 @@ def freshness_notice(
         newest, before = newer_revisions(previous, opened)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as err:
         raise ValueError(f"Hard Eng freshness could not be verified: {err}") from err
-    if before is None and newest is None:
-        return None
-    from update_notices import base_first_note, newer_notice, stale_error
-
     if before is not None:
+        from update_notices import base_first_note, stale_error
+
         if task and (note := base_first_note(root, before, task)):
             return note
         raise stale_error(root, before)
-    return None if newest is None else newer_notice(root, newest)
+    if newest is None:
+        return None
+    from update_notices import newer_notice
+
+    return newer_notice(root, newest)
 
 
 def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, Path]:
