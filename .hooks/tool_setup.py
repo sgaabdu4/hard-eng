@@ -477,12 +477,11 @@ def native_data_dir(shared: Path) -> Path:
 def provision_batch(
     batch: list[str], timeout: float, offline: bool | None = None
 ) -> None:
-    shared = shared_tool_folder()
-    persistent = persistent_tool_folder()
+    shared, persistent = shared_tool_folder(), persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
     storage = tool_storage(shared)
     if storage != shared:
-        checkout_storage(shared)
+        _hold_storage(shared, storage)
     launchers = (persistent if persistent != shared else storage) / LAUNCHER_FOLDER
     environment = os.environ.copy()
     environment.setdefault("MISE_CACHE_DIR", str(storage / "mise/cache"))
@@ -515,25 +514,33 @@ def temporary_root() -> Path:
     return VISIBLE_TEMP if hidden else root
 
 
-def _flock(handle: IO[str], exclusive: bool = False, nonblocking: bool = False) -> None:
+def _flock(handle: IO[str], exclusive: bool = False, nonblock: bool = False) -> bool:
     import fcntl
 
     mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
-    fcntl.flock(handle, mode | (fcntl.LOCK_NB if nonblocking else 0))
+    try:
+        fcntl.flock(handle, mode | (fcntl.LOCK_NB if nonblock else 0))
+    except BlockingIOError:
+        return False
+    return True
 
 
-def checkout_storage(shared: Path) -> Path:
-    """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
-    snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
-    checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
-    storage = shared / LOCAL_STORAGE
+def _hold_storage(shared: Path, storage: Path) -> None:
     if not HELD:
+        snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
+        checkout = Path(owner) if snapshot == str(CHECKOUT) else CHECKOUT
         storage.mkdir(parents=True, exist_ok=True)
         prune_tool_versions(storage)
         lock = (storage / "use.lock").open("a")
         _flock(lock)
         HELD.append(lock)
         prune_checkouts(shared / "checkouts", checkout)
+
+
+def checkout_storage(shared: Path) -> Path:
+    """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
+    storage = shared / LOCAL_STORAGE
+    _hold_storage(shared, storage)
     return storage
 
 
@@ -544,9 +551,7 @@ def prune_tool_versions(storage: Path) -> None:
         return
     pinned = set(TOOL_VERSIONS.values())
     with (storage / "use.lock").open("a") as lock:
-        try:
-            _flock(lock, exclusive=True, nonblocking=True)
-        except BlockingIOError:
+        if not _flock(lock, exclusive=True, nonblock=True):
             return
         for tool in installs.iterdir():
             if not tool.is_dir():
@@ -592,9 +597,7 @@ def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
         except FileNotFoundError:
             continue
         with lock:
-            try:
-                _flock(lock, exclusive=True, nonblocking=True)
-            except BlockingIOError:
+            if not _flock(lock, exclusive=True, nonblock=True):
                 continue
             shutil.rmtree(path, ignore_errors=True)
 
@@ -754,8 +757,11 @@ def broken_tools(
             error = probe.communicate()[1] + "\nno answer to --version"
         if probe.returncode == 0:
             continue
-        last = (error.strip().splitlines() or [f"exit code {probe.returncode}"])[-1]
-        reason = f"missing {m[1]}" if (m := MISSING_MODULE_NAME.search(error)) else last
+        reason = (
+            f"missing {m[1]}"
+            if (m := MISSING_MODULE_NAME.search(error))
+            else (error.strip().splitlines() or [f"exit code {probe.returncode}"])[-1]
+        )
         broken[tool] = (version, f"tool install broken: {name} {version} {reason}")
     return broken
 
@@ -938,11 +944,7 @@ def mise_launcher(
     with (launchers / f"{version}.lock").open("a") as use:
         _flock(use)
         with (launchers / "install.lock").open("a") as install:
-            try:
-                _flock(install, True, (installation / MISE_BINARY).is_file())
-            except BlockingIOError:
-                pass
-            else:
+            if _flock(install, True, (installation / MISE_BINARY).is_file()):
                 if not (installation / MISE_BINARY).is_file():
                     shutil.rmtree(installation, ignore_errors=True)
                     install_launcher(installation, environment, timeout)
@@ -993,8 +995,6 @@ def prune_launchers(launchers: Path, current: str) -> None:
             versions.append(path)
     for path in unneeded_versions(versions, {current}):
         with (launchers / f"{path.name}.lock").open("a") as lock:
-            try:
-                _flock(lock, exclusive=True, nonblocking=True)
-            except BlockingIOError:
+            if not _flock(lock, exclusive=True, nonblock=True):
                 continue
             shutil.rmtree(path, ignore_errors=True)

@@ -3,7 +3,7 @@
 import json
 import re
 from itertools import pairwise
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 Box = list[float]
 
@@ -39,7 +39,7 @@ Start = TypedDict(
 class Log(TypedDict):
     start: Start
     frames: list[Frame]
-    grabbed: NotRequired[Box | None]
+    grabbed: Box | None
     changes: int
     native: bool
     order: list[int]
@@ -299,10 +299,9 @@ def drag_faults(log: Log) -> list[str]:
     """Each way the logged drag breaks the Drag row of ux.md; empty when it passes."""
     faults = _start_faults(log["start"])
     frames = log["frames"]
-    first_held = next((p for f in frames if f["down"] and (p := f["pointer"])), None)
-    if first_held is None:
+    grabbed = log["grabbed"]
+    if grabbed is None or not any(f["down"] and f["pointer"] for f in frames):
         return [*faults, "no held pointer frame was logged; the drag did not start"]
-    grabbed = log.get("grabbed") or first_held
     faults += _held_faults(log, grabbed)
     if not _room_made(log):
         faults.append("no frame showed siblings making room or a drop marker")
