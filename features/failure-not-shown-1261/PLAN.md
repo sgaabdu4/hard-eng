@@ -67,6 +67,7 @@ Execution: one builder; the plan, then the failing tests, then the fix; review t
 ## Risks + recovery
 
 Risk: an app whose retry gap is longer than 5 s gets `failure-not-shown`. Recovery: the fault names the state; the window is one constant.
+Risk: a visible part that the page drops without a word when its request fails, so the failed page looks as it did while it waited, gets `failure-not-shown`; two existing capture tests had such pages (a waterfall page that keeps "Loading", a total that never appears). Recovery: show the failure; the finding names the state.
 Risk: a page whose first data request starts after the first look reads as quiet. Recovery: the fault needs the held loading view still shown, and the measure runs on any other page.
 Risk: a loading view with no mark whose drawn elements change size reads as a changed layout, so it is measured rather than faulted. Recovery: the measure still runs on it; a marked view (busy mark, progress bar, endless animation) is caught by its mark.
 

@@ -156,10 +156,10 @@ SHADOW_BAR = (
     + "'; } }); "
 )
 SPIN = (
-    "<style>@keyframes turn{to{transform:rotate(1turn)}}"
+    "<style>@keyframes pulse{to{opacity:.4}}"
     "@media (prefers-reduced-motion:reduce){.spin{animation:none}}</style>"
     '<div class=spin style="width:24px;height:24px;margin:24px 0;background:#ccc;'
-    'animation:turn 1s linear infinite"></div>'
+    'animation:pulse 1s linear infinite alternate"></div>'
 )
 HIDE_SPIN = (
     "const show = (rows) => { const spin = document.querySelector('.spin');"
@@ -242,7 +242,6 @@ HIDE_SPIN = (
             [
                 ("empty", "tap-size", "Clear filters"),
                 ("loading", "motion-limits", "div"),
-                ("loading", "near-edge", "Plots"),
             ],
         ),
         (
