@@ -40,10 +40,6 @@ if __name__ == "__main__":
         from agent_hooks import handle_event
 
         raise SystemExit(handle_event(root, a[0], a[1]))
-    if a[:1] == ["real-service"]:
-        from real_service import command
-
-        raise SystemExit(command(a[1:]))
     from gate_runner import run
 
     run()

@@ -6,7 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
-from argparse import REMAINDER, ArgumentParser
+from argparse import Namespace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,19 +47,7 @@ def _target(root: Path, name: str) -> str | None:
     return f"{TEST_ENVIRONMENTS}/{name}.json" if tests else None
 
 
-def command(arguments: list[str]) -> int:
-    parser = ArgumentParser(
-        prog="hard-eng.py real-service",
-        description="Run the changed calls one time against a test project; a run that exits 0 is recorded for the plan's Real service: Passed line",
-    )
-    parser.add_argument("--plan", required=True, help="The plan that the run proves")
-    parser.add_argument(
-        "--target",
-        required=True,
-        help="A test project file in environments/, without .json; with none, the approved test account",
-    )
-    parser.add_argument("words", nargs=REMAINDER, help="After --: the command to run")
-    args = parser.parse_args(arguments)
+def command(args: Namespace) -> int:
     words = args.words[1:] if args.words[:1] == ["--"] else args.words
     try:
         top = _git(Path.cwd(), "rev-parse", "--show-toplevel")
