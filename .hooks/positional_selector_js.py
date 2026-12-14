@@ -31,7 +31,8 @@ MEMBER_EXPR = re.compile(r"[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*")
 UI_DOLLAR_MODULES = re.compile(r"^(?:@wdio/|webdriverio(?:/|$))")
 UI_DOLLAR_RECEIVERS = frozenset({"browser", "page", "frame", "driver"})
 DOLLAR_MEMBER = re.compile(r"\.\s*\$\$?(?![\w$])")
-WDIO_SESSION_RHS = re.compile(r"^(?:await\s+)?(?:remote|attach|multiremote)\s*\(")
+WDIO_SESSION_FACTORIES = frozenset({"remote", "attach", "multiremote"})
+WDIO_SESSION_RHS = re.compile(r"^(?:await\s+)?(remote|attach|multiremote)\s*\(")
 REQUIRE_CALL = re.compile(r"^require\s*\(\s*['\"]")
 CONTENT_TYPE = re.compile(
     r"(?:string|number|RegExp)(?:\s*\|\s*(?:string|number|RegExp))*"
@@ -352,15 +353,15 @@ def _parse_object_entry(
             base := _resolve_expr(spread, es, values), dict
         ):
             props.update(base)
+        else:
+            props.clear()
         return
     colon = _find_top_colon(masked, es, pos)
     if colon < 0:
         shorthand = masked[es:pos].strip()
-        if (
-            IDENT_AT.fullmatch(shorthand)
-            and (resolved := _lookup_binding(values, shorthand, es)) is not None
-        ):
-            props[shorthand] = resolved
+        if IDENT_AT.fullmatch(shorthand):
+            resolved = _lookup_binding(values, shorthand, es)
+            props[shorthand] = "unknown" if resolved is None else resolved
         return
     raw_key = comment_blanked[es:colon].strip()
     key = (
@@ -455,11 +456,16 @@ def _add_dollar_import_and_func_bindings(
     masked: str,
     scopes: list[tuple[int, int]],
     dollars: dict[str, list[tuple[int, int, bool]]],
-) -> None:
+) -> set[str]:
     full = (0, len(text))
+    factories: set[str] = set()
     for match in IMPORT_FROM.finditer(masked):
-        is_ui = bool(UI_DOLLAR_MODULES.match(_read_quoted(text, match.end() - 1)))
-        for name in _import_names(match[1]):
+        module = _read_quoted(text, match.end() - 1)
+        is_ui = bool(UI_DOLLAR_MODULES.match(module))
+        names = _import_names(match[1])
+        if module == "webdriverio":
+            factories.update(WDIO_SESSION_FACTORIES.intersection(names))
+        for name in names:
             if name in ("$", "$$"):
                 dollars.setdefault(name, []).append((*full, is_ui))
     for match in FUNC_DOLLAR.finditer(masked):
@@ -468,6 +474,7 @@ def _add_dollar_import_and_func_bindings(
                 (*_enclosing_scope(scopes, match.start()), False)
             )
     _add_dollar_param_bindings(masked, dollars)
+    return factories
 
 
 def _collect_dollar_bindings(
@@ -479,21 +486,25 @@ def _collect_dollar_bindings(
 ) -> dict[str, list[tuple[int, int, bool]]]:
     dollars: dict[str, list[tuple[int, int, bool]]] = {}
     sessions: dict[str, list[tuple[int, int, bool]]] = {}
+    factories: set[str] = set()
     if "$" in masked:
-        _add_dollar_import_and_func_bindings(text, masked, scopes, dollars)
+        factories = _add_dollar_import_and_func_bindings(text, masked, scopes, dollars)
     for keyword, decl_start, raw_pattern, destructured, _, rhs in decls:
         rhs_start, _ = rhs
         span = _decl_scope(masked, scopes, keyword, decl_start)
-        if (
-            not destructured
-            and rhs_start >= 0
-            and WDIO_SESSION_RHS.match(comment_blanked[rhs_start : rhs_start + 40])
-        ):
-            sessions.setdefault(raw_pattern, []).append((*span, True))
-        if "$" not in raw_pattern:
-            continue
+        factory = (
+            WDIO_SESSION_RHS.match(comment_blanked[rhs_start : rhs_start + 40])
+            if rhs_start >= 0 and not destructured
+            else None
+        )
+        browser_session = bool(
+            factory
+            and factory[1] in factories
+            and _lookup_binding(sessions, factory[1], rhs_start) is None
+        )
         names = _pattern_names(raw_pattern) if destructured else [raw_pattern]
         for name in names:
+            sessions.setdefault(name, []).append((*span, browser_session))
             if name in ("$", "$$"):
                 dollars.setdefault(name, []).append(
                     (
