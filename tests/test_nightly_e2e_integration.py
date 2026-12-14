@@ -434,3 +434,14 @@ def test_header_with_a_value_keeps_the_next_list_item() -> None:
     )
     assert "staging-key-7f3a9c" not in cleaned
     assert "Access-Control-Allow-Origin: https://app.example.test" in cleaned
+
+
+@pytest.mark.parametrize("after_colon", [" ", " # session cookies"])
+def test_yaml_list_cookie_values_with_text_after_the_colon(after_colon: str) -> None:
+    from nightly_e2e import scrub_text
+
+    cleaned = scrub_text(
+        f"Set-Cookie:{after_colon}\n- sid=staging-key-7f3a9c\nAccept: */*\n"
+    )
+    assert "staging-key-7f3a9c" not in cleaned
+    assert "Accept: */*" in cleaned
