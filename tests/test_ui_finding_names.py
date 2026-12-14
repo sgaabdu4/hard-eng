@@ -76,23 +76,25 @@ COUNT_NAME_READS = (
 )
 
 
-def name_reads_record(
+def _probe_counts(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
+    script: str,
     body: str,
+    tags: tuple[str, ...],
     css: str = "",
     name: str = "t",
-) -> tuple[int, dict[str, object]]:
+) -> dict[str, int]:
     seen: list[str] = []
 
     def record(_site: object, _format: str, *args: object) -> None:
         seen.append(str(args[0]))
 
     monkeypatch.setattr(Site, "log_message", record)
-    got = measure_html(tmp_path, site, browser, COUNT_NAME_READS + body, css, name=name)
-    return sum("/read-name" in line for line in seen), got
+    measure_html(tmp_path, site, browser, script + body, css, name=name)
+    return {tag: sum(tag in line for line in seen) for tag in tags}
 
 
 def name_reads(
@@ -102,8 +104,19 @@ def name_reads(
     monkeypatch: pytest.MonkeyPatch,
     body: str,
     css: str = "",
+    name: str = "t",
 ) -> int:
-    return name_reads_record(tmp_path, site, browser, monkeypatch, body, css)[0]
+    return _probe_counts(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        COUNT_NAME_READS,
+        body,
+        ("/read-name",),
+        css,
+        name,
+    )["/read-name"]
 
 
 def test_a_block_under_the_accent_limit_computes_no_selector(
@@ -202,41 +215,57 @@ ALIGNMENT_CASES = {
     ),
 }
 
+MAIN = "html > body:nth-child(2) > main:nth-child(1)"
 ALIGNMENT_PAIR = {
     "cell-baseline": (
         "Ann",
         ["Ann", "Bo"],
-        ['td[name="left-cell"]', 'td[name="right-cell"]'],
+        [
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(2) > td:nth-child(1)",
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(2) > td:nth-child(2)",
+        ],
         1,
     ),
     "column-edge": (
         "Owner",
         ["Owner", "Bo"],
-        ['th[name="col-head"]', 'td[name="col-cell"]'],
+        [
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(1) > th:nth-child(2)",
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(2) > td:nth-child(2)",
+        ],
         1,
     ),
     "column-edge-align": (
         "Total",
         ["Total", "9"],
-        ['th[name="col-head"]', 'td[name="col-cell"]'],
+        [
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(1) > th:nth-child(2)",
+            f"{MAIN} > table:nth-child(1) > tbody:nth-child(1) > tr:nth-child(2) > td:nth-child(2)",
+        ],
         1,
     ),
     "list-header-edge": (
         "Name",
         ["Name", "Ann"],
-        ['span[name="head-col"]', 'div[name="row-col"]'],
+        [
+            f"{MAIN} > div:nth-child(1) > span:nth-child(1)",
+            f"{MAIN} > ul:nth-child(2) > li:nth-child(1) > div:nth-child(1)",
+        ],
         1,
     ),
     "leading-align": (
         "Fix the build",
         ["Fix the build", "span"],
-        ['div[name="lead-copy"]', 'span[name="lead-tile"]'],
+        [
+            f"{MAIN} > div:nth-child(1) > div:nth-child(2)",
+            f"{MAIN} > div:nth-child(1) > span:nth-child(1)",
+        ],
         2,
     ),
     "stacked-card-edges": (
         "Full width card",
         ["Full width card", "Short summary"],
-        ['div[name="bottom-card"]', 'div[name="top-card"]'],
+        [f"{MAIN} > div:nth-child(2)", f"{MAIN} > div:nth-child(1)"],
         1,
     ),
 }
@@ -282,6 +311,16 @@ def test_paired_alignment_findings_name_both_elements_selectors_values_and_limit
         assert round(abs(right_edges[0] - right_edges[1]), 2) == item["right"]
 
 
+COUNT_PATH_PROBES = (
+    COUNT_NAME_READS
+    + "<script>const prevGet = Object.getOwnPropertyDescriptor(Element.prototype, 'previousElementSibling').get;"
+    "Object.defineProperty(Element.prototype, 'previousElementSibling', { configurable: true, get() {"
+    " if (this.matches('.fl,.gr')) new Image().src = '/prev-row?' + Math.random();"
+    " if (this.matches('.chip')) new Image().src = '/prev-chip?' + Math.random();"
+    " return prevGet.call(this); } });</script>"
+)
+
+
 def test_clean_aligned_and_spaced_pages_compute_no_selector(
     tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -289,6 +328,15 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
         items = "".join(
             f"<li><div>User {n}</div><div>Role</div></li>" for n in range(count)
         )
+        flex_rows = "".join(
+            f"<div class=fl><span>Flex {n}</span><span>Open</span></div>"
+            for n in range(count)
+        )
+        grid_rows = (
+            "<div class=gr><span>Grid A</span><span>Open</span></div>"
+            "<div class=gr><span>Grid B</span><span>Open</span></div>"
+        )
+        chips = "".join(f"<span class=chip>Tag {n}</span>" for n in range(count))
         return (
             "<table><tr><th>Name</th><th>Owner</th></tr>"
             "<tr><td>Ann</td><td>Bo</td></tr></table>"
@@ -302,16 +350,45 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
             '<div style="height:20px;background:#eee">A</div>'
             '<div style="margin-top:8px;height:20px;background:#eee">B</div>'
             '<div style="margin-top:8px;height:20px;background:#eee">C</div></section>'
+            f"<section>{flex_rows}{grid_rows}</section>"
+            f"<div>{chips}</div>"
         )
 
-    css = TABLE_CSS + LIST_CSS + LEAD_CSS + CARD_CSS
-    reads_small, _ = name_reads_record(
-        tmp_path, site, browser, monkeypatch, page(2), css, name="small"
+    css = (
+        TABLE_CSS
+        + LIST_CSS
+        + LEAD_CSS
+        + CARD_CSS
+        + ".fl{display:flex;gap:8px;padding:12px;border:1px solid #ccc;margin-bottom:8px;background:#fff}"
+        + ".gr{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border:1px solid #ccc;margin-bottom:8px;background:#fff}"
+        + ".chip{display:inline-flex;padding:4px 8px;margin-right:4px;background:#eee}"
     )
-    reads_large, _ = name_reads_record(
-        tmp_path, site, browser, monkeypatch, page(12), css, name="large"
+    tags = ("/read-name", "/prev-row", "/prev-chip")
+    small = _probe_counts(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        COUNT_PATH_PROBES,
+        page(2),
+        tags,
+        css,
+        "small",
     )
-    assert reads_small == 0 and reads_large == 0
+    large = _probe_counts(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        COUNT_PATH_PROBES,
+        page(30),
+        tags,
+        css,
+        "large",
+    )
+    assert small["/read-name"] == 0 and large["/read-name"] == 0
+    assert small["/prev-row"] <= 4 and large["/prev-row"] <= 32
+    assert small["/prev-chip"] <= 2 and large["/prev-chip"] <= 30
 
 
 SPACING_CASES = {
@@ -352,12 +429,18 @@ def test_paired_spacing_findings_name_both_elements_selectors_values_and_limit(
     if rule == "uneven-gap":
         assert item["at"] == "Alpha"
         assert item["elements"] == ["Beta", "Delta"]
-        assert item["selectors"] == ['div[name="row-b"]', 'div[name="row-d"]']
+        assert item["selectors"] == [
+            f"{MAIN} > section:nth-child(1) > div:nth-child(2)",
+            f"{MAIN} > section:nth-child(1) > div:nth-child(4)",
+        ]
         assert item["gaps"] == [8, 8, 16] and item["values"] == [8, 16]
     else:
         assert item["at"] == "One"
         assert item["elements"] == ["One", "Three"]
-        assert item["selectors"] == ['li[name="item-1"]', 'li[name="item-3"]']
+        assert item["selectors"] == [
+            f"{MAIN} > ul:nth-child(1) > li:nth-child(1)",
+            f"{MAIN} > ul:nth-child(1) > li:nth-child(3)",
+        ]
         assert item["values"] == [12, 12, 18] and item["pair"] == [12, 18]
 
 
@@ -526,6 +609,9 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
         + '<div style="width:200px;height:1px">Thin bar</div>'
         + '<hr style="height:1px;border:0;background:#ccc">'
         + '<svg width="100" height="10"><rect width="100" height="1"/></svg>'
+        + '<svg width="100" height="40"><foreignObject width="100" height="40">'
+        + '<div style="width:20px;height:20px;clip-path:inset(50%)">SVG clipped</div>'
+        + "</foreignObject></svg>"
         + '<div style="position:absolute;left:-9999px;width:100px;height:20px">Off screen</div>'
         + '<span style="display:inline-block;width:20px;height:20px;clip-path:inset(50%)">'
         + "Clipped label</span>"
@@ -572,6 +658,8 @@ def test_skipped_elements_are_reported_once_per_capture_with_reason(
     assert ("rect", "box <= 1 px") in by_why
     assert ("Off screen", "off-screen") in by_why
     assert ("Clipped label", "clipped out") in by_why
+    [svg_skip] = [item for item in skipped if item["at"] == "SVG clipped"]
+    assert "> foreignObject:nth-child(1) > div:nth-child(1)" in svg_skip["selector"]
     assert ("td", "table-cell: no text") in by_why
     assert ("Pushed one", "uneven-gap: auto margin") in by_why
     assert ("Pushed two", "uneven-gap: auto margin") in by_why
@@ -617,3 +705,117 @@ def test_drift_problem_disambiguates_same_label_flex_and_grid_rows(
         "Open `html > body:nth-child(2) > main:nth-child(1) > section:nth-child(2) > div:nth-child(1)`) "
         "with gap 4 against 12 (limit 1 px)"
     ) in problem
+
+
+def test_baseline_witnesses_respect_first_overlap(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    grid_body = (
+        "<div role=grid><div role=row class=grow>"
+        "<div role=gridcell class=top>Top</div>"
+        "<div role=gridcell class=span>Summary</div>"
+        "<div role=gridcell class=low-a>Lower A</div>"
+        "<div role=gridcell class=low-b>Lower B</div>"
+        "</div></div>"
+    )
+    grid_css = (
+        ".grow{display:grid;grid-template-columns:120px 120px 120px;grid-template-rows:40px 40px}"
+        ".span{grid-row:1/3;grid-column:1;padding-top:4px}"
+        ".top{grid-row:1;grid-column:2;padding-top:4px}"
+        ".low-a{grid-row:2;grid-column:2;padding-top:4px}"
+        ".low-b{grid-row:2;grid-column:3;padding-top:10px}"
+    )
+    [base_hit] = found(
+        measure_html(tmp_path, site, browser, grid_body, grid_css, name="grid"),
+        "cell-baseline",
+    )
+    assert base_hit["elements"] == ["Lower A", "Lower B"]
+    assert 5.5 <= cast(float, base_hit["off"]) <= 6.5
+
+
+def test_coarse_part_drift_preserves_row_edge_exception(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    dash_body = (
+        "<section class=dash>"
+        '<div class="dcard fl flush"><span>Card A</span></div>'
+        '<div class="dcard gr inset"><span>Card B</span></div>'
+        '<div class="dcard fl inset full"><span>Card C</span></div>'
+        "</section>"
+    )
+    dash_css = (
+        ".dash{display:flex;flex-wrap:wrap;width:400px}"
+        ".dcard{box-sizing:border-box;width:200px;border-bottom:1px solid #ccc;padding:12px 12px 12px 8px}"
+        ".fl{display:flex}.gr{display:grid}.flush{padding-left:0}.full{width:400px}"
+    )
+    assert (
+        found(
+            measure_html(tmp_path, site, browser, dash_body, dash_css, name="dash"),
+            "part-drift",
+        )
+        == []
+    )
+
+
+def test_quoted_name_uses_positional_selector(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    toolbar = (
+        '<div style="display:flex">'
+        "<button name='filters[\"owner\"]'>Owner</button>"
+        '<button name=\'filters["status"]\' style="margin-left:8px">Status</button>'
+        '<button name=\'filters["team"]\' style="margin-left:20px">Team</button>'
+        "</div>"
+    )
+    [gap_hit] = found(
+        measure_html(tmp_path, site, browser, toolbar, name="paths"), "uneven-gap"
+    )
+    assert gap_hit["selectors"] == [
+        f"{MAIN} > div:nth-child(1) > button:nth-child(2)",
+        f"{MAIN} > div:nth-child(1) > button:nth-child(3)",
+    ]
+
+
+def test_duplicate_findings_skip_witness_selector_work(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locate_probe = (
+        COUNT_NAME_READS
+        + "<script>const lnGet = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get;"
+        "Object.defineProperty(Element.prototype, 'localName', { configurable: true, get() {"
+        " if (this.matches('.item, .item *')) new Image().src = '/locate?' + Math.random();"
+        " return lnGet.call(this); } });</script>"
+    )
+
+    def dup_rows(count: int) -> str:
+        return "".join(
+            '<div class=item><span class=tile style="margin-top:14px" aria-hidden=true></span>'
+            f'<div class=text><div>Pending</div><div style="font-weight:600">Task {n}</div>'
+            '<div style="color:#555">Owned by Ann</div></div></div>'
+            for n in range(count)
+        )
+
+    few = _probe_counts(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        locate_probe,
+        dup_rows(2),
+        ("/read-name", "/locate"),
+        LEAD_CSS,
+        "dup-few",
+    )
+    many = _probe_counts(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        locate_probe,
+        dup_rows(12),
+        ("/read-name", "/locate"),
+        LEAD_CSS,
+        "dup-many",
+    )
+    assert few["/read-name"] == 0 and many["/read-name"] == 0
+    assert few["/locate"] > 0 and many["/locate"] == few["/locate"]
