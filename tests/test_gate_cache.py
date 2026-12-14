@@ -326,7 +326,7 @@ def test_changed_tool_bytes_scan_every_file(
 
 
 @pytest.mark.parametrize("change", ["registry pack", "rules file"])
-def test_a_changed_rule_set_scans_every_file(
+def test_a_rule_file_edit_changes_the_rules_key(
     runner: ModuleType, semgrep: Semgrep, change: str
 ) -> None:
     assert not semgrep.run(runner)
@@ -435,19 +435,6 @@ def test_a_debt_record_or_a_login_token_runs_the_whole_scan(
     assert len(semgrep.scans) == 2
 
 
-def test_the_tool_identity_changes_with_any_package_record(tmp_path: Path) -> None:
-    import gate_cache
-
-    for name in ("semgrep-1.187.0", "rich-14.0.0"):
-        (tmp_path / f"{name}.dist-info").mkdir()
-        (tmp_path / f"{name}.dist-info/RECORD").write_text(f"{name}/x.py,sha256=a,1\n")
-    first = gate_cache.environment_identity(tmp_path, "3.15.2")
-    assert first == gate_cache.environment_identity(tmp_path, "3.15.2")
-    (tmp_path / "rich-14.0.0.dist-info/RECORD").write_text("rich/x.py,sha256=b,1\n")
-    assert gate_cache.environment_identity(tmp_path, "3.15.2") != first
-    assert gate_cache.environment_identity(tmp_path / "missing", "3.15.2") is None
-
-
 def built_site(folder: Path, packages: dict[str, str]) -> Path:
     """A uvx environment's site folder: each package's RECORD lists one built file with its hash and size."""
     site = folder / "lib/python3.15/site-packages"
@@ -489,11 +476,12 @@ def test_the_rules_key_holds_when_only_the_changing_input_moves(
     runner: ModuleType,
     semgrep: Semgrep,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
+    folder = tmp_path_factory.mktemp("uvx")
     sites = [
         built_site(
-            tmp_path / f"env-{build}",
+            folder / f"env-{build}",
             {**SEMGREP_1_187, "ruamel_yaml_clib-0.2.15": built},
         )
         for build, built in enumerate(CLIB_BUILDS)
@@ -503,6 +491,81 @@ def test_the_rules_key_holds_when_only_the_changing_input_moves(
     new_process()
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 1
+
+
+def package_change_scans(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    folder: Path,
+    change: tuple[str, str],
+) -> None:
+    first = {**SEMGREP_1_187, "ruamel_yaml_clib-0.2.15": CLIB_BUILDS[0]}
+    second = {
+        change[1] if name == change[0] else name: built for name, built in first.items()
+    }
+    new_process = uvx_answers(
+        monkeypatch,
+        [built_site(folder / "env-0", first), built_site(folder / "env-1", second)],
+    )
+    assert not semgrep.run(runner)
+    new_process()
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_new_semgrep_version_changes_the_rules_key(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    package_change_scans(
+        runner,
+        semgrep,
+        monkeypatch,
+        tmp_path_factory.mktemp("uvx"),
+        ("semgrep-1.187.0", "semgrep-1.189.0"),
+    )
+
+
+def test_a_changed_scanner_dependency_changes_the_rules_key(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    folder = tmp_path_factory.mktemp("uvx")
+    package_change_scans(
+        runner,
+        semgrep,
+        monkeypatch,
+        folder,
+        ("sse_starlette-3.8.0", "sse_starlette-3.8.1"),
+    )
+    assert gate_cache.environment_identity(folder / "missing", "3.15.3") is None
+
+
+def test_changed_built_pack_rules_change_the_rules_key(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    pack = (
+        tmp_path_factory.mktemp("tmp") / "hard-eng-packs/0123abcd/a86ade6b8eb7b995.yaml"
+    )
+    pack.parent.mkdir(parents=True)
+    pack.write_text("rules: [{id: one}]\n")
+    monkeypatch.setitem(
+        SECURITY, "command", [*SCAN[:2], "--config", str(pack), *SCAN[2:]]
+    )
+    assert not semgrep.run(runner)
+    pack.write_text("rules: [{id: two}]\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
 
 
 FRESHNESS: Gate = {
