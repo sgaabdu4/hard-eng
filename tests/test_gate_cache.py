@@ -326,7 +326,7 @@ def test_changed_tool_bytes_scan_every_file(
 
 
 @pytest.mark.parametrize("change", ["registry pack", "rules file"])
-def test_a_rule_file_edit_changes_the_rules_key(
+def test_a_changed_rule_set_scans_every_file(
     runner: ModuleType, semgrep: Semgrep, change: str
 ) -> None:
     assert not semgrep.run(runner)
