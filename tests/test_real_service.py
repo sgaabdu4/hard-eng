@@ -140,6 +140,21 @@ def test_the_command_runs_only_against_a_test_project(
     assert not marker.exists() and records(root) == []
 
 
+def test_with_no_test_project_file_the_target_names_the_test_account(
+    tmp_path: Path,
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    git(root, "rm", "-rq", "environments")
+    commit(root, "no hosted environments")
+    run = [sys.executable, "-c", "import os; print(os.environ.get('HARD_ENG_TARGET'))"]
+    refused = real_service(root, "--plan", PLAN, "--target", "production", "--", *run)
+    assert refused.returncode == 2 and records(root) == []
+    done = real_service(root, "--plan", PLAN, "--target", "test-patient", "--", *run)
+    assert done.returncode == 0, done.stderr
+    assert "None" in done.stdout
+    assert [entry["target"] for entry in records(root)] == ["test-patient"]
+
+
 def test_only_the_complete_check_and_ship_ready_read_the_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
