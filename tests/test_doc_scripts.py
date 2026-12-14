@@ -190,5 +190,10 @@ def test_hard_eng_commands_constant_matches_the_cli() -> None:
     )
     match = re.search(r"\{([a-z0-9,-]+)\}", help_text)
     assert match is not None
-    cli_commands = set(match.group(1).split(",")) | {"problem", "mistakes", "look"}
+    runner = (SOURCE / ".hooks/gate_runner.py").read_text()
+    routed = re.search(r"sys\.argv\[1:2\] in \(([^)]*)\):", runner)
+    assert routed is not None
+    direct = set(re.findall(r'\["([a-z-]+)"\]', routed.group(1)))
+    assert "mistakes" in direct
+    cli_commands = set(match.group(1).split(",")) | direct | {"look"}
     assert doc_checks.hard_eng_commands() == cli_commands
