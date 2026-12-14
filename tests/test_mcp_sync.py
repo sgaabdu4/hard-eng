@@ -13,7 +13,7 @@ from types import ModuleType
 import pytest
 from conftest import SOURCE, commit, init
 from local_edits import validate_destinations
-from test_agy_plugins import write_json
+from test_agy_plugins import write_json, write_plugin
 from whole_project import validate_whole_project, whole_kinds
 
 
@@ -845,3 +845,150 @@ def test_r6_proxy_header_bundle_and_single_pass_sync(
         validate_whole_project(lit_proxy)
     with pytest.raises(ValueError, match="Proxy-Authorization"):
         installer.configure_mcp(lit_proxy, {})
+
+
+def test_r8_closing_nested_table_debt_and_peer_converter_ownership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agy_plugins
+    import debt
+    import debt_rules
+    import mcp_sync
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+
+    assert mcp_sync.claude_server_from_peer.__module__ == "mcp_sync"
+    assert mcp_sync.codex_server_from_peer.__module__ == "mcp_sync"
+    assert not hasattr(agy_plugins, "claude_server_from_peer")
+    assert not hasattr(agy_plugins, "codex_server_from_peer")
+
+    repo = tmp_path / "closing-env-debt"
+    init(repo)
+    write_json(
+        repo / ".mcp.json",
+        {
+            "mcpServers": {
+                "beta": {"command": "node", "args": ["script.js", "base"]},
+                "arr": {"command": "node", "args": ["script.js", "base"]},
+            }
+        },
+    )
+    (repo / ".codex").mkdir()
+    beta_nested = (
+        "mcp_servers = {\n"
+        '  beta = {\n    command = "node",\n    env = {\n      LOG_LEVEL = "info"\n'
+        '    }, args = [\n      "script.js",\n      "alpha"\n    ]\n  },\n'
+        '  arr = {\n    command = "node",\n    env_vars = [\n      "LOG_LEVEL"\n'
+        '    ], args = [\n      "script.js",\n      "alpha"\n    ]\n  }\n}\n'
+    )
+    try:
+        tomllib.loads(beta_nested)
+    except tomllib.TOMLDecodeError:
+        return
+    (repo / ".codex/config.toml").write_text(beta_nested, encoding="utf-8")
+    base = commit(repo, "closing nested table base").strip()
+    assert debt.record(repo, [], set(), {}) == 0
+    commit(repo, "record nested table debt")
+
+    for edited, expect_hit in (
+        (
+            beta_nested.replace('"info"', '"debug"').replace(
+                '"LOG_LEVEL"', '"TRACE_LEVEL"'
+            ),
+            False,
+        ),
+        (beta_nested.replace('"alpha"', '"gamma"'), True),
+    ):
+        (repo / ".codex/config.toml").write_text(edited, encoding="utf-8")
+        added = debt_rules.added_places(repo, base)
+        remaining = debt_rules.recorded_rules(
+            repo,
+            whole_kinds(repo),
+            {f: [(ln, "") for ln in sorted(ls)] for f, ls in added.items()},
+            base,
+            {".codex/config.toml"},
+        )
+        for name in ("beta", "arr"):
+            found = any(name in hit for _, hits in remaining for hit in hits)
+            assert found is expect_hit
+
+
+def test_r8_plugin_secret_never_recorded_and_strict_proxy_placeholders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import debt
+    import debt_rules
+
+    for var in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(var, raising=False)
+
+    repo = tmp_path / "plugin-secret-debt"
+    init(repo)
+    write_plugin(
+        repo,
+        "prox",
+        {
+            "prox": {
+                "url": "https://prox.example.test/mcp",
+                "headers": {"Proxy-Authorization": "Basic dXNlcjpwYXNz"},
+            },
+            "envsec": {
+                "command": "node",
+                "args": ["srv.js"],
+                "env": {"API_KEY": "literal-key"},
+            },
+        },
+    )
+    commit(repo, "tracked plugin secrets")
+    assert debt.record(repo, [], set(), {}) == 0
+    assert not (repo / "hard-eng.debt.json").exists()
+    with pytest.raises(ValueError, match="Proxy-Authorization"):
+        validate_whole_project(repo)
+
+    recorded = {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {},
+        "rules": {
+            "Antigravity plugin MCP": {
+                (
+                    ".agents/plugins/prox/mcp_config.json server `prox` embeds sensitive header "
+                    "`Proxy-Authorization`; never commit credentials in tracked MCP config"
+                ): 1
+            }
+        },
+    }
+    write_json(repo / "hard-eng.debt.json", recorded)
+    with pytest.raises(ValueError, match="Proxy-Authorization"):
+        validate_whole_project(repo)
+    assert not debt_rules.never_recorded(
+        "Antigravity plugin MCP",
+        '.agents/plugins/prox/mcp_config.json server `prox` sets "type"',
+    )
+
+    for idx, (hdr, allowed) in enumerate(
+        (
+            ("Basic $PROXY_AUTH", False),
+            ("Basic ${PROXY_USER}:${PROXY_PASSWORD}", False),
+            ("${PROXY_AUTH}", True),
+        )
+    ):
+        case = tmp_path / f"proxy-hdr-{idx}"
+        init(case)
+        write_plugin(
+            case,
+            "prox",
+            {
+                "prox": {
+                    "url": "https://prox.example.test/mcp",
+                    "headers": {"Proxy-Authorization": hdr},
+                }
+            },
+        )
+        commit(case, "proxy header placeholder")
+        if allowed:
+            validate_whole_project(case)
+        else:
+            with pytest.raises(ValueError, match="Proxy-Authorization"):
+                validate_whole_project(case)
