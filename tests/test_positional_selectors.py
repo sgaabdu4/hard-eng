@@ -392,6 +392,51 @@ def test_cypress_options_override_a_spread_content_property() -> None:
     assert _hits("tests/orders.cy.ts", spec) == []
 
 
+@pytest.mark.parametrize(
+    "setup",
+    [
+        (
+            'import { load } from "cheerio";\n'
+            "function attach(html: string) { return { $: load(html) }; }\n"
+            'const session = attach("<table></table>");\n'
+        ),
+        (
+            'import { load } from "cheerio";\n'
+            'import { remote } from "webdriverio";\n'
+            "const session = await remote(config);\n"
+            'it("checks the fixture", () => {\n'
+            'const session = { $: load("<table></table>") };\n'
+        ),
+    ],
+)
+def test_fixture_member_aliases_are_not_webdriverio_selectors(setup: str) -> None:
+    lookup = 'const $ = session.$;\n$("tr:nth-child(2)");\n'
+    suffix = "});\n" if "webdriverio" in setup else ""
+    assert _hits("test/specs/orders.spec.ts", setup + lookup + suffix) == []
+
+
+@pytest.mark.parametrize(
+    ("setup", "override"),
+    [
+        (
+            "function makeOverrides() { return { contains: { matchCase: false } }; }",
+            "...makeOverrides()",
+        ),
+        ('import { contains } from "./fixtures";', "contains"),
+    ],
+)
+def test_cypress_unknown_overrides_clear_spread_content(
+    setup: str, override: str
+) -> None:
+    spec = (
+        f"{setup}\n"
+        'const defaults = { contains: "Paid" };\n'
+        f"const settings = {{ ...defaults, {override} }};\n"
+        'cy.contains("li:nth-child(2)", settings.contains);\n'
+    )
+    assert _hits("tests/orders.cy.ts", spec) == []
+
+
 def test_loop_binding_covers_an_unbraced_conditional_body() -> None:
     spec = (
         'import { load } from "cheerio";\n'
