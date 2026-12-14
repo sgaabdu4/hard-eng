@@ -146,7 +146,7 @@ def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
 JSON_SCRUB_SUBS = _build_json_scrub_subs()
 SECRET_PATS = (
     re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^:/@\s'"]+:[^/@\s'"]+@[^\s'"><)\]]+"""),
-    re.compile(rf"(?i)\b{JSON_SECRET_KEY}\s*:\s*[^\r\n]+"),
+    re.compile(rf"(?i)\b{JSON_SECRET_KEY}[ \t]*:[^\r\n]*"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(
         secret_text.SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.IGNORECASE
