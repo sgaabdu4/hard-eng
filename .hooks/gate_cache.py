@@ -259,16 +259,9 @@ def pack_rules(body: bytes) -> str:
 
 
 def environment_identity(site: Path, python: str) -> str | None:
-    """A hash over the RECORD file of each installed package, which lists the hash of each of its files; None when the folder has none."""
-    try:
-        records = sorted(site.glob("*.dist-info/RECORD"))
-        if not records:
-            return None
-        return digest(
-            python, *((path.parent.name, file_digest(path)) for path in records)
-        )
-    except OSError:
-        return None
+    """A hash over the name and version of each installed package, not its file hashes: uv builds a package that has no wheel again from the same source with other bytes; None when the folder has none."""
+    packages = sorted(path.name for path in site.glob("*.dist-info"))
+    return digest(python, *packages) if packages else None
 
 
 def semgrep_tool(launcher: list[str], directory: Path) -> str | None:
