@@ -537,13 +537,31 @@ def _assert_round6_scrubbing_and_base_path() -> None:
     )
 
 
-def test_round6_scrubbing_ipv6_base_path_outage_partial_and_revert_fix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _assert_outage_refusal(
+    root: Path, base: str, monkeypatch: pytest.MonkeyPatch, declaration: str
 ) -> None:
     import plans
     import project_files
     from conftest import plan_document, ready_plan
     from test_nightly_e2e import _write_stub_forge
+
+    bin_dir = root.parent / "forge-offline"
+    _write_stub_forge(bin_dir, "gh", [], fail=True)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    project_files.NIGHTLY_CONFIGS.clear()
+    project_files.NIGHTLY_UNCONFIGURED[0] = None
+    (root / "PLAN.md").write_text(
+        ready_plan(plan_document()) + "\n" + declaration + "\n"
+    )
+    with pytest.raises(ValueError, match="could not check open"):
+        plans.validate_plans(root, base, "Ready")
+
+
+def test_round6_scrubbing_ipv6_base_path_outage_partial_and_revert_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    from conftest import plan_document, ready_plan
 
     _assert_round6_scrubbing_and_base_path()
 
@@ -556,17 +574,12 @@ def test_round6_scrubbing_ipv6_base_path_outage_partial_and_revert_fix(
     commit(root, "Bad base deploy")
     bad_sha = git(root, "rev-parse", "HEAD").strip()
 
-    fail_bin = tmp_path / "r6-fail"
-    _write_stub_forge(fail_bin, "gh", [], fail=True)
-    monkeypatch.setenv("PATH", f"{fail_bin}{os.pathsep}{os.environ.get('PATH', '')}")
-    project_files.NIGHTLY_CONFIGS.clear()
-    project_files.NIGHTLY_UNCONFIGURED[0] = None
-    (root / "PLAN.md").write_text(
-        ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: waiting for the "preview freeze" (#42)\n'
+    _assert_outage_refusal(
+        root,
+        bad_sha,
+        monkeypatch,
+        'Nightly E2E: N/A — user, this session: waiting for the "preview freeze" (#42)',
     )
-    with pytest.raises(ValueError, match="could not check open"):
-        plans.validate_plans(root, bad_sha, "Ready")
 
     open_bin = tmp_path / "r6-open"
     _stub_issues(open_bin, (42,))
@@ -900,9 +913,7 @@ def test_round7_scrubbing_filing_outage_partial_and_revert_subject(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import plans
-    import project_files
     from conftest import plan_document, ready_plan
-    from test_nightly_e2e import _write_stub_forge
 
     _assert_round7_scrubbing_and_filing(tmp_path, monkeypatch)
 
@@ -915,17 +926,12 @@ def test_round7_scrubbing_filing_outage_partial_and_revert_subject(
     commit(root, "Bad staging deploy")
     bad_sha = git(root, "rev-parse", "HEAD").strip()
 
-    fail_bin = tmp_path / "r7-fail"
-    _write_stub_forge(fail_bin, "gh", [], fail=True)
-    monkeypatch.setenv("PATH", f"{fail_bin}{os.pathsep}{os.environ.get('PATH', '')}")
-    project_files.NIGHTLY_CONFIGS.clear()
-    project_files.NIGHTLY_UNCONFIGURED[0] = None
-    (root / "PLAN.md").write_text(
-        ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: release status: "preview freeze"\n'
+    _assert_outage_refusal(
+        root,
+        bad_sha,
+        monkeypatch,
+        'Nightly E2E: N/A — user, this session: release status: "preview freeze"',
     )
-    with pytest.raises(ValueError, match="could not check open"):
-        plans.validate_plans(root, bad_sha, "Ready")
 
     open_bin = tmp_path / "r7-open"
     _stub_issues(open_bin, (42,))
