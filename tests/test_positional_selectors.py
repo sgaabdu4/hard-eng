@@ -161,6 +161,21 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         hit.split(" ")[0] for hit in _hits("tests/orders.cy.ts", cypress_global)
     ] == ["tests/orders.cy.ts:3"]
 
+    cypress_shared_label = (
+        'describe("orders", () => {\n'
+        '  it("checks row", () => {\n'
+        '    const label = "Paid";\n'
+        "    const cfg = { matchCase: false };\n"
+        '    cy.contains("td:nth-child(2)", label);\n'
+        '    cy.contains("li:nth-child(2)", cfg);\n'
+        "  });\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/orders_label.cy.ts", cypress_shared_label)
+    ] == ["tests/orders_label.cy.ts:5"]
+
     cheerio_unit = (
         'import { load } from "cheerio";\n'
         'const policy = load("<xml/>", { xml: true });\n'
@@ -182,6 +197,74 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     assert [
         hit.split(" ")[0] for hit in _hits("test/specs/mixed.spec.ts", wdio_cheerio)
     ] == ["test/specs/mixed.spec.ts:5"]
+
+    e2e_cheerio_load = (
+        'import { load } from "cheerio";\n'
+        'describe("orders", () => {\n'
+        '  it("opens", async () => {\n'
+        '    const doc = load("<div/>");\n'
+        "    void doc;\n"
+        "    await $('tr:nth-child(2)').click();\n"
+        "    await $('table').$('tr:nth-child(2)').click();\n"
+        "  });\n"
+        '  it("parses fixture html", () => {\n'
+        '    const $ = load("<div/>");\n'
+        "    $('tr:nth-child(2)');\n"
+        "  });\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/e2e/orders_cheerio.spec.ts", e2e_cheerio_load)
+    ] == [
+        "tests/e2e/orders_cheerio.spec.ts:6",
+        "tests/e2e/orders_cheerio.spec.ts:7",
+    ]
+
+    xml_local_dollars = (
+        "const xml = parse('<root/>');\n"
+        "const $$ = selector => xml.querySelectorAll(selector);\n"
+        '$$("invoice:nth-of-type(2)");\n'
+    )
+    assert _hits("tests/xml_output.test.ts", xml_local_dollars) == []
+
+    wdio_globals = (
+        'import { $, $$ } from "@wdio/globals";\n'
+        'test("rows", async () => {\n'
+        '  await $("tr:nth-child(2)").click();\n'
+        '  await $$("li:nth-child(3)");\n'
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("test/specs/globals.spec.ts", wdio_globals)
+    ] == [
+        "test/specs/globals.spec.ts:3",
+        "test/specs/globals.spec.ts:4",
+    ]
+
+    commented_js_selector = (
+        'import { test } from "@playwright/test";\n'
+        'test("rows", async ({ page }) => {\n'
+        "  await page.click(\n"
+        "    `li:nth-child(\n"
+        "      ${\n"
+        "        // skip overview\n"
+        "        rowIndex + 1\n"
+        "      }\n"
+        "    )`\n"
+        "  );\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/e2e/commented_js.spec.ts", commented_js_selector)
+    ] == [
+        "tests/e2e/commented_js.spec.ts:4",
+        "tests/e2e/commented_js.spec.ts:5",
+        "tests/e2e/commented_js.spec.ts:7",
+        "tests/e2e/commented_js.spec.ts:8",
+        "tests/e2e/commented_js.spec.ts:9",
+    ]
 
     jquery_unit = (
         'import { JSDOM } from "jsdom";\n'
@@ -208,6 +291,19 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         "});\n"
     )
     assert _hits("tests/e2e/clean.spec.ts", clean_pw) == []
+    assert "positional_selectors" not in sys.modules
+
+    sys.modules.pop("positional_selectors", None)
+    clean_xpath_attr = (
+        'import { test } from "@playwright/test";\n'
+        "// keep stable locators only\n"
+        "const items = [1, 2];\n"
+        'test("ok", async ({ page }) => {\n'
+        '  await page.locator("[data-xpath]").click();\n'
+        "  await page.evaluate(() => items[0]);\n"
+        "});\n"
+    )
+    assert _hits("tests/e2e/clean_xpath_attr.spec.ts", clean_xpath_attr) == []
     assert "positional_selectors" not in sys.modules
 
 
@@ -257,6 +353,34 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     dom_eval = "document.evaluate(\n  `\n//tr[2]`,\n  document, null, 0, null\n);\n"
     assert [hit.split(" ")[0] for hit in _hits("tests/e2e/eval.spec.ts", dom_eval)] == [
         "tests/e2e/eval.spec.ts:3"
+    ]
+
+    rel_dom_eval = (
+        'import { test } from "@playwright/test";\n'
+        'test("table", async ({ page }) => {\n'
+        "  await page.evaluate((table) =>\n"
+        '    document.evaluate("./tbody/tr[2]", table, null, 0, null),\n'
+        "  );\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("tests/e2e/rel_eval.spec.ts", rel_dom_eval)
+    ] == ["tests/e2e/rel_eval.spec.ts:4"]
+
+    py_commented_xpath = (
+        "def test_table(page) -> None:\n"
+        "    page.locator(\n"
+        '        "xpath=//tr["\n'
+        "        # Skip the overview row\n"
+        '        "2]"\n'
+        "    ).click()\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/e2e/test_commented_xpath.py", py_commented_xpath)
+    ] == [
+        "tests/e2e/test_commented_xpath.py:3",
+        "tests/e2e/test_commented_xpath.py:5",
     ]
 
     rel_literal = (
@@ -371,6 +495,26 @@ def test_coordinate_clicks_fail_and_semantic_locators_pass() -> None:
     assert [
         hit.split(" ")[0] for hit in _hits("tests/test_canvas.py", fixture_mouse)
     ] == ["tests/test_canvas.py:2"]
+
+    multiline_comment_click = (
+        'import { test } from "@playwright/test";\n'
+        'test("click", async ({ page }) => {\n'
+        "  await page.mouse.click(\n"
+        "    canvasLeft + /*\n"
+        "      offset from left\n"
+        "    */ 120,\n"
+        "    45,\n"
+        "  );\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/e2e/multiline_comment.spec.ts", multiline_comment_click)
+    ] == [
+        "tests/e2e/multiline_comment.spec.ts:4",
+        "tests/e2e/multiline_comment.spec.ts:6",
+        "tests/e2e/multiline_comment.spec.ts:7",
+    ]
 
     ui_dart = (
         "import 'package:flutter_test/flutter_test.dart';\n"
