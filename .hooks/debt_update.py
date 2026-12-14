@@ -566,14 +566,77 @@ def judge_update(
     return 0
 
 
-def env_blocking_finding(hit: str) -> bool:
-    """True when an HE-ENV-CONFIG line must be fixed on a companion env branch rather than recorded as untouched base debt."""
-    from debt_rules import never_recorded
-    from env_config import ENV_DIR
+STALE_ENV_CHECK = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import debt_update
+check = getattr(debt_update, "stale_env_record", None)
+if check is None:
+    sys.exit(0)
+sys.exit(2 if check(Path(sys.argv[2]), sys.argv[3], sys.stdin.read(), sys.argv[4]) else 0)
+"""
 
-    return hit.startswith(
-        (f"{ENV_DIR}/", f"{ENV_DIR}:", "hard-eng.gates.json:")
-    ) or never_recorded("HE-ENV-CONFIG", hit)
+
+def _run_stale_env_check(
+    tree: Path, root: Path, branch: str, text: str, base: str
+) -> bool | None:
+    if not (tree / ".hooks/debt_update.py").is_file():
+        return stale_env_record(root, branch, text, base)
+    from tool_setup import yaml_python
+
+    try:
+        done = subprocess.run(
+            yaml_python(
+                "-I",
+                "-c",
+                STALE_ENV_CHECK,
+                str(tree / ".hooks"),
+                str(root),
+                branch,
+                base,
+            ),
+            cwd=tree,
+            input=text,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            f"Checking whether {DEBT_FILE} on {branch} needs a rescan timed out; it was not pushed."
+        )
+        return None
+    if done.returncode in {0, 2}:
+        return done.returncode == 2
+    shown = (done.stderr or done.stdout).strip()
+    if shown.startswith("Traceback"):
+        shown = shown.splitlines()[-1]
+    print(
+        f"Checking whether {DEBT_FILE} on {branch} needs a rescan failed "
+        f"({shown or f'exit {done.returncode}'}); it was not pushed."
+    )
+    return None
+
+
+def needs_env_rescan(
+    root: Path,
+    branch: str,
+    text: str,
+    base: str | None,
+    worktree: Path | None,
+    dirty: bool,
+) -> bool | None:
+    """Run the candidate release's `stale_env_record` on `branch`; None when the check errored."""
+    if base is None or '"HE-ENV-CONFIG"' not in text:
+        return False
+    if worktree is not None and not dirty:
+        return _run_stale_env_check(worktree, root, branch, text, base)
+    from debt_rules import _base_tree
+
+    with _base_tree(root, branch) as probe:
+        return _run_stale_env_check(probe, root, branch, text, base)
 
 
 def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
@@ -581,6 +644,7 @@ def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
     import json
 
     from debt import parse
+    from debt_rules import env_blocking_finding
 
     if '"HE-ENV-CONFIG"' not in text:
         return False

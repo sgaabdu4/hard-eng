@@ -929,3 +929,4 @@ def test_quick_check_skips_debt_update_import_without_env_debt(
     monkeypatch.setattr(builtins, "__import__", track_import)
     debt.require_shrink(project, main, full=False)
     assert "debt_update" not in imported
+    assert "debt_rules" not in imported

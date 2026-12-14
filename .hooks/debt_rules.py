@@ -3,6 +3,8 @@
 import os
 import subprocess
 from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -281,8 +283,9 @@ def known_rule_lines(
     return {key: found for key, found in rules.items() if found}, refused, notes
 
 
-def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
-    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself. The tree goes into a scratch repository that borrows this one's objects: a sandbox may forbid writes to `.git/worktrees`."""
+@contextmanager
+def _base_tree(root: Path, base: str) -> Generator[Path]:
+    """Check out `base` in a scratch repository borrowing `root`'s objects: a sandbox may forbid writes to `.git/worktrees`."""
     import tempfile
 
     from plans import _git_output
@@ -304,7 +307,75 @@ def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
             ["checkout-index", "--all", "--quiet"],
         ):
             subprocess.run([*git, *step], capture_output=True, check=True)
+        yield tree
+
+
+def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
+    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself."""
+    with _base_tree(root, base) as tree:
         return rule_lines(tree, None)
+
+
+def env_blocking_finding(hit: str) -> bool:
+    """True when an HE-ENV-CONFIG line must be fixed on a companion env branch rather than recorded as untouched base debt."""
+    from env_config import ENV_DIR
+
+    return hit.startswith(
+        (f"{ENV_DIR}/", f"{ENV_DIR}:", "hard-eng.gates.json:")
+    ) or never_recorded("HE-ENV-CONFIG", hit)
+
+
+def _env_rule_counts(hits: list[str]) -> Counter[str]:
+    found: Counter[str] = Counter()
+    for hit in hits:
+        line, count, _ = old_count(hit, {})
+        found[rule_form(line)] += count
+    return found
+
+
+def base_env_counts(root: Path, base: str) -> Counter[str]:
+    """Normalized non-blocking HE-ENV-CONFIG findings already present on `base`."""
+    from project_files import keep
+
+    def scan() -> Counter[str]:
+        from env_config import env_config_findings
+
+        with _base_tree(root, base) as tree:
+            return _env_rule_counts(
+                [
+                    hit
+                    for hit in env_config_findings(tree)
+                    if not env_blocking_finding(hit)
+                ]
+            )
+
+    return keep("references", ("base_env_counts", str(root), base), scan)
+
+
+def clean_env_fix(
+    root: Path, base: str, record: Record, *, check_disk: bool = True
+) -> bool:
+    """Whether a companion pre-debt env branch carries only pre-existing base HE-ENV-CONFIG debt."""
+    recorded = record.rules.get("HE-ENV-CONFIG")
+    if recorded and any(env_blocking_finding(hit) for hit in recorded):
+        return False
+    if not check_disk:
+        return True
+    from env_config import env_config_findings
+
+    live = env_config_findings(root)
+    if any(env_blocking_finding(hit) for hit in live):
+        return False
+    recorded_counts = (
+        Counter(rule_form(line) for line in recorded.elements())
+        if recorded
+        else Counter()
+    )
+    live_counts = _env_rule_counts(live)
+    if not recorded_counts and not live_counts:
+        return True
+    allowed = base_env_counts(root, base)
+    return not (recorded_counts - allowed) and not (live_counts - allowed)
 
 
 def ordered_findings(
