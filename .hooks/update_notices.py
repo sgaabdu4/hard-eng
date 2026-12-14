@@ -273,29 +273,27 @@ def _required_checks(tree: Path, tip: str) -> list[str]:
     return sorted(checks)
 
 
-def _companion_env_paths(tree: Path, tip: str, non_debt: set[str]) -> set[str] | None:
+def _classify_update_tree(
+    tree: Path, tip: str, non_debt: set[str]
+) -> tuple[tuple[str, str, set[str]], set[str]] | None:
     import debt
     import debt_change
     import update_drops
 
-    kind = debt_change.first_record_kind(tree, tip)
+    kind, proven, companion = debt_change.classify_first_record(tree, tip, non_debt)
+    if proven is None:
+        return None
     if kind == "sole":
-        return set()
+        return proven, set()
     if kind != "env" or debt.base_record(tree, tip) is not None:
         return None
-    from env_config import env_json_files
-    from plans import is_plan_path
-
-    companion = set(env_json_files(sorted(non_debt))) | {
-        name for name in non_debt if is_plan_path(Path(name))
-    }
     allowed_modes = update_drops.REGULAR_MODES | {None}
     if any(
         update_drops.git_blob_mode(tree, "HEAD", path) not in allowed_modes
         for path in companion
     ):
         return None
-    return companion
+    return proven, companion
 
 
 def _companion_env_clean(tree: Path, tip: str) -> bool:
@@ -310,7 +308,6 @@ def _companion_env_clean(tree: Path, tip: str) -> bool:
 def _verified_update_tree(
     root: Path, tip: str, head_sha: str, is_gitlab: bool
 ) -> tuple[str, str, list[str], tuple[frozenset[str], frozenset[str]] | None] | None:
-    import debt_change
     from gate_config import DEBT_FILE
     from shipping import _sha
     from update_pr import fetch_update_branch, git_lines, holds
@@ -332,13 +329,11 @@ def _verified_update_tree(
     if not changed or not (non_debt := changed - {DEBT_FILE}):
         return None
     with candidate_worktree(root, head, hooks=False) as tree:
-        companion = _companion_env_paths(tree, tip, non_debt)
-        if companion is None:
+        classified = _classify_update_tree(tree, tip, non_debt)
+        if classified is None:
             return None
+        proven, companion = classified
         update_paths = non_debt - companion
-        proven = debt_change.verified_update(tree, tip, update_paths)
-        if proven is None:
-            return None
         rev_update, base_rev, deleted_refs = proven
         if (
             base_rev != rev_base
