@@ -26,7 +26,26 @@ GEOMETRY_RULES = (
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const firstChars = (text) => Array.from(text.slice(0, 60)).slice(0, 30).join("");
-const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n && hide(n) === n ? `[name="${n}"]` : ""); };
+const selectorOf = (el) => { const n = el.getAttribute("name"); return el.tagName.toLowerCase() + (n ? `[name="${n}"]` : ""); };
+const info = new Map(), idxMemo = new Map(), pathMemo = new Map();
+const childIndex = (n) => {
+  const hit = info.get(n)?.i || idxMemo.get(n);
+  if (hit) return hit;
+  const trail = [];
+  let p = n, i = 0;
+  while (p && !(i = info.get(p)?.i || idxMemo.get(p) || 0)) { trail.push(p); p = p.previousElementSibling; }
+  for (let j = trail.length - 1; j >= 0; j--) idxMemo.set(trail[j], ++i);
+  return i;
+};
+const pathOf = (el) => {
+  if (!el.parentElement) return el.localName;
+  let hit = pathMemo.get(el);
+  if (hit === undefined) {
+    hit = `${pathOf(el.parentElement)} > ${el.localName}:nth-child(${childIndex(el)})`;
+    pathMemo.set(el, hit);
+  }
+  return hit;
+};
 const shownOf = memo(shown);
 const visible = (el) => !decorated(el) && shownOf(el);
 const tapBox = (el) => {
@@ -51,20 +70,7 @@ const gist = (el) => {
   return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
 const NON_BOX = new Set(["SCRIPT", "STYLE", "LINK", "META", "TEMPLATE", "NOSCRIPT", "BR", "WBR", "OPTION", "OPTGROUP", "COL", "COLGROUP", "SOURCE", "TRACK", "PARAM", "AREA", "DEFS", "TITLE", "DESC", "METADATA", "LINEARGRADIENT", "RADIALGRADIENT", "STOP", "PATTERN", "CLIPPATH", "MASK", "FILTER", "SYMBOL", "MARKER", "ANIMATE", "ANIMATETRANSFORM", "SET", "VIEW"]);
-const els = [], skipped = [], skippedByEl = new Map();
-const ownPath = (el) => {
-  const parts = [];
-  for (let n = el; n.parentElement; n = n.parentElement) {
-    let i = 1;
-    for (let p = n.previousElementSibling; p; p = p.previousElementSibling) i++;
-    parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${i})`);
-  }
-  return "html > " + parts.join(" > ");
-};
-const locateOf = (el) => {
-  const tag = el.tagName.toLowerCase(), n = el.getAttribute("name");
-  return n && hide(n) === n && document.getElementsByName(n).length === 1 ? `${tag}[name="${n}"]` : ownPath(el);
-};
+const els = [], skipped = [], domSkips = [], skippedByEl = new Map();
 const pairPx = (a, b, limit) => {
   for (const scale of [1, 10, 100]) {
     const ix = Math.round(a * scale), iy = Math.round(b * scale);
@@ -81,7 +87,7 @@ const noteSkip = (el, why) => {
     }
     return;
   }
-  const item = { at: gist(el), selector: ownPath(el), why };
+  const item = { at: gist(el), selector: pathOf(el), why };
   skippedByEl.set(el, { item, reasons: [why] });
   skipped.push(item);
 };
@@ -110,11 +116,10 @@ for (const el of document.body.querySelectorAll("*")) {
   if (shownOf(el)) els.push(el);
   else {
     const why = skipReason(el);
-    if (why) noteSkip(el, why);
+    if (why) domSkips.push([el, why]);
   }
 }
-const info = new Map();
-for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect() });
+for (const el of els) info.set(el, { s: getComputedStyle(el), b: el.getBoundingClientRect(), i: 0 });
 const px1 = (v) => Math.round(v * 10) / 10;
 const near = (list, v) => list.some((x) => Math.abs(x - v) <= LIMITS.scale_px);
 const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]));
@@ -149,7 +154,18 @@ for (const el of els) {
 }
 const NONE = [];
 const kids = new Map();
-for (const el of [document.body, ...els]) kids.set(el, el.childElementCount ? [...el.children].filter((c) => info.has(c)) : NONE);
+for (const el of [document.body, ...els]) {
+  if (!el.childElementCount) { kids.set(el, NONE); continue; }
+  const own = [];
+  let i = 0;
+  for (const c of el.children) {
+    i++;
+    const entry = info.get(c);
+    if (entry) { entry.i = i; own.push(c); }
+  }
+  kids.set(el, own);
+}
+for (const [el, why] of domSkips) noteSkip(el, why);
 const repeated = [];
 for (const [parent, own] of kids) {
   const bySign = new Map();
@@ -247,7 +263,7 @@ const fullBleed = (el) => {
 const once = new Set();
 const report = (item, keyItem = item) => {
   const key = JSON.stringify(keyItem);
-  if (!once.has(key)) { once.add(key); found.push(item); }
+  if (!once.has(key)) { once.add(key); found.push(typeof item === "function" ? item() : item); }
 };
 """
 SHAPE_JS = r"""if (SCALE.rounded.length) {

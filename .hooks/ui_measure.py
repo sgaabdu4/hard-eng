@@ -680,11 +680,6 @@ const backed = (el) => {
     return /^(IMG|VIDEO|CANVAS|SVG|PICTURE)$/i.test(o.tagName) || opaque(s.backgroundColor) || s.backgroundImage !== "none";
   });
 };
-const pathOf = (el) => {
-  const parts = [];
-  for (let n = el; n.parentElement; n = n.parentElement) parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
-  return "html > " + parts.join(" > ");
-};
 const textFacts = new Map();
 const textNames = new Map();
 for (const el of texts) textNames.set(factName(el), (textNames.get(factName(el)) || 0) + 1);
