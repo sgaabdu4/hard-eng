@@ -274,9 +274,13 @@ def plan_first(
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
     for path, ref in {ref for refs in plans.values() for ref in refs}:
+        if not full:
+            if (index := first(branch.commits, path, _test_line(ref))) is not None:
+                added[f"{path}::{ref}"] = index
+            continue
         leaf = ref.rsplit("::", 1)[-1].split("[", 1)[0]
         if (
-            index := _first_test_commit(branch, _norm_path(path), leaf, ref, full=full)
+            index := _first_test_commit(branch, _norm_path(path), leaf, ref, full=True)
         ) is not None:
             added[f"{path}::{ref}"] = index
     naming = {
@@ -576,29 +580,21 @@ def ordered_rows(
     keep_file: Callable[[str], str | None] | None = None,
     full: bool = True,
 ) -> OrderedRows:
+    if full:
+        from test_boundaries import full_ordered_rows
+
+        return full_ordered_rows(sections, label, keep_file)
     found: list[OrderedRow] = []
     bad = False
-    keep = keep_file or (
-        lambda word: _norm_path(word) if word and not word.isspace() else None
-    )
     for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
         if not rest.strip().startswith(label):
             continue
-        if full:
-            from test_boundaries import row_references
-
-            tests = row_references(rest)
-        else:
-            tests = [(_norm_path(p), name, name) for p, name in line_references(rest)]
-        files = frozenset(
-            norm
-            for word in rest.split("`")[1::2]
-            if "::" not in word and (norm := keep(word)) is not None
-        )
-        if not tests or not files:
+        raw_tests = line_references(rest)
+        files = frozenset(word for word in rest.split("`")[1::2] if "::" not in word)
+        if not raw_tests or not files:
             bad = True
             continue
-        found += [(path, leaf, node, files) for path, leaf, node in tests]
+        found += [(path, name, name, files) for path, name in raw_tests]
     return found, bad
 
 

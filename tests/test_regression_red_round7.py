@@ -13,9 +13,8 @@ from test_plan_order import commit, git, write
 
 
 def test_r7_gate_passed_record_and_marker_split_ownership(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import gate_schedule
     import regression_red
     from test_regression_red import _fix_plan, _python_group
 
@@ -43,7 +42,21 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
     write(repository, "pkg.py", "def tax(x):\n    return x\n")
     commit(repository, "fix")
 
-    monkeypatch.setattr(gate_schedule, "PASSED_TESTS", [], raising=False)
+    import plan_order
+    from project_files import keeping
+
+    lock_gate = cast(
+        Gate,
+        {"name": "dependencies-locked", "role": "lockfiles", "command": ["uv", "sync"]},
+    )
+    grp_lock = cast(
+        Group,
+        {
+            "path": ".",
+            "language": "python",
+            "checks": [lock_gate, _python_group()["checks"][0]],
+        },
+    )
     called: list[str] = []
 
     def fake_run_group(*_args: object) -> list[str]:
@@ -51,16 +64,21 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
         return []
 
     monkeypatch.setattr(regression_red, "_run_group", fake_run_group)
-    assert (
-        regression_red.check_regressions(repository, base, [_python_group()], [], None)
-        is False
-    )
+    with keeping("references"):
+        plan_order.order_problem(repository, base)
+        assert (
+            regression_red.check_regressions(
+                repository, base, [grp_lock], ["./dependencies-locked"], None
+            )
+            is False
+        )
     assert called == []
 
-    root = tmp_path / "mroot"
-    (root / "tests").mkdir(parents=True)
-    (root / "tests/test_split.py").write_text(
-        "import pytest\n\n@pytest.mark.integration\ndef test_int():\n    assert True\n"
+    (repository / "unit.xml").write_text(
+        '<testsuite><testcase classname="tests.test_tax" name="test_other"/></testsuite>\n'
+    )
+    (repository / "int.xml").write_text(
+        '<testsuite><testcase classname="tests.test_tax" name="test_int"/></testsuite>\n'
     )
     u_gate = cast(
         Gate,
@@ -72,6 +90,7 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
                 "-c",
                 f"APP_ENV=unit {sys.executable} -m pytest -m unit tests",
             ],
+            "report": {"type": "python-tests", "tests": "unit.xml"},
         },
     )
     i_gate = cast(
@@ -84,13 +103,22 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
                 "-c",
                 f"APP_ENV=integration {sys.executable} -m pytest -m integration tests",
             ],
+            "report": {"type": "python-tests", "tests": "int.xml"},
         },
     )
     grp = cast(Group, {"path": ".", "language": "python", "checks": [u_gate, i_gate]})
-    owned = regression_red._owner_for(
-        "tests/test_split.py", [(grp, u_gate), (grp, i_gate)], root, "test_int"
-    )
-    assert owned is not None and owned[1]["name"] == "integration"
+    with keeping("references"):
+        plan_order.order_problem(repository, base)
+        targets = regression_red._targets(
+            repository,
+            base,
+            [grp],
+            ["./unit"],
+            None,
+            {"./integration": False},
+            None,
+        )
+    assert len(targets) == 1 and targets[0].gate["name"] == "integration"
 
 
 def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(

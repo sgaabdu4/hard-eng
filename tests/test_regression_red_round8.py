@@ -66,7 +66,9 @@ def test_r8_shard_membership_and_per_row_exclusions(
     write(repository, "tests/helpers.py", "def make() -> int:\n    return 2\n")
     commit(repository, "fix both")
 
+    import plan_order
     import shards
+    from project_files import keeping
 
     shard1_dir = shards.shard_folder(repository, "1", grp1)
     shard1_dir.mkdir(parents=True, exist_ok=True)
@@ -84,30 +86,32 @@ def test_r8_shard_membership_and_per_row_exclusions(
         return []
 
     monkeypatch.setattr(regression_red, "_run_group", fake_group)
-    regression_red.regression_red_problems(
-        repository, base, [grp1], shard="1", ran={"./tests@shard": False}
-    )
-    assert [p for p, _ in seen_targets] == ["tests/test_a.py"]
+    with keeping("references"):
+        plan_order.order_problem(repository, base)
+        regression_red.regression_red_problems(
+            repository, base, [grp1], shard="1", ran={"./tests@shard": False}
+        )
+        assert [p for p, _ in seen_targets] == ["tests/test_a.py"]
 
-    seen_targets.clear()
-    regression_red.regression_red_problems(
-        repository, base, [grp2], shard="2", ran={"./tests@shard": False}
-    )
-    assert [p for p, _ in seen_targets] == ["tests/test_b.py"]
+        seen_targets.clear()
+        regression_red.regression_red_problems(
+            repository, base, [grp2], shard="2", ran={"./tests@shard": False}
+        )
+        assert [p for p, _ in seen_targets] == ["tests/test_b.py"]
 
-    groups_seen: list[list[str]] = []
+        groups_seen: list[list[str]] = []
 
-    def capture_groups(
-        _r: Path, _pre: str, items: list[regression_red.Target], _t: float
-    ) -> list[str]:
-        groups_seen.append([it.path for it in items])
-        return []
+        def capture_groups(
+            _r: Path, _pre: str, items: list[regression_red.Target], _t: float
+        ) -> list[str]:
+            groups_seen.append([it.path for it in items])
+            return []
 
-    monkeypatch.setattr(regression_red, "_run_group", capture_groups)
-    regression_red.regression_red_problems(
-        repository, base, [_python_group(".")], ran={"./tests": False}
-    )
-    assert len(groups_seen) == 2
+        monkeypatch.setattr(regression_red, "_run_group", capture_groups)
+        regression_red.regression_red_problems(
+            repository, base, [_python_group(".")], ran={"./tests": False}
+        )
+        assert len(groups_seen) == 2
 
 
 def test_r8_probe_eligibility_cleanups_and_branch_cache_zero_push_probe(
@@ -145,26 +149,16 @@ def test_r8_probe_eligibility_cleanups_and_branch_cache_zero_push_probe(
     write(repository, "app.py", "def val() -> int:\n    return 1\n")
     commit(repository, "fix")
 
-    probed: list[str] = []
+    import regression_reports
 
-    def forbid_probe(*_a: object) -> bool | None:
-        probed.append("probed")
-        return True
-
-    monkeypatch.setattr(regression_red, "pytest_selects_test", forbid_probe)
+    assert not hasattr(regression_commands, "pytest_selects_test")
     assert (
         regression_red.regression_red_problems(repository, base, [both], ran={}) == []
     )
-    assert probed == []
     assert not hasattr(regression_commands, "bun_invocation")
     assert not hasattr(regression_commands, "sync_xcode_test_sources")
     assert (
-        regression_red._judge_outcome(
-            "python",
-            1,
-            "1 failed\n",
-            regression_red.Target("t.py", "t", "t", frozenset(), base, both, u_g),
-        )
+        regression_reports.judge_outcome("python", 1, "1 failed\n", "t.py", "t", base)
         is not None
     )
     monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/x")
@@ -188,10 +182,13 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
     )
     commit(repository, "retail test")
     base = git(repository, "rev-parse", "HEAD")
+    from test_plan_order import ROW
+    from test_plan_order import plan as plan_doc
+
     write(
         repository,
         "features/w/PLAN.md",
-        "# Plan\n## Acceptance\n- [ ] `tests/test_cls.py::TestWholesale::test_tax`\n",
+        plan_doc().replace(ROW, "- [ ] `tests/test_cls.py::TestWholesale::test_tax`"),
     )
     commit(repository, "wholesale plan first")
     write(
@@ -204,6 +201,9 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
     found = plan_order.judged(
         repository, {"features/w/PLAN.md", "tests/test_cls.py"}, read_pins=True
     )
+    assert found.plans == {
+        "features/w/PLAN.md": [("tests/test_cls.py", "TestWholesale::test_tax")]
+    }
     branch = plan_order.Branch(
         repository,
         base,

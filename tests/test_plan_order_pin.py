@@ -194,6 +194,14 @@ def test_grouped_concurrent_braces_spaces_and_no_before_update_on_pin(
     plan_order.order_problem(repository, base)
 
 
+def _ordered_candidates(root: Path, point: str) -> list[plan_order.RegressionCandidate]:
+    from project_files import keeping
+
+    with keeping("references"):
+        plan_order.order_problem(root, point)
+        return regression_red.regression_candidates(root, point)
+
+
 def test_full_pytest_identity_for_param_and_class_and_push_skips_blob_reads(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -222,7 +230,7 @@ def test_full_pytest_identity_for_param_and_class_and_push_skips_blob_reads(
     commit(repository, "add zero param before fix")
     write(repository, FIX, "TOTAL = 1\n")
     fix_sha = commit(repository, "fix zero")
-    candidates = regression_red.regression_candidates(repository, base)
+    candidates = _ordered_candidates(repository, base)
     assert [(c.path, c.node, c.fix_sha) for c in candidates] == [
         (TEST, "test_total[zero]", fix_sha)
     ]
@@ -336,7 +344,7 @@ def test_implicit_param_regex_brace_dart_template_and_rust_attr_stack(
     commit(repository, "add (0, 0) case")
     write(repository, FIX, "TOTAL = 1\n")
     fix_sha = commit(repository, "fix implicit case")
-    candidates = regression_red.regression_candidates(repository, base)
+    candidates = _ordered_candidates(repository, base)
     assert [(c.path, c.node, c.fix_sha) for c in candidates] == [
         (TEST, "test_total[0-0]", fix_sha)
     ]
@@ -448,7 +456,7 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
     commit(repository, "add (0, 0) to CASES")
     write(repository, FIX, "TOTAL = 1\n")
     fix_sha = commit(repository, "fix cases")
-    cands = regression_red.regression_candidates(repository, base)
+    cands = _ordered_candidates(repository, base)
     assert [(c.path, c.node, c.fix_sha) for c in cands] == [
         (TEST, "test_total[0-0]", fix_sha)
     ]
@@ -557,7 +565,7 @@ def test_round6_template_vs_literal_class_cases_and_multiline_class_setup(
     commit(repository, "add (0, 0) to class CASES")
     write(repository, FIX, "TOTAL = 1\n")
     fix_sha = commit(repository, "fix cls cases")
-    cands = regression_red.regression_candidates(repository, base)
+    cands = _ordered_candidates(repository, base)
     assert [(c.path, c.node, c.fix_sha) for c in cands] == [
         (TEST, "TestTotals::test_total[0-0]", fix_sha)
     ]

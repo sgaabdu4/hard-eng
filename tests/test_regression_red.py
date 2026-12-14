@@ -113,6 +113,22 @@ def _setup_calc_fix(
     return base, pre_fix
 
 
+def _ordered_red(
+    root: Path,
+    base: str,
+    groups: list[Group],
+    failed_gates: list[str] | None = None,
+    *,
+    shard: str | None = None,
+    ran: dict[str, bool] = RAN_ROOT,
+) -> list[str]:
+    with project_files.keeping("references"):
+        plan_order.order_problem(root, base)
+        return regression_red.regression_red_problems(
+            root, base, groups, failed_gates or [], shard=shard, ran=ran
+        )
+
+
 def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,38 +138,26 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         "def total(x: int) -> int:\n    return x * 2\n",
     )
     groups = [_python_group()]
-    problems = regression_red.regression_red_problems(
-        repository, base, groups, ran=RAN_ROOT
-    )
+    problems = _ordered_red(repository, base, groups, ran=RAN_ROOT)
     assert problems == [
         f"`tests/test_calc.py::test_tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
     assert (
-        regression_red.regression_red_problems(
-            repository, base, groups, failed_gates=["./tests"], ran={"./tests": True}
-        )
-        == []
+        _ordered_red(repository, base, groups, ["./tests"], ran={"./tests": True}) == []
     )
     assert (
-        regression_red.regression_red_problems(
+        _ordered_red(
             repository,
             base,
             [_python_group(part="1")],
-            failed_gates=["./tests@shard"],
+            ["./tests@shard"],
             shard="1",
             ran={"./tests@shard": True},
         )
         == []
     )
-    assert (
-        regression_red.regression_red_problems(repository, base, groups, ran={}) == []
-    )
-    assert (
-        regression_red.regression_red_problems(
-            repository, base, groups, ran={"./tests@related": False}
-        )
-        == []
-    )
+    assert _ordered_red(repository, base, groups, ran={}) == []
+    assert _ordered_red(repository, base, groups, ran={"./tests@related": False}) == []
     nested = [_python_group("."), _python_group("sub")]
     write(
         repository,
@@ -174,11 +178,11 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     write(repository, "sub/src/m.py", "V = 1\n")
     commit(repository, "sub fix")
     assert (
-        regression_red.regression_red_problems(
+        _ordered_red(
             repository,
             sub_base,
             nested,
-            failed_gates=["sub/tests"],
+            ["sub/tests"],
             ran={"./tests": False, "sub/tests": True},
         )
         == []
@@ -205,9 +209,7 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     commit(repository, "param fix")
     ran_cmds: list[list[str]] = []
     _wrap_run_in_group(monkeypatch, lambda cmd, _cwd: ran_cmds.append(cmd))
-    param_problems = regression_red.regression_red_problems(
-        repository, base, groups, ran=RAN_ROOT
-    )
+    param_problems = _ordered_red(repository, base, groups, ran=RAN_ROOT)
     assert param_problems == [
         f"`tests/test_calc.py::test_total` passes on the code before the fix at `{param_pre[:12]}`; it does not reproduce the bug."
     ]
@@ -320,12 +322,7 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
     commit(repository, "failing helper test")
     write(repository, "tests/helper.py", "def value() -> int:\n    return 1\n")
     commit(repository, "fix helper")
-    assert (
-        regression_red.regression_red_problems(
-            repository, base2, [_python_group()], ran=RAN_ROOT
-        )
-        == []
-    )
+    assert _ordered_red(repository, base2, [_python_group()], ran=RAN_ROOT) == []
 
     fake_pytest = repository.parent / "pytest"
     fake_pytest.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
@@ -336,9 +333,7 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
         "hard-eng.gates.json",
         json.dumps({"packages": bad_runner, "shared": []}),
     )
-    incomplete = regression_red.regression_red_problems(
-        repository, base2, bad_runner, ran=RAN_ROOT
-    )
+    incomplete = _ordered_red(repository, base2, bad_runner, ran=RAN_ROOT)
     assert len(incomplete) == 1 and "did not run and fail" in incomplete[0]
 
     write(
@@ -352,9 +347,7 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
         "from nonexistent_module_xyz import nope\ndef test_helper_value() -> None:\n    assert nope\n",
     )
     commit(repository, "broken collection import")
-    coll = regression_red.regression_red_problems(
-        repository, base2, [_python_group()], ran=RAN_ROOT
-    )
+    coll = _ordered_red(repository, base2, [_python_group()], ran=RAN_ROOT)
     assert len(coll) == 1 and "did not run and fail" in coll[0]
     assert len(_worktrees(repository)) == 1
 
@@ -480,8 +473,10 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "testTax",
     )
     assert spm_built is not None
-    assert spm_built[0][-3:] == [
+    assert spm_built[0][-5:] == [
         "test",
+        "--skip-update",
+        "--disable-automatic-resolution",
         "--filter",
         r"(^|\.)CartTaxTests/testTax(\(\))?$",
     ]
@@ -647,9 +642,7 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "hard-eng.gates.json",
         json.dumps({"packages": groups, "shared": []}),
     )
-    assert regression_red.regression_red_problems(
-        repository, base, groups, ran=RAN_ROOT
-    ) == [
+    assert _ordered_red(repository, base, groups, ran=RAN_ROOT) == [
         f"`tests/calc.test.ts::cart > adds tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
     write(
@@ -662,10 +655,7 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "});\n",
     )
     commit(repository, "real bun workspace regression test")
-    assert (
-        regression_red.regression_red_problems(repository, base, groups, ran=RAN_ROOT)
-        == []
-    )
+    assert _ordered_red(repository, base, groups, ran=RAN_ROOT) == []
     assert len(_worktrees(repository)) == 1
 
 
@@ -706,10 +696,9 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
         failed_gates: list[str],
         *,
         shard: str | None = None,
-        ran: dict[str, bool] | None = None,
-        installs: dict[str, bool] | None = None,
+        **_kw: object,
     ) -> list[str]:
-        del groups, failed_gates, ran, installs
+        del groups, failed_gates
         calls.append((root, base, shard))
         return [
             "`tests/test_a.py::test_x` passes on the code before the fix at `abc123456789`; it does not reproduce the bug."

@@ -17,14 +17,22 @@ PY_MOD_SETUP_NAMES = frozenset(
 
 def _find_py_func(
     tree: ast.Module, cls_name: str | None, func_name: str
-) -> tuple[list[ast.expr], list[ast.expr], list[ast.stmt]] | None:
+) -> (
+    tuple[
+        list[ast.expr],
+        list[ast.expr],
+        list[ast.stmt],
+        ast.FunctionDef | ast.AsyncFunctionDef,
+    ]
+    | None
+):
     for node in tree.body:
         if (
             cls_name is None
             and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == func_name
         ):
-            return [], list(node.decorator_list), []
+            return [], list(node.decorator_list), [], node
         if (
             cls_name is not None
             and isinstance(node, ast.ClassDef)
@@ -39,6 +47,7 @@ def _find_py_func(
                         list(node.decorator_list),
                         list(item.decorator_list),
                         node.body,
+                        item,
                     )
     return None
 
@@ -230,6 +239,30 @@ def _parse_ids_kw(
     return None, None, False
 
 
+def _resolve_param_ids(
+    elts: list[ast.expr],
+    argnames: list[str],
+    ids_expr: ast.expr | None,
+    bindings: dict[str, ast.expr],
+) -> list[str] | None:
+    explicit, id_fn, ok = _parse_ids_kw(ids_expr, bindings)
+    if not ok:
+        return None
+    out: list[str] = []
+    for i, elt in enumerate(elts):
+        item_id = _entry_param_id(
+            elt,
+            argnames,
+            i,
+            explicit[i] if explicit is not None and i < len(explicit) else None,
+            id_fn,
+        )
+        if item_id is None:
+            return None
+        out.append(item_id)
+    return out
+
+
 def _parametrize_ids(
     dec: ast.expr, bindings: dict[str, ast.expr]
 ) -> tuple[list[str] | None, bool]:
@@ -247,22 +280,62 @@ def _parametrize_ids(
     elts = _resolve_ast_seq(vals_node, bindings)
     if not argnames or elts is None:
         return None, True
-    explicit, id_fn, ok = _parse_ids_kw(kw.get("ids"), bindings)
-    if not ok:
-        return None, True
-    out: list[str] = []
-    for i, elt in enumerate(elts):
-        item_id = _entry_param_id(
-            elt,
-            argnames,
-            i,
-            explicit[i] if explicit is not None and i < len(explicit) else None,
-            id_fn,
-        )
-        if item_id is None:
+    return _resolve_param_ids(elts, argnames, kw.get("ids"), bindings), True
+
+
+def _fixture_param_ids(
+    item: ast.FunctionDef | ast.AsyncFunctionDef, bindings: dict[str, ast.expr]
+) -> tuple[list[str] | None, bool]:
+    for dec in item.decorator_list:
+        call = _is_call_named(dec, "fixture")
+        if call is None:
+            continue
+        kw = {k.arg: k.value for k in call.keywords if k.arg}
+        if "params" not in kw:
+            return None, False
+        elts = _resolve_ast_seq(kw["params"], bindings)
+        if elts is None:
             return None, True
-        out.append(item_id)
-    return out, True
+        return _resolve_param_ids(elts, [item.name], kw.get("ids"), bindings), True
+    return None, False
+
+
+def _collect_fixture_param_lists(
+    tree: ast.Module,
+    func_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    cls_body: list[ast.stmt],
+    mod_bindings: dict[str, ast.expr],
+    func_bindings: dict[str, ast.expr],
+) -> tuple[list[list[str]], bool]:
+    fx_map: dict[
+        str, tuple[ast.FunctionDef | ast.AsyncFunctionDef, dict[str, ast.expr], bool]
+    ] = {}
+    for stmts, bind in ((tree.body, mod_bindings), (cls_body, func_bindings)):
+        for st in stmts:
+            if (
+                isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and (meta := _fixture_meta(st)) is not None
+            ):
+                fx_map[meta[0]] = (st, bind, meta[1])
+    seen: set[str] = {name for name, (_, _, auto) in fx_map.items() if auto}
+    queue = list(_func_param_names(func_node)) + list(seen)
+    lists: list[list[str]] = []
+    has_dynamic = False
+    visited: set[str] = set()
+    while queue:
+        name = queue.pop(0)
+        if name in visited or name not in fx_map:
+            continue
+        visited.add(name)
+        node, bind, _ = fx_map[name]
+        ids, has_p = _fixture_param_ids(node, bind)
+        if has_p:
+            if ids is None:
+                has_dynamic = True
+            else:
+                lists.append(ids)
+        queue.extend(_func_param_names(node))
+    return lists, has_dynamic
 
 
 def _eval_py_parametrize(source: str, raw_node: str) -> tuple[bool, bool]:
@@ -281,7 +354,7 @@ def _eval_py_parametrize(source: str, raw_node: str) -> tuple[bool, bool]:
         return False, False
     if not param_id:
         return True, False
-    cls_decs, func_decs, cls_body = found
+    cls_decs, func_decs, cls_body, func_node = found
     mod_bindings = _stmts_bindings(tree.body)
     func_bindings = {**mod_bindings, **_stmts_bindings(cls_body)}
     scoped = [
@@ -298,8 +371,13 @@ def _eval_py_parametrize(source: str, raw_node: str) -> tuple[bool, bool]:
             has_dynamic = True
         else:
             static_lists.append(ids)
+    fx_lists, fx_dyn = _collect_fixture_param_lists(
+        tree, func_node, cls_body, mod_bindings, func_bindings
+    )
+    static_lists.extend(fx_lists)
+    has_dynamic = has_dynamic or fx_dyn
     if has_dynamic or not static_lists:
-        return False, has_dynamic
+        return False, True
     if math.prod(len(items) for items in static_lists) > 10_000:
         return False, True
     return (
@@ -318,40 +396,102 @@ def py_case_unresolvable(source: str, raw_node: str) -> bool:
     return "[" in raw_node and _eval_py_parametrize(source, raw_node)[1]
 
 
-def _strip_py_tests(body: list[ast.stmt], names: set[str]) -> list[ast.stmt]:
+def _assign_target_names(stmt: ast.stmt) -> set[str]:
+    if isinstance(stmt, ast.Assign):
+        return {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+    if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+        return {stmt.target.id}
+    return set()
+
+
+def _strip_py_tests(
+    body: list[ast.stmt], names: set[str]
+) -> tuple[list[ast.stmt], list[ast.AST]]:
     kept: list[ast.stmt] = []
+    stripped: list[ast.AST] = []
     for node in body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
             node.name in names or _is_module_fixture(node)
         ):
+            stripped.append(node)
             continue
         if isinstance(node, ast.ClassDef):
-            methods = [
-                item
-                for item in node.body
-                if not (
-                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and (
-                        item.name in names
-                        or f"{node.name}::{item.name}" in names
-                        or _is_fixture_method(item)
-                    )
-                )
-            ]
+            methods: list[ast.stmt] = []
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                    item.name in names
+                    or f"{node.name}::{item.name}" in names
+                    or _is_fixture_method(item)
+                ):
+                    stripped.append(item)
+                else:
+                    methods.append(item)
             if not methods:
+                stripped.append(node)
                 continue
             node.body = methods
         kept.append(node)
-    return kept
+    return kept, stripped
+
+
+def _stmt_names(node: ast.AST) -> set[str]:
+    return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
+
+
+def _closure_prod_used(
+    assigns: list[tuple[ast.stmt, set[str]]], prod_used: set[str]
+) -> set[str]:
+    changed = True
+    while changed:
+        changed = False
+        for stmt, targets in assigns:
+            if targets & prod_used:
+                before = len(prod_used)
+                prod_used |= _stmt_names(stmt)
+                changed = changed or len(prod_used) > before
+    return prod_used
+
+
+def _drop_test_only_data(
+    body: list[ast.stmt], stripped: list[ast.AST]
+) -> list[ast.stmt]:
+    test_used = {n for st in stripped for n in _stmt_names(st)}
+    if not test_used:
+        return body
+    prod_used: set[str] = set()
+    assigns: list[tuple[ast.stmt, set[str]]] = []
+    for stmt in body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            continue
+        if targets := _assign_target_names(stmt):
+            assigns.append((stmt, targets))
+        else:
+            prod_used |= _stmt_names(stmt)
+    prod_used = _closure_prod_used(assigns, prod_used)
+    dropped: set[int] = set()
+    changed = True
+    while changed:
+        changed = False
+        for stmt, targets in assigns:
+            if (
+                id(stmt) not in dropped
+                and targets <= test_used
+                and targets.isdisjoint(prod_used)
+            ):
+                dropped.add(id(stmt))
+                test_used |= _stmt_names(stmt)
+                changed = True
+    return [stmt for stmt in body if id(stmt) not in dropped]
 
 
 def py_non_test_dump(source: str, names: set[str]) -> str | None:
-    """Normalized AST dump of `source` with named tests, fixtures, and test-only imports removed."""
+    """Normalized AST dump of `source` with named tests, fixtures, test-only data, and test-only imports removed."""
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return None
-    body = _strip_py_tests(tree.body, names)
+    body, stripped = _strip_py_tests(tree.body, names)
+    body = _drop_test_only_data(body, stripped)
     used = {
         sub.id
         for stmt in body
@@ -650,10 +790,73 @@ def _module_fixture_edits(
     return edits, appends, extra
 
 
+def _top_assign_map(tree: ast.Module) -> dict[str, tuple[int, int, ast.stmt]]:
+    return {
+        name: (stmt.lineno, stmt.end_lineno, stmt)
+        for stmt in tree.body
+        if stmt.end_lineno is not None
+        for name in _assign_target_names(stmt)
+    }
+
+
+def _collect_data_closure(
+    seed_nodes: list[ast.AST],
+    head_assigns: dict[str, tuple[int, int, ast.stmt]],
+    prod_used: set[str],
+) -> dict[int, tuple[int, int, ast.stmt]]:
+    chosen: dict[int, tuple[int, int, ast.stmt]] = {}
+    queue: list[ast.AST] = list(seed_nodes)
+    while queue:
+        for name in _stmt_names(queue.pop()):
+            if name in head_assigns and name not in prod_used:
+                entry = head_assigns[name]
+                if id(entry[2]) not in chosen:
+                    chosen[id(entry[2])] = entry
+                    queue.append(entry[2])
+    return chosen
+
+
+def _module_data_edits(
+    pre_tree: ast.Module,
+    head_tree: ast.Module,
+    seed_nodes: list[ast.AST],
+    head_lines: list[str],
+    test_names: set[str],
+) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST]]:
+    head_assigns = _top_assign_map(head_tree)
+    if not head_assigns:
+        return [], [], []
+    pre_assigns = _top_assign_map(pre_tree)
+    prod_body, _ = _strip_py_tests(head_tree.body, test_names)
+    prod_used = {
+        n
+        for stmt in prod_body
+        if not isinstance(stmt, (ast.Import, ast.ImportFrom))
+        and not _assign_target_names(stmt)
+        for n in _stmt_names(stmt)
+    }
+    chosen = _collect_data_closure(seed_nodes, head_assigns, prod_used)
+    edits: list[tuple[int, int, list[str]]] = []
+    inserts: list[str] = []
+    extra: list[ast.AST] = []
+    for h_s, h_e, stmt in sorted(chosen.values(), key=lambda e: e[0]):
+        extra.append(stmt)
+        snippet = head_lines[h_s - 1 : h_e]
+        matched = next(
+            (pre_assigns[n] for n in _assign_target_names(stmt) if n in pre_assigns),
+            None,
+        )
+        if matched is not None:
+            edits.append((matched[0] - 1, matched[1], snippet))
+        else:
+            inserts.extend(snippet)
+    return edits, inserts, extra
+
+
 def splice_python_tests(
     pre_fix_source: str, head_source: str, nodes: set[str]
 ) -> str | None:
-    """Replace named tests in `pre_fix_source` with `head_source` bodies, class/module fixtures, and missing imports."""
+    """Replace named tests in `pre_fix_source` with `head_source` bodies, class/module fixtures, test data, and missing imports."""
     wanted = {n.split("[", 1)[0] for n in nodes}
     try:
         pre_tree, head_tree = ast.parse(pre_fix_source), ast.parse(head_source)
@@ -683,31 +886,43 @@ def splice_python_tests(
         head_nodes, pre_classes, head_classes, head_lines
     )
     appends.extend(new_chunks)
+    seed = [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra]
     fx_edits, fx_appends, fx_extra = _module_fixture_edits(
-        pre_tree,
-        head_tree,
-        [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra],
-        head_lines,
+        pre_tree, head_tree, seed, head_lines
     )
     replacements.extend(fx_edits)
     appends = [*fx_appends, *appends]
+    data_edits, data_inserts, data_extra = _module_data_edits(
+        pre_tree, head_tree, [*seed, *fx_extra], head_lines, wanted
+    )
+    replacements.extend(data_edits)
     for start, end, snippet in sorted(
         replacements, key=lambda x: (x[0], x[1]), reverse=True
     ):
         pre_lines[start:end] = snippet
     imports = _missing_test_imports(
-        pre_tree,
-        head_tree,
-        [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra, *fx_extra],
+        pre_tree, head_tree, [*seed, *fx_extra, *data_extra]
     )
-    if imports:
-        insert_at = max(
+    insert_at = max(
+        (
+            i + 1
+            for i, ln in enumerate(pre_lines)
+            if ln.startswith("from __future__ import ")
+        ),
+        default=0,
+    )
+    if data_inserts:
+        after_imports = max(
             (
-                i + 1
-                for i, ln in enumerate(pre_lines)
-                if ln.startswith("from __future__ import ")
+                stmt.end_lineno
+                for stmt in pre_tree.body
+                if isinstance(stmt, (ast.Import, ast.ImportFrom))
+                and stmt.end_lineno is not None
             ),
-            default=0,
+            default=insert_at,
         )
+        at = min(after_imports, len(pre_lines))
+        pre_lines[at:at] = ["\n", *data_inserts]
+    if imports:
         pre_lines[insert_at:insert_at] = imports
     return "".join(pre_lines) + "".join(appends)
