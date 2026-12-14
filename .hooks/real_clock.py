@@ -86,6 +86,16 @@ POSITIONAL_SELECTOR_HEADER = (
 )
 SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
 XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //", ".//")
+XPATH_STRATEGY_MARKS = (
+    ".XPATH",
+    "By.xpath",
+    '"xpath"',
+    "'xpath'",
+    "`xpath`",
+    '"XPATH"',
+    "'XPATH'",
+    "document.evaluate",
+)
 SELECTOR_CALL_HINTS = (
     "locator",
     "frameLocator",
@@ -625,9 +635,7 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         "[" in text
         and (
             any(mark in text for mark in XPATH_OPEN_MARKS)
-            or "XPATH" in text
-            or "xpath" in text
-            or ("document.evaluate" in text and "//" in text)
+            or any(mark in text for mark in XPATH_STRATEGY_MARKS)
         )
     )
     has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
