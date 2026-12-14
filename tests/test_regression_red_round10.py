@@ -1,7 +1,6 @@
 """Red-first regressions for round-10 challenge findings (#1106)."""
 
 import json
-import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +13,7 @@ import regression_reports
 from conftest import commit
 from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
+from test_regression_red_round9 import _stub_xcode_bundle
 
 
 def _bun_group(path: str = "web") -> tuple[Group, Gate]:
@@ -69,35 +69,7 @@ def test_r10_xcode_identity_concat_dart_streams_and_no_suffix_match(
     xc_bundle_group = cast(
         Group, {"path": "ios", "language": "swift", "checks": [xc_bundle_gate]}
     )
-    xc_nodes = json.dumps(
-        {
-            "testNodes": [
-                {
-                    "name": "Tests.xctest",
-                    "nodeType": "Unit test bundle",
-                    "children": [
-                        {
-                            "name": "TaxTests",
-                            "nodeType": "Test Suite",
-                            "children": [
-                                {
-                                    "name": "testTax()",
-                                    "nodeIdentifier": "TaxTests/testTax()",
-                                    "nodeType": "Test Case",
-                                    "result": "Passed",
-                                }
-                            ],
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-
-    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=xc_nodes, stderr="")
-
-    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
+    _stub_xcode_bundle(monkeypatch, "Tests", "TaxTests", "testTax")
     assert (
         regression_reports.resolve_head_node(
             root, xc_bundle_group, xc_bundle_gate, "ios/Tests/TaxTests.swift", "testTax"
