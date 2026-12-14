@@ -161,6 +161,10 @@ SPIN = (
     '<div class=spin style="width:24px;height:24px;margin:24px 0;background:#ccc;'
     'animation:pulse 1s linear infinite alternate"></div>'
 )
+SVG_BAR = (
+    '<svg role=progressbar aria-label="{}" width=24 height=24>'
+    '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
+)
 HIDE_SPIN = (
     "const show = (rows) => { const spin = document.querySelector('.spin');"
     " if (rows.length) spin.remove(); else spin.style.visibility = 'hidden'; "
@@ -259,6 +263,32 @@ HIDE_SPIN = (
             BARS,
             [("error", "failure-not-shown", "page")],
         ),
+        (
+            HEADER
+            + "<main><h1>Plots</h1><div id=rows><div aria-busy=true"
+            + ' style="width:40px;height:40px;background:#ccc"></div></div>'
+            + GOAL
+            + "</main>",
+            BARS.replace(
+                "() => {});", "() => { " + SHOW + f"'{ICON.format('Try again')}'; }});"
+            ),
+            [("error", "tap-size", "Try again")],
+        ),
+        (
+            HEADER.replace("</nav>", SVG_BAR.format("Watering goal", "#2a6") + "</nav>")
+            + MAIN.replace("BODY", SVG_BAR.format("Plots on the way", "#ccc")),
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
+        (
+            HEADER + MAIN.replace("BODY", ""),
+            "document.body.setAttribute('aria-busy', 'true'); "
+            + BARS.replace(
+                "then((rows) => { ",
+                "then((rows) => { document.body.removeAttribute('aria-busy'); ",
+            ),
+            [("error", "failure-not-shown", "page")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -273,6 +303,9 @@ HIDE_SPIN = (
         "empty-hides-a-spinner-that-keeps-turning",
         "failure-keeps-a-bar-inside-a-shadow-root",
         "failure-keeps-a-chart-bar-placed-like-the-goal-bar-in-its-card",
+        "failure-shows-a-retry-above-a-goal-meter-that-moved",
+        "failure-keeps-an-svg-bar-beside-an-svg-goal-bar",
+        "failure-keeps-the-whole-page-busy",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -288,6 +321,62 @@ def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
         tmp_path, browser, monkeypatch, (site, body.replace("BODY", ""), script)
     )
     assert found == expected
+    assert "states_not_reached" not in record
+
+
+def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
+    from ui_load_frames import (
+        MARKS,
+        PAGE_TEXT,
+        TEXT_AND_REQUESTS,
+        VIEW,
+        Held,
+        kept_view,
+        loading_view,
+        still_held,
+    )
+
+    replies = {
+        PAGE_TEXT: "Plots",
+        TEXT_AND_REQUESTS: ["Plots", 1],
+        VIEW: [0, ["goal"]],
+        MARKS: ["goal"],
+    }
+
+    def step(*arguments: str, text: str = "") -> str:
+        return json.dumps(replies[arguments[1]])
+
+    opened = (False, "http://x/plots")
+    held = loading_view(step, Held("Plots", 0, ["goal"], [], True), True)
+    assert still_held(step, opened, held)
+    assert kept_view(step, "error", held, opened, opened[1]) is None
+
+
+def test_an_emptied_reply_that_cannot_be_rebuilt_still_settles(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve = Site.do_GET
+
+    def answer(handler: Site) -> None:
+        if handler.path != "/reset":
+            serve(handler)
+            return
+        handler.send_response(205)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    monkeypatch.setattr(Site, "do_GET", answer)
+    rows = state_script(
+        FETCH_ROWS, "data", NOTICE.format("No plots yet"), FAILED_NOTICE
+    )
+    found, record = capture_plots(
+        tmp_path,
+        browser,
+        monkeypatch,
+        (site, PLOTS, f"fetch('/reset').catch(() => null).then(() => {{ {rows} }});"),
+    )
+    assert found == []
     assert "states_not_reached" not in record
 
 
