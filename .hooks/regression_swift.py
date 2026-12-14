@@ -46,10 +46,16 @@ def _swift_declaring_class(file: Path, test_name: str) -> str | None:
     depth = 0
     for line in file.read_text(errors="replace").splitlines():
         stripped = line.strip()
-        for kw in ("class ", "struct ", "actor "):
+        for kw in ("class ", "struct ", "actor ", "extension "):
             if kw in stripped:
                 after = stripped.partition(kw)[2].strip()
-                ident = after.split(":", 1)[0].split("{", 1)[0].split("(", 1)[0].strip()
+                ident = (
+                    after.split(":", 1)[0]
+                    .split("{", 1)[0]
+                    .split("(", 1)[0]
+                    .split(" where ", 1)[0]
+                    .strip()
+                )
                 if ident.isidentifier():
                     stack.append((depth, ident))
         if f"func {test_name}(" in stripped or f"func {test_name} (" in stripped:
@@ -73,19 +79,49 @@ def _strip_xcode_coverage(tokens: list[str]) -> list[str]:
     return out
 
 
+def _group_parents(text: str) -> tuple[dict[str, str], dict[str, str]]:
+    group_path: dict[str, str] = {}
+    parent_of: dict[str, str] = {}
+    for match in PBX_GROUP.finditer(text):
+        gid, block = match.group(1), match.group(0)
+        if pm := PBX_PATH.search(block):
+            group_path[gid] = (pm.group(1) or pm.group(2) or "").strip("/")
+        if ch := PBX_CHILDREN.search(block):
+            for cid in PBX_IDS.findall(ch.group(1)):
+                parent_of[cid] = gid
+    return group_path, parent_of
+
+
+def _resolved_ref_path(
+    fid: str, raw: str, group_path: dict[str, str], parent_of: dict[str, str]
+) -> str:
+    parts = [raw.strip("/")]
+    cur = parent_of.get(fid)
+    seen: set[str] = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        if gp := group_path.get(cur):
+            parts.append(gp)
+        cur = parent_of.get(cur)
+    return "/".join(reversed([p for p in parts if p]))
+
+
 def _pbxproj_target(text: str, rel_test: str) -> str | None:
     wanted = PurePosixPath(rel_test)
+    group_path, parent_of = _group_parents(text)
     exact_refs: set[str] = set()
     base_refs: set[str] = set()
     for match in PBX_FILE_REF.finditer(text):
         path_m = PBX_PATH.search(match.group(0))
         if not path_m:
             continue
+        fid = match.group(1)
         raw = path_m.group(1) or path_m.group(2) or ""
-        if raw == rel_test or rel_test.endswith(f"/{raw}"):
-            exact_refs.add(match.group(1))
+        full = _resolved_ref_path(fid, raw, group_path, parent_of)
+        if full == rel_test or rel_test.endswith(f"/{full}"):
+            exact_refs.add(fid)
         elif PurePosixPath(raw).name == wanted.name:
-            base_refs.add(match.group(1))
+            base_refs.add(fid)
     refs = exact_refs or base_refs
     if not refs:
         return None
@@ -263,14 +299,18 @@ def _sync_one_pbxproj(
         for m in PBX_SOURCES.finditer(head_text)
         if m.group(1) in test_phases and (fl := PBX_FILES_LIST.search(m.group(0)))
     }
-    file_refs = {
-        m.group(1): m.group(0)
-        for m in PBX_FILE_REF.finditer(head_text)
-        if m.group(1) not in pre_text
-        and (pm := PBX_PATH.search(m.group(0)))
-        and (raw := pm.group(1) or pm.group(2) or "")
-        and any(s == raw or s.endswith(f"/{raw}") for s in rel_swifts)
-    }
+    group_path, parent_of = _group_parents(head_text)
+    file_refs: dict[str, str] = {}
+    for m in PBX_FILE_REF.finditer(head_text):
+        fid = m.group(1)
+        if fid in pre_text or not (pm := PBX_PATH.search(m.group(0))):
+            continue
+        raw = pm.group(1) or pm.group(2) or ""
+        full = _resolved_ref_path(fid, raw, group_path, parent_of)
+        if any(
+            s in {full, raw} or s.endswith((f"/{full}", f"/{raw}")) for s in rel_swifts
+        ):
+            file_refs[fid] = m.group(0)
     build_lines = {
         m.group(1): m.group(0)
         for m in PBX_BUILD_FILE.finditer(head_text)
@@ -286,6 +326,20 @@ def _sync_one_pbxproj(
     )
 
 
+def _safe_pbx_file(tree_res: Path, pbx: Path) -> bool:
+    if pbx.is_symlink():
+        return False
+    cur = pbx.parent
+    while cur != tree_res and cur != cur.parent:
+        if cur.is_symlink():
+            return False
+        cur = cur.parent
+    try:
+        return pbx.resolve().is_relative_to(tree_res)
+    except OSError:
+        return False
+
+
 def sync_xcode_test_sources(
     root: Path, tree: Path, overlaid: set[str], all_fixed: set[str]
 ) -> None:
@@ -295,9 +349,15 @@ def sync_xcode_test_sources(
         return
     root_res, tree_res = root.resolve(), tree.resolve()
     for pbx in sorted(tree_res.rglob("*.xcodeproj/project.pbxproj")):
+        if not _safe_pbx_file(tree_res, pbx):
+            continue
         rel_pbx = pbx.relative_to(tree_res).as_posix()
         head_pbx = root_res / rel_pbx
-        if rel_pbx in all_fixed or not head_pbx.is_file():
+        if (
+            rel_pbx in all_fixed
+            or not head_pbx.is_file()
+            or not _safe_pbx_file(root_res, head_pbx)
+        ):
             continue
         pkg_rel = pbx.parent.parent.relative_to(tree_res).as_posix()
         local = {
@@ -355,6 +415,15 @@ def _swift_package_target(root_pkg: Path, work_pkg: Path, rel_test: str) -> str 
     return parts[1] if len(parts) >= 3 and parts[0] == "Tests" else None
 
 
+def _swift_package_path(seg: list[str]) -> str | None:
+    for i, tok in enumerate(seg):
+        if tok == "--package-path" and i + 1 < len(seg):
+            return seg[i + 1]
+        if tok.startswith("--package-path="):
+            return tok.partition("=")[2]
+    return None
+
+
 def swift_command(
     root_pkg: Path,
     work_pkg: Path,
@@ -378,19 +447,31 @@ def swift_command(
         return _xcode_command(
             cmd, f"-only-testing:{target}/{cls_name}/{test_name}", is_shell
         )
-    if any(Path(seg[0]).name == "swift" for seg in segments(cmd)):
-        module = _swift_package_target(root_pkg, work_pkg, rel_test)
-        if module is not None:
-            flt = (
-                rf"^{re.escape(module)}\.{re.escape(cls)}/{re.escape(test_name)}(\(\))?$"
-                if cls is not None
-                else rf"^{re.escape(module)}[./]{re.escape(test_name)}(\(\))?$"
-            )
-        else:
-            flt = (
-                rf"(^|\.){re.escape(cls)}/{re.escape(test_name)}(\(\))?$"
-                if cls is not None
-                else rf"(^|\.|/){re.escape(test_name)}(\(\))?$"
-            )
-        return [*managed_command(["swift"], root_pkg), "test", "--filter", flt]
-    return None
+    swift_seg = next(
+        (seg for seg in segments(cmd) if seg and Path(seg[0]).name == "swift"), None
+    )
+    if swift_seg is None:
+        return None
+    pkg_arg = _swift_package_path(swift_seg)
+    pkg_flags = ["--package-path", pkg_arg] if pkg_arg else []
+    spm_root = root_pkg / pkg_arg if pkg_arg else root_pkg
+    spm_work = work_pkg / pkg_arg if pkg_arg else work_pkg
+    spm_rel = rel_test
+    if pkg_arg:
+        prefix = pkg_arg.strip("/") + "/"
+        if spm_rel.startswith(prefix):
+            spm_rel = spm_rel.removeprefix(prefix)
+    module = _swift_package_target(spm_root, spm_work, spm_rel)
+    if module is not None:
+        flt = (
+            rf"^{re.escape(module)}\.{re.escape(cls)}/{re.escape(test_name)}(\(\))?$"
+            if cls is not None
+            else rf"^{re.escape(module)}[./]{re.escape(test_name)}(\(\))?$"
+        )
+    else:
+        flt = (
+            rf"(^|\.){re.escape(cls)}/{re.escape(test_name)}(\(\))?$"
+            if cls is not None
+            else rf"(^|\.|/){re.escape(test_name)}(\(\))?$"
+        )
+    return [*managed_command(["swift"], root_pkg), "test", *pkg_flags, "--filter", flt]

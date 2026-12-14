@@ -1,6 +1,7 @@
 """Decide whether a branch change is small enough to need no plan."""
 
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -857,20 +858,26 @@ def judged_stage(
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
-    from branch_cache import passed, remember, state_key
+    import branch_cache
 
     with keeping("references", "listings"):
         point = base or judged_point(root)
         key = None
         if point is not None:
             changed_files(root, point)
-            key = state_key(root, point, plan_files(root))
+            key = branch_cache.state_key(root, point, plan_files(root))
         jobs = [lambda: _validated(root, base, stage)]
-        if not passed(key):
+        push = bool(os.getenv("HARD_ENG_PUSH_REF"))
+        hit = branch_cache.passed(key) and (
+            push or branch_cache.load_full(key, root, point)
+        )
+        if not hit:
             jobs += _history(root, point)
         reached = cast(str, parallel_map(lambda job: job(), jobs)[0])
         if len(jobs) > 1:
-            remember(key)
+            branch_cache.remember(key)
+            if not push:
+                branch_cache.save_full(key, root, point)
         return reached
 
 

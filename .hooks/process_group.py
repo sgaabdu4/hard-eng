@@ -526,9 +526,10 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        full = shard in {None, "1", "rest"} and not (quick or static or gate)
-        skip = not full or STOPPED.is_set() or os.getenv("HARD_ENG_PUSH_REF")
-        if not skip and not any(a.startswith(NARROW) for a in sys.argv[1:]):
+        skip = os.getenv("HARD_ENG_PUSH_REF") or quick or static or gate
+        if not (skip or shard == "merge" or STOPPED.is_set()) and not any(
+            a.startswith(NARROW) for a in sys.argv[1:]
+        ):
             from regression_red import check_regressions
 
             failed |= check_regressions(root, base, groups, failed_gates, shard)

@@ -1,6 +1,7 @@
 """Round-2 and round-3 regressions for pre-fix Regression red verification (#1106)."""
 
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import cast
@@ -9,6 +10,7 @@ import process_group
 import pytest
 import regression_commands
 import regression_red
+import regression_swift
 from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, write
@@ -166,6 +168,11 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
         )
         == []
     )
+    import shards
+
+    s1_dir = shards.shard_folder(repository, "1", sub_py_shard1)
+    s1_dir.mkdir(parents=True, exist_ok=True)
+    (s1_dir / "shard-files.txt").write_text("tests/test_z.py\n")
     shard1 = regression_red.regression_red_problems(
         repository,
         sub_base,
@@ -228,9 +235,9 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
         root, work, py_group, sh_gate, "py/tests/test_a.py", "test_x", "test_x"
     )
     assert sh_built is not None
-    assert "--no-sync" in sh_built[0]
-    assert "-c" in sh_built[0] and "config/pytest.ini" in sh_built[0]
-    assert "--cov" not in sh_built[0] and "tests/" not in sh_built[0]
+    toks = shlex.split(sh_built[0][2]) if sh_built[0][0] == "sh" else sh_built[0]
+    assert "--no-sync" in toks and "-c" in toks and "config/pytest.ini" in toks
+    assert "--cov" not in toks and "tests/" not in toks
     assert str((work / "packages/sib/src").resolve()) in sh_built[1]["PYTHONPATH"]
 
     poetry_venv = tmp_path / "poetry-venv"
@@ -489,6 +496,9 @@ def test_round4_inline_class_setup_and_shard_first_only(
         repository, "hard-eng.gates.json", json.dumps({"packages": [g1], "shared": []})
     )
     assert shards.shard_needs_dart(repository, g1, py_gate1, [g1], base=base) is True
+    s1_dir = shards.shard_folder(repository, "1", g1)
+    s1_dir.mkdir(parents=True, exist_ok=True)
+    (s1_dir / "shard-files.txt").write_text("tests/test_b.py\n")
     assert (
         regression_red.regression_red_problems(
             repository, base, [g2], shard="2", ran={"./tests@shard": False}
@@ -927,12 +937,10 @@ def test_round5_bun_env_bunfig_dart_template_swift_top_and_cocoapods(
 
     monkeypatch.setattr(regression_red, "run_in_group", fake_run)
     xc_gate = cast(
-        Gate,
-        {"name": "tests", "role": "tests", "command": ["xcodebuild", "test"]},
+        Gate, {"name": "tests", "role": "tests", "command": ["xcodebuild", "test"]}
     )
     regression_red.prepare_deps(root, work, swift_group, xc_gate, 60.0)
-    assert pod_calls == []
-    assert (work / "ios/Pods").is_symlink()
+    assert pod_calls == [] and (work / "ios/Pods").is_symlink()
     assert (work / "ios/Podfile.lock").read_text() == "PODS:\n  - A (2.0)\n"
 
 
@@ -973,22 +981,17 @@ def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
     ]
 
     r2, w2 = tmp_path / "r2", tmp_path / "w2"
-    (r2 / "App.xcodeproj").mkdir(parents=True)
-    (w2 / "App.xcodeproj").mkdir(parents=True)
+    for d in (r2, w2):
+        (d / "App.xcodeproj").mkdir(parents=True)
     base_pbx = _pbxproj_sample()
-    head_pbx = (
-        base_pbx.replace(
-            "/* End PBXBuildFile section */",
-            "\t\tBF02 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR02; };\n/* End PBXBuildFile section */",
-        )
-        .replace(
-            "/* End PBXFileReference section */",
-            "\t\tFR02 /* Fixture.swift */ = {isa = PBXFileReference; path = Tests/Fixture.swift; };\n/* End PBXFileReference section */",
-        )
-        .replace("\t\t\tBF01,\n", "\t\t\tBF01,\n\t\t\tBF02,\n")
-    )
+    b_end = "/* End PBXBuildFile section */"
+    f_end = "/* End PBXFileReference section */"
+    bf2 = "\t\tBF02 /* Fixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FR02; };\n"
+    fr2 = "\t\tFR02 /* Fixture.swift */ = {isa = PBXFileReference; path = Tests/Fixture.swift; };\n"
+    head_pbx = base_pbx.replace(b_end, bf2 + b_end).replace(f_end, fr2 + f_end)
+    head_pbx = head_pbx.replace("\t\t\tBF01,\n", "\t\t\tBF01,\n\t\t\tBF02,\n")
     (w2 / "App.xcodeproj/project.pbxproj").write_text(base_pbx)
     (r2 / "App.xcodeproj/project.pbxproj").write_text(head_pbx)
-    regression_commands.sync_xcode_test_sources(r2, w2, {"Tests/Fixture.swift"}, set())
+    regression_swift.sync_xcode_test_sources(r2, w2, {"Tests/Fixture.swift"}, set())
     synced = (w2 / "App.xcodeproj/project.pbxproj").read_text()
     assert "FR02" in synced and "BF02" in synced

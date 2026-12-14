@@ -29,22 +29,24 @@ from plan_order import (
 )
 from process_group import INSTALLS, install_key, run_in_group
 from project_files import KEPT
+from py_test_boundaries import splice_python_tests
 from regression_commands import (
     PY_JUNIT_FILE,
-    XCODE_RESULT_BUNDLE,
+    _expand_shell_value,
     _python_shell_contexts,
+    _rel_to,
     build_run,
-    bun_parts,
     git_env,
     pytest_selects_test,
     pytest_split_args,
     setup_overlay_paths,
     supported_runner,
-    sync_xcode_test_sources,
     test_env,
 )
+from regression_js_dart import bun_parts
+from regression_swift import XCODE_RESULT_BUNDLE, sync_xcode_test_sources
 from reports import junit_root
-from test_boundaries import splice_python_tests
+from shards import shard_folder
 from tool_setup import managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
@@ -117,7 +119,11 @@ def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
     ]
 
 
-def _full_groups(root: Path) -> list[Group]:
+def _full_groups(root: Path, groups: list[Group]) -> list[Group]:
+    import gate_runner
+
+    if gate_runner.CONFIGURED:
+        return gate_runner.every_group(groups)
     text = (root / "hard-eng.gates.json").read_text()
     return config_groups(parse_config(text, require_impact_review=False))
 
@@ -129,29 +135,51 @@ def _gate_positional_paths(
         return []
     pkg_dir = (root / group["path"]) if root is not None else Path(group["path"])
     pkg = PurePosixPath(group["path"])
+    root_res = root.resolve() if root is not None else None
     paths: list[PurePosixPath] = []
-    for _, exec_cwd, tokens, idx, _ in _python_shell_contexts(gate["command"], pkg_dir):
-        raw_paths = pytest_split_args(tokens[idx + 1 :])[1]
+    for shell_env, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
+        gate["command"], pkg_dir
+    ):
+        raw_paths = pytest_split_args(tokens[idx + 1 :], exec_cwd)[1]
         if not raw_paths:
             return []
-        sub = pkg
-        if root is not None:
-            try:
-                sub = PurePosixPath(
-                    exec_cwd.resolve().relative_to(root.resolve()).as_posix()
-                )
-            except ValueError:
-                sub = pkg
-        paths.extend(
-            PurePosixPath(raw) if sub == PurePosixPath(".") else sub / raw
-            for raw in raw_paths
-        )
+        for raw in raw_paths:
+            exp = _expand_shell_value(raw, exec_cwd, shell_env)
+            if root_res is not None:
+                cand = (
+                    Path(exp) if Path(exp).is_absolute() else exec_cwd / exp
+                ).resolve()
+                if cand.is_relative_to(root_res):
+                    paths.append(PurePosixPath(cand.relative_to(root_res).as_posix()))
+                    continue
+            paths.append(PurePosixPath(exp) if pkg == PurePosixPath(".") else pkg / exp)
     return paths
+
+
+def _bun_gate_sub(root: Path | None, group: Group, gate: Gate) -> PurePosixPath | None:
+    if group.get("language") != "javascript" or root is None:
+        return None
+    _, args, resolved_dir, _ = bun_parts(gate["command"], root / group["path"])
+    if not args:
+        return None
+    root_res = root.resolve()
+    res_dir = resolved_dir.resolve()
+    if res_dir.is_relative_to(root_res):
+        return PurePosixPath(res_dir.relative_to(root_res).as_posix())
+    return None
 
 
 def _gate_path_score(
     root: Path | None, group: Group, gate: Gate, rel: PurePosixPath
 ) -> int:
+    if (bun_sub := _bun_gate_sub(root, group, gate)) is not None:
+        if bun_sub == PurePosixPath("."):
+            return 1
+        return (
+            2 + len(bun_sub.parts)
+            if (rel == bun_sub or rel.is_relative_to(bun_sub))
+            else -1
+        )
     pos_paths = _gate_positional_paths(root, group, gate)
     if not pos_paths:
         return 1
@@ -180,6 +208,7 @@ def _owner_for(
     test_groups: list[tuple[Group, Gate]],
     root: Path | None = None,
     node: str = "",
+    eligible_ids: set[tuple[str, str | None, str]] | None = None,
 ) -> tuple[Group, Gate] | None:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
@@ -192,7 +221,10 @@ def _owner_for(
         depth = 0 if pkg == PurePosixPath(".") else len(pkg.parts)
         if depth != 0 and not rel.is_relative_to(pkg):
             continue
-        score = (depth, _gate_path_score(root, group, gate, rel))
+        p_score = _gate_path_score(root, group, gate, rel)
+        if p_score < 0:
+            continue
+        score = (depth, p_score)
         if best_score is None or score > best_score:
             best_score, tied = score, [(group, gate)]
         elif score == best_score:
@@ -204,6 +236,13 @@ def _owner_for(
         and root is not None
         and node
         and tied[0][0].get("language") == "python"
+        and (
+            eligible_ids is None
+            or any(
+                (g["path"], g.get("language"), gt["name"]) in eligible_ids
+                for g, gt in tied
+            )
+        )
     ):
         return _break_python_tie(tied, root, test_path, node)
     return tied[0]
@@ -215,24 +254,75 @@ def _gate_eligible(
     gate: Gate,
     failed: set[str],
     shard: str | None,
-    ran: Mapping[str, bool] | None,
+    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None,
 ) -> bool:
-    if group.get("language") not in SUPPORTED_LANGUAGES:
-        return False
-    if shard not in {None, "1", "rest"}:
+    if group.get("language") not in SUPPORTED_LANGUAGES or shard == "merge":
         return False
     part = gate.get("part")
     if shard == "rest" and part:
         return False
-    if shard == "1" and part != "1":
-        return False
+    if shard is not None and shard != "rest":
+        if part:
+            if part != shard:
+                return False
+        elif shard != "1":
+            return False
     if installs is not None and installs.get(install_key(group)) is False:
         return False
     key = gate_key(group, gate, None)
-    if key in failed or (ran is not None and ran.get(key) is not False):
+    if key in failed or ran.get(key) is not False:
         return False
     return supported_runner(root / group["path"], group, gate)
+
+
+def _head_test_proven(
+    root: Path, group: Group, gate: Gate, test_path: str, node: str
+) -> bool:
+    part = gate.get("part")
+    rel = _rel_to(test_path, group["path"])
+    if isinstance(part, str) and part.isdecimal():
+        shard_file = shard_folder(root, part, group) / "shard-files.txt"
+        if not shard_file.is_file():
+            return False
+        assigned = {
+            ln.strip()
+            for ln in shard_file.read_text(errors="replace").splitlines()
+            if ln.strip()
+        }
+        if rel not in assigned:
+            return False
+    report = gate.get("report")
+    tests_rel = report.get("tests") if isinstance(report, dict) else None
+    if not isinstance(tests_rel, str) or not tests_rel:
+        return True
+    candidates = [root / group["path"] / tests_rel]
+    if isinstance(part, str) and part.isdecimal():
+        candidates.insert(0, shard_folder(root, part, group) / tests_rel)
+    xml_path = next((p for p in candidates if p.is_file()), None)
+    if xml_path is None:
+        return True
+    try:
+        xml_root = junit_root(xml_path)
+    except (OSError, ValueError):
+        return True
+    leaf = node.rsplit("::", 1)[-1]
+    base_leaf = leaf.split("[", 1)[0]
+    matched = [
+        c
+        for c in xml_root.findall(".//testcase")
+        if (nm := c.get("name") or "") == leaf
+        or nm == base_leaf
+        or nm.startswith(f"{base_leaf}[")
+    ]
+    if not matched:
+        return False
+    return any(
+        c.find("failure") is None
+        and c.find("error") is None
+        and c.find("skipped") is None
+        for c in matched
+    )
 
 
 def _targets(
@@ -241,33 +331,40 @@ def _targets(
     groups: list[Group],
     failed_gates: Sequence[str],
     shard: str | None,
-    ran: Mapping[str, bool] | None,
+    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None,
 ) -> list[Target]:
     executed = _all_test_groups(groups)
     if not executed:
         return []
+    failed = set(failed_gates)
+    eligible = {
+        (g["path"], g.get("language"), gt["name"]): (g, gt)
+        for g, gt in executed
+        if _gate_eligible(root, g, gt, failed, shard, ran, installs)
+    }
+    if not eligible:
+        return []
     candidates = regression_candidates(root, point)
     if not candidates:
         return []
-    full_tests = _all_test_groups(_full_groups(root))
-    by_key = {(g["path"], g.get("language"), gt["name"]): (g, gt) for g, gt in executed}
-    failed = set(failed_gates)
+    full_tests = _all_test_groups(_full_groups(root, groups))
+    eligible_ids = set(eligible)
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
     for path, leaf, node, files, fix_sha in candidates:
-        owner = _owner_for(path, full_tests, root, node)
+        owner = _owner_for(path, full_tests, root, node, eligible_ids)
         if owner is None:
             continue
         if owner[0].get("language") == "swift" and any(
             PurePosixPath(f).name == "Podfile.lock" for f in files
         ):
             continue
-        active = by_key.get(
+        active = eligible.get(
             (owner[0]["path"], owner[0].get("language"), owner[1]["name"])
         )
-        if active is None or not _gate_eligible(
-            root, active[0], active[1], failed, shard, ran, installs
+        if active is None or not _head_test_proven(
+            root, active[0], active[1], path, node
         ):
             continue
         pre_fix = _parent_commit(root, fix_sha)
@@ -467,7 +564,7 @@ def prepare_deps(
     root_pkg, work_pkg = root / pkg, tree / pkg
     if lang == "javascript":
         root_resolved, tree_resolved = root.resolve(), tree.resolve()
-        _, _, resolved_dir = bun_parts(gate["command"], root_pkg)
+        _, _, resolved_dir, _ = bun_parts(gate["command"], root_pkg)
         for folder in (resolved_dir, root_pkg, root):
             resolved_folder = folder.resolve()
             if not resolved_folder.is_relative_to(root_resolved):
@@ -596,8 +693,6 @@ def _judge_xcode_summary(summary_text: str, item: Target) -> str | None:
 def _passed_output(lang: str | None, output: str) -> bool:
     padded = output + "\n"
     low = output.lower()
-    if lang == "python":
-        return " passed" in output
     if lang == "javascript":
         return " pass\n" in padded and " 0 pass\n" not in padded
     if lang == "swift":
@@ -605,11 +700,9 @@ def _passed_output(lang: str | None, output: str) -> bool:
     return False
 
 
-def _failed_output(lang: str | None, returncode: int, output: str) -> bool:
+def _failed_output(lang: str | None, output: str) -> bool:
     padded = output + "\n"
     low = output.lower()
-    if lang == "python":
-        return returncode == 1 and (" failed" in output or "FAILED " in output)
     if lang == "javascript":
         return "(fail) " in output or (
             " fail\n" in padded and " 0 fail\n" not in padded
@@ -638,7 +731,7 @@ def _judge_outcome(
             f"`{item.path}::{item.name}` passes on the code before the fix at "
             f"`{short}`; it does not reproduce the bug."
         )
-    elif returncode != 0 and _failed_output(lang, returncode, output):
+    elif returncode != 0 and _failed_output(lang, output):
         return None
     tail = " ".join(output.strip().splitlines()[-3:])[:200]
     return (
@@ -734,7 +827,7 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             errors="replace",
         )
         return _judge_xcode_summary(summary.stdout or "", item)
-    if lang == "python" and junit_path.is_file():
+    if lang == "python":
         return _judge_junit(junit_path, ran.returncode, ran.stdout or "", item)
     return _judge_outcome(lang, ran.returncode, ran.stdout or "", item)
 
@@ -768,9 +861,9 @@ def _run_group(
             return problems
         try:
             if (tree / ".gitmodules").is_file():
-                from submodules import update_submodules
+                from submodules import reuse_submodules
 
-                update_submodules(tree, root, git_env(), timeout)
+                reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
             prepared: set[tuple[str, str | None]] = set()
             for item in items:
@@ -796,21 +889,21 @@ def regression_red_problems(
     failed_gates: Sequence[str] = (),
     *,
     shard: str | None = None,
-    ran: Mapping[str, bool] | None = None,
+    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None = None,
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
     if point is None or point == "HEAD":
         return []
-    by_commit: dict[str, list[Target]] = {}
+    by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
     for target in _targets(root, point, groups, failed_gates, shard, ran, installs):
-        by_commit.setdefault(target.pre_fix, []).append(target)
-    if not by_commit:
+        by_env.setdefault((target.pre_fix, target.files), []).append(target)
+    if not by_env:
         return []
     timeout = gate_budget(root)
     problems: list[str] = []
-    for pre_fix, items in by_commit.items():
+    for (pre_fix, _), items in by_env.items():
         problems += _run_group(root, pre_fix, items, timeout)
     return problems
 
@@ -823,14 +916,15 @@ def check_regressions(
     shard: str | None,
 ) -> bool:
     """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
-    if shard not in {None, "1", "rest"}:
+    if shard == "merge":
         return False
     from gate_schedule import PASSED_TESTS
 
+    passed_set = {(g["path"], g.get("language"), gt["name"]) for g, gt in PASSED_TESTS}
     ran = {
         gate_key(g, gt, None): False
         for g, gt in _all_test_groups(groups)
-        if (g["path"], g.get("language"), gt["name"]) in PASSED_TESTS
+        if (g["path"], g.get("language"), gt["name"]) in passed_set
     }
     return bool(
         regression_red_problems(

@@ -6,7 +6,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
@@ -14,22 +13,27 @@ from urllib.parse import unquote, urlparse
 from gate_config import Gate, Group
 from gitleaks_scan import ROLE_ENVIRONMENT
 from process_group import GIT_ENV_STRIP
-from project_setup import package_script_invocation
-from regression_swift import (
-    XCODE_RESULT_BUNDLE,
-    swift_command,
-    sync_xcode_test_sources,
+from regression_js_dart import (
+    DART_FILE_FLAGS,
+    bun_command,
+    bun_overlay_entries,
+    bun_parts,
+    dart_command,
 )
+from regression_swift import swift_command
 from shard_discovery import _addopts_from_table, _pytest_table, pytest_addopts
-from test_boundaries import DART_GROUPS, JS_GROUPS, match_test_title
 from tool_setup import command_uv_env, managed_command
 
 SHELL_SPLIT = re.compile(r"\s*(?:&&|;)\s*")
 SHELL_TOKEN_SPLIT = re.compile(r"(\s*(?:&&|;)\s*)")
 ENV_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_ASSIGN_TOK = r"[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)"
+_ENV_OPT = r"(?:-[i0v]|-[uCS]\s+\S+|--ignore-environment|--null|--(?:unset|chdir|split-string)(?:=|\s+)\S+|--)"
 SHELL_ENV_LEAD = re.compile(
-    r"^(\s*(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)\s+)*)"
+    rf"^(\s*(?:{_ASSIGN_TOK}\s+)*(?:env(?:\s+{_ENV_OPT})*\s+)?(?:{_ASSIGN_TOK}\s+)*)"
 )
+ENV_OPT_VALUE = frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
+ENV_OPT_BARE = frozenset({"-i", "-0", "-v", "--ignore-environment", "--null", "--"})
 SHELL_VAR_REF = re.compile(
     r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"
 )
@@ -63,28 +67,6 @@ UV_GLOBAL_VALUE = frozenset(
 SHELL_ASSIGN_TOK = re.compile(
     r"([A-Za-z_][A-Za-z0-9_]*)=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)"
 )
-__all__ = ["XCODE_RESULT_BUNDLE", "sync_xcode_test_sources"]
-BUN_FILE_FLAGS = frozenset(
-    {"--preload", "-r", "--env-file", "--tsconfig-override", "--config", "-c"}
-)
-BUN_VALUE_FLAGS = BUN_FILE_FLAGS | {
-    "--conditions",
-    "--define",
-    "-d",
-    "--loader",
-    "--timeout",
-    "--cwd",
-}
-BUN_BARE_FLAGS = frozenset(
-    {"--smol", "--no-env-file", "--prefer-offline", "--prefer-latest"}
-)
-DART_FILE_FLAGS = frozenset({"--dart-define-from-file"})
-DART_SETUP_VALUE = DART_FILE_FLAGS | {
-    "--dart-define",
-    "--flavor",
-    "--enable-experiment",
-    "-D",
-}
 PYTEST_CONFIG_FLAGS = frozenset({"-c", "--config-file"})
 PYTEST_DROP_VALUE = frozenset(
     {"--cov-report", "--cov-fail-under", "--cov-config", "-n", "--numprocesses"}
@@ -95,6 +77,11 @@ PYTEST_DROP_BARE = frozenset(
     {"--cov-branch", "--cov-append", "--no-cov", "--no-cov-on-fail", "-q", "--quiet"}
     | {"-v", "--verbose", "--lf", "--last-failed", "--ff", "--failed-first"}
     | {"--sw", "--stepwise"}
+)
+PYTEST_KNOWN_BARE = frozenset(
+    {"-x", "--exitfirst", "-s", "--strict-markers", "--strict-config", "--no-header"}
+    | {"--reuse-db", "--create-db", "--nomigrations", "--pdb", "--co", "--collect-only"}
+    | {"--setup-show", "--noconftest", "--doctest-modules"}
 )
 PYTEST_KEEP_VALUE = frozenset(
     {"-c", "--config-file", "--rootdir", "-p", "--import-mode", "--confcutdir"}
@@ -131,6 +118,19 @@ def shell_segments(cmd: list[str]) -> list[list[str]]:
     return [cmd]
 
 
+def _skip_env_opts(tokens: list[str], start: int) -> int:
+    j = start
+    while j < len(tokens):
+        tok = tokens[j]
+        if tok in ENV_OPT_VALUE:
+            j += 2
+        elif tok in ENV_OPT_BARE or tok.split("=", 1)[0] in ENV_OPT_VALUE:
+            j += 1
+        else:
+            break
+    return j
+
+
 def _split_env_prefix(tokens: list[str]) -> tuple[dict[str, str], list[str]]:
     assigned: dict[str, str] = {}
     i = 0
@@ -138,12 +138,12 @@ def _split_env_prefix(tokens: list[str]) -> tuple[dict[str, str], list[str]]:
         assigned[match.group(1)] = match.group(2)
         i += 1
     if i < len(tokens) and Path(tokens[i]).name == "env":
-        j = i + 1
+        j = _skip_env_opts(tokens, i + 1)
         env_vars: dict[str, str] = {}
         while j < len(tokens) and (match := ENV_ASSIGN.match(tokens[j])):
             env_vars[match.group(1)] = match.group(2)
             j += 1
-        if env_vars and j < len(tokens):
+        if (env_vars or j > i + 1) and j < len(tokens):
             assigned.update(env_vars)
             return assigned, tokens[j:]
     return assigned, tokens[i:]
@@ -181,14 +181,14 @@ def pytest_tokens(cmd: list[str]) -> tuple[list[str], int] | None:
     return None
 
 
-def bun_invocation(cmd: list[str], root_pkg: Path) -> tuple[list[str], Path]:
-    return package_script_invocation(cmd, root_pkg, bun_only=True)
-
-
-def bun_parts(cmd: list[str], root_pkg: Path) -> tuple[dict[str, str], list[str], Path]:
-    args, resolved = bun_invocation(cmd, root_pkg)
-    bun_env, clean = _split_env_prefix(args)
-    return bun_env, clean, resolved
+def _assign_expanded(
+    target: dict[str, str],
+    raw_vars: Mapping[str, str],
+    cwd: Path,
+    base_env: Mapping[str, str],
+) -> None:
+    for key, val in raw_vars.items():
+        target[key] = _expand_shell_value(val, cwd, {**base_env, **target})
 
 
 def supported_runner(root_pkg: Path, group: Group, gate: Gate) -> bool:
@@ -197,7 +197,7 @@ def supported_runner(root_pkg: Path, group: Group, gate: Gate) -> bool:
     if lang == "python":
         return pytest_tokens(cmd) is not None
     if lang == "javascript":
-        _, args, _ = bun_parts(cmd, root_pkg)
+        _, args, _, _ = bun_parts(cmd, root_pkg)
         return bool(args and Path(args[0]).name == "bun" and "test" in args[1:])
     if lang == "dart":
         return True
@@ -225,50 +225,29 @@ def _flag_values(args: list[str], flags: frozenset[str]) -> list[str]:
     return values
 
 
-def _bunfig_overlays(
-    base_dir: Path, root_pkg: Path, args: list[str]
-) -> list[tuple[Path, str]]:
-    found: list[tuple[Path, str]] = []
-    cfgs = [base_dir / p for p in _flag_values(args, frozenset({"--config", "-c"}))]
-    cfgs.extend(
-        folder / "bunfig.toml" for folder in dict.fromkeys((base_dir, root_pkg))
-    )
-    for cfg in cfgs:
-        if not cfg.is_file():
-            continue
-        found.append((cfg.parent, cfg.name))
-        try:
-            data = tomllib.loads(cfg.read_text(errors="replace"))
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
-        tbl = data.get("test")
-        preload = tbl.get("preload") if isinstance(tbl, dict) else None
-        if isinstance(preload, str) and preload:
-            found.append((cfg.parent, preload))
-        elif isinstance(preload, list):
-            found.extend((cfg.parent, p) for p in preload if isinstance(p, str) and p)
-    return found
-
-
 def setup_overlay_paths(root: Path, group: Group, gate: Gate) -> set[str]:
     lang = group.get("language")
     root_pkg = root / group["path"]
     entries: list[tuple[Path, str]] = []
     if lang == "javascript":
-        bun_env, args, base_dir = bun_parts(gate["command"], root_pkg)
-        exp_env = _expand_shell_env(bun_env, base_dir, os.environ)
         entries.extend(
-            (base_dir, _expand_shell_value(p, base_dir, exp_env))
-            for p in _flag_values(args, BUN_FILE_FLAGS)
+            bun_overlay_entries(
+                gate["command"],
+                root_pkg,
+                _flag_values,
+                _expand_shell_env,
+                _expand_shell_value,
+            )
         )
-        entries.extend(_bunfig_overlays(base_dir, root_pkg, args))
     elif lang == "python":
-        for shell_env, exec_cwd, tokens, idx, _ in _python_shell_contexts(
-            gate["command"], root_pkg
+        for shell_env, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
+            gate["command"], root_pkg, os.environ
         ):
-            exp_env = _expand_shell_env(shell_env, exec_cwd, os.environ)
             entries.extend(
-                (exec_cwd, _expand_shell_value(p, exec_cwd, exp_env))
+                (
+                    exec_cwd,
+                    _expand_shell_value(p, exec_cwd, {**os.environ, **shell_env}),
+                )
                 for p in _flag_values(tokens[idx + 1 :], PYTEST_CONFIG_FLAGS)
             )
     elif lang == "dart":
@@ -302,7 +281,16 @@ def _keep_flags(
     return kept
 
 
-def pytest_split_args(args: list[str]) -> tuple[list[str], list[str]]:
+def _looks_like_py_path(tok: str, cwd: Path | None) -> bool:
+    base = tok.split("::", 1)[0]
+    if base.endswith(".py") or "::" in tok or "/" in base or base in {"tests", "test"}:
+        return True
+    return cwd is not None and (cwd / base).exists()
+
+
+def pytest_split_args(
+    args: list[str], cwd: Path | None = None
+) -> tuple[list[str], list[str]]:
     """Split pytest arguments into `(kept_setup_flags, positional_paths)`."""
     kept: list[str] = []
     paths: list[str] = []
@@ -324,6 +312,15 @@ def pytest_split_args(args: list[str]) -> tuple[list[str], list[str]]:
             head = tok.split("=", 1)[0]
             if not head.startswith("--cov") and head not in PYTEST_DROP_VALUE:
                 kept.append(tok)
+                if (
+                    "=" not in tok
+                    and tok not in PYTEST_KNOWN_BARE
+                    and i + 1 < len(args)
+                    and not args[i + 1].startswith("-")
+                    and not _looks_like_py_path(args[i + 1], cwd)
+                ):
+                    kept.append(args[i + 1])
+                    i += 1
             i += 1
         elif not tok.startswith("-"):
             paths.append(tok.split("::", 1)[0])
@@ -331,21 +328,6 @@ def pytest_split_args(args: list[str]) -> tuple[list[str], list[str]]:
         else:
             i += 1
     return kept, paths
-
-
-def _resolve_grouped_title(
-    file: Path, test_name: str, group_calls: tuple[str, ...]
-) -> str:
-    if file.is_file():
-        matched = match_test_title(
-            file.read_text(errors="replace"),
-            test_name,
-            is_dart=group_calls == DART_GROUPS,
-            require_caps=False,
-        )
-        if matched is not None:
-            return matched
-    return test_name.replace(" › ", " ").replace(" > ", " ")
 
 
 def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
@@ -422,54 +404,88 @@ def _workspace_pythonpaths(root: Path, tree: Path, venv: Path | None) -> list[st
     return list(dict.fromkeys(paths))
 
 
+def _apply_shell_export(
+    shell_env: dict[str, str],
+    tokens: list[str],
+    exec_cwd: Path,
+    env_base: Mapping[str, str],
+) -> None:
+    exports = {m.group(1): m.group(2) for t in tokens[1:] if (m := ENV_ASSIGN.match(t))}
+    _assign_expanded(shell_env, exports, exec_cwd, env_base)
+
+
 def _python_shell_contexts(
-    cmd: list[str], work_pkg: Path
-) -> list[tuple[dict[str, str], Path, list[str], int, int]]:
+    cmd: list[str], work_pkg: Path, base_env: Mapping[str, str] | None = None
+) -> list[tuple[dict[str, str], Path, list[str], int, int, bool]]:
+    env_base = base_env or {}
     shell_env: dict[str, str] = {}
     exec_cwd = work_pkg
     work_resolved = work_pkg.resolve()
-    found: list[tuple[dict[str, str], Path, list[str], int, int]] = []
+    has_setup = False
+    found: list[tuple[dict[str, str], Path, list[str], int, int, bool]] = []
     for seg_idx, seg in enumerate(shell_segments(cmd)):
         prefix_env, tokens = _split_env_prefix(seg)
         indices = [
             i for i, tok in enumerate(tokens) if Path(tok).name in {"pytest", "py.test"}
         ]
         if indices:
-            found.append(
-                ({**shell_env, **prefix_env}, exec_cwd, tokens, indices[-1], seg_idx)
-            )
+            seg_env = dict(shell_env)
+            _assign_expanded(seg_env, prefix_env, exec_cwd, env_base)
+            found.append((seg_env, exec_cwd, tokens, indices[-1], seg_idx, has_setup))
             continue
         if not tokens:
-            shell_env.update(prefix_env)
+            _assign_expanded(shell_env, prefix_env, exec_cwd, env_base)
         elif tokens[0] == "export":
-            for tok in tokens[1:]:
-                if match := ENV_ASSIGN.match(tok):
-                    shell_env[match.group(1)] = match.group(2)
+            _apply_shell_export(shell_env, tokens, exec_cwd, env_base)
         elif tokens[0] == "cd" and len(tokens) == 2:
-            cand = (exec_cwd / tokens[1]).resolve()
+            cand = (
+                exec_cwd
+                / _expand_shell_value(tokens[1], exec_cwd, {**env_base, **shell_env})
+            ).resolve()
             if cand.is_relative_to(work_resolved):
                 exec_cwd = work_pkg / cand.relative_to(work_resolved)
+        else:
+            has_setup = True
     return found
 
 
+def _resolved_pos_path(
+    raw: str, work_pkg: Path, exec_cwd: Path, env: Mapping[str, str]
+) -> PurePosixPath | None:
+    exp = _expand_shell_value(raw, exec_cwd, env)
+    cand = (Path(exp) if Path(exp).is_absolute() else exec_cwd / exp).resolve()
+    pkg_res = work_pkg.resolve()
+    if cand.is_relative_to(pkg_res):
+        rel = cand.relative_to(pkg_res).as_posix()
+        return PurePosixPath(rel)
+    return None
+
+
 def _python_shell_context(
-    cmd: list[str], work_pkg: Path, rel: str | None = None
-) -> tuple[dict[str, str], Path, list[str], int, int] | None:
-    contexts = _python_shell_contexts(cmd, work_pkg)
+    cmd: list[str],
+    work_pkg: Path,
+    rel: str | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], Path, list[str], int, int, bool] | None:
+    contexts = _python_shell_contexts(cmd, work_pkg, base_env)
     if not contexts:
         return None
     if len(contexts) == 1 or rel is None:
         return contexts[0]
     rel_path = PurePosixPath(rel)
-    best: tuple[int, tuple[dict[str, str], Path, list[str], int, int]] | None = None
+    best: tuple[int, tuple[dict[str, str], Path, list[str], int, int, bool]] | None = (
+        None
+    )
     for ctx in contexts:
-        _, exec_cwd, tokens, idx, _ = ctx
-        sub = PurePosixPath(exec_cwd.relative_to(work_pkg).as_posix())
-        pos = pytest_split_args(tokens[idx + 1 :])[1]
+        shell_env, exec_cwd, tokens, idx, _, _ = ctx
+        pos = pytest_split_args(tokens[idx + 1 :], exec_cwd)[1]
         score = 1 if not pos else 0
+        lookup = {**(base_env or {}), **shell_env}
         for raw in pos:
-            target = PurePosixPath(raw) if sub == PurePosixPath(".") else sub / raw
-            if rel_path == target or rel_path.is_relative_to(target):
+            target = _resolved_pos_path(raw, work_pkg, exec_cwd, lookup)
+            if target is not None and (
+                rel_path == target or rel_path.is_relative_to(target)
+            ):
                 score = max(score, 2 + len(target.parts))
         if best is None or score > best[0]:
             best = (score, ctx)
@@ -491,21 +507,33 @@ def _uv_venv(
     root: Path,
     root_pkg: Path,
     live_cwd: Path,
+    launcher: list[str],
     env: dict[str, str],
     raw_uv_env: str | None,
 ) -> Path | None:
+    proj_dirs: list[Path] = []
+    for raw_p in _flag_values(launcher, frozenset({"--project", "--directory"})):
+        exp_p = _expand_shell_value(raw_p, live_cwd, env)
+        proj_dirs.append(
+            (Path(exp_p) if Path(exp_p).is_absolute() else live_cwd / exp_p).resolve()
+        )
     if custom := raw_uv_env or env.get("UV_PROJECT_ENVIRONMENT"):
         exp = _expand_shell_value(custom, live_cwd, env)
         roots = (
             (Path(exp),)
             if Path(exp).is_absolute()
-            else (live_cwd / exp, root_pkg / exp, root / exp)
+            else (
+                *[d / exp for d in proj_dirs],
+                live_cwd / exp,
+                root_pkg / exp,
+                root / exp,
+            )
         )
         for cand in (p.resolve() for p in roots):
             if cand.is_dir():
                 env["UV_PROJECT_ENVIRONMENT"] = str(cand)
                 return cand
-    for base in (root_pkg, root):
+    for base in (*proj_dirs, root_pkg, root):
         if (cand := base / ".venv").is_dir():
             env.setdefault("UV_PROJECT_ENVIRONMENT", str(cand))
             return cand
@@ -527,7 +555,7 @@ def _resolve_python_venv(
             env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
         return venv
     if any(Path(t).name == "uv" for t in launcher) and (
-        venv := _uv_venv(root, root_pkg, live_cwd, env, raw_uv_env)
+        venv := _uv_venv(root, root_pkg, live_cwd, launcher, env, raw_uv_env)
     ):
         return venv
     if active := env.get("VIRTUAL_ENV"):
@@ -601,7 +629,11 @@ def _shell_quote_arg(tok: str) -> str:
 
 
 def _rewrite_shell_assigns(
-    text: str, guard_prefix: str, resolved_venv: Path | None
+    text: str,
+    guard_prefix: str,
+    resolved_venv: Path | None,
+    exec_cwd: Path,
+    shell_lookup: Mapping[str, str],
 ) -> str:
     def repl(match: re.Match[str]) -> str:
         full, key = match.group(0), match.group(1)
@@ -617,12 +649,13 @@ def _rewrite_shell_assigns(
             parsed: list[str]
             try:
                 raw_tokens = shlex.split(val)
-                parsed = (
-                    shlex.split(raw_tokens[0]) if len(raw_tokens) == 1 else raw_tokens
+                joined = raw_tokens[0] if len(raw_tokens) == 1 else " ".join(raw_tokens)
+                parsed = shlex.split(
+                    _expand_shell_value(joined, exec_cwd, shell_lookup)
                 )
             except ValueError:
                 parsed = []
-            kept = pytest_split_args(parsed)[0]
+            kept = pytest_split_args(parsed, exec_cwd)[0]
             return f"PYTEST_ADDOPTS={_shell_quote_arg(' '.join(kept))}"
         return full
 
@@ -636,6 +669,8 @@ def _rewrite_shell_pytest(
     guard_dir: Path,
     resolved_venv: Path | None,
     target_seg: int,
+    exec_cwd: Path,
+    shell_lookup: Mapping[str, str],
 ) -> str:
     pieces = SHELL_TOKEN_SPLIT.split(script)
     rendered = " ".join(
@@ -662,7 +697,9 @@ def _rewrite_shell_pytest(
         if seg_no == target_seg:
             lead = SHELL_ENV_LEAD.match(seg)
             raw_lead = lead.group(1) if lead else ""
-            cleaned = _rewrite_shell_assigns(raw_lead, guard_str, resolved_venv).strip()
+            cleaned = _rewrite_shell_assigns(
+                raw_lead, guard_str, resolved_venv, exec_cwd, shell_lookup
+            ).strip()
             body = f"{cleaned} {rendered}" if cleaned else rendered
             if kept and sep:
                 kept.append(sep)
@@ -671,7 +708,11 @@ def _rewrite_shell_pytest(
         if not is_pytest:
             if kept and sep:
                 kept.append(sep)
-            kept.append(_rewrite_shell_assigns(seg, guard_str, resolved_venv))
+            kept.append(
+                _rewrite_shell_assigns(
+                    seg, guard_str, resolved_venv, exec_cwd, shell_lookup
+                )
+            )
         seg_no += 1
     return "".join(kept)
 
@@ -711,23 +752,23 @@ def _python_command(
     rel: str,
     node_target: str,
 ) -> tuple[list[str], dict[str, str], Path] | None:
-    ctx = _python_shell_context(gate["command"], work_pkg, rel)
+    env = test_env()
+    ctx = _python_shell_context(gate["command"], work_pkg, rel, env)
     if ctx is None:
         return None
-    shell_env, exec_cwd, tokens, idx, seg_idx = ctx
-    keep_shell = _is_shell_wrapper(gate["command"]) and any(
-        ch in gate["command"][2] for ch in SHELL_DYNAMIC
+    shell_env, exec_cwd, tokens, idx, seg_idx, has_setup = ctx
+    live_ctx = _python_shell_context(gate["command"], root_pkg, rel, env)
+    live_env = live_ctx[0] if live_ctx is not None else shell_env
+    keep_shell = _is_shell_wrapper(gate["command"]) and (
+        any(ch in gate["command"][2] for ch in SHELL_DYNAMIC) or has_setup
     )
-    env = test_env()
     live_cwd = (
         root_pkg / exec_cwd.relative_to(work_pkg) if exec_cwd != work_pkg else root_pkg
     )
-    exp_live_env = _expand_shell_env(shell_env, live_cwd, env)
-    exp_work_env = _expand_shell_env(shell_env, exec_cwd, env)
     if not keep_shell:
-        env.update(exp_work_env)
+        env.update(shell_env)
     prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
-    setup = pytest_split_args(tokens[idx + 1 :])[0]
+    setup = pytest_split_args(tokens[idx + 1 :], exec_cwd)[0]
     env.update(command_uv_env(prefix) or {})
     venv = _resolve_python_venv(
         root,
@@ -735,9 +776,10 @@ def _python_command(
         live_cwd,
         tokens[: idx + 1],
         env,
-        exp_live_env.get("UV_PROJECT_ENVIRONMENT"),
+        live_env.get("UV_PROJECT_ENVIRONMENT"),
     )
-    cfg_opts = _filtered_addopts(exec_cwd, setup, env, {**env, **exp_work_env})
+    shell_lookup = {**env, **shell_env}
+    cfg_opts = _filtered_addopts(exec_cwd, setup, env, shell_lookup)
     target_rel = rel
     if exec_cwd != work_pkg:
         sub = PurePosixPath(exec_cwd.relative_to(work_pkg).as_posix())
@@ -756,7 +798,14 @@ def _python_command(
     ]
     if keep_shell:
         rebuilt = _rewrite_shell_pytest(
-            gate["command"][2], shell_args, literal_args, guard_dir, venv, seg_idx
+            gate["command"][2],
+            shell_args,
+            literal_args,
+            guard_dir,
+            venv,
+            seg_idx,
+            exec_cwd,
+            shell_lookup,
         )
         return (
             [gate["command"][0], gate["command"][1], rebuilt, *gate["command"][3:]],
@@ -764,54 +813,6 @@ def _python_command(
             work_pkg,
         )
     return [*shell_args, *literal_args], env, exec_cwd
-
-
-def _dart_is_browser(file: Path) -> bool:
-    if not file.is_file():
-        return False
-    for line in file.read_text(errors="replace").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("@TestOn(") and (
-            "browser" in stripped or "chrome" in stripped
-        ):
-            return True
-    return False
-
-
-def _dart_setup_flags(cmd: list[str], *, include_platform: bool) -> list[str]:
-    flags = DART_SETUP_VALUE | ({"--platform", "-p"} if include_platform else set())
-    return [tok for seg in shell_segments(cmd) for tok in _keep_flags(seg, flags)]
-
-
-def _dart_command(
-    root_pkg: Path, work_pkg: Path, gate: Gate, rel: str, test_name: str
-) -> list[str]:
-    exact = _resolve_grouped_title(work_pkg / rel, test_name, DART_GROUPS)
-    pattern = f"^{re.escape(exact)}$"
-    segs = shell_segments(gate["command"])
-    joined = " ".join(gate["command"])
-    has_flutter = "flutter" in joined
-    has_chrome = "--platform=chrome" in joined or "-p chrome" in joined
-    mixed = has_chrome and len(segs) > 1
-    if mixed and _dart_is_browser(work_pkg / rel):
-        setup = _dart_setup_flags(gate["command"], include_platform=False)
-        return [
-            *managed_command(["dart"], root_pkg),
-            "test",
-            "--platform=chrome",
-            *setup,
-            "--reporter=json",
-            rel,
-            "--name",
-            pattern,
-        ]
-    setup = _dart_setup_flags(gate["command"], include_platform=not mixed)
-    runner = (
-        [*managed_command(["flutter"], root_pkg), "test", "--no-pub"]
-        if has_flutter
-        else [*managed_command(["dart"], root_pkg), "test"]
-    )
-    return [*runner, *setup, "--reporter=json", rel, "--name", pattern]
 
 
 def _rel_to(path: str, base: str) -> str:
@@ -822,58 +823,23 @@ def _rel_to(path: str, base: str) -> str:
     )
 
 
-def _bun_command(
-    root: Path,
-    tree: Path,
-    root_pkg: Path,
-    gate: Gate,
-    test_path: str,
-    test_name: str,
-) -> tuple[list[str], dict[str, str], Path] | None:
-    bun_env, args, resolved_dir = bun_parts(gate["command"], root_pkg)
-    if not args or Path(args[0]).name != "bun" or "test" not in args[1:]:
-        return None
-    sub_rel = resolved_dir.resolve().relative_to(root.resolve())
-    exec_cwd = tree / sub_rel
-    js_rel = _rel_to(test_path, sub_rel.as_posix())
-    test_idx = args.index("test", 1)
-    exact = _resolve_grouped_title(exec_cwd / js_rel, test_name, JS_GROUPS)
-    cmd = [
-        *managed_command(["bun"], resolved_dir),
-        *_keep_flags(args[1:test_idx], BUN_VALUE_FLAGS, BUN_BARE_FLAGS),
-        "test",
-        *_keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS),
-        js_rel,
-        "-t",
-        f"^{re.escape(exact)}$",
-    ]
-    env = test_env()
-    exp_env = _expand_shell_env(bun_env, exec_cwd, env)
-    if any("`" in val or "$(" in val for val in exp_env.values()):
-        assigns = " ".join(f"{k}={_shell_quote_arg(v)}" for k, v in bun_env.items())
-        return ["sh", "-c", f"{assigns} {shlex.join(cmd)}"], env, exec_cwd
-    env.update(exp_env)
-    return cmd, env, exec_cwd
-
-
 def pytest_selects_test(
     root: Path, group: Group, gate: Gate, test_path: str, node: str
 ) -> bool | None:
     """True if this pytest gate's `-m`/`-k` filters select `test_path::node` at HEAD, False if deselected, None if unfiltered/inconclusive."""
     root_pkg = root / group["path"]
     rel = _rel_to(test_path, group["path"])
-    ctx = _python_shell_context(gate["command"], root_pkg, rel)
+    env = test_env()
+    ctx = _python_shell_context(gate["command"], root_pkg, rel, env)
     if ctx is None:
         return None
-    shell_env, exec_cwd, tokens, idx, _ = ctx
+    shell_env, exec_cwd, tokens, idx, _, _ = ctx
     mk = _keep_flags(tokens[idx + 1 :], frozenset({"-m", "-k"}))
     if not mk:
         return None
-    env = test_env()
-    exp_env = _expand_shell_env(shell_env, exec_cwd, env)
-    env.update(exp_env)
+    env.update(shell_env)
     prefix = _ensure_uv_no_sync(managed_command(tokens[: idx + 1], root_pkg))
-    setup = pytest_split_args(tokens[idx + 1 :])[0]
+    setup = pytest_split_args(tokens[idx + 1 :], exec_cwd)[0]
     env.update(command_uv_env(prefix) or {})
     _resolve_python_venv(
         root,
@@ -881,7 +847,7 @@ def pytest_selects_test(
         exec_cwd,
         tokens[: idx + 1],
         env,
-        exp_env.get("UV_PROJECT_ENVIRONMENT"),
+        shell_env.get("UV_PROJECT_ENVIRONMENT"),
     )
     cfg_opts = _filtered_addopts(exec_cwd, setup, env, env)
     target_rel = rel
@@ -931,13 +897,9 @@ def build_run(
     if lang == "python":
         return _python_command(root, tree, root_pkg, work_pkg, gate, rel, node_target)
     if lang == "javascript":
-        return _bun_command(root, tree, root_pkg, gate, test_path, test_name)
+        return bun_command(root, tree, root_pkg, gate, test_path, test_name)
     if lang == "dart":
-        return (
-            _dart_command(root_pkg, work_pkg, gate, rel, test_name),
-            test_env(),
-            work_pkg,
-        )
+        return dart_command(root_pkg, work_pkg, gate, rel, test_name)
     if lang == "swift":
         built = swift_command(
             root_pkg,

@@ -16,7 +16,7 @@ from gate_config import Gate, Group
 from process_group import STOPPED, stop_groups
 
 Check = tuple[Group, Gate]
-PASSED_TESTS: set[tuple[str, str | None, str]] = set()
+PASSED_TESTS: list[Check] = []
 GIB = 1024**3
 BYTES_PER_SERIAL_GATE = 6 * GIB
 BYTES_PER_SEMGREP_JOB = GIB // 2
@@ -952,7 +952,6 @@ def run_checks(
     on_reused_failure: Callable[[Group, Gate], None] | None = None,
 ) -> bool | None:
     """Start each gate once its dependencies finish within memory/core budgets; reuse twin compiler checks; return None if dependency setup failed."""
-    PASSED_TESTS.clear()
     plan = make_plan(checks, packages, peaks)
     ordered = plan.ordered
     waiting = list(range(len(ordered)))
@@ -986,13 +985,13 @@ def run_checks(
                                     "Dependency setup failed; remaining checks were not run."
                                 )
                                 return None
-                        elif ordered[index][1].get("role") == "tests":
-                            g, gt = ordered[index]
-                            PASSED_TESTS.add((g["path"], g.get("language"), gt["name"]))
             except BaseException:
                 stop_groups()
                 raise
     finally:
+        if not os.getenv("HARD_ENG_PUSH_REF"):
+            ok = [ordered[i] for i in finished - broken]
+            PASSED_TESTS[:] = [c for c in ok if c[1].get("role") == "tests"]
         sys.stdout = shown.target
         if left := "".join(f"{text}\n" for text in shown.held.values() if text):
             shown.target.write(left)

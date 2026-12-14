@@ -273,11 +273,12 @@ def plan_first(
 ) -> list[str]:
     """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
     added: dict[str, int] = {}
-    for path, name in {ref for refs in plans.values() for ref in refs}:
+    for path, ref in {ref for refs in plans.values() for ref in refs}:
+        leaf = ref.rsplit("::", 1)[-1].split("[", 1)[0]
         if (
-            index := _first_test_commit(branch, _norm_path(path), name, full=full)
+            index := _first_test_commit(branch, _norm_path(path), leaf, ref, full=full)
         ) is not None:
-            added[f"{path}::{name}"] = index
+            added[f"{path}::{ref}"] = index
     naming = {
         plan: sorted(
             (added[ref], ref)
@@ -568,25 +569,12 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
-def _row_references(rest: str) -> list[tuple[str, str, str]]:
-    """Normalized `(path, leaf_name, raw_node)` for each backticked `path::...` reference on one row."""
-    by_pair: dict[tuple[str, str], list[str]] = {}
-    for token in rest.split("`")[1::2]:
-        raw_path, sep, raw_node = token.partition("::")
-        if sep and raw_path and not any(ch.isspace() for ch in raw_path):
-            leaf = raw_node.rsplit("::", 1)[-1].split("[", 1)[0]
-            by_pair.setdefault((_norm_path(raw_path), leaf), []).append(raw_node)
-    return [
-        (norm := _norm_path(path), leaf, (by_pair.get((norm, leaf)) or [leaf]).pop(0))
-        for path, leaf in line_references(rest)
-    ]
-
-
 def ordered_rows(
     sections: dict[str, str],
     label: str,
     *,
     keep_file: Callable[[str], str | None] | None = None,
+    full: bool = True,
 ) -> OrderedRows:
     found: list[OrderedRow] = []
     bad = False
@@ -596,7 +584,12 @@ def ordered_rows(
     for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
         if not rest.strip().startswith(label):
             continue
-        tests = _row_references(rest)
+        if full:
+            from test_boundaries import row_references
+
+            tests = row_references(rest)
+        else:
+            tests = [(_norm_path(p), name, name) for p, name in line_references(rest)]
         files = frozenset(
             norm
             for word in rest.split("`")[1::2]
@@ -609,7 +602,7 @@ def ordered_rows(
     return found, bad
 
 
-def regressions(sections: dict[str, str]) -> OrderedRows | None:
+def regressions(sections: dict[str, str], *, full: bool = True) -> OrderedRows | None:
     """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
     cause = next(
         (
@@ -619,10 +612,23 @@ def regressions(sections: dict[str, str]) -> OrderedRows | None:
         ),
         "N/A",
     )
-    return None if cause.startswith("N/A") else ordered_rows(sections, "Regression:")
+    if cause.startswith("N/A"):
+        return None
+    return ordered_rows(sections, "Regression:", full=full)
 
 
-def judged(root: Path, changed: set[str], *, read_pins: bool = True) -> Judged:
+def _plan_references(sections: dict[str, str], *, full: bool) -> list[tuple[str, str]]:
+    if not full:
+        return acceptance_references(sections)
+    from test_boundaries import row_references
+
+    rows = CHECKBOX_REST.findall(sections.get("Acceptance + steps", ""))
+    return [(p, node) for rest in rows for p, _, node in row_references(rest)]
+
+
+def judged(
+    root: Path, changed: set[str], *, read_pins: bool = True, full: bool = True
+) -> Judged:
     """Each changed plan with a Status, its `path::test` names, its Regression rows, any Pin rows, and any changed Hotfix plan text."""
     from plan_hotfix import is_hotfix_text
 
@@ -642,8 +648,8 @@ def judged(root: Path, changed: set[str], *, read_pins: bool = True) -> Judged:
         except (ValueError, KeyError):
             found[name] = []
             continue
-        found[name] = acceptance_references(sections)
-        if (rows := regressions(sections)) is not None:
+        found[name] = _plan_references(sections, full=full)
+        if (rows := regressions(sections, full=full)) is not None:
             fixes[name] = rows
         if read_pins and "Pin:" in sections.get("Acceptance + steps", ""):
             from test_boundaries import pins
@@ -697,7 +703,13 @@ def _late_ordered(
         if where == path and idx is not None:
             by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
     changed_at = first_change(branch, path, files, by_commit, full=full)
-    if changed_at is None or added is None:
+    if changed_at is None:
+        return None, None
+    if added is None:
+        if full and path.endswith(".py") and "[" in node:
+            from test_boundaries import unresolved_param_problem
+
+            return unresolved_param_problem(branch.root, plan, kind, path, node), None
         return None, None
     if added < changed_at:
         return None, changed_at if kind == "regression" else None
@@ -887,7 +899,7 @@ def order_problem(root: Path, point: str | None) -> None:
         return
     changed = changed_files(root, point) or set()
     full = not os.getenv("HARD_ENG_PUSH_REF")
-    found = judged(root, changed, read_pins=full)
+    found = judged(root, changed, read_pins=full, full=full)
     if not found.plans:
         return
     from capture_fresh import ui_patterns

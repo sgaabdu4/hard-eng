@@ -66,10 +66,12 @@ def test_r8_shard_membership_and_per_row_exclusions(
     write(repository, "tests/helpers.py", "def make() -> int:\n    return 2\n")
     commit(repository, "fix both")
 
-    shard1_dir = repository / ".git/hard-eng-shards/1/."
+    import shards
+
+    shard1_dir = shards.shard_folder(repository, "1", grp1)
     shard1_dir.mkdir(parents=True, exist_ok=True)
     (shard1_dir / "shard-files.txt").write_text("tests/test_a.py\n")
-    shard2_dir = repository / ".git/hard-eng-shards/2/."
+    shard2_dir = shards.shard_folder(repository, "2", grp2)
     shard2_dir.mkdir(parents=True, exist_ok=True)
     (shard2_dir / "shard-files.txt").write_text("tests/test_b.py\n")
 
@@ -345,7 +347,7 @@ def test_r8_python_shell_set_a_pwd_cd_addopts_ds_uv_project_and_env_u(
         root, work, py_g, addopts_gate, "tests/t.py", "test_x", "test_x"
     )
     assert ao_built is not None
-    assert "-p pytester" in ao_built[0][2] and "--cov-fail-under" not in ao_built[0][2]
+    assert "export PYTEST_ADDOPTS='-p pytester'" in ao_built[0][2]
 
     ds_gate = cast(
         Gate,
