@@ -41,8 +41,9 @@ def _linear_commits(
 
     from update_pr import generated_commits
 
+    span = f"{tip}..{head}"
     merges = subprocess.run(
-        ["git", "rev-list", "--merges", f"{tip}..{head}"],
+        ["git", "rev-list", "--merges", span],
         cwd=root,
         capture_output=True,
         text=True,
@@ -61,7 +62,7 @@ def _linear_commits(
             "--no-renames",
             "--format=%x01%H%x1f%s",
             "--name-only",
-            f"{tip}..{head}",
+            span,
         ],
         cwd=root,
         capture_output=True,
