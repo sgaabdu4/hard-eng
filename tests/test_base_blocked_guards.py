@@ -413,7 +413,7 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
     git(work, "cherry-pick", cleanup_sha)
     seen_cleanup: list[bool] = []
 
-    def spy_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+    def spy_scan(tree: Path, _branch: str) -> bool:
         seen_cleanup.append((tree / "cleanup.txt").exists())
         (tree / "hard-eng.debt.json").unlink()
         return True
@@ -949,7 +949,7 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
         BRANCH,
     )
 
-    def clear_debt(tree: Path, _branch: str, _timeout: float) -> bool:
+    def clear_debt(tree: Path, _branch: str) -> bool:
         (tree / "hard-eng.debt.json").unlink()
         return True
 

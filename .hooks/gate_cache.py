@@ -167,7 +167,7 @@ def cached_command(
     unshared: bool,
     started: float,
 ) -> list[str] | None:
-    """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run, a shard or a recording is never cached."""
+    """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run or a shard is never cached; a recording reuses and keeps passes too, so a rerun of an update scan skips them."""
     group, gate = check
     directory, report = paths
     DECISION.hit, DECISION.record, DECISION.reuse = False, None, None
