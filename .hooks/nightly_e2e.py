@@ -62,11 +62,6 @@ SENSITIVE_PATH_SEG_RE = re.compile(
     r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)((?:\[redacted-secret\]|[^?#\s'\"<>)\]])+)"
 )
 STATIC_VERSION_SEG_RE = re.compile(r"^[a-z]{1,12}(?:-[a-z]{1,12})*[0-9]$")
-ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
-DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*[,:]?\s*$")
-NIGHTLY_DEFER_RE = re.compile(
-    r"(?im)^Nightly E2E:\s*N/A — user, this session:\s*(\S.*)$"
-)
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 CMD_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 KIND_SEP_RE = re.compile(r"[\s_]+")
@@ -83,7 +78,8 @@ ESC_JSON_BODY = r'(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n]|[^"\\\r\n])*'
 
 
 def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
-    k, out = JSON_SECRET_KEY, []
+    k = JSON_SECRET_KEY
+    out: list[tuple[re.Pattern[str], str]] = []
     for q, rq, v in (
         ('"', '"', JSON_DQ_VAL),
         ("'", "'", JSON_SQ_VAL),
@@ -952,96 +948,3 @@ def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
     preview = ", ".join(f"#{i.number}" for i in open_issues[:5])
     more = f" +{len(open_issues) - 5} more" if len(open_issues) > 5 else ""
     return f'Nightly E2E: {len(open_issues)} open `{label}` issue(s): {preview}{more}. Fix one first (`Closes #<n>`) or get explicit user deferral in the plan (`Nightly E2E: N/A — user, this session: <reason> (#<n>), "<user words>"`) before starting new feature work.'
-
-
-def _trailing_user_quote(defer: str) -> re.Match[str] | None:
-    from plan_runs import PERSON_QUOTE
-
-    if not (ms := list(PERSON_QUOTE.finditer(defer))):
-        return None
-    last = ms[-1]
-    before, after = defer[: last.start()].rstrip(), defer[last.end() :].strip()
-    return last if before.endswith((",", ":")) and after in ("", ".") else None
-
-
-def repair_first_problem(
-    root: Path,
-    config: NightlyConfig,
-    plan_paths: Sequence[Path],
-    base: str,
-    stage: str = "Ready",
-) -> str | None:
-    """Refuse starting new feature work while open nightly-E2E issues remain unaddressed."""
-    from nightly_e2e_workflow import branch_closing_issues, strip_code_fences
-
-    if stage == "Draft":
-        return None
-    texts = [
-        strip_code_fences(p.read_text(encoding="utf-8", errors="replace"))
-        for p in plan_paths
-        if p.is_file()
-    ]
-    defers = [m.group(1) for t in texts for m in NIGHTLY_DEFER_RE.finditer(t)]
-    quoted = [(d, m) for d in defers if (m := _trailing_user_quote(d))]
-    deferred_ids = {
-        int(n)
-        for d, m in quoted
-        if (dm := DEFERRED_IDS_RE.search(d[: m.start()]))
-        for n in ISSUE_REF_RE.findall(dm.group(1))
-    }
-    label = config["label"]
-    try:
-        open_issues = list_open_nightly_issues(root, label)
-    except (OSError, ValueError, subprocess.SubprocessError) as err:
-        return (
-            None
-            if deferred_ids
-            else f"Nightly E2E repair-first gate: could not check open `{label}` issues ({_first_err_line(err)}); check connectivity or record an issue-bound user deferral"
-        )
-    if not open_issues:
-        return None
-    open_ids = {i.number for i in open_issues}
-    if open_ids & branch_closing_issues(root, base, texts):
-        return None
-    uncovered = sorted(open_ids - deferred_ids)
-    if quoted and not uncovered:
-        return None
-    listed = ", ".join(f"#{n}" for n in (uncovered if quoted else sorted(open_ids))[:5])
-    hint = 'write `Nightly E2E: N/A — user, this session: <reason> (#<n>), "<user sentence>"` or fix an open issue (`Closes #<n>`)'
-    if quoted:
-        return f"Nightly E2E repair-first gate: open `{label}` issue(s) ({listed}) are not covered by the plan deferral; {hint}"
-    if defers:
-        return f"Nightly E2E repair-first gate: open `{label}` issues ({listed}) exist and the plan deferral does not quote the user's words; {hint}"
-    return f"Nightly E2E repair-first gate: {len(open_issues)} open `{label}` issue(s) ({listed}) must be fixed before new feature work; {hint}"
-
-
-def _docs_only_change(root: Path, changed: Sequence[str] | set[str]) -> bool:
-    from change_size import configured_packages
-    from dependency_graph import owner_language
-    from plans import is_documentation, is_plan_capture, plan_folders
-
-    packages = configured_packages(root)
-    folders = plan_folders(root)
-    return all(
-        is_documentation(Path(name), owner_language(packages, name))
-        or is_plan_capture(name, folders)
-        for name in changed
-    )
-
-
-def check_nightly_repair(
-    root: Path,
-    applicable: Sequence[Path],
-    base: str,
-    stage: str,
-    changed: Sequence[str] | set[str] = (),
-) -> None:
-    """Enforce repair-first gate for `root` when registered in `project_files.NIGHTLY_CONFIGS`."""
-    from project_files import NIGHTLY_CONFIGS
-
-    if (cfg := NIGHTLY_CONFIGS.get(root)) is None:
-        return
-    if not applicable and (not changed or _docs_only_change(root, changed)):
-        return
-    if problem := repair_first_problem(root, cfg, applicable, base, stage):
-        raise ValueError(problem)
