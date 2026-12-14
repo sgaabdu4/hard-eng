@@ -2,8 +2,8 @@
 
 import re
 
+from e2e_ports import E2E_WF_PREFILTER
 from e2e_workflow_scope import (
-    E2E_WF_PREFILTER,
     PkgInfo,
     defaults_shell,
     defaults_working_dir,
@@ -130,9 +130,13 @@ def _run_id_flag_value(extra: list[str]) -> str | None:
 
 
 def _update_run_id_state(
-    tokens: list[str], assigned: str | None, exported: str | None
+    tokens: list[str],
+    assigned: str | None,
+    exported: str | None,
+    *,
+    inherited_exported: bool = False,
 ) -> tuple[str | None, str | None]:
-    from workflow_shell import SHELL_KEYWORDS
+    from workflow_shell import ENV_ASSIGN, SHELL_KEYWORDS
 
     idx = len(tokens)
     for pos, tok in enumerate(tokens):
@@ -144,10 +148,14 @@ def _update_run_id_state(
         return assigned, exported
     if rest[0] == "export":
         if val := _run_id_value_in_tokens(rest[1:]):
-            return assigned, val
+            return val, val
         if assigned and "HARD_ENG_E2E_RUN_ID" in rest[1:]:
             return assigned, assigned
-    elif val := _run_id_value_in_tokens(rest):
+    elif all(ENV_ASSIGN.match(tok) for tok in rest) and (
+        val := _run_id_value_in_tokens(rest)
+    ):
+        if inherited_exported or exported is not None:
+            return val, val
         return val, exported
     return assigned, exported
 
@@ -172,7 +180,11 @@ def _top_level_shell_lines(run: str) -> list[str]:
 
 
 def _script_cleanup_calls(
-    run: str, wd: str = "", *, default_pipefail: bool = False
+    run: str,
+    wd: str = "",
+    *,
+    default_pipefail: bool = False,
+    inherited_exported: bool = False,
 ) -> list[tuple[list[str], list[str], str | None]]:
     if "e2e-cleanup" not in run:
         return []
@@ -198,7 +210,9 @@ def _script_cleanup_calls(
             if seg.op in {"&&", "||"}:
                 continue
             pipefail, errexit = _update_shell_opts(seg.tokens, pipefail, errexit)
-            assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
+            assigned, exported = _update_run_id_state(
+                seg.tokens, assigned, exported, inherited_exported=inherited_exported
+            )
             nxt_op = segs[idx + 1].op if idx + 1 < len(segs) else ""
             if nxt_op == "||" or (nxt_op in PIPE_OPS and not pipefail):
                 continue
@@ -254,15 +268,20 @@ def _step_cleanup_run_ids(
         return []
     wd = step_working_dir(step, job_wd)
     shell = step_shell(step, job_shell)
-    calls = _script_cleanup_calls(run, wd, default_pipefail=(shell == "bash"))
-    if not calls:
-        return []
     step_env = str_env(step.get("env"))
     env_fallback = (
         step_env.get("HARD_ENG_E2E_RUN_ID", "").strip()
         or inherited_env.get("HARD_ENG_E2E_RUN_ID", "").strip()
         or None
     )
+    calls = _script_cleanup_calls(
+        run,
+        wd,
+        default_pipefail=(shell == "bash"),
+        inherited_exported=bool(env_fallback),
+    )
+    if not calls:
+        return []
     resolved: list[str | None] = []
     for tokens, extra, exported_before in calls:
         explicit = _run_id_flag_value(extra) or _run_id_value_in_tokens(tokens)
@@ -286,9 +305,9 @@ def _cmd_test_run_ids(
     for logical in shell_lines(cmd):
         for seg in split_shell_segments(logical):
             seg_val = _run_id_value_in_tokens(seg.tokens)
-            assigned, exported = _update_run_id_state(seg.tokens, assigned, exported)
-            if inherited_exported and seg_val and len(seg.tokens) == 1:
-                exported = seg_val
+            assigned, exported = _update_run_id_state(
+                seg.tokens, assigned, exported, inherited_exported=inherited_exported
+            )
             if seg_val:
                 any_ids.append(seg_val)
             if segment_is_test_cmd(seg.tokens, wd, pkgs):

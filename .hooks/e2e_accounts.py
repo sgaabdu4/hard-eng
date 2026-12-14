@@ -90,8 +90,13 @@ LOCATOR_ASSIGN = re.compile(
 )
 BLOCK_BEFORE_BRACE = re.compile(r"(?:=>|\)|\b(?:try|catch|finally|else|do))\s*\{\s*$")
 CY_REQUEST_OPT = re.compile(r"\bcy\.request\s*\(\s*\{", re.IGNORECASE)
-CY_METHOD_PROP = re.compile(r"""\bmethod\s*:\s*['"]([A-Z]+)['"]""", re.IGNORECASE)
-CY_URL_PROP = re.compile(r"""\burl\s*:\s*['"`]([^'"`\n]+)['"`]""", re.IGNORECASE)
+CY_METHOD_PROP = re.compile(
+    r"""(?<![\w$])(['"]?)method\1\s*:\s*(['"`])([A-Z]+)\2""", re.IGNORECASE
+)
+CY_URL_PROP = re.compile(
+    r"""(?<![\w$])(['"]?)url\1\s*:\s*(?:'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*(?:\\.[^"\\\n]*)*)"|`([^`\\]*(?:\\.[^`\\]*)*)`)""",
+    re.IGNORECASE,
+)
 CY_OPT_URLS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] = {
     "password": (
         (frozenset({"POST", "PUT", "PATCH"}), re.compile(r"password", re.IGNORECASE)),
@@ -656,8 +661,9 @@ def _cy_request_opt_positions(
         url_m = CY_URL_PROP.search(top)
         if not (method_m and url_m):
             continue
-        method = method_m[1].upper()
-        if any(method in methods and pat.search(url_m[1]) for methods, pat in rules):
+        method = method_m[3].upper()
+        url_val = url_m[2] or url_m[3] or url_m[4] or ""
+        if any(method in methods and pat.search(url_val) for methods, pat in rules):
             found.append(match.start())
     return found
 
