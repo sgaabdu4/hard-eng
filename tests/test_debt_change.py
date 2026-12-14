@@ -35,6 +35,11 @@ from test_debt_schedule import (
     worked,
 )
 from test_debt_update import answers
+from test_update_pr_refusal import (
+    assert_stale_tip_edges,
+    env_debt,
+    install_candidate_hooks,
+)
 from test_updates import select_release
 
 __all__ = ["project"]
@@ -403,7 +408,7 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
     assert update.update_since(project, base) == (NEW, OLD)
 
 
-def _setup_deploy_predebt(project: Path) -> None:
+def setup_deploy_predebt(project: Path) -> None:
     (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
     (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
     (project / "hard-eng.gates.json").write_text(
@@ -419,7 +424,7 @@ def _setup_deploy_predebt(project: Path) -> None:
 
 
 def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
-    _setup_deploy_predebt(project)
+    setup_deploy_predebt(project)
     (project / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
@@ -427,7 +432,7 @@ def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    _write_env_plan(project)
+    write_env_plan(project)
     prod_text = (project / "environments/production.json").read_text()
     env_tip = commit(
         project, "Add clean environment configs and plan for HE-ENV-CONFIG"
@@ -555,15 +560,7 @@ def _assert_non_env_companion_refused(
     assert ALONE in capsys.readouterr().out
 
 
-def _install_candidate_hooks(project: Path) -> None:
-    source = Path(__file__).resolve().parents[1] / ".hooks"
-    target = project / ".hooks"
-    target.mkdir(exist_ok=True)
-    for item in source.glob("*.py"):
-        shutil.copy2(item, target / item.name)
-
-
-def _write_env_plan(
+def write_env_plan(
     project: Path,
     local_text: str = '{"sentry": {"dsn": null, "environment": "local"}}\n',
     prod_text: str = '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n',
@@ -580,7 +577,9 @@ def _write_env_plan(
 def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _setup_deploy_predebt(project)
+    import update_runner
+
+    setup_deploy_predebt(project)
     (project / ".gitignore").write_text("build/\n")
     repo_root = Path(__file__).resolve().parents[1]
     for doc in ("PRODUCT.md", "DESIGN.md"):
@@ -590,45 +589,33 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     git(project, "fetch", "-q", "origin")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
-    _install_candidate_hooks(project)
+    install_candidate_hooks(project)
     gi_hit = (
         ".gitignore:N does not ignore .env.local and .env.*.local (root and nested); "
         "add `.env.local` and `.env.*.local` to .gitignore"
     )
-    stale: dict[str, object] = {
-        "version": 1,
-        "schedules": [{"total": 3, "prs": 0}],
-        "gates": {},
-        "rules": {
-            MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2},
+    marker_hits = {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}
+    stale = env_debt(
+        {
+            MARKER: marker_hits,
             "HE-ENV-CONFIG": {
                 gi_hit: 1,
                 "environments/production.json:N is missing; create non-secret config": 1,
             },
-        },
-    }
+        }
+    )
     (project / debt.DEBT_FILE).write_text(json.dumps(stale))
     commit(project, "Update Hard Eng")
-    _write_env_plan(project)
+    write_env_plan(project)
     commit(project, "Fix environment configs")
     git(project, "switch", "-q", "main")
     seen: list[Path] = []
-    refreshed: dict[str, object] = {
-        "version": 1,
-        "schedules": [{"total": 3, "prs": 0}],
-        "gates": {},
-        "rules": {
-            MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2},
-            "HE-ENV-CONFIG": {gi_hit: 1},
-        },
-    }
+    refreshed = env_debt({MARKER: marker_hits, "HE-ENV-CONFIG": {gi_hit: 1}})
 
     def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
         seen.append(tree)
         (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
         return True
-
-    import update_runner
 
     old_local = mock.Mock(return_value=True)
     monkeypatch.setattr(debt_update, "stale_env_record", old_local)
@@ -650,52 +637,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     assert len(seen) == 1 and old_local.call_count == 0
     assert update_pr.record_waiting(project, stale=True) is True
     assert len(seen) == 2
-    _assert_stale_tip_edges(project, stale, gi_hit, monkeypatch)
-
-
-def _assert_stale_tip_edges(
-    project: Path,
-    stale: dict[str, object],
-    gi_hit: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    completed = subprocess.CompletedProcess(
-        ["python"], 0, stdout=f"{debt_update.STALE_MARK}\n", stderr="Installed pyyaml\n"
-    )
-    with monkeypatch.context() as patched:
-        patched.setattr(
-            debt_update.subprocess, "run", mock.Mock(return_value=completed)
-        )
-        assert debt_update.load_tip(
-            project, (project, "refs/heads/hard-eng/update", "main")
-        ) == (None, True)
-    git(project, "switch", "-q", "hard-eng/update")
-    obsolete: dict[str, object] = {
-        "version": 1,
-        "schedules": [{"total": 2, "prs": 0}],
-        "gates": {},
-        "rules": {
-            "HE-ENV-CONFIG": {
-                gi_hit: 1,
-                "src/client.ts:N hard-codes apiUrl from environments/production.json; read it from the config owner": 1,
-            }
-        },
-    }
-    (project / debt.DEBT_FILE).write_text(json.dumps(obsolete))
-    commit(project, "obsolete non-blocking env entry after apiUrl fixed")
-    git(project, "switch", "-q", "main")
-    assert update_pr.tip_refusal(project, "main")[2] is True
-    git(project, "switch", "-q", "hard-eng/update")
-    (project / ".hooks/debt_update.py").write_text(
-        "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
-    )
-    commit(project, "guard stale_env_record against existing-debt base")
-    git(project, "switch", "-q", "main")
-    (project / debt.DEBT_FILE).write_text(json.dumps(stale))
-    base_with_debt = commit(project, "base already holds debt record")
-    git(project, "update-ref", "refs/remotes/origin/main", base_with_debt)
-    refusal, _, is_stale = update_pr.tip_refusal(project, "main")
-    assert refusal is None and is_stale is False
+    assert_stale_tip_edges(project, stale, gi_hit, monkeypatch)
 
 
 def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
@@ -833,7 +775,7 @@ def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None
         '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", '
         '"environment": "production"}, "flag": 2}\n'
     )
-    _write_env_plan(project, local_clean, prod_clean)
+    write_env_plan(project, local_clean, prod_clean)
     commit(project, "Add clean environment configs and plan")
     live = env_config.env_config_findings(project)
     assert live and any(hit.startswith(".gitignore:") for hit in live)
@@ -896,17 +838,44 @@ def _assert_blocking_env_refusals(
         debt.require_shrink(project, main, full=True)
 
 
+def _assert_single_pass_companion(
+    project: Path, main: str, monkeypatch: pytest.MonkeyPatch, *, max_compiles: int
+) -> None:
+    import env_config_dotenv
+    import env_config_scan
+
+    gen_spy = mock.Mock(wraps=env_config_scan.generated_sources)
+    match_spy = mock.Mock(wraps=env_config_scan.compile_target_matcher)
+    dot_spy = mock.Mock(wraps=env_config_dotenv._collect_dotenv_entries)
+    lit_files: list[str] = []
+    real_lits = env_config_scan.string_literals
+
+    def count_lits(name: str, text: str) -> list[tuple[int, str]]:
+        lit_files.append(name)
+        return real_lits(name, text)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(env_config_scan, "generated_sources", gen_spy)
+        patched.setattr(env_config_scan, "compile_target_matcher", match_spy)
+        patched.setattr(env_config_dotenv, "_collect_dotenv_entries", dot_spy)
+        patched.setattr(env_config_scan, "string_literals", count_lits)
+        debt.require_shrink(project, main, full=True)
+    assert gen_spy.call_count == 1
+    assert match_spy.call_count <= max_compiles
+    assert dot_spy.call_count == 1
+    assert lit_files and len(lit_files) == len(set(lit_files))
+
+
 def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     project: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import env_config_scan
-
     _brownfield_appwrite_base(project)
     (project / "src").mkdir()
     (project / "src/client.ts").write_text(
-        'export const APIS = ["https://legacy.example.com", "https://failover.example.com"];\n'
+        'export const APIS = ["https://legacy.example.com", "https://failover.example.com", '
+        '"https://root.example.com/\u0130stanbul"];\n'
     )
     (project / "src/config.ts").write_text("export const A = process.env.A;\n")
     (project / "src/env.ts").write_text("export const B = process.env.B;\n")
@@ -916,9 +885,14 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     envs = project / "environments"
     envs.mkdir()
     (envs / "local.json").write_text(
-        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000"}\n'
+        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000", '
+        '"rootUrl": "http://localhost:3001", "regionalUrl": "http://localhost:3002"}\n'
     )
-    (envs / "production.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
+    (envs / "production.json").write_text(
+        '{"apiUrl": "https://legacy.example.com", "rootUrl": "https://root.example.com", '
+        '"regionalUrl": "https://root.example.com/istanbul"}\n'
+    )
+    (envs / "prod_backup.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
     (envs / "legacy.json").write_bytes(b'{"note": "caf\xe9"}\n')
     main = commit(project, "brownfield base with pre-existing env debt")
     git(project, "switch", "-qc", "hard-eng/update")
@@ -928,11 +902,14 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
         '{"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}'
     )
     (envs / "production.json").write_text(
-        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com"}}\n'
+        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com", '
+        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/istanbul"}\n'
     )
+    (envs / "prod_backup.json").unlink()
     (envs / "legacy.json").write_text(
         '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/43", "environment": "legacy"}, '
-        '"apiUrl": "https://old-legacy.example.com"}\n'
+        '"apiUrl": "https://old-legacy.example.com", '
+        '"rootUrl": "https://old-root.example.com", "regionalUrl": "https://old-root.example.com/a"}\n'
     )
     plan = project / "features/env-fix/PLAN.md"
     plan.parent.mkdir(parents=True)
@@ -940,23 +917,30 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     dsn_tip = commit(project, "Add Sentry DSNs keeping existing apiUrl and legacy env")
     live_dsn = env_config.env_config_findings(project)
     assert any("src/client.ts:1 hard-codes apiUrl" in hit for hit in live_dsn)
+    assert not any("hard-codes rootUrl" in hit for hit in live_dsn)
     assert any("multiple config files" in hit for hit in live_dsn)
     assert any(".env.staging:1 stores environment config" in hit for hit in live_dsn)
     assert any(".env.legacy:1 stores environment config" in hit for hit in live_dsn)
     assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
-    gen_spy = mock.Mock(wraps=env_config_scan.generated_sources)
-    monkeypatch.setattr(env_config_scan, "generated_sources", gen_spy)
-    debt.require_shrink(project, main, full=True)
-    assert gen_spy.call_count == 1
+    _assert_single_pass_companion(project, main, monkeypatch, max_compiles=2)
     (envs / "production.json").write_text(
-        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com"}}\n'
+        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com", '
+        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/ankara"}\n'
+    )
+    commit(project, "Change regionalUrl so rootUrl newly matches dotted-I source")
+    _assert_companion_refused(project, main, capsys)
+    git(project, "reset", "--hard", "-q", dsn_tip)
+    (envs / "production.json").write_text(
+        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com", '
+        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/istanbul"}\n'
     )
     commit(project, "Switch apiUrl to failover literal on same line 1")
     _assert_companion_refused(project, main, capsys)
     git(project, "reset", "--hard", "-q", dsn_tip)
     (envs / "qa.json").write_text(
         '{"sentry": {"dsn": "https://def456@o1.ingest.sentry.io/99", "environment": "qa"}, '
-        '"apiUrl": "https://qa.example.com"}\n'
+        '"apiUrl": "https://qa.example.com", '
+        '"rootUrl": "https://qa-root.example.com", "regionalUrl": "https://qa-root.example.com/a"}\n'
     )
     commit(project, "Add qa.json with valid DSN activating tracked .env.qa")
     qa_live = env_config.env_config_findings(project)
@@ -981,7 +965,7 @@ def test_companion_env_fix_refuses_inactive_base_activation(
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    _write_env_plan(project)
+    write_env_plan(project)
     commit(project, "Activate HE-ENV-CONFIG for the first time beside update")
     _assert_companion_refused(project, main, capsys)
 

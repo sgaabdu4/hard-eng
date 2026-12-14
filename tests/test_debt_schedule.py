@@ -538,7 +538,9 @@ def test_secret_env_config_findings_are_never_recorded(
 
     (project / ".env").write_text("SECRET=1\n")
     secret = found({"apiSecret": "sk_" + "live_" + "51HabcdefGHIJKLmnopQRSTuvwxYZ0123"})
-    secret += env_config_dotenv.dotenv_findings(project, [".env"], [], {".env"})[:1]
+    secret += env_config_dotenv.dotenv_scan_state(project, [".env"], [], {".env"})[0][
+        :1
+    ]
     plain = found({"emptyStr": ""})
     assert len(secret) == 3 and len(plain) == 1
     kinds = [(ENV_CONFIG_HEADER, secret + plain)]

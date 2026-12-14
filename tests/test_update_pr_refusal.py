@@ -1,5 +1,6 @@
 import json
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -7,6 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock
 
+import debt
 import debt_update
 import gate_config
 import pytest
@@ -697,3 +699,71 @@ def test_fix_steps_without_debt_file_allows_env_json_on_update_branch(
     assert update_runner.UPDATE_BRANCH in steps
     assert BASE_FIRST in steps
     assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" not in steps
+
+
+def install_candidate_hooks(project: Path) -> None:
+    source = Path(__file__).resolve().parents[1] / ".hooks"
+    target = project / ".hooks"
+    target.mkdir(exist_ok=True)
+    for item in source.glob("*.py"):
+        shutil.copy2(item, target / item.name)
+
+
+def env_debt(rules: dict[str, dict[str, int]], total: int = 3) -> dict[str, object]:
+    return {
+        "version": 1,
+        "schedules": [{"total": total, "prs": 0}],
+        "gates": {},
+        "rules": rules,
+    }
+
+
+def assert_stale_tip_edges(
+    project: Path,
+    stale: dict[str, object],
+    gi_hit: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    completed = subprocess.CompletedProcess(
+        ["python"], 0, stdout=f"{debt_update.STALE_MARK}\n", stderr="Installed pyyaml\n"
+    )
+    with monkeypatch.context() as patched:
+        patched.setattr(debt_update.subprocess, "run", Mock(return_value=completed))
+        assert debt_update.load_tip(
+            project, (project, "refs/heads/hard-eng/update", "main")
+        ) == (None, True)
+    obsolete = env_debt(
+        {
+            "HE-ENV-CONFIG": {
+                gi_hit: 1,
+                "src/client.ts:N hard-codes apiUrl from environments/production.json; read it from the config owner": 1,
+            }
+        },
+        2,
+    )
+    lint_only: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {"./lint": {"a.py:N bad": 1}},
+        "rules": {},
+    }
+    for payload, msg in (
+        (obsolete, "obsolete non-blocking env entry"),
+        (lint_only, "lint-only debt record missing live non-blocking env finding"),
+    ):
+        git(project, "switch", "-q", "hard-eng/update")
+        (project / debt.DEBT_FILE).write_text(json.dumps(payload))
+        commit(project, msg)
+        git(project, "switch", "-q", "main")
+        assert update_pr.tip_refusal(project, "main")[2] is True
+    git(project, "switch", "-q", "hard-eng/update")
+    (project / ".hooks/debt_update.py").write_text(
+        "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
+    )
+    commit(project, "guard stale_env_record against existing-debt base")
+    git(project, "switch", "-q", "main")
+    (project / debt.DEBT_FILE).write_text(json.dumps(stale))
+    base_with_debt = commit(project, "base already holds debt record")
+    git(project, "update-ref", "refs/remotes/origin/main", base_with_debt)
+    refusal, _, is_stale = update_pr.tip_refusal(project, "main")
+    assert refusal is None and is_stale is False

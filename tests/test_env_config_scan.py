@@ -158,10 +158,13 @@ def test_implicit_canonical_owner_allows_one_and_flags_two(tmp_path: Path) -> No
         "src/config.ts": "export const api = process.env.API_URL;\n",
         "src/app.ts": "export const ok = 1;\n",
     }
-    assert scan.scan_source_findings(tmp_path, list(texts), texts, parsed, []) == []
+    facts = scan.collect_source_facts(tmp_path, list(texts), texts, [])
+    targets = scan.extract_hardcoded_targets(parsed)
+    assert scan.evaluate_source_facts(facts, texts, targets)[0] == []
 
     texts["src/env.ts"] = "export const other = process.env.OTHER;\n"
-    findings = scan.scan_source_findings(tmp_path, list(texts), texts, parsed, [])
+    facts2 = scan.collect_source_facts(tmp_path, list(texts), texts, [])
+    findings = scan.evaluate_source_facts(facts2, texts, targets)[0]
     assert any(
         "multiple config files read or hold environment values" in f for f in findings
     )
@@ -223,9 +226,21 @@ def test_hardcoded_value_hits_detect_urls_domains_and_keys_without_leaking_value
     istanbul = {
         "production": values.flatten_json({"webUrl": "https://istanbul.example.com"})
     }
+    ist_targets = scan.extract_hardcoded_targets(istanbul)
+    assert scan.hardcoded_value_hits("src/a.ts", dotted, ist_targets) == []
+    overlap = {
+        "production": values.flatten_json(
+            {
+                "apiUrl": "https://api.example.com",
+                "regionalUrl": "https://api.example.com/istanbul",
+            }
+        )
+    }
     assert (
         scan.hardcoded_value_hits(
-            "src/a.ts", dotted, scan.extract_hardcoded_targets(istanbul)
+            "src/a.ts",
+            'const u = "https://api.example.com/\u0130stanbul";\n',
+            scan.extract_hardcoded_targets(overlap),
         )
         == []
     )
@@ -235,13 +250,14 @@ def test_source_symlink_flagged_and_large_input_scales_linearly(tmp_path: Path) 
     (tmp_path / "real.ts").write_text("export const x = 1;\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src/link.ts").symlink_to(tmp_path / "real.ts")
-    findings = scan.scan_source_findings(
-        tmp_path,
-        ["src/link.ts"],
+    facts = scan.collect_source_facts(tmp_path, ["src/link.ts"], {}, [])
+    findings = scan.evaluate_source_facts(
+        facts,
         {},
-        {"production": values.flatten_json({"apiUrl": "https://api.example.com"})},
-        [],
-    )
+        scan.extract_hardcoded_targets(
+            {"production": values.flatten_json({"apiUrl": "https://api.example.com"})}
+        ),
+    )[0]
     assert any("src/link.ts:1 is a symlink" in f for f in findings)
 
     parsed = {

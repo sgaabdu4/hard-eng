@@ -76,7 +76,7 @@ def test_tracked_local_dotenv_and_legacy_variants_are_reported(
     _commit_all(tmp_path, "commit")
 
     names = [".gitignore", ".env", ".env.staging", ".env.production", ".env.example"]
-    findings = dotenv.dotenv_findings(
+    findings, _, candidates = dotenv.dotenv_scan_state(
         tmp_path, names, ["local", "staging", "production"]
     )
     assert any(".env:1 must stay untracked" in f for f in findings)
@@ -85,3 +85,4 @@ def test_tracked_local_dotenv_and_legacy_variants_are_reported(
         for f in findings
     )
     assert not any(".env.example" in f for f in findings)
+    assert ".env.example" not in candidates
