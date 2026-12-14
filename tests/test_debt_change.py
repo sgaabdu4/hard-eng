@@ -670,7 +670,7 @@ def _assert_stale_tip_edges(
             project, (project, "refs/heads/hard-eng/update", "main")
         ) == (None, True)
     git(project, "switch", "-q", "hard-eng/update")
-    obsolete = {
+    obsolete: dict[str, object] = {
         "version": 1,
         "schedules": [{"total": 2, "prs": 0}],
         "gates": {},
