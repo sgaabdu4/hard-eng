@@ -75,15 +75,15 @@ No Vitest or Deno tests gate is among the slow gates of A, B or C.
 
 | File | Command | develop |
 | --- | --- | --- |
-| [ci-usage.out](raw/ci-usage.out) | `python3 .hooks/hard-eng.py ci-usage --runs 150` | `4fd4182bf` |
-| [check-quick-pass.out](raw/check-quick-pass.out), [check-quick-fail.out](raw/check-quick-fail.out) | `check --quick` on a clean tree, and with one seeded Python file of 4 faults | `4fd4182bf` |
-| [check-static-pass.out](raw/check-static-pass.out), [check-static-fail.out](raw/check-static-fail.out) | `check --static`, the same two cases | `4fd4182bf` |
-| [check-sizes.txt](raw/check-sizes.txt) | `wc` and wall clock of the four check outputs | `4fd4182bf` |
-| [bloat-audit.out](raw/bloat-audit.out) | `python3 .hooks/hard-eng.py bloat-audit` | `4fd4182bf` |
-| [tool-pins.out](raw/tool-pins.out) | `python3 .hooks/hard-eng.py tool-pins` | `4fd4182bf` |
-| [tool-pins-94476739e.out](raw/tool-pins-94476739e.out) | `python3 .hooks/hard-eng.py tool-pins` | `94476739e` |
-| [shard-times.out](raw/shard-times.out) | `python3 .hooks/hard-eng.py shard-times` on recent CI JUnit files | `4fd4182bf` |
-| [check-quick-timed-1.out](raw/check-quick-timed-1.out), [check-quick-timed-2.out](raw/check-quick-timed-2.out) | `check --quick`, each line timestamped | `94476739e` |
+| [ci-usage.out](raw/ci-usage.md) | `python3 .hooks/hard-eng.py ci-usage --runs 150` | `4fd4182bf` |
+| [check-quick-pass.out](raw/check-quick-pass.md), [check-quick-fail.out](raw/check-quick-fail.md) | `check --quick` on a clean tree, and with one seeded Python file of 4 faults | `4fd4182bf` |
+| [check-static-pass.out](raw/check-static-pass.md), [check-static-fail.out](raw/check-static-fail.md) | `check --static`, the same two cases | `4fd4182bf` |
+| [check-sizes.txt](raw/check-sizes.md) | `wc` and wall clock of the four check outputs | `4fd4182bf` |
+| [bloat-audit.out](raw/bloat-audit.md) | `python3 .hooks/hard-eng.py bloat-audit` | `4fd4182bf` |
+| [tool-pins.out](raw/tool-pins.md) | `python3 .hooks/hard-eng.py tool-pins` | `4fd4182bf` |
+| [tool-pins-94476739e.out](raw/tool-pins-94476739e.md) | `python3 .hooks/hard-eng.py tool-pins` | `94476739e` |
+| [shard-times.out](raw/shard-times.md) | `python3 .hooks/hard-eng.py shard-times` on recent CI JUnit files | `4fd4182bf` |
+| [check-quick-timed-1.out](raw/check-quick-timed-1.md), [check-quick-timed-2.out](raw/check-quick-timed-2.md) | `check --quick`, each line timestamped | `94476739e` |
 
 ## Output size and tokens
 

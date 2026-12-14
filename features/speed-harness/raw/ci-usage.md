@@ -1,3 +1,8 @@
+# ci-usage.out
+
+Raw output; ANSI color codes removed.
+
+```text
 sgaabdu4/hard-eng, last 150 runs: 150 runs, 1393 jobs. Billed 4708 min (1172 rounding up to whole minutes); cancelled 46, failed 139; 24 jobs never got a runner and are not billed; 0 self-hosted jobs are not billed; 25 jobs still running are not counted. Standard runners on public repositories are free.
 billed  runs  median s  p90 s  workflow / event / job
    720    16       248    285  Canary / push / new project (scaffold-flutter, macos-latest)
@@ -54,3 +59,4 @@ Runs on push and pull_request: Hard Eng / hard-eng-tests 6 (push 21 min, pull_re
 Runs on push and pull_request: Hard Eng / hard-eng-tests 7 (push 21 min, pull_request 135 min)
 Runs on push and pull_request: Hard Eng / hard-eng-tests 8 (push 21 min, pull_request 131 min)
 Runs on push and pull_request: Hard Eng / hard-eng-tests 9 (push 21 min, pull_request 121 min)
+```

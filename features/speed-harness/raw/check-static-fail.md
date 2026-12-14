@@ -1,3 +1,8 @@
+# check-static-fail.out
+
+Raw output; ANSI color codes removed.
+
+```text
 Secret history scan covers commits since 4fd4182.
 Checking every package: .hooks/zz_baseline_fault.py changes how every package is checked.
 Size: big, because it adds, deletes or renames the file .hooks/zz_baseline_fault.py; a plan is needed.
@@ -11,8 +16,8 @@ OUTPUT ./complexity
 All checks passed!
 PASS complexity (exit 0; elapsed 0.292s; limit 600s per command) @ .
 OUTPUT ./duplicates
-[32mJSON report saved to coverage/jscpd/jscpd-report.json[39m
-[90mtime: 807.415ms[39m
+JSON report saved to coverage/jscpd/jscpd-report.json
+time: 807.415ms
 PASS duplicates (exit 0; elapsed 0.994s; limit 600s per command) @ .
 OUTPUT ./declarations
 Scanning 294 files...
@@ -41,3 +46,4 @@ Hard Eng: security stopped at its limit; recent passes took 196.5s, 182.2s; run 
 Rerun: python3 .hooks/hard-eng.py check --gate ./security --base origin/develop
 Hard Eng: repository changes need an applicable PLAN.md; use the HE Plan template
 Hard Eng: verification failed in ./security; the next stage is blocked.
+```

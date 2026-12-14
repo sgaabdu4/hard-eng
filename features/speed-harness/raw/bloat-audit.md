@@ -1,3 +1,8 @@
+# bloat-audit.out
+
+Raw output; ANSI color codes removed.
+
+```text
 {
   "files_scanned": 830,
   "limit": 25,
@@ -195,3 +200,4 @@
     }
   ]
 }
+```
