@@ -462,15 +462,19 @@ def _strip_py_tests(
             continue
         if isinstance(node, ast.ClassDef):
             methods: list[ast.stmt] = []
+            cls_stripped: list[ast.AST] = []
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
                     item.name in names
                     or f"{node.name}::{item.name}" in names
                     or _is_fixture_method(item)
                 ):
-                    stripped.append(item)
+                    cls_stripped.append(item)
                 else:
                     methods.append(item)
+            if cls_stripped:
+                methods = _drop_test_only_data(methods, cls_stripped)
+                stripped.extend(cls_stripped)
             if not methods:
                 stripped.append(node)
                 continue

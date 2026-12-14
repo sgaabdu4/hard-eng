@@ -13,8 +13,6 @@ from requirement_registry import RUST_TEST_ATTR
 if TYPE_CHECKING:
     from plan_order import Branch
 
-__all__ = ["has_py_test"]
-
 RUST_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 RUST_OUTER_ATTR = re.compile(r"^\s*#\s*\[")
 RUST_NOISE = re.compile(r'"(?:\\.|[^"\\])*"|//.*$')
@@ -29,7 +27,7 @@ REGEX_PREV_WORDS = frozenset(
     {"return", "case", "throw", "typeof", "void", "delete", "in", "of", "new"}
     | {"await", "yield", "else", "do"}
 )
-_MOD = r"(?:\.(?:only|skip|todo|each|concurrent|serial|failing|if|skipIf))*"
+_MOD = r"(?:\.(?:only|skip|each|concurrent|serial|failing|if|skipIf))*"
 _ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"

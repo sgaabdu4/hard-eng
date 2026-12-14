@@ -257,8 +257,10 @@ def test_r8_plan_first_class_pin_scope_ids_str_and_inline_fixtures(
         'import pytest\n\n@pytest.mark.parametrize("value", [1, 0], ids=str)\n'
         "def test_total(value: int) -> None:\n    assert value >= 0\n"
     )
-    assert not test_boundaries.has_py_test(py_str_before, "test_total[0]")
-    assert test_boundaries.has_py_test(py_str_after, "test_total[0]")
+    import py_test_boundaries
+
+    assert not py_test_boundaries.has_py_test(py_str_before, "test_total[0]")
+    assert py_test_boundaries.has_py_test(py_str_after, "test_total[0]")
 
     pre_inline = "def total(x: int) -> int:\n    return x\n"
     with_fix = (

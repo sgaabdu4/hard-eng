@@ -286,10 +286,12 @@ def test_r7_plan_first_grouped_bun_and_pin_template_each_scope_and_helpers(
         "    def test_pair(self, a, b):\n"
         "        assert a and b\n"
     )
-    assert test_boundaries.has_py_test(
+    import py_test_boundaries
+
+    assert py_test_boundaries.has_py_test(
         scoped_py, "TestScoped::test_pair[cls_val-mod_val]"
     )
-    assert not test_boundaries.has_py_test(
+    assert not py_test_boundaries.has_py_test(
         scoped_py, "TestScoped::test_pair[cls_val-cls_val]"
     )
 

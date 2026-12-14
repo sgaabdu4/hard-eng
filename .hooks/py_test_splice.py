@@ -8,6 +8,7 @@ from py_test_boundaries import (
     PY_MOD_SETUP_NAMES,
     _assign_target_names,
     _closure_prod_used,
+    _exported_all_names,
     _fixture_meta,
     _func_param_names,
     _is_fixture_method,
@@ -251,10 +252,15 @@ def _module_fixture_edits(
     head_tree: ast.Module,
     seed_nodes: list[ast.AST],
     head_lines: list[str],
-) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST]]:
+) -> tuple[
+    list[tuple[int, int, list[str]]],
+    list[str],
+    list[ast.AST],
+    list[tuple[int, int]],
+]:
     head_fx = _module_fixtures(head_tree)
     if not head_fx:
-        return [], [], []
+        return [], [], [], []
     pre_fx = _module_fixtures(pre_tree)
     chosen: dict[str, tuple[int, int, ast.FunctionDef | ast.AsyncFunctionDef, bool]] = {
         name: entry for name, entry in head_fx.items() if entry[3]
@@ -266,6 +272,7 @@ def _module_fixture_edits(
                 chosen[param] = head_fx[param]
                 queue.append(head_fx[param][2])
     edits: list[tuple[int, int, list[str]]] = []
+    anchors: list[tuple[int, int]] = []
     appends: list[str] = []
     extra: list[ast.AST] = []
     for name, (h_s, h_e, node, _) in sorted(chosen.items(), key=lambda kv: kv[1][0]):
@@ -274,9 +281,10 @@ def _module_fixture_edits(
         if name in pre_fx:
             ps, pe, _, _ = pre_fx[name]
             edits.append((ps - 1, pe, snippet))
+            anchors.append((ps - 1, h_s))
         else:
             appends.append("\n" + "".join(snippet))
-    return edits, appends, extra
+    return edits, appends, extra, anchors
 
 
 def _top_assign_map(tree: ast.Module) -> dict[str, tuple[int, int, ast.stmt]]:
@@ -293,7 +301,7 @@ def _transitive_prod_used(
 ) -> set[str]:
     prod_body, _ = _strip_py_tests(tree.body, test_names)
     defs: list[tuple[ast.stmt, set[str]]] = []
-    base_used: set[str] = set()
+    base_used = _exported_all_names(tree.body)
     for st in prod_body:
         if isinstance(st, (ast.Import, ast.ImportFrom)):
             continue
@@ -378,7 +386,12 @@ def _module_dep_edits(
     seed_nodes: list[ast.AST],
     head_lines: list[str],
     test_names: set[str],
-) -> tuple[list[tuple[int, int, list[str]]], list[str], list[ast.AST], list[int]]:
+) -> tuple[
+    list[tuple[int, int, list[str]]],
+    list[tuple[int, list[str]]],
+    list[ast.AST],
+    list[tuple[int, int]],
+]:
     pre_funcs, head_funcs = _top_funcs(pre_tree), _top_funcs(head_tree)
     fix_funcs = _top_funcs(fix_tree) if fix_tree is not None else {}
     eligible_funcs = _eligible_module_helpers(
@@ -396,7 +409,7 @@ def _module_dep_edits(
     )
     pre_assigns = _top_assign_map(pre_tree)
     edits: list[tuple[int, int, list[str]]] = []
-    assign_starts: list[int] = []
+    anchors: list[tuple[int, int]] = []
     new_items: list[tuple[int, list[str]]] = []
     extra: list[ast.AST] = []
     for name, (h_s, h_e, fn) in sorted(chosen_funcs.items(), key=lambda kv: kv[1][0]):
@@ -405,6 +418,7 @@ def _module_dep_edits(
         if name in pre_funcs:
             ps, pe, _ = pre_funcs[name]
             edits.append((ps - 1, pe, snippet))
+            anchors.append((ps - 1, h_s))
         else:
             new_items.append((h_s, snippet))
     for h_s, h_e, stmt in sorted(chosen_assigns.values(), key=lambda e: e[0]):
@@ -416,30 +430,26 @@ def _module_dep_edits(
         )
         if matched is not None:
             edits.append((matched[0] - 1, matched[1], snippet))
-            assign_starts.append(matched[0] - 1)
+            anchors.append((matched[0] - 1, h_s))
         else:
             new_items.append((h_s, snippet))
-    new_lines = [
-        line for _, snip in sorted(new_items, key=lambda item: item[0]) for line in snip
-    ]
-    return edits, new_lines, extra, assign_starts
+    return edits, sorted(new_items, key=lambda item: item[0]), extra, anchors
 
 
-def _earliest_top_line(
-    head_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
-    pre_nodes: dict[tuple[str | None, str], tuple[int, int, ast.AST]],
-    pre_classes: dict[str, ast.ClassDef],
-    pre_lines: list[str],
-    assign_starts: list[int],
-) -> int | None:
-    starts: list[int] = list(assign_starts)
-    for cls_name, fn_name in head_nodes:
-        if (cls_name, fn_name) in pre_nodes:
-            if cls_name is None:
-                starts.append(pre_nodes[(None, fn_name)][0] - 1)
-            elif cls_name in pre_classes:
-                starts.append(_class_dec_lines(pre_classes[cls_name], pre_lines)[0])
-    return min(starts) if starts else None
+def _place_new_deps(
+    new_items: list[tuple[int, list[str]]],
+    anchors: list[tuple[int, int]],
+) -> tuple[list[tuple[int, int, list[str]]], list[str]]:
+    by_pos: dict[int, list[str]] = {}
+    tail: list[str] = []
+    for h_s, snippet in new_items:
+        after = [pre_s for pre_s, head_s in anchors if head_s > h_s]
+        if after:
+            by_pos.setdefault(min(after), []).extend(snippet)
+        else:
+            tail.extend(snippet)
+    inserts = [(pos, pos, ["\n", *lines]) for pos, lines in by_pos.items()]
+    return inserts, (["\n" + "".join(tail)] if tail else [])
 
 
 def _parse_optional_ast(source: str | None) -> ast.Module | None:
@@ -473,12 +483,22 @@ def splice_python_tests(
     pre_lines = pre_fix_source.splitlines(keepends=True)
     head_lines = head_source.splitlines(keepends=True)
     replacements: list[tuple[int, int, list[str]]] = []
+    anchors: list[tuple[int, int]] = []
     appends: list[str] = []
     for key, (h_start, h_end, _ast_node) in head_nodes.items():
         snippet = head_lines[h_start - 1 : h_end]
         if key in pre_nodes:
             p_start, p_end, _ = pre_nodes[key]
             replacements.append((p_start - 1, p_end, snippet))
+            if key[0] is None:
+                anchors.append((p_start - 1, h_start))
+            elif key[0] in pre_classes and key[0] in head_classes:
+                anchors.append(
+                    (
+                        _class_dec_lines(pre_classes[key[0]], pre_lines)[0],
+                        _class_dec_lines(head_classes[key[0]], head_lines)[0] + 1,
+                    )
+                )
         elif key[0] is None:
             appends.append("\n" + "".join(snippet))
     cls_edits, cls_extra = _class_decorator_edits(
@@ -490,23 +510,19 @@ def splice_python_tests(
     )
     appends.extend(new_chunks)
     seed = [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra]
-    fx_edits, fx_appends, fx_extra = _module_fixture_edits(
+    fx_edits, fx_appends, fx_extra, fx_anchors = _module_fixture_edits(
         pre_tree, head_tree, seed, head_lines
     )
-    dep_edits, new_dep_lines, dep_extra, dep_assign_starts = _module_dep_edits(
+    dep_edits, new_items, dep_extra, dep_anchors = _module_dep_edits(
         pre_tree, head_tree, fix_tree, [*seed, *fx_extra], head_lines, wanted
     )
     replacements.extend(fx_edits)
     replacements.extend(dep_edits)
-    earliest = _earliest_top_line(
-        head_nodes, pre_nodes, pre_classes, pre_lines, dep_assign_starts
+    dep_inserts, dep_tail = _place_new_deps(
+        new_items, [*anchors, *fx_anchors, *dep_anchors]
     )
-    if new_dep_lines:
-        if earliest is not None:
-            replacements.append((earliest, earliest, ["\n", *new_dep_lines]))
-        else:
-            appends = ["\n" + "".join(new_dep_lines), *appends]
-    appends = [*fx_appends, *appends]
+    replacements.extend(dep_inserts)
+    appends = [*fx_appends, *dep_tail, *appends]
     for start, end, snippet in sorted(
         replacements, key=lambda x: (x[0], x[1]), reverse=True
     ):

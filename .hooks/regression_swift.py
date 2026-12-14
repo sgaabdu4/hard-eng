@@ -21,6 +21,7 @@ from tool_setup import managed_command
 XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
 XCODE_RESULT_FLAG = re.compile(r"\s+-resultBundlePath\s+(?:'[^']*'|\"[^\"]*\"|\S+)")
 XCODE_COV_FLAG = re.compile(r"\s+-enableCodeCoverage\s+\S+")
+XCODE_WS_FLAG = re.compile(r"(-(?:workspace|project))\s+('[^']*'|\"[^\"]*\"|\S+)")
 XCODE_RESULT_BUNDLE = ".hard-eng-red.xcresult"
 SPM_TEST_TARGET = re.compile(r"\.testTarget\s*\(")
 SPM_NAME = re.compile(r'\bname\s*:\s*"([^"]+)"')
@@ -37,12 +38,14 @@ PBX_FILE_REF = _pbx_block("PBXFileReference")
 PBX_BUILD_FILE = _pbx_block("PBXBuildFile")
 PBX_SOURCES = _pbx_block("PBXSourcesBuildPhase")
 PBX_GROUP = _pbx_block("PBXGroup")
+PBX_SYNC_GROUP = _pbx_block("PBXFileSystemSynchronizedRootGroup")
 PBX_TARGET = re.compile(r"\{[^{}]*isa\s*=\s*PBXNativeTarget;[^{}]*\}")
 PBX_PATH = re.compile(r'\bpath\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_FILE_REF_ID = re.compile(r"\bfileRef\s*=\s*([0-9A-Za-z_]{4,})")
 PBX_FILES_LIST = re.compile(r"\bfiles\s*=\s*\(([^)]*)\)")
 PBX_CHILDREN = re.compile(r"\bchildren\s*=\s*\(([^)]*)\)")
 PBX_PHASES_LIST = re.compile(r"\bbuildPhases\s*=\s*\(([^)]*)\)")
+PBX_SYNC_LIST = re.compile(r"\bfileSystemSynchronizedGroups\s*=\s*\(([^)]*)\)")
 PBX_NAME = re.compile(r'\bname\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_IDS = re.compile(r"\b([0-9A-Za-z_]{4,})\b")
 
@@ -114,9 +117,30 @@ def _resolved_ref_path(
     return "/".join(reversed([p for p in parts if p]))
 
 
+def _sync_group_ids(
+    text: str, rel_test: str, group_path: dict[str, str], parent_of: dict[str, str]
+) -> set[str]:
+    matched: set[str] = set()
+    for match in PBX_SYNC_GROUP.finditer(text):
+        path_m = PBX_PATH.search(match.group(0))
+        if not path_m:
+            continue
+        gid = match.group(1)
+        raw = path_m.group(1) or path_m.group(2) or ""
+        full = _resolved_ref_path(gid, raw, group_path, parent_of)
+        if full and (
+            rel_test == full
+            or rel_test.startswith(f"{full}/")
+            or f"/{full}/" in f"/{rel_test}"
+        ):
+            matched.add(gid)
+    return matched
+
+
 def _pbxproj_target(text: str, rel_test: str) -> str | None:
     wanted = PurePosixPath(rel_test)
     group_path, parent_of = _group_parents(text)
+    sync_ids = _sync_group_ids(text, rel_test, group_path, parent_of)
     exact_refs: set[str] = set()
     base_refs: set[str] = set()
     for match in PBX_FILE_REF.finditer(text):
@@ -131,25 +155,40 @@ def _pbxproj_target(text: str, rel_test: str) -> str | None:
         elif PurePosixPath(raw).name == wanted.name:
             base_refs.add(fid)
     refs = exact_refs or base_refs
-    if not refs:
+    if not refs and not sync_ids:
         return None
-    build_ids = {
-        m.group(1)
-        for m in PBX_BUILD_FILE.finditer(text)
-        if (fr := PBX_FILE_REF_ID.search(m.group(0))) and fr.group(1) in refs
-    }
-    phase_ids = {
-        m.group(1)
-        for m in PBX_SOURCES.finditer(text)
-        if (fl := PBX_FILES_LIST.search(m.group(0)))
-        and bool(set(PBX_IDS.findall(fl.group(1))) & build_ids)
-    }
+    build_ids = (
+        {
+            m.group(1)
+            for m in PBX_BUILD_FILE.finditer(text)
+            if (fr := PBX_FILE_REF_ID.search(m.group(0))) and fr.group(1) in refs
+        }
+        if refs
+        else set()
+    )
+    phase_ids = (
+        {
+            m.group(1)
+            for m in PBX_SOURCES.finditer(text)
+            if (fl := PBX_FILES_LIST.search(m.group(0)))
+            and bool(set(PBX_IDS.findall(fl.group(1))) & build_ids)
+        }
+        if build_ids
+        else set()
+    )
     fallback: str | None = None
     for match in PBX_TARGET.finditer(text):
         block = match.group(0)
-        ph = PBX_PHASES_LIST.search(block)
-        nm = PBX_NAME.search(block)
-        if not ph or not nm or not (set(PBX_IDS.findall(ph.group(1))) & phase_ids):
+        ph, sg, nm = (
+            PBX_PHASES_LIST.search(block),
+            PBX_SYNC_LIST.search(block),
+            PBX_NAME.search(block),
+        )
+        if not nm:
+            continue
+        hit_phase = bool(ph and (set(PBX_IDS.findall(ph.group(1))) & phase_ids))
+        hit_sync = bool(sg and (set(PBX_IDS.findall(sg.group(1))) & sync_ids))
+        if not (hit_phase or hit_sync):
             continue
         name = nm.group(1) or nm.group(2)
         if "unit-test" in block or "ui-testing" in block:
@@ -171,8 +210,30 @@ def _xcode_target_for(root_pkg: Path, work_pkg: Path, rel_test: str) -> str:
     return PurePosixPath(rel_test).parts[0]
 
 
+def _remap_xcode_path(
+    raw: str, root_pkg: Path, work_pkg: Path, repo_root: Path | None
+) -> str:
+    cand = (Path(raw) if Path(raw).is_absolute() else root_pkg / raw).resolve()
+    pkg_res = root_pkg.resolve()
+    if cand.is_relative_to(pkg_res):
+        return cand.relative_to(pkg_res).as_posix()
+    if repo_root is not None and cand.is_relative_to(repo_root.resolve()):
+        rel = cand.relative_to(repo_root.resolve())
+        work_root = work_pkg.resolve()
+        for _ in root_pkg.resolve().relative_to(repo_root.resolve()).parts:
+            work_root = work_root.parent
+        return str(work_root / rel)
+    return raw
+
+
 def _xcode_command(
-    cmd: list[str], selector: str, is_shell: Callable[[list[str]], bool]
+    cmd: list[str],
+    selector: str,
+    is_shell: Callable[[list[str]], bool],
+    segments: Callable[[list[str]], list[list[str]]],
+    root_pkg: Path,
+    work_pkg: Path,
+    repo_root: Path | None,
 ) -> list[str] | None:
     bundle_args = ["-resultBundlePath", XCODE_RESULT_BUNDLE]
     if is_shell(cmd):
@@ -181,12 +242,30 @@ def _xcode_command(
             script = script.split(cut, 1)[0]
         script = XCODE_COV_FLAG.sub("", script)
         script = XCODE_RESULT_FLAG.sub("", script)
+
+        def _remap_ws(m: re.Match[str]) -> str:
+            flag, raw_tok = m.group(1), m.group(2)
+            unq = (
+                raw_tok[1:-1] if len(raw_tok) >= 2 and raw_tok[0] in "'\"" else raw_tok
+            )
+            exp = expand_tool_shell_arg(
+                cmd, segments, "xcodebuild", unq, root_pkg, repo_root
+            )
+            mapped = _remap_xcode_path(exp, root_pkg, work_pkg, repo_root)
+            return f"{flag} {shlex.quote(mapped)}" if mapped != unq else m.group(0)
+
+        script = XCODE_WS_FLAG.sub(_remap_ws, script)
         added = f"-resultBundlePath {XCODE_RESULT_BUNDLE} {shlex.quote(selector)}"
         script = XCODEBUILD_TEST.sub(
             lambda m: f"xcodebuild{m.group(1)}test {added}", script, count=1
         )
         return [cmd[0], cmd[1], script, *cmd[3:]]
     cleaned = _strip_xcode_coverage(cmd)
+    for i, tok in enumerate(cleaned):
+        if tok in {"-workspace", "-project"} and i + 1 < len(cleaned):
+            cleaned[i + 1] = _remap_xcode_path(
+                cleaned[i + 1], root_pkg, work_pkg, repo_root
+            )
     if "test" in cleaned:
         at = cleaned.index("test") + 1
         return [*cleaned[:at], *bundle_args, selector, *cleaned[at:]]
@@ -485,21 +564,44 @@ def _swift_configuration(seg: list[str]) -> str | None:
     return None
 
 
-def _expand_swift_pkg_shell(
+SWIFT_TOP_VALUE = frozenset(
+    {"--package-path", "--scratch-path", "--build-path", "-c", "--configuration"}
+)
+
+
+def _is_swift_test_toks(toks: list[str]) -> bool:
+    if not toks or Path(toks[0]).name != "swift":
+        return False
+    i = 1
+    while i < len(toks) and toks[i].startswith("-"):
+        i += 2 if toks[i] in SWIFT_TOP_VALUE else 1
+    return i < len(toks) and toks[i] == "test"
+
+
+def expand_tool_shell_arg(
     cmd: list[str],
     segments: Callable[[list[str]], list[list[str]]],
+    tool: str,
     raw_arg: str,
     root_pkg: Path,
     repo_root: Path | None,
 ) -> str:
+    """Expand a shell argument in the env context of the `swift test` or `xcodebuild` segment."""
     shell_env: dict[str, str] = {}
     for seg in segments(cmd):
         pref, unsets, toks = split_env_prefix_full(seg)
         if not toks:
             assign_expanded(shell_env, pref, root_pkg, os.environ, repo_root)
-        elif toks[0] == "export":
+            continue
+        if toks[0] == "export":
             apply_shell_export(shell_env, toks, root_pkg, os.environ, repo_root)
-        elif any(Path(t).name == "swift" for t in toks):
+            continue
+        matched = (
+            _is_swift_test_toks(toks)
+            if tool == "swift-test"
+            else any(Path(t).name == tool for t in toks)
+        )
+        if matched:
             seg_env = {k: v for k, v in shell_env.items() if k not in unsets}
             assign_expanded(seg_env, pref, root_pkg, os.environ, repo_root)
             return expand_shell_value(
@@ -518,7 +620,9 @@ def _resolve_swift_pkg_arg(
     if not raw_arg:
         return None
     expanded = (
-        _expand_swift_pkg_shell(gate["command"], segments, raw_arg, root_pkg, repo_root)
+        expand_tool_shell_arg(
+            gate["command"], segments, "swift-test", raw_arg, root_pkg, repo_root
+        )
         if root_pkg is not None and is_shell_wrapper(gate["command"])
         else raw_arg
     )
@@ -542,7 +646,7 @@ def _find_swift_seg(
 ) -> list[str] | None:
     for seg in segments(cmd):
         _, _, toks = split_env_prefix_full(seg)
-        if toks and Path(toks[0]).name == "swift":
+        if _is_swift_test_toks(toks):
             return toks
     return None
 
@@ -582,7 +686,13 @@ def swift_command(
         target = _xcode_target_for(root_pkg, work_pkg, rel_test)
         cls_name = cls or PurePosixPath(rel_test).stem
         return _xcode_command(
-            cmd, f"-only-testing:{target}/{cls_name}/{test_name}", is_shell
+            cmd,
+            f"-only-testing:{target}/{cls_name}/{test_name}",
+            is_shell,
+            segments,
+            root_pkg,
+            work_pkg,
+            repo_root,
         )
     swift_seg = _find_swift_seg(cmd, segments)
     if swift_seg is None:
@@ -593,7 +703,7 @@ def swift_command(
     pkg_flags = ["--package-path", pkg_arg] if pkg_arg else []
     raw_cfg = _swift_configuration(swift_seg)
     cfg = (
-        _expand_swift_pkg_shell(cmd, segments, raw_cfg, root_pkg, repo_root)
+        expand_tool_shell_arg(cmd, segments, "swift-test", raw_cfg, root_pkg, repo_root)
         if raw_cfg and is_shell(cmd)
         else raw_cfg
     )

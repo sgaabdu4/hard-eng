@@ -239,10 +239,21 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
             and (
                 _group_path_found(text, name, file)
                 or _template_fits(text, name, 0, file)
+                or _table_title_found(text, name, file)
             )
         ):
             missing.append(f"{path}::{name}")
     return missing
+
+
+def _table_title_found(text: str, name: str, file: Path) -> bool:
+    from test_boundaries import TEMPLATE_SUFFIXES, match_test_title
+
+    if file.suffix.lower() not in TEMPLATE_SUFFIXES:
+        return False
+    return (
+        match_test_title(text, name, is_dart=file.suffix.lower() == ".dart") is not None
+    )
 
 
 def unchanged_plan_test_problem(
