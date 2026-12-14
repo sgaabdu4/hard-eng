@@ -924,7 +924,7 @@ def env_config_quick_check(
                 from env_config_values import env_json_files
 
                 if changed_env := env_json_files(sorted(changed)):
-                    target = resolved_update_base(root, base)[0]
+                    target = resolved_update_base(root, base)
                     found.extend(
                         hit
                         for hit in _shifted_hardcoded_hits(

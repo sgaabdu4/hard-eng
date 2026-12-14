@@ -12,13 +12,13 @@ from debt import (
     Record,
     added_schedule,
     base_record,
-    follow_up_point,
     growth,
     parse,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
 from project_files import git_file, keep
+from release_history import follow_up_point
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UNCHANGED = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {{}}, which this Hard Eng update did not change; repair the new findings instead"
@@ -633,7 +633,7 @@ def keeps_fixed_rules(root: Path, base: str | None) -> bool:
     """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
     if base is None:
         return False
-    target = resolved_update_base(root, base)[0]
+    target = resolved_update_base(root, base)
     return update_change(root, target) or direct_join(root, target)
 
 
@@ -750,24 +750,30 @@ def _clean_env_fix(
     return clean_env_fix(root, base, record, check_disk=check_disk)
 
 
-def follow_up_update_base(root: Path, base: str, point: str) -> str:
-    """Promote `base` to `point` when `HEAD` sits past a sole or companion-env update commit."""
-    if not ancestor(root, base, "HEAD") or not ancestor(root, point, base):
+def update_base_point(root: Path, base: str) -> str:
+    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
+    point = follow_up_point(root, base)
+    if (
+        point is None
+        or not ancestor(root, base, "HEAD")
+        or not ancestor(root, point, base)
+    ):
         return base
     return point if first_record_kind(root, point) in {"sole", "env"} else base
 
 
-def update_base_point(root: Path, base: str) -> str:
-    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
-    point = follow_up_point(root, base)
-    return base if point is None else follow_up_update_base(root, base, point)
+def resolved_update_base(root: Path, base: str) -> str:
+    """Resolve `base` through `join_target` and follow-up update-branch promotion."""
+    return update_base_point(root, join_target(root, base) or base)
 
 
-def resolved_update_base(root: Path, base: str) -> tuple[str, bool]:
-    """Resolve `base` through `join_target` and follow-up update-branch promotion, returning `(resolved, promoted)`."""
-    target = join_target(root, base) or base
-    promoted = update_base_point(root, target)
-    return promoted, promoted != target
+def judged_update(root: Path, base: str) -> bool:
+    """The change holds only a Hard Eng update, or an update with non-schema `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    target = update_base_point(root, base)
+    return update_change(root, target) and first_record_kind(root, target) in {
+        "sole",
+        "env",
+    }
 
 
 def _parse_record(raw: str | None) -> Record | None:
@@ -989,4 +995,4 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
             f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng, or a merge that brings a record, can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, target))
         )
-    return target
+    return update_base_point(root, target) if target is not None else None

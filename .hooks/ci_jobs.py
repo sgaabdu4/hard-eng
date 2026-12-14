@@ -270,7 +270,7 @@ def impact_outputs(
     ):
         done = proven(base, judge=None)
         if done and not is_shard:
-            from debt import judged_update
+            from debt_change import judged_update
 
             done = not judged_update(root, base)
         if done and not kept_store and not skip_carry:

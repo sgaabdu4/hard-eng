@@ -806,6 +806,7 @@ def _imports_disjoint(
 def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | None:
     """`'hard-eng-update'`, `'disjoint-rebase'`, or None when base changes since `old` require a review."""
     import update
+    from release_history import recorded_revisions
 
     entries = _raw_diff_entries(root, old, point)
     if not entries or any(
@@ -817,7 +818,7 @@ def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | 
     linked = linked_files(root, point, rebased)
     if any(reads_review(name, linked) for name in names):
         return None
-    found = update.recorded_revisions(root, old)
+    found = recorded_revisions(root, old)
     proven = (
         update.proven_installed(root, old, names, *found)
         if found is not None and found[0] != found[1]

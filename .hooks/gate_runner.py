@@ -35,16 +35,12 @@ from dart_boundaries import (
     validate_dart_boundaries,
     validate_dart_typing,
 )
-from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
+from debt import AFTER_RUN, OUTPUTS, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
-from python_setup import (
-    leave_out_tests,
-    require_import_contract,
-    validate_pyrefly,
-)
+from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
 from untrusted_input import (
     next_route_types,
@@ -612,6 +608,7 @@ def proven_elsewhere(
     full: bool = False,
 ) -> bool:
     """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
+    from release_history import has_update_candidate
     from update import check_scaffold_update
 
     if base is None:
@@ -624,6 +621,10 @@ def proven_elsewhere(
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or (not proven and judge is None):
         return proven
+    if not has_update_candidate(ROOT, base):
+        return False if full else proven
+    from debt_change import judged_update
+
     judged = judged_update(ROOT, base)
     if judge is None or not judged:
         return False if full and not judged else proven

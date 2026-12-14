@@ -9,6 +9,7 @@ from pathlib import Path
 
 import change_size
 import comments
+import debt_change
 import debt_rules
 import env_config
 import gate_config
@@ -990,7 +991,7 @@ def assert_existing_debt_non_env_refused(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
         commit(project, f"add {rel}")
-        assert debt.judged_update(project, main) is False
+        assert debt_change.judged_update(project, main) is False
         with pytest.raises(ValueError, match=match):
             debt.require_shrink(project, main, full=True)
     (project / debt.DEBT_FILE).write_text(debt_json([(12, 0)], pending="main"))
