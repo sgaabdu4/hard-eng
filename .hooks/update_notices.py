@@ -371,20 +371,21 @@ def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str]
 def _github_commit_statuses(
     root: Path, repository: str, sha: str, description: str
 ) -> dict[str, str]:
-    from shipping import ShippingError, _json, _object, gh
+    from shipping import ShippingError, _json, _pages, gh
 
-    data = _object(
-        _json(gh(root, "api", f"repos/{repository}/commits/{sha}/status"), description),
-        description,
-    )
-    reported = data.get("sha")
-    if not isinstance(reported, str) or reported.lower() != sha:
-        raise ShippingError(f"{description} is stale")
-    rows = data.get("statuses")
-    if not isinstance(rows, list):
-        raise ShippingError(f"{description} must contain status objects")
+    endpoint = f"repos/{repository}/commits/{sha}/status?per_page=100"
+    value = _json(gh(root, "api", "--paginate", "--slurp", endpoint), description)
+    pages = [value] if isinstance(value, dict) else value
+    if not isinstance(pages, list) or not pages:
+        raise ShippingError(f"{description} pagination is invalid")
+    for page in pages:
+        if not isinstance(page, dict):
+            raise ShippingError(f"{description} pagination is invalid")
+        reported = page.get("sha")
+        if not isinstance(reported, str) or reported.lower() != sha:
+            raise ShippingError(f"{description} is stale")
     statuses: dict[str, str] = {}
-    for row in rows:
+    for row in _pages(value, "statuses", description):
         if not isinstance(row, dict):
             raise ShippingError(f"{description} must contain status objects")
         context = row.get("context")
@@ -396,7 +397,7 @@ def _github_commit_statuses(
 
 def _github_head_suites(
     root: Path, repository: str, head: str
-) -> dict[int, tuple[int, str]]:
+) -> dict[int, tuple[int, str, str]]:
     from shipping import _api_items
 
     runs = _api_items(
@@ -405,7 +406,7 @@ def _github_head_suites(
         "workflow_runs",
         "update workflow runs",
     )
-    suites: dict[int, tuple[int, str]] = {}
+    suites: dict[int, tuple[int, str, str]] = {}
     for run in runs:
         run_sha = run.get("head_sha")
         if run_sha is not None and (
@@ -419,12 +420,16 @@ def _github_head_suites(
             and isinstance(wf_id, int)
             and not isinstance(wf_id, bool)
         ):
-            suites[suite_id] = (wf_id, str(run.get("event") or ""))
+            suites[suite_id] = (
+                wf_id,
+                str(run.get("event") or ""),
+                str(run.get("head_branch") or ""),
+            )
     return suites
 
 
 def _check_run_producer(
-    suite_map: dict[int, tuple[int, str]],
+    suite_map: dict[int, tuple[int, str, str]],
     app: object,
     suite: object,
 ) -> tuple[object, ...]:
@@ -640,10 +645,10 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
     url, base, reason = blocked
     follow = (
         f"After it merges, run `{UPDATE_COMMAND}`. "
-        f"If `{UPDATE_BRANCH}` stays behind `origin/{base}`, refresh it from the new base. "
-        f"First save any extra commits (`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`). "
-        f"Then detach its worktree, delete `{UPDATE_BRANCH}`, and rerun `{UPDATE_COMMAND}`. "
-        f"If `<backup>` had cleanup commits, cherry-pick them onto `{UPDATE_BRANCH}` and rerun `{UPDATE_COMMAND}`."
+        f"If `{UPDATE_BRANCH}` stays behind `origin/{base}`, save any extra commits first: "
+        f"`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`. "
+        f"Then detach its worktree, delete `{UPDATE_BRANCH}`, and run `python3 .hooks/hard-eng.py update`. "
+        f"Cherry-pick any cleanup commits from `<backup>` onto `{UPDATE_BRANCH}`, then run `{UPDATE_COMMAND}`."
     )
     if reason == "base":
         return (

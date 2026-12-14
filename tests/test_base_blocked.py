@@ -334,10 +334,23 @@ def _mock_github(
             if "/actions/runs" in ep:
                 rows = runs_payload if "event=push" in ep else h_runs
                 return json.dumps([{"total_count": len(rows), "workflow_runs": rows}])
-            if ep.endswith("/status"):
+            if "/status" in ep:
                 if f"/commits/{head_sha}/status" in ep:
-                    return json.dumps({"sha": head_sha, "statuses": u_stats})
-                return json.dumps({"sha": base_sha, "statuses": b_stats})
+                    pages = [
+                        {"sha": head_sha, "total_count": len(u_stats), "statuses": [s]}
+                        for s in u_stats
+                    ] or [{"sha": head_sha, "total_count": 0, "statuses": []}]
+                    slurped = "--paginate" in args and "--slurp" in args
+                    return json.dumps(pages if slurped else pages[0])
+                return json.dumps(
+                    [
+                        {
+                            "sha": base_sha,
+                            "total_count": len(b_stats),
+                            "statuses": b_stats,
+                        }
+                    ]
+                )
             items = u_checks if f"/commits/{head_sha}/check-runs" in ep else on_base
             return json.dumps([{"total_count": len(items), "check_runs": items}])
         raise AssertionError(f"Unexpected gh call: {args!r}")
@@ -909,8 +922,8 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         base_checks=[_run(10, "ci", "failure", suite=42)],
     )
     backup = "git push origin origin/hard-eng/update:refs/heads/<backup>"
-    detach = "detach its worktree, delete `hard-eng/update`"
-    cherry = "cherry-pick them onto `hard-eng/update`"
+    detach = "detach its worktree, delete `hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
+    cherry = "Cherry-pick any cleanup commits from `<backup>` onto `hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
