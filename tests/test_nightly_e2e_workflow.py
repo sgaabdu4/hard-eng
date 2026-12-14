@@ -655,16 +655,16 @@ def _assert_round4_workflow_mutations(root: Path, cfg: object, wf: str) -> None:
         (
             typed_cfg,
             wf.replace(
-                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
-                "python3 .hooks/hard-eng.py e2e-cleanup",
+                "python3 .hooks/hard-eng.py e2e-cleanup |& ",
+                "python3 .hooks/hard-eng.py e2e-cleanup\n          ",
             ),
             "e2e-cleanup",
         ),
         (
             typed_cfg,
             wf.replace(
-                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
-                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1 || true',
+                "python3 .hooks/hard-eng.py e2e-cleanup |& ",
+                "python3 .hooks/hard-eng.py e2e-cleanup || true\n          ",
             ),
             "e2e-cleanup",
         ),

@@ -40,9 +40,14 @@ FILE_ISSUES_STEP_RE = re.compile(
 )
 REPORT_TOKENS = (CORS_REPORT_PATH, SUITE_REPORT_PATH, "HARD_ENG_NIGHTLY_FINDINGS")
 SCRUB_PIPE = (
-    'python3 -c \'import pathlib, sys; sys.path.insert(0, ".hooks"); '
+    'python3 -c \'import sys; sys.path.insert(0, ".hooks"); '
     "from nightly_e2e import scrub_text; "
-    'sys.stdout.write(scrub_text(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")))\' "$log"'
+    'sys.stdout.write(scrub_text(sys.stdin.buffer.read().decode("utf-8", errors="replace")))\''
+)
+CLEANUP_RUN = (
+    '          if [ "$NIGHTLY_VALIDATION_OUTCOME" != success ]; then exit 0; fi\n'
+    "          set -o pipefail\n"
+    f"          {CLEANUP_CMD} |& {SCRUB_PIPE}\n"
 )
 
 WORKFLOW_TEMPLATE = (
@@ -59,8 +64,9 @@ WORKFLOW_TEMPLATE = (
     f'          for f in {CORS_REPORT_PATH} {SUITE_REPORT_PATH}; do\n            if [ -f "$f" ]; then files+=("$f"); fi\n'
     '          done\n          if [ "${{#files[@]}}" -gt 0 ]; then\n'
     '            python3 .hooks/hard-eng.py nightly-e2e file-issues --findings "${{files[@]}}"\n          fi\n'
-    f"      - name: Verify no tagged E2E leftovers remain\n        if: {FILE_ISSUES_IF}\n"
-    "        timeout-minutes: 2\n        run: |\n{cleanup_run}{fail_step}"
+    "{fail_step}      - name: Verify no tagged E2E leftovers remain\n        if: always()\n"
+    "        env:\n          NIGHTLY_VALIDATION_OUTCOME: ${{{{ steps.validate.outcome }}}}\n"
+    "        timeout-minutes: 2\n        run: |\n{cleanup_run}"
 )
 
 
@@ -71,7 +77,7 @@ def _scrubbed_run(cmd: str, note: str = "") -> str:
     )
     return (
         f"{head}          log=$(mktemp)\n          trap 'rm -f \"$log\"' EXIT\n"
-        f'          set +e\n{body}\n          rc=$?\n          {SCRUB_PIPE}\n          exit "$rc"\n'
+        f'          set +e\n{body}\n          rc=$?\n          {SCRUB_PIPE} <"$log"\n          exit "$rc"\n'
     )
 
 
@@ -115,7 +121,7 @@ def render_nightly_workflow(config: NightlyConfig) -> str:
         env_block=env,
         cors_step=cors,
         cmd_step=run,
-        cleanup_run=_scrubbed_run(CLEANUP_CMD),
+        cleanup_run=CLEANUP_RUN,
         fail_step=fail,
     )
 
@@ -318,10 +324,10 @@ def _order_issue(wf: str, roles: Mapping[str, list[int]]) -> list[str]:
     if any(not roles[k] for k in req) or not prods:
         return []
     co, val, fi, cl, fl = (roles[k][0] for k in req)
-    if co < val < min(prods) and max(prods) < fi < fl and max(prods) < cl < fl:
+    if co < val < min(prods) and max(prods) < fi < fl < cl:
         return []
     return [
-        f"{wf}: nightly-e2e steps are out of order; required order is checkout -> validate -> producers -> file-issues -> e2e-cleanup -> fail"
+        f"{wf}: nightly-e2e steps are out of order; required order is checkout -> validate -> producers -> file-issues -> fail -> e2e-cleanup"
     ]
 
 
@@ -422,15 +428,15 @@ def _step_contract_issues(
         ),
         (
             "cleanup",
-            FILE_ISSUES_IF,
-            {},
+            "always()",
+            cast(Mapping[object, object], exp["cleanup"]["env"]),
             "missing active failure-path scrubbed `hard-eng.py e2e-cleanup` step",
         ),
         (
             "fail",
             str(exp["fail"]["if"]),
             {},
-            "missing strict final failure step checking configured producer outcomes",
+            "missing strict failure step checking configured producer outcomes",
         ),
     )
     issues.extend(
