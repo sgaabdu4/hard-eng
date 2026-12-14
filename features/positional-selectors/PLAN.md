@@ -42,12 +42,12 @@ Review declined: tests/test_ui_chosen_row.py:250 :: `plain_step` is an internal 
 Review declined: .hooks/positional_selectors.py:468 tests/test_positional_selectors.py:176 imported Cypress content :: Unknown two-argument Cypress calls can use the first argument as literal content and an imported object as options. The check now covers local labels and arithmetic, and the negative fixture imports its options. Resolving the type of an imported argument is deferred.
 Review declined: .hooks/positional_selectors.py:72 .hooks/positional_selector_js.py:27 duplicated member pattern :: Both expressions recognize the same tokens. Moving the pattern changes structure alone.
 Review declined: .hooks/real_clock.py:628 .hooks/positional_selectors.py:436 Selenium strategy alias :: The check covers the common forms. This form is rare. The Later row stays.
-Review declined: .hooks/positional_selector_js.py:431 Cypress arithmetic assigned to a variable :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:431 .hooks/positional_selector_js.py:424 Cypress arithmetic assigned to a variable :: The check covers the common forms. This form is rare. The Later row stays.
 Review declined: .hooks/positional_selectors.py:468 .hooks/positional_selector_js.py:324 Cypress bracket notation for fixture properties :: The check covers the common forms. This form is rare. The Later row stays.
 Review declined: .hooks/positional_selector_js.py:261 Cypress labels from loop bindings :: The check covers the common forms. This form is rare. The Later row stays.
-Review declined: .hooks/positional_selector_js.py:310 Cypress labels from destructured defaults :: The check covers the common forms. This form is rare. The Later row stays.
-Review declined: .hooks/positional_selector_js.py:521 Cypress labels from typed helper parameters :: The check covers the common forms. This form is rare. The Later row stays.
-Review declined: .hooks/positional_selector_js.py:497 Namespaced WebdriverIO factories :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:310 .hooks/positional_selector_js.py:308 Cypress labels from destructured defaults :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:521 .hooks/positional_selector_js.py:507 Cypress labels from typed helper parameters :: The check covers the common forms. This form is rare. The Later row stays.
+Review declined: .hooks/positional_selector_js.py:497 .hooks/positional_selector_js.py:490 Namespaced WebdriverIO factories :: The check covers the common forms. This form is rare. The Later row stays.
 
 ## Acceptance + steps
 
@@ -63,7 +63,7 @@ Review declined: .hooks/positional_selector_js.py:497 Namespaced WebdriverIO fac
 
 Result: Passed
 Evidence: On `origin/develop` (`1aa153235`), `tests/test_real_clock.py` and `tests/test_real_clock_messages.py` pass and `.hooks/real_clock.py` checks only real-clock reads and fixed-time waits with no positional-selector rule.
-Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased onto `origin/develop` (`4fd4182bf`). The rebase retained the new first-party entries on develop and added both selector modules.
+Execution: Single branch `fix/positional-selectors-924` from `origin/develop` (`1aa153235`), rebased onto `origin/develop` (`94476739e`). The rebase retained the new first-party entries on develop and added both selector modules.
 
 ## Risks + recovery
 
@@ -78,7 +78,8 @@ N/A — no visual or screen changes; static test-file check only.
 Result: Passed
 Evidence: The original five selector tests failed before implementation. Seven review regressions failed at `8eb9697f7`. On `0951854b4`, 133 focused tests passed, including all eleven selector cases and the fixed-wait and whole-project caller tests. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, and hot paths passed. A scan of 550 tracked Hard Eng test files found no positional selectors. A read-only scan of 353 test files in three distinct installed repositories found two genuine `nth-child` selectors. The scaffold and greenfield canary flows contain no matching calls. The brownfield flow already runs `adopt`. The local `check --base origin/develop --plan-stage Complete` passed after the plan authority citation was corrected.
 Hook measurement: Against develop `4fd4182bf`, the installed-project case passed the work-count limit for pre-push, session and guard. Pre-push and session passed the CPU comparison. The original Stop case was idle. A temporary clone with the project's latest real change passed both Stop limits. The first Guard run exceeded the CPU band by less than 2 ms. The three-run Guard comparison against the same base passed both limits.
-Review: The review of `0951854b4` reproduced nine findings. The two false positives have red-first regression tests. The coordinator declined seven missed forms, which remain in the Later rows.
+Rebased proof: The 54 direct positional-selector, fixed-wait and real-clock tests passed on `02371a908`. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance and hot paths passed. Both false-positive fixtures agree with JavaScript runtime behavior.
+Review: The review of `0951854b4` reproduced nine findings. Both false-positive tests failed before the fix at `66cbf1cd7`. The fix preserves unknown Cypress overrides and keeps a local `attach()` result out of WebdriverIO selector bindings. The coordinator declined seven missed forms, which remain in the Later rows.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
