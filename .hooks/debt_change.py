@@ -886,8 +886,6 @@ def verified_update_files(
     if own - dropped:
         return None
     rest = names - dropped
-    if not rest:
-        return None
     try:
         written = update_wrote(root, base, rest, resolved, whole=True, known=True)
     except (ValueError, TypeError) as error:

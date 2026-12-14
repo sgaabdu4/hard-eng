@@ -269,16 +269,17 @@ def base_answers(
         if args[0] == "api":
             endpoint = args[-1]
             if "/actions/runs" in endpoint:
-                return json.dumps(
-                    [
-                        {
-                            "total_count": 1,
-                            "workflow_runs": [
-                                {"id": 1, "head_branch": "main", "check_suite_id": 42}
-                            ],
-                        }
-                    ]
+                runs = (
+                    [{"id": 1, "head_branch": "main", "check_suite_id": 42}]
+                    if "event=push" in endpoint
+                    else []
                 )
+                return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
+            if endpoint.endswith("/status"):
+                sha = (
+                    head if head and f"/commits/{head}/status" in endpoint else base_sha
+                )
+                return json.dumps({"sha": sha, "statuses": []})
             if head and f"/commits/{head}/check-runs" in endpoint:
                 update_runs: list[dict[str, object]] = [
                     {

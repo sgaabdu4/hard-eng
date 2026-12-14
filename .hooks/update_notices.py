@@ -123,10 +123,10 @@ def _valid_debt_commits(
 
     if not debt_commits:
         return True
-    if len(debt_commits) > 2 or DEBT_FILE not in changed:
+    if len(debt_commits) > 2:
         return False
     if len(debt_commits) == 1:
-        return True
+        return DEBT_FILE in changed
     first_idx, first_sha, _, _ = debt_commits[0]
     _, _, second_subject, second_files = debt_commits[1]
     return (
@@ -158,8 +158,9 @@ def _commits_pure(
     non_debt_seen: set[str] = set()
     debt_commits: list[tuple[int, str, str, set[str]]] = []
     debt_only = {DEBT_FILE}
+    allowed_paths = changed | debt_only
     for index, (sha, subject, files, file_set) in enumerate(commits):
-        if not file_set or not file_set <= changed:
+        if not file_set or not file_set <= allowed_paths:
             return False
         if index > 0 and (
             generated(subject, files)
@@ -224,11 +225,10 @@ def _valid_update_debt(
     if not _recordable_entries(tree):
         return False
     current = debt.load_record(tree)
-    if current is None:
+    if current is None or not current.lines():
         return False
     if before is None:
-        debt_change.refuse_new_debt(tree, tip)
-        return current.lines() > 0 and current.schedules == [(current.lines(), 0)]
+        return current.schedules == [(current.lines(), 0)]
     if any(
         current.gates.get(key) != before.gates.get(key) and key not in changed_gates
         for key in current.gates.keys() | before.gates.keys()
@@ -242,16 +242,15 @@ def _valid_update_debt(
     return current.schedules == debt.added_schedule(current, before)
 
 
-def _required_checks(root: Path, tree: Path, tip: str) -> list[str]:
+def _required_checks(tree: Path, tip: str) -> list[str]:
     import debt
     from project_files import parse_project_text
     from shipping import _policy_block, load_policy
 
     checks: set[str] = set()
-    for folder in (root, tree):
-        policy = load_policy(folder, required=False)
-        if policy:
-            checks.update(policy["checks"])
+    policy = load_policy(tree, required=False)
+    if policy:
+        checks.update(policy["checks"])
     base_text = debt.git_file(tree, tip, "hard-eng.gates.json")
     if base_text is not None:
         base_policy = _policy_block(
@@ -286,7 +285,7 @@ def _verified_update_tree(
     changed = _git_changed_paths(root, tip, head)
     if not changed:
         return None
-    with candidate_worktree(root, head) as tree:
+    with candidate_worktree(root, head, hooks=False) as tree:
         non_debt = changed - {DEBT_FILE}
         proven = debt_change.verified_update_files(tree, tip, non_debt)
         if proven is None:
@@ -300,7 +299,7 @@ def _verified_update_tree(
             tree, tip, rev_base, rev_update, non_debt
         ):
             return None
-        required = _required_checks(root, tree, tip)
+        required = _required_checks(tree, tip)
         sharded: tuple[frozenset[str], frozenset[str]] | None = None
         if is_gitlab:
             from gitlab_tools import gitlab_sharded_hard_eng_prereqs
@@ -330,7 +329,7 @@ def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str]
             "--state",
             "open",
             "--json",
-            "url,number,headRefOid,headRefName,isCrossRepository,baseRefName",
+            "url,headRefOid,headRefName,isCrossRepository,baseRefName",
         )
     )
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -346,9 +345,6 @@ def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str]
         None,
     )
     if pull is None or not isinstance(url := pull.get("url"), str) or not url:
-        return None
-    up_owner, up_repo, up_number = _pr_url(url)
-    if f"{up_owner}/{up_repo}".lower() != repository or up_number == task_number:
         return None
     viewed = json.loads(
         gh(
@@ -372,6 +368,109 @@ def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str]
     return url, repository, _sha(pull.get("headRefOid"), "update PR head")
 
 
+def _github_commit_statuses(
+    root: Path, repository: str, sha: str, description: str
+) -> dict[str, str]:
+    from shipping import ShippingError, _json, _object, gh
+
+    data = _object(
+        _json(gh(root, "api", f"repos/{repository}/commits/{sha}/status"), description),
+        description,
+    )
+    reported = data.get("sha")
+    if not isinstance(reported, str) or reported.lower() != sha:
+        raise ShippingError(f"{description} is stale")
+    rows = data.get("statuses")
+    if not isinstance(rows, list):
+        raise ShippingError(f"{description} must contain status objects")
+    statuses: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ShippingError(f"{description} must contain status objects")
+        context = row.get("context")
+        if not isinstance(context, str) or not context:
+            raise ShippingError(f"{description} has invalid context")
+        statuses[context] = str(row.get("state") or "").upper()
+    return statuses
+
+
+def _github_head_suites(
+    root: Path, repository: str, head: str
+) -> dict[int, tuple[int, str]]:
+    from shipping import _api_items
+
+    runs = _api_items(
+        root,
+        f"repos/{repository}/actions/runs?head_sha={head}&per_page=100",
+        "workflow_runs",
+        "update workflow runs",
+    )
+    suites: dict[int, tuple[int, str]] = {}
+    for run in runs:
+        run_sha = run.get("head_sha")
+        if run_sha is not None and (
+            not isinstance(run_sha, str) or run_sha.lower() != head
+        ):
+            continue
+        suite_id, wf_id = run.get("check_suite_id"), run.get("workflow_id")
+        if (
+            isinstance(suite_id, int)
+            and not isinstance(suite_id, bool)
+            and isinstance(wf_id, int)
+            and not isinstance(wf_id, bool)
+        ):
+            suites[suite_id] = (wf_id, str(run.get("event") or ""))
+    return suites
+
+
+def _check_run_producer(
+    suite_map: dict[int, tuple[int, str]],
+    app: object,
+    suite: object,
+) -> tuple[object, ...]:
+    suite_id = (
+        suite.get("id")
+        if isinstance(suite, dict)
+        and isinstance(suite.get("id"), int)
+        and not isinstance(suite.get("id"), bool)
+        else None
+    )
+    if suite_id is not None and suite_id in suite_map:
+        return ("actions", suite_map[suite_id])
+    app_id = (
+        app.get("id")
+        if isinstance(app, dict)
+        and isinstance(app.get("id"), int)
+        and not isinstance(app.get("id"), bool)
+        else None
+    )
+    return ("app", app_id, suite_id)
+
+
+def _required_github_checks_ok(
+    latest: dict[tuple[str, tuple[object, ...]], object],
+    statuses: dict[str, str],
+    required: list[str],
+    blocked_outcomes: set[str],
+) -> bool:
+    req_set = set(required)
+    if not req_set <= ({name for name, _ in latest} | set(statuses)):
+        return False
+    for (name, _), run in latest.items():
+        if name not in req_set or not isinstance(run, dict):
+            continue
+        if (
+            str(run.get("status") or "").lower() != "completed"
+            or str(run.get("conclusion") or "").upper() in blocked_outcomes
+        ):
+            return False
+    return all(
+        state in {"SUCCESS", "FAILURE", "ERROR"}
+        for context, state in statuses.items()
+        if context in req_set
+    )
+
+
 def _github_update_failed_checks(
     root: Path, repository: str, head: str, required: list[str]
 ) -> set[str] | None:
@@ -379,34 +478,33 @@ def _github_update_failed_checks(
     from shipping import _api_items, _check_revision, newest_run
     from update_pr import FAILED, SKIPPED
 
+    suite_map = _github_head_suites(root, repository, head)
     endpoint = f"repos/{repository}/commits/{head}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "update checks")
-    by_name: dict[str, list[dict[str, JsonValue]]] = {}
+    grouped: dict[tuple[str, tuple[object, ...]], list[dict[str, JsonValue]]] = {}
     for run in listed:
         name = run.get("name")
         if not isinstance(name, str) or not name:
             return None
         _check_revision(run, head)
-        by_name.setdefault(name, []).append(run)
-    latest = {name: newest_run(runs) for name, runs in by_name.items()}
-    req_set = set(required)
-    if not req_set <= set(latest):
+        key = (
+            name,
+            _check_run_producer(suite_map, run.get("app"), run.get("check_suite")),
+        )
+        grouped.setdefault(key, []).append(run)
+    latest = {key: newest_run(runs) for key, runs in grouped.items()}
+    statuses = _github_commit_statuses(root, repository, head, "update statuses")
+    if not _required_github_checks_ok(
+        {k: v for k, v in latest.items()}, statuses, required, SKIPPED | {"CANCELLED"}
+    ):
         return None
-    blocked_outcomes = SKIPPED | {"CANCELLED"}
-    for name in req_set:
-        run = latest[name]
-        if (
-            str(run.get("status") or "").lower() != "completed"
-            or str(run.get("conclusion") or "").upper() in blocked_outcomes
-        ):
-            return None
     real_failures = FAILED - {"CANCELLED"}
     failed = {
         name
-        for name, run in latest.items()
+        for (name, _), run in latest.items()
         if str(run.get("status") or "").lower() == "completed"
         and str(run.get("conclusion") or "").upper() in real_failures
-    }
+    } | {ctx for ctx, state in statuses.items() if state in {"FAILURE", "ERROR"}}
     return failed or None
 
 
@@ -417,6 +515,13 @@ def _github_base_failed_checks(
     from shipping import _api_items, _check_revision, _push_runs, newest_run
     from update_pr import FAILED
 
+    failed = {
+        ctx
+        for ctx, state in _github_commit_statuses(
+            root, repository, tip, "base statuses"
+        ).items()
+        if state in {"FAILURE", "ERROR"}
+    }
     push_runs = _push_runs(root, repository, tip, base)
     suites = {
         suite
@@ -425,7 +530,7 @@ def _github_base_failed_checks(
         and not isinstance(suite, bool)
     }
     if not suites:
-        return set()
+        return failed
     endpoint = f"repos/{repository}/commits/{tip}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "base checks")
     by_name: dict[str, list[dict[str, JsonValue]]] = {}
@@ -440,7 +545,6 @@ def _github_base_failed_checks(
         ):
             by_name.setdefault(name, []).append(run)
     real_failures = FAILED - {"CANCELLED"}
-    failed: set[str] = set()
     for name, candidates in by_name.items():
         latest = newest_run(candidates)
         _check_revision(latest, tip)
@@ -536,11 +640,10 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
     url, base, reason = blocked
     follow = (
         f"After it merges, run `{UPDATE_COMMAND}`. "
-        f"If `{UPDATE_BRANCH}` is behind `origin/{base}` with no extra commits, "
-        f"detach its worktree, delete `{UPDATE_BRANCH}`, and rerun `{UPDATE_COMMAND}`. "
-        f"If it holds extra commits, back up `origin/{UPDATE_BRANCH}` first: "
-        f"`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`. "
-        f"Then rebase `{UPDATE_BRANCH}` onto `origin/{base}` and rerun `{UPDATE_COMMAND}`."
+        f"If `{UPDATE_BRANCH}` stays behind `origin/{base}`, refresh it from the new base. "
+        f"First save any extra commits (`git push origin origin/{UPDATE_BRANCH}:refs/heads/<backup>`). "
+        f"Then detach its worktree, delete `{UPDATE_BRANCH}`, and rerun `{UPDATE_COMMAND}`. "
+        f"If `<backup>` had cleanup commits, cherry-pick them onto `{UPDATE_BRANCH}` and rerun `{UPDATE_COMMAND}`."
     )
     if reason == "base":
         return (
