@@ -25,14 +25,19 @@ def rule_key(header: str) -> str:
 
 
 def never_recorded(key: str, hit: str) -> bool:
-    """A hit about a secret or a deploy with no Sentry DSN is never old debt: a whole rule about secrets, or an env-config hit that stores one or deploys with no DSN."""
-    from env_config import DEPLOYS
-    from env_config_values import SECRET_FINDINGS
+    """A hit about a secret or a deploy with no Sentry DSN is never old debt: a whole rule about secrets, an env-config hit that stores one or deploys with no DSN, or a plugin MCP secret finding."""
+    if key in NEVER_RULES:
+        return True
+    if key == "HE-ENV-CONFIG":
+        from env_config import DEPLOYS
+        from env_config_values import SECRET_FINDINGS
 
-    return key in NEVER_RULES or (
-        key == "HE-ENV-CONFIG"
-        and any(found in hit for found in (*SECRET_FINDINGS, DEPLOYS))
-    )
+        return any(found in hit for found in (*SECRET_FINDINGS, DEPLOYS))
+    if key == "Antigravity plugin MCP":
+        from agy_plugins import PLUGIN_SECRET_FINDINGS
+
+        return any(found in hit for found in PLUGIN_SECRET_FINDINGS)
+    return False
 
 
 def rule_form(hit: str) -> str:

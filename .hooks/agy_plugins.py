@@ -37,6 +37,9 @@ SECRET_ENV_PARTS = (
 SECRET_HEADERS = frozenset(
     {"authorization", "x-api-key", "apikey", "x-auth-token", "cookie"}
 )
+SECRET_ENV_FINDING = "embeds secret env `"
+SECRET_HEADER_FINDING = "embeds sensitive header `"
+PLUGIN_SECRET_FINDINGS = (SECRET_ENV_FINDING, SECRET_HEADER_FINDING)
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 
 
@@ -130,12 +133,9 @@ def _manifest_errors(root: Path, folder: Path, has_mcp: bool) -> list[str]:
 
 
 def _is_env_ref(token: str) -> bool:
-    if token.startswith("${") and token.endswith("}"):
-        inner = token[2:-1]
-    elif token.startswith("$"):
-        inner = token[1:]
-    else:
+    if not (token.startswith("${") and token.endswith("}")):
         return False
+    inner = token[2:-1]
     return (
         bool(inner)
         and inner.isascii()
@@ -148,7 +148,7 @@ def _is_proxy_placeholder(value: str) -> bool:
     parts = value.strip().split()
     if not parts or len(parts) > 2 or (len(parts) == 2 and not parts[0].isalpha()):
         return False
-    return all(_is_env_ref(part) for part in parts[-1].split(":"))
+    return _is_env_ref(parts[-1])
 
 
 def _is_secret_header(key: str, value: JsonValue) -> bool:
@@ -172,7 +172,7 @@ def _secret_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
                 and any(part in upper for part in SECRET_ENV_PARTS)
             ):
                 hits.append(
-                    f"{rel_cfg} server `{server}` embeds secret env `{key}`; load "
+                    f"{rel_cfg} server `{server}` {SECRET_ENV_FINDING}{key}`; load "
                     "secrets from a gitignored env file inside a repository launcher"
                 )
     headers = entry.get("headers")
@@ -180,7 +180,7 @@ def _secret_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
         for key, value in sorted(headers.items()):
             if _is_secret_header(key, value):
                 hits.append(
-                    f"{rel_cfg} server `{server}` embeds sensitive header `{key}`; "
+                    f"{rel_cfg} server `{server}` {SECRET_HEADER_FINDING}{key}`; "
                     "never commit credentials in tracked MCP config"
                 )
     return hits
@@ -550,101 +550,6 @@ def agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
     merge_codex_tool_filters(mirrored, settings)
     if (timeout := _codex_timeout(settings)) is not None:
         mirrored["timeoutSeconds"] = timeout
-    return mirrored
-
-
-CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
-CLAUDE_TOOL_FILTER_KEYS = (
-    "enabled_tools",
-    "disabled_tools",
-    "enabledTools",
-    "disabledTools",
-    "tools",
-)
-
-
-def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
-    valid = valid_agy_oauth(value)
-    if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
-        return None
-    if "callbackPort" in valid:
-        port = valid["callbackPort"]
-        if isinstance(port, bool) or not isinstance(port, int) or port <= 0:
-            return None
-    return valid
-
-
-def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    if (
-        not isinstance(settings, dict)
-        or is_disabled_entry(settings)
-        or uses_plugin_vars(settings)
-        or settings.get("environment_id") not in (None, "", "local")
-        or settings.get("authProviderType") == AGY_AUTH_PROVIDER
-        or any(
-            bool(settings.get(key))
-            for key in (
-                *CLAUDE_TOOL_FILTER_KEYS,
-                "bearer_token_env_var",
-                "env_http_headers",
-                "http_headers_helper",
-                "headersHelper",
-            )
-        )
-    ):
-        return None
-    resolved = peer_transport_target(settings)
-    if resolved is None:
-        return None
-    kind, target = resolved
-    if kind == "stdio":
-        mirrored: JsonObject = {"command": target}
-        copy_stdio_fields(settings, mirrored)
-        return mirrored
-    mirrored = {"type": "http", "url": target}
-    headers = string_dict(settings.get("headers")) or string_dict(
-        settings.get("http_headers")
-    )
-    if headers is not None:
-        mirrored["headers"] = headers
-    if settings.get("oauth"):
-        oauth = _valid_claude_oauth(settings.get("oauth"))
-        if oauth is None:
-            return None
-        mirrored["oauth"] = oauth
-    return mirrored
-
-
-def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    if (
-        not isinstance(settings, dict)
-        or is_disabled_entry(settings)
-        or uses_plugin_vars(settings)
-        or bool(settings.get("tools"))
-        or bool(settings.get("oauth"))
-        or settings.get("headersHelper")
-        or settings.get("authProviderType") == AGY_AUTH_PROVIDER
-    ):
-        return None
-    resolved = peer_transport_target(settings)
-    if resolved is None:
-        return None
-    kind, target = resolved
-    if kind == "stdio":
-        mirrored: JsonObject = {"command": target}
-        copy_stdio_fields(settings, mirrored)
-    else:
-        mirrored = {"url": target}
-        if (headers := string_dict(settings.get("headers"))) is not None:
-            mirrored["http_headers"] = headers
-    for src_key, dst_key in (
-        ("disabledTools", "disabled_tools"),
-        ("enabledTools", "enabled_tools"),
-    ):
-        if (items := string_list(settings.get(src_key))) is not None:
-            mirrored[dst_key] = items
-    if (timeout := timeout_seconds(settings.get("timeoutSeconds"))) is not None:
-        mirrored["tool_timeout_sec"] = timeout
     return mirrored
 
 

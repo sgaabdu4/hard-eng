@@ -5,16 +5,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse, urlunparse
 
-from agy_plugins import (
-    SECRET_HEADERS,
-    agy_server_from_claude,
-    agy_server_from_codex,
-    claude_server_from_peer,
-    codex_server_from_peer,
-    is_disabled_entry,
-    nonempty_str,
-    read_agy_server_maps,
-)
+import agy_plugins
 from gate_config import JsonObject, JsonValue, json_file
 from project_files import is_plugin_mcp_path
 
@@ -32,13 +23,94 @@ SECRET_FLAG_WORDS = frozenset(
     {"token", "key", "apikey", "secret", "password", "passwd", "pwd", "auth"}
 )
 HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
-REDACT_HEADERS = SECRET_HEADERS | {"proxy-authorization"}
+REDACT_HEADERS = agy_plugins.SECRET_HEADERS | {"proxy-authorization"}
 SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
+CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
+CLAUDE_UNSUPPORTED_KEYS = (
+    "enabled_tools",
+    "disabled_tools",
+    "enabledTools",
+    "disabledTools",
+    "tools",
+    "bearer_token_env_var",
+    "env_http_headers",
+    "http_headers_helper",
+    "headersHelper",
+)
+CODEX_UNSUPPORTED_KEYS = ("tools", "oauth", "headersHelper")
 McpOccurrence = tuple[str, str, str, JsonObject]
 
 
-def _bare_toml_key(key: str) -> bool:
-    return bool(key) and all(c.isascii() and (c.isalnum() or c in "-_") for c in key)
+def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
+    valid = agy_plugins.valid_agy_oauth(value)
+    if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
+        return None
+    port = valid.get("callbackPort")
+    if port is not None and (
+        isinstance(port, bool) or not isinstance(port, int) or port <= 0
+    ):
+        return None
+    return valid
+
+
+def _peer_base(
+    settings: JsonValue, blocked_keys: tuple[str, ...]
+) -> tuple[JsonObject, str, str] | None:
+    if (
+        not isinstance(settings, dict)
+        or agy_plugins.is_disabled_entry(settings)
+        or agy_plugins.uses_plugin_vars(settings)
+        or settings.get("authProviderType") == agy_plugins.AGY_AUTH_PROVIDER
+        or any(bool(settings.get(key)) for key in blocked_keys)
+    ):
+        return None
+    resolved = agy_plugins.peer_transport_target(settings)
+    return None if resolved is None else (settings, resolved[0], resolved[1])
+
+
+def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
+    base = _peer_base(settings, CLAUDE_UNSUPPORTED_KEYS)
+    if base is None or base[0].get("environment_id") not in (None, "", "local"):
+        return None
+    cfg, kind, target = base
+    if kind == "stdio":
+        mirrored: JsonObject = {"command": target}
+        agy_plugins.copy_stdio_fields(cfg, mirrored)
+        return mirrored
+    mirrored = {"type": "http", "url": target}
+    headers = agy_plugins.string_dict(cfg.get("headers")) or agy_plugins.string_dict(
+        cfg.get("http_headers")
+    )
+    if headers is not None:
+        mirrored["headers"] = headers
+    if cfg.get("oauth"):
+        if (oauth := _valid_claude_oauth(cfg.get("oauth"))) is None:
+            return None
+        mirrored["oauth"] = oauth
+    return mirrored
+
+
+def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
+    base = _peer_base(settings, CODEX_UNSUPPORTED_KEYS)
+    if base is None:
+        return None
+    cfg, kind, target = base
+    if kind == "stdio":
+        mirrored: JsonObject = {"command": target}
+        agy_plugins.copy_stdio_fields(cfg, mirrored)
+    else:
+        mirrored = {"url": target}
+        if (headers := agy_plugins.string_dict(cfg.get("headers"))) is not None:
+            mirrored["http_headers"] = headers
+    for src_key, dst_key in (
+        ("disabledTools", "disabled_tools"),
+        ("enabledTools", "enabled_tools"),
+    ):
+        if (items := agy_plugins.string_list(cfg.get(src_key))) is not None:
+            mirrored[dst_key] = items
+    if (timeout := agy_plugins.timeout_seconds(cfg.get("timeoutSeconds"))) is not None:
+        mirrored["tool_timeout_sec"] = timeout
+    return mirrored
 
 
 def toml_string(text: str) -> str:
@@ -55,21 +127,19 @@ def toml_value(value: JsonValue) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(toml_value(item) for item in value) + "]"
     if isinstance(value, dict):
-        if not value:
-            return "{}"
         inner = ", ".join(
-            f"{toml_string(key)} = {toml_value(item)}" for key, item in value.items()
+            f"{toml_string(k)} = {toml_value(v)}" for k, v in value.items()
         )
-        return f"{{ {inner} }}"
+        return f"{{ {inner} }}" if inner else "{}"
     raise TypeError(f"Unsupported TOML value: {type(value).__name__}")
 
 
 def codex_table_entry(server: str, settings: JsonObject) -> str:
-    header = f"\n[mcp_servers.{toml_string(server)}]\n"
-    return header + "".join(
-        f"{key if _bare_toml_key(key) else toml_string(key)} = {toml_value(value)}\n"
-        for key, value in settings.items()
+    body = "".join(
+        f"{k if k and all(c.isascii() and (c.isalnum() or c in '-_') for c in k) else toml_string(k)} = {toml_value(v)}\n"
+        for k, v in settings.items()
     )
+    return f"\n[mcp_servers.{toml_string(server)}]\n{body}"
 
 
 def inline_mcp_servers_span(text: str) -> tuple[int, int] | None:
@@ -81,15 +151,15 @@ def inline_mcp_servers_span(text: str) -> tuple[int, int] | None:
         if text[pos : pos + 1] == "[":
             return None
         parsed = _read_toml_key(text, pos, line_end)
-        if parsed is not None and parsed[0] == "mcp_servers":
+        if parsed and parsed[0] == "mcp_servers":
             eq = _skip_hws(text, parsed[1])
-            if text[eq : eq + 1] == "=":
-                brace = _skip_hws(text, eq + 1)
-                if (
-                    text[brace : brace + 1] == "{"
-                    and (end := _matching_brace(text, brace)) is not None
-                ):
-                    return idx, end
+            brace = _skip_hws(text, eq + 1) if text[eq : eq + 1] == "=" else -1
+            if (
+                brace >= 0
+                and text[brace : brace + 1] == "{"
+                and (end := _matching_brace(text, brace)) is not None
+            ):
+                return idx, end
         idx = line_end + 1
     return None
 
@@ -125,36 +195,30 @@ def skip_toml_string(text: str, pos: int) -> int:
 
 
 def _matching_brace(text: str, start: int) -> int | None:
-    depth = 0
-    pos = start
-    while pos < len(text):
+    depth, pos, limit = 0, start, len(text)
+    while pos < limit:
         ch = text[pos]
         if ch in {'"', "'"}:
             pos = skip_toml_string(text, pos)
             continue
         if ch == "#":
             nl = text.find("\n", pos)
-            pos = len(text) if nl < 0 else nl + 1
+            pos = limit if nl < 0 else nl + 1
             continue
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return pos
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0:
+            return pos
         pos += 1
     return None
 
 
 def _last_toml_code_pos(text: str, start: int, end: int) -> tuple[int, str]:
-    pos = start
-    last_pos, last_ch = start, ""
+    pos, last_pos, last_ch = start, start, ""
     while pos < end:
         ch = text[pos]
         if ch in {'"', "'"}:
-            next_pos = skip_toml_string(text, pos)
-            last_pos, last_ch = next_pos - 1, ch
-            pos = next_pos
+            pos = skip_toml_string(text, pos)
+            last_pos, last_ch = pos - 1, ch
             continue
         if ch == "#":
             nl = text.find("\n", pos, end)
@@ -173,22 +237,19 @@ def append_codex_table(codex_config: str, server: str, settings: JsonObject) -> 
         return candidate
     except tomllib.TOMLDecodeError:
         pass
-    span = inline_mcp_servers_span(codex_config)
-    if span is None:
+    if (span := inline_mcp_servers_span(codex_config)) is None:
         raise ValueError(
             f"Cannot append Codex MCP server `{server}` to `.codex/config.toml` without producing invalid TOML"
         )
-    span_start, close = span
-    open_brace = codex_config.find("{", span_start, close)
-    last_pos, last_ch = _last_toml_code_pos(codex_config, open_brace, close)
+    open_brace = codex_config.find("{", span[0], span[1])
+    last_pos, last_ch = _last_toml_code_pos(codex_config, open_brace, span[1])
     entry = f"{toml_string(server)} = {toml_value(settings)}"
     chunk = (
         f" {entry} "
         if last_ch == "{"
         else (f" {entry}," if last_ch == "," else f", {entry}")
     )
-    insert_at = last_pos + 1
-    updated = codex_config[:insert_at] + chunk + codex_config[insert_at:]
+    updated = codex_config[: last_pos + 1] + chunk + codex_config[last_pos + 1 :]
     tomllib.loads(updated)
     return updated
 
@@ -197,12 +258,11 @@ def entries_disagree(first: JsonValue, second: JsonValue) -> bool:
     if (
         not isinstance(first, dict)
         or not isinstance(second, dict)
-        or is_disabled_entry(first)
-        or is_disabled_entry(second)
+        or agy_plugins.is_disabled_entry(first)
+        or agy_plugins.is_disabled_entry(second)
     ):
         return False
-    t1 = canonical_target(first)
-    t2 = canonical_target(second)
+    t1, t2 = canonical_target(first), canonical_target(second)
     return t1 is not None and t2 is not None and t1[0] != t2[0]
 
 
@@ -215,9 +275,7 @@ def _agreed_candidate(
     first_mirrored: JsonObject | None = None
     seen_keys: set[tuple[object, ...]] = set()
     for source in sources:
-        if server not in source:
-            continue
-        entry = source[server]
+        entry = source.get(server)
         if not isinstance(entry, dict) or retired_server(server, entry):
             continue
         mirrored = convert(entry)
@@ -227,9 +285,7 @@ def _agreed_candidate(
             seen_keys.add(target[0])
         if first_mirrored is None:
             first_mirrored = mirrored
-    if len(seen_keys) > 1:
-        return None
-    return first_mirrored
+    return None if len(seen_keys) > 1 else first_mirrored
 
 
 def _mirror_into_codex(
@@ -240,9 +296,8 @@ def _mirror_into_codex(
     sources: list[JsonObject],
 ) -> str:
     added = codex_config
-    for server in sorted(
-        {key for source in sources for key in source} - set(codex_existing) - skip
-    ):
+    names = {key for src in sources for key in src} - set(codex_existing) - skip
+    for server in sorted(names):
         if (
             mirrored := _agreed_candidate(server, sources, codex_server_from_peer)
         ) is not None:
@@ -260,11 +315,9 @@ def _mirror_into_claude(
     claude_existing: JsonObject,
     sources: list[JsonObject],
 ) -> set[str]:
-    before = json.dumps(claude_current)
-    added: set[str] = set()
-    for server in sorted(
-        {key for source in sources for key in source} - set(claude_existing) - skip
-    ):
+    before, added = json.dumps(claude_current), set[str]()
+    names = {key for src in sources for key in src} - set(claude_existing) - skip
+    for server in sorted(names):
         if (
             mirrored := _agreed_candidate(server, sources, claude_server_from_peer)
         ) is not None:
@@ -293,22 +346,17 @@ def mirror_peer_mcp_configs(
     codex_ignored, codex_writable = codex_flags
     tracked_claude = {} if claude_ignored else claude_snapshot
     tracked_codex = {} if codex_ignored else codex_snapshot
-    agy_maps = read_agy_server_maps(root)
+    agy_maps = agy_plugins.read_agy_server_maps(root)
     for agy_map in agy_maps:
         reject_unsafe_supabase_mcp(
             agy_map, ".agents/mcp_config.json", require_migration="supabase" in skip
         )
     if codex_writable:
         codex_config = _mirror_into_codex(
-            changes,
-            skip,
-            codex_config,
-            codex_snapshot,
-            [tracked_claude, *agy_maps],
+            changes, skip, codex_config, codex_snapshot, [tracked_claude, *agy_maps]
         )
-    mirrored_claude: set[str] = set()
-    if claude_writable:
-        mirrored_claude = _mirror_into_claude(
+    mirrored_claude = (
+        _mirror_into_claude(
             root,
             changes,
             skip,
@@ -316,11 +364,10 @@ def mirror_peer_mcp_configs(
             claude_existing,
             [tracked_codex, *agy_maps],
         )
+        if claude_writable
+        else set()
+    )
     return codex_config, mirrored_claude
-
-
-def _normalized_cwd(raw_cwd: JsonValue) -> str:
-    return PurePosixPath(text).as_posix() if (text := nonempty_str(raw_cwd)) else "."
 
 
 def _url_netloc(parsed: ParseResult, drop_default: bool = False) -> str:
@@ -340,29 +387,20 @@ def _url_netloc(parsed: ParseResult, drop_default: bool = False) -> str:
 def _scrub_url(parsed: ParseResult) -> str:
     from secret_text import URL_CREDENTIAL_PARAM_KEYS, is_secret_value, key_words
 
-    netloc = _url_netloc(parsed)
-    query_items = parse_qsl(parsed.query, keep_blank_values=True)
-    scrubbed_query = urlencode(
-        [
-            (
-                key,
-                "<redacted>"
-                if key.lower() in URL_CREDENTIAL_PARAM_KEYS
-                or bool(set(key_words(key)) & SECRET_FLAG_WORDS)
-                or is_secret_value(val, (key,))
-                else val,
-            )
-            for key, val in query_items
-        ]
+    pairs = [
+        (
+            k,
+            "<redacted>"
+            if k.lower() in URL_CREDENTIAL_PARAM_KEYS
+            or (set(key_words(k)) & SECRET_FLAG_WORDS)
+            or is_secret_value(v, (k,))
+            else v,
+        )
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+    ]
+    return urlunparse(
+        (parsed.scheme, _url_netloc(parsed), parsed.path, "", urlencode(pairs), "")
     )
-    return urlunparse((parsed.scheme, netloc, parsed.path, "", scrubbed_query, ""))
-
-
-def _is_secret_flag(arg: str) -> bool:
-    from secret_text import key_words
-
-    cleaned = arg.lstrip("-")
-    return bool(cleaned and (set(key_words(cleaned)) & SECRET_FLAG_WORDS))
 
 
 def _scrub_header_value(arg: str) -> str | None:
@@ -372,13 +410,12 @@ def _scrub_header_value(arg: str) -> str | None:
     if not sep or val.startswith("//"):
         return None
     hdr_clean, val_clean = hdr.strip().lower(), val.strip()
-    if (
+    is_secret = (
         hdr_clean in REDACT_HEADERS
         or val_clean.lower().startswith(SECRET_VALUE_PREFIXES)
         or is_secret_value(val_clean, (hdr_clean,))
-    ):
-        return f"{hdr}: <redacted>"
-    return None
+    )
+    return f"{hdr}: <redacted>" if is_secret else None
 
 
 def _redact_header_arg(val: str) -> str:
@@ -407,42 +444,55 @@ def _scrub_arg(arg: str, prev_secret_flag: bool, prev_header_flag: bool) -> str:
 
 
 def _scrub_stdio_display(command: str, args: tuple[str, ...], cwd: str) -> str:
+    from secret_text import key_words
+
     shown: list[str] = [command]
     expect_secret = expect_header = False
     for arg in args:
         shown.append(_scrub_arg(arg, expect_secret, expect_header))
         is_flag = "=" not in arg and arg.startswith("-")
-        expect_secret = is_flag and _is_secret_flag(arg)
+        cleaned = arg.lstrip("-")
+        expect_secret = is_flag and bool(
+            cleaned and (set(key_words(cleaned)) & SECRET_FLAG_WORDS)
+        )
         expect_header = is_flag and arg.lower() in HEADER_FLAGS
     text = " ".join(shown)
     return f"{text} [cwd={cwd}]" if cwd != "." else text
 
 
 def canonical_target(entry: JsonObject) -> tuple[tuple[object, ...], str] | None:
-    command = nonempty_str(entry.get("command"))
-    url = nonempty_str(entry.get("url")) or nonempty_str(entry.get("serverUrl"))
+    command = agy_plugins.nonempty_str(entry.get("command"))
+    url = agy_plugins.nonempty_str(entry.get("url")) or agy_plugins.nonempty_str(
+        entry.get("serverUrl")
+    )
     if bool(command) == bool(url):
         return None
     if command:
         raw_args = entry.get("args")
         args = (
             tuple(item for item in raw_args if isinstance(item, str))
-            if isinstance(raw_args, list)
-            and all(isinstance(item, str) for item in raw_args)
+            if isinstance(raw_args, list) and all(isinstance(i, str) for i in raw_args)
             else ()
         )
-        cwd = _normalized_cwd(entry.get("cwd"))
+        cwd = (
+            PurePosixPath(c).as_posix()
+            if (c := agy_plugins.nonempty_str(entry.get("cwd")))
+            else "."
+        )
         return ("stdio", command, args, cwd), _scrub_stdio_display(command, args, cwd)
     assert url is not None
     parsed = urlparse(url)
-    scheme = parsed.scheme.lower()
-    netloc = _url_netloc(parsed, drop_default=True)
-    path = "" if parsed.path in ("", "/") else parsed.path
     transport = (
         entry.get("type") if entry.get("type") in {"sse", "websocket"} else "http"
     )
-    query = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
-    return (transport, scheme, netloc, path, query), _scrub_url(parsed)
+    key = (
+        transport,
+        parsed.scheme.lower(),
+        _url_netloc(parsed, drop_default=True),
+        "" if parsed.path in ("", "/") else parsed.path,
+        tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True))),
+    )
+    return key, _scrub_url(parsed)
 
 
 def _read_toml_key(text: str, pos: int, limit: int) -> tuple[str, int] | None:
@@ -507,35 +557,33 @@ def _skip_inline_value(text: str, pos: int, limit: int) -> int:
 
 
 def _inline_toml_server_block(
-    text: str, lines: list[str], server: str
+    text: str, server: str
 ) -> tuple[int, list[tuple[int, str]]] | None:
-    span = inline_mcp_servers_span(text)
-    if span is None:
+    if (span := inline_mcp_servers_span(text)) is None:
         return None
-    span_start, span_end = span
-    open_brace = text.find("{", span_start, span_end)
+    open_brace = text.find("{", span[0], span[1])
     if open_brace < 0:
         return None
-    pos = open_brace + 1
+    pos, span_end = open_brace + 1, span[1]
     while pos < span_end:
         pos = _skip_toml_ws(text, pos, span_end, commas=True)
         parsed = _read_toml_key(text, pos, span_end)
         if parsed is None:
             break
-        key, eq_pos = parsed
-        eq_pos = _skip_toml_ws(text, eq_pos, span_end)
+        key, eq_pos = parsed[0], _skip_toml_ws(text, parsed[1], span_end)
         if eq_pos >= span_end or text[eq_pos] != "=":
             break
-        val_start = _skip_toml_ws(text, eq_pos + 1, span_end)
-        val_end = _skip_inline_value(text, val_start, span_end)
+        val_end = _skip_inline_value(
+            text, _skip_toml_ws(text, eq_pos + 1, span_end), span_end
+        )
         if key == server:
             trimmed = val_end
             while trimmed > pos and text[trimmed - 1] in " \t\r\n":
                 trimmed -= 1
             start_line = text.count("\n", 0, pos) + 1
-            end_line = text.count("\n", 0, max(pos, trimmed - 1)) + 1
             return start_line, [
-                (ln, lines[ln - 1]) for ln in range(start_line, end_line + 1)
+                (start_line + off, line)
+                for off, line in enumerate(text[pos:trimmed].splitlines())
             ]
         pos = val_end
     return None
@@ -587,7 +635,7 @@ def _toml_server_block(
                 _, _, in_quote = _delimiter_line_delta(lines[j], True, "", "", in_quote)
             return idx + 1, block
     return (
-        _inline_toml_server_block(text, lines, server)
+        _inline_toml_server_block(text, server)
         or _table_entry_block(lines, server)
         or (1, [])
     )
@@ -602,14 +650,8 @@ def _json_server_block(
             continue
         rest = raw[at + len(needle) :].lstrip()
         after = rest[1:].lstrip() if rest.startswith(":") else None
-        if after is not None and (
-            after.startswith("{")
-            or (
-                not after
-                and idx + 1 < len(lines)
-                and lines[idx + 1].lstrip().startswith("{")
-            )
-        ):
+        next_open = idx + 1 < len(lines) and lines[idx + 1].lstrip().startswith("{")
+        if after is not None and (after.startswith("{") or (not after and next_open)):
             start = idx
             break
     if start < 0:
@@ -676,20 +718,11 @@ def _bracket_span(
     return span
 
 
-def _starts_inline_server(raw: str, server: str) -> bool:
-    parsed = _read_toml_key(raw, _skip_hws(raw, 0), len(raw))
-    if parsed is None or parsed[0] != server:
-        return False
-    eq = _skip_hws(raw, parsed[1])
-    return raw[eq : eq + 1] == "=" and raw[_skip_hws(raw, eq + 1) :][:1] == "{"
-
-
 def _read_dotted_key(raw: str, pos: int, limit: int) -> tuple[list[str], int] | None:
     parsed = _read_toml_key(raw, pos, limit)
     if parsed is None:
         return None
-    parts = [parsed[0]]
-    after = _skip_hws(raw, parsed[1])
+    parts, after = [parsed[0]], _skip_hws(raw, parsed[1])
     while raw[after : after + 1] == ".":
         nxt = _read_toml_key(raw, _skip_hws(raw, after + 1), limit)
         if nxt is None:
@@ -699,23 +732,62 @@ def _read_dotted_key(raw: str, pos: int, limit: int) -> tuple[list[str], int] | 
     return parts, after
 
 
-def _toml_field_sep(raw: str, key: str, server: str) -> int:
+def _advance_toml_value(
+    raw: str, pos: int, depth: int, table_depth: int
+) -> tuple[int, int, str]:
+    limit = len(raw)
+    while pos < limit:
+        ch = raw[pos]
+        if ch in {'"', "'"}:
+            pos, in_quote = _scan_quoted_step(raw, pos, True)
+            if in_quote:
+                return pos, depth, in_quote
+            continue
+        if ch == "#":
+            return limit, depth, ""
+        if depth == table_depth and ch == ",":
+            return pos + 1, depth, ""
+        if depth == table_depth and ch == "}" and depth > 0:
+            return pos, depth, ""
+        if ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if depth == table_depth:
+                return pos + 1, depth, ""
+        pos += 1
+    return pos, depth, ""
+
+
+def _scan_toml_field_line(
+    raw: str, key: str, server: str, depth: int, table_depth: int, in_quote: str
+) -> tuple[int, int, int, str]:
     pos, limit = 0, len(raw)
-    while (pos := _skip_hws(raw, pos, " \t,")) < limit:
+    while pos < limit:
+        if in_quote:
+            pos, in_quote = _close_multiline(raw, pos, in_quote)
+        if not in_quote and depth > table_depth:
+            pos, depth, in_quote = _advance_toml_value(raw, pos, depth, table_depth)
+        if in_quote or depth > table_depth:
+            break
+        pos = _skip_hws(raw, pos, " \t,")
+        if pos >= limit or raw[pos] in "#[}":
+            if pos < limit and raw[pos] == "}" and table_depth and depth == table_depth:
+                depth -= 1
+            break
         dotted = _read_dotted_key(raw, pos, limit)
-        if dotted is None:
-            return -1
+        if dotted is None or raw[dotted[1] : dotted[1] + 1] != "=":
+            break
         parts, after = dotted
-        if raw[after : after + 1] != "=":
-            return -1
         val = _skip_hws(raw, after + 1)
-        if parts == [server] and raw[val : val + 1] == "{":
+        if depth == 0 and parts == [server] and raw[val : val + 1] == "{":
+            depth = table_depth = 1
             pos = val + 1
             continue
-        if parts in ([key], [server, key]):
-            return after
-        pos = _skip_inline_value(raw, val, limit)
-    return -1
+        if depth == table_depth and parts in ([key], [server, key]):
+            return after, depth, table_depth, in_quote
+        pos, depth, in_quote = _advance_toml_value(raw, val, depth, table_depth)
+    return -1, depth, table_depth, in_quote
 
 
 def _json_field_sep(raw: str, key: str) -> int:
@@ -729,18 +801,12 @@ def _json_field_sep(raw: str, key: str) -> int:
 def _field_span(
     block: list[tuple[int, str]], is_toml: bool, key: str, server: str
 ) -> list[int]:
-    brace_depth, table_depth, in_quote = 0, 0, ""
+    depth, table_depth, in_quote = 0, 0, ""
     for idx, (line_no, raw) in enumerate(block):
         if is_toml:
-            sep_col = (
-                _toml_field_sep(raw, key, server)
-                if not in_quote and brace_depth == table_depth
-                else -1
+            sep_col, depth, table_depth, in_quote = _scan_toml_field_line(
+                raw, key, server, depth, table_depth, in_quote
             )
-            delta, _, in_quote = _delimiter_line_delta(raw, True, "{", "}", in_quote)
-            brace_depth = max(0, brace_depth + delta)
-            if idx == 0 and brace_depth >= 1 and _starts_inline_server(raw, server):
-                table_depth = 1
         else:
             sep_col = _json_field_sep(raw, key)
         if sep_col < 0:
@@ -754,21 +820,20 @@ def _field_span(
 
 
 def _target_lines(name: str, text: str, server: str, entry: JsonObject) -> list[int]:
-    lines = text.splitlines()
-    is_toml = name.endswith(".toml")
+    lines, is_toml = text.splitlines(), name.endswith(".toml")
     header, block = (
         _toml_server_block(text, lines, server)
         if is_toml
         else _json_server_block(lines, server)
     )
-    if entry.get("command"):
-        keys = [k for k in ("command", "args", "cwd") if entry.get(k)]
-    else:
-        keys = [k for k in ("url", "serverUrl", "type") if k in entry]
+    keys = (
+        [k for k in ("command", "args", "cwd") if entry.get(k)]
+        if entry.get("command")
+        else [k for k in ("url", "serverUrl", "type") if k in entry]
+    )
     found: list[int] = []
     for key in keys:
-        span = _field_span(block, is_toml, key, server)
-        if not span:
+        if not (span := _field_span(block, is_toml, key, server)):
             return sorted({ln for ln, _ in block}) if block else [header]
         found.extend(span)
     return sorted(set(found)) if found else [header]
@@ -778,45 +843,46 @@ def _parsed_mcp_sources(
     texts: dict[str, str],
 ) -> tuple[list[McpOccurrence], set[str]]:
     sources: list[McpOccurrence] = []
-    present_providers: set[str] = set()
-    candidates = [(file, provider) for provider, file in PROVIDER_FILES.items()] + [
+    present: set[str] = set()
+    candidates = [(file, prov) for prov, file in PROVIDER_FILES.items()] + [
         (file, "agy") for file in sorted(texts) if is_plugin_mcp_path(file)
     ]
     for fname, provider in candidates:
-        if fname not in texts:
+        if (content := texts.get(fname)) is None:
             continue
-        content = texts[fname]
         is_toml = fname.endswith(".toml")
         try:
             loaded = tomllib.loads(content) if is_toml else json.loads(content)
         except ValueError:
             continue
-        servers = (
-            loaded.get("mcp_servers" if is_toml else "mcpServers")
-            if isinstance(loaded, dict)
-            else None
-        )
-        if not isinstance(servers, dict):
+        key = "mcp_servers" if is_toml else "mcpServers"
+        if not isinstance(loaded, dict) or not isinstance(
+            servers := loaded.get(key), dict
+        ):
             continue
         sources.append((fname, provider, content, servers))
-        present_providers.add(provider)
-    return sources, present_providers
+        present.add(provider)
+    return sources, present
 
 
 def _compatible_for_provider(
     src_provider: str, target_provider: str, entry: JsonObject
 ) -> bool:
-    if is_disabled_entry(entry):
+    if agy_plugins.is_disabled_entry(entry):
         return False
-    if target_provider == "claude":
-        return claude_server_from_peer(entry) is not None
-    if target_provider == "codex":
-        return codex_server_from_peer(entry) is not None
+    checks = {
+        "claude": claude_server_from_peer,
+        "codex": codex_server_from_peer,
+    }
+    if fn := checks.get(target_provider):
+        return fn(entry) is not None
     if src_provider == "claude":
-        return agy_server_from_claude(entry) is not None
-    if src_provider == "codex":
-        return agy_server_from_codex(entry) is not None
-    return True
+        return agy_plugins.agy_server_from_claude(entry) is not None
+    return (
+        True
+        if src_provider != "codex"
+        else agy_plugins.agy_server_from_codex(entry) is not None
+    )
 
 
 def _collect_mcp_occurrences(
@@ -857,7 +923,7 @@ def _target_mismatch_hits(occurrences: dict[str, list[McpOccurrence]]) -> list[s
         active = [
             (fname, provider, content, entry, target[0], target[1])
             for fname, provider, content, entry in occurrences[server]
-            if not is_disabled_entry(entry)
+            if not agy_plugins.is_disabled_entry(entry)
             and (target := canonical_target(entry)) is not None
         ]
         involved: list[tuple[str, str, JsonObject, str]] = []
@@ -907,19 +973,17 @@ def _missing_provider_hits(
             if not eligible:
                 continue
             target_file = PROVIDER_FILES[target_provider]
-            if len(eligible) == 1:
-                fname, content, entry = eligible[0]
-                lno = _target_lines(fname, content, server, entry)[0]
+            places = [
+                f"{fname}:{_target_lines(fname, content, server, entry)[0]}"
+                for fname, content, entry in eligible
+            ]
+            if len(places) == 1:
                 hits.append(
-                    f"{fname}:{lno} server `{server}` is missing from {target_file}"
+                    f"{places[0]} server `{server}` is missing from {target_file}"
                 )
             else:
-                sources = ", ".join(
-                    f"{fname}:{_target_lines(fname, content, server, entry)[0]}"
-                    for fname, content, entry in eligible
-                )
                 hits.append(
-                    f"server `{server}` is missing from {target_file} ({sources})"
+                    f"server `{server}` is missing from {target_file} ({', '.join(places)})"
                 )
     return hits
 
