@@ -17,6 +17,7 @@ from conftest import commit, git
 from test_base_blocked import (
     GH_TASK,
     GH_UPDATE,
+    NEW_REV,
     UPDATE_DEBT,
     WAITING_DEBT_JSON,
     _debt,
@@ -384,3 +385,272 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
     assert final_remote != old_remote
     assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
     assert (work / "cleanup.txt").read_text() == "cleanup\n"
+
+
+def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, update_sha = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="github",
+        with_debt=True,
+        debt_payload=UPDATE_DEBT,
+    )
+    pr_run = {
+        "id": 1,
+        "workflow_id": 7,
+        "event": "pull_request",
+        "head_branch": BRANCH,
+        "pull_requests": [{"number": 9}],
+        "check_suite_id": 50,
+    }
+    unrelated_runs = (
+        {
+            "id": 2,
+            "workflow_id": 7,
+            "event": "push",
+            "head_branch": "backup-cleanup",
+            "check_suite_id": 60,
+        },
+        {
+            "id": 2,
+            "workflow_id": 7,
+            "event": "workflow_dispatch",
+            "head_branch": BRANCH,
+            "check_suite_id": 60,
+        },
+        {
+            "id": 2,
+            "workflow_id": 7,
+            "event": "pull_request",
+            "head_branch": BRANCH,
+            "pull_requests": [{"number": 99}],
+            "check_suite_id": 60,
+        },
+    )
+    for other in unrelated_runs:
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=[pr_run, other],
+            update_checks=[
+                _run(10, "ci", "success", suite=50),
+                _run(20, "extra", "failure", suite=60),
+            ],
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) is None
+
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=[pr_run, other],
+            update_checks=[
+                _run(10, "extra", "failure", suite=50),
+                _run(20, "ci", "success", suite=60),
+            ],
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) is None
+
+
+def test_github_base_comparison_preserves_check_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, update_sha = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="github",
+        with_debt=True,
+        upgrade=False,
+    )
+    pr_runs: list[dict[str, object]] = [
+        {
+            "id": 1,
+            "workflow_id": 7,
+            "event": "pull_request",
+            "head_branch": BRANCH,
+            "check_suite_id": 50,
+        }
+    ]
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=pr_runs,
+        update_checks=[_run(10, "ci", "success", suite=50)],
+        update_statuses=[{"context": "ci", "state": "failure"}],
+        base_checks=[_run(10, "ci", "failure", suite=42)],
+        base_statuses=[],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) is None
+
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=pr_runs,
+        update_checks=[_run(10, "ci", "failure", suite=50)],
+        update_statuses=[],
+        base_checks=[_run(10, "ci", "success", suite=42)],
+        base_statuses=[{"context": "ci", "state": "failure"}],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) is None
+
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=pr_runs,
+        update_checks=[
+            _run(10, "ci", "success", suite=50),
+            _run(20, "ci", "failure", app=99, suite=99),
+        ],
+        base_checks=[_run(10, "ci", "failure", suite=42)],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) is None
+
+
+def test_first_record_companion_env_fix_allowed_and_invalid_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, _ = _make_repo(
+        tmp_path / "pre-debt",
+        monkeypatch,
+        forge_kind="github",
+        with_debt=False,
+        debt_payload=None,
+    )
+    git(repo, "checkout", "-q", BRANCH)
+    env_dir = repo / "environments"
+    env_dir.mkdir(exist_ok=True)
+    (env_dir / "local.json").write_text('{"environment": "local"}\n')
+    (env_dir / "production.json").write_text('{"environment": "production"}\n')
+    plan = repo / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    commit(repo, "add clean companion env files")
+    head_ok = _push_update(repo, force=True)
+    git(repo, "checkout", "-q", "fix/repair")
+    _mock_github(monkeypatch, base_sha, head_ok)
+    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+
+    git(repo, "checkout", "-q", BRANCH)
+    (env_dir / "production.json").write_text("{not-json\n")
+    head_bad = _push_update(repo, "environments/production.json", force=True)
+    git(repo, "checkout", "-q", "fix/repair")
+    _mock_github(monkeypatch, base_sha, head_bad)
+    assert update_notices.base_blocked(repo, GH_TASK) is None
+
+    with_debt, d_base, _ = _make_repo(
+        tmp_path / "has-debt",
+        monkeypatch,
+        forge_kind="github",
+        with_debt=True,
+        debt_payload=UPDATE_DEBT,
+    )
+    git(with_debt, "checkout", "-q", BRANCH)
+    (with_debt / "environments").mkdir(exist_ok=True)
+    (with_debt / "environments/local.json").write_text('{"environment": "local"}\n')
+    commit(with_debt, "add env file on existing debt repo")
+    d_head = _push_update(with_debt, force=True)
+    git(with_debt, "checkout", "-q", "fix/repair")
+    _mock_github(monkeypatch, d_base, d_head)
+    assert update_notices.base_blocked(with_debt, GH_TASK) is None
+
+
+def test_same_revision_waiting_and_clear_without_base_debt_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, _ = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="github",
+        with_debt=False,
+        upgrade=False,
+        debt_payload=None,
+    )
+    git(repo, "checkout", "-q", BRANCH)
+    _amend_waiting_debt(repo)
+    (repo / "hard-eng.debt.json").unlink()
+    git(repo, "add", "-A", "hard-eng.debt.json")
+    git(repo, "commit", "-q", "-m", update_pr.RECORD_SUBJECT)
+    head_sha = _push_update(repo, force=True)
+    git(repo, "checkout", "-q", "fix/repair")
+    assert "hard-eng.debt.json" not in git(
+        repo, "diff", "--name-only", base_sha, head_sha
+    )
+    _mock_github(monkeypatch, base_sha, head_sha)
+    assert update_notices.base_blocked(repo, GH_TASK) is None
+
+
+def test_refresh_preserves_divergent_remote_and_unpublished_local_cleanup(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, remote = feature
+    use_fake_gh(monkeypatch)
+    newer_release(source, monkeypatch, "upgrade before divergent cleanup")
+    assert update_runner.apply_update(target) == 0
+    work = target.parent / "refresh-both-wt"
+    git(target, "worktree", "add", "-q", str(work), BRANCH)
+    base_update = git(work, "rev-parse", "HEAD")
+
+    (work / "remote-clean.txt").write_text("remote cleanup\n")
+    remote_clean = commit(work, "remote clone cleanup")
+    assert publish(target, monkeypatch) == 0
+    old_remote = git(remote, "rev-parse", BRANCH)
+
+    git(work, "reset", "-q", "--hard", base_update)
+    (work / "local-clean.txt").write_text("local cleanup\n")
+    local_clean = commit(work, "local clone cleanup")
+    assert publish(target, monkeypatch) == 1
+    assert git(remote, "rev-parse", BRANCH) == old_remote
+
+    git(target, "switch", "-q", "--detach", "origin/main")
+    (target / "repaired.txt").write_text("fixed\n")
+    repaired_base = commit(target, "base repair")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+
+    git(target, "fetch", "-q", "origin", BRANCH)
+    git(
+        target,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "push",
+        "-q",
+        "origin",
+        f"origin/{BRANCH}:refs/heads/backup-remote",
+    )
+    git(target, "branch", "backup-local", BRANCH)
+    git(work, "switch", "-q", "--detach")
+    git(target, "branch", "-D", BRANCH)
+    assert update_runner.apply_update(target) == 0
+    git(work, "switch", "-q", BRANCH)
+    _amend_waiting_debt(work)
+    git(work, "cherry-pick", remote_clean, local_clean)
+    monkeypatch.setattr(
+        update_pr,
+        "scan_update",
+        lambda tree, _b, _t: ((tree / "hard-eng.debt.json").unlink(), True)[1],
+    )
+    assert publish(target, monkeypatch) == 0
+    final_remote = git(remote, "rev-parse", BRANCH)
+    assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
+    assert (work / "remote-clean.txt").read_text() == "remote cleanup\n"
+    assert (work / "local-clean.txt").read_text() == "local cleanup\n"
+
+
+def test_base_first_note_covers_local_and_remote_cleanup_backups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, update_sha = _make_repo(
+        tmp_path, monkeypatch, forge_kind="github", with_debt=False
+    )
+    _mock_github(monkeypatch, base_sha, update_sha)
+    note = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
+    assert note is not None
+    assert "git push origin origin/hard-eng/update:refs/heads/<remote-backup>" in note
+    assert "git branch <local-backup> hard-eng/update" in note
+    assert "with cleanup commits" in note
+
