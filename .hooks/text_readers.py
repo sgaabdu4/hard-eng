@@ -1,4 +1,4 @@
-"""HE-NO-TEXT-WALLS: the sentence measure that screen text and written PR text share, and the readers of a screen language and of written PR Markdown, which return the text parts and never count."""
+"""HE-NO-TEXT-WALLS: the sentence measure that screen text and written PR text share, and the readers of a screen language, of written PR Markdown and of semicolon lists, which return the text parts and never count."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ CLOSERS = "\"')]}”’»"
 OPENERS = "\"'“‘("
 SENTENCE_ENDS = (".", "!", "?", "…")
 CJK_ENDS = ("。", "！", "？")
+SENTENCE_TAILS = CLOSERS + "".join(SENTENCE_ENDS + CJK_ENDS)
 ABBREVIATIONS = frozenset(
     ("e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.")
     + ("approx.", "incl.", "min.", "max.", "a.m.", "p.m.")
@@ -47,12 +48,8 @@ SENTENCE_WORDS = 20
 PARAGRAPH_SENTENCES = 4
 LIST_MARKS = frozenset(("-", "*", "+"))
 BLOCK_STARTS = ("|", ">", "<", "![")
-FORM_LABELS = ("Undo:", "Not checked:", "UI appearance:", "Before:", "After:")
-CODE_INDENT = 4
-CLOSING_WORDS = frozenset(
-    ("close", "closes", "closed", "fix", "fixes", "fixed")
-    + ("resolve", "resolves", "resolved")
-)
+BLOCK_FIRSTS = "-*+|><!0123456789"
+CODE_INDENT = "    "
 HOOKS = Path(__file__).resolve().parent
 LIMIT = 120
 JS_MANIFEST = '{"private": true, "dependencies": {"oxc-parser": "0.158.0"}}\n'
@@ -100,13 +97,23 @@ def ends_sentence(token: str, following: str | None) -> bool:
 
 
 def sentence_spans(tokens: list[str]) -> list[tuple[int, int]]:
-    """The word count and first token index of each sentence."""
+    """The word count and first token index of each sentence; only a token that ends in a stop or a closer can end one."""
     spans: list[tuple[int, int]] = []
+    if not tokens:
+        return spans
     current = start = 0
+    last = len(tokens) - 1
+    wide = CJK.search(" ".join(tokens)) is not None
     for index, token in enumerate(tokens):
-        current += word_weight(token)
-        following = tokens[index + 1] if index + 1 < len(tokens) else None
-        if current and ends_sentence(token, following):
+        if wide:
+            current += word_weight(token)
+        elif SLOT in token or HAS_LETTER_OR_DIGIT.search(token):
+            current += 1
+        if (
+            current
+            and token[-1] in SENTENCE_TAILS
+            and ends_sentence(token, tokens[index + 1] if index < last else None)
+        ):
             spans.append((current, start))
             current, start = 0, index + 1
     if current:
@@ -131,23 +138,12 @@ def _block_kind(line: str) -> str:
     return "other" if line.startswith(BLOCK_STARTS) else ""
 
 
-def _single_line(line: str) -> bool:
-    """A stripped heading, thematic break, form line such as `Undo:`, or line of closing references such as `Closes #12, closes #13`."""
+def _heading_or_break(line: str) -> bool:
     marks = len(line) - len(line.lstrip("#"))
     if 0 < marks <= 6 and line[marks : marks + 1] in ("", " ", "\t"):
         return True
     bare = line.replace(" ", "").replace("\t", "")
-    if len(bare) >= 3 and bare[0] in "-*_" and set(bare) == {bare[0]}:
-        return True
-    words = [word.rstrip(",.;").lower() for word in line.split()]
-    return line.startswith(FORM_LABELS) or (
-        len(words) > 1
-        and words[0] in CLOSING_WORDS
-        and all(
-            word in CLOSING_WORDS or word == "and" or word.partition("#")[2].isdigit()
-            for word in words[1:]
-        )
-    )
+    return len(bare) >= 3 and bare[0] in "-*_" and set(bare) == {bare[0]}
 
 
 def _underline(line: str) -> bool:
@@ -157,8 +153,8 @@ def _underline(line: str) -> bool:
     )
 
 
-def _paragraphs(visible: str) -> list[str]:
-    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines stay indented."""
+def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
+    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone; a quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines stay indented."""
     paragraphs: list[str] = []
     lines: list[str] = []
     block = ""
@@ -174,21 +170,18 @@ def _paragraphs(visible: str) -> list[str]:
             continue
         after_gap, gap = gap, False
         inside = raw[:1] in (" ", "\t")
-        indented = len(raw) - len(raw.lstrip(" ")) >= CODE_INDENT or raw[:1] == "\t"
-        if block == "list" and (inside or (not after_gap and not _single_line(line))):
+        indented = raw[:4] == CODE_INDENT or raw[:1] == "\t"
+        single = (line[0] in "#-*_" and _heading_or_break(line)) or own_line(line)
+        if block == "list" and (inside or (not after_gap and not single)):
             continue
         if block == "other" or (block == "code" and indented):
             continue
-        if lines and _underline(line):
+        if lines and line[0] in "=-|:" and _underline(line):
             lines = []
             block = "other" if "|" in line else ""
             continue
-        single = _single_line(line)
-        block = (
-            ""
-            if single
-            else _block_kind(line) or ("code" if indented and not lines else "")
-        )
+        kind = _block_kind(line) if line[0] in BLOCK_FIRSTS else ""
+        block = "" if single else kind or ("code" if indented and not lines else "")
         if single or block:
             if lines:
                 paragraphs.append(" ".join(lines))
@@ -199,6 +192,8 @@ def _paragraphs(visible: str) -> list[str]:
 
 
 def _unmarked(text: str) -> str:
+    if "*" not in text and "_" not in text:
+        return text
     return " ".join(word.strip("*_") for word in text.split(" "))
 
 
@@ -226,16 +221,21 @@ def _plain(paragraph: str) -> str:
     return "".join([*out, _unmarked(paragraph[done:])])
 
 
-def markdown_prose(visible: str) -> list[list[str]]:
-    """The words of each prose paragraph of visible Markdown; lists, tables, headings, quotes, tags, form lines and indented code are skipped."""
+def _words(paragraph: str) -> list[str]:
+    """The words of a paragraph, split after each CJK sentence end outside code."""
+    plain = _plain(paragraph)
+    if "。" not in plain and "！" not in plain and "？" not in plain:
+        return plain.split()
     return [
-        [
-            part
-            for word in _plain(paragraph).split()
-            for part in ([word] if SLOT in word else CJK_END.sub(r"\1 ", word).split())
-        ]
-        for paragraph in _paragraphs(visible)
+        part
+        for word in plain.split()
+        for part in ([word] if SLOT in word else CJK_END.sub(r"\1 ", word).split())
     ]
+
+
+def markdown_prose(visible: str, own_line: Callable[[str], bool]) -> list[list[str]]:
+    """The words of each prose paragraph of visible Markdown; lists, tables, headings, quotes, tags, indented code and each stripped line that `own_line` names are skipped."""
+    return [_words(paragraph) for paragraph in _paragraphs(visible, own_line)]
 
 
 def split_outside(line: str) -> list[str]:

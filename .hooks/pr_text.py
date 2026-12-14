@@ -55,6 +55,11 @@ CODE_FENCE = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
+FORM_LABELS = ("Undo:", "Not checked:", "UI appearance:", "Before:", "After:")
+CLOSING_WORDS = frozenset(
+    ("close", "closes", "closed", "fix", "fixes", "fixed")
+    + ("resolve", "resolves", "resolved")
+)
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -111,6 +116,20 @@ def _size_problems(body: str) -> list[str]:
     return problems
 
 
+def _own_line(line: str) -> bool:
+    """A stripped form line, such as `Undo:`, or a line of closing references, such as `Closes #12, closes #13`."""
+    if line.startswith(FORM_LABELS):
+        return True
+    first, _, rest = line.partition(" ")
+    if first.rstrip(",.;").lower() not in CLOSING_WORDS:
+        return False
+    words = [word.rstrip(",.;").lower() for word in rest.split()]
+    return bool(words) and all(
+        word in CLOSING_WORDS or word == "and" or word.partition("#")[2].isdigit()
+        for word in words
+    )
+
+
 def _shown(tokens: list[str], slot: str) -> str:
     return " ".join(token.lstrip(slot).replace(slot, " ") for token in tokens)
 
@@ -126,7 +145,7 @@ def _prose_problems(body: str) -> list[str]:
     )
 
     problems: list[str] = []
-    for found in markdown_prose(_visible(body)):
+    for found in markdown_prose(_visible(body), _own_line):
         spans = sentence_spans(found)
         problems += [
             f'PR body sentence has {count} words (it starts "{_shown(found[start : start + 6], SLOT)}"); '
