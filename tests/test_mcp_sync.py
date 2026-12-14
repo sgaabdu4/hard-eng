@@ -12,6 +12,7 @@ from types import ModuleType
 
 import pytest
 from conftest import SOURCE, commit, init
+from local_edits import validate_destinations
 from test_agy_plugins import write_json
 from whole_project import validate_whole_project, whole_kinds
 
@@ -39,7 +40,7 @@ def test_r2_ignored_alias_and_plugin_disagree_or_fallback(
     assert ".mcp.json" not in changes
     assert ".codex/config.local.toml" not in changes
     assert ".codex/config.toml" not in changes
-    installer.validate_destinations(ign, changes, ign / ".git/hooks/pre-push")
+    validate_destinations(ign, changes, ign / ".git/hooks/pre-push")
 
     dis = tmp_path / "plugin-disagree"
     init(dis)
@@ -218,7 +219,7 @@ def test_r2_quoted_inline_toml_shared_alias_sse_precedence_and_strict_types(
     assert "shared.mcp.json" not in sh_changes
     assert ".mcp.json" not in sh_changes
     assert ".agents/mcp_config.json" not in sh_changes
-    installer.validate_destinations(shared, sh_changes, shared / ".git/hooks/pre-push")
+    validate_destinations(shared, sh_changes, shared / ".git/hooks/pre-push")
     validate_whole_project(shared)
 
     sse = tmp_path / "sse-precedence"
@@ -506,9 +507,7 @@ def test_r3_bundle_codex_fallback_and_plugin_symlink(
     sym_changes: dict[str, str] = {}
     installer.configure_mcp(codex_plug, sym_changes)
     assert ".agents/plugins/onlycodex/mcp_config.json" not in sym_changes
-    installer.validate_destinations(
-        codex_plug, sym_changes, codex_plug / ".git/hooks/pre-push"
-    )
+    validate_destinations(codex_plug, sym_changes, codex_plug / ".git/hooks/pre-push")
 
     (codex_plug / ".agents/plugins/onlycodex/mcp_config.json").unlink()
     (codex_plug / ".gitignore").write_text(

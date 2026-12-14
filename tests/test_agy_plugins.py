@@ -8,6 +8,7 @@ from types import ModuleType
 
 import pytest
 from conftest import SOURCE, commit, init
+from local_edits import validate_destinations
 from test_setup import repository
 from whole_project import validate_whole_project, whole_kinds
 
@@ -868,9 +869,7 @@ def test_review_fixes_mirror_safety_toml_approval_symlinks_and_disagreement(
     assert ".mcp.json" not in alias_changes
     assert "shared.mcp.json" not in alias_changes
     assert "two" in json.loads(alias_changes[".agents/mcp_config.json"])["mcpServers"]
-    installer.validate_destinations(
-        alias_repo, alias_changes, alias_repo / ".git/hooks/pre-push"
-    )
+    validate_destinations(alias_repo, alias_changes, alias_repo / ".git/hooks/pre-push")
 
 
 def test_review_fixes_drift_rules_normalization_debt_and_redaction(
