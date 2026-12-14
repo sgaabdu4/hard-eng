@@ -824,7 +824,7 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
     from turn_text import with_turn_problems
 
     if (output := paused_turn(payload)) == {}:
-        return output
+        return {}
     if output is None:
         seen: list[tuple[str, list[str]]] = []
         output = checked_session(root, payload, agent, seen)
