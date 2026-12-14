@@ -680,9 +680,7 @@ def _delimiter_line_delta(
     open_chars: str,
     close_chars: str,
     in_quote: str = "",
-    start_depth: int = 0,
-    *,
-    stop_zero: bool = False,
+    start_depth: int | None = None,
 ) -> tuple[int, bool, str]:
     delta, seen, length = 0, False, len(segment)
     pos, in_quote = _close_multiline(segment, 0, in_quote) if in_quote else (0, "")
@@ -697,7 +695,11 @@ def _delimiter_line_delta(
             delta, seen = delta + 1, True
         elif ch in close_chars:
             delta -= 1
-            if stop_zero and (seen or start_depth > 0) and start_depth + delta <= 0:
+            if (
+                start_depth is not None
+                and (seen or start_depth > 0)
+                and start_depth + delta <= 0
+            ):
                 return delta, True, ""
         pos += 1
     return delta, seen, in_quote
@@ -712,7 +714,7 @@ def _bracket_span(
         line_no, raw = block[idx]
         segment = raw[col:] if idx == start_idx else raw
         delta, line_seen, in_quote = _delimiter_line_delta(
-            segment, is_toml, "[", "]", in_quote, depth, stop_zero=True
+            segment, is_toml, "[", "]", in_quote, depth
         )
         depth, seen = depth + delta, seen or line_seen
         span.append(line_no)
@@ -955,7 +957,8 @@ def _missing_provider_hits(
     occurrences: dict[str, list[McpOccurrence]], present_providers: set[str]
 ) -> list[str]:
     hits: list[str] = []
-    for server, items in sorted(occurrences.items()):
+    for server in sorted(occurrences):
+        items = occurrences[server]
         providers_with = {provider for _, provider, _, _ in items}
         for target_provider in ("claude", "codex", "agy"):
             if (
