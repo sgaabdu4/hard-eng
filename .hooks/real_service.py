@@ -40,6 +40,7 @@ def _target(root: Path, name: str) -> str | None:
         Path(name).name != name
         or name.endswith(".schema")
         or (name in NOT_TEST_PROJECTS or (tests and name not in tests))
+        or (folder / f"{name}.json").is_symlink()
     ):
         raise ValueError(f"--target {name} is not {TARGET}; never local or production")
     return f"{TEST_ENVIRONMENTS}/{name}.json" if tests else None
@@ -61,7 +62,8 @@ def command(arguments: list[str]) -> int:
     words = args.words[1:] if args.words[:1] == ["--"] else args.words
     try:
         top = _git(Path.cwd(), "rev-parse", "--show-toplevel")
-        if top is None or _git(Path.cwd(), "rev-parse", "HEAD") is None:
+        head = _git(Path.cwd(), "rev-parse", "HEAD")
+        if top is None or head is None:
             raise ValueError("run it inside a Git repository with a commit")
         root = Path(top.strip())
         plan = Path(args.plan).resolve().relative_to(root.resolve()).as_posix()
@@ -73,12 +75,14 @@ def command(arguments: list[str]) -> int:
     except ValueError as error:
         print(f"real-service: {error}", file=sys.stderr)
         return 2
-    return _run(root, plan, args.target, target, words)
+    return _run(root, plan, (args.target, target), words, head.strip())
 
 
-def _run(root: Path, plan: str, name: str, target: str | None, words: list[str]) -> int:
-    head = (_git(root, "rev-parse", "HEAD") or "").strip()
-    named = {"HARD_ENG_TARGET": target} if target else {}
+def _run(
+    root: Path, plan: str, target: tuple[str, str | None], words: list[str], head: str
+) -> int:
+    name, file = target
+    named = {"HARD_ENG_TARGET": file} if file else {}
     try:
         done = subprocess.run(
             words,
@@ -124,14 +128,34 @@ def _run(root: Path, plan: str, name: str, target: str | None, words: list[str])
 
 
 def _passed_line(text: str) -> str | None:
+    """The `Real service: Passed` line of the Verification section, as the plan check reads it."""
     from plan_runs import REAL, RUN_LINE
     from plans import field
 
+    verification = text.partition("\n## Verification\n")[2].partition("\n## ")[0]
     try:
-        match = RUN_LINE.fullmatch(field(text, REAL))
+        match = RUN_LINE.fullmatch(field(verification, REAL))
     except ValueError:
         return None
     return match[0] if match and match[1] == "Passed" else None
+
+
+def _in_ci() -> bool:
+    return bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
+
+
+def _old_line(root: Path, base: str, plan: str, line: str) -> bool:
+    """True when the plan at `base`, or a plan that the branch removed, as a move does, holds the same line."""
+    from plans import is_plan_path
+
+    gone = _git(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=D", base, "HEAD"
+    )
+    return any(
+        _passed_line(_git(root, "show", f"{base}:{name}") or "") == line
+        for name in [plan, *(gone or "").splitlines()]
+        if is_plan_path(Path(name))
+    )
 
 
 def _recorded(root: Path, plan: str) -> bool:
@@ -162,14 +186,13 @@ def _recorded(root: Path, plan: str) -> bool:
 
 
 def record_problem(root: Path, plan: str, base: str | None) -> str | None:
-    """Why the plan's `Real service: Passed` line is refused: it differs from the plan at `base`, and no record of the plan is at the head or an ancestor of it. CI keeps no record, so it skips this."""
-    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+    """Why the plan's `Real service: Passed` line is refused: neither the plan at `base` nor a plan that the branch moved away holds it, and no record of the plan is at the head, an ancestor or this branch. CI keeps no record, so it skips this."""
+    if _in_ci():
         return None
     line = _passed_line((root / plan).read_text(errors="replace"))
     if line is None or _recorded(root, plan):
         return None
-    before = _git(root, "show", f"{base}:{plan}") if base else None
-    if before is not None and _passed_line(before) == line:
+    if base and _old_line(root, base, plan, line):
         return None
     return (
         f"{plan}: no record of this run; run it with `{HOW.format(plan=plan)}`, "
@@ -181,6 +204,8 @@ def record_problems(root: Path, names: list[str]) -> list[str]:
     """The refusal of each named plan whose `Real service: Passed` line is new since the branch point and has no record."""
     from plans import default_branch_point
 
+    if _in_ci():
+        return []
     point = default_branch_point(root)
     return [
         problem
