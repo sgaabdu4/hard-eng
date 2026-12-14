@@ -735,7 +735,7 @@ def check(
             groups = process_group.select_gate(
                 quick_groups(
                     ROOT,
-                    language_groups(every, languages),
+                    language_groups(every, languages, config["packages"]),
                     quick,
                     installed,
                     static,

@@ -13,6 +13,7 @@ from dependency_graph import (
     expand_dependents,
     impact_inputs,
     is_workflow,
+    reachable,
     readers_above,
     shared_for,
 )
@@ -577,24 +578,27 @@ def affected_groups(
 def selected_services(
     root: Path, packages: list[Group], selected: set[str]
 ) -> list[Group]:
-    """Keep ancestor dependency checks and the lockfiles a Dart analyzer reads."""
+    """Keep ancestor checks, declared ancestor generators, and nested Dart lockfiles."""
     affected = []
     dart = {
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
-    chosen = {(root / path).resolve() for path in selected}
+    chosen = [(path, (root / path).resolve()) for path in selected]
+    links = reachable([g for g in packages if "depends_on" in g])
     for group in packages:
-        here = (root / group["path"]).resolve()
-        holds = any(path.is_relative_to(here) for path in chosen)
-        nested = here in dart and any(here.is_relative_to(p) for p in chosen & dart)
-        roles = (
-            {"lockfiles", "vulnerabilities", "freshness"} if holds else {"lockfiles"}
+        here, gpath = (root / group["path"]).resolve(), group["path"]
+        anc = [p for p, rp in chosen if rp.is_relative_to(here)]
+        nested = here in dart and any(
+            here.is_relative_to(rp) for _, rp in chosen if rp in dart
         )
-        services = [gate for gate in group["checks"] if gate.get("role") in roles]
-        if group["path"] in selected:
+        roles = {"lockfiles", "vulnerabilities", "freshness"} if anc else {"lockfiles"}
+        if any(gpath in links.get(p, ()) for p in anc):
+            roles.add("generated")
+        svcs = [gate for gate in group["checks"] if gate.get("role") in roles]
+        if gpath in selected:
             affected.append(group)
-        elif (holds or nested) and services:
-            affected.append({**group, "checks": services})
+        elif (anc or nested) and svcs:
+            affected.append({**group, "checks": svcs})
     return affected
 
 
