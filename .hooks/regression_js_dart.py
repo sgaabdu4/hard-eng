@@ -39,6 +39,7 @@ BUN_VALUE_FLAGS = BUN_FILE_FLAGS | {
 BUN_BARE_FLAGS = frozenset(
     {"--smol", "--no-env-file", "--prefer-offline", "--prefer-latest"}
 )
+BUN_JUNIT_FILE = ".hard-eng-red-bun.xml"
 DART_FILE_FLAGS = frozenset({"--dart-define-from-file"})
 DART_SETUP_VALUE = DART_FILE_FLAGS | {
     "--dart-define",
@@ -126,7 +127,7 @@ def _bun_invocation(
     shell_env: dict[str, str] = {}
     exec_cwd = root_pkg
     exp_cwd = exp_root
-    pkg_res = root_pkg.resolve()
+    exp_res = exp_root.resolve()
     ordered_segs: list[list[str]] = []
     has_cmd_setup = False
     for seg in shell_segments(cmd):
@@ -143,9 +144,11 @@ def _bun_invocation(
             raw_dir = expand_shell_value(
                 tokens[1], exp_cwd, {**env_base, **shell_env}, repo_root
             )
-            cand = (exec_cwd / raw_dir).resolve()
-            if cand.is_relative_to(pkg_res):
-                sub = cand.relative_to(pkg_res)
+            cand = (
+                Path(raw_dir) if Path(raw_dir).is_absolute() else exp_cwd / raw_dir
+            ).resolve()
+            if cand.is_relative_to(exp_res):
+                sub = cand.relative_to(exp_res)
                 exec_cwd = root_pkg / sub
                 exp_cwd = exp_root / sub
             ordered_segs.append(seg)
@@ -252,11 +255,14 @@ def bun_command(
         for t in _keep_flags(args[test_idx + 1 :], BUN_VALUE_FLAGS, BUN_BARE_FLAGS)
     ]
     bun_file = js_rel if js_rel.startswith(("./", "../", "/")) else f"./{js_rel}"
+    bun_junit = str(tree.resolve().parent / BUN_JUNIT_FILE)
     cmd = [
         *managed_command(["bun"], resolved_dir),
         *pre_flags,
         "test",
         *post_flags,
+        "--reporter=junit",
+        f"--reporter-outfile={bun_junit}",
         bun_file,
         "-t",
         f"^{re.escape(exact)}$",
@@ -288,6 +294,15 @@ def _dart_is_browser(file: Path) -> bool:
     )
 
 
+def _seg_uses_chrome(seg: list[str]) -> bool:
+    for i, tok in enumerate(seg):
+        if tok in {"--platform", "-p"} and i + 1 < len(seg) and "chrome" in seg[i + 1]:
+            return True
+        if tok.startswith(("--platform=", "-p=")) and "chrome" in tok.partition("=")[2]:
+            return True
+    return False
+
+
 def _dart_selected_segs(
     segs: list[list[str]], *, mixed: bool, is_browser: bool, has_flutter: bool
 ) -> list[list[str]]:
@@ -297,14 +312,14 @@ def _dart_selected_segs(
         picked = [
             s
             for s in segs
-            if any("chrome" in t for t in s) and any(Path(t).name == "dart" for t in s)
+            if _seg_uses_chrome(s) and any(Path(t).name == "dart" for t in s)
         ]
         return picked or segs
     tool = "flutter" if has_flutter else "dart"
     picked = [
         s
         for s in segs
-        if any(Path(t).name == tool for t in s) and not any("chrome" in t for t in s)
+        if any(Path(t).name == tool for t in s) and not _seg_uses_chrome(s)
     ]
     return picked or segs
 
@@ -329,7 +344,7 @@ def dart_command(
     shell_env: dict[str, str] = {}
     joined = " ".join(gate["command"])
     has_flutter = "flutter" in joined
-    has_chrome = "--platform=chrome" in joined or "-p chrome" in joined
+    has_chrome = any(_seg_uses_chrome(s) for s in segs)
     mixed = has_chrome and len(segs) > 1
     is_browser = mixed and _dart_is_browser(work_pkg / rel)
     selected = _dart_selected_segs(

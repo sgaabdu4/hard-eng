@@ -1,7 +1,6 @@
 """HEAD test-report proof and pre-fix red-run verdict parsing across Python, Bun, Dart, and Swift (#1106)."""
 
 import json
-import os
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -15,6 +14,7 @@ from regression_commands import (
     _python_shell_contexts,
     _rel_to,
     _uv_exec_dir,
+    pytest_report_contexts,
     pytest_split_args,
 )
 from regression_js_dart import _resolve_grouped_title
@@ -26,6 +26,7 @@ from regression_shell import (
 from regression_swift import (
     _swift_declaring_class,
     _xcode_target_for,
+    expand_tool_shell_arg,
     xcode_bundle_arg,
 )
 from reports import junit_root
@@ -76,6 +77,41 @@ def _pytest_explicit_rootdirs(
     return dirs
 
 
+def _discover_pytest_root(start: Path, bound: Path) -> Path | None:
+    cur = start if start.is_dir() else start.parent
+    while True:
+        if any((cur / name).is_file() for name in PYTEST_CFG_NAMES):
+            return cur
+        if cur == bound or cur == cur.parent or not cur.is_relative_to(bound):
+            return None
+        cur = cur.parent
+
+
+def _context_pos_scope(
+    raw_pos: list[str],
+    eff_cwd: Path,
+    shell_env: Mapping[str, str],
+    root: Path,
+    root_res: Path,
+    test_posix: PurePosixPath,
+) -> tuple[bool, list[Path]]:
+    if not raw_pos:
+        found = _discover_pytest_root(eff_cwd.resolve(), root_res)
+        return True, ([found] if found is not None else [])
+    pos_ok = False
+    rdirs: list[Path] = []
+    for raw in raw_pos:
+        exp = expand_shell_value(raw, eff_cwd, shell_env, root)
+        cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+        if cand.is_relative_to(root_res):
+            c_posix = PurePosixPath(cand.relative_to(root_res).as_posix())
+            if test_posix == c_posix or test_posix.is_relative_to(c_posix):
+                pos_ok = True
+            if found := _discover_pytest_root(cand, root_res):
+                rdirs.append(found)
+    return pos_ok, rdirs
+
+
 def _py_gate_scope(
     root: Path, group: Group, gate: Gate, test_path: str
 ) -> tuple[bool, set[str]]:
@@ -84,31 +120,29 @@ def _py_gate_scope(
     test_res = (root / test_path).resolve()
     test_posix = PurePosixPath(test_path)
     extra_mods: set[str] = set()
-    contexts = _python_shell_contexts(gate["command"], pkg_dir, repo_root=root)
+    contexts = pytest_report_contexts(
+        _python_shell_contexts(gate["command"], pkg_dir, repo_root=root),
+        pkg_dir,
+        gate,
+        repo_root=root,
+    )
     if not contexts:
         return True, extra_mods
     matched_any = False
     for shell_env, _, exec_cwd, tokens, idx, _, _ in contexts:
         eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_env, root)
         setup_args, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
-        pos_ok = not raw_pos
-        rdirs: list[Path] = []
-        for raw in raw_pos:
-            exp = expand_shell_value(raw, eff_cwd, shell_env, root)
-            cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
-            if cand.is_relative_to(root_res):
-                c_posix = PurePosixPath(cand.relative_to(root_res).as_posix())
-                if test_posix == c_posix or test_posix.is_relative_to(c_posix):
-                    pos_ok = True
-                if cand.is_dir() and any(
-                    (cand / name).is_file() for name in PYTEST_CFG_NAMES
-                ):
-                    rdirs.append(cand)
+        pos_ok, found_roots = _context_pos_scope(
+            raw_pos, eff_cwd, shell_env, root, root_res, test_posix
+        )
         if not pos_ok:
             continue
         matched_any = True
-        rdirs.extend(_pytest_explicit_rootdirs(eff_cwd, setup_args, shell_env, root))
-        rdirs.append(eff_cwd.resolve())
+        rdirs = [
+            *_pytest_explicit_rootdirs(eff_cwd, setup_args, shell_env, root),
+            *found_roots,
+            eff_cwd.resolve(),
+        ]
         for rdir in rdirs:
             if test_res.is_relative_to(rdir):
                 sub = test_res.relative_to(rdir).with_suffix("").as_posix()
@@ -390,7 +424,9 @@ def _xcode_test_nodes(
         return None
     pkg_dir = root / group["path"]
     if is_shell_wrapper(gate["command"]):
-        bundle_rel = expand_shell_value(bundle_rel, pkg_dir, os.environ, root)
+        bundle_rel = expand_tool_shell_arg(
+            gate["command"], shell_segments, "xcodebuild", bundle_rel, pkg_dir, root
+        )
     bundle = (
         Path(bundle_rel) if Path(bundle_rel).is_absolute() else pkg_dir / bundle_rel
     )
@@ -481,11 +517,12 @@ def resolve_head_node(
     tests_rel = report.get("tests") if isinstance(report, dict) else None
     if not isinstance(tests_rel, str) or not tests_rel:
         return None
-    candidates = [root / group["path"] / tests_rel]
-    if isinstance(part, str) and part.isdecimal():
-        candidates.insert(0, shard_folder(root, part, group) / tests_rel)
-    rep_path = next((p for p in candidates if p.is_file()), None)
-    if rep_path is None:
+    rep_path = (
+        shard_folder(root, part, group) / tests_rel
+        if isinstance(part, str) and part.isdecimal()
+        else root / group["path"] / tests_rel
+    )
+    if not rep_path.is_file():
         return None
     if since is not None and rep_path.stat().st_mtime < since - 1.0:
         return None
@@ -566,22 +603,14 @@ def judge_xcode_summary(
 
 
 def _passed_output(lang: str | None, output: str) -> bool:
-    padded = output + "\n"
     low = output.lower()
-    if lang == "javascript":
-        return " pass\n" in padded and " 0 pass\n" not in padded
     if lang == "swift":
         return "✔ test " in low or ("test case " in low and " passed" in low)
     return False
 
 
 def _failed_output(lang: str | None, output: str) -> bool:
-    padded = output + "\n"
     low = output.lower()
-    if lang == "javascript":
-        return "(fail) " in output or (
-            " fail\n" in padded and " 0 fail\n" not in padded
-        )
     if lang == "swift":
         return "✘ test " in low or ("test case " in low and " failed" in low)
     return False
@@ -627,6 +656,9 @@ def judge_junit(
     path: str,
     name: str,
     pre_fix: str,
+    *,
+    lang: str = "python",
+    exact: str | None = None,
 ) -> str | None:
     short = pre_fix[:12]
     try:
@@ -635,10 +667,23 @@ def judge_junit(
         xml_root = None
     if xml_root is not None:
         cases = xml_root.findall(".//testcase")
+        if lang == "javascript" and exact is not None:
+            cases = [
+                c
+                for c in cases
+                if _junit_case_matches(
+                    "javascript",
+                    (c.get("name") or "").strip(),
+                    (c.get("classname") or "").strip(),
+                    exact,
+                    name,
+                    None,
+                )
+            ]
         failed = sum(1 for case in cases if case.find("failure") is not None)
         errored = sum(1 for case in cases if case.find("error") is not None)
         skipped = sum(1 for case in cases if case.find("skipped") is not None)
-        if failed > 0 and returncode == 1:
+        if failed > 0 and returncode != 0 and (lang != "python" or returncode == 1):
             return None
         if (
             len(cases) > 0

@@ -459,6 +459,62 @@ def _resolved_pos_path(
     return None
 
 
+def _junit_arg_matches(
+    tokens: list[str],
+    idx: int,
+    eff_cwd: Path,
+    pkg_dir: Path,
+    lookup: Mapping[str, str],
+    repo_root: Path | None,
+    report_rel: str,
+) -> bool:
+    expected = (pkg_dir / report_rel).resolve()
+    for raw in _flag_values(
+        tokens[idx + 1 :], frozenset({"--junitxml", "--junit-xml"})
+    ):
+        exp = _expand_shell_value(raw, eff_cwd, lookup, repo_root)
+        cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+        if cand == expected:
+            return True
+    return False
+
+
+def pytest_report_contexts(
+    contexts: list[PyContext],
+    pkg_dir: Path,
+    gate: Gate,
+    base_env: Mapping[str, str] | None = None,
+    *,
+    repo_root: Path | None = None,
+) -> list[PyContext]:
+    """Narrow multiple pytest contexts to those writing `gate`'s declared JUnit report when any matches."""
+    if len(contexts) <= 1:
+        return contexts
+    report = gate.get("report")
+    report_rel = report.get("tests") if isinstance(report, dict) else None
+    if not isinstance(report_rel, str) or not report_rel:
+        return contexts
+    matched = [
+        ctx
+        for ctx in contexts
+        if _junit_arg_matches(
+            ctx[3],
+            ctx[4],
+            _uv_exec_dir(
+                ctx[3][: ctx[4] + 1],
+                ctx[2],
+                {**(base_env or {}), **ctx[0]},
+                repo_root,
+            ),
+            pkg_dir,
+            {**(base_env or {}), **ctx[0]},
+            repo_root,
+            report_rel,
+        )
+    ]
+    return matched or contexts
+
+
 def _python_shell_context(
     cmd: list[str],
     work_pkg: Path,
@@ -466,10 +522,15 @@ def _python_shell_context(
     base_env: Mapping[str, str] | None = None,
     *,
     repo_root: Path | None = None,
+    gate: Gate | None = None,
 ) -> PyContext | None:
     contexts = _python_shell_contexts(cmd, work_pkg, base_env, repo_root=repo_root)
     if not contexts:
         return None
+    if gate is not None:
+        contexts = pytest_report_contexts(
+            contexts, work_pkg, gate, base_env, repo_root=repo_root
+        )
     if len(contexts) == 1 or rel is None:
         return contexts[0]
     rel_path = PurePosixPath(rel)
@@ -745,7 +806,8 @@ def _rewrite_shell_pytest(
         except ValueError:
             tokens = []
         if not tokens:
-            prev_sep = next_sep
+            if not prev_sep.strip().startswith("&&"):
+                prev_sep = next_sep
             continue
         _, clean = _split_env_prefix(tokens)
         is_pytest = any(Path(tok).name in {"pytest", "py.test"} for tok in clean)
@@ -811,12 +873,14 @@ def _python_command(
     node_target: str,
 ) -> tuple[list[str], dict[str, str], Path] | None:
     env = test_env()
-    ctx = _python_shell_context(gate["command"], work_pkg, rel, env, repo_root=tree)
+    ctx = _python_shell_context(
+        gate["command"], work_pkg, rel, env, repo_root=tree, gate=gate
+    )
     if ctx is None:
         return None
     shell_env, unsets, exec_cwd, tokens, idx, seg_idx, has_setup = ctx
     live_ctx = _python_shell_context(
-        gate["command"], root_pkg, rel, env, repo_root=root
+        gate["command"], root_pkg, rel, env, repo_root=root, gate=gate
     )
     live_env = live_ctx[0] if live_ctx is not None else shell_env
     keep_shell = _is_shell_wrapper(gate["command"]) and (
@@ -919,5 +983,10 @@ def build_run(
             segments=shell_segments,
             repo_root=root,
         )
-        return None if built is None else (built, test_env(), work_pkg)
+        if built is None:
+            return None
+        sw_env = test_env()
+        if "GITHUB_WORKSPACE" in sw_env:
+            sw_env["GITHUB_WORKSPACE"] = str(tree.resolve())
+        return built, sw_env, work_pkg
     return None

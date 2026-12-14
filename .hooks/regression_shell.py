@@ -58,7 +58,8 @@ def split_shell_script(script: str) -> list[tuple[str, str]]:
             sep_len = 2 if ch == "&" else 1
             seg = script[start:i]
             end_sep = i + sep_len
-            while end_sep < n and script[end_sep] in {" ", "\t"}:
+            ws = {" ", "\t", "\n", "\r"} if ch == "&" else {" ", "\t"}
+            while end_sep < n and script[end_sep] in ws:
                 end_sep += 1
             out.append((seg, script[i:end_sep]))
             start = i = end_sep

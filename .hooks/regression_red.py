@@ -28,7 +28,7 @@ from regression_commands import (
     supported_runner,
     test_env,
 )
-from regression_js_dart import bun_parts
+from regression_js_dart import BUN_JUNIT_FILE, _resolve_grouped_title, bun_parts
 from regression_reports import (
     judge_junit,
     judge_outcome,
@@ -43,6 +43,7 @@ from regression_swift import (
     swift_package_rel,
     sync_xcode_test_sources,
 )
+from test_boundaries import JS_GROUPS
 from tool_setup import managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
@@ -115,14 +116,12 @@ def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
     ]
 
 
-def _gate_positional_paths(
-    root: Path | None, group: Group, gate: Gate
-) -> list[PurePosixPath]:
+def _gate_positional_paths(root: Path, group: Group, gate: Gate) -> list[PurePosixPath]:
     if group.get("language") != "python":
         return []
-    pkg_dir = (root / group["path"]) if root is not None else Path(group["path"])
+    pkg_dir = root / group["path"]
     pkg = PurePosixPath(group["path"])
-    root_res = root.resolve() if root is not None else None
+    root_res = root.resolve()
     paths: list[PurePosixPath] = []
     for shell_env, _, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
         gate["command"], pkg_dir, repo_root=root
@@ -133,19 +132,16 @@ def _gate_positional_paths(
             return []
         for raw in raw_paths:
             exp = _expand_shell_value(raw, eff_cwd, shell_env, root)
-            if root_res is not None:
-                cand = (
-                    Path(exp) if Path(exp).is_absolute() else eff_cwd / exp
-                ).resolve()
-                if cand.is_relative_to(root_res):
-                    paths.append(PurePosixPath(cand.relative_to(root_res).as_posix()))
-                    continue
+            cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+            if cand.is_relative_to(root_res):
+                paths.append(PurePosixPath(cand.relative_to(root_res).as_posix()))
+                continue
             paths.append(PurePosixPath(exp) if pkg == PurePosixPath(".") else pkg / exp)
     return paths
 
 
-def _bun_gate_sub(root: Path | None, group: Group, gate: Gate) -> PurePosixPath | None:
-    if group.get("language") != "javascript" or root is None:
+def _bun_gate_sub(root: Path, group: Group, gate: Gate) -> PurePosixPath | None:
+    if group.get("language") != "javascript":
         return None
     _, args, resolved_dir, _ = bun_parts(gate["command"], root / group["path"])
     if not args:
@@ -157,9 +153,7 @@ def _bun_gate_sub(root: Path | None, group: Group, gate: Gate) -> PurePosixPath 
     return None
 
 
-def _gate_path_score(
-    root: Path | None, group: Group, gate: Gate, rel: PurePosixPath
-) -> int:
+def _gate_path_score(root: Path, group: Group, gate: Gate, rel: PurePosixPath) -> int:
     if (bun_sub := _bun_gate_sub(root, group, gate)) is not None:
         if bun_sub == PurePosixPath("."):
             return 1
@@ -179,7 +173,7 @@ def _gate_path_score(
 
 
 def _ranked_owners(
-    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path | None = None
+    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path
 ) -> list[tuple[Group, Gate]]:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
@@ -589,10 +583,12 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
     lang = item.group.get("language")
     is_xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
     bundle = work_cwd / XCODE_RESULT_BUNDLE
-    junit_path = tree.resolve().parent / PY_JUNIT_FILE
+    junit_path = tree.resolve().parent / (
+        BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE
+    )
     if is_xcode and bundle.exists():
         shutil.rmtree(bundle)
-    if lang == "python":
+    if lang in {"python", "javascript"}:
         junit_path.unlink(missing_ok=True)
     try:
         ran = run_in_group(
@@ -640,6 +636,18 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             item.path,
             item.name,
             item.pre_fix,
+        )
+    if lang == "javascript":
+        exact = _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
+        return judge_junit(
+            junit_path,
+            ran.returncode,
+            ran.stdout or "",
+            item.path,
+            item.name,
+            item.pre_fix,
+            lang="javascript",
+            exact=exact,
         )
     return judge_outcome(
         lang, ran.returncode, ran.stdout or "", item.path, item.name, item.pre_fix
