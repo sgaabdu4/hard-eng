@@ -4,6 +4,7 @@ import builtins
 import json
 import shutil
 import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -743,21 +744,11 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
     _assert_non_env_companion_refused(project, main, env_tip, recorded_tip, capsys)
 
 
-def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None:
+def _brownfield_appwrite_base(project: Path) -> None:
     (project / ".gitignore").write_text("build/\n")
     (project / "appwrite.config.json").write_text(
         json.dumps({"projectId": "proj-1", "functions": [{"path": "functions/api"}]})
         + "\n"
-    )
-    (project / "functions/api/lib").mkdir(parents=True)
-    (project / "functions/api/lib/main.dart").write_text(
-        "import 'dart:io';\nString x() => Platform.environment['API_URL'] ?? '';\n"
-    )
-    (project / "README.md").write_text("# App\n")
-    (project / ".github/workflows").mkdir(parents=True)
-    (project / ".github/workflows/ci.yml").write_text(
-        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
-        "    steps:\n      - run: echo ok\n"
     )
     (project / "hard-eng.gates.json").write_text(
         json.dumps(
@@ -771,6 +762,20 @@ def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None
     )
     (project / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+
+
+def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None:
+    _brownfield_appwrite_base(project)
+    (project / "functions/api/lib").mkdir(parents=True)
+    (project / "functions/api/lib/main.dart").write_text(
+        "import 'dart:io';\nString x() => Platform.environment['API_URL'] ?? '';\n"
+    )
+    (project / "README.md").write_text("# App\n")
+    (project / ".github/workflows").mkdir(parents=True)
+    (project / ".github/workflows/ci.yml").write_text(
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo ok\n"
     )
     main = commit(project, "brownfield base with untouched env-config debt")
     git(project, "switch", "-qc", "hard-eng/update")
@@ -850,27 +855,10 @@ def _assert_blocking_env_refusals(
 def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (project / ".gitignore").write_text("build/\n")
-    (project / "appwrite.config.json").write_text(
-        json.dumps({"projectId": "proj-1", "functions": [{"path": "functions/api"}]})
-        + "\n"
-    )
+    _brownfield_appwrite_base(project)
     (project / "src").mkdir()
     (project / "src/client.ts").write_text(
         'export const API_URL = "https://api.example.com";\n'
-    )
-    (project / "hard-eng.gates.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "shipping": default_policy(),
-                "shared": [LINT["checks"][0]],
-                "packages": [],
-            }
-        )
-    )
-    (project / ".hooks/tool_setup.py").write_text(
-        "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
     main = commit(project, "brownfield base with hardcoded api url")
     git(project, "switch", "-qc", "hard-eng/update")
@@ -922,9 +910,15 @@ def test_quick_check_skips_debt_update_import_without_env_debt(
     real_import = builtins.__import__
     imported: list[str] = []
 
-    def track_import(name: str, *args: object, **kwargs: object) -> object:
+    def track_import(
+        name: str,
+        globals_: Mapping[str, object] | None = None,
+        locals_: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> object:
         imported.append(name)
-        return real_import(name, *args, **kwargs)
+        return real_import(name, globals_, locals_, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", track_import)
     debt.require_shrink(project, main, full=False)
