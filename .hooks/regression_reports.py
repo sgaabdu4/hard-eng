@@ -122,26 +122,20 @@ def _py_mod_match(cn: str, mods: set[str], cls_part: str | None) -> bool:
         if not cn.endswith(f".{cls_dot}"):
             return False
         mod = cn.removesuffix(f".{cls_dot}")
-        return mod in mods or any(mod.endswith(f".{m}") for m in mods)
+        return mod in mods
     if not cn:
         return True
-    return any(
-        cn == m or cn.startswith(f"{m}.") or cn.endswith(f".{m}") or f".{m}." in cn
-        for m in mods
-    )
+    return any(cn == m or cn.startswith(f"{m}.") for m in mods)
 
 
 def _extract_py_class(cn: str, mods: set[str]) -> str | None:
     if not cn:
         return None
     for m in sorted(mods, key=len, reverse=True):
-        if cn == m or cn.endswith(f".{m}"):
+        if cn == m:
             return None
         if cn.startswith(f"{m}."):
             return cn.removeprefix(f"{m}.")
-        marker = f".{m}."
-        if marker in cn:
-            return cn.split(marker, 1)[1]
     return None
 
 

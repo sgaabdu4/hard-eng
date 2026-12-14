@@ -591,7 +591,12 @@ def swift_command(
         gate, segments, _swift_package_path(swift_seg), root_pkg, repo_root
     )
     pkg_flags = ["--package-path", pkg_arg] if pkg_arg else []
-    cfg = _swift_configuration(swift_seg)
+    raw_cfg = _swift_configuration(swift_seg)
+    cfg = (
+        _expand_swift_pkg_shell(cmd, segments, raw_cfg, root_pkg, repo_root)
+        if raw_cfg and is_shell(cmd)
+        else raw_cfg
+    )
     cfg_flags = ["--configuration", cfg] if cfg else []
     spm_root = root_pkg / pkg_arg if pkg_arg else root_pkg
     spm_work = work_pkg / pkg_arg if pkg_arg else work_pkg
