@@ -145,6 +145,7 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
     write(
         tmp_path,
         "tests/test_tax.py",
+        "import unittest\n\nclass CalcCase(unittest.TestCase):\n    def test_add(self) -> None: ...\n\n"
         "class TestTax:\n    def test_total(self) -> None: ...\n\n"
         "class TaxAssertions:\n    def test_helper(self) -> None: ...\n\n"
         "def test_helper() -> None: ...\n",
@@ -157,3 +158,4 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
     assert node("test_total") == "TestTax::test_total"
     assert node("test_total[cash]") == "TestTax::test_total[cash]"
     assert node("test_helper") == "test_helper"
+    assert node("test_add") == "CalcCase::test_add"

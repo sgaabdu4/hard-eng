@@ -86,6 +86,7 @@ def test_the_hook_that_ends_each_test_puts_the_handlers_back() -> None:
     ends = conftest.pytest_runtest_protocol()
     next(ends)
     process_group.exit_when_stopped()
+    signal.signal(signal.SIGALRM, marker_handler)
     assert signal.getsignal(signal.SIGTERM) is not STARTED[signal.SIGTERM]
     with pytest.raises(StopIteration):
         ends.send(None)
@@ -98,6 +99,7 @@ def test_the_hook_that_ends_each_test_puts_the_handlers_back_when_the_test_raise
     ends = conftest.pytest_runtest_protocol()
     next(ends)
     process_group.exit_when_stopped()
+    signal.signal(signal.SIGALRM, marker_handler)
     with pytest.raises(RuntimeError):
         ends.throw(RuntimeError("the test failed"))
     assert {number: signal.getsignal(number) for number in STOPS} == STARTED

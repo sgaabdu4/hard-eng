@@ -232,7 +232,10 @@ def _plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
         item.name
         for item in body
         if isinstance(item, ast.ClassDef)
-        and item.name.startswith("Test")
+        and (
+            item.name.startswith("Test")
+            or any(ast.unparse(base).endswith("TestCase") for base in item.bases)
+        )
         and any(isinstance(f, kinds) and f.name == name for f in item.body)
     ]
     plain = any(isinstance(item, kinds) and item.name == name for item in body)

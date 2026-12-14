@@ -127,14 +127,14 @@ class _Patch(importlib.abc.MetaPathFinder):
                 module.verified_revision, module.REPOSITORY = (lambda revision: True), mirror.as_uri()
                 if hasattr(module, "fetch_sources") and (mirror / ".git").exists(): module.fetch_sources = _make_fetch(module, mirror)
             elif name == "forge" and _HOST and hasattr(module, "remote_origin_url"):
-                module.remote_origin_url = lambda root, o=module.remote_origin_url: o(root) or f"https://{_HOST}/a/b.git"
+                module.remote_origin_url = lambda root, *, o=module.remote_origin_url: o(root) or f"https://{_HOST}/a/b.git"
             elif name == "tool_setup":
                 if _SDK_UV and hasattr(module, "_uv_from_mise"): module._uv_from_mise = lambda: True
                 if hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
-                    module.provision_latest = lambda b, s, e, t, p=module.provision_latest: None if module.use_installed_tools(b, s, e, t) else p(b, s, e, t)
+                    module.provision_latest = lambda b, s, e, t, *, p=module.provision_latest: None if module.use_installed_tools(b, s, e, t) else p(b, s, e, t)
                 if _SC_UV:
                     if hasattr(module, "scanner_uv_env"):
-                        module.scanner_uv_env = lambda base=None, o=module.scanner_uv_env: {**o(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
+                        module.scanner_uv_env = lambda base=None, *, o=module.scanner_uv_env: {**o(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
                     elif hasattr(module, "managed_command"):
                         orig_mc = module.managed_command
                         def _mc(command, directory=None):
