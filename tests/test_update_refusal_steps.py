@@ -177,6 +177,7 @@ def test_an_update_refuses_a_local_file_where_it_needs_a_folder(
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()
     assert str(skill) in result and "ready on" not in result
+    assert "; move or rename them, then rerun setup" in result
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
     assert (target / skill).is_symlink() == (kind == "link")
     assert update_runner.apply_update(target) == 0
