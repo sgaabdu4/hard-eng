@@ -217,6 +217,8 @@ def test_round5_scrubbing_routes_reverts_partial_and_js_markdown(
     )
     (root / "web/pages").mkdir(parents=True)
     (root / "web/pages/pricing.md").write_text("# Pricing\n")
+    commit(root, "Add JS markdown page")
+    (root / "old_fix.txt").write_text("v1\n")
     commit(root, "Old staging fix\n\nCloses #42")
     old_fix_sha = git(root, "rev-parse", "HEAD").strip()
     base_sha = old_fix_sha

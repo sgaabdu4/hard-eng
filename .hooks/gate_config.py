@@ -942,10 +942,11 @@ def load_groups(
         load_checked_policy(root, config, workflow_checked)
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
-    if "nightly_e2e" in config:
-        register_nightly(root, cast(dict[str, object], config)["nightly_e2e"])
-    else:
-        NIGHTLY_UNCONFIGURED[0] = root
+    if "shipping" not in config:
+        if "nightly_e2e" in config:
+            register_nightly(root, cast(dict[str, object], config)["nightly_e2e"])
+        else:
+            NIGHTLY_UNCONFIGURED[0] = root
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, unofficial_names(root, raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)

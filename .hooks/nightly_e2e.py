@@ -22,7 +22,8 @@ import secret_text
 DEFAULT_SCHEDULE = "0 3 * * *"
 DEFAULT_LABEL = "nightly-e2e"
 DEFAULT_MAX_ISSUES_PER_RUN = 5
-MAX_CORS_PROBES = 20
+MAX_CORS_PROBES = 10
+CORS_PROBE_TIMEOUT = 10.0
 DEFAULT_WORKFLOW = ".github/workflows/nightly-e2e.yml"
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD"})
@@ -57,7 +58,7 @@ REL_URL_QUERY_RE = re.compile(
     r"(?<![A-Za-z0-9:/])/(?:\[redacted[^\]]*\]|[A-Za-z0-9._~/%-])+\?(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+"
 )
 SENSITIVE_PATH_SEG_RE = re.compile(
-    r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)(?:\[redacted-secret\]|[^?#\s'\"<>)\]])+"
+    r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)((?:\[redacted-secret\]|[^?#\s'\"<>)\]])+)"
 )
 ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
 DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*,?\s*$")
@@ -69,13 +70,16 @@ CMD_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 KIND_SEP_RE = re.compile(r"[\s_]+")
 SLASH_COLLAPSE_RE = re.compile(r"/{2,}")
 JSON_SECRET_KEY = (
-    r"(?:authorization|cookie|set-cookie|password|passwd|pwd|secret|"
-    r"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|"
+    r"(?:authorization|cookie|set-cookie|password|passwd|pwd|passphrase|secret|"
+    r"token|jwt|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|"
     r"auth[_-]?token|client[_-]?secret|session(?:[_-]?id|[_-]?token)?|"
     r"private[_-]?key|csrf[_-]?token|x-api-key)"
 )
-JSON_SECRET_RE = re.compile(
-    rf'(?i)(["\']{JSON_SECRET_KEY}["\']\s*:\s*["\'])(?:\\.|[^"\'\r\n])*(["\'])'
+JSON_DQ_SECRET_RE = re.compile(
+    rf'(?i)("{JSON_SECRET_KEY}"\s*:\s*")(?:\\.|[^"\\\r\n])*(")'
+)
+JSON_SQ_SECRET_RE = re.compile(
+    rf"(?i)('{JSON_SECRET_KEY}'\s*:\s*')(?:\\.|[^'\\\r\n])*(')"
 )
 ESC_JSON_SECRET_RE = re.compile(
     rf'(?i)(\\"{JSON_SECRET_KEY}\\"\s*:\s*\\")(?:[^"\\\r\n]|\\(?!"))*(\\")'
@@ -312,11 +316,15 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
         raise ValueError(f"nightly_e2e has unknown key {bad[0]!r}")
     if not _flag(raw, "enabled", True):
         return None
-    from nightly_e2e_workflow import valid_cron, valid_workflow_path
+    from nightly_e2e_workflow import (
+        canonical_workflow_path,
+        valid_cron,
+        valid_workflow_path,
+    )
 
     fields = _text(raw.get("schedule", DEFAULT_SCHEDULE), "schedule").split()
     if not valid_cron(fields):
-        raise ValueError("nightly_e2e.schedule: valid 5-field cron required")
+        raise ValueError("nightly_e2e.schedule: valid once-daily 5-field cron required")
     if len(label := _text(raw.get("label", DEFAULT_LABEL), "label")) > 50:
         raise ValueError("nightly_e2e.label: max 50 chars")
     wf = _text(raw.get("workflow", DEFAULT_WORKFLOW), "workflow")
@@ -324,6 +332,7 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
         raise ValueError(
             "nightly_e2e.workflow: must be directly under .github/workflows/*.yml"
         )
+    wf = canonical_workflow_path(wf)
     env = _text(raw.get("environment", ""), "environment", empty=True)
     if env.lower() in PROD_ENV_NAMES:
         raise ValueError(
@@ -373,9 +382,29 @@ def load_nightly_config(root: Path) -> NightlyConfig | None:
     )
 
 
+def _is_token_segment(seg: str) -> bool:
+    if not seg or seg == "[redacted-secret]":
+        return False
+    return (
+        any(c.isdigit() or c.isupper() for c in seg)
+        or len(seg) >= 20
+        or secret_text.is_secret_value(seg)
+    )
+
+
+def _scrub_sensitive_path(m: re.Match[str]) -> str:
+    prefix, tail = m.group(1), m.group(2)
+    cleaned = [
+        "[redacted-secret]" if _is_token_segment(seg) else seg
+        for seg in tail.split("/")
+    ]
+    return prefix + "/".join(cleaned)
+
+
 def _scrub_plain(text: str) -> str:
-    text = SENSITIVE_PATH_SEG_RE.sub(r"\1[redacted-secret]", text)
-    text = JSON_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
+    text = SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, text)
+    text = JSON_DQ_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
+    text = JSON_SQ_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
     text = ESC_JSON_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
@@ -767,7 +796,7 @@ def probe_cors_error_endpoint(
     spec: CorsProbeSpec,
     *,
     opener: HttpOpener | None = None,
-    timeout: float = 15.0,
+    timeout: float = CORS_PROBE_TIMEOUT,
 ) -> Finding | None:
     """Probe one configured read-only endpoint at the staging host boundary for CORS on error responses."""
     path, method = (
@@ -917,15 +946,35 @@ def repair_first_problem(
     return f"Nightly E2E repair-first gate: {len(open_issues)} open `{label}` issue(s) ({listed}) must be fixed before new feature work; {hint}"
 
 
+def _docs_only_change(root: Path, changed: Sequence[str] | set[str]) -> bool:
+    from change_size import configured_packages
+    from dependency_graph import owner_language
+    from plans import is_documentation, is_plan_capture, plan_folders
+
+    packages = configured_packages(root)
+    folders = plan_folders(root)
+    return all(
+        is_documentation(Path(name), owner_language(packages, name))
+        or is_plan_capture(name, folders)
+        for name in changed
+    )
+
+
 def check_nightly_repair(
-    root: Path, applicable: Sequence[Path], base: str, stage: str
+    root: Path,
+    applicable: Sequence[Path],
+    base: str,
+    stage: str,
+    changed: Sequence[str] | set[str] = (),
 ) -> None:
     """Enforce repair-first gate for `root` when registered in `project_files.NIGHTLY_CONFIGS`."""
     from project_files import NIGHTLY_CONFIGS
 
-    if (cfg := NIGHTLY_CONFIGS.get(root)) is not None and (
-        problem := repair_first_problem(root, cfg, applicable, base, stage)
-    ):
+    if (cfg := NIGHTLY_CONFIGS.get(root)) is None:
+        return
+    if not applicable and (not changed or _docs_only_change(root, changed)):
+        return
+    if problem := repair_first_problem(root, cfg, applicable, base, stage):
         raise ValueError(problem)
 
 

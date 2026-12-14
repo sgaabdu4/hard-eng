@@ -720,7 +720,7 @@ def _assert_round4_workflow_mutations(root: Path, cfg: object, wf: str) -> None:
 def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import gate_config
+    import project_files
     import yaml
     from nightly_e2e import (
         NightlyConfig,
@@ -788,7 +788,7 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     gates["nightly_e2e"] = {"enabled": False}
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     commit(root, "Disable nightly_e2e without deleting workflow")
-    assert gate_config.load_groups(root) is not None
+    assert project_files.register_nightly(root, {"enabled": False}) is None
     with pytest.raises(ValueError, match="delete"):
         validate_whole_project(root)
     del gates["nightly_e2e"]
