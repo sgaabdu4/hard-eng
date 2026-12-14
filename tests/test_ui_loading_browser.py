@@ -743,3 +743,75 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
         "measure-folds",
         "probe",
     ]
+
+
+def test_wait_only_states_capture_checks_loading_states_and_runs_wait(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    script = (
+        f"{APP_SHELL}"
+        "setTimeout(() => document.getElementById('rows')"
+        ".insertAdjacentHTML('beforeend', '<p id=late>Ready</p>'), 700);"
+    )
+    write_site(tmp_path, "<div id=root></div>", script)
+    states = tmp_path / "states.json"
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "orders",
+                    "url": f"{site}/plots.html",
+                    "steps": [["wait", "#late"]],
+                }
+            ]
+        )
+    )
+    code = browser.browser_command(
+        tmp_path,
+        [
+            "capture",
+            "--states",
+            str(states),
+            "--session",
+            session(),
+            "--ring",
+            "#late",
+        ],
+    )
+    folder = tmp_path / ".hard-eng/browser"
+    assert code == 1
+    for width in browser.WIDTHS:
+        found = json.loads((folder / f"orders-{width}.json").read_text())["findings"]
+        assert ("blank-before-code", "page") in new_items(found)
+
+
+def test_click_steps_dispatch_directly_to_capture_stepped_page(
+    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argparse
+
+    import browser_states
+
+    seen: list[int] = []
+
+    def stepped(_tool: str, _root: Path, _args: object, width: int) -> Path:
+        seen.append(width)
+        return tmp_path / f"s-{width}.png"
+
+    def fail_capture_page(*_: object) -> tuple[Path, str, str]:
+        raise AssertionError("click steps must not dispatch through capture_page")
+
+    monkeypatch.setattr(browser, "capture_page", fail_capture_page)
+    monkeypatch.setattr(browser_states, "capture_stepped_page", stepped)
+    args = argparse.Namespace(
+        url="http://x/",
+        session="s",
+        state="",
+        ring=[],
+        name="p",
+        steps=[["click", "#open"]],
+    )
+    assert browser.capture_all("agent-browser", tmp_path, args) == [
+        tmp_path / f"s-{width}.png" for width in browser.WIDTHS
+    ]
+    assert seen == list(browser.WIDTHS)
