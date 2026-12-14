@@ -179,7 +179,10 @@ def test_cors_boundaries_origin_error_status_empty_acao_retry_and_offline(
         opener=spa_200,
     )
     assert spa_hit is not None and spa_hit.kind == "cors-probe-unexpected-status"
-    opener = nightly_e2e._no_redirect_https_opener()
+    import https_open
+
+    opener = https_open.https_opener(follow_redirects=False)
+    assert not hasattr(nightly_e2e, "_no_redirect_https_opener")
     redir_hdrs = Message()
     redir_hdrs["Location"] = "https://idp.example.test/login"
     with pytest.raises(urllib.error.HTTPError) as redir_err:
@@ -584,7 +587,7 @@ def test_round3_closing_edge_cases(
     assert "opaqueResetTok88" not in scrub_text(
         "GET /reset-password/opaqueResetTok88?email=a@b.test failed"
     )
-    assert (
+    with pytest.raises(ValueError, match="headers|incomplete"):
         evaluate_recorded_responses(
             [
                 {
@@ -596,8 +599,6 @@ def test_round3_closing_edge_cases(
             ],
             origin,
         )
-        == []
-    )
 
     base_sha = git(root, "rev-parse", "HEAD").strip()
     bin_dir = tmp_path / "r3-bin"
@@ -615,3 +616,360 @@ def test_round3_closing_edge_cases(
     plan_path.write_text(ready_plan(plan_document()))
     with pytest.raises(ValueError, match="#42"):
         plans.validate_plans(root, base_sha, "Ready")
+
+
+def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_config
+    import yaml
+    from nightly_e2e import (
+        NightlyConfig,
+        load_nightly_config,
+        nightly_e2e_command,
+        validate_nightly_config,
+    )
+    from nightly_e2e_workflow import render_nightly_workflow, validate_nightly_workflow
+    from whole_project import validate_whole_project
+
+    origin = "https://app.example.test"
+    base_cfg: dict[str, object] = {
+        "url": "https://staging.example.test",
+        "schedule": "0 3 * * MON-FRI",
+        "command": ["bash", "scripts/nightly-e2e.sh", "--grep", "Checkout #42"],
+        "cors_error_endpoints": [{"path": "/api/missing", "origin": origin}],
+        "environment": "staging",
+    }
+    root = _setup_repo(tmp_path, "r4-wf", extra_gates={"nightly_e2e": base_cfg})
+    cfg = load_nightly_config(root)
+    assert cfg is not None
+    wf = render_nightly_workflow(cfg)
+    assert "HE-SEND-LIMIT" in wf.split("id: cors", 1)[1].split("id: suite", 1)[0]
+    assert validate_nightly_workflow(root, cfg, wf) == []
+
+    multi_cfg = cast(
+        NightlyConfig,
+        {**cfg, "command": ["bash", "-c", "npm ci\n# prep\nnpm test"]},
+    )
+    multi_wf = render_nightly_workflow(multi_cfg)
+    assert isinstance(yaml.safe_load(multi_wf), dict)
+    assert validate_nightly_workflow(root, multi_cfg, multi_wf) == []
+
+    with pytest.raises(ValueError, match="cron|once"):
+        validate_nightly_config(
+            {"url": "https://staging.example.test", "schedule": "0 */6 * * *"}
+        )
+
+    no_cmd_cfg = cast(NightlyConfig, {**cfg, "command": []})
+    assert any(
+        "suite" in p.lower() for p in validate_nightly_workflow(root, no_cmd_cfg, wf)
+    )
+    two_crons = wf.replace(
+        '    - cron: "0 3 * * MON-FRI"',
+        '    - cron: "0 3 * * MON-FRI"\n    - cron: "0 4 * * *"',
+    )
+    assert any(
+        "schedule" in p.lower() for p in validate_nightly_workflow(root, cfg, two_crons)
+    )
+    bare_suite = wf.replace(
+        """bash scripts/nightly-e2e.sh --grep 'Checkout #42' >"$log" 2>&1""",
+        "bash scripts/nightly-e2e.sh --grep 'Checkout #42'",
+    )
+    assert any(
+        "suite" in p.lower() for p in validate_nightly_workflow(root, cfg, bare_suite)
+    )
+    bare_cleanup = wf.replace(
+        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
+        "python3 .hooks/hard-eng.py e2e-cleanup",
+    )
+    assert any(
+        "e2e-cleanup" in p for p in validate_nightly_workflow(root, cfg, bare_cleanup)
+    )
+    swallow_cleanup = wf.replace(
+        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
+        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1 || true',
+    )
+    assert any(
+        "e2e-cleanup" in p
+        for p in validate_nightly_workflow(root, cfg, swallow_cleanup)
+    )
+    uses_no_to = wf.replace(
+        "      - name: Validate nightly_e2e workflow matches config",
+        "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
+        "      - name: Validate nightly_e2e workflow matches config",
+    )
+    assert any(
+        "timeout" in p.lower() for p in validate_nightly_workflow(root, cfg, uses_no_to)
+    )
+    uses_over = wf.replace(
+        "      - name: Validate nightly_e2e workflow matches config",
+        "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
+        "        timeout-minutes: 5\n"
+        "      - name: Validate nightly_e2e workflow matches config",
+    )
+    assert any(
+        "timeout" in p.lower() for p in validate_nightly_workflow(root, cfg, uses_over)
+    )
+    bad_cors_out = wf.replace(
+        ".hard-eng/nightly-cors-findings.json\n",
+        ".hard-eng/other-cors.json\n",
+        1,
+    )
+    assert any(
+        "cors" in p.lower() for p in validate_nightly_workflow(root, cfg, bad_cors_out)
+    )
+    bad_suite_env = wf.replace(
+        "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/nightly-suite-findings.json",
+        "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/other-suite.json",
+    )
+    assert any(
+        "suite" in p.lower()
+        for p in validate_nightly_workflow(root, cfg, bad_suite_env)
+    )
+    no_fail_step = wf.split("      - name: Fail job when nightly checks failed")[0]
+    assert any(
+        "fail" in p.lower() for p in validate_nightly_workflow(root, cfg, no_fail_step)
+    )
+    no_attempt = wf.replace(" && github.run_attempt == '1'", "")
+    assert any(
+        "file-issues" in p or "run_attempt" in p
+        for p in validate_nightly_workflow(root, cfg, no_attempt)
+    )
+    extra_job = (
+        wf
+        + "  helper:\n    runs-on: ubuntu-latest\n    permissions: {}\n    steps:\n      - run: echo ok\n"
+    )
+    assert any(
+        "helper" in p or "only" in p.lower()
+        for p in validate_nightly_workflow(root, cfg, extra_job)
+    )
+
+    wf_path = root / ".github/workflows/nightly-e2e.yml"
+    wf_path.parent.mkdir(parents=True, exist_ok=True)
+    wf_path.write_text(wf)
+    new_wf = root / ".github/workflows/nightly-staging.yml"
+    gates = json.loads((root / "hard-eng.gates.json").read_text())
+    cast(dict[str, object], gates["nightly_e2e"])["workflow"] = (
+        ".github/workflows/nightly-staging.yml"
+    )
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    new_cfg = load_nightly_config(root)
+    assert new_cfg is not None
+    new_wf.write_text(render_nightly_workflow(new_cfg))
+    assert (
+        nightly_e2e_command(
+            root,
+            Namespace(
+                action="validate-workflow",
+                write=False,
+                workflow=".github/workflows/nightly-e2e.yml",
+            ),
+        )
+        == 1
+    )
+    monkeypatch.setenv(
+        "GITHUB_WORKFLOW_REF",
+        "org/app/.github/workflows/nightly-e2e.yml@refs/heads/main",
+    )
+    assert (
+        nightly_e2e_command(
+            root, Namespace(action="validate-workflow", write=False, workflow=None)
+        )
+        == 1
+    )
+    monkeypatch.delenv("GITHUB_WORKFLOW_REF", raising=False)
+    assert any("nightly-e2e.yml" in p for p in validate_nightly_workflow(root, new_cfg))
+    new_wf.unlink()
+
+    gates["nightly_e2e"] = {"enabled": False}
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    with pytest.raises(ValueError, match="delete"):
+        gate_config.load_groups(root)
+    del gates["nightly_e2e"]
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    commit(root, "Remove nightly_e2e without deleting workflow")
+    with pytest.raises(ValueError, match="delete"):
+        validate_whole_project(root)
+
+
+def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import nightly_e2e
+    import plans
+    import project_files
+    from conftest import SOURCE
+    from nightly_e2e import (
+        failure_fingerprint,
+        normalize_route,
+        scrub_text,
+        scrub_url,
+        validate_nightly_config,
+    )
+
+    assert not hasattr(nightly_e2e, "_evaluate_recorded")
+    assert not hasattr(project_files, "record_nightly_config")
+
+    django_url = "https://staging.example.test/accounts/reset/MjQ/c1a2b3-secretTok/"
+    cleaned_django = scrub_url(django_url)
+    assert "MjQ" not in cleaned_django and "c1a2b3-secretTok" not in cleaned_django
+    norm_once = normalize_route(django_url)
+    assert normalize_route(norm_once) == norm_once
+    assert failure_fingerprint(
+        norm_once, "cors-missing-on-error"
+    ) == failure_fingerprint(django_url, "cors-missing-on-error")
+    assert scrub_text(scrub_text(f"GET {django_url} failed")) == scrub_text(
+        f"GET {django_url} failed"
+    )
+
+    json_log = (
+        '{"password": "opaque-pass-value", "cookie": "sid=opaqueCookie99", '
+        '"authorization": "OpaqueScheme xyz123", "ok": "visible"}'
+    )
+    scrubbed_json = scrub_text(json_log)
+    for leaked in ("opaque-pass-value", "opaqueCookie99", "xyz123"):
+        assert leaked not in scrubbed_json
+    assert "visible" in scrubbed_json and scrub_text(scrubbed_json) == scrubbed_json
+
+    with pytest.raises(ValueError, match="cross-origin|origin"):
+        validate_nightly_config(
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [
+                    {"path": "/api/a", "origin": "https://staging.example.test:443"}
+                ],
+            }
+        )
+    with pytest.raises(ValueError, match="20|HE-SEND-LIMIT"):
+        validate_nightly_config(
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [
+                    {"path": f"/api/p{i}", "origin": "https://app.example.test"}
+                    for i in range(21)
+                ],
+            }
+        )
+    audit_doc = (SOURCE / ".agents/skills/e2e/references/audit-nightly.md").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        "cors_error_endpoints"
+        in audit_doc.split("HE-SEND-LIMIT", 1)[1].split("\n", 1)[0]
+    )
+
+    root = _setup_repo(
+        tmp_path,
+        "r4-rf",
+        extra_gates={"nightly_e2e": {"url": "https://staging.example.test"}},
+    )
+    with pytest.raises(ValueError, match="cross-origin|origin"):
+        nightly_e2e.nightly_e2e_command(
+            root,
+            Namespace(
+                action="cors-check",
+                responses=None,
+                url="https://staging.example.test/api/a",
+                origin="https://staging.example.test:443",
+                out=None,
+            ),
+        )
+    missing_hdrs = tmp_path / "missing-hdrs.json"
+    missing_hdrs.write_text(
+        json.dumps(
+            {
+                "responses": [
+                    {
+                        "url": "https://api.example.test/v1/fail",
+                        "status": 500,
+                        "origin": "https://app.example.test",
+                        "serves_cors": True,
+                    }
+                ]
+            }
+        )
+    )
+    assert (
+        _run_cli(
+            root, "nightly-e2e", "cors-check", "--responses", str(missing_hdrs)
+        ).returncode
+        != 0
+    )
+    confirmed_rec, out_rec = tmp_path / "conf-rec.json", tmp_path / "conf-out.json"
+    confirmed_rec.write_text(
+        json.dumps(
+            {
+                "responses": [
+                    {
+                        "url": "https://api.example.test/v1/fail",
+                        "status": 502,
+                        "headers": {},
+                        "origin": "https://app.example.test",
+                        "serves_cors": True,
+                        "confirmed": True,
+                    }
+                ]
+            }
+        )
+    )
+    assert (
+        nightly_e2e.nightly_e2e_command(
+            root,
+            Namespace(
+                action="cors-check",
+                responses=confirmed_rec,
+                url=None,
+                origin=None,
+                out=out_rec,
+            ),
+        )
+        == 1
+    )
+    assert json.loads(out_rec.read_text())["findings"][0]["confirmed"] is False
+
+    base_sha = git(root, "rev-parse", "HEAD").strip()
+    bin_dir = tmp_path / "r4-bin"
+    _stub_issues(bin_dir, (42,))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    (root / "app.py").write_text("VALUE = 1\n")
+    commit(root, "Small product change without fixing nightly issue")
+    project_files.NIGHTLY_CONFIGS.clear()
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+
+    (root / "app.py").write_text("VALUE = 2\n")
+    commit(root, "Partially fixes #42")
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+
+    (root / "app.py").write_text("VALUE = 3\n")
+    commit(root, "Fix staging failure\n\nCloses #42")
+    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
+    subprocess.run(
+        ["git", "revert", "--no-edit", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+    subprocess.run(
+        ["git", "revert", "--no-edit", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
+
+    (root / "app.py").write_text("VALUE = 4\n")
+    commit(root, "Separate work")
+    base2 = git(root, "rev-parse", "HEAD~1").strip()
+    (root / "PLAN.md").write_text(
+        ready_plan(plan_document())
+        + '\nNightly E2E: N/A — user, this session: wait for the "preview freeze" (#42), "Defer #42 until launch."\n'
+    )
+    commit(root, "Add plan with quoted term in deferral reason")
+    assert plans.validate_plans(root, base2, "Ready") == "Ready"
