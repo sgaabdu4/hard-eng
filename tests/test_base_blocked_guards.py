@@ -768,14 +768,14 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
     _mock_github(monkeypatch, base_sha, head_sha)
     import debt
     import debt_update
-    from gate_config import Gate, Group
+    from gate_config import Gate
 
     parse_calls = 0
     gates_reads = 0
     real_table = debt_update.gate_table
     real_git_file = debt.git_file
 
-    def counted_table(text: str) -> dict[str, tuple[Group, Gate]]:
+    def counted_table(text: str) -> dict[str, tuple[str, Gate]]:
         nonlocal parse_calls
         parse_calls += 1
         return real_table(text)
@@ -801,8 +801,15 @@ def test_freshness_notice_skips_update_notices_import_when_current(
 
     (tmp_path / ".hooks").mkdir()
     (tmp_path / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-    monkeypatch.setattr(update, "verified_revision", lambda _rev: True)
-    monkeypatch.setattr(update, "newer_revisions", lambda _prev, _opened: (None, None))
+
+    def _verified(_rev: str) -> bool:
+        return True
+
+    def _no_newer(_prev: str, _opened: str | None) -> tuple[str | None, str | None]:
+        return None, None
+
+    monkeypatch.setattr(update, "verified_revision", _verified)
+    monkeypatch.setattr(update, "newer_revisions", _no_newer)
     monkeypatch.delitem(sys.modules, "update_notices", raising=False)
     assert update.freshness_notice(tmp_path, "2026-01-01T00:00:00Z", GH_TASK) is None
     assert "update_notices" not in sys.modules
