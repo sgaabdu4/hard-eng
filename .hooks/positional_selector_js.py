@@ -5,6 +5,7 @@ import re
 from real_clock import CLOSERS, OPENERS, closing
 
 type JsValue = str | dict[str, "JsValue"]
+type JsDeclaration = tuple[str, int, str, bool, str, tuple[int, int]]
 
 IMPORT_FROM = re.compile(
     r"(?<!\.)\bimport\b(?!\s+type\b)\s+([\w$*,\s{}]+?)\s*\bfrom\s*(['\"])"
@@ -20,19 +21,21 @@ ARROW_DOLLAR_PARAM = re.compile(r"\(([^()]*\$\$?[^()]*)\)(?:\s*:\s*[^={;\n]+)?\s
 ARROW_SINGLE_DOLLAR = re.compile(r"(?<![\w.$])(\$\$?)\s*=>")
 VAR_DECL = re.compile(r"(?<!\.)\b(?:const|let|var)\b")
 FOR_HEADER = re.compile(r"\bfor(?:\s+await)?\s*\(\s*$")
+IF_HEADER = re.compile(r"if\s*\(")
+ELSE_HEADER = re.compile(r"else\b\s*")
 DECLARE_BEFORE = re.compile(r"\bdeclare\s+(?:async\s+)?$")
 DECLARE_OR_AS_BEFORE = re.compile(r"(?:\bdeclare|\bas)\s+$")
 ENUM_AFTER = re.compile(r"\s+enum\b")
 IDENT_AT = re.compile(r"[A-Za-z_$][\w$]*")
 MEMBER_EXPR = re.compile(r"[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*")
 UI_DOLLAR_MODULES = re.compile(r"^(?:@wdio/|webdriverio(?:/|$))")
-UI_DOLLAR_RHS = re.compile(
-    r"^(?:await\s+)?(?:(?:browser|page|frame|driver)(?![\w$])(?:\s*(?:[;,\n)}\]]|$))"
-    r"|(?!window\b|globalThis\b|global\b)(?:[A-Za-z_$][\w$]*|\([^)]*\))\s*\.\s*\$\$?(?![\w$]))"
-)
+UI_DOLLAR_RECEIVERS = frozenset({"browser", "page", "frame", "driver"})
+DOLLAR_MEMBER = re.compile(r"\.\s*\$\$?(?![\w$])")
 WDIO_SESSION_RHS = re.compile(r"^(?:await\s+)?(?:remote|attach|multiremote)\s*\(")
 REQUIRE_CALL = re.compile(r"^require\s*\(\s*['\"]")
-CONTENT_TYPE = re.compile(r"\b(?:string|number|RegExp)\b")
+CONTENT_TYPE = re.compile(
+    r"(?:string|number|RegExp)(?:\s*\|\s*(?:string|number|RegExp))*"
+)
 CONT_BEFORE = frozenset("=,+?*:&|.-/>")
 CONT_AFTER = frozenset(".,?:&|")
 
@@ -45,7 +48,7 @@ class JsBindings:
         self.masked = masked
         self.comment_blanked = comment_blanked
         self._scopes: list[tuple[int, int]] | None = None
-        self._decls: list[tuple[str, int, str, bool, str, int]] | None = None
+        self._decls: list[JsDeclaration] | None = None
         self._dollars: dict[str, list[tuple[int, int, bool]]] | None = None
         self._values: dict[str, list[tuple[int, int, JsValue]]] | None = None
 
@@ -54,7 +57,7 @@ class JsBindings:
             self._scopes = _brace_scopes(self.masked)
         return self._scopes
 
-    def _get_decls(self) -> list[tuple[str, int, str, bool, str, int]]:
+    def _get_decls(self) -> list[JsDeclaration]:
         if self._decls is None:
             self._decls = _iter_js_var_decls(self.masked)
         return self._decls
@@ -201,6 +204,19 @@ def _skip_rhs(masked: str, pos: int) -> int:
     return pos
 
 
+def _loop_body_end(masked: str, body: int) -> int:
+    if masked[body : body + 1] == "{":
+        return closing(masked, body) + 1
+    condition = IF_HEADER.match(masked, body)
+    if condition is None:
+        return _skip_rhs(masked, body)
+    then_body = _skip_ws(masked, closing(masked, condition.end() - 1) + 1)
+    end = _loop_body_end(masked, then_body)
+    after = _skip_ws(masked, end + (masked[end : end + 1] == ";"))
+    otherwise = ELSE_HEADER.match(masked, after)
+    return _loop_body_end(masked, otherwise.end()) if otherwise else end
+
+
 def _decl_scope(
     masked: str, scopes: list[tuple[int, int]], keyword: str, decl_start: int
 ) -> tuple[int, int]:
@@ -209,17 +225,12 @@ def _decl_scope(
     ):
         open_paren = masked.rfind("(", max(0, decl_start - 64), decl_start)
         body = _skip_ws(masked, closing(masked, open_paren) + 1)
-        end = (
-            closing(masked, body) + 1
-            if masked[body : body + 1] == "{"
-            else _skip_rhs(masked, body)
-        )
-        return open_paren, end
+        return open_paren, _loop_body_end(masked, body)
     return _enclosing_scope(scopes, decl_start)
 
 
-def _iter_js_var_decls(masked: str) -> list[tuple[str, int, str, bool, str, int]]:
-    decls: list[tuple[str, int, str, bool, str, int]] = []
+def _iter_js_var_decls(masked: str) -> list[JsDeclaration]:
+    decls: list[JsDeclaration] = []
     for match in VAR_DECL.finditer(masked):
         if DECLARE_OR_AS_BEFORE.search(
             masked, max(0, match.start() - 16), match.start()
@@ -256,7 +267,7 @@ def _iter_js_var_decls(masked: str) -> list[tuple[str, int, str, bool, str, int]
                     raw_pattern,
                     destructured,
                     type_annot,
-                    rhs_start,
+                    (rhs_start, pos),
                 )
             )
             if masked[pos : pos + 1] != ",":
@@ -274,17 +285,22 @@ def _is_ui_dollar_rhs(
     if rhs_start < 0:
         return False
     head = comment_blanked[rhs_start : rhs_start + 120]
-    if UI_DOLLAR_RHS.match(head) or WDIO_SESSION_RHS.match(head):
+    if WDIO_SESSION_RHS.match(head):
         return True
     if req := REQUIRE_CALL.match(head):
         return bool(
             UI_DOLLAR_MODULES.match(_read_quoted(text, rhs_start + req.end() - 1))
         )
-    if (ident := IDENT_AT.match(head)) and _lookup_binding(
-        sessions, ident[0], rhs_start
+    receiver = (
+        head[5:].lstrip() if head.startswith("await") and head[5:6].isspace() else head
+    )
+    ident = IDENT_AT.match(receiver)
+    if ident and (
+        ident[0] in UI_DOLLAR_RECEIVERS
+        or _lookup_binding(sessions, ident[0], rhs_start)
     ):
-        after = head[ident.end() :].lstrip()
-        return not after or after[0] in ";,\n)}]"
+        after = receiver[ident.end() :].lstrip(" \t")
+        return not after or after[0] in ";,\n)}]" or bool(DOLLAR_MEMBER.match(after))
     return False
 
 
@@ -360,7 +376,7 @@ def _parse_object_entry(
         key
         and (
             val := _eval_rhs_value(
-                masked, comment_blanked, _skip_ws(masked, colon + 1), values
+                masked, comment_blanked, (_skip_ws(masked, colon + 1), pos), values
             )
         )
         is not None
@@ -393,9 +409,10 @@ def _parse_object_props(
 def _eval_rhs_value(
     masked: str,
     comment_blanked: str,
-    rhs_start: int,
+    span: tuple[int, int],
     values: dict[str, list[tuple[int, int, JsValue]]],
 ) -> JsValue | None:
+    rhs_start, rhs_end = span
     if rhs_start < 0:
         return None
     while masked[rhs_start : rhs_start + 1] == "(":
@@ -411,9 +428,9 @@ def _eval_rhs_value(
         or head.startswith(("new RegExp", "String(", "Number(", "String.raw"))
     ):
         return "content"
-    if m := MEMBER_EXPR.match(masked, rhs_start):
+    if m := MEMBER_EXPR.match(masked, rhs_start, rhs_end):
         after = _skip_ws(masked, m.end())
-        tail = masked[after : after + 3]
+        tail = masked[after : min(after + 3, rhs_end)]
         if not tail or tail[0] in ",;)}\n]" or tail == "as ":
             return _resolve_expr(m[0], rhs_start, values)
     return None
@@ -465,13 +482,14 @@ def _collect_dollar_bindings(
     masked: str,
     comment_blanked: str,
     scopes: list[tuple[int, int]],
-    decls: list[tuple[str, int, str, bool, str, int]],
+    decls: list[JsDeclaration],
 ) -> dict[str, list[tuple[int, int, bool]]]:
     dollars: dict[str, list[tuple[int, int, bool]]] = {}
     sessions: dict[str, list[tuple[int, int, bool]]] = {}
     if "$" in masked:
         _add_dollar_import_and_func_bindings(text, masked, scopes, dollars)
-    for keyword, decl_start, raw_pattern, destructured, _, rhs_start in decls:
+    for keyword, decl_start, raw_pattern, destructured, _, rhs in decls:
+        rhs_start, _ = rhs
         span = _decl_scope(masked, scopes, keyword, decl_start)
         if (
             not destructured
@@ -497,12 +515,12 @@ def _collect_value_bindings(
     masked: str,
     comment_blanked: str,
     scopes: list[tuple[int, int]],
-    decls: list[tuple[str, int, str, bool, str, int]],
+    decls: list[JsDeclaration],
 ) -> dict[str, list[tuple[int, int, JsValue]]]:
     values: dict[str, list[tuple[int, int, JsValue]]] = {}
-    for keyword, decl_start, raw_pattern, destructured, type_annot, rhs_start in decls:
+    for keyword, decl_start, raw_pattern, destructured, type_annot, rhs in decls:
         span = _decl_scope(masked, scopes, keyword, decl_start)
-        rhs_val = _eval_rhs_value(masked, comment_blanked, rhs_start, values)
+        rhs_val = _eval_rhs_value(masked, comment_blanked, rhs, values)
         if destructured:
             if raw_pattern.startswith("{"):
                 for key, local in _destructure_pairs(raw_pattern):
@@ -520,12 +538,7 @@ def _collect_value_bindings(
                 for local in _pattern_names(raw_pattern):
                     values.setdefault(local, []).append((*span, "unknown"))
             continue
-        if (
-            rhs_val is None
-            and type_annot
-            and "{" not in type_annot
-            and CONTENT_TYPE.search(type_annot)
-        ):
+        if rhs_val is None and CONTENT_TYPE.fullmatch(type_annot):
             rhs_val = "content"
         values.setdefault(raw_pattern, []).append((*span, rhs_val or "unknown"))
     return values

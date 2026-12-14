@@ -70,6 +70,7 @@ CY_CALL = re.compile(r"\bcy\s*\.")
 MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
 TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 MEMBER_EXPR = re.compile(r"[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*")
+NUMERIC_CONTENT = re.compile(MEMBER_EXPR.pattern + r"\s*[-+*/%]\s*\d+(?:\.\d+)?")
 SELECTOR_CALL = re.compile(
     r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css|xpath|className)"
     r"|\b(?P<cy>cy)\s*\.\s*(?P<cy_method>get|contains)"
@@ -452,34 +453,30 @@ def _first_arg_strings(
     return [(*args[0].string, mode)] if args[0].string and not args[0].keyword else []
 
 
-def _contains_strings(
-    args: list[CallArg], context: _SlashContext
-) -> list[tuple[int, str, bool, str]]:
-    if len(args) < 2 or not args[0].string:
-        return []
+def _contains_uses_selector(args: list[CallArg], context: _SlashContext) -> bool:
+    if len(args) < 2:
+        return False
     second = args[1]
     if len(args) >= 3 or second.string is not None:
-        return [(*args[0].string, "default")]
+        return True
     raw = context.comment_blanked[second.start : second.end].strip()
-    if raw.lstrip("+-")[:1].isdigit() or raw.startswith(
-        ("/", "new RegExp", "String(", "Number(", "String.raw")
-    ):
-        return [(*args[0].string, "default")]
-    if MEMBER_EXPR.fullmatch(raw) and context.js().resolves_to_content(
-        raw, second.start
-    ):
-        return [(*args[0].string, "default")]
-    return []
+    return bool(
+        raw.lstrip("+-")[:1].isdigit()
+        or raw.startswith(("/", "new RegExp", "String(", "Number(", "String.raw"))
+        or NUMERIC_CONTENT.fullmatch(raw)
+        or (
+            MEMBER_EXPR.fullmatch(raw)
+            and context.js().resolves_to_content(raw, second.start)
+        )
+    )
 
 
 def _selected_strings(
-    call_name: str, args: list[CallArg], context: _SlashContext | None = None
+    call_name: str, args: list[CallArg]
 ) -> list[tuple[int, str, bool, str]]:
     if not args:
         return []
-    if call_name == "contains" and context is not None:
-        return _contains_strings(args, context)
-    if call_name in FIRST_ARG_CALLS:
+    if call_name in FIRST_ARG_CALLS or call_name == "contains":
         return _first_arg_strings(call_name, args)
     if call_name in FIND_ELEMENT_CALLS:
         return _find_element_strings(args)
@@ -552,9 +549,7 @@ def _literal_selector_hits(
     return found
 
 
-def _slash_call_name(
-    kind: str, call: re.Match[str], is_ui: bool, context: _SlashContext
-) -> str | None:
+def _slash_call_name(kind: str, call: re.Match[str], is_ui: bool) -> str | None:
     if call["by"] or call["doc"]:
         return call["by_method"] or call["doc_method"]
     if kind != "javascript":
@@ -564,22 +559,48 @@ def _slash_call_name(
             if method and method not in ("$", "$$") and method not in UI_ONLY_CALLS
             else None
         )
-    if call["cy"] or call["dmethod"]:
-        return call["cy_method"] or call["dmethod"]
-    if call["cmethod"]:
-        return call["cmethod"] if context.js().chain_root_is_ui(call.start()) else None
-    if call["bare"]:
-        return (
-            call["bare"]
-            if context.js().dollar_is_ui(call["bare"], call.start())
-            else None
-        )
+    if named := call["cy_method"] or call["dmethod"] or call["cmethod"] or call["bare"]:
+        return named
     method = call["method"]
     return (
         None
         if (method in ("$", "$$") or method in UI_ONLY_CALLS) and not is_ui
         else method
     )
+
+
+def _slash_selector_hits(
+    kind: str,
+    suffix: str,
+    context: _SlashContext,
+    spans: list[tuple[int, int, bool]],
+    is_ui: bool,
+) -> list[tuple[int, str]]:
+    hits: list[tuple[int, str]] = []
+    for call in SELECTOR_CALL.finditer(context.text):
+        if covered(spans, call.start(), False):
+            continue
+        call_name = _slash_call_name(kind, call, is_ui)
+        if call_name is None:
+            continue
+        args = _slash_call_args(suffix, context.text, context.masked, call.end() - 1)
+        candidates = [
+            hit
+            for offset, literal, is_raw, mode in _selected_strings(call_name, args)
+            for hit in _literal_selector_hits(
+                context.comment_blanked, literal, offset, is_raw, mode
+            )
+        ]
+        if not candidates:
+            continue
+        if call["bare"] and not context.js().dollar_is_ui(call["bare"], call.start()):
+            continue
+        if call["cmethod"] and not context.js().chain_root_is_ui(call.start()):
+            continue
+        if call_name == "contains" and not _contains_uses_selector(args, context):
+            continue
+        hits.extend(candidates)
+    return hits
 
 
 def _slash_click_hits(
@@ -627,21 +648,7 @@ def positional_selector_hits(
         suffix = PurePosixPath(name).suffix
         hits = _slash_click_hits(kind, suffix, context, spans) if has_click else []
         if has_selector:
-            for call in SELECTOR_CALL.finditer(text):
-                if covered(spans, call.start(), False):
-                    continue
-                call_name = _slash_call_name(kind, call, is_ui, context)
-                if call_name is None:
-                    continue
-                args = _slash_call_args(suffix, text, masked, call.end() - 1)
-                for offset, literal, is_raw, mode in _selected_strings(
-                    call_name, args, context
-                ):
-                    hits.extend(
-                        _literal_selector_hits(
-                            comment_blanked, literal, offset, is_raw, mode
-                        )
-                    )
+            hits.extend(_slash_selector_hits(kind, suffix, context, spans, is_ui))
     if not hits:
         return []
     lines = newline_offsets(text)
