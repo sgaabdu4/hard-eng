@@ -13,4 +13,4 @@ Recommendation: two parts that depend on no machine speed. (1) The tests gate fa
 
 ## Resolution
 
-Decided as a Proposal in the plan: the recommendation above, built in slice 6. The coordinator or owner may overrule.
+Coordinator answer (14 Dec 2026): keep the missing-weight failure and per-gate `seconds` budgets, and add a per-file limit in CI only: the shard merge step fails a test file whose time is more than 3 times its committed weight and more than 30 s over it. Built in slice 6.

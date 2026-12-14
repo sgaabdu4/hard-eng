@@ -1,16 +1,14 @@
 # Promote HE-SEND-LIMIT to a check
 
-Type: grilling
-Status: closed
+Type: research
+Status: open
 Assignee: none
 Blocked by: none
 
 ## Question
 
-The goal asks to move HE-SEND-LIMIT from guidance to a check. The rule's own `No check because:` line and the research say a static check cannot see whether code runs unattended or which call a provider bills. Does the owner accept that it stays guidance, or want a narrow check?
+The draft rule of slice 13 matches a known send call (email, SMS, push or chat SDK) inside code that a scheduler or queue starts, with no read of a stored count in the same handler. Run on sealed copies of the installed projects, how many findings are true and how many are false, for each pattern? A pattern with false findings is declined, and the count is recorded here; sends behind helpers stay guidance.
 
-Recommendation: keep it guidance. A narrow form would match only known send calls (email, SMS, push SDKs) inside a timer or queue handler with no counter in the same file. That has a high false-positive rate, and it misses sends behind helpers.
+## Coordinator answer (14 Dec 2026)
 
-## Resolution
-
-Decided as a Proposal in the plan: HE-SEND-LIMIT stays guidance. The coordinator or owner may overrule.
+Build a static check for the patterns a scan can see (slice 13). Open research: run the draft rule on real installed copies and count true and false findings; decline a pattern only with that count.
