@@ -518,8 +518,7 @@ def test_capture_waits_for_content_the_page_fetches_after_load(
     late = (
         f"addEventListener('load', () => fetch('{provider}/slow').then((r) => r.text())"
         ".then((text) => document.querySelector('main').append("
-        "Object.assign(document.createElement('p'), { id: 'total', textContent: text })),"
-        " () => document.querySelector('main').append('The total could not load.')));"
+        "Object.assign(document.createElement('p'), { id: 'total', textContent: text }))));"
     )
     (tmp_path / "pages/blank.html").write_text("<!doctype html><title>B</title>")
     page = host_page("/blank.html", late).replace("<iframe", "<iframe hidden")

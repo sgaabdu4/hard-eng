@@ -333,6 +333,11 @@ HIDE_SPIN = (
             ),
             [("error", "tap-size", "Try again")],
         ),
+        (
+            HEADER + MAIN.replace("BODY", ""),
+            state_script(FETCH_ROWS, "data", "", FAILED_NOTICE),
+            [],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -353,6 +358,7 @@ HIDE_SPIN = (
         "failure-shows-a-retry-where-the-chart-adds-siblings-before-the-meter",
         "failure-keeps-a-chart-bar-named-by-its-heading",
         "failure-shows-a-retry-beside-a-meter-whose-class-changes-on-load",
+        "empty-with-the-held-text-and-no-loading-view",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -502,6 +508,7 @@ def slow_rows(
             return
         ready = threading.Event()
         threading.Timer(delay, ready.set).start()
+        del handler.headers["If-Modified-Since"]
         reply = handler.send_head() if body else None
         if reply is None:
             ready.wait()

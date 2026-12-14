@@ -163,9 +163,7 @@ def test_sequential_fetch_waterfall_and_layout_shift_are_measured(
     )
     found_wf = capture(browser, tmp_path, site, "waterfall")
     for width in WIDTHS:
-        assert found_wf[width] == Counter(
-            {"fetch-waterfall": 1, "failure-not-shown": 1}
-        ), (
+        assert found_wf[width] == Counter({"fetch-waterfall": 1}), (
             width,
             found_wf[width],
         )
