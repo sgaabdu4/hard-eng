@@ -252,15 +252,7 @@ def merged_update(root: Path, tip: str) -> bool:
     return ahead == ["0"] or landed(root, tip, branch)
 
 
-def load_refusal(tree: Path) -> str | None:
-    from debt_update import load_tip
-
-    return load_tip(tree)[0]
-
-
-def tip_refusal(
-    root: Path, base: str | None = None
-) -> tuple[str | None, str | None, bool]:
+def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
     """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale first-record env debt."""
     from debt_update import load_tip
 
@@ -271,9 +263,8 @@ def tip_refusal(
             mark.read_text(encoding="utf-8", errors="replace") if mark.is_file() else ""
         )
         stale_args = (
-            (root, branch, text, base)
-            if base is not None
-            and text
+            (root, branch, base)
+            if text
             and not text.startswith(WAITING_HEAD)
             and '"HE-ENV-CONFIG"' in text
             and git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None

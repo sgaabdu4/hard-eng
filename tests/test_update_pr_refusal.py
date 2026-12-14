@@ -7,6 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock
 
+import debt_update
 import gate_config
 import pytest
 import ship_actions
@@ -543,24 +544,24 @@ def test_the_tip_load_works_when_the_host_python_has_no_yaml(
     tmp_path: Path,
 ) -> None:
     tree = dart_tree(release[1])
-    assert update_pr.load_refusal(tree) is None
+    assert debt_update.load_tip(tree)[0] is None
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", str(tmp_path / "bare")],
         check=True,
     )
     monkeypatch.setattr(sys, "executable", str(tmp_path / "bare/bin/python"))
 
-    assert update_pr.load_refusal(tree) is None
+    assert debt_update.load_tip(tree)[0] is None
 
 
 def test_a_refusal_for_a_missing_product_file_does_not_send_the_reader_to_the_gates_file(
     release: tuple[Path, Path, str],
 ) -> None:
     _, target, _ = release
-    assert update_pr.load_refusal(target) is None
+    assert debt_update.load_tip(target)[0] is None
     (target / "PRODUCT.md").unlink()
 
-    refusal = update_pr.load_refusal(target)
+    refusal = debt_update.load_tip(target)[0]
     assert refusal is not None and "PRODUCT.md is required" in refusal
     assert "hard-eng.gates.json" not in refusal
 
@@ -587,10 +588,10 @@ def test_the_tip_load_refuses_a_debt_file_that_each_check_would_refuse(
     _, target, _ = release
     debt_file = target / "hard-eng.debt.json"
     debt_file.write_text(json.dumps({"version": 1, "gates": {}}))
-    assert update_pr.load_refusal(target) is None
+    assert debt_update.load_tip(target)[0] is None
     debt_file.write_text(json.dumps({"version": 2, "gates": {}}))
 
-    refusal = update_pr.load_refusal(target)
+    refusal = debt_update.load_tip(target)[0]
     assert refusal is not None and "hard-eng.debt.json must hold version 1" in refusal
 
 
@@ -601,10 +602,10 @@ def test_the_tip_load_reads_a_project_reached_through_a_linked_folder(
     link = tmp_path / "linked"
     link.symlink_to(target, target_is_directory=True)
 
-    assert update_pr.load_refusal(link) is None
+    assert debt_update.load_tip(link)[0] is None
     assert gate_config.load_groups(link) == gate_config.load_groups(target)
     (target / "PRODUCT.md").unlink()
-    refusal = update_pr.load_refusal(link)
+    refusal = debt_update.load_tip(link)[0]
     assert refusal is not None and "PRODUCT.md is required" in refusal
 
 

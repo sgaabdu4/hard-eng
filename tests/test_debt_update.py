@@ -56,9 +56,7 @@ def answers(value: bool) -> Callable[..., bool]:
     return answer
 
 
-def marked_tip(
-    _root: Path, _base: str | None = None
-) -> tuple[str | None, str | None, bool]:
+def marked_tip(_root: Path, _base: str) -> tuple[str | None, str | None, bool]:
     return None, None, False
 
 

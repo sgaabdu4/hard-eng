@@ -143,7 +143,7 @@ def test_the_check_of_the_update_branch_leaves_no_child_in_its_worktree(
     target = pushed_release(release, monkeypatch)
     assert update_runner.apply_update(target) == 0
     install_hook(target, "post-checkout", WRITER)
-    update_pr.tip_refusal(target)
+    update_pr.tip_refusal(target, "main")
     assert private_folders() == []
 
 

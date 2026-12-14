@@ -566,7 +566,8 @@ def judge_update(
     return 0
 
 
-LOAD_CHECK = """
+STALE_MARK = "hard-eng:stale-env-record"
+LOAD_CHECK = f"""
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -574,60 +575,45 @@ import debt
 from gate_config import load_groups
 try:
     load_groups(Path(sys.argv[2]))
-    debt.load(Path(sys.argv[2]))
+    record = debt.load_record(Path(sys.argv[2]))
 except (OSError, ValueError, TypeError, KeyError) as error:
     sys.exit(str(error))
-if len(sys.argv) > 3:
+if len(sys.argv) > 3 and record is not None:
     from debt_update import stale_env_record
-    if stale_env_record(Path(sys.argv[3]), sys.argv[4], sys.stdin.read(), sys.argv[5]):
-        sys.exit(2)
+    if stale_env_record(Path(sys.argv[3]), sys.argv[4], record, sys.argv[5]):
+        print({STALE_MARK!r})
 """
 
 
 def load_tip(
-    tree: Path, stale: tuple[Path, str, str, str] | None = None
+    tree: Path, stale: tuple[Path, str, str] | None = None
 ) -> tuple[str | None, bool]:
-    """Run the candidate release's load check, plus its `stale_env_record` when `stale` is given."""
+    """Run the candidate release's load check, plus its `stale_env_record` when `stale` (`root, branch, base`) is given."""
     from tool_setup import yaml_python
 
-    extra = [str(stale[0]), stale[1], stale[3]] if stale else []
+    extra = [str(stale[0]), stale[1], stale[2]] if stale else []
     result = subprocess.run(
         yaml_python("-I", "-c", LOAD_CHECK, str(tree / ".hooks"), str(tree), *extra),
         cwd=tree,
-        input=stale[2] if stale else None,
         capture_output=True,
         text=True,
         check=False,
         timeout=120,
     )
-    if result.returncode == 2 and stale and not result.stderr:
-        return None, True
     if result.returncode:
         shown = result.stderr.strip()
         if shown.startswith("Traceback"):
             shown = shown.splitlines()[-1]
         return shown or f"exit {result.returncode}", False
-    return None, False
+    return None, bool(stale) and STALE_MARK in result.stdout.splitlines()
 
 
-def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
+def stale_env_record(root: Path, branch: str, record: Record, base: str) -> bool:
     """True when a pre-debt update branch holds a stale blocking `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
-    import json
-
-    from debt import parse
     from debt_rules import env_blocking_finding
 
-    if '"HE-ENV-CONFIG"' not in text:
-        return False
-    try:
-        record = parse(json.loads(text))
-    except (ValueError, KeyError, TypeError):
-        return False
-    if (
-        not any(
-            env_blocking_finding(hit) for hit in record.rules.get("HE-ENV-CONFIG", ())
-        )
-        or git_file(root, f"origin/{base}", DEBT_FILE) is not None
+    if not any(
+        env_blocking_finding(hit) for hit in record.rules.get("HE-ENV-CONFIG", ())
     ):
         return False
     from env_config import env_json_files
