@@ -715,11 +715,12 @@ def recorded_schedules(
 ) -> list[tuple[int, int]]:
     """The schedules `adopt` writes: an update or the PR that records a waiting mark keeps each and starts one for its lines; another PR counts itself."""
     if before is not None and base is not None and (updating or before.pending):
-        if not updating or no_change(root, base) or sole_update(root, base):
+        if not updating or no_change(root, base):
             return added_schedule(new, before)
         from debt_change import _clean_env_fix, first_record_kind
 
-        if first_record_kind(root, base) == "env" and _clean_env_fix(root, base, new):
+        kind = first_record_kind(root, base)
+        if kind == "sole" or (kind == "env" and _clean_env_fix(root, base, new)):
             return added_schedule(new, before)
         added = sum(growth(new, before).values())
         return counted_schedules(head or new, before, True, added)[0]
@@ -783,11 +784,31 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
     changes[DEBT_FILE] = mark.text()
 
 
-def sole_update(root: Path, base: str) -> bool:
-    """The committed change holds only what the verified update wrote, besides the debt file, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
-    from debt_change import first_record_kind
+def update_base_point(root: Path, base: str) -> str:
+    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
+    if not os.path.isfile(os.path.join(root, SOURCE_FILE)) or update_change(root, base):
+        return base
+    from plans import default_branch_point
 
-    return first_record_kind(root, base) == "sole"
+    point = default_branch_point(root)
+    if point is None or point == base or not update_change(root, point):
+        return base
+    from debt_change import ancestor, first_record_kind
+
+    if not ancestor(root, base, "HEAD") or not ancestor(root, point, base):
+        return base
+    return point if first_record_kind(root, point) in {"sole", "env"} else base
+
+
+def resolved_update_base(root: Path, base: str) -> tuple[str, bool]:
+    """Resolve `base` through `join_target` and follow-up update-branch promotion, returning `(resolved, promoted)`."""
+    if os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result":
+        from debt_change import join_target
+
+        target = join_target(root, base) or base
+    else:
+        target = base
+    return (promoted := update_base_point(root, target)), promoted != target
 
 
 def judged_update(root: Path, base: str) -> bool:
@@ -796,15 +817,6 @@ def judged_update(root: Path, base: str) -> bool:
         from debt_change import first_record_kind
 
         return first_record_kind(root, base) in {"sole", "env"}
-    if not os.path.isfile(os.path.join(root, SOURCE_FILE)):
-        return False
-    from plans import default_branch_point
-
-    point = default_branch_point(root)
-    if point is None or point == base or not update_change(root, point):
-        return False
-    from debt_change import resolved_update_base
-
     return resolved_update_base(root, base)[1]
 
 
@@ -960,8 +972,6 @@ def shrink_problems(
     if dropped := dropped_foreign_mark(root, base, current, full):
         return dropped
     if base is not None:
-        from debt_change import update_base_point
-
         base = update_base_point(root, base)
     return _shrink_at_base(root, base, current, full)
 

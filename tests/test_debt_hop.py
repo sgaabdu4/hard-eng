@@ -984,7 +984,7 @@ def test_existing_debt_update_allows_only_clean_env_json_fixes(
     )
     assert schedules(project) == [(12, 0)]
     assert debt.judged_update(project, main) is True
-    assert debt.sole_update(project, main) is False
+    assert debt_change.first_record_kind(project, main) == "env"
     assert debt_update.judge_update(project, main, ([LINT], []), (set(), {})) == 0
     for full in (False, True):
         debt.require_shrink(project, main, full=full)

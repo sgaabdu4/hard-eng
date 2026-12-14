@@ -11,6 +11,7 @@ import change_size
 import ci_mise_cache
 import ci_setup
 import debt
+import debt_change
 import hook_chain
 import pytest
 import tool_setup
@@ -856,7 +857,7 @@ def test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_
     assert ACTIONS_LINE in (target / ".github/workflows/ci.yml").read_text()
     assert ACTIONS_LINE in (target / ".github/workflows/verify.yaml").read_text()
     names = changed - {debt.DEBT_FILE}
-    assert debt.sole_update(target, base)
+    assert debt_change.first_record_kind(target, base) == "sole"
     debt.require_shrink(target, base, full=True)
     assert update.check_scaffold_update(target, base)
     assert change_size.update_only(target, base, changed)
@@ -896,7 +897,7 @@ def test_update_syncs_caller_workflow_and_passes_sole_update_freshness_and_size_
     assert set(git(target, "diff", "--name-only", base).splitlines()) == changed
     assert not hook_chain.matches_planned(caller, migrated_bytes)
     assert ".github/workflows/ci.yml" not in update.installed_update_paths(target, base)
-    assert not debt.sole_update(target, base)
+    assert debt_change.first_record_kind(target, base) != "sole"
     assert not update.check_scaffold_update(target, base)
 
 
@@ -956,7 +957,7 @@ def test_tampered_caller_workflow_on_update_branch_is_rejected(
     )
     tampered = commit(target, "tamper with caller workflow on update branch")
     changed = set(git(target, "diff", "--name-only", base).splitlines())
-    assert not debt.sole_update(target, base)
+    assert debt_change.first_record_kind(target, base) != "sole"
     assert not update.check_scaffold_update(target, base)
     assert not change_size.update_only(target, base, changed)
     assert not change_size.size_verdict(target, revision=tampered, point=base)[0]

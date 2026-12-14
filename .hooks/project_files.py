@@ -621,16 +621,8 @@ def problem_note(root: Path | str) -> str:
 
 def git_file(root: Path, base: str, name: str) -> str | None:
     """Read a committed file from `base`, cached while `references` is kept."""
-
-    def read() -> str | None:
-        try:
-            return subprocess.check_output(
-                ["git", "show", f"{base}:{name}"],
-                cwd=root,
-                text=True,
-                stderr=subprocess.DEVNULL,
-            )
-        except subprocess.CalledProcessError:
-            return None
-
-    return keep("references", ("git_file", str(root), base, name), read)
+    return keep(
+        "references",
+        ("git_file", str(root), base, name),
+        lambda: git_stdout(root, "show", f"{base}:{name}"),
+    )

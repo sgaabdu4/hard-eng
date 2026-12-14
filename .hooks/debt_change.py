@@ -14,6 +14,8 @@ from debt import (
     base_record,
     growth,
     parse,
+    resolved_update_base,
+    update_base_point,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
@@ -747,31 +749,6 @@ def _clean_env_fix(
     from debt_rules import clean_env_fix
 
     return clean_env_fix(root, base, record, check_disk=check_disk)
-
-
-def update_base_point(root: Path, base: str) -> str:
-    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
-    if not os.path.isfile(os.path.join(root, SOURCE_FILE)):
-        return base
-    from plans import default_branch_point
-
-    point = default_branch_point(root)
-    if (
-        point is None
-        or point == base
-        or update_change(root, base)
-        or not update_change(root, point)
-        or not ancestor(root, base, "HEAD")
-        or not ancestor(root, point, base)
-    ):
-        return base
-    return point if first_record_kind(root, point) in {"sole", "env"} else base
-
-
-def resolved_update_base(root: Path, base: str) -> tuple[str, bool]:
-    """Resolve `base` through `join_target` and follow-up update-branch promotion, returning `(resolved, promoted)`."""
-    target = join_target(root, base) or base
-    return (promoted := update_base_point(root, target)), promoted != target
 
 
 def _parse_record(raw: str | None) -> Record | None:
