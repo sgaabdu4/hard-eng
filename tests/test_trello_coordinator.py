@@ -827,6 +827,12 @@ def test_only_a_github_remote_can_be_private(
     git(project.main, "remote", "set-url", "--push", "origin", "https://github.com/o/r")
     git(project.main, "remote", "set-url", "--add", "--push", "origin", public)
     assert claim.is_private(place) is False
+    git(project.main, "remote", "set-url", "--delete", "--push", "origin", public)
+    monkeypatch.setenv("GH_HOST", "github.example.com")
+    (folder / "gh").write_text(
+        '#!/bin/sh\ncase "$*" in *"view github.com/o/r "*) echo PRIVATE;; esac\n'
+    )
+    assert claim.is_private(place) is True
 
 
 def test_state_saves_atomically(
