@@ -6,9 +6,10 @@ from unittest import mock
 import comments
 import debt
 import debt_change
+import debt_update
 import push_text
 import pytest
-from conftest import commit
+from conftest import commit, copy_product_docs
 from test_debt_hop import _existing_debt_env_update
 from test_debt_schedule import project
 
@@ -63,6 +64,38 @@ def test_a_failed_release_check_on_a_follow_up_is_reported_with_the_rules(
     assert rules.call_count == 2
     shown = capsys.readouterr()
     assert "release check failed" in shown.out + shown.err
+
+
+def test_a_companion_env_fix_that_clears_a_recorded_gate_line_passes_the_gate_and_the_judge(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gate_config import load_groups
+    from project_files import KEPT, keeping
+    from test_update_pr_refusal import ENV_LINT
+
+    main, _, _, _, lint_ten = _existing_debt_env_update(project)
+    copy_product_docs(project)
+    gate = ENV_LINT["checks"][0]
+    nine = "".join(lint_ten.splitlines(keepends=True)[1:])
+
+    def gate_fails(named: tuple[Path, str], output: str) -> bool:
+        with keeping("references"):
+            KEPT["references"][("freshness base",)] = named
+            return debt.judge(project, ENV_LINT, gate, True, output)
+
+    for named in ((project, main), (project, "")):
+        assert gate_fails(named, nine) is False
+        assert gate_fails(named, nine + "b.py:1:1: F1 bad\n") is True
+    ran = debt_update.update_run(project, load_groups(project), main)
+    assert "./lint" not in debt.gate_keys(ran)
+    found: tuple[set[str], dict[str, str]] = (set(), {})
+    assert debt_update.judge_update(project, main, ([ENV_LINT], ran), found) == 0
+    with monkeypatch.context() as patched:
+        patched.setattr(debt_update, "update_run", mock.Mock(return_value=[ENV_LINT]))
+        assert gate_fails((project, main), nine) is True
+    (project / "src.py").write_text("x = 1\n")
+    commit(project, "Mixed update with a source edit")
+    assert gate_fails((project, main), nine) is True
 
 
 def test_a_failed_release_check_leaves_fixed_rule_lines_refused(
