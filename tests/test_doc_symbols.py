@@ -152,6 +152,11 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
             "Import `legacyClient`, `LegacyClient` or `default_timeout`.\n"
             "Set `db.legacy_timeout` and `server.kept_timeout` in `settings.toml`.\n"
             "Pass `--rst-masked` and call `dropped_api`.\n"
+            "Dart builds keys with `cacheKey()` and bodies with `requestBody` and `jsonEncode()`.\n"
+        ),
+        "lib/cache.dart": (
+            "String cacheKey(String id) => 'user=$id';\nString keptKey() => 'k';\n"
+            "String get requestBody => isForm ? 'data=$data' : jsonEncode(data);\n"
         ),
         "docs/cli.rst": "CLI\n===\nPass ``--rst-masked``.\n",
         "src/index.ts": 'export { current as legacyClient, keptExport } from "./client";\n',
@@ -174,6 +179,7 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
     (root / "src/index.ts").write_text('export { keptExport } from "./client";\n')
     (root / "pkg/__init__.py").write_text("from .client import Keep\n")
     (root / "config.py").write_text("keep_timeout = 60\nFLAGS = []\n")
+    (root / "lib/cache.dart").write_text("String keptKey() => 'k';\n")
     (root / "settings.toml").write_text(
         "[server]\nlegacy_timeout = 45\nkept_timeout = 60\n"
     )
@@ -193,9 +199,12 @@ def test_reexports_bindings_dotted_toml_rst_and_moved_to_tests_fail(
         "`db.legacy_timeout` was removed by this branch but a core doc still names it at README.md:3",
         "`--rst-masked` was removed by this branch but a core doc still names it at README.md:4",
         "`dropped_api` was removed by this branch but a core doc still names it at README.md:4",
+        "`cacheKey` was removed by this branch but a core doc still names it at README.md:5",
+        "`requestBody` was removed by this branch but a core doc still names it at README.md:5",
     ):
         assert expected in message, message
     assert "kept_timeout" not in message, message
+    assert "jsonEncode" not in message, message
 
 
 def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) -> None:
