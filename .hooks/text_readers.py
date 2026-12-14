@@ -137,7 +137,8 @@ def _block_kind(line: str) -> str:
     if head in LIST_MARKS or (head[-1:] in ".)" and head[:-1].isdigit()):
         return "list"
     if line[0] == "<":
-        return "tag"
+        name = line[1:].split(">", 1)[0].split(None, 1)[:1]
+        return "tag" if name and name[0].strip("/").replace("-", "").isalnum() else ""
     return "other" if line.startswith(BLOCK_STARTS) else ""
 
 
@@ -187,12 +188,13 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
         indented = indent >= CODE_INDENT or raw[:1] == "\t"
         heading = line[0] in "#-*_" and _heading_or_break(line)
         single = heading or own_line(line)
-        nested = raw[:1] in (" ", "\t")
-        if block == "list" and (
-            (after_gap and _columns(raw) >= content)
-            or (not after_gap and not (single and not nested))
-        ):
-            continue
+        if block == "list":
+            inside = _columns(raw) >= content
+            sibling = (
+                not inside and line[0] in BLOCK_FIRSTS and _block_kind(line) == "list"
+            )
+            if not sibling and (inside or not (after_gap or single)):
+                continue
         if (
             block == "tag"
             or (block == "other" and not heading)
@@ -203,8 +205,9 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
             lines = []
             block = "other" if "|" in line else ""
             continue
-        kind = _block_kind(line) if line[0] in BLOCK_FIRSTS else ""
-        block = "" if single else kind or ("code" if indented and not lines else "")
+        code = indented and not lines
+        kind = _block_kind(line) if line[0] in BLOCK_FIRSTS and not code else ""
+        block = "" if single else kind or ("code" if code else "")
         if block == "list":
             wide = raw.expandtabs(4)
             start = _columns(wide) + len(line.split(None, 1)[0])
@@ -215,11 +218,12 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
             and name[0] in RAW_TAGS
         ):
             raw_end = f"</{name[0]}>"
-            block = "tag" if raw_end in line.lower() else "raw"
+            block = "closed" if raw_end in line.lower() else "raw"
         if single or block:
             if lines:
                 paragraphs.append(" ".join(lines))
             lines = []
+            block = "" if block == "closed" else block
             continue
         lines.append(line)
     return paragraphs
