@@ -224,18 +224,21 @@ def test_with_no_test_project_file_the_target_names_the_test_account(
 def test_only_the_complete_check_and_ship_ready_read_the_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import gate_runner
     import ship_scope
+    from change_size import deferred_stage
     from real_service import record_problem
     from shipping import ShippingError
 
     root, base = project(tmp_path, REQUIRED)
     (root / PLAN).write_text(plan_text(LINES[0]))
     commit(root, "the run line says Passed")
-    monkeypatch.setattr(gate_runner, "ROOT", root)
-    gate_runner.changed_file_rules({PLAN}, False, True, False)
-    with pytest.raises(ValueError, match="no record of this run"):
-        gate_runner.changed_file_rules({PLAN}, False, True, True)
+    for stage, quick, refused in ((None, False, False), ("Complete", True, False)):
+        late = deferred_stage(root, None, stage, quick, True)[1]
+        assert any("no record of this run" in item for item in late) is refused
+    assert any(
+        "no record of this run" in item
+        for item in deferred_stage(root, None, "Complete", False, True)[1]
+    )
 
     def plan_target(_root: Path, plan: Path) -> tuple[Path, str]:
         return plan, "Merge"
