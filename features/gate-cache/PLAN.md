@@ -27,7 +27,7 @@ Reviewer: N/A — one small source, the builder brief.
 ## Repository context
 
 Owners: `run_gate` and `run_limited_gate` in `.hooks/gate_runner.py` (the gate run and its verdict); `semgrep_report.py` (the report checks); `freshness.py` (the day-floored verdict); `.github/hard-eng.yml` and `ci_setup.py` (the shipped workflow); `gitlab_ci.py` (the GitLab file). New owner: `.hooks/gate_cache.py` (the key, the store and the Semgrep file plan). `gate_runner.py` is near the 1000-line limit, so it gets only short calls.
-Same cause: every PR scans every file again because nothing records a pass by content. `compiler_twin.py` already reuses a result within one run by byte identity; this change reuses it across runs.
+Same cause: N/A — a new cache for speed, not a bug fix: every PR scanned every file again because nothing recorded a pass by content. `compiler_twin.py` already reuses a result within one run by byte identity; this change reuses it across runs.
 Single source: one store in the git common folder (`hard-eng/gate-cache`), shared by worktrees; in CI the same folder is the platform cache path.
 
 ## Decisions + authorization
