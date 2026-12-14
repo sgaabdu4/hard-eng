@@ -304,6 +304,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         (f"- Run the local check.\n  ### Expected output\n  {_LONG}", False),
         (f"- Run the local check.\n  ***\n  {_LONG}", False),
         (f"<pre>\n# Migration output\necho {_words(25)}\n\n{_LONG}</pre>\n", False),
+        (f"<pre>{_words(25)}</pre>\n", False),
         (f"1.\tRun the local check.\n\n   {_LONG}", True),
         (f"- item\n\n  {_words(30)}\n", False),
         (
@@ -350,6 +351,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "heading inside a list item",
         "break inside a list item",
         "lines inside pre",
+        "one-line pre",
         "paragraph outside a tab list item",
         "list item paragraph",
         "picture lines",
