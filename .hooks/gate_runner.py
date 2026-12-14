@@ -36,7 +36,7 @@ from dart_boundaries import (
     validate_dart_typing,
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
-from dependency_graph import SOURCE_SUFFIXES, biome_children, generator_reach
+from dependency_graph import SOURCE_SUFFIXES, biome_children, reach_if_needed
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
@@ -726,11 +726,9 @@ def check(
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
             reach, load = (
-                (
-                    r := generator_reach(config["packages"]),
-                    partial(load_groups, reach=r),
-                )
-                if languages.only
+                (r, partial(load_groups, reach=r))
+                if (r := reach_if_needed(config["packages"], bool(languages.only)))
+                is not None
                 else (None, load_groups)
             )
             every = load(
@@ -742,7 +740,7 @@ def check(
             )
             lg = language_groups(every, languages, reach)
             groups = process_group.select_gate(
-                quick_groups(ROOT, lg, quick, installed, static, ci_owned),
+                quick_groups(ROOT, lg, quick, installed, static, ci_owned, reach),
                 gate,
                 shard,
             )
@@ -868,7 +866,7 @@ def adopt(
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
         groups, update = load_groups(ROOT), update or judged is not None
-        reach = generator_reach(groups) if (judged and chosen.only) else None
+        reach = reach_if_needed(groups, True) if (judged and chosen.only) else None
         r = reach or None
         run = update_run(ROOT, groups, judged, chosen, r) if update else groups
         provision_tools(ROOT, run, timeout := gate_times.gate_budget(ROOT))

@@ -85,6 +85,7 @@ def quick_groups(
     installed: frozenset[str] = frozenset(),
     static: bool = False,
     ci_owned: bool = False,
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
     (STATIC_RUN.set if static else STATIC_RUN.clear)()
@@ -93,7 +94,7 @@ def quick_groups(
     from dependency_graph import quick_group_checks
 
     chosen = quick_group_checks(
-        groups, STATIC_ROLES if static else QUICK_ROLES, installed
+        groups, STATIC_ROLES if static else QUICK_ROLES, installed, reach
     )
     if not static:
         return chosen
