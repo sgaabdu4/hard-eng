@@ -633,7 +633,10 @@ def keeps_fixed_rules(root: Path, base: str | None) -> bool:
     """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
     if base is None:
         return False
-    target = resolved_update_base(root, base)
+    try:
+        target = resolved_update_base(root, base)
+    except ValueError:
+        return False
     return update_change(root, target) or direct_join(root, target)
 
 
