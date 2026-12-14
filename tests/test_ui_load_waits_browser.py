@@ -165,6 +165,13 @@ SVG_BAR = (
     '<svg role=progressbar aria-label="{}" width=24 height=24>'
     '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
 )
+REPLACE_WAIT = (
+    "const put = (html) => { const box = document.createElement('div');"
+    " box.innerHTML = html; document.getElementById('wait').replaceWith(...box.children); };"
+    " fetch('/rows.json').then((reply) => reply.json()).then((rows) =>"
+    f" put(rows.length ? '{DRAWN_BAR}{DRAWN_BAR}' : '{NOTICE.format('No plots yet')}'),"
+    f" () => put('{ICON.format('Try again')}'));"
+)
 HIDE_SPIN = (
     "const show = (rows) => { const spin = document.querySelector('.spin');"
     " if (rows.length) spin.remove(); else spin.style.visibility = 'hidden'; "
@@ -289,6 +296,15 @@ HIDE_SPIN = (
             ),
             [("error", "failure-not-shown", "page")],
         ),
+        (
+            HEADER
+            + "<main><h1>Plots</h1><div aria-busy=true id=wait"
+            + ' style="width:40px;height:40px;background:#ccc"></div>'
+            + GOAL
+            + "</main>",
+            REPLACE_WAIT,
+            [("error", "tap-size", "Try again")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -306,6 +322,7 @@ HIDE_SPIN = (
         "failure-shows-a-retry-above-a-goal-meter-that-moved",
         "failure-keeps-an-svg-bar-beside-an-svg-goal-bar",
         "failure-keeps-the-whole-page-busy",
+        "failure-shows-a-retry-where-the-chart-adds-siblings-before-the-meter",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
