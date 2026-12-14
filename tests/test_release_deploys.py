@@ -519,6 +519,11 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
             "github.event_name != 'pull_request' && github.event_name != 'pull_request_target'",
             [],
         ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            "${{ ! (startsWith(github.event.head_commit.message, 'chore(')) && github.event_name == 'push' }}",
+            [],
+        ),
     ],
 )
 def test_a_github_condition_is_read_as_github_runs_it(
@@ -576,3 +581,10 @@ def test_split_pr_guards_across_needed_and_deploy_jobs_pass(released: Path) -> N
         "    if: github.event_name != 'pull_request'\n"
     )
     assert release_hits(released, {WORKFLOW: text}) == []
+    rollback = text.replace(
+        "if: github.event_name != 'pull_request'\n",
+        "if: ${{ !success() && github.event_name != 'pull_request' }}\n",
+    )
+    assert release_hits(released, {WORKFLOW: rollback}) == [
+        f"{WORKFLOW}: job `ship` deploys to production on a pull request; only a push to `main` may start it"
+    ]
