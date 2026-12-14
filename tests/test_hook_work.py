@@ -817,6 +817,23 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
     assert hook_work.installed_paths(base) == hook_work.installed_paths(head)
 
 
+def test_the_session_tree_gets_empty_hook_files_but_no_new_skill_folder(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "hooks-repository"
+    init(root)
+    base = write_hooks(root, "base")
+    (root / ".hooks/added.py").write_text("VALUE = 1\n")
+    (root / ".agents/skills/new").mkdir(parents=True)
+    (root / ".agents/skills/new/SKILL.md").write_text("# new\n")
+    head = commit(root, "head")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    hook_work.prepare_trees(root, {"base": base, "head": head}, scratch, ["session"])
+    assert (scratch / "base-tree-hooks/.hooks/added.py").read_text() == ""
+    assert not (scratch / "base-tree-hooks/.agents/skills/new").exists()
+
+
 def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) -> None:
     base, head = tmp_path / "base", tmp_path / "head"
     (base / ".agents/skills/x").mkdir(parents=True)
