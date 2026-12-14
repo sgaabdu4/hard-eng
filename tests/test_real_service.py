@@ -23,7 +23,6 @@ NO_RECORD = (
 )
 
 
-@pytest.fixture(autouse=True)
 def local_run(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("GITHUB_ACTIONS", "CI"):
         monkeypatch.delenv(name, raising=False)
@@ -73,9 +72,12 @@ def record(root: Path, plan: str, at: str) -> None:
 
 
 @pytest.mark.parametrize("line", LINES)
-def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
+def test_a_passed_line_needs_a_run_record(
+    tmp_path: Path, line: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from real_service import record_problem, record_problems
 
+    local_run(monkeypatch)
     root, base = project(tmp_path, REQUIRED)
     (root / PLAN).write_text(plan_text(line))
     head = commit(root, "the run line says Passed")
@@ -100,10 +102,11 @@ def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
 
 
 def test_a_moved_line_is_old_and_only_the_verification_line_counts(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from real_service import record_problem
 
+    local_run(monkeypatch)
     (tmp_path / "moved").mkdir()
     root, base = project(tmp_path / "moved", LINES[0])
     archive = "features/archive/PLAN.md"
@@ -159,9 +162,12 @@ def test_the_command_records_only_a_run_that_exits_0(tmp_path: Path) -> None:
     assert len(records(root)) == 1
 
 
-def test_a_record_still_counts_after_its_branch_is_rewritten(tmp_path: Path) -> None:
+def test_a_record_still_counts_after_its_branch_is_rewritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from real_service import record_problem
 
+    local_run(monkeypatch)
     root, base = project(tmp_path, REQUIRED)
     (root / PLAN).write_text(plan_text(LINES[0]))
     commit(root, "the run line says Passed")
@@ -236,6 +242,7 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
     from real_service import record_problem, record_problems
     from shipping import ShippingError
 
+    local_run(monkeypatch)
     root, base = project(tmp_path, REQUIRED)
     (root / PLAN).write_text(plan_text(LINES[0]))
     commit(root, "the run line says Passed")
