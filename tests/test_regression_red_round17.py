@@ -3,8 +3,11 @@
 import json
 from pathlib import Path
 
+import plan_order
 import pytest
+from conftest import commit
 from regression_js_dart import _expand_bun_script_segs, _pick_dart_seg
+from test_plan_order import FIX, PLAN, TEST, pin_plan, write
 
 
 @pytest.mark.parametrize(
@@ -30,6 +33,47 @@ def test_a_flutter_widget_test_replays_under_flutter_not_the_generated_vm_step(
         "shows orders",
     )
     assert picked[0][0] == "flutter"
+
+
+def test_a_cli_test_in_a_mixed_gate_replays_under_its_own_dart_step(
+    tmp_path: Path,
+) -> None:
+    cli = tmp_path / "test/parse_cli_test.dart"
+    cli.parent.mkdir(parents=True)
+    cli.write_text(
+        "import 'package:test/test.dart';\nvoid main() { test('parses', () {}); }\n"
+    )
+    flutter = (
+        ["flutter", "test", "--machine", "test/*_widget_test.dart"],
+        {},
+        set[str](),
+    )
+    dart_env = {"FIXTURE_DIR": "test/fixtures"}
+    dart = (
+        ["dart", "test", "--reporter=json", "test/*_cli_test.dart"],
+        dart_env,
+        set[str](),
+    )
+    picked = _pick_dart_seg([flutter, dart], "test/parse_cli_test.dart", cli, "parses")
+    assert picked[1] == dart_env
+
+
+def test_a_pin_on_a_base_test_ignores_a_comment_naming_it_in_the_refactor(
+    repository: Path,
+) -> None:
+    write(repository, FIX, "TOTAL = 0\n")
+    write(repository, TEST, "def test_tax_pin():\n    assert True\n")
+    base = commit(repository, "start")
+    write(repository, PLAN, pin_plan())
+    commit(repository, "plan first")
+    write(repository, FIX, "TOTAL = 1\n")
+    write(
+        repository,
+        TEST,
+        "# test_tax_pin guards the total\ndef test_tax_pin():\n    assert True\n",
+    )
+    commit(repository, "refactor with a comment beside the pin test")
+    plan_order.order_problem(repository, base)
 
 
 def test_bun_test_runs_the_built_in_runner_even_with_a_test_script(
