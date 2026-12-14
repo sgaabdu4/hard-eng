@@ -102,7 +102,7 @@ Tokens are counted with the `o200k_base` tokenizer (tiktoken 0.12.0). It is a pr
 | Check | Result |
 | --- | --- |
 | `tool-pins` on `94476739e` | exit 1: biome 2.6.10 (newest 2.6.11), fallow 3.56.0 (3.57.0), mise 2026.12.6 (2026.12.7), skylos 5.11.0 (5.12.0), uv 0.13.14 (0.13.15); Semgrep has a dated hold |
-| local `check --static` | `security` timed out at 600 s with one changed hook file; the cause is the Semgrep ticket |
+| local `check --static` | `security` timed out at 600 s with one changed hook file. Reproduced by the repair builder on develop `774782127` with 4 seeded Python faults: 1,088 s at load 79 to 130, failed on the seeded `shell=True`; Semgrep scanned all 834 targets; no gate-store entry for the rules key (83 keys in the main store, several new each day), so no file was reused |
 | `bloat-audit` | 830 files; 1 thin wrapper module; 63 pass-through functions (review candidates, not failures) |
 
 ## macOS Flutter canary (push only)
