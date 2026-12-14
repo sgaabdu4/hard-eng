@@ -27,21 +27,24 @@ def _records(root: Path) -> Path | None:
     return None if common is None else Path(common.strip()) / RECORDS
 
 
-def _target(root: Path, name: str) -> Path:
+def _target(root: Path, name: str) -> str | None:
+    """The test project file that the run gets; a project with none names its approved test account instead."""
     from plan_runs import NOT_TEST_PROJECTS, TEST_ENVIRONMENTS
 
-    path = root / TEST_ENVIRONMENTS / f"{name}.json"
+    folder = root / TEST_ENVIRONMENTS
+    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    tests = {path.stem for path in files} - NOT_TEST_PROJECTS
+    tests = {stem for stem in tests if not stem.endswith(".schema")}
     if (
         Path(name).name != name
-        or name in NOT_TEST_PROJECTS
         or name.endswith(".schema")
-        or not path.is_file()
+        or (name in NOT_TEST_PROJECTS or (tests and name not in tests))
     ):
         raise ValueError(
             f"--target {name} names no test project file in {TEST_ENVIRONMENTS}/; "
             "name one such as staging, never local or production"
         )
-    return path
+    return f"{TEST_ENVIRONMENTS}/{name}.json" if tests else None
 
 
 def command(arguments: list[str]) -> int:
@@ -53,7 +56,7 @@ def command(arguments: list[str]) -> int:
     parser.add_argument(
         "--target",
         required=True,
-        help="A test project file in environments/, without .json",
+        help="A test project file in environments/, without .json; with none, the approved test account",
     )
     parser.add_argument("words", nargs=REMAINDER, help="After --: the command to run")
     args = parser.parse_args(arguments)
@@ -75,9 +78,9 @@ def command(arguments: list[str]) -> int:
     return _run(root, plan, args.target, target, words)
 
 
-def _run(root: Path, plan: str, name: str, target: Path, words: list[str]) -> int:
+def _run(root: Path, plan: str, name: str, target: str | None, words: list[str]) -> int:
     head = (_git(root, "rev-parse", "HEAD") or "").strip()
-    named = {"HARD_ENG_TARGET": target.relative_to(root).as_posix()}
+    named = {"HARD_ENG_TARGET": target} if target else {}
     try:
         done = subprocess.run(
             words,
