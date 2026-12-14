@@ -10,8 +10,7 @@ from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from dependency_graph import add_generator_tools, ancestor_prereqs, generator_reach
-from gate_config import LANGUAGES, Gate, GateConfig, Group
+from gate_config import LANGUAGES, GateConfig, Group
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
 CHECK_BASE_COMMAND = re.compile(
@@ -164,12 +163,8 @@ def language_filter(args: Namespace) -> LanguageFilter:
     return LanguageFilter(tuple(args.only_language), tuple(args.skip_language))
 
 
-def language_groups(
-    groups: list[Group],
-    languages: LanguageFilter,
-    reach: dict[str, set[str]] | None = None,
-) -> list[Group]:
-    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles and depended-on generated prerequisites of folders above it."""
+def language_groups(groups: list[Group], languages: LanguageFilter) -> list[Group]:
+    """Groups of the chosen languages; a group kept by `only` keeps the lockfiles gate of every folder above it."""
     only, skip = languages
     if not only and not skip:
         return groups
@@ -178,22 +173,18 @@ def language_groups(
         language = group.get("language")
         return language not in skip and (not only or language in only)
 
-    paths = [(g["path"], PurePosixPath(g["path"])) for g in groups if chosen(g)]
-    kept: dict[int, list[Gate]] = {}
-    for i, group in enumerate(groups):
+    paths = [PurePosixPath(group["path"]) for group in groups if chosen(group)]
+    result: list[Group] = []
+    for group in groups:
         if chosen(group):
-            kept[i] = group["checks"]
-        elif only and (
-            below := [
-                kp for kp, p in paths if PurePosixPath(group["path"]) in p.parents
-            ]
-        ):
-            reach = generator_reach(groups) if reach is None else reach
-            gen = any(group["path"] in reach.get(kp, ()) for kp in below)
-            if prereqs := ancestor_prereqs(group["checks"], {"lockfiles"}, gen):
-                kept[i] = prereqs
-    result = add_generator_tools(groups, kept, reach, expand=bool(only))
-    names = ", ".join(g["path"] for g in result) or "none"
+            result.append(group)
+        elif only:
+            installs = [g for g in group["checks"] if g.get("role") == "lockfiles"]
+            if installs and any(
+                PurePosixPath(group["path"]) in p.parents for p in paths
+            ):
+                result.append({**group, "checks": installs})
+    names = ", ".join(group["path"] for group in result) or "none"
     print(f"Language filter: checking {names}")
     return result
 
@@ -302,9 +293,8 @@ def impact_outputs(
         {"path": ".", "checks": config["shared"]},
     ]
     with redirect_stdout(sys.stderr):
-        reach = generator_reach(groups) if languages.only else None
-        selected = affected_groups(root, groups, base, reach=reach)
-        needed = language_groups(selected, languages, reach)
+        selected = affected_groups(root, groups, base)
+        needed = language_groups(selected, languages)
         if shard is not None:
             from shards import shard_groups
 
@@ -316,7 +306,8 @@ def impact_outputs(
     )
     print(f"docs_only={str(docs_only).lower()}")
     tools = _print_impact_tools(root, needed, groups, is_shard)
-    print(f"runner={impact_runner(selected)}\napple={str(has_swift(selected)).lower()}")
+    print("runner=" + impact_runner(selected))
+    print(f"apple={str(has_swift(selected)).lower()}")
     if bun := bootstrap_bun(tools):
         print(f"bun={bun}")
     return 0

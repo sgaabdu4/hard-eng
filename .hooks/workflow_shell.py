@@ -32,9 +32,7 @@ LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--c
 TIME_NO_ARG_SHORT = frozenset({"a", "h", "l", "p", "q", "v"})
 TIME_VALUE_LONG = frozenset({"--format", "--output"})
 TWO_WORD_LAUNCHERS = frozenset({("bun", "x"), ("pnpm", "dlx")})
-HEREDOC_DELIM_STOPS = frozenset(
-    {" ", "\t", "\n", "\r", ";", "&", "|", "(", ")", "<", ">", "#"}
-)
+HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
 
@@ -107,119 +105,49 @@ def _scan_subst_operator(
     return index + 1, depth, cmd_start
 
 
-def _parse_heredoc_op(line: str, index: int) -> tuple[tuple[str, bool] | None, int]:
-    if line[index : index + 3] == "<<<":
-        return None, index + 3
-    pos = index + 2
-    strip_tabs = pos < len(line) and line[pos] == "-"
-    pos += int(strip_tabs)
-    while pos < len(line) and line[pos] in {" ", "\t"}:
-        pos += 1
-    delim, end = _read_heredoc_delimiter(line, pos)
-    return ((delim, strip_tabs) if delim else None), end
-
-
-def _skip_pending_heredocs(
-    line: str, index: int, pending: deque[tuple[str, bool]]
-) -> int:
-    while pending and index < len(line):
-        nl = line.find("\n", index)
-        end = len(line) if nl < 0 else nl
-        delim, strip_tabs = pending[0]
-        cand = line[index:end].lstrip("\t") if strip_tabs else line[index:end]
-        if cand == delim:
-            pending.popleft()
-        index = len(line) if nl < 0 else nl + 1
-    return index
-
-
-def _subst_or_arith_start(line: str, index: int, allow_arith: bool) -> int:
-    if line[index : index + 2] == "$(":
-        return index + 2
-    if allow_arith and line[index : index + 2] == "((":
-        return index + 1
-    return -1
-
-
-def _scan_subst_step(
-    line: str,
-    index: int,
-    depth: int,
-    cases: list[str],
-    token: list[str],
-    pending: deque[tuple[str, bool]],
-    cmd_start: bool,
-    arith: bool,
-    substs: list[str] | None,
-) -> tuple[int, int, bool, bool]:
-    char = line[index]
-    if char in {"'", '"'}:
-        _finish_case_word(token, cases, cmd_start)
-        return _consume_quoted(line, index, char, []), depth, False, True
-    if char == "\\" and index + 1 < len(line):
-        token.append(line[index + 1])
-        return index + 2, depth, cmd_start, True
-    if char == "#" and not token and not arith:
-        nl = line.find("\n", index)
-        nxt = len(line) if nl < 0 else _skip_pending_heredocs(line, nl + 1, pending)
-        return nxt, depth, True, True
-    if (
-        nested := _subst_or_arith_start(
-            line, index, not arith and cmd_start and not token
-        )
-    ) >= 0:
-        _finish_case_word(token, cases, cmd_start)
-        nested_substs = substs if arith and nested == index + 2 else None
-        end, closed = _scan_cmd_subst_end(line, nested, nested_substs)
-        return end, depth, False, closed
-    if line[index : index + 2] == "<<":
-        if arith:
-            return index + 2, depth, cmd_start, True
-        cmd_start = _finish_case_word(token, cases, cmd_start)
-        hd, end = _parse_heredoc_op(line, index)
-        if hd is not None:
-            pending.append(hd)
-        return end, depth, cmd_start, True
-    if char == "\n":
-        _finish_case_word(token, cases, cmd_start)
-        return _skip_pending_heredocs(line, index + 1, pending), depth, True, True
-    if char.isspace() or char in SHELL_OPERATORS:
-        cmd_start = _finish_case_word(token, cases, cmd_start)
-        nxt, depth, cmd_start = _scan_subst_operator(
-            line, index, depth, cases, cmd_start
-        )
-        return nxt, depth, cmd_start, True
-    token.append(char)
-    return index + 1, depth, cmd_start, True
-
-
-def _scan_cmd_subst_end(
-    line: str, index: int, substs: list[str] | None = None
-) -> tuple[int, bool]:
-    arith = index < len(line) and line[index] == "("
-    start = index
-    depth, cmd_start = (2 if arith else 1), True
-    if arith:
-        index += 1
+def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
+    depth, cmd_start = 1, True
     cases: list[str] = []
     token: list[str] = []
-    pending: deque[tuple[str, bool]] = deque()
     while index < len(line) and depth > 0:
-        index, depth, cmd_start, ok = _scan_subst_step(
-            line, index, depth, cases, token, pending, cmd_start, arith, substs
-        )
-        if not ok:
-            return index, False
-    if substs is not None and depth == 0 and not arith:
-        substs.append(line[start : index - 1])
+        char = line[index]
+        if char in {"'", '"'}:
+            _finish_case_word(token, cases, cmd_start)
+            index, cmd_start = _consume_quoted(line, index, char, []), False
+            continue
+        if char == "\\" and index + 1 < len(line):
+            token.append(line[index + 1])
+            index += 2
+            continue
+        if char == "#" and not token:
+            nl = line.find("\n", index)
+            index, cmd_start = len(line) if nl < 0 else nl + 1, True
+            continue
+        if char == "$" and line[index : index + 2] == "$(":
+            _finish_case_word(token, cases, cmd_start)
+            index, closed = _scan_cmd_subst_end(line, index + 2)
+            cmd_start = False
+            if not closed:
+                return index, False
+            continue
+        if char.isspace() or char in SHELL_OPERATORS:
+            cmd_start = _finish_case_word(token, cases, cmd_start)
+            index, depth, cmd_start = _scan_subst_operator(
+                line, index, depth, cases, cmd_start
+            )
+            continue
+        token.append(char)
+        index += 1
     return index, depth == 0
 
 
 def _consume_cmd_subst(
     line: str, index: int, word: list[str], substs: list[str] | None = None
 ) -> int:
-    end, _ = _scan_cmd_subst_end(line, index + 2, substs)
+    end, closed = _scan_cmd_subst_end(line, index + 2)
     word.append(line[index:end])
+    if substs is not None and closed:
+        substs.append(line[index + 2 : end - 1])
     return end
 
 
@@ -239,11 +167,6 @@ def _read_heredoc_delimiter(line: str, index: int) -> tuple[str, int]:
     return "".join(delim), index
 
 
-def _comment_end(line: str, index: int) -> int:
-    nl = line.find("\n", index)
-    return len(line) if nl < 0 else nl + 1
-
-
 def _find_heredocs(line: str) -> list[tuple[str, bool]]:
     found: list[tuple[str, bool]] = []
     index, word_open = 0, False
@@ -256,117 +179,88 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
             index, word_open = index + 2, True
             continue
         if char == "#" and not word_open:
-            index, word_open = _comment_end(line, index), False
-            continue
-        if (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
-            index, word_open = _scan_cmd_subst_end(line, nested)[0], True
+            break
+        if line[index : index + 3] == "<<<":
+            index, word_open = index + 3, False
             continue
         if line[index : index + 2] == "<<":
-            hd, index = _parse_heredoc_op(line, index)
-            if hd is not None:
-                found.append(hd)
+            pos = index + 2
+            strip_tabs = pos < len(line) and line[pos] == "-"
+            pos += int(strip_tabs)
+            while pos < len(line) and line[pos] in {" ", "\t"}:
+                pos += 1
+            delim, index = _read_heredoc_delimiter(line, pos)
+            if delim:
+                found.append((delim, strip_tabs))
             word_open = False
             continue
-        word_open = not (char.isspace() or _is_shell_op_at(line, index))
+        word_open = not char.isspace()
         index += 1
     return found
 
 
 def _unclosed_cmd_subst_depth(line: str) -> int:
-    in_double, word_open, index = False, False, 0
+    in_double = False
+    index = 0
     while index < len(line):
         char = line[index]
         if char == "'" and not in_double:
-            index, word_open = _consume_quoted(line, index, "'", []), True
+            index = _consume_quoted(line, index, "'", [])
             continue
         if char == "\\" and index + 1 < len(line):
-            index, word_open = index + 2, True
+            index += 2
             continue
         if char == '"':
-            in_double, word_open = not in_double, True
-        elif char == "#" and not in_double and not word_open:
-            index, word_open = _comment_end(line, index), False
-            continue
+            in_double = not in_double
         elif (
-            nested := _subst_or_arith_start(
-                line, index, not in_double and not word_open
-            )
-        ) >= 0:
-            index, closed = _scan_cmd_subst_end(line, nested)
+            char == "#" and not in_double and (index == 0 or line[index - 1].isspace())
+        ):
+            nl = line.find("\n", index)
+            index = len(line) if nl < 0 else nl + 1
+            continue
+        elif char == "$" and line[index : index + 2] == "$(":
+            index, closed = _scan_cmd_subst_end(line, index + 2)
             if not closed:
                 return 1
-            word_open = True
             continue
-        elif not in_double:
-            word_open = not (char.isspace() or _is_shell_op_at(line, index))
         index += 1
     return 0
 
 
 def _op_continuation_cut(line: str) -> tuple[int, str] | None:
-    index, last_op, cut, word_open = 0, "", len(line), False
+    index, last_op, cut = 0, "", len(line)
     while index < len(line):
         char = line[index]
         if char in {"'", '"'}:
-            index, last_op, word_open = _consume_quoted(line, index, char, []), "", True
+            index, last_op = _consume_quoted(line, index, char, []), ""
         elif char == "\\" and index + 1 < len(line):
-            index, last_op, word_open = index + 2, "", True
-        elif char == "#" and not word_open:
+            index, last_op = index + 2, ""
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
             cut = index
             break
         elif char.isspace():
-            index, word_open = index + 1, False
-        elif (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
-            index, _ = _scan_cmd_subst_end(line, nested)
-            last_op, word_open = "", True
+            index += 1
+        elif char == "$" and line[index : index + 2] == "$(":
+            index, _ = _scan_cmd_subst_end(line, index + 2)
+            last_op = ""
         elif char in {"|", "&"} and (index == 0 or line[index - 1] != ">"):
             op = _read_shell_op(line, index)
             last_op = op if op in CONT_OPS else ""
-            index, word_open = index + len(op), False
+            index += len(op)
         else:
             last_op = ""
-            word_open = not _is_shell_op_at(line, index)
             index += 1
     return (cut, last_op) if last_op in CONT_OPS else None
-
-
-def _has_open_quote(line: str) -> bool:
-    quote, index, word_open = "", 0, False
-    while index < len(line):
-        char = line[index]
-        if quote == "'":
-            quote, word_open = ("" if char == "'" else quote), True
-        elif quote == '"':
-            if char == "\\" and index + 1 < len(line):
-                index += 2
-                continue
-            quote, word_open = ("" if char == '"' else quote), True
-        elif char == "\\" and index + 1 < len(line):
-            index, word_open = index + 2, True
-            continue
-        elif char == "#" and not word_open:
-            index, word_open = _comment_end(line, index), False
-            continue
-        elif (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
-            index, word_open = _scan_cmd_subst_end(line, nested)[0], True
-            continue
-        elif char in {"'", '"'}:
-            quote, word_open = char, True
-        else:
-            word_open = not (char.isspace() or _is_shell_op_at(line, index))
-        index += 1
-    return bool(quote)
 
 
 def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
     parts = [raw[index]]
     while index + 1 < len(raw):
-        joined = "".join(parts)
         if _has_line_continuation(parts[-1]):
             parts[-1] = parts[-1][:-1]
             index += 1
             parts.append(raw[index])
-        elif _has_open_quote(joined) or _unclosed_cmd_subst_depth(joined) > 0:
+        elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
             index += 1
             parts.append("\n" + raw[index])
         elif (
