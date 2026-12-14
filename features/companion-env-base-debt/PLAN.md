@@ -1,6 +1,6 @@
 # Allow untouched-base HE-ENV-CONFIG debt beside pre-debt companion env fixes (#1302)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,13 +31,14 @@ Decision: Include `hard-eng.gates.json:` alongside `environments/`, `environment
 
 ## Acceptance + steps
 
-- [ ] Regression: pre-debt companion `environments/<name>.json` updates pass `debt_change.beside_other_work`, `debt.require_shrink`, and `debt_update.judge_update` when untouched base files still carry recordable `HE-ENV-CONFIG` debt, while refusing any recorded or live `environments/`, `environments:`, `hard-eng.gates.json:`, or `never_recorded` finding (#1302) → `.hooks/debt_update.py` + `.hooks/debt_change.py` → `tests/test_debt_change.py::test_companion_env_fix_allows_untouched_base_env_debt`
-- [ ] Regression: `debt_update.stale_env_record` triggers `update-pr` retry refresh when `hard-eng.debt.json` still records an `environments/`, `environments:`, `hard-eng.gates.json:`, or `never_recorded` `HE-ENV-CONFIG` line and returns `False` once only untouched-base recordable `HE-ENV-CONFIG` debt remains (#1302) → `.hooks/debt_update.py` → `tests/test_debt_change.py::test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix`
+- [x] Regression: pre-debt companion `environments/<name>.json` updates pass `debt_change.beside_other_work`, `debt.require_shrink`, and `debt_update.judge_update` when untouched base files still carry recordable `HE-ENV-CONFIG` debt, while refusing any recorded or live `environments/`, `environments:`, `hard-eng.gates.json:`, or `never_recorded` finding (#1302) → `.hooks/debt_update.py` + `.hooks/debt_change.py` → `tests/test_debt_change.py::test_companion_env_fix_allows_untouched_base_env_debt`
+- [x] Regression: `debt_update.stale_env_record` triggers `update-pr` retry refresh when `hard-eng.debt.json` still records an `environments/`, `environments:`, `hard-eng.gates.json:`, or `never_recorded` `HE-ENV-CONFIG` line and returns `False` once only untouched-base recordable `HE-ENV-CONFIG` debt remains (#1302) → `.hooks/debt_update.py` → `tests/test_debt_change.py::test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Run `pytest -n 4 tests/test_debt_change.py tests/test_debt_update.py` on `origin/develop` (`e8db1376cf11`).
+Result: Passed
+Evidence: 30 passed in 38.79s on `origin/develop` (`e8db1376cf11`) via `uv run pytest -n 4 tests/test_debt_change.py -q`.
+Execution: Commit 1 (`fd7586c3c`): Ready plan. Commit 2 (`dc6f5838d`): 2 failing red-first regression tests verified red (`2 failed`). Commit 3: `env_blocking_finding` in `.hooks/debt_update.py`, updated `_clean_env_fix` in `.hooks/debt_change.py` and `stale_env_record` in `.hooks/debt_update.py`, expanded brownfield assertion coverage, and Complete plan.
 
 ## Risks + recovery
 
@@ -50,8 +51,12 @@ N/A — CLI debt validation and `update-pr` plumbing only; no UI changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Line counts (all `<= 999`): `.hooks/debt_update.py` 889, `.hooks/debt_change.py` 999, `tests/test_debt_change.py` 826. Focused pytest: 131 passed across `test_debt_change.py`, `test_debt_update.py`, `test_join_debt.py`, `test_join_debt_edges.py`, `test_update_pr_refusal.py`, and `test_update_push_skip.py` (including full brownfield fixture with `.gitignore`, `appwrite.config.json`, `functions/api/lib/main.dart`, `README.md`, `.github/workflows/ci.yml`, `debt.record`, `stale_env_record`, `require_shrink`, and `judge_update`). Local gates: `check --base origin/develop --plan-stage Complete` (20/20 gates), `./security` (0 findings), `hook_work.py --base origin/develop`, `challenge --local`, and `pr-text` passed clean.
+E2E: N/A — Hard Eng CLI debt validation and `update-pr` plumbing verified on real temporary Git repositories via pytest.
+Real service: N/A — no external network service is called.
+AI calls: N/A — no AI call is added or changed.
+Retro: (1) `#1291` used a synthetic greenfield fixture with clean `.gitignore` and zero untouched-base `HE-ENV-CONFIG` findings, missing brownfield pre-debt repos whose untouched base files legitimately hold recordable `HE-ENV-CONFIG` debt → added `test_companion_env_fix_allows_untouched_base_env_debt` with full brownfield base findings (`.gitignore`, backend function env read, missing local-stack script/README/CI) and `stale_env_record` no-loop proof so this class cannot regress.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
