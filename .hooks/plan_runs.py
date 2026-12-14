@@ -184,8 +184,8 @@ def staging_skip_problem(plan: Path) -> str | None:
     )
 
 
-def staging_skip_check(root: Path, changed: set[str], records: bool = False) -> None:
-    """The full check refuses each changed plan whose user skip names a service with a test project, and with `records`, asked for Complete, each new `Real service: Passed` line with no run record; the quick check behind the Stop hook leaves both out."""
+def staging_skip_check(root: Path, changed: set[str]) -> None:
+    """The full check refuses each changed plan whose user skip names a service with a test project; the quick check behind the Stop hook leaves it out."""
     from plan_parent import changed_parents
     from plans import is_plan_path
 
@@ -193,20 +193,12 @@ def staging_skip_check(root: Path, changed: set[str], records: bool = False) -> 
         from plan_progress import required_ticks_only
 
         changed = changed - required_ticks_only(root, None, parents)
-    names = [
-        name
-        for name in sorted(changed)
-        if is_plan_path(Path(name)) and (root / name).is_file()
-    ]
     problems = [
         f"{name}: {problem}"
-        for name in names
+        for name in sorted(changed)
+        if is_plan_path(Path(name)) and (root / name).is_file()
         if (problem := staging_skip_problem(root / name)) is not None
     ]
-    if records:
-        from real_service import record_problems
-
-        problems += record_problems(root, names)
     if problems:
         raise ValueError("\n".join(problems))
 

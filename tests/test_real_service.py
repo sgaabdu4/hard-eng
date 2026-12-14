@@ -76,7 +76,7 @@ def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
     problem = record_problem(root, PLAN, base)
     assert problem is not None and problem.startswith(NO_RECORD)
     assert "the approved test account" in problem
-    assert record_problems(root, [PLAN]) == [problem]
+    assert record_problems(root, base) == [problem]
     record(root, "features/other/PLAN.md", head)
     git(root, "switch", "-qc", "elsewhere", base)
     (root / "note.txt").write_text("not on the branch\n")
