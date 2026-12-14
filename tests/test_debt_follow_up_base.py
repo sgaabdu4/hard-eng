@@ -41,7 +41,9 @@ def test_follow_up_rules_keep_the_push_base_while_debt_is_judged_from_the_branch
 
 
 def test_a_failed_release_check_on_a_follow_up_is_reported_with_the_rules(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     tip = follow_up(project)
     failed = mock.Mock(side_effect=ValueError("release check failed"))
@@ -56,5 +58,16 @@ def test_a_failed_release_check_on_a_follow_up_is_reported_with_the_rules(
     with pytest.raises(ValueError, match="release check failed"):
         debt.checked_rules(project, tip, False, True, None)
     monkeypatch.setattr(push_text, "waiting", mock.Mock(return_value=True))
+    capsys.readouterr()
     assert push_text.push_text_checks(project, tip) == 1
     assert rules.call_count == 2
+    shown = capsys.readouterr()
+    assert "release check failed" in shown.out + shown.err
+
+
+def test_a_failed_release_check_leaves_fixed_rule_lines_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = mock.Mock(side_effect=ValueError("release check failed"))
+    monkeypatch.setattr(debt_change, "resolved_update_base", failed)
+    assert debt_change.keeps_fixed_rules(project, "HEAD") is False
