@@ -162,87 +162,9 @@ def gitlab_mr_check_state(
     return "pending" if pending else "passing"
 
 
-_MANAGED_JOB_KEYS = {
-    "hard-eng-checks": frozenset(
-        (
-            "stage",
-            "image",
-            "tags",
-            "timeout",
-            "interruptible",
-            "variables",
-            "script",
-            "cache",
-            "artifacts",
-        )
-    ),
-    "hard-eng-tests": frozenset(
-        (
-            "stage",
-            "image",
-            "tags",
-            "timeout",
-            "interruptible",
-            "parallel",
-            "variables",
-            "script",
-            "cache",
-            "artifacts",
-        )
-    ),
-    "hard-eng": frozenset(
-        ("stage", "image", "tags", "timeout", "interruptible", "needs", "script")
-    ),
-}
-
-
-def _yaml_top_sections(text: str) -> dict[str, list[str]] | None:
-    sections: dict[str, list[str]] = {}
-    current: str | None = None
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if line.startswith((" ", "\t")):
-            if current is None:
-                return None
-            sections[current].append(line)
-            continue
-        if not stripped.endswith(":"):
-            return None
-        key = stripped[:-1].strip()
-        if not key or key in sections:
-            return None
-        current = key
-        sections[key] = []
-    return sections
-
-
-def _managed_job_keys(lines: list[str]) -> tuple[dict[str, str], list[str]] | None:
-    keys: dict[str, str] = {}
-    needs: list[str] = []
-    current = ""
-    for line in lines:
-        if line.startswith("\t") or (
-            line.startswith(" ") and not line.startswith("  ")
-        ):
-            return None
-        if not line.startswith("   "):
-            name, sep, value = line[2:].partition(":")
-            key = name.strip()
-            if not sep or not key or key in keys:
-                return None
-            keys[key] = value.strip()
-            current = key
-            continue
-        if current == "needs":
-            if not line.startswith("    - ") or line.startswith("    -  "):
-                return None
-            item = line[6:].strip()
-            if not item or ":" in item:
-                return None
-            needs.append(item)
-    return keys, needs
+_FORBIDDEN_SHARD_KEYS = frozenset(
+    ("rules", "when", "only", "except", "allow_failure", "extends")
+)
 
 
 def gitlab_sharded_hard_eng_prereqs(
@@ -250,7 +172,12 @@ def gitlab_sharded_hard_eng_prereqs(
 ) -> tuple[frozenset[str], frozenset[str]] | None:
     """Prerequisite and allowed pipeline job names for the managed sharded `hard-eng` aggregate job in `tree`, or None unless proven from a managed sharded `.gitlab-ci.yml` and `hard-eng.gates.json`."""
     from gate_config import parse_config
-    from gitlab_ci import GITLAB_CI_FILE, GITLAB_GLOBAL_KEYS, GITLAB_MANAGED_MARKER
+    from gitlab_ci import (
+        GITLAB_CI_FILE,
+        GITLAB_GLOBAL_KEYS,
+        GITLAB_MANAGED_MARKER,
+        _parse_pipeline,
+    )
     from shards import shard_count
 
     ci_path = tree / GITLAB_CI_FILE
@@ -270,27 +197,26 @@ def gitlab_sharded_hard_eng_prereqs(
     )
     if shards < 2:
         return None
-    sections = _yaml_top_sections(text)
-    if (
-        sections is None
-        or "default" in sections
-        or "include" in sections
-        or not set(_MANAGED_JOB_KEYS) <= set(sections)
-    ):
+    try:
+        data = _parse_pipeline(text)
+    except (ImportError, TypeError, ValueError):
         return None
-    parsed: dict[str, tuple[dict[str, str], list[str]]] = {}
-    for job_name, allowed in _MANAGED_JOB_KEYS.items():
-        info = _managed_job_keys(sections[job_name])
-        if info is None or not set(info[0]) <= allowed:
+    if "default" in data or "include" in data:
+        return None
+    managed = ("hard-eng-checks", "hard-eng-tests", "hard-eng")
+    jobs: dict[str, dict[object, object]] = {}
+    for name in managed:
+        raw = data.get(name)
+        if not isinstance(raw, dict) or (_FORBIDDEN_SHARD_KEYS & set(raw)):
             return None
-        parsed[job_name] = info
-    if parsed["hard-eng-tests"][0].get("parallel") != str(shards):
-        return None
-    merge_keys, merge_needs = parsed["hard-eng"]
-    if merge_keys.get("needs") != "" or merge_needs != [
-        "hard-eng-checks",
-        "hard-eng-tests",
-    ]:
+        jobs[name] = raw
+    if (
+        "needs" in jobs["hard-eng-checks"]
+        or "needs" in jobs["hard-eng-tests"]
+        or jobs["hard-eng-tests"].get("parallel") != shards
+        or isinstance(jobs["hard-eng-tests"].get("parallel"), bool)
+        or jobs["hard-eng"].get("needs") != ["hard-eng-checks", "hard-eng-tests"]
+    ):
         return None
     prereqs = frozenset(
         {
@@ -300,8 +226,12 @@ def gitlab_sharded_hard_eng_prereqs(
     )
     extra_jobs = {
         key
-        for key in sections
-        if key not in GITLAB_GLOBAL_KEYS and key not in _MANAGED_JOB_KEYS
+        for key, value in data.items()
+        if isinstance(key, str)
+        and not key.startswith(".")
+        and key not in GITLAB_GLOBAL_KEYS
+        and key not in managed
+        and isinstance(value, dict)
     }
     return prereqs, prereqs | {"hard-eng"} | extra_jobs
 

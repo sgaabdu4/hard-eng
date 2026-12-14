@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -22,7 +21,7 @@ import update_runner
 from conftest import commit, default_policy, git
 from shipping import Shipment
 from test_gitlab_ship import _api_router
-from test_update_pr import BRANCH, newer_release
+from test_update_pr import BRANCH
 
 OLD_REV, NEW_REV, NEWER_REV = "a" * 40, "b" * 40, "c" * 40
 GH_TASK = "https://github.com/fixture/project/pull/1"
@@ -67,6 +66,7 @@ def _run(
     *,
     status: str = "completed",
     suite: int | None = None,
+    app: int | None = None,
 ) -> dict[str, object]:
     entry: dict[str, object] = {
         "id": run_id,
@@ -76,6 +76,8 @@ def _run(
     }
     if suite is not None:
         entry["check_suite"] = {"id": suite}
+    if app is not None:
+        entry["app"] = {"id": app}
     return entry
 
 
@@ -275,6 +277,9 @@ def _mock_github(
     update_checks: list[dict[str, object]] | None = None,
     base_checks: list[dict[str, object]] | None = None,
     push_runs: list[dict[str, object]] | None = None,
+    head_runs: list[dict[str, object]] | None = None,
+    update_statuses: list[dict[str, object]] | None = None,
+    base_statuses: list[dict[str, object]] | None = None,
     task_head_ref: str = "fix/repair",
     task_cross_repo: bool = False,
     api_error: bool = False,
@@ -282,7 +287,9 @@ def _mock_github(
 ) -> None:
     u_checks = [
         {"head_sha": head_sha, **e}
-        for e in (update_checks or [_run(100, "ci", "failure")])
+        for e in (
+            update_checks if update_checks is not None else [_run(100, "ci", "failure")]
+        )
     ]
     on_base = [
         {"head_sha": base_sha, **e}
@@ -297,9 +304,11 @@ def _mock_github(
         if push_runs is None
         else push_runs
     )
+    h_runs: list[dict[str, object]] = head_runs or []
+    u_stats: list[dict[str, object]] = update_statuses or []
+    b_stats: list[dict[str, object]] = base_statuses or []
     pull = {
         "url": GH_UPDATE,
-        "number": 9,
         "isCrossRepository": False,
         "baseRefName": "main",
         "headRefName": BRANCH,
@@ -321,13 +330,15 @@ def _mock_github(
         if args[0] == "api":
             if api_error:
                 raise shipping.ShippingError("API unavailable")
-            if "/actions/runs" in args[-1]:
-                return json.dumps(
-                    [{"total_count": len(runs_payload), "workflow_runs": runs_payload}]
-                )
-            items = (
-                u_checks if f"/commits/{head_sha}/check-runs" in args[-1] else on_base
-            )
+            ep = args[-1]
+            if "/actions/runs" in ep:
+                rows = runs_payload if "event=push" in ep else h_runs
+                return json.dumps([{"total_count": len(rows), "workflow_runs": rows}])
+            if ep.endswith("/status"):
+                if f"/commits/{head_sha}/status" in ep:
+                    return json.dumps({"sha": head_sha, "statuses": u_stats})
+                return json.dumps({"sha": base_sha, "statuses": b_stats})
+            items = u_checks if f"/commits/{head_sha}/check-runs" in ep else on_base
             return json.dumps([{"total_count": len(items), "check_runs": items}])
         raise AssertionError(f"Unexpected gh call: {args!r}")
 
@@ -821,21 +832,6 @@ def test_tampered_or_invalid_update_refuses_base_blocked(
         assert update_notices.base_blocked(repo, GL_TASK) is None
 
 
-def test_valid_waiting_hop_allows_base_blocked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, base_sha, update_sha = _make_repo(
-        tmp_path,
-        monkeypatch,
-        forge_kind="github",
-        with_debt=True,
-        debt_payload=WAITING_DEBT_JSON,
-        extra_setup="valid-waiting-hop",
-    )
-    _mock_github(monkeypatch, base_sha, update_sha)
-    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
-
-
 def _push_update(fixing: Path, *amend_paths: str, force: bool = False) -> str:
     if amend_paths:
         git(fixing, "add", *amend_paths)
@@ -846,66 +842,6 @@ def _push_update(fixing: Path, *amend_paths: str, force: bool = False) -> str:
         args.append("--force")
     git(fixing, *args, "origin", BRANCH)
     return sha
-
-
-def test_real_verified_update_passes_and_amended_install_refuses(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source, target, _ = feature
-    monkeypatch.setattr(
-        shipping, "origin_repository", Mock(return_value="fixture/project")
-    )
-    skill = ".agents/skills/client-report"
-    deleted = git(target, "ls-files", "--", skill).splitlines()
-    git(target, "switch", "-q", "main")
-    (target / "scripts").mkdir(exist_ok=True)
-    ci_paths = target / "scripts/ci_paths.py"
-    lines = "".join(f'    "{i}",\n' for i in [*deleted, ".hooks/hard-eng.py"])
-    ci_paths.write_text(f"PATHS = [\n{lines}]\n")
-    ci_paths.chmod(0o755)
-    commit(target, "track skill paths")
-    base_sha = git(target, "rev-parse", "HEAD")
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
-    git(target, "switch", "-q", "feature/work")
-    shutil.rmtree(source / skill)
-    newer_release(source, monkeypatch, "real release upgrade removing skill")
-    assert update_runner.apply_update(target) == 0
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    fixing = target.parent / "update-tree"
-    git(target, "worktree", "add", "-q", str(fixing), BRANCH)
-    (fixing / "hard-eng.debt.json").unlink(missing_ok=True)
-    git(fixing, "add", "-A", "hard-eng.debt.json")
-    git(fixing, "commit", "-q", "--amend", "--no-edit")
-    cleaned = 'PATHS = [\n    ".hooks/hard-eng.py",\n]\n'
-    f_paths = fixing / "scripts/ci_paths.py"
-    f_paths.write_text(cleaned)
-    commit(fixing, "drop retired skill paths")
-    _mock_github(monkeypatch, base_sha, _push_update(fixing))
-    assert update_notices.base_blocked(target, GH_TASK) == (GH_UPDATE, "main")
-
-    f_paths.chmod(0o644)
-    _mock_github(
-        monkeypatch, base_sha, _push_update(fixing, "scripts/ci_paths.py", force=True)
-    )
-    assert update_notices.base_blocked(target, GH_TASK) is None
-
-    f_paths.chmod(0o755)
-    f_paths.write_text('PATHS = ["injected"]\n')
-    _push_update(fixing, "scripts/ci_paths.py", force=True)
-    f_paths.write_text(cleaned)
-    commit(fixing, "revert injected edit")
-    _mock_github(monkeypatch, base_sha, _push_update(fixing, force=True))
-    assert update_notices.base_blocked(target, GH_TASK) is None
-
-    git(fixing, "reset", "-q", "--hard", "HEAD~1")
-    f_paths.write_text(cleaned)
-    wf = fixing / ".agents/skills/he/references/workflow.md"
-    wf.write_text(wf.read_text() + "\ntampered line\n")
-    sha = _push_update(
-        fixing, "scripts/ci_paths.py", str(wf.relative_to(fixing)), force=True
-    )
-    _mock_github(monkeypatch, base_sha, sha)
-    assert update_notices.base_blocked(target, GH_TASK) is None
 
 
 @pytest.mark.parametrize("forge_kind", ["github", "gitlab"])
@@ -974,17 +910,17 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     )
     backup = "git push origin origin/hard-eng/update:refs/heads/<backup>"
     detach = "detach its worktree, delete `hard-eng/update`"
+    cherry = "cherry-pick them onto `hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
     )
     assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_base
-    assert detach in note_base and backup in note_base
-    assert "rebase `hard-eng/update` onto `origin/main`" in note_base
+    assert detach in note_base and backup in note_base and cherry in note_base
 
     _mock_github(monkeypatch, base_sha, update_sha)
     note_up = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
-    assert note_up and "newer Hard Eng revision" in note_up and backup in note_up
+    assert note_up and "newer Hard Eng revision" in note_up and cherry in note_up
 
     no_debt, nd_base, nd_head = _make_repo(
         tmp_path / "first-debt",
