@@ -30,11 +30,9 @@ VIEW_SCRIPT = (
     " const spun = new Set(document.getAnimations().filter((run) => run.playState === 'running'"
     " && run.effect && run.effect.getComputedTiming().iterations === Infinity).map((run) => run.effect.target));"
     " const seen = document.body ? all(document.body) : [];"
-    " const path = (el) => { const parts = []; for (let node = el; node.parentNode; ) {"
-    " const parent = node.parentNode; parts.push(`${node.localName}:${[...parent.children].indexOf(node)}`);"
-    " node = parent instanceof ShadowRoot ? parent.host : parent; } return parts.reverse().join('>'); };"
+    " const name = (el) => [el.localName, el.id, ...['role', 'aria-label', 'class'].map((key) => el.getAttribute(key))].join('|');"
     " const roots = [document.documentElement, document.body].filter(Boolean);"
-    f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(path);"
+    f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(name);"
     " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
 )
 VIEW = VIEW_SCRIPT.replace(
