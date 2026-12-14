@@ -566,77 +566,48 @@ def judge_update(
     return 0
 
 
-STALE_ENV_CHECK = """
+LOAD_CHECK = """
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import debt_update
-check = getattr(debt_update, "stale_env_record", None)
-if check is None:
-    sys.exit(0)
-sys.exit(2 if check(Path(sys.argv[2]), sys.argv[3], sys.stdin.read(), sys.argv[4]) else 0)
+import debt
+from gate_config import load_groups
+try:
+    load_groups(Path(sys.argv[2]))
+    debt.load(Path(sys.argv[2]))
+except (OSError, ValueError, TypeError, KeyError) as error:
+    sys.exit(str(error))
+if len(sys.argv) > 3:
+    from debt_update import stale_env_record
+    if stale_env_record(Path(sys.argv[3]), sys.argv[4], sys.stdin.read(), sys.argv[5]):
+        sys.exit(2)
 """
 
 
-def _run_stale_env_check(
-    tree: Path, root: Path, branch: str, text: str, base: str
-) -> bool | None:
-    if not (tree / ".hooks/debt_update.py").is_file():
-        return stale_env_record(root, branch, text, base)
+def load_tip(
+    tree: Path, stale: tuple[Path, str, str, str] | None = None
+) -> tuple[str | None, bool]:
+    """Run the candidate release's load check, plus its `stale_env_record` when `stale` is given."""
     from tool_setup import yaml_python
 
-    try:
-        done = subprocess.run(
-            yaml_python(
-                "-I",
-                "-c",
-                STALE_ENV_CHECK,
-                str(tree / ".hooks"),
-                str(root),
-                branch,
-                base,
-            ),
-            cwd=tree,
-            input=text,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-    except subprocess.TimeoutExpired:
-        print(
-            f"Checking whether {DEBT_FILE} on {branch} needs a rescan timed out; it was not pushed."
-        )
-        return None
-    if done.returncode in {0, 2}:
-        return done.returncode == 2
-    shown = (done.stderr or done.stdout).strip()
-    if shown.startswith("Traceback"):
-        shown = shown.splitlines()[-1]
-    print(
-        f"Checking whether {DEBT_FILE} on {branch} needs a rescan failed "
-        f"({shown or f'exit {done.returncode}'}); it was not pushed."
+    extra = [str(stale[0]), stale[1], stale[3]] if stale else []
+    result = subprocess.run(
+        yaml_python("-I", "-c", LOAD_CHECK, str(tree / ".hooks"), str(tree), *extra),
+        cwd=tree,
+        input=stale[2] if stale else None,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
     )
-    return None
-
-
-def needs_env_rescan(
-    root: Path,
-    branch: str,
-    text: str,
-    base: str | None,
-    worktree: Path | None,
-    dirty: bool,
-) -> bool | None:
-    """Run the candidate release's `stale_env_record` on `branch`; None when the check errored."""
-    if base is None or '"HE-ENV-CONFIG"' not in text:
-        return False
-    if worktree is not None and not dirty:
-        return _run_stale_env_check(worktree, root, branch, text, base)
-    from debt_rules import _base_tree
-
-    with _base_tree(root, branch) as probe:
-        return _run_stale_env_check(probe, root, branch, text, base)
+    if result.returncode == 2 and stale and not result.stderr:
+        return None, True
+    if result.returncode:
+        shown = result.stderr.strip()
+        if shown.startswith("Traceback"):
+            shown = shown.splitlines()[-1]
+        return shown or f"exit {result.returncode}", False
+    return None, False
 
 
 def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
