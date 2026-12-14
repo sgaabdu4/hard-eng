@@ -454,3 +454,31 @@ def split_outside(line: str) -> list[str]:
             parts.append(line[start:index])
             start = index + 1
     return [*parts, line[start:]]
+
+
+def shell_code(
+    line: str, quote: str | None, sub: list[str | None]
+) -> tuple[str, set[int], str | None]:
+    """The line before any comment, its quoted positions and the quote still open."""
+    code, quoted, escaped, dollar = "", set(), False, False
+    for i, ch in enumerate(line):
+        if quote is None and ch == "#" and (not code or code[-1] in " \t;|&\n()"):
+            break
+        prev, dollar = dollar, False
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif prev and ch == "(" and line[i : i + 2] != "((":
+            sub.append(quote)
+            quote = None
+        elif sub and quote is None and ch in "()":
+            quote = sub.pop() if ch == ")" else (sub.append(None) or None)
+        elif ch in "\"'" and quote in {None, ch}:
+            quote = None if quote else ch
+        elif ch == "$" and quote != "'":
+            dollar = True
+        if quote is not None:
+            quoted.add(len(code))
+        code += ch
+    return code, quoted, quote

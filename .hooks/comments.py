@@ -23,6 +23,7 @@ from source_scan import (
     SLASH,
     comment_spans,
     literal_free_lines,
+    shell_code,
     string_end,
 )
 from workflow_blocking import hard_eng_workflow, workflow_hits
@@ -147,34 +148,6 @@ def slash_comment_lines(
             for number, part in enumerate(parts, line):
                 found[number] = f"{found[number]} {part}" if number in found else part
     return found
-
-
-def shell_code(
-    line: str, quote: str | None, sub: list[str | None]
-) -> tuple[str, set[int], str | None]:
-    """The line before any comment, its quoted positions and the quote still open."""
-    code, quoted, escaped, dollar = "", set(), False, False
-    for i, ch in enumerate(line):
-        if quote is None and ch == "#" and (not code or code[-1] in " \t;|&\n()"):
-            break
-        prev, dollar = dollar, False
-        if escaped:
-            escaped = False
-        elif ch == "\\" and quote != "'":
-            escaped = True
-        elif prev and ch == "(" and line[i : i + 2] != "((":
-            sub.append(quote)
-            quote = None
-        elif sub and quote is None and ch in "()":
-            quote = sub.pop() if ch == ")" else (sub.append(None) or None)
-        elif ch in "\"'" and quote in {None, ch}:
-            quote = None if quote else ch
-        elif ch == "$" and quote != "'":
-            dollar = True
-        if quote is not None:
-            quoted.add(len(code))
-        code += ch
-    return code, quoted, quote
 
 
 def hash_comment_lines(lines: list[str], trailing: bool = False) -> dict[int, str]:
