@@ -104,6 +104,7 @@ ROUND11_CASES: list[tuple[str, dict[str, str], bool, str]] = [
     (
         "ok-make-browser-tests-does-not-load-hosted-playwright-config",
         {
+            "Makefile": "browser-tests:\n\tpytest tests/browser\n",
             "playwright.config.ts": (
                 'export default { use: { baseURL: "https://qa.example.test" } };\n'
             ),
@@ -402,6 +403,266 @@ ROUND11_CASES: list[tuple[str, dict[str, str], bool, str]] = [
         },
         False,
         "session",
+    ),
+    (
+        "ok-local-cypress-cli-override-then-local-playwright-ignores-hosted-cypress-config",
+        {
+            "cypress.config.ts": (
+                'export default { e2e: { baseUrl: "https://staging.example.test" } };\n'
+            ),
+            "playwright.config.ts": (
+                'export default { use: { baseURL: process.env.E2E_URL ?? "http://localhost:3000" } };\n'
+            ),
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          npx cypress run --config baseUrl=http://localhost:3000\n"
+                "          npx playwright test\n"
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        "fail-npm-prefix-local-cypress-then-root-hosted-playwright",
+        {
+            "apps/web/package.json": (
+                '{"scripts":{"browser:local":"cypress run --config baseUrl=http://localhost:${E2E_PORT:-3000}"}}\n'
+            ),
+            "playwright.config.ts": (
+                'export default { use: { baseURL: "https://staging.example.test" } };\n'
+            ),
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          npm --prefix apps/web run browser:local\n"
+                "          npx playwright test\n"
+            ),
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "fail-explicit-local-cypress-config-then-default-hosted-playwright",
+        {
+            "cypress.local.config.ts": (
+                'export default { e2e: { baseUrl: process.env.E2E_URL ?? "http://localhost:3000" } };\n'
+            ),
+            "playwright.config.ts": (
+                'export default { use: { baseURL: "https://staging.example.test" } };\n'
+            ),
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          npx cypress run --config-file cypress.local.config.ts\n"
+                "          npx playwright test\n"
+            ),
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "fail-make-browser-tests-running-playwright-loads-hosted-config",
+        {
+            "Makefile": "browser-tests:\n\tnpx playwright test\n",
+            "playwright.config.ts": (
+                'export default { use: { baseURL: "https://qa.example.test" } };\n'
+            ),
+            ".github/workflows/browser.yml": (
+                "jobs:\n  browser:\n    steps:\n      - run: make browser-tests\n"
+            ),
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "fail-local-stack-then-pinned-playwright-with-staging-env",
+        {
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    env:\n"
+                "      E2E_BASE_URL: https://staging.example.test\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          scripts/local-stack.sh e2e\n"
+                "          npx playwright@1.51.1 test\n"
+            )
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "fail-camel-case-browser-launcher-after-cleanup",
+        {
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    env:\n"
+                "      E2E_BASE_URL: https://staging.example.test\n"
+                "    steps:\n"
+                "      - run: npx playwright test\n"
+                "      - if: always()\n"
+                "        run: python3 .hooks/hard-eng.py e2e-cleanup\n"
+                "      - run: node scripts/runBrowserTests.js\n"
+            )
+        },
+        False,
+        r"always\(\)",
+    ),
+    (
+        "ok-standalone-run-id-reassign-matches-in-test-and-cleanup",
+        {
+            ".github/workflows/e2e.yml": (
+                "jobs:\n"
+                "  e2e:\n"
+                "    env:\n"
+                "      E2E_BASE_URL: https://staging.example.test\n"
+                "      HARD_ENG_E2E_RUN_ID: staff-42\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          HARD_ENG_E2E_RUN_ID=qa-42\n"
+                "          npx playwright test\n"
+                "      - if: always()\n"
+                "        run: |\n"
+                "          HARD_ENG_E2E_RUN_ID=qa-42\n"
+                "          python3 .hooks/hard-eng.py e2e-cleanup\n"
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        "fail-workflow-e2e-job-test-release-script-fixed-port",
+        {
+            ".github/workflows/e2e.yml": (
+                "jobs:\n  e2e:\n    steps:\n      - run: bash scripts/test-release.sh\n"
+            ),
+            "scripts/test-release.sh": "vite --port 4173 &\nnpx playwright test\n",
+        },
+        False,
+        "E2E-PORTS",
+    ),
+    (
+        "ok-testmatch-scoped-to-testdir-skips-unit-tests-pkill",
+        {
+            "playwright.config.ts": (
+                'export default { testDir: "./e2e", testMatch: "**/*.spec.ts" };\n'
+            ),
+            "tests/teardown_cmd.spec.ts": (
+                'expect(buildKillCmd()).toBe("pkill -f vite");\n'
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        "ok-baseurl-ternary-validates-env-var-with-trim",
+        {
+            "playwright.config.ts": (
+                "export default {\n"
+                "  use: {\n"
+                '    baseURL: process.env.E2E_BASE_URL && process.env.E2E_BASE_URL.trim() ? process.env.E2E_BASE_URL.trim() : "http://localhost:3000",\n'
+                "  },\n"
+                "};\n"
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        "ok-multiline-webserver-port-ternary-validates-env-var",
+        {
+            "playwright.config.ts": (
+                "export default {\n"
+                "  webServer: {\n"
+                '    command: "npm run preview -- --port ${E2E_PORT:-4173}",\n'
+                "    port: process.env.E2E_PORT && process.env.E2E_PORT.trim()\n"
+                "      ? Number(process.env.E2E_PORT)\n"
+                "      : 4173,\n"
+                "  },\n"
+                "};\n"
+            )
+        },
+        True,
+        "",
+    ),
+    (
+        "fail-cypress-options-quoted-method-and-url-keys",
+        {
+            "cypress/e2e/session_quoted_keys.cy.ts": (
+                'cy.visit("https://staging.example.test");\n'
+                'cy.request({ "method": "POST", "url": "/api/sessions/revoke" });\n'
+            )
+        },
+        False,
+        "session",
+    ),
+    (
+        "fail-cypress-options-template-url-with-inner-quotes",
+        {
+            "cypress/e2e/session_template_inner_quote.cy.ts": (
+                'cy.visit("https://staging.example.test");\n'
+                'cy.request({ method: "POST", url: `${Cypress.env("AUTH_API_URL")}/api/sessions/revoke` });\n'
+            )
+        },
+        False,
+        "session",
+    ),
+    (
+        "ok-fixture-post-yield-write-covered-by-dependency-teardown",
+        {
+            "e2e/conftest.py": (
+                "import pytest\n\n"
+                "@pytest.fixture\n"
+                "def base_role():\n"
+                "    yield\n"
+                '    auth.set_role("staff", "original")\n\n'
+                "@pytest.fixture\n"
+                "def approver_role(base_role):\n"
+                '    auth.set_role("staff", "approver")\n'
+                "    yield\n"
+                '    auth.set_role("staff", "member")\n'
+            ),
+            "e2e/test_role.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def test_approver(page: Page, approver_role) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+            ),
+        },
+        True,
+        "",
+    ),
+    (
+        "ok-explicit-request-for-autouse-fixture-beside-regular-fixture",
+        {
+            "e2e/conftest.py": (
+                "import pytest\n\n"
+                "@pytest.fixture(autouse=True)\n"
+                "def admin_account():\n"
+                '    yield "admin"\n'
+                '    auth.update_password("admin", "admin-orig")\n\n'
+                "@pytest.fixture\n"
+                "def staff_account():\n"
+                '    yield "staff"\n'
+                '    auth.update_password("staff", "staff-orig")\n'
+            ),
+            "e2e/test_accounts.py": (
+                "from playwright.sync_api import Page\n\n"
+                "def test_both_passwords(page: Page, admin_account, staff_account) -> None:\n"
+                '    page.goto("https://staging.example.test")\n'
+                '    auth.update_password(admin_account, "admin-temp")\n'
+                '    auth.update_password(staff_account, "staff-temp")\n'
+            ),
+        },
+        True,
+        "",
     ),
 ]
 
