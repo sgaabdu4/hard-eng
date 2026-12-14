@@ -158,6 +158,27 @@ def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -
         ],
         SOURCE,
     ) == [lm]
+    twin = lm.replace("language-model", "prompt-api")
+    for read, result in (
+        (f"sed -n '1,400p' {lm} {twin}", lm_text),
+        (f"rg -n -A 20 Gemini {lm} {twin}", prefixed),
+    ):
+        assert rule_files_read([Action("command", read, True, "", result)], SOURCE) == (
+            [] if result == lm_text else [lm]
+        )
+    other = lm.replace("language-model", "language-detection")
+    assert rule_files_read(
+        [
+            Action(
+                "command",
+                f"sed -n '1,400p' {lm}; sed -n '1,400p' {other}",
+                True,
+                "",
+                lm_text + (SOURCE / other).read_text(),
+            )
+        ],
+        SOURCE,
+    ) == sorted([lm, other])
 
 
 @pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
