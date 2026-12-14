@@ -762,10 +762,7 @@ def _assert_clean_linked_snapshot_work(
         ).read_text() == "const other = 1;\n"
         assert (snap / "lib/rel_alias.dart").is_symlink()
     assert git_spy.call_count == 2
-    hook.write_text('#!/bin/sh\nln -sf main.dart "$PWD/lib/hook_rel.dart"\n')
-    with ship_actions.snapshot(linked, other_rev, env) as snap:
-        assert (snap / "lib/hook_rel.dart").is_symlink()
-    hook.write_text("#!/bin/sh\nexit 0\n")
+    _assert_relative_hook_skips_worktrees(linked, other_rev, hook, env)
     git_spy.reset_mock()
     _write_tree(
         linked,
@@ -812,6 +809,15 @@ def _assert_clean_linked_snapshot_work(
     sub_rev = commit(linked, "add submodule with dart symlink")
     with ship_actions.snapshot(linked, sub_rev, env) as snap:
         assert (snap / "vendor/sub/lib/alias.dart").is_symlink()
+
+
+def _assert_relative_hook_skips_worktrees(
+    linked: Path, rev: str, hook: Path, env: dict[str, str]
+) -> None:
+    hook.write_text('#!/bin/sh\nln -sf main.dart "$PWD/lib/hook_rel.dart"\n')
+    with ship_actions.snapshot(linked, rev, env) as snap:
+        assert (snap / "lib/hook_rel.dart").is_symlink()
+    hook.write_text("#!/bin/sh\nexit 0\n")
 
 
 def _assert_regular_dart(
