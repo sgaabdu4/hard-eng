@@ -15,6 +15,9 @@ import gate_config
 import pytest
 import shipping
 import whole_project
+from test_debt_schedule import project
+
+__all__ = ["project"]
 
 SENTRY_DSN = (
     "https://0123456789abcdef0123456789abcdef@o123456.ingest.sentry.io/4504000000000000"
@@ -830,3 +833,165 @@ def test_quick_check_still_refuses_new_env_reads_unrecorded_hits_and_secrets_wit
     subprocess.run(["git", "add", "-f", ".env.local"], cwd=tmp_path, check=True)
     with pytest.raises(ValueError, match="must stay untracked"):
         comments.validate_rules(tmp_path, base, full=False)
+
+
+def test_existing_debt_env_blocks_new_hardcoded_url_on_untouched_source(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest import mock
+
+    import debt
+    import debt_update
+    import env_config_values
+    import test_update_pr_refusal as upr
+    from conftest import commit, git
+    from test_debt_schedule import updated
+
+    upr.setup_deploy_predebt(project)
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    (project / "src").mkdir(exist_ok=True)
+    (project / "src/api.py").write_text('API_URL = "https://api.example.com/v1"\n')
+    (project / debt.DEBT_FILE).write_text(upr.debt_json([(12, 0)]))
+    main = commit(project, "base with existing hardcoded URL")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "b" * 40)
+    (project / debt.DEBT_FILE).write_text(upr.debt_json([(12, 0)]))
+    commit(project, "Update Hard Eng")
+    local, prod_old, prod_new = (
+        '{"apiUrl": "http://localhost:3000", "sentry": {"dsn": null, "environment": "local"}}\n',
+        '{"apiUrl": "https://api.example.com/v1", "sentry": {"dsn": "https://abc@o1.ingest.sentry.io/42", "environment": "production"}}\n',
+        '{"apiUrl": "https://next.example.com/v1", "sentry": {"dsn": "https://abc@o1.ingest.sentry.io/42", "environment": "production"}}\n',
+    )
+    upr.write_env_plan(project, local, prod_old)
+    commit(project, "Copy base hardcoded URL into companion env JSON")
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            env_config_values,
+            "load_base_envs",
+            mock.Mock(side_effect=AssertionError("read base envs without suppression")),
+        )
+        with pytest.raises(ValueError, match="src/api.py:1 hard-codes apiUrl"):
+            debt.checked_rules(project, main, False, True, None)
+    assert upr.record_env_lint(project)[0] == 0
+    rec = debt.load_record(project)
+    assert rec is not None and "HE-ENV-CONFIG" in rec.rules
+    assert rec.schedules[0] == (12, 1)
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt.require_shrink(project, main, full=True)
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt_update.judge_update(project, main, ([upr.ENV_LINT], []), (set(), {}))
+    git(project, "switch", "-qf", "main")
+    git(project, "branch", "-D", "hard-eng/update")
+    (project / "src/api.py").write_text(
+        'OLD_URL = "https://api.example.com/v1"\nNEW_URL = "https://next.example.com/v1"\n'
+    )
+    upr.write_env_plan(project, local, prod_old)
+    hit = "src/api.py:N hard-codes apiUrl from environments/production.json; read it from the config owner"
+    shift_debt = upr.debt_json([(13, 0)], extra_rules={"HE-ENV-CONFIG": {hit: 1}})
+    (project / debt.DEBT_FILE).write_text(shift_debt)
+    shift_base = commit(project, "base with recorded hardcoded URL on line 1")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "b" * 40)
+    (project / debt.DEBT_FILE).write_text(shift_debt)
+    commit(project, "Update Hard Eng")
+    upr.write_env_plan(project, local, prod_new)
+    commit(project, "Shift hardcoded URL finding from line 1 to line 2")
+    with pytest.raises(ValueError, match="src/api.py:2 hard-codes apiUrl"):
+        debt.checked_rules(project, shift_base, False, True, None)
+
+
+def test_existing_debt_env_blocks_waiting_base_unchanged_gate_and_sole_delete(
+    project: Path,
+) -> None:
+    import debt
+    import debt_update
+    from conftest import commit, git
+    from gate_config import Group
+    from test_debt_schedule import updated
+    from test_update_pr_refusal import debt_json, setup_deploy_predebt, write_env_plan
+
+    setup_deploy_predebt(project)
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    env_gate: Group = {
+        "path": ".",
+        "checks": [
+            {
+                "name": "env-lint",
+                "role": "lint",
+                "command": ["ruff", "check", "environments"],
+            }
+        ],
+    }
+    gates_doc = json.loads((project / "hard-eng.gates.json").read_text())
+    gates_doc["shared"] = [env_gate["checks"][0]]
+    (project / "hard-eng.gates.json").write_text(json.dumps(gates_doc))
+    (project / debt.DEBT_FILE).write_text(debt_json([(12, 0)], 0, pending="main"))
+    waiting_base = commit(project, "base holding waiting mark and env-scoped lint gate")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "b" * 40)
+    commit(project, "Update Hard Eng")
+    write_env_plan(project)
+    commit(project, "Add clean environment configs")
+    env_found = {"./env-lint": "environments/local.json:1:1: E1 bad\n"}
+    assert debt_update.update_run(project, [env_gate], waiting_base) == []
+    assert debt.record(project, [env_gate], {"./env-lint"}, env_found, update=True) == 0
+    kept = debt.load_record(project)
+    assert kept is not None and "./env-lint" not in kept.gates
+    smuggled = json.loads((project / debt.DEBT_FILE).read_text())
+    smuggled["gates"] = {"./env-lint": {"environments/local.json:N:N: EN bad": 1}}
+    smuggled["schedules"] = [{"total": 12, "prs": 0}, {"total": 1, "prs": 0}]
+    (project / debt.DEBT_FILE).write_text(json.dumps(smuggled))
+    with pytest.raises(ValueError, match="did not change"):
+        debt.require_shrink(project, waiting_base, full=True)
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt_update.judge_update(
+            project, waiting_base, ([env_gate], [env_gate]), ({"./env-lint"}, env_found)
+        )
+    git(project, "switch", "-qf", "main")
+    git(project, "branch", "-D", "hard-eng/update")
+    (project / "codemagic.yaml").unlink()
+    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    sole_text = debt_json([(1, 0)], 1, include_marker=False)
+    (project / debt.DEBT_FILE).write_text(sole_text)
+    sole_base = commit(project, "base holding sole debt for deletion check")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project, "b" * 40)
+    (project / debt.DEBT_FILE).unlink()
+    commit(project, "Sole update deletes base debt file")
+    with pytest.raises(ValueError, match="keeps each schedule"):
+        debt_update.judge_update(project, sole_base, ([], []), (set(), {}))
+
+
+def assert_existing_debt_non_env_refused(
+    project: Path, main: str, env_tip: str, recorded_tip: str
+) -> None:
+    import debt
+    from conftest import commit, git
+    from test_update_pr_refusal import debt_json
+
+    schema = '{"type": "object"}\n'
+    for reset_to, rel, body, match in (
+        (recorded_tip, "lib/app.dart", "void main() {}\n", "at most 10 lines"),
+        (recorded_tip, "environments/env.schema.json", schema, "at most 10 lines"),
+        (f"{env_tip}~1", "environments/env.schema.json", schema, "HE-DEBT-SHRINK-ONLY"),
+        (
+            f"{env_tip}~1",
+            "features/plan-only/PLAN.md",
+            "# Plan\n\nStatus: Complete\n",
+            "HE-DEBT-SHRINK-ONLY",
+        ),
+    ):
+        git(project, "reset", "--hard", "-q", reset_to)
+        path = project / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        commit(project, f"add {rel}")
+        assert debt.judged_update(project, main) is False
+        with pytest.raises(ValueError, match=match):
+            debt.require_shrink(project, main, full=True)
+    (project / debt.DEBT_FILE).write_text(debt_json([(12, 0)], pending="main"))
+    debt.require_shrink(project, main, full=False)
