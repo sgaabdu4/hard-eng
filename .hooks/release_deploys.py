@@ -266,10 +266,9 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
         picks, skips = chosen(child(job, "environment"), release)
         results = [judged(own, release), picks]
         gates = [own]
-        if not runs_after_a_skip(own):
-            gates += [
-                inline(child(child(jobs, n), "if")) for n in listed(child(job, "needs"))
-            ]
+        needed = listed(child(job, "needs"))
+        if needed and not runs_after_a_skip(own):
+            gates += [inline(child(child(jobs, n), "if")) for n in needed]
             results += [judged(gate, release) for gate in gates[1:]]
         reach = [
             w for w in reached if w != "a pull request" or not push_only(gates, events)
@@ -282,7 +281,7 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
 
 def runs_after_a_skip(condition: str) -> bool:
     """Whether a job condition can run the job after a needed job was skipped: a status call other than a plain `success()`, or `success()` only inside a negation."""
-    compact = condition.replace(" ", "").replace('"', "'")
+    compact = condition.replace(" ", "")
     return any(s in compact for s in STATUS_CALLS) or (
         "success()" in compact and "success()" not in outside_negations(compact)
     )
@@ -291,7 +290,7 @@ def runs_after_a_skip(condition: str) -> bool:
 def push_only(conditions: list[str], events: set[str]) -> bool:
     """True when every pull request event of the workflow is ruled out by at least one condition's every `||` arm."""
     arms_by_cond = [
-        outside_negations(c.replace('"', "'")).split("||") for c in conditions
+        outside_negations(c).replace('"', "'").split("||") for c in conditions
     ]
     return all(
         any(all(excludes_event(arm, event) for arm in arms) for arms in arms_by_cond)
