@@ -288,7 +288,9 @@ def _mock_github(
     u_checks = [
         {"head_sha": head_sha, **e}
         for e in (
-            update_checks if update_checks is not None else [_run(100, "ci", "failure")]
+            update_checks
+            if update_checks is not None
+            else [_run(100, "ci", "failure", suite=50)]
         )
     ]
     on_base = [
@@ -304,7 +306,19 @@ def _mock_github(
         if push_runs is None
         else push_runs
     )
-    h_runs: list[dict[str, object]] = head_runs or []
+    h_runs: list[dict[str, object]] = (
+        [
+            {
+                "id": 1,
+                "workflow_id": 7,
+                "event": "pull_request",
+                "head_branch": BRANCH,
+                "check_suite_id": 50,
+            }
+        ]
+        if head_runs is None
+        else head_runs
+    )
     u_stats: list[dict[str, object]] = update_statuses or []
     b_stats: list[dict[str, object]] = base_statuses or []
     pull = {
@@ -921,12 +935,11 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         update_sha,
         base_checks=[_run(10, "ci", "failure", suite=42)],
     )
-    backup = "git push origin origin/hard-eng/update:refs/heads/<backup>"
-    behind = (
-        "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main`"
-    )
+    backup = "git push origin origin/hard-eng/update:refs/heads/<remote-backup>"
+    local_backup = "git branch <local-backup> hard-eng/update"
+    behind = "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main` with cleanup commits"
     detach = "detach any worktree, delete local `hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
-    cherry = "Cherry-pick any cleanup commits from `<backup>` onto `hard-eng/update`"
+    cherry = "Cherry-pick any saved cleanup commits onto `hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
@@ -936,6 +949,7 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         behind in note_base
         and detach in note_base
         and backup in note_base
+        and local_backup in note_base
         and cherry in note_base
     )
 

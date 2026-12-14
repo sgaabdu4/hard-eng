@@ -852,12 +852,13 @@ def update_alone(root: Path, base: str, names: set[str]) -> bool:
     from local_edits import setup_may_write
     from project_files import keep
     from update import UNPROVEN, maybe_installed, update_since
-    from update_drops import verified_update_files
 
     if (found := update_since(root, base)) is None:
         if git_file(root, base, SOURCE_FILE) is not None:
             return False
         return all(maybe_installed(name) or setup_may_write(name) for name in names)
+
+    from update_drops import verified_update_files
 
     def wrote() -> bool:
         try:

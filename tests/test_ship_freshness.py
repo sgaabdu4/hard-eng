@@ -272,7 +272,15 @@ def base_answers(
                 runs = (
                     [{"id": 1, "head_branch": "main", "check_suite_id": 42}]
                     if "event=push" in endpoint
-                    else []
+                    else [
+                        {
+                            "id": 2,
+                            "workflow_id": 7,
+                            "event": "pull_request",
+                            "head_branch": "hard-eng/update",
+                            "check_suite_id": 50,
+                        }
+                    ]
                 )
                 return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
             if "/status" in endpoint:
@@ -288,8 +296,12 @@ def base_answers(
                         "head_sha": head,
                         "status": "completed",
                         "conclusion": "failure",
+                        "check_suite": {"id": 50},
                     },
-                    *({"head_sha": head, **entry} for entry in more),
+                    *(
+                        {"head_sha": head, "check_suite": {"id": 50}, **entry}
+                        for entry in more
+                    ),
                 ]
                 return json.dumps(
                     [{"total_count": len(update_runs), "check_runs": update_runs}]

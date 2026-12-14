@@ -66,11 +66,18 @@ def test_github_check_producer_scoping_and_commit_statuses(
     )
     cross_producer_runs: tuple[list[dict[str, object]], ...] = (
         [
-            {"id": 1, "workflow_id": 7, "event": "pull_request", "check_suite_id": 50},
+            {
+                "id": 1,
+                "workflow_id": 7,
+                "event": "pull_request",
+                "head_branch": BRANCH,
+                "check_suite_id": 50,
+            },
             {
                 "id": 2,
                 "workflow_id": 7,
                 "event": "workflow_dispatch",
+                "head_branch": BRANCH,
                 "check_suite_id": 60,
             },
         ],
@@ -397,7 +404,7 @@ def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
         with_debt=True,
         debt_payload=UPDATE_DEBT,
     )
-    pr_run = {
+    pr_run: dict[str, object] = {
         "id": 1,
         "workflow_id": 7,
         "event": "pull_request",
@@ -405,7 +412,7 @@ def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
         "pull_requests": [{"number": 9}],
         "check_suite_id": 50,
     }
-    unrelated_runs = (
+    unrelated_runs: tuple[dict[str, object], ...] = (
         {
             "id": 2,
             "workflow_id": 7,
@@ -522,11 +529,33 @@ def test_first_record_companion_env_fix_allowed_and_invalid_refused(
         with_debt=False,
         debt_payload=None,
     )
+    git(repo, "checkout", "-q", "main")
+    (repo / ".gitignore").write_text(
+        ".env.local\n.env.*.local\n**/.env.local\n**/.env.*.local\n"
+    )
+    (repo / "appwrite.config.json").write_text(
+        '{"projectId": "demo", "functions": [{"$id": "fn"}]}\n'
+    )
+    commit(repo, "add appwrite deploy config and gitignore")
+    base_sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "push", "-q", "origin", "main")
     git(repo, "checkout", "-q", BRANCH)
+    git(repo, "rebase", "-q", "main")
     env_dir = repo / "environments"
     env_dir.mkdir(exist_ok=True)
-    (env_dir / "local.json").write_text('{"environment": "local"}\n')
-    (env_dir / "production.json").write_text('{"environment": "production"}\n')
+    local_ok = {
+        "environment": "local",
+        "sentry": {"dsn": None, "environment": "local"},
+    }
+    (env_dir / "local.json").write_text(json.dumps(local_ok, indent=2) + "\n")
+    prod_ok = {
+        "environment": "production",
+        "sentry": {
+            "dsn": "https://public@o1.ingest.sentry.io/1",
+            "environment": "production",
+        },
+    }
+    (env_dir / "production.json").write_text(json.dumps(prod_ok, indent=2) + "\n")
     plan = repo / "features/env-fix/PLAN.md"
     plan.parent.mkdir(parents=True, exist_ok=True)
     plan.write_text("# Env fix\n\nStatus: Complete\n")
@@ -537,7 +566,7 @@ def test_first_record_companion_env_fix_allowed_and_invalid_refused(
     assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
 
     git(repo, "checkout", "-q", BRANCH)
-    (env_dir / "production.json").write_text("{not-json\n")
+    (env_dir / "production.json").write_text('{"environment": "production"}\n')
     head_bad = _push_update(repo, "environments/production.json", force=True)
     git(repo, "checkout", "-q", "fix/repair")
     _mock_github(monkeypatch, base_sha, head_bad)
@@ -629,11 +658,12 @@ def test_refresh_preserves_divergent_remote_and_unpublished_local_cleanup(
     git(work, "switch", "-q", BRANCH)
     _amend_waiting_debt(work)
     git(work, "cherry-pick", remote_clean, local_clean)
-    monkeypatch.setattr(
-        update_pr,
-        "scan_update",
-        lambda tree, _b, _t: ((tree / "hard-eng.debt.json").unlink(), True)[1],
-    )
+
+    def clear_debt(tree: Path, _branch: str, _timeout: float) -> bool:
+        (tree / "hard-eng.debt.json").unlink()
+        return True
+
+    monkeypatch.setattr(update_pr, "scan_update", clear_debt)
     assert publish(target, monkeypatch) == 0
     final_remote = git(remote, "rev-parse", BRANCH)
     assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
@@ -653,4 +683,3 @@ def test_base_first_note_covers_local_and_remote_cleanup_backups(
     assert "git push origin origin/hard-eng/update:refs/heads/<remote-backup>" in note
     assert "git branch <local-backup> hard-eng/update" in note
     assert "with cleanup commits" in note
-
