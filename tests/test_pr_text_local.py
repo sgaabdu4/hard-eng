@@ -273,6 +273,33 @@ def test_paths_and_versions_count_as_one_word() -> None:
         (f"- item\n  {_words(30)}\n", False),
         (f"a | b\n--- | ---\n{_words(30)} | x\n", False),
         (f"{_words(30)}\n===\n", False),
+        (
+            (
+                "The guide at ``docs/Upgrade Guide.md`` covers each new step that an agent "
+                "needs before it opens a pull request here today.\n"
+            ),
+            False,
+        ),
+        ("Show `已保存。请继续` here. Then sync. Run tests. Open the PR.\n", False),
+        ("One fact. Two facts here. Three now. Four end.\n***\nFive end.\n", False),
+        (f"- item\n\n  {_words(30)}\n", False),
+        (
+            (
+                f"Before: ![{_words(25)}](https://example.com/before.png)\n"
+                f"After: ![{_words(25)}](https://example.com/after.png)\n"
+            ),
+            False,
+        ),
+        (f"#1122 tracks {_words(20)}.\n", True),
+        (f"### Proof\n{_LONG}", True),
+        (f"    code line\n{_LONG}", True),
+        (
+            (
+                "Fix #1122 by keeping the old files in place until the new reader "
+                "has finished and the follow-up job has passed.\n"
+            ),
+            True,
+        ),
     ],
     ids=[
         "bold lead",
@@ -287,6 +314,15 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "indented list line",
         "bare table",
         "underlined heading",
+        "double backtick code",
+        "CJK in code",
+        "thematic break",
+        "list item paragraph",
+        "picture lines",
+        "issue number lead",
+        "prose under a heading",
+        "prose after indented code",
+        "closing word in prose",
     ],
 )
 def test_markdown_forms_are_read_as_prose_or_skipped(prose: str, refused: bool) -> None:
