@@ -266,11 +266,11 @@ def test_configured_lists_with_brackets_match_in_probe_check_and_move(
     assert refs(report["idle"]) == {"1"}
     assert "Doing [Dev]" in report["idle"][0]["excerpt"]
     assert refs(report["testQueue"]) == {"2"}
-    assert project.run("move", "3", "doing").code == 0
+    assert project.write("move", "3", "doing").code == 0
     assert project.fake.writes[-1].form["idList"] == "l-doing"
     note = tmp_path / "testing.txt"
     note.write_text("**Ready to try.**\n\n@sam please check it.")
-    moved = project.run(
+    moved = project.write(
         "move", "1", "testing", "--comment", str(note), "--check", "Tap Export."
     )
     assert moved.code == 0, moved.text
