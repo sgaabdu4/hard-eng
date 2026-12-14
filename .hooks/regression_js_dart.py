@@ -10,7 +10,11 @@ from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
 from gate_config import Gate
-from project_setup import package_script_invocation
+from project_setup import (
+    package_directory,
+    package_script_invocation,
+    project_scripts,
+)
 from regression_shell import (
     ENV_ASSIGN,
     SHELL_DYNAMIC,
@@ -18,6 +22,7 @@ from regression_shell import (
     assign_expanded,
     expand_shell_env,
     expand_shell_value,
+    flag_values,
     is_shell_wrapper,
     keep_flags,
     shell_quote_arg,
@@ -134,13 +139,36 @@ def _split_script_tokens(tokens: list[str]) -> list[list[str]]:
     return segs
 
 
+def _expand_bun_script_segs(
+    tokens: list[str], cwd: Path
+) -> tuple[list[list[str]], Path]:
+    if tokens and Path(tokens[0]).name == "bun":
+        args, resolved = package_directory(tokens, cwd)
+        name_idx = (
+            2
+            if len(args) > 2 and args[1] in {"run", "run-script"}
+            else (1 if len(args) > 1 and not args[1].startswith("-") else None)
+        )
+        if name_idx is not None:
+            raw = project_scripts(resolved).get(args[name_idx])
+            if isinstance(raw, str) and raw.strip():
+                tail = args[name_idx + 1 :]
+                if tail and tail[0] == "--":
+                    tail = tail[1:]
+                segs = shell_segments(["sh", "-c", raw])
+                if tail and segs:
+                    segs[-1] = [*segs[-1], *tail]
+                return segs, resolved
+    args, resolved = package_script_invocation(tokens, cwd, bun_only=True)
+    return _split_script_tokens(args), resolved
+
+
 def _bun_initial_segs(
     cmd: list[str], root_pkg: Path, exp_root: Path
 ) -> tuple[list[list[str]], Path, Path]:
     if is_shell_wrapper(cmd):
         return shell_segments(cmd), root_pkg, exp_root
-    args, resolved = package_script_invocation(cmd, root_pkg, bun_only=True)
-    sub_segs = _split_script_tokens(args)
+    sub_segs, resolved = _expand_bun_script_segs(cmd, root_pkg)
     rel_exp = (
         exp_root / resolved.resolve().relative_to(root_pkg.resolve())
         if resolved.resolve() != root_pkg.resolve()
@@ -188,8 +216,7 @@ def _bun_invocation(
                 exp_cwd = exp_root / sub
             ordered_segs.append(seg)
             continue
-        args, resolved = package_script_invocation(tokens, exec_cwd, bun_only=True)
-        expanded_subs = _split_script_tokens(args)
+        expanded_subs, resolved = _expand_bun_script_segs(tokens, exec_cwd)
         for sub_idx, sub_toks in enumerate(expanded_subs):
             inv_env, inv_unsets, clean = split_env_prefix_full(sub_toks)
             if clean and Path(clean[0]).name == "bun" and "test" in clean[1:]:
@@ -394,16 +421,32 @@ def _dart_pos_paths(toks: list[str]) -> list[PurePosixPath]:
     return pos
 
 
+def _dart_name_score(toks: list[str], exact: str) -> int:
+    regex_vals = flag_values(toks, frozenset({"--name", "-n"}))
+    plain_vals = flag_values(toks, frozenset({"--plain-name", "-N"}))
+    if not regex_vals and not plain_vals:
+        return 1
+    for pat in regex_vals:
+        try:
+            if not re.search(pat, exact):
+                return 0
+        except re.error:
+            if pat not in exact:
+                return 0
+    return 2 if all(sub in exact for sub in plain_vals) else 0
+
+
 def _pick_dart_seg(
     test_segs: list[tuple[list[str], dict[str, str], set[str]]],
     rel: str,
     test_file: Path,
+    exact: str,
 ) -> tuple[list[str], dict[str, str], set[str]]:
     if len(test_segs) == 1:
         return test_segs[0]
     rel_posix = PurePosixPath(rel)
     is_browser = _dart_is_browser(test_file)
-    best_key: tuple[int, int, int] = (-1, -1, -1)
+    best_key: tuple[int, int, int, int] = (-1, -1, -1, -1)
     best = test_segs[0]
     for idx, entry in enumerate(test_segs):
         toks = entry[0]
@@ -419,8 +462,9 @@ def _pick_dart_seg(
                 )
                 for target in pos
             )
+        name_score = _dart_name_score(toks, exact)
         browser_score = 1 if _seg_uses_chrome(toks) == is_browser else 0
-        key = (path_score, browser_score, idx)
+        key = (path_score, name_score, browser_score, idx)
         if key > best_key:
             best_key = key
             best = entry
@@ -470,7 +514,7 @@ def dart_command(
         and "test" in item[0]
     ] or exp_segs
     chosen_toks, chosen_env, chosen_unsets = _pick_dart_seg(
-        test_segs, rel, work_pkg / rel
+        test_segs, rel, work_pkg / rel, exact
     )
     for var in chosen_unsets:
         env.pop(var, None)
