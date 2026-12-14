@@ -53,6 +53,7 @@ Review declined: .hooks/positional_selectors.py:464 Cypress signed local amounts
 Review declined: .hooks/positional_selector_js.py:467 .hooks/positional_selector_js.py:496 Aliased WebdriverIO factory imports :: The dollar selector family moved to Later because it produced false findings.
 Review declined: .hooks/positional_selectors.py:72 .hooks/real_clock.py:90 Direct Playwright, Puppeteer, and Cypress dollar calls :: The dollar selector family moved to Later after false findings. This includes direct calls as well as aliases.
 Review declined: .hooks/real_clock.py:624 Final Selenium XPath strategy followed by an inline comment :: This is a missed form of the XPath prefilter and remains in the Later row.
+Review declined: .hooks/real_clock.py:615 .hooks/positional_selectors.py:419 Imported `XPATH` constant in a JavaScript `findElement` call :: The hit is a real indexed XPath, so the result is correct. The case needs a shared helper constant, which is rare. The Later row stays.
 Review declined: tests/test_positional_selectors.py:163 Exact uppercase XPath text in the lazy-import test :: The fixture covers uppercase XPath as displayed prose. Exact quoted text remains a test coverage gap outside the removal.
 
 ## Acceptance + steps
