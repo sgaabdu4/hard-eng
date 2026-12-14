@@ -103,8 +103,6 @@ def name_reads(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     body: str,
-    css: str = "",
-    name: str = "t",
 ) -> int:
     return _probe_counts(
         tmp_path,
@@ -114,8 +112,6 @@ def name_reads(
         COUNT_NAME_READS,
         body,
         ("/read-name",),
-        css,
-        name,
     )["/read-name"]
 
 
@@ -314,9 +310,12 @@ def test_paired_alignment_findings_name_both_elements_selectors_values_and_limit
 COUNT_PATH_PROBES = (
     COUNT_NAME_READS
     + "<script>const prevGet = Object.getOwnPropertyDescriptor(Element.prototype, 'previousElementSibling').get;"
+    "const seenPrev = new WeakSet();"
     "Object.defineProperty(Element.prototype, 'previousElementSibling', { configurable: true, get() {"
-    " if (this.matches('.fl,.gr')) new Image().src = '/prev-row?' + Math.random();"
-    " if (this.matches('.chip')) new Image().src = '/prev-chip?' + Math.random();"
+    " if (this.matches('.fl,.gr,.chip')) {"
+    "  if (seenPrev.has(this)) new Image().src = '/extra-prev?' + Math.random();"
+    "  seenPrev.add(this);"
+    " }"
     " return prevGet.call(this); } });</script>"
 )
 
@@ -360,10 +359,10 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
         + LEAD_CSS
         + CARD_CSS
         + ".fl{display:flex;gap:8px;padding:12px;border:1px solid #ccc;margin-bottom:8px;background:#fff}"
-        + ".gr{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border:1px solid #ccc;margin-bottom:8px;background:#fff}"
+        + ".gr{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:12px;border:1px solid #ccc;margin-bottom:8px;background:#fff}"
         + ".chip{display:inline-flex;padding:4px 8px;margin-right:4px;background:#eee}"
     )
-    tags = ("/read-name", "/prev-row", "/prev-chip")
+    tags = ("/read-name", "/extra-prev")
     small = _probe_counts(
         tmp_path,
         site,
@@ -387,8 +386,12 @@ def test_clean_aligned_and_spaced_pages_compute_no_selector(
         "large",
     )
     assert small["/read-name"] == 0 and large["/read-name"] == 0
-    assert small["/prev-row"] <= 4 and large["/prev-row"] <= 32
-    assert small["/prev-chip"] <= 2 and large["/prev-chip"] <= 30
+    assert small["/extra-prev"] == 0 and large["/extra-prev"] == 0
+    large_rec = json.loads((tmp_path / ".hard-eng/browser/large-1280.json").read_text())
+    parts = cast(
+        list[dict[str, object]], cast(dict[str, object], large_rec["measured"])["parts"]
+    )
+    assert {"Flex 0", "Grid A"} <= {part["at"] for part in parts}
 
 
 SPACING_CASES = {
@@ -761,18 +764,18 @@ def test_quoted_name_uses_positional_selector(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     toolbar = (
-        '<div style="display:flex">'
+        '<ng:include style="display:block"><div style="display:flex">'
         "<button name='filters[\"owner\"]'>Owner</button>"
         '<button name=\'filters["status"]\' style="margin-left:8px">Status</button>'
         '<button name=\'filters["team"]\' style="margin-left:20px">Team</button>'
-        "</div>"
+        "</div></ng:include>"
     )
     [gap_hit] = found(
         measure_html(tmp_path, site, browser, toolbar, name="paths"), "uneven-gap"
     )
     assert gap_hit["selectors"] == [
-        f"{MAIN} > div:nth-child(1) > button:nth-child(2)",
-        f"{MAIN} > div:nth-child(1) > button:nth-child(3)",
+        f"{MAIN} > ng\\:include:nth-child(1) > div:nth-child(1) > button:nth-child(2)",
+        f"{MAIN} > ng\\:include:nth-child(1) > div:nth-child(1) > button:nth-child(3)",
     ]
 
 
