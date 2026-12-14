@@ -303,8 +303,15 @@ def test_deptry_preserves_hard_eng_and_library_layouts(tmp_path: Path) -> None:
 
 
 def test_deptry_knows_python_dead_code_as_first_party() -> None:
+    config = json.loads((SOURCE / "hard-eng.gates.json").read_text())
+    gate = next(
+        check
+        for check in config["packages"][0]["checks"]
+        if check["name"] == "declarations"
+    )
     pyproject = tomllib.loads((SOURCE / "pyproject.toml").read_text())
-    assert "python_dead_code" in pyproject["tool"]["deptry"]["known_first_party"]
+    assert ".hooks" in gate["command"]
+    assert "known_first_party" not in pyproject["tool"]["deptry"]
 
 
 def test_javascript_template_enables_unreachable_code_and_unused_label_checks() -> None:
