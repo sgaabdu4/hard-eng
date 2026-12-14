@@ -672,63 +672,86 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
         with_debt=True,
         upgrade=False,
     )
-    _mock_github(
-        monkeypatch,
-        base_sha,
-        update_sha,
-        head_runs=[PR_RUN],
-        push_runs=[
-            {"id": 1, "workflow_id": 7, "head_branch": "main", "check_suite_id": 42}
-        ],
-        update_checks=[
-            _run(10, "ci", "failure", suite=50),
-            _run(20, "ext-check", "failure", app=99, suite=80),
-        ],
-        base_checks=[_run(10, "ci", "failure", suite=42)],
+    cases = (
+        (
+            7,
+            [
+                _run(10, "ci", "failure", suite=50),
+                _run(20, "ext-check", "failure", app=99, suite=80),
+            ],
+            [_run(10, "ci", "failure", suite=42)],
+            None,
+        ),
+        (
+            8,
+            [_run(10, "ci", "failure", suite=50)],
+            [_run(10, "ci", "failure", suite=42)],
+            None,
+        ),
+        (
+            7,
+            [
+                _run(10, "ci", "failure", suite=50),
+                _run(20, "ext-check", "failure", app=99, suite=80),
+            ],
+            [
+                _run(10, "ci", "failure", suite=42),
+                _run(20, "ext-check", "failure", app=99, suite=81),
+            ],
+            None,
+        ),
+        (
+            7,
+            [_run(10, "ci", "failure", suite=50)],
+            [_run(10, "ci", "failure", suite=42)],
+            (GH_UPDATE, "main"),
+        ),
     )
-    assert update_notices.base_blocked(repo, GH_TASK) is None
-
-    _mock_github(
-        monkeypatch,
-        base_sha,
-        update_sha,
-        head_runs=[PR_RUN],
-        push_runs=[
-            {"id": 1, "workflow_id": 8, "head_branch": "main", "check_suite_id": 42}
-        ],
-        update_checks=[_run(10, "ci", "failure", suite=50)],
-        base_checks=[_run(10, "ci", "failure", suite=42)],
-    )
-    assert update_notices.base_blocked(repo, GH_TASK) is None
-
-    _mock_github(
-        monkeypatch,
-        base_sha,
-        update_sha,
-        head_runs=[PR_RUN],
-        push_runs=[
-            {"id": 1, "workflow_id": 7, "head_branch": "main", "check_suite_id": 42}
-        ],
-        update_checks=[
-            _run(10, "ci", "failure", suite=50),
-            _run(20, "ext-check", "failure", app=99, suite=80),
-        ],
-        base_checks=[
-            _run(10, "ci", "failure", suite=42),
-            _run(20, "ext-check", "failure", app=99, suite=81),
-        ],
-    )
-    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+    for wf_id, update_checks, base_checks, expected in cases:
+        push_runs = [
+            {"id": 1, "workflow_id": wf_id, "head_branch": "main", "check_suite_id": 42}
+        ]
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=[PR_RUN],
+            push_runs=push_runs,
+            update_checks=update_checks,
+            base_checks=base_checks,
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) == expected
 
 
-def test_companion_env_allows_folded_first_record_retry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("folded", "first_debt", "expected"),
+    [
+        (True, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
+        (False, _debt({"./lint": {"app.py: E1": 1}}, [1]), (GH_UPDATE, "main")),
+        (True, _debt({"./tests": {"test_a.py: FAIL": 1}}, [1]), None),
+        (True, _debt({"./lint": {"app.py: E1": 1}}, [5]), None),
+    ],
+)
+def test_companion_env_validates_folded_and_repeated_first_record_retries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    folded: bool,
+    first_debt: dict[str, object],
+    expected: tuple[str, str] | None,
 ) -> None:
     repo, base_sha = _setup_companion_env_base(tmp_path, monkeypatch)
-    first_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
-    (repo / "hard-eng.debt.json").write_text(json.dumps(first_debt, indent=2) + "\n")
-    git(repo, "add", "hard-eng.debt.json")
-    git(repo, "commit", "-q", "--amend", "--no-edit")
+    if folded:
+        (repo / "hard-eng.debt.json").write_text(
+            json.dumps(first_debt, indent=2) + "\n"
+        )
+        git(repo, "add", "hard-eng.debt.json")
+        git(repo, "commit", "-q", "--amend", "--no-edit")
+    else:
+        _amend_waiting_debt(repo)
+        (repo / "hard-eng.debt.json").write_text(
+            json.dumps(first_debt, indent=2) + "\n"
+        )
+        commit(repo, update_pr.RECORD_SUBJECT)
     _write_clean_companion_env(repo)
     second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
     (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
@@ -736,25 +759,38 @@ def test_companion_env_allows_folded_first_record_retry(
     head_sha = _push_update(repo, force=True)
     git(repo, "checkout", "-q", "fix/repair")
     _mock_github(monkeypatch, base_sha, head_sha)
-    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+    assert update_notices.base_blocked(repo, GH_TASK) == expected
 
 
-def test_companion_env_allows_repeated_record_commit_retries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, base_sha = _setup_companion_env_base(tmp_path, monkeypatch)
-    _amend_waiting_debt(repo)
-    first_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
-    (repo / "hard-eng.debt.json").write_text(json.dumps(first_debt, indent=2) + "\n")
-    commit(repo, update_pr.RECORD_SUBJECT)
-    _write_clean_companion_env(repo)
-    second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
-    (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
-    commit(repo, update_pr.RECORD_SUBJECT)
-    head_sha = _push_update(repo, force=True)
-    git(repo, "checkout", "-q", "fix/repair")
-    _mock_github(monkeypatch, base_sha, head_sha)
-    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+def _seed_shipping_main(target: Path, shared_text: str) -> None:
+    orig_branch = git(target, "branch", "--show-current")
+    git(target, "fetch", "-q", "origin", "main")
+    git(target, "switch", "-q", "--detach", "origin/main")
+    gates = json.loads((target / "hard-eng.gates.json").read_text())
+    gates["shipping"] = {**default_policy(), "checks": ["ci"], "forge": "github"}
+    (target / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    (target / "shared.txt").write_text(shared_text)
+    commit(target, "seed shared file")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+    git(target, "switch", "-q", orig_branch)
+
+
+def _rebuild_update_after_base_repair(
+    target: Path, work: Path, repair_file: str, repair_text: str
+) -> str:
+    git(target, "switch", "-q", "--detach", "origin/main")
+    (target / repair_file).write_text(repair_text)
+    repaired_base = commit(target, "base repair")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+    git(target, "fetch", "-q", "origin", BRANCH)
+    git(target, "branch", "backup-remote", f"origin/{BRANCH}")
+    git(target, "branch", "backup-local", BRANCH)
+    git(work, "switch", "-q", "--detach")
+    git(target, "branch", "-D", BRANCH)
+    assert update_runner.apply_update(target) == 0
+    git(work, "switch", "-q", BRANCH)
+    _amend_waiting_debt(work)
+    return repaired_base
 
 
 def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_backup(
@@ -762,20 +798,7 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
 ) -> None:
     source, target, remote = feature
     use_fake_gh(monkeypatch)
-    orig_branch = git(target, "branch", "--show-current")
-    git(target, "fetch", "-q", "origin", "main")
-    git(target, "switch", "-q", "--detach", "origin/main")
-    gates = json.loads((target / "hard-eng.gates.json").read_text())
-    gates["shipping"] = {
-        **default_policy(),
-        "checks": ["ci"],
-        "forge": "github",
-    }
-    (target / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
-    (target / "shared.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
-    commit(target, "seed shared file")
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
-    git(target, "switch", "-q", orig_branch)
+    _seed_shipping_main(target, "one\ntwo\nthree\nfour\nfive\n")
     newer_release(source, monkeypatch, "upgrade before local-only backup refresh")
     assert update_runner.apply_update(target) == 0
     work = target.parent / "refresh-local-only-wt"
@@ -794,31 +817,19 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     assert publish(target, monkeypatch) == 1
     assert git(remote, "rev-parse", BRANCH) == old_remote
 
-    git(target, "switch", "-q", "--detach", "origin/main")
-    (target / "shared.txt").write_text("one\ntwo\nthree-fixed\nfour\nfive\n")
-    repaired_base = commit(target, "base repair")
-    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
-
-    git(target, "fetch", "-q", "origin", BRANCH)
-    git(target, "branch", "backup-remote", f"origin/{BRANCH}")
-    git(target, "branch", "backup-local", BRANCH)
-    git(work, "switch", "-q", "--detach")
-    git(target, "branch", "-D", BRANCH)
-    assert update_runner.apply_update(target) == 0
-    git(work, "switch", "-q", BRANCH)
-    _amend_waiting_debt(work)
+    repaired_base = _rebuild_update_after_base_repair(
+        target, work, "shared.txt", "one\ntwo\nthree-fixed\nfour\nfive\n"
+    )
     git(work, "cherry-pick", remote_clean, local_clean)
-    clean_tip = git(work, "rev-parse", "HEAD")
-    git(work, "revert", "--no-edit", "HEAD~1")
     assert publish(target, monkeypatch) == 1
     assert git(remote, "rev-parse", BRANCH) == old_remote
 
-    git(work, "reset", "-q", "--hard", clean_tip)
+    saved_lease = git(target, "rev-parse", "backup-remote")
     git(
         target,
         "push",
         "-q",
-        f"--force-with-lease={BRANCH}:{old_remote}",
+        f"--force-with-lease={BRANCH}:{saved_lease}",
         "origin",
         "--delete",
         BRANCH,
@@ -837,3 +848,24 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
         work / "shared.txt"
     ).read_text() == "one-clean\ntwo\nthree-fixed\nfour\nfive\n"
     assert (work / "local-clean.txt").read_text() == "local cleanup\n"
+
+
+def test_cherry_pick_and_revert_still_refuses_remote_overwrite_on_same_context(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, remote = feature
+    use_fake_gh(monkeypatch)
+    newer_release(source, monkeypatch, "upgrade before same-context revert safeguard")
+    assert update_runner.apply_update(target) == 0
+    work = target.parent / "refresh-same-context-wt"
+    git(target, "worktree", "add", "-q", str(work), BRANCH)
+    (work / "remote-plan.md").write_text("# Companion\n\nStatus: Complete\n")
+    remote_clean = commit(work, "remote companion cleanup")
+    assert publish(target, monkeypatch) == 0
+    old_remote = git(remote, "rev-parse", BRANCH)
+
+    _rebuild_update_after_base_repair(target, work, "repaired.txt", "fixed\n")
+    git(work, "cherry-pick", remote_clean)
+    git(work, "revert", "--no-edit", "HEAD")
+    assert publish(target, monkeypatch) == 1
+    assert git(remote, "rev-parse", BRANCH) == old_remote

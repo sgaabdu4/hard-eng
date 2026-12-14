@@ -949,8 +949,8 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     backup = "git branch <remote-backup> origin/hard-eng/update"
     local_backup = "git branch <local-backup> hard-eng/update"
     behind = "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main` with cleanup commits"
-    detach = "detach any worktree, delete local `hard-eng/update`, delete remote `hard-eng/update` with `git push --force-with-lease=hard-eng/update:$(git rev-parse origin/hard-eng/update) origin --delete hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
-    cherry = "Cherry-pick any saved cleanup commits onto `hard-eng/update`"
+    detach = "detach any worktree, delete local `hard-eng/update`, run `python3 .hooks/hard-eng.py update`, cherry-pick any saved cleanup commits onto `hard-eng/update`, and run `python3 .hooks/hard-eng.py update-pr`"
+    remote_delete = "Only if `python3 .hooks/hard-eng.py update-pr` refuses to replace `origin/hard-eng/update` because remote cleanup sits on it, delete remote `hard-eng/update` with `git push --force-with-lease=hard-eng/update:$(git rev-parse <remote-backup>) origin --delete hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
@@ -961,12 +961,12 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         and detach in note_base
         and backup in note_base
         and local_backup in note_base
-        and cherry in note_base
+        and remote_delete in note_base
     )
 
     _mock_github(monkeypatch, base_sha, update_sha)
     note_up = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
-    assert note_up and "newer Hard Eng revision" in note_up and cherry in note_up
+    assert note_up and "newer Hard Eng revision" in note_up and remote_delete in note_up
 
     no_debt, nd_base, nd_head = _make_repo(
         tmp_path / "first-debt",
@@ -978,4 +978,4 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
     _mock_github(monkeypatch, nd_base, nd_head)
     note_debt = update_notices.base_first_note(no_debt, NEW_REV, GH_TASK)
     assert note_debt and "origin/main has no hard-eng.debt.json yet" in note_debt
-    assert detach in note_debt
+    assert detach in note_debt and remote_delete in note_debt
