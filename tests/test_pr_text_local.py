@@ -187,11 +187,11 @@ _SKIPPED = (
     + f"\n\n| {_words(30)} |\n|---|\n\n## {_words(30)}\n\n> {_words(30)}\n\n"
     + f"Undo: {_words(30)}.\nNot checked: {_words(30)}.\n"
     + ", ".join(f"closes #{number}" for number in range(11)).capitalize()
-    + f"\n\n```text\n{_words(30)}\n```\n\n    {_words(30)}\n\n"
+    + f"\n\n~~~text\n{_words(30)}\n~~~\n\n    {_words(30)}\n\n"
     + f"<details>\n<summary>More</summary>\n\n{_words(30)}\n\n</details>\n\n"
-    + "```mermaid\nflowchart TD\n"
+    + "~~~mermaid\nflowchart TD\n"
     + "".join(f"  A{number} --> B{number}\n" for number in range(11))
-    + "```\n\n"
+    + "~~~\n\n"
 )
 
 
@@ -247,7 +247,18 @@ def test_paths_and_versions_count_as_one_word() -> None:
             True,
         ),
         (
+            (
+                "Fix C# project setup so new contributors can install the required "
+                "tools and run the first check before opening a pull request.\n"
+            ),
+            True,
+        ),
+        (
             "The hook reads **each write.** Two more. Three now. Four here. Five end.\n",
+            True,
+        ),
+        (
+            "The hook reads _each write._ Two more. Three now. Four here. Five end.\n",
             True,
         ),
         ("Run `echo hello. World` now. Two more. Three here. Four end.\n", False),
@@ -267,7 +278,9 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "bold lead",
         "colon opening",
         "issue in prose",
+        "hash in a name",
         "bold sentence end",
+        "underscore sentence end",
         "period in code",
         "space in code",
         "lazy list line",
