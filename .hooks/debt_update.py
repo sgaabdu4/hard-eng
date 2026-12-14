@@ -566,8 +566,18 @@ def judge_update(
     return 0
 
 
+def env_blocking_finding(hit: str) -> bool:
+    """True when an HE-ENV-CONFIG line must be fixed on a companion env branch rather than recorded as untouched base debt."""
+    from debt_rules import never_recorded
+    from env_config import ENV_DIR
+
+    return hit.startswith(
+        (f"{ENV_DIR}/", f"{ENV_DIR}:", "hard-eng.gates.json:")
+    ) or never_recorded("HE-ENV-CONFIG", hit)
+
+
 def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
-    """True when a pre-debt update branch holds a stale recorded `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
+    """True when a pre-debt update branch holds a stale blocking `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
     import json
 
     from debt import parse
@@ -579,7 +589,9 @@ def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
     except (ValueError, KeyError, TypeError):
         return False
     if (
-        "HE-ENV-CONFIG" not in record.rules
+        not any(
+            env_blocking_finding(hit) for hit in record.rules.get("HE-ENV-CONFIG", ())
+        )
         or git_file(root, f"origin/{base}", DEBT_FILE) is not None
     ):
         return False

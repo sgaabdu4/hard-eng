@@ -690,13 +690,15 @@ def first_record_kind(root: Path, base: str) -> str:
 
 
 def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
-    if "HE-ENV-CONFIG" in record.rules:
+    from debt_update import env_blocking_finding
+
+    if any(env_blocking_finding(hit) for hit in record.rules.get("HE-ENV-CONFIG", ())):
         return False
     if not check_disk:
         return True
     from env_config import env_config_findings
 
-    return not env_config_findings(root)
+    return not any(env_blocking_finding(hit) for hit in env_config_findings(root))
 
 
 def first_record_update(root: Path, base: str) -> bool:

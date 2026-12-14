@@ -729,7 +729,18 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
 def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None:
     (project / ".gitignore").write_text("build/\n")
     (project / "appwrite.config.json").write_text(
-        json.dumps({"projectId": "proj-1", "functions": []}) + "\n"
+        json.dumps({"projectId": "proj-1", "functions": [{"path": "functions/api"}]})
+        + "\n"
+    )
+    (project / "functions/api/lib").mkdir(parents=True)
+    (project / "functions/api/lib/main.dart").write_text(
+        "import 'dart:io';\nString x() => Platform.environment['API_URL'] ?? '';\n"
+    )
+    (project / "README.md").write_text("# App\n")
+    (project / ".github/workflows").mkdir(parents=True)
+    (project / ".github/workflows/ci.yml").write_text(
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo ok\n"
     )
     (project / "hard-eng.gates.json").write_text(
         json.dumps(
@@ -772,23 +783,33 @@ def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None
     git(project, "add", debt.DEBT_FILE)
     commit(project, "Record first debt keeping untouched-base HE-ENV-CONFIG lines")
     saved = (project / debt.DEBT_FILE).read_text()
-    assert json.loads(saved)["rules"]["HE-ENV-CONFIG"]
+    assert len(json.loads(saved)["rules"]["HE-ENV-CONFIG"]) >= 4
+    add_origin(project)
+    git(project, "fetch", "-q", "origin")
+    assert (
+        debt_update.stale_env_record(project, "hard-eng/update", saved, "main") is False
+    )
     for full in (False, True):
         debt.require_shrink(project, main, full=full)
     assert (
         debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
         == 0
     )
-    (envs / "production.json").write_text(
-        prod_clean.replace('"flag": 2', '"flag": "x"')
-    )
+    _assert_blocking_env_refusals(project, main, saved, prod_clean)
+
+
+def _assert_blocking_env_refusals(
+    project: Path, main: str, saved: str, prod_clean: str
+) -> None:
+    prod_file = project / "environments/production.json"
+    prod_file.write_text(prod_clean.replace('"flag": 2', '"flag": "x"'))
     assert any(
         hit.startswith("environments:")
         for hit in env_config.env_config_findings(project)
     )
     with pytest.raises(ValueError, match=ALONE):
         debt.require_shrink(project, main, full=True)
-    (envs / "production.json").write_text(prod_clean)
+    prod_file.write_text(prod_clean)
     for bad_hit in (
         "environments:N is a symlink; keep environment configs as regular files",
         "environments/production.json:N leaves placeholder value at api.url",
