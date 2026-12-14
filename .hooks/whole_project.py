@@ -575,7 +575,12 @@ def workflow_kinds(
         kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))
     has_nightly = NIGHTLY_UNCONFIGURED[0] is not root
     for text in workflows.values():
-        if not has_nightly and "hard-eng.py" in text and "nightly-e2e" in text:
+        if (
+            not has_nightly
+            and "schedule" in text
+            and "hard-eng.py" in text
+            and "nightly-e2e" in text
+        ):
             has_nightly = True
     if workflows and has_nightly:
         from e2e_cleanup import E2E_CLEANUP_HEADER

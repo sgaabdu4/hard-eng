@@ -87,24 +87,18 @@ def _write_stub_forge(
         '    if "labels=" in ep:\n'
         '        want = ep.split("labels=", 1)[1].split("&", 1)[0]\n'
         '        ps = [[i for i in p if want in i.get("labels", [want])] for p in ps]\n'
-        '    print(json.dumps(ps if "--slurp" in argv else [i for p in ps for i in p]))\n'
-        "    raise SystemExit(0)\n"
-        'if argv[:2] == ["issue", "list"]:\n'
-        "    ps = json.loads(ip.read_text())\n"
-        '    idx = max(0, int(argv[argv.index("--page") + 1]) - 1) if "--page" in argv else 0\n'
-        "    pg = ps[idx] if idx < len(ps) else []\n"
-        '    if "--all" not in argv: pg = [i for i in pg if i.get("state", "open") == "open"]\n'
-        "    print(json.dumps(pg)); raise SystemExit(0)\n"
+        '    if "--slurp" not in argv: raise SystemExit(1)\n'
+        "    print(json.dumps(ps)); raise SystemExit(0)\n"
         'if argv[:2] == ["issue", "create"]:\n'
         '    lbl = argv[argv.index("--label") + 1] if "--label" in argv else ""\n'
         '    if req_lbl and lbl not in json.loads(lp.read_text()): print("no label", file=sys.stderr); raise SystemExit(1)\n'
         "    ps = json.loads(ip.read_text())\n"
         "    num = 101 + sum(len(p) for p in ps)\n"
         '    url = f"https://example.test/org/app/issues/{num}"\n'
-        '    bf = "--description" if "--description" in argv else "--body"\n'
-        '    body = argv[argv.index(bf) + 1] if bf in argv else ""\n'
+        '    if "--body-file" not in argv or argv[argv.index("--body-file") + 1] != "-": raise SystemExit(1)\n'
+        "    body = sys.stdin.read()\n"
         '    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")\n'
-        '    ps[-1].append({"number": num, "iid": num, "state": "open", "body": body, "description": body, "created_at": now})\n'
+        '    ps[-1].append({"number": num, "state": "open", "body": body, "created_at": now})\n'
         "    ip.write_text(json.dumps(ps)); print(url); raise SystemExit(0)\n"
         "raise SystemExit(1)\n"
     )
@@ -415,12 +409,14 @@ def _assert_live_cors_confirm_and_errors(
         calls += 1
         return missing if calls == 1 else None
 
+    import nightly_e2e_workflow
+
     monkeypatch.setattr(nightly_e2e, "probe_cors_error_endpoint", transient_then_ok)
     blip_out = tmp_path / "blip-findings.json"
     args = Namespace(
         action="cors-check", responses=None, url=None, origin=None, out=blip_out
     )
-    assert nightly_e2e.nightly_e2e_command(root, args) == 0 and calls == 2
+    assert nightly_e2e_workflow.run_nightly_command(root, args) == 0 and calls == 2
     assert json.loads(blip_out.read_text())["findings"] == []
 
     def always_infra(_b: str, _s: nightly_e2e.CorsProbeSpec, **_k: object) -> object:
@@ -437,7 +433,7 @@ def _assert_live_cors_confirm_and_errors(
     args_i = Namespace(
         action="cors-check", responses=None, url=None, origin=None, out=infra_out
     )
-    assert nightly_e2e.nightly_e2e_command(root, args_i) == 1
+    assert nightly_e2e_workflow.run_nightly_command(root, args_i) == 1
     assert len(json.loads(infra_out.read_text())["infra_failures"]) == 1
 
     no_origin = tmp_path / "no-origin.json"
@@ -455,7 +451,7 @@ def _assert_live_cors_confirm_and_errors(
         )
     )
     with pytest.raises(ValueError, match="origin"):
-        nightly_e2e.nightly_e2e_command(
+        nightly_e2e_workflow.run_nightly_command(
             root,
             Namespace(
                 action="cors-check",
@@ -616,18 +612,18 @@ def test_cors_error_response_check_live_and_offline(
 
 
 def _assert_workflow_validation_rules(root: Path, wf_path: Path) -> None:
-    from nightly_e2e import load_nightly_config, nightly_e2e_command
-    from nightly_e2e_workflow import validate_nightly_workflow
+    from nightly_e2e import load_nightly_config
+    from nightly_e2e_workflow import run_nightly_command, validate_nightly_workflow
 
     cfg = load_nightly_config(root)
     assert cfg is not None
     assert (
-        nightly_e2e_command(root, Namespace(action="render-workflow", write=False)) == 0
+        run_nightly_command(root, Namespace(action="render-workflow", write=False)) == 0
     )
     with pytest.raises(ValueError, match="--findings"):
-        nightly_e2e_command(root, Namespace(action="file-issues", findings=None))
+        run_nightly_command(root, Namespace(action="file-issues", findings=None))
     with pytest.raises(ValueError, match="https://"):
-        nightly_e2e_command(
+        run_nightly_command(
             root,
             Namespace(
                 action="cors-check",
@@ -789,7 +785,7 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
             str(suite_file),
             env=env,
         ).returncode
-        == 0
+        == 1
     )
     calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
     assert any(c[:2] == ["label", "create"] for c in calls)
@@ -799,7 +795,7 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
         _run_cli(
             root, "nightly-e2e", "file-issues", "--findings", str(suite_file), env=env
         ).returncode
-        == 0
+        == 1
     )
     calls_after = [json.loads(line) for line in gh_log.read_text().splitlines()]
     assert len([c for c in calls_after if c[:2] == ["issue", "create"]]) == 2
@@ -853,7 +849,7 @@ def _assert_repair_gate_edge_states(
         plans.validate_plans(root, base_sha, "Ready")
     (root / "PLAN.md").write_text(
         ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: forge offline, "Proceed while GitHub is unreachable."\n'
+        + '\nNightly E2E: N/A — user, this session: forge offline (#55), "Proceed while GitHub is unreachable."\n'
     )
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
 
@@ -965,8 +961,13 @@ def test_repair_first_gate_and_session_surfacing_zero_overhead_when_unconfigured
     (root / "README.md").write_text("# Fixed checkout CORS bug\n")
     commit(root, "Fix checkout CORS bug (Closes #42)")
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
-    (root / "README.md").write_text("# Reverted\n")
-    commit(root, 'Revert "Fix checkout CORS bug (Closes #42)"')
+    subprocess.run(
+        ["git", "revert", "--no-edit", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     with pytest.raises(ValueError, match="#42"):
         plans.validate_plans(root, base_sha, "Ready")
 

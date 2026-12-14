@@ -71,12 +71,12 @@ def test_round5_workflow_identity_markers_order_soft_fail_and_canonical_paths(
         MAX_CORS_PROBES,
         NightlyConfig,
         load_nightly_config,
-        nightly_e2e_command,
         validate_nightly_config,
     )
     from nightly_e2e_workflow import (
         nightly_workflow_hits,
         render_nightly_workflow,
+        run_nightly_command,
         validate_nightly_workflow,
     )
     from whole_project import validate_whole_project
@@ -119,7 +119,7 @@ def test_round5_workflow_identity_markers_order_soft_fail_and_canonical_paths(
     assert nightly_workflow_hits(root, {".github/workflows/nightly-e2e.yml": wf}) == []
     assert validate_nightly_workflow(root, cfg, wf) == []
     assert (
-        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        run_nightly_command(root, Namespace(action="validate-workflow", write=False))
         == 0
     )
 
@@ -129,7 +129,7 @@ def test_round5_workflow_identity_markers_order_soft_fail_and_canonical_paths(
         "org/app/.github/workflows/old-nightly.yml@refs/heads/main",
     )
     assert (
-        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        run_nightly_command(root, Namespace(action="validate-workflow", write=False))
         == 1
     )
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
@@ -393,10 +393,11 @@ def _assert_round6_cache_and_config(
 def test_round6_cache_workflows_guards_checkout_and_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from nightly_e2e import load_nightly_config, nightly_e2e_command
+    from nightly_e2e import load_nightly_config
     from nightly_e2e_workflow import (
         nightly_workflow_hits,
         render_nightly_workflow,
+        run_nightly_command,
         validate_nightly_workflow,
     )
     from whole_project import validate_whole_project
@@ -448,7 +449,7 @@ def test_round6_cache_workflows_guards_checkout_and_config(
     ):
         monkeypatch.setenv(k, v)
     with pytest.raises(ValueError, match="GITHUB_SHA|checkout"):
-        nightly_e2e_command(root, Namespace(action="validate-workflow", write=False))
+        run_nightly_command(root, Namespace(action="validate-workflow", write=False))
     for k in (
         "GITHUB_ACTIONS",
         "GITHUB_EVENT_NAME",
@@ -690,7 +691,7 @@ def _assert_round7_zero_work_and_disabled(
                 "ui_paths": [],
                 "ci_seconds": 600,
                 "pre_push_seconds": 1800,
-                "pre_push_checks": "ci",
+                "pre_push_checks": "local",
                 "pre_push_mutation_seconds": 0,
                 "delivery": [],
             },
