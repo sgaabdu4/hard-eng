@@ -75,9 +75,7 @@ def update_run(
 
     current = None if conflicted(root) else load_record(root)
     waiting = current is not None and current.pending
-    base = (
-        resolved_update_base(root, judged)[0] if judged else default_branch_point(root)
-    )
+    base = resolved_update_base(root, judged) if judged else default_branch_point(root)
     if base is None or (judged and waiting):
         return []
     changed = changed_gate_keys(
@@ -384,7 +382,7 @@ def judge_update(
         resolved_update_base,
     )
 
-    base = resolved_update_base(root, base)[0]
+    base = resolved_update_base(root, base)
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )

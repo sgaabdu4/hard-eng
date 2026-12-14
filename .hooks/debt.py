@@ -441,7 +441,7 @@ def no_change(root: Path, base: str) -> bool:
 
 def update_change(root: Path, base: str) -> bool:
     """The change moves the installed Hard Eng revision, so it may record what the new release finds."""
-    from update import recorded_revisions
+    from release_history import recorded_revisions
 
     found = recorded_revisions(root, base)
     return found is not None and found[0] != found[1]
@@ -784,36 +784,6 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
     changes[DEBT_FILE] = mark.text()
 
 
-def follow_up_point(root: Path, base: str) -> str | None:
-    """Return the shipping branch point when `base` keeps the same marker past an update commit."""
-    from update import recorded_revisions
-
-    revs = recorded_revisions(root, base)
-    if revs is None or revs[0] != revs[1]:
-        return None
-    from plans import default_branch_point
-
-    point = default_branch_point(root)
-    return (
-        point
-        if point is not None and point != base and update_change(root, point)
-        else None
-    )
-
-
-def judged_update(root: Path, base: str) -> bool:
-    """The change holds only a Hard Eng update, or an update with non-schema `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
-    if update_change(root, base):
-        from debt_change import first_record_kind
-
-        return first_record_kind(root, base) in {"sole", "env"}
-    if (point := follow_up_point(root, base)) is None:
-        return False
-    from debt_change import follow_up_update_base
-
-    return follow_up_update_base(root, base, point) != base
-
-
 def counted_schedules(
     current: Record, before: Record, updating: bool, added: int
 ) -> tuple[list[tuple[int, int]], bool]:
@@ -951,12 +921,7 @@ def shrink_problems(
     loaded: bool = False,
 ) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import (
-        dropped_foreign_mark,
-        kept_mark,
-        refuse_new_debt,
-        update_base_point,
-    )
+    from debt_change import dropped_foreign_mark, kept_mark, refuse_new_debt
 
     if not loaded:
         current = load_record(root)
@@ -970,8 +935,6 @@ def shrink_problems(
         return kept
     if dropped := dropped_foreign_mark(root, base, current, full):
         return dropped
-    if base is not None:
-        base = update_base_point(root, base)
     return _shrink_at_base(root, base, current, full)
 
 

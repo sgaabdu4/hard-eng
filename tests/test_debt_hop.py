@@ -258,7 +258,7 @@ def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
     assert counted_record(project) == ([(12, 1)], 10)
     commit(project, "adopt after merging main")
     debt.require_shrink(project, "integration")
-    assert debt.judged_update(project, "integration")
+    assert debt_change.judged_update(project, "integration")
     merge_checked(project, "sync", "integration")
 
 
@@ -452,7 +452,7 @@ def merge_checked(root: Path, branch: str, base: str, forge: str = "github") -> 
     try:
         with mock.patch.dict(os.environ, run):
             debt.require_shrink(root, base)
-            if debt.judged_update(root, base):
+            if debt_change.judged_update(root, base):
                 assert debt_update.judge_update(root, base, ([], []), (set(), {})) == 0
     finally:
         git(root, "switch", "-q", branch)
@@ -935,7 +935,7 @@ def _assert_existing_debt_base_env_and_clear(project: Path) -> None:
     assert record.schedules == [(12, 0), (added_env, 0)]
     for full in (False, True):
         debt.require_shrink(project, main_base, full=full)
-    assert debt.judged_update(project, main_base) is True
+    assert debt_change.judged_update(project, main_base) is True
     assert debt_update.judge_update(project, main_base, ([LINT], []), (set(), {})) == 0
     padded = json.loads((project / debt.DEBT_FILE).read_text())
     padded["rules"]["HE-ENV-CONFIG"][next(iter(padded["rules"]["HE-ENV-CONFIG"]))] += 1
@@ -961,14 +961,14 @@ def _assert_existing_debt_base_env_and_clear(project: Path) -> None:
     git(project, "add", "-A", debt.DEBT_FILE)
     cleared_tip = commit(project, "Drop cleared debt file")
     for ref in (clear_base, pushed_sole):
-        assert debt.judged_update(project, ref) is True
+        assert debt_change.judged_update(project, ref) is True
         debt.require_shrink(project, ref, full=True)
         assert debt_update.judge_update(project, ref, ([LINT], []), (set(), {})) == 0
     (project / "environments/production.json").write_text(
         '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/99", "environment": "production"}}\n'
     )
     commit(project, "Follow-up clean env edit after clearing debt")
-    assert debt.judged_update(project, cleared_tip) is True
+    assert debt_change.judged_update(project, cleared_tip) is True
     assert (
         debt_update.judge_update(project, cleared_tip, ([LINT], []), (set(), {})) == 0
     )
@@ -983,7 +983,7 @@ def test_existing_debt_update_allows_only_clean_env_json_fixes(
         project
     )
     assert schedules(project) == [(12, 0)]
-    assert debt.judged_update(project, main) is True
+    assert debt_change.judged_update(project, main) is True
     assert debt_change.first_record_kind(project, main) == "env"
     assert debt_update.judge_update(project, main, ([LINT], []), (set(), {})) == 0
     for full in (False, True):

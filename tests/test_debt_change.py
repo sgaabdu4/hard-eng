@@ -462,7 +462,7 @@ def _assert_first_record_refusals(
     (project / debt.DEBT_FILE).write_text(json.dumps(forged_dirty))
     with pytest.raises(ValueError, match="starts with one schedule"):
         debt.require_shrink(project, main)
-    assert debt.judged_update(project, main) is True
+    assert debt_change.judged_update(project, main) is True
     (project / debt.DEBT_FILE).write_text(saved)
     prod_file.write_text(clean_prod)
     with monkeypatch.context() as patched:
@@ -532,7 +532,7 @@ def _assert_non_env_companion_refused(
     }
     (project / debt.DEBT_FILE).write_text(json.dumps(forged_schema))
     commit(project, "env + schema + forged counted record")
-    assert debt.judged_update(project, main) is False
+    assert debt_change.judged_update(project, main) is False
     for extra in (None, "lib/smuggle.dart"):
         if extra is not None:
             (project / extra).parent.mkdir(exist_ok=True)
@@ -647,7 +647,7 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
     monkeypatch.setattr(whole_project, "listed_names", list_spy)
     monkeypatch.setattr(whole_project, "text_files", text_spy)
     with keeping("references"):
-        assert debt.judged_update(project, main) is True
+        assert debt_change.judged_update(project, main) is True
         _, refused = debt.checked_rules(project, main, False, False, None)
         assert refused == []
         assert debt_change.first_record_kind(project, main) == "env"
@@ -668,7 +668,7 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
     assert change_size.size_verdict(project, point=main)[0] is False
     for full in (False, True):
         debt.require_shrink(project, main, full=full)
-    assert debt.judged_update(project, main) is True
+    assert debt_change.judged_update(project, main) is True
     assert (
         debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
         == 0

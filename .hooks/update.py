@@ -22,9 +22,15 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
-from project_files import git_file, keep, tell_once
+from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
+from release_history import (
+    COMMIT_ID,
+    StaleRelease,
+    ordered,
+    reached_main,
+    recorded_revisions,
+)
 from submodules import update_submodules
 from update_gates import validate_gates
 from update_runner import (
@@ -802,24 +808,6 @@ def maybe_installed(name: str) -> bool:
             ".claude/output-styles/",
         )
     )
-
-
-def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
-    """The installed revision and the revision at the base, when both are commit ids."""
-
-    def read() -> tuple[str, str] | None:
-        try:
-            rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
-            raw = git_file(root, base, SOURCE_FILE)
-            prev = None if raw is None else json.loads(raw).get("revision")
-        except (OSError, ValueError, AttributeError):
-            return None
-        ok = isinstance(rev, str) and isinstance(prev, str)
-        if ok and COMMIT_ID.fullmatch(rev) and COMMIT_ID.fullmatch(prev):
-            return rev, prev
-        return None
-
-    return keep("references", ("recorded_revisions", str(root), base), read)
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:

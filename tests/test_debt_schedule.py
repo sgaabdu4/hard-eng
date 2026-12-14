@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 import debt
+import debt_change
 import debt_rules
 import pytest
 import update
@@ -666,7 +667,7 @@ def test_an_update_scan_whose_gate_rewrites_a_tracked_file_records_and_owes_noth
     assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
     assert record.schedules == [(2, int(committed_work)), (1, 0)]
     assert ("Fix 1 more" in capsys.readouterr().out) is committed_work
-    assert debt.judged_update(project, main) is not committed_work
+    assert debt_change.judged_update(project, main) is not committed_work
     git(project, "add", debt.DEBT_FILE)
     git(project, "commit", "-qm", "Record the old findings")
     if committed_work:
