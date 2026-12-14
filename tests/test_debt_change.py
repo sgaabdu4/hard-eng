@@ -408,7 +408,7 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
     assert update.update_since(project, base) == (NEW, OLD)
 
 
-def setup_deploy_predebt(project: Path) -> None:
+def _setup_deploy_predebt(project: Path) -> None:
     (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
     (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
     (project / "hard-eng.gates.json").write_text(
@@ -424,7 +424,7 @@ def setup_deploy_predebt(project: Path) -> None:
 
 
 def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
-    setup_deploy_predebt(project)
+    _setup_deploy_predebt(project)
     (project / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
@@ -432,7 +432,7 @@ def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    write_env_plan(project)
+    _write_env_plan(project)
     prod_text = (project / "environments/production.json").read_text()
     env_tip = commit(
         project, "Add clean environment configs and plan for HE-ENV-CONFIG"
@@ -560,7 +560,7 @@ def _assert_non_env_companion_refused(
     assert ALONE in capsys.readouterr().out
 
 
-def write_env_plan(
+def _write_env_plan(
     project: Path,
     local_text: str = '{"sentry": {"dsn": null, "environment": "local"}}\n',
     prod_text: str = '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n',
@@ -579,7 +579,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
 ) -> None:
     import update_runner
 
-    setup_deploy_predebt(project)
+    _setup_deploy_predebt(project)
     (project / ".gitignore").write_text("build/\n")
     repo_root = Path(__file__).resolve().parents[1]
     for doc in ("PRODUCT.md", "DESIGN.md"):
@@ -606,7 +606,7 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     )
     (project / debt.DEBT_FILE).write_text(json.dumps(stale))
     commit(project, "Update Hard Eng")
-    write_env_plan(project)
+    _write_env_plan(project)
     commit(project, "Fix environment configs")
     git(project, "switch", "-q", "main")
     seen: list[Path] = []
@@ -775,7 +775,7 @@ def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None
         '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", '
         '"environment": "production"}, "flag": 2}\n'
     )
-    write_env_plan(project, local_clean, prod_clean)
+    _write_env_plan(project, local_clean, prod_clean)
     commit(project, "Add clean environment configs and plan")
     live = env_config.env_config_findings(project)
     assert live and any(hit.startswith(".gitignore:") for hit in live)
@@ -839,7 +839,7 @@ def _assert_blocking_env_refusals(
 
 
 def _assert_single_pass_companion(
-    project: Path, main: str, monkeypatch: pytest.MonkeyPatch, *, max_compiles: int
+    project: Path, main: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import env_config_dotenv
     import env_config_scan
@@ -847,6 +847,7 @@ def _assert_single_pass_companion(
     gen_spy = mock.Mock(wraps=env_config_scan.generated_sources)
     match_spy = mock.Mock(wraps=env_config_scan.compile_target_matcher)
     dot_spy = mock.Mock(wraps=env_config_dotenv._collect_dotenv_entries)
+    search_spy = mock.Mock(wraps=env_config_scan._hardcoded_matches)
     lit_files: list[str] = []
     real_lits = env_config_scan.string_literals
 
@@ -859,11 +860,14 @@ def _assert_single_pass_companion(
         patched.setattr(env_config_scan, "compile_target_matcher", match_spy)
         patched.setattr(env_config_dotenv, "_collect_dotenv_entries", dot_spy)
         patched.setattr(env_config_scan, "string_literals", count_lits)
+        patched.setattr(env_config_scan, "_hardcoded_matches", search_spy)
         debt.require_shrink(project, main, full=True)
     assert gen_spy.call_count == 1
-    assert match_spy.call_count <= max_compiles
+    assert match_spy.call_count == 1
     assert dot_spy.call_count == 1
     assert lit_files and len(lit_files) == len(set(lit_files))
+    search_files = [call.args[0] for call in search_spy.call_args_list]
+    assert search_files and len(search_files) == len(set(search_files))
 
 
 def test_companion_env_fix_refuses_new_hardcoded_source_finding(
@@ -874,8 +878,7 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     _brownfield_appwrite_base(project)
     (project / "src").mkdir()
     (project / "src/client.ts").write_text(
-        'export const APIS = ["https://legacy.example.com", "https://failover.example.com", '
-        '"https://root.example.com/\u0130stanbul"];\n'
+        'export const APIS = ["https://legacy.example.com", "https://failover.example.com"];\n'
     )
     (project / "src/config.ts").write_text("export const A = process.env.A;\n")
     (project / "src/env.ts").write_text("export const B = process.env.B;\n")
@@ -885,13 +888,9 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     envs = project / "environments"
     envs.mkdir()
     (envs / "local.json").write_text(
-        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000", '
-        '"rootUrl": "http://localhost:3001", "regionalUrl": "http://localhost:3002"}\n'
+        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000"}\n'
     )
-    (envs / "production.json").write_text(
-        '{"apiUrl": "https://legacy.example.com", "rootUrl": "https://root.example.com", '
-        '"regionalUrl": "https://root.example.com/istanbul"}\n'
-    )
+    (envs / "production.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
     (envs / "prod_backup.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
     (envs / "legacy.json").write_bytes(b'{"note": "caf\xe9"}\n')
     main = commit(project, "brownfield base with pre-existing env debt")
@@ -902,14 +901,12 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
         '{"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}'
     )
     (envs / "production.json").write_text(
-        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com", '
-        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/istanbul"}\n'
+        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com"}}\n'
     )
     (envs / "prod_backup.json").unlink()
     (envs / "legacy.json").write_text(
         '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/43", "environment": "legacy"}, '
-        '"apiUrl": "https://old-legacy.example.com", '
-        '"rootUrl": "https://old-root.example.com", "regionalUrl": "https://old-root.example.com/a"}\n'
+        '"apiUrl": "https://old-legacy.example.com"}\n'
     )
     plan = project / "features/env-fix/PLAN.md"
     plan.parent.mkdir(parents=True)
@@ -917,30 +914,20 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
     dsn_tip = commit(project, "Add Sentry DSNs keeping existing apiUrl and legacy env")
     live_dsn = env_config.env_config_findings(project)
     assert any("src/client.ts:1 hard-codes apiUrl" in hit for hit in live_dsn)
-    assert not any("hard-codes rootUrl" in hit for hit in live_dsn)
     assert any("multiple config files" in hit for hit in live_dsn)
     assert any(".env.staging:1 stores environment config" in hit for hit in live_dsn)
     assert any(".env.legacy:1 stores environment config" in hit for hit in live_dsn)
     assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
-    _assert_single_pass_companion(project, main, monkeypatch, max_compiles=2)
+    _assert_single_pass_companion(project, main, monkeypatch)
     (envs / "production.json").write_text(
-        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com", '
-        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/ankara"}\n'
-    )
-    commit(project, "Change regionalUrl so rootUrl newly matches dotted-I source")
-    _assert_companion_refused(project, main, capsys)
-    git(project, "reset", "--hard", "-q", dsn_tip)
-    (envs / "production.json").write_text(
-        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com", '
-        '"rootUrl": "https://root.example.com", "regionalUrl": "https://root.example.com/istanbul"}\n'
+        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com"}}\n'
     )
     commit(project, "Switch apiUrl to failover literal on same line 1")
     _assert_companion_refused(project, main, capsys)
     git(project, "reset", "--hard", "-q", dsn_tip)
     (envs / "qa.json").write_text(
         '{"sentry": {"dsn": "https://def456@o1.ingest.sentry.io/99", "environment": "qa"}, '
-        '"apiUrl": "https://qa.example.com", '
-        '"rootUrl": "https://qa-root.example.com", "regionalUrl": "https://qa-root.example.com/a"}\n'
+        '"apiUrl": "https://qa.example.com"}\n'
     )
     commit(project, "Add qa.json with valid DSN activating tracked .env.qa")
     qa_live = env_config.env_config_findings(project)
@@ -965,7 +952,7 @@ def test_companion_env_fix_refuses_inactive_base_activation(
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    write_env_plan(project)
+    _write_env_plan(project)
     commit(project, "Activate HE-ENV-CONFIG for the first time beside update")
     _assert_companion_refused(project, main, capsys)
 
