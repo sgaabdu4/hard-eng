@@ -153,7 +153,7 @@ def _diagrams(body: str) -> list[str]:
 
 
 def _flow_statements(block: str) -> list[str]:
-    from source_scan import split_outside
+    from text_readers import split_outside
 
     lines = [line.strip() for line in block.split("\n")]
     if lines and lines[0] == "---" and "---" in lines[1:]:
