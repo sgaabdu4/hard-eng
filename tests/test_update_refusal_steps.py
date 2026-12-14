@@ -177,11 +177,25 @@ def test_an_update_refuses_a_local_file_where_it_needs_a_folder(
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()
     assert str(skill) in result and "ready on" not in result
-    assert "; move or rename them, then rerun setup" in result
+    assert f"; move or rename {skill}, then rerun setup" in result
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
     assert (target / skill).is_symlink() == (kind == "link")
     assert update_runner.apply_update(target) == 0
     assert "not retried" in (target / update_runner.RESULT_FILE).read_text()
+
+
+def test_a_folder_blocker_and_a_local_file_each_get_their_own_step(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = private_mcp_release(release, monkeypatch, False)
+    skill = ".agents/skills/appwrite-backend"
+    (target / skill).write_text("mine\n")
+    assert update_runner.apply_update(target) == 0
+    result = (target / update_runner.RESULT_FILE).read_text()
+    assert (
+        f"; move or rename {skill}; commit the other ones to share, "
+        "move or rename the rest, then rerun setup"
+    ) in result
 
 
 def test_a_setup_rerun_refuses_to_replace_a_local_file_git_does_not_track(
