@@ -20,8 +20,8 @@ Deliverables: None
 - #924 comment, error wording naming stable replacements: In scope — Error wording names the line, kind, and stable replacements and integrates through `whole_blocks` with debt filtering
 - #924 comment, prove the check on three real installed projects before refusing: In scope — Real-project verification across three installed projects confirms real hits and zero false positives
 - #924, Cypress `contains()` selector arguments: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Partially known options objects still gave false findings, so this call family and its tests were removed.
-- #924, WebdriverIO dollar selector calls: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Helper parameters can shadow browser sessions and still gave false findings, so this call family and its tests were removed.
-- #924, XPath strategy aliases: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Python strategy aliases and relative JavaScript XPath with a string strategy remain outside the matched forms.
+- #924, dollar selector calls: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Helper parameters can shadow WebdriverIO sessions and gave false findings, so this family and its tests were removed. The removal also defers direct dollar calls on Playwright and Puppeteer pages and on Cypress.
+- #924, XPath strategy aliases: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Python strategy aliases, relative JavaScript XPath with a string strategy, and Selenium strategies followed by an inline comment remain outside the matched forms.
 - `AGENTS.override.md:17`, hook-entry work budget (`hook_work.py`): In scope — Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`)
 
 ## Repository context
@@ -51,6 +51,9 @@ Review declined: .hooks/positional_selector_js.py:521 .hooks/positional_selector
 Review declined: .hooks/positional_selector_js.py:497 .hooks/positional_selector_js.py:490 Namespaced WebdriverIO factories :: The check covers the common forms. This form is rare. The Later row stays.
 Review declined: .hooks/positional_selectors.py:464 Cypress signed local amounts :: The Cypress contains family moved to Later because it produced false findings.
 Review declined: .hooks/positional_selector_js.py:467 .hooks/positional_selector_js.py:496 Aliased WebdriverIO factory imports :: The dollar selector family moved to Later because it produced false findings.
+Review declined: .hooks/positional_selectors.py:72 .hooks/real_clock.py:90 Direct Playwright, Puppeteer, and Cypress dollar calls :: The dollar selector family moved to Later after false findings. This includes direct calls as well as aliases.
+Review declined: .hooks/real_clock.py:624 Final Selenium XPath strategy followed by an inline comment :: This is a missed form of the XPath prefilter and remains in the Later row.
+Review declined: tests/test_positional_selectors.py:163 Exact uppercase XPath text in the lazy-import test :: The fixture covers uppercase XPath as displayed prose. Exact quoted text remains a test coverage gap outside the removal.
 
 ## Acceptance + steps
 
@@ -88,6 +91,7 @@ Closing-fix proof: On code revision `026cdce68`, 139 focused tests passed, inclu
 Closing-fix hook measurement: Against `774782127`, pre-push, session, stop, and guard met the work-count and CPU limits. Stop used a temporary clone with a real project change. The first guard CPU result exceeded the control band, and an isolated three-run comparison passed. Native pre-push separately refused delivery because the closing fixes have no independent review record.
 Final-head review: The review of `bf02f5fc8` reproduced two new false findings. A nested Cypress options spread kept obsolete content. A fixture parameter shadowed a WebdriverIO session. Cypress `contains()` and WebdriverIO dollar matching moved to Later, including their dedicated tests. The remaining tests cover Cypress `cy.get()`, CSS position, indexed XPath, hashed CSS modules, coordinate clicks, and debt reporting.
 Removal proof: Both reproductions returned no findings on `77a70bbac`. All 46 direct tests and all 127 focused tests passed. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance, and hot paths passed. All four hook entries met work-count and CPU limits against `774782127`, with Stop measured separately on a temporary clone with a real change.
+Removal review: A fresh Codex session reviewed `ff7d22f39`. It reported no new false findings. The two missed forms and the test coverage gap are recorded above.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
