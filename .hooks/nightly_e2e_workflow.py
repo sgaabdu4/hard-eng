@@ -66,9 +66,12 @@ WORKFLOW_TEMPLATE = (
     f'          for f in {CORS_REPORT_PATH} {SUITE_REPORT_PATH}; do\n            if [ -f "$f" ]; then files+=("$f"); fi\n'
     '          done\n          if [ "${{#files[@]}}" -gt 0 ]; then\n'
     '            python3 .hooks/hard-eng.py nightly-e2e file-issues --findings "${{files[@]}}"\n          fi\n'
-    "{fail_step}      - name: Verify no tagged E2E leftovers remain\n        if: always()\n"
-    "        env:\n          NIGHTLY_VALIDATION_OUTCOME: ${{{{ steps.validate.outcome }}}}\n"
-    "        timeout-minutes: 2\n        run: |\n{cleanup_run}"
+    "{fail_step}{cleanup_step}"
+)
+CLEANUP_STEP = (
+    "      - name: Verify no tagged E2E leftovers remain\n        if: always()\n"
+    "        env:\n          NIGHTLY_VALIDATION_OUTCOME: ${{ steps.validate.outcome }}\n"
+    f"        timeout-minutes: 2\n        run: |\n{CLEANUP_RUN}"
 )
 
 
@@ -123,7 +126,7 @@ def render_nightly_workflow(config: NightlyConfig) -> str:
         env_block=env,
         cors_step=cors,
         cmd_step=run,
-        cleanup_run=CLEANUP_RUN,
+        cleanup_step=CLEANUP_STEP if cmd else "",
         fail_step=fail,
     )
 
@@ -341,12 +344,13 @@ def _extra_step_issues(
 
 
 def _order_issue(wf: str, roles: Mapping[str, list[int]]) -> list[str]:
-    req = ("checkout", "validate", "file", "cleanup", "fail")
+    req = ("checkout", "validate", "file", "fail")
     prods = [*roles["cors"], *roles["suite"]]
     if any(not roles[k] for k in req) or not prods:
         return []
-    co, val, fi, cl, fl = (roles[k][0] for k in req)
-    if co < val < min(prods) and max(prods) < fi < fl < cl:
+    co, val, fi, fl = (roles[k][0] for k in req)
+    after = roles["cleanup"][0] if roles["cleanup"] else fl + 1
+    if co < val < min(prods) and max(prods) < fi < fl < after:
         return []
     return [
         f"{wf}: nightly-e2e steps are out of order; required order is checkout -> validate -> producers -> file-issues -> fail -> e2e-cleanup"
@@ -420,6 +424,10 @@ def _producer_contract_issues(
         issues.append(
             f"{wf}: suite step must be removed when nightly_e2e.command is empty; {rerun}"
         )
+    if "cleanup" not in exp and roles["cleanup"]:
+        issues.append(
+            f"{wf}: e2e-cleanup step must be removed when nightly_e2e.command is empty; {rerun}"
+        )
     return issues
 
 
@@ -448,11 +456,17 @@ def _step_contract_issues(
             fenv,
             "missing active failure-path `hard-eng.py nightly-e2e file-issues` step",
         ),
-        (
-            "cleanup",
-            "always()",
-            cast(Mapping[object, object], exp["cleanup"]["env"]),
-            "missing active failure-path scrubbed `hard-eng.py e2e-cleanup` step",
+        *(
+            (
+                (
+                    "cleanup",
+                    "always()",
+                    cast(Mapping[object, object], exp["cleanup"]["env"]),
+                    "missing active failure-path scrubbed `hard-eng.py e2e-cleanup` step",
+                ),
+            )
+            if "cleanup" in exp
+            else ()
         ),
         (
             "fail",
