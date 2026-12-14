@@ -139,34 +139,8 @@ NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
 
-def _leftover_nightly_workflow(root: Path, raw: dict[object, object]) -> str | None:
-    wf = raw.get("workflow")
-    primary = (
-        wf.strip()
-        if isinstance(wf, str) and wf.strip()
-        else ".github/workflows/nightly-e2e.yml"
-    )
-    if (root / primary).is_file():
-        return primary
-    wdir = root / ".github/workflows"
-    if not wdir.is_dir():
-        return None
-    for path in sorted(wdir.iterdir()):
-        if (
-            path.suffix in (".yml", ".yaml")
-            and path.is_file()
-            and "nightly-e2e" in path.read_text(encoding="utf-8", errors="replace")
-        ):
-            return f".github/workflows/{path.name}"
-    return None
-
-
 def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
     if isinstance(raw, dict) and raw.get("enabled") is False:
-        if leftover := _leftover_nightly_workflow(root, raw):
-            raise ValueError(
-                f"{leftover}: nightly_e2e is disabled; delete {leftover} to stop scheduled GitHub Actions runs"
-            )
         NIGHTLY_UNCONFIGURED[0] = root
         if NIGHTLY_CONFIGS:
             NIGHTLY_CONFIGS[root] = None
@@ -210,12 +184,16 @@ def nightly_status(root: Path) -> str:
 
 
 def check_nightly_plan(
-    root: Path, applicable: Sequence[Path], base: str, stage: str
+    root: Path,
+    applicable: Sequence[Path],
+    base: str,
+    stage: str,
+    changed: Sequence[str] | set[str] = (),
 ) -> None:
     if nightly_config_for(root) is not None:
         from nightly_e2e import check_nightly_repair
 
-        check_nightly_repair(root, applicable, base, stage)
+        check_nightly_repair(root, applicable, base, stage, changed)
 
 
 def installed_paths(root: Path) -> list[str]:
