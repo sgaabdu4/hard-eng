@@ -760,13 +760,21 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
 
 _INITIAL_ENV_DEBT = _debt(
     {"./lint": {"app.py: E1": 1}},
-    [3],
-    rules={
-        "HE-ENV-CONFIG": {
-            "environments/local.json:1 is missing": 1,
-            "environments/production.json:1 is missing": 1,
-        }
-    },
+    [2],
+    rules={"HE-ENV-CONFIG": {"environments/local.json:1 is missing": 1}},
+)
+_PROD_ENV_JSON = (
+    json.dumps(
+        {
+            "environment": "production",
+            "sentry": {
+                "dsn": "https://public@o1.ingest.sentry.io/1",
+                "environment": "production",
+            },
+        },
+        indent=2,
+    )
+    + "\n"
 )
 
 
@@ -789,6 +797,14 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
 ) -> None:
     repo, base_sha = _setup_companion_env_base(tmp_path, monkeypatch)
     if folded:
+        git(repo, "checkout", "-q", "main")
+        (repo / "environments").mkdir(exist_ok=True)
+        (repo / "environments/production.json").write_text(_PROD_ENV_JSON)
+        commit(repo, "add production env config on base")
+        base_sha = git(repo, "rev-parse", "HEAD")
+        git(repo, "push", "-q", "origin", "main")
+        git(repo, "checkout", "-q", BRANCH)
+        git(repo, "rebase", "-q", "main")
         (repo / "hard-eng.debt.json").write_text(
             json.dumps(first_debt, indent=2) + "\n"
         )
@@ -796,37 +812,13 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
         git(repo, "commit", "-q", "--amend", "--no-edit")
     else:
         _amend_waiting_debt(repo)
+        (repo / "environments").mkdir(exist_ok=True)
+        (repo / "environments/production.json").write_text(_PROD_ENV_JSON)
+        commit(repo, "add production env config before first adopt")
         (repo / "hard-eng.debt.json").write_text(
             json.dumps(first_debt, indent=2) + "\n"
         )
         commit(repo, update_pr.RECORD_SUBJECT)
-        if expected is not None:
-            env_dir = repo / "environments"
-            env_dir.mkdir(exist_ok=True)
-            (env_dir / "local.json").write_text(
-                json.dumps(
-                    {
-                        "environment": "local",
-                        "sentry": {"dsn": None, "environment": "local"},
-                    },
-                    indent=2,
-                )
-                + "\n"
-            )
-            commit(repo, "add local env config before retry")
-            retry_debt = _debt(
-                {"./lint": {"app.py: E1": 1}},
-                [2],
-                rules={
-                    "HE-ENV-CONFIG": {
-                        "environments/production.json:1 is missing": 1,
-                    }
-                },
-            )
-            (repo / "hard-eng.debt.json").write_text(
-                json.dumps(retry_debt, indent=2) + "\n"
-            )
-            commit(repo, update_pr.RECORD_SUBJECT)
     _write_clean_companion_env(repo)
     second_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
     (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
