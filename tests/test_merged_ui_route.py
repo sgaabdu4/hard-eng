@@ -169,10 +169,7 @@ def test_delivered_refuses_when_the_task_capture_is_gone_and_names_the_merge_com
     assert "`look <After images>`" not in text
     assert text.count("`look --plan <plan file> <After images>`") == 2
     assert "judges the whole screen" not in text
-    assert (
-        "A design finding or a new measure finding on a picture changed by the PR or the follow-up still refuses."
-        in text
-    )
+    assert "A counted design finding or a new measure finding still refuses." in text
 
     pull = shipping._pull(root, "acme", "widget", 1)
     files = ui_proof.changed_files(root, "acme", "widget", 1)
