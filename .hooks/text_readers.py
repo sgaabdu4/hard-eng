@@ -49,7 +49,7 @@ PARAGRAPH_SENTENCES = 4
 LIST_MARKS = frozenset(("-", "*", "+"))
 BLOCK_STARTS = ("|", ">", "<", "![")
 BLOCK_FIRSTS = "-*+|><!0123456789"
-CODE_INDENT = "    "
+CODE_INDENT = 4
 HOOKS = Path(__file__).resolve().parent
 LIMIT = 120
 JS_MANIFEST = '{"private": true, "dependencies": {"oxc-parser": "0.158.0"}}\n'
@@ -132,7 +132,7 @@ def measure_line(text: str) -> tuple[int, int, int]:
 
 def _block_kind(line: str) -> str:
     """`list` for a stripped line that opens a list item, `other` for a table row, quote, tag or picture, else empty."""
-    head = line.split(" ", 1)[0]
+    head = line.split(None, 1)[0]
     if head in LIST_MARKS or (head[-1:] in ".)" and head[:-1].isdigit()):
         return "list"
     return "other" if line.startswith(BLOCK_STARTS) else ""
@@ -154,11 +154,12 @@ def _underline(line: str) -> bool:
 
 
 def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
-    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone; a quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines stay indented."""
+    """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone and ends any block; a quote, table or tag runs to the next blank line, indented code to the next shallower line, and a list on through blank lines while its lines are indented to the item's text."""
     paragraphs: list[str] = []
     lines: list[str] = []
     block = ""
     gap = False
+    content = 0
     for raw in [*visible.split("\n"), ""]:
         line = raw.strip()
         if not line:
@@ -169,12 +170,16 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
             gap = True
             continue
         after_gap, gap = gap, False
-        inside = raw[:1] in (" ", "\t")
-        indented = raw[:4] == CODE_INDENT or raw[:1] == "\t"
-        single = (line[0] in "#-*_" and _heading_or_break(line)) or own_line(line)
-        if block == "list" and (inside or (not after_gap and not single)):
+        indent = len(raw) - len(raw.lstrip(" "))
+        indented = indent >= CODE_INDENT or raw[:1] == "\t"
+        heading = line[0] in "#-*_" and _heading_or_break(line)
+        single = heading or own_line(line)
+        if block == "list" and (
+            (after_gap and (indent >= content or raw[:1] == "\t"))
+            or (not after_gap and not single)
+        ):
             continue
-        if block == "other" or (block == "code" and indented):
+        if (block == "other" and not heading) or (block == "code" and indented):
             continue
         if lines and line[0] in "=-|:" and _underline(line):
             lines = []
@@ -182,6 +187,8 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
             continue
         kind = _block_kind(line) if line[0] in BLOCK_FIRSTS else ""
         block = "" if single else kind or ("code" if indented and not lines else "")
+        if block == "list":
+            content = indent + len(line.split(None, 1)[0]) + 1
         if single or block:
             if lines:
                 paragraphs.append(" ".join(lines))
@@ -202,10 +209,13 @@ def _tick_run(text: str, start: int) -> int:
 
 
 def _plain(paragraph: str) -> str:
-    """The paragraph with no emphasis marks, and each inline code span as one spaced word that SLOT marks, so it can start a sentence and its contents never end one."""
+    """The paragraph with no emphasis marks, and each inline code span as one word that SLOT marks, so it can start a sentence and its contents never end one; a backslash-escaped backtick opens no span."""
     out: list[str] = []
     done = scan = 0
     while (start := paragraph.find("`", scan)) >= 0:
+        if paragraph[start - 1 : start] == "\\":
+            scan = start + 1
+            continue
         width = _tick_run(paragraph, start)
         end = start + width
         while (end := paragraph.find("`", end)) >= 0 and _tick_run(
@@ -216,7 +226,7 @@ def _plain(paragraph: str) -> str:
             scan = start + width
             continue
         code = paragraph[start + width : end].strip(" ").replace(" ", SLOT)
-        out += [_unmarked(paragraph[done:start]), f" {SLOT}`{code}` "]
+        out += [_unmarked(paragraph[done:start]), f"{SLOT}`{code}`"]
         done = scan = end + width
     return "".join([*out, _unmarked(paragraph[done:])])
 
