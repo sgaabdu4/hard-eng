@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from typing import cast
 
 import plan_order
 import process_group
@@ -11,7 +12,7 @@ import pytest
 import regression_red
 import reports
 from conftest import commit
-from gate_config import Group
+from gate_config import Gate, Group
 from test_plan_order import PLAN, write
 from test_regression_red import (
     _fix_plan,
@@ -132,9 +133,9 @@ def test_a_test_that_two_tests_gates_could_own_is_left_to_ci(
         "def total(x: int) -> int:\n    return x * 2\n",
     )
     group = _python_group()
-    other = {**group["checks"][0], "name": "integration"}
-    other["report"] = {"type": "python-tests", "tests": "coverage/integration.xml"}
-    group["checks"].append(other)
+    report = {"type": "python-tests", "tests": "coverage/integration.xml"}
+    other = {**group["checks"][0], "name": "integration", "report": report}
+    group["checks"].append(cast(Gate, other))
     replayed = spy_on_replays(monkeypatch)
     assert not local_complete(repository, base, monkeypatch, [group])
     assert replayed == []
