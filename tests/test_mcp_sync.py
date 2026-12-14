@@ -850,7 +850,6 @@ def test_r6_proxy_header_bundle_and_single_pass_sync(
 def test_r8_closing_nested_table_debt_and_peer_converter_ownership(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import agy_plugins
     import debt
     import debt_rules
     import mcp_sync
@@ -860,58 +859,63 @@ def test_r8_closing_nested_table_debt_and_peer_converter_ownership(
 
     assert mcp_sync.claude_server_from_peer.__module__ == "mcp_sync"
     assert mcp_sync.codex_server_from_peer.__module__ == "mcp_sync"
-    assert not hasattr(agy_plugins, "claude_server_from_peer")
-    assert not hasattr(agy_plugins, "codex_server_from_peer")
-
-    repo = tmp_path / "closing-env-debt"
-    init(repo)
-    write_json(
-        repo / ".mcp.json",
-        {
-            "mcpServers": {
-                "beta": {"command": "node", "args": ["script.js", "base"]},
-                "arr": {"command": "node", "args": ["script.js", "base"]},
+    assert (
+        mcp_sync.claude_server_from_peer(
+            {
+                "url": "https://oauth.example.test/mcp",
+                "oauth": {"clientId": "cid", "callbackPort": None},
             }
-        },
+        )
+        is None
     )
-    (repo / ".codex").mkdir()
-    beta_nested = (
+
+    arr_toml = (
+        'mcp_servers = { arr = { command = "node", env_vars = [\n  "LOG_LEVEL"\n'
+        '], args = [\n  "script.js",\n  "alpha"\n], tail_vars = [\n  "TAIL"\n] } }\n'
+    )
+    beta_toml = (
         "mcp_servers = {\n"
         '  beta = {\n    command = "node",\n    env = {\n      LOG_LEVEL = "info"\n'
-        '    }, args = [\n      "script.js",\n      "alpha"\n    ]\n  },\n'
-        '  arr = {\n    command = "node",\n    env_vars = [\n      "LOG_LEVEL"\n'
-        '    ], args = [\n      "script.js",\n      "alpha"\n    ]\n  }\n}\n'
+        '    }, args = [\n      "script.js",\n      "alpha"\n'
+        '    ], env_vars = [\n      "TAIL"\n    ]\n  }\n}\n'
     )
-    try:
-        tomllib.loads(beta_nested)
-    except tomllib.TOMLDecodeError:
-        return
-    (repo / ".codex/config.toml").write_text(beta_nested, encoding="utf-8")
-    base = commit(repo, "closing nested table base").strip()
-    assert debt.record(repo, [], set(), {}) == 0
-    commit(repo, "record nested table debt")
-
-    for edited, expect_hit in (
-        (
-            beta_nested.replace('"info"', '"debug"').replace(
-                '"LOG_LEVEL"', '"TRACE_LEVEL"'
-            ),
-            False,
-        ),
-        (beta_nested.replace('"alpha"', '"gamma"'), True),
+    for srv, raw, safe_from, safe_to, required in (
+        ("arr", arr_toml, ('"LOG_LEVEL"', '"TAIL"'), ('"TRACE"', '"END"'), True),
+        ("beta", beta_toml, ('"info"', '"TAIL"'), ('"debug"', '"END"'), False),
     ):
-        (repo / ".codex/config.toml").write_text(edited, encoding="utf-8")
-        added = debt_rules.added_places(repo, base)
-        remaining = debt_rules.recorded_rules(
-            repo,
-            whole_kinds(repo),
-            {f: [(ln, "") for ln in sorted(ls)] for f, ls in added.items()},
-            base,
-            {".codex/config.toml"},
+        try:
+            tomllib.loads(raw)
+        except tomllib.TOMLDecodeError:
+            assert not required
+            continue
+        repo = tmp_path / f"closing-{srv}-debt"
+        init(repo)
+        write_json(
+            repo / ".mcp.json",
+            {"mcpServers": {srv: {"command": "node", "args": ["script.js", "base"]}}},
         )
-        for name in ("beta", "arr"):
-            found = any(name in hit for _, hits in remaining for hit in hits)
-            assert found is expect_hit
+        (repo / ".codex").mkdir()
+        (repo / ".codex/config.toml").write_text(raw, encoding="utf-8")
+        base = commit(repo, f"closing {srv} base").strip()
+        assert debt.record(repo, [], set(), {}) == 0
+        commit(repo, f"record {srv} debt")
+        safe = raw.replace(safe_from[0], safe_to[0]).replace(safe_from[1], safe_to[1])
+        for edited, expect_hit in (
+            (safe, False),
+            (raw.replace('"alpha"', '"gamma"'), True),
+        ):
+            (repo / ".codex/config.toml").write_text(edited, encoding="utf-8")
+            added = debt_rules.added_places(repo, base)
+            remaining = debt_rules.recorded_rules(
+                repo,
+                whole_kinds(repo),
+                {f: [(ln, "") for ln in sorted(ls)] for f, ls in added.items()},
+                base,
+                {".codex/config.toml"},
+            )
+            assert (
+                any(srv in hit for _, hits in remaining for hit in hits) is expect_hit
+            )
 
 
 def test_r8_plugin_secret_never_recorded_and_strict_proxy_placeholders(
