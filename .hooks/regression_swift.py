@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -18,25 +19,18 @@ from regression_shell import (
 )
 from tool_setup import managed_command
 
+XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
+XCODE_RESULT_FLAG = re.compile(r"\s+-resultBundlePath\s+(?:'[^']*'|\"[^\"]*\"|\S+)")
+XCODE_COV_FLAG = re.compile(r"\s+-enableCodeCoverage\s+\S+")
+XCODE_WS_FLAG = re.compile(r"(-(?:workspace|project))\s+('[^']*'|\"[^\"]*\"|\S+)")
+XCODE_RM_CMD = re.compile(
+    r"(?<![\w/.-])rm\s+(?:-[A-Za-z]+\s+)+(?:'[^']*'|\"[^\"]*\"|\S+)"
+)
 XCODE_RESULT_BUNDLE = ".hard-eng-red.xcresult"
 SPM_TEST_TARGET = re.compile(r"\.testTarget\s*\(")
 SPM_NAME = re.compile(r'\bname\s*:\s*"([^"]+)"')
 SPM_PATH = re.compile(r'\bpath\s*:\s*"([^"]+)"')
-
-
-def _pbx_block(isa: str) -> re.Pattern[str]:
-    return re.compile(
-        rf"([0-9A-Za-z_]{{4,}})\s*(?:/\*[^*]*\*/\s*)?=\s*\{{[^{{}}]*isa\s*=\s*{isa};[^{{}}]*\}}"
-    )
-
-
-PBX_FILE_REF = _pbx_block("PBXFileReference")
-PBX_BUILD_FILE = _pbx_block("PBXBuildFile")
-PBX_SOURCES = _pbx_block("PBXSourcesBuildPhase")
-PBX_GROUP = _pbx_block("PBXGroup")
-PBX_SYNC_GROUP = _pbx_block("PBXFileSystemSynchronizedRootGroup")
-PBX_SYNC_EXC = _pbx_block("PBXFileSystemSynchronizedBuildFileExceptionSet")
-PBX_TARGET = _pbx_block("PBXNativeTarget")
+PBX_OBJ_START = re.compile(r"([0-9A-Za-z_]{4,})\s*(?:/\*[^*]*\*/\s*)?=\s*\{")
 PBX_PATH = re.compile(r'\bpath\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_FILE_REF_ID = re.compile(r"\bfileRef\s*=\s*([0-9A-Za-z_]{4,})")
 PBX_FILES_LIST = re.compile(r"\bfiles\s*=\s*\(([^)]*)\)")
@@ -49,6 +43,39 @@ PBX_EXC_TARGET = re.compile(r"\btarget\s*=\s*([0-9A-Za-z_]{4,})")
 PBX_BLOCK_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
 PBX_NAME = re.compile(r'\bname\s*=\s*(?:"([^"]+)"|([^;}\s]+))')
 PBX_IDS = re.compile(r"\b([0-9A-Za-z_]{4,})\b")
+
+
+def _scan_balanced(text: str, open_pos: int, open_ch: str, close_ch: str) -> int | None:
+    depth, i, n = 1, open_pos, len(text)
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 1
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _pbx_blocks(text: str, isa: str) -> list[tuple[str, str, int, int]]:
+    out: list[tuple[str, str, int, int]] = []
+    isa_pat = re.compile(rf"\bisa\s*=\s*{re.escape(isa)}\s*;")
+    for m in PBX_OBJ_START.finditer(text):
+        close = _scan_balanced(text, m.end(), "{", "}")
+        if close is not None:
+            block = text[m.start() : close + 1]
+            if isa_pat.search(block):
+                out.append((m.group(1), block, m.start(), close + 1))
+    return out
 
 
 def _swift_declaring_class(file: Path, test_name: str) -> str | None:
@@ -94,8 +121,7 @@ def _strip_xcode_coverage(tokens: list[str]) -> list[str]:
 def _group_parents(text: str) -> tuple[dict[str, str], dict[str, str]]:
     group_path: dict[str, str] = {}
     parent_of: dict[str, str] = {}
-    for match in PBX_GROUP.finditer(text):
-        gid, block = match.group(1), match.group(0)
+    for gid, block, _, _ in _pbx_blocks(text, "PBXGroup"):
         if pm := PBX_PATH.search(block):
             group_path[gid] = (pm.group(1) or pm.group(2) or "").strip("/")
         if ch := PBX_CHILDREN.search(block):
@@ -120,8 +146,9 @@ def _resolved_ref_path(
 
 def _sync_exceptions(text: str) -> dict[str, tuple[str, set[str]]]:
     found: dict[str, tuple[str, set[str]]] = {}
-    for match in PBX_SYNC_EXC.finditer(text):
-        eid, block = match.group(1), match.group(0)
+    for eid, block, _, _ in _pbx_blocks(
+        text, "PBXFileSystemSynchronizedBuildFileExceptionSet"
+    ):
         tm, mm = PBX_EXC_TARGET.search(block), PBX_MEMBERSHIP_LIST.search(block)
         if not tm or not mm:
             continue
@@ -139,12 +166,10 @@ def _sync_groups(
     text: str, rel_test: str, group_path: dict[str, str], parent_of: dict[str, str]
 ) -> dict[str, tuple[str, set[str]]]:
     matched: dict[str, tuple[str, set[str]]] = {}
-    for match in PBX_SYNC_GROUP.finditer(text):
-        block = match.group(0)
+    for gid, block, _, _ in _pbx_blocks(text, "PBXFileSystemSynchronizedRootGroup"):
         path_m = PBX_PATH.search(block)
         if not path_m:
             continue
-        gid = match.group(1)
         raw = path_m.group(1) or path_m.group(2) or ""
         full = _resolved_ref_path(gid, raw, group_path, parent_of)
         if not full or not (rel_test == full or rel_test.startswith(f"{full}/")):
@@ -160,16 +185,16 @@ def _phases_for_refs(text: str, refs: set[str]) -> set[str]:
     if not refs:
         return set()
     build_ids = {
-        m.group(1)
-        for m in PBX_BUILD_FILE.finditer(text)
-        if (fr := PBX_FILE_REF_ID.search(m.group(0))) and fr.group(1) in refs
+        bid
+        for bid, block, _, _ in _pbx_blocks(text, "PBXBuildFile")
+        if (fr := PBX_FILE_REF_ID.search(block)) and fr.group(1) in refs
     }
     if not build_ids:
         return set()
     return {
-        m.group(1)
-        for m in PBX_SOURCES.finditer(text)
-        if (fl := PBX_FILES_LIST.search(m.group(0)))
+        pid
+        for pid, block, _, _ in _pbx_blocks(text, "PBXSourcesBuildPhase")
+        if (fl := PBX_FILES_LIST.search(block))
         and bool(set(PBX_IDS.findall(fl.group(1))) & build_ids)
     }
 
@@ -197,22 +222,16 @@ def _target_in_sync(
 
 def _file_ref_phases(
     text: str, rel_test: str, group_path: dict[str, str], parent_of: dict[str, str]
-) -> tuple[set[str], set[str]]:
-    wanted = PurePosixPath(rel_test)
+) -> set[str]:
     exact_refs: set[str] = set()
-    base_refs: set[str] = set()
-    for match in PBX_FILE_REF.finditer(text):
-        path_m = PBX_PATH.search(match.group(0))
+    for fid, block, _, _ in _pbx_blocks(text, "PBXFileReference"):
+        path_m = PBX_PATH.search(block)
         if not path_m:
             continue
-        fid = match.group(1)
         raw = path_m.group(1) or path_m.group(2) or ""
-        full = _resolved_ref_path(fid, raw, group_path, parent_of)
-        if full == rel_test or rel_test.endswith(f"/{full}"):
+        if _resolved_ref_path(fid, raw, group_path, parent_of) == rel_test:
             exact_refs.add(fid)
-        elif PurePosixPath(raw).name == wanted.name:
-            base_refs.add(fid)
-    return _phases_for_refs(text, exact_refs), _phases_for_refs(text, base_refs)
+    return _phases_for_refs(text, exact_refs)
 
 
 def _pbxproj_target(text: str, rel_test: str) -> str | None:
@@ -221,12 +240,11 @@ def _pbxproj_target(text: str, rel_test: str) -> str | None:
     sync_excs: dict[str, tuple[str, set[str]]] = (
         _sync_exceptions(text) if sync_groups else {}
     )
-    exact_phases, base_phases = _file_ref_phases(text, rel_test, group_path, parent_of)
-    if not exact_phases and not base_phases and not sync_groups:
+    exact_phases = _file_ref_phases(text, rel_test, group_path, parent_of)
+    if not exact_phases and not sync_groups:
         return None
-    picked: list[str | None] = [None, None, None, None]
-    for match in PBX_TARGET.finditer(text):
-        tid, block = match.group(1), match.group(0)
+    fallback: str | None = None
+    for tid, block, _, _ in _pbx_blocks(text, "PBXNativeTarget"):
         ph, sg, nm = (
             PBX_PHASES_LIST.search(block),
             PBX_SYNC_LIST.search(block),
@@ -236,17 +254,16 @@ def _pbxproj_target(text: str, rel_test: str) -> str | None:
             continue
         phases = set(PBX_IDS.findall(ph.group(1))) if ph else set()
         t_syncs = set(PBX_IDS.findall(sg.group(1))) if sg else set()
-        hit_exact = bool(phases & exact_phases) or _target_in_sync(
-            tid, t_syncs, sync_groups, sync_excs
-        )
-        if not (hit_exact or (phases & base_phases)):
+        if not (
+            (phases & exact_phases)
+            or _target_in_sync(tid, t_syncs, sync_groups, sync_excs)
+        ):
             continue
         name = nm.group(1) or nm.group(2)
-        slot = (0 if hit_exact else 2) + (
-            0 if ("unit-test" in block or "ui-testing" in block) else 1
-        )
-        picked[slot] = picked[slot] or name
-    return next((name for name in picked if name), None)
+        if "unit-test" in block or "ui-testing" in block:
+            return name
+        fallback = fallback or name
+    return fallback
 
 
 def _xcode_target_for(
@@ -327,42 +344,69 @@ def _xcode_command(
     work_pkg: Path,
     repo_root: Path | None,
     sw_env: Mapping[str, str],
+    bundle_path: str,
 ) -> tuple[list[str], Path, dict[str, str]] | None:
-    bundle_args = ["-resultBundlePath", XCODE_RESULT_BUNDLE]
+    bundle_args = ["-resultBundlePath", bundle_path]
     work_root = _detached_root(root_pkg, work_pkg, repo_root)
-    ctx = _swift_tool_context(
-        cmd, segments, "xcodebuild", work_pkg, work_root, env_base=sw_env
-    )
-    if ctx is None:
-        return None
-    toks, work_cwd, seg_env = ctx
-    live_cwd = (
-        root_pkg / work_cwd.resolve().relative_to(work_pkg.resolve())
-        if work_cwd.resolve() != work_pkg.resolve()
-        and work_cwd.resolve().is_relative_to(work_pkg.resolve())
-        else root_pkg
-    )
-    lookup = {**sw_env, **seg_env}
-    expanded = (
-        [expand_shell_value(t, work_cwd, lookup, work_root) for t in toks]
-        if is_shell(cmd)
-        else list(toks)
-    )
-    cleaned = _strip_xcode_coverage(expanded)
+    if is_shell(cmd):
+        script = cmd[2]
+        for cut in (
+            "; xcrun xcresulttool",
+            "; xcrun xccov",
+            "&& xcrun xcresulttool",
+            "&& xcrun xccov",
+        ):
+            script = script.split(cut, 1)[0]
+        script = XCODE_RM_CMD.sub(":", script)
+        script = XCODE_COV_FLAG.sub("", script)
+        script = XCODE_RESULT_FLAG.sub("", script)
+        ctx = _swift_tool_context(
+            cmd, segments, "xcodebuild", work_pkg, work_root, env_base=sw_env
+        )
+        work_cwd = ctx[1] if ctx is not None else work_pkg
+        seg_env = ctx[2] if ctx is not None else {}
+        live_cwd = (
+            root_pkg / work_cwd.resolve().relative_to(work_pkg.resolve())
+            if work_cwd.resolve() != work_pkg.resolve()
+            and work_cwd.resolve().is_relative_to(work_pkg.resolve())
+            else root_pkg
+        )
+        lookup = {**sw_env, **seg_env}
+
+        def _remap_ws(m: re.Match[str]) -> str:
+            flag, raw_tok = m.group(1), m.group(2)
+            unq = (
+                raw_tok[1:-1] if len(raw_tok) >= 2 and raw_tok[0] in "'\"" else raw_tok
+            )
+            exp = expand_shell_value(unq, work_cwd, lookup, work_root)
+            mapped = _remap_xcode_path(
+                exp, live_cwd, work_cwd, root_pkg, work_pkg, repo_root
+            )
+            return f"{flag} {shlex.quote(mapped)}" if mapped != unq else m.group(0)
+
+        script = XCODE_WS_FLAG.sub(_remap_ws, script)
+        added = f"-resultBundlePath {shlex.quote(bundle_path)} {shlex.quote(selector)}"
+        if not XCODEBUILD_TEST.search(script):
+            return None
+        script = XCODEBUILD_TEST.sub(
+            lambda m: f"xcodebuild{m.group(1)}test {added}", script, count=1
+        )
+        return [cmd[0], cmd[1], script, *cmd[3:]], work_pkg, {}
+    cleaned = _strip_xcode_coverage(cmd)
     for i, tok in enumerate(cleaned):
         if tok in {"-workspace", "-project"} and i + 1 < len(cleaned):
             cleaned[i + 1] = _remap_xcode_path(
-                cleaned[i + 1], live_cwd, work_cwd, root_pkg, work_pkg, repo_root
+                cleaned[i + 1], root_pkg, work_pkg, root_pkg, work_pkg, repo_root
             )
     if "test" in cleaned:
         at = cleaned.index("test") + 1
-        return [*cleaned[:at], *bundle_args, selector, *cleaned[at:]], work_cwd, seg_env
+        return [*cleaned[:at], *bundle_args, selector, *cleaned[at:]], work_pkg, {}
     return None
 
 
 def _insert_ids_in_blocks(
     text: str,
-    block_re: re.Pattern[str],
+    isa: str,
     list_re: re.Pattern[str],
     owner_map: dict[str, set[str]],
     wanted_ids: set[str],
@@ -372,16 +416,15 @@ def _insert_ids_in_blocks(
         new_ids = [mid for mid in sorted(wanted_ids) if mid in members]
         if not new_ids:
             continue
-        for m in block_re.finditer(out):
-            if m.group(1) == owner_id and (fl := list_re.search(m.group(0))):
+        for oid, blk, start, end in _pbx_blocks(out, isa):
+            if oid == owner_id and (fl := list_re.search(blk)):
                 inserted = "\n" + "".join(f"\t\t\t{mid},\n" for mid in new_ids)
-                blk = m.group(0)
                 out = (
-                    out[: m.start()]
+                    out[:start]
                     + blk[: fl.start(1)]
                     + inserted
                     + blk[fl.start(1) :]
-                    + out[m.end() :]
+                    + out[end:]
                 )
                 break
     return out
@@ -405,11 +448,11 @@ def _group_sync_plan(
     head_text: str, pre_text: str, file_refs: set[str]
 ) -> tuple[dict[str, str], dict[str, set[str]]]:
     head_groups = {
-        m.group(1): (m.group(0), set(PBX_IDS.findall(ch.group(1))))
-        for m in PBX_GROUP.finditer(head_text)
-        if (ch := PBX_CHILDREN.search(m.group(0)))
+        gid: (block, set(PBX_IDS.findall(ch.group(1))))
+        for gid, block, _, _ in _pbx_blocks(head_text, "PBXGroup")
+        if (ch := PBX_CHILDREN.search(block))
     }
-    pre_group_ids = {m.group(1) for m in PBX_GROUP.finditer(pre_text)}
+    pre_group_ids = {gid for gid, _, _, _ in _pbx_blocks(pre_text, "PBXGroup")}
     new_groups: dict[str, str] = {}
     parent_adds: dict[str, set[str]] = {}
     frontier = set(file_refs)
@@ -452,10 +495,14 @@ def _insert_pbx_entries(
                 marker, "".join(f"\t\t{ln}\n" for ln in entries.values()) + marker, 1
             )
     out = _insert_ids_in_blocks(
-        out, PBX_SOURCES, PBX_FILES_LIST, phase_builds, set(build_lines)
+        out, "PBXSourcesBuildPhase", PBX_FILES_LIST, phase_builds, set(build_lines)
     )
     return _insert_ids_in_blocks(
-        out, PBX_GROUP, PBX_CHILDREN, parent_adds, set(file_refs) | set(new_groups)
+        out,
+        "PBXGroup",
+        PBX_CHILDREN,
+        parent_adds,
+        set(file_refs) | set(new_groups),
     )
 
 
@@ -464,33 +511,30 @@ def _sync_one_pbxproj(
 ) -> str | None:
     test_phases = {
         pid
-        for m in PBX_TARGET.finditer(head_text)
-        if ("unit-test" in m.group(0) or "ui-testing" in m.group(0))
-        and (ph := PBX_PHASES_LIST.search(m.group(0)))
+        for _, block, _, _ in _pbx_blocks(head_text, "PBXNativeTarget")
+        if ("unit-test" in block or "ui-testing" in block)
+        and (ph := PBX_PHASES_LIST.search(block))
         for pid in PBX_IDS.findall(ph.group(1))
     }
     phase_builds = {
-        m.group(1): set(PBX_IDS.findall(fl.group(1)))
-        for m in PBX_SOURCES.finditer(head_text)
-        if m.group(1) in test_phases and (fl := PBX_FILES_LIST.search(m.group(0)))
+        pid: set(PBX_IDS.findall(fl.group(1)))
+        for pid, block, _, _ in _pbx_blocks(head_text, "PBXSourcesBuildPhase")
+        if pid in test_phases and (fl := PBX_FILES_LIST.search(block))
     }
     group_path, parent_of = _group_parents(head_text)
     file_refs: dict[str, str] = {}
-    for m in PBX_FILE_REF.finditer(head_text):
-        fid = m.group(1)
-        if fid in pre_text or not (pm := PBX_PATH.search(m.group(0))):
+    for fid, block, _, _ in _pbx_blocks(head_text, "PBXFileReference"):
+        if fid in pre_text or not (pm := PBX_PATH.search(block)):
             continue
         raw = pm.group(1) or pm.group(2) or ""
         full = _resolved_ref_path(fid, raw, group_path, parent_of)
-        if any(
-            s in {full, raw} or s.endswith((f"/{full}", f"/{raw}")) for s in rel_swifts
-        ):
-            file_refs[fid] = m.group(0)
+        if full in rel_swifts or raw in rel_swifts:
+            file_refs[fid] = block
     build_lines = {
-        m.group(1): m.group(0)
-        for m in PBX_BUILD_FILE.finditer(head_text)
-        if m.group(1) not in pre_text
-        and (fr := PBX_FILE_REF_ID.search(m.group(0)))
+        bid: block
+        for bid, block, _, _ in _pbx_blocks(head_text, "PBXBuildFile")
+        if bid not in pre_text
+        and (fr := PBX_FILE_REF_ID.search(block))
         and fr.group(1) in file_refs
     }
     if not build_lines:
@@ -516,53 +560,56 @@ def _safe_pbx_file(tree_res: Path, pbx: Path) -> bool:
 
 
 def sync_xcode_test_sources(
-    root: Path, tree: Path, overlaid: set[str], all_fixed: set[str]
+    root: Path,
+    tree: Path,
+    overlaid: set[str],
+    all_fixed: set[str],
+    xcode_pkgs: set[str] | None = None,
 ) -> None:
     """Carry newly added test-target Swift source entries and ancestor PBXGroups from HEAD's pbxproj into the pre-fix tree."""
     swifts = {p for p in overlaid if p.endswith(".swift") and p not in all_fixed}
     if not swifts:
         return
     root_res, tree_res = root.resolve(), tree.resolve()
-    for pbx in sorted(tree_res.rglob("*.xcodeproj/project.pbxproj")):
-        if not _safe_pbx_file(tree_res, pbx):
+    roots = (
+        [tree_res / p for p in sorted(xcode_pkgs)]
+        if xcode_pkgs is not None
+        else [tree_res]
+    )
+    seen: set[Path] = set()
+    for base in roots:
+        if not base.is_dir():
             continue
-        rel_pbx = pbx.relative_to(tree_res).as_posix()
-        head_pbx = root_res / rel_pbx
-        if (
-            rel_pbx in all_fixed
-            or not head_pbx.is_file()
-            or not _safe_pbx_file(root_res, head_pbx)
-        ):
-            continue
-        pkg_rel = pbx.parent.parent.relative_to(tree_res).as_posix()
-        local = {
-            s if pkg_rel == "." else s.removeprefix(f"{pkg_rel}/")
-            for s in swifts
-            if pkg_rel == "." or s.startswith(f"{pkg_rel}/")
-        }
-        updated = _sync_one_pbxproj(
-            head_pbx.read_text(errors="replace"), pbx.read_text(errors="replace"), local
-        )
-        if updated is not None:
-            pbx.write_text(updated)
+        for pbx in sorted(base.rglob("*.xcodeproj/project.pbxproj")):
+            if pbx in seen or not _safe_pbx_file(tree_res, pbx):
+                continue
+            seen.add(pbx)
+            rel_pbx = pbx.relative_to(tree_res).as_posix()
+            head_pbx = root_res / rel_pbx
+            if (
+                rel_pbx in all_fixed
+                or not head_pbx.is_file()
+                or not _safe_pbx_file(root_res, head_pbx)
+            ):
+                continue
+            pkg_rel = pbx.parent.parent.relative_to(tree_res).as_posix()
+            local = {
+                s if pkg_rel == "." else s.removeprefix(f"{pkg_rel}/")
+                for s in swifts
+                if pkg_rel == "." or s.startswith(f"{pkg_rel}/")
+            }
+            updated = _sync_one_pbxproj(
+                head_pbx.read_text(errors="replace"),
+                pbx.read_text(errors="replace"),
+                local,
+            )
+            if updated is not None:
+                pbx.write_text(updated)
 
 
 def _balanced_call_body(text: str, open_pos: int) -> str:
-    depth, i, n = 1, open_pos, len(text)
-    while i < n and depth > 0:
-        ch = text[i]
-        if ch == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[open_pos:i]
-        i += 1
-    return text[open_pos:]
+    close = _scan_balanced(text, open_pos, "(", ")")
+    return text[open_pos:close] if close is not None else text[open_pos:]
 
 
 def _swift_package_target(root_pkg: Path, work_pkg: Path, rel_test: str) -> str | None:
@@ -797,6 +844,7 @@ def swift_command(
     segments: Callable[[list[str]], list[list[str]]],
     repo_root: Path | None = None,
     sw_env: Mapping[str, str] | None = None,
+    tree: Path | None = None,
 ) -> tuple[list[str], Path, dict[str, str]] | None:
     """Build `(command, work_cwd, seg_env)` for a single `xcodebuild` or `swift test` target."""
     cmd = gate["command"]
@@ -814,6 +862,11 @@ def swift_command(
             root_pkg, work_pkg, rel_test, live_cwd=live_cwd, work_cwd=work_cwd
         )
         cls_name = cls or PurePosixPath(rel_test).stem
+        bundle_path = (
+            str(tree.resolve().parent / XCODE_RESULT_BUNDLE)
+            if tree is not None
+            else XCODE_RESULT_BUNDLE
+        )
         return _xcode_command(
             cmd,
             f"-only-testing:{target}/{cls_name}/{test_name}",
@@ -823,6 +876,7 @@ def swift_command(
             work_pkg,
             repo_root,
             env,
+            bundle_path,
         )
     ctx = _swift_tool_context(cmd, segments, "swift-test", root_pkg, repo_root)
     if ctx is None:

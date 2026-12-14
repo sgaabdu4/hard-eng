@@ -1,6 +1,7 @@
 """HEAD test-report proof and pre-fix red-run verdict parsing across Python, Bun, Dart, and Swift (#1106)."""
 
 import json
+import os
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -30,7 +31,7 @@ from regression_swift import (
     resolve_xcode_bundle,
 )
 from reports import junit_root
-from shard_discovery import pytest_config
+from shard_discovery import pytest_config_for_paths
 from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
 
@@ -77,35 +78,29 @@ def _pytest_explicit_rootdirs(
     return dirs
 
 
-def _discover_pytest_root(start: Path, bound: Path) -> Path | None:
-    folder = start if start.is_dir() else start.parent
-    base, name, _ = pytest_config(folder)
-    return base if name and base.is_relative_to(bound) else None
-
-
 def _context_pos_scope(
     raw_pos: list[str],
     eff_cwd: Path,
-    shell_env: Mapping[str, str],
+    lookup: Mapping[str, str],
     root: Path,
     root_res: Path,
     test_posix: PurePosixPath,
 ) -> tuple[bool, list[Path]]:
     if not raw_pos:
-        found = _discover_pytest_root(eff_cwd.resolve(), root_res)
-        return True, ([found] if found is not None else [])
+        base, name, _ = pytest_config_for_paths(eff_cwd.resolve(), [])
+        return True, ([base] if name and base.is_relative_to(root_res) else [])
     pos_ok = False
-    rdirs: list[Path] = []
+    cands: list[Path] = []
     for raw in raw_pos:
-        exp = expand_shell_value(raw, eff_cwd, shell_env, root)
+        exp = expand_shell_value(raw.split("::", 1)[0], eff_cwd, lookup, root)
         cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
+        cands.append(cand)
         if cand.is_relative_to(root_res):
             c_posix = PurePosixPath(cand.relative_to(root_res).as_posix())
             if test_posix == c_posix or test_posix.is_relative_to(c_posix):
                 pos_ok = True
-            if found := _discover_pytest_root(cand, root_res):
-                rdirs.append(found)
-    return pos_ok, rdirs
+    base, name, _ = pytest_config_for_paths(eff_cwd.resolve(), cands)
+    return pos_ok, ([base] if name and base.is_relative_to(root_res) else [])
 
 
 def _py_gate_scope(
@@ -117,25 +112,27 @@ def _py_gate_scope(
     test_posix = PurePosixPath(test_path)
     extra_mods: set[str] = set()
     contexts = pytest_report_contexts(
-        _python_shell_contexts(gate["command"], pkg_dir, repo_root=root),
+        _python_shell_contexts(gate["command"], pkg_dir, os.environ, repo_root=root),
         pkg_dir,
         gate,
+        os.environ,
         repo_root=root,
     )
     if not contexts:
         return True, extra_mods
     matched_any = False
     for shell_env, _, exec_cwd, tokens, idx, _, _ in contexts:
-        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_env, root)
+        lookup = {**os.environ, **shell_env}
+        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, lookup, root)
         setup_args, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
         pos_ok, found_roots = _context_pos_scope(
-            raw_pos, eff_cwd, shell_env, root, root_res, test_posix
+            raw_pos, eff_cwd, lookup, root, root_res, test_posix
         )
         if not pos_ok:
             continue
         matched_any = True
         rdirs = [
-            *_pytest_explicit_rootdirs(eff_cwd, setup_args, shell_env, root),
+            *_pytest_explicit_rootdirs(eff_cwd, setup_args, lookup, root),
             *found_roots,
             eff_cwd.resolve(),
         ]

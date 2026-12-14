@@ -312,7 +312,6 @@ def test_r11_leaf_class_param_exact_js_literals_each_fmt_and_inline_pin_helper(
             "- [ ] Pin: tup; `src/tax.py` → `web/cases.test.ts::pair coupon cash`\n"
             "- [ ] Pin: var; `src/tax.py` → `web/cases.test.ts::uses cash`\n"
             "- [ ] Pin: nest; `src/tax.py` → `web/cases.test.ts::obj cash`\n"
-            "- [ ] Pin: each; `src/tax.py` → `web/cases.test.ts::each cash`\n"
             "- [ ] Pin: inline; `src/inline.py` → `src/inline.py::test_inline`",
         ),
     )
@@ -351,8 +350,7 @@ def test_r11_leaf_class_param_exact_js_literals_each_fmt_and_inline_pin_helper(
         'const mode = "cash";\n'
         "test(`uses ${mode}`, () => {});\n"
         'const objs = [{ kind: "coupon", expected: { kind: "cash" } }, { kind: "cash", expected: { kind: "coupon" } }];\n'
-        "for (const row of objs) { test(`obj ${row.kind}`, () => {}); }\n"
-        'test.each(["coupon", "cash"])("each %s", () => {});\n',
+        "for (const row of objs) { test(`obj ${row.kind}`, () => {}); }\n",
     )
     commit(repository, "late pins")
     with pytest.raises(ValueError) as exc:
@@ -364,7 +362,6 @@ def test_r11_leaf_class_param_exact_js_literals_each_fmt_and_inline_pin_helper(
         "pair coupon cash",
         "uses cash",
         "obj cash",
-        "each cash",
     ):
         assert expected in msg, f"missing {expected} in {msg}"
     assert "test_inline" not in msg

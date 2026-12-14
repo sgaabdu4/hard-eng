@@ -124,14 +124,15 @@ def _gate_positional_paths(root: Path, group: Group, gate: Gate) -> list[PurePos
     root_res = root.resolve()
     paths: list[PurePosixPath] = []
     for shell_env, _, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
-        gate["command"], pkg_dir, repo_root=root
+        gate["command"], pkg_dir, os.environ, repo_root=root
     ):
-        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_env, root)
+        lookup = {**os.environ, **shell_env}
+        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, lookup, root)
         raw_paths = pytest_split_args(tokens[idx + 1 :], eff_cwd)[1]
         if not raw_paths:
             return []
         for raw in raw_paths:
-            exp = _expand_shell_value(raw, eff_cwd, shell_env, root)
+            exp = _expand_shell_value(raw, eff_cwd, lookup, root)
             cand = (Path(exp) if Path(exp).is_absolute() else eff_cwd / exp).resolve()
             if cand.is_relative_to(root_res):
                 paths.append(PurePosixPath(cand.relative_to(root_res).as_posix()))
@@ -240,6 +241,13 @@ def _targets(
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
 ) -> list[Target]:
+    cands = (
+        list(candidates)
+        if candidates is not None
+        else regression_candidates(root, point)
+    )
+    if not cands:
+        return []
     executed = _all_test_groups(groups)
     if not executed:
         return []
@@ -250,13 +258,6 @@ def _targets(
         if _gate_eligible(root, g, gt, failed, shard, installs)
     ]
     if not eligible:
-        return []
-    cands = (
-        list(candidates)
-        if candidates is not None
-        else regression_candidates(root, point)
-    )
-    if not cands:
         return []
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
@@ -559,7 +560,14 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
         if rel not in all_fixed:
             overlay_entry(root, root_resolved, tree_resolved, rel)
             overlaid.add(rel)
-    sync_xcode_test_sources(root, tree, overlaid, all_fixed)
+    xcode_pkgs = {
+        item.group["path"]
+        for item in items
+        if item.group.get("language") == "swift"
+        and "xcodebuild" in " ".join(item.gate["command"])
+    }
+    if xcode_pkgs:
+        sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pkgs)
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
 
@@ -587,7 +595,7 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
         )
     cmd, env, work_cwd = built
     is_xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
-    bundle = work_cwd / XCODE_RESULT_BUNDLE
+    bundle = tree.resolve().parent / XCODE_RESULT_BUNDLE
     junit_path = tree.resolve().parent / (
         BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE
     )
