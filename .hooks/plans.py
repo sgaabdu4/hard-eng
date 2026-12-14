@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
-from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
+from plan_parent import carried_by_steps, design_notice, scope_problem
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")

@@ -137,6 +137,7 @@ GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
+NIGHTLY_TEXTS: dict[Path, str] = {}
 
 
 def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
@@ -148,6 +149,24 @@ def register_nightly(root: Path, raw: object) -> "NightlyConfig | None":
     from nightly_e2e import sync_nightly
 
     return sync_nightly(root, raw)
+
+
+def register_nightly_text(root: Path, text: str) -> None:
+    if NIGHTLY_TEXTS.get(root) == text and (
+        root in NIGHTLY_CONFIGS or NIGHTLY_UNCONFIGURED[0] == root
+    ):
+        return
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return
+    if isinstance(data, dict) and "nightly_e2e" in data:
+        register_nightly(root, data["nightly_e2e"])
+    else:
+        NIGHTLY_UNCONFIGURED[0] = root
+        if NIGHTLY_CONFIGS:
+            NIGHTLY_CONFIGS[root] = None
+    NIGHTLY_TEXTS[root] = text
 
 
 def nightly_config_for(root: Path) -> "NightlyConfig | None":
@@ -314,15 +333,26 @@ def json_record(path: Path) -> dict[str, object] | None:
     return keep("records", (str(path),), read)
 
 
-def kept_text(path: Path) -> str:
+def kept_text(path: Path, root: Path | None = None) -> str:
     """Read a UTF-8 file once while `records` is open."""
     if "records" not in KEPT:
-        return path.read_text()
+        text = path.read_text()
+        if root is not None:
+            if '"nightly_e2e"' not in text:
+                NIGHTLY_UNCONFIGURED[0] = root
+            else:
+                register_nightly_text(root, text)
+        return text
     store = KEPT["records"]
     key = ("text", str(path))
     if key in store and isinstance(text := store[key], str):
         return text
     text = path.read_text()
+    if root is not None:
+        if '"nightly_e2e"' not in text:
+            NIGHTLY_UNCONFIGURED[0] = root
+        else:
+            register_nightly_text(root, text)
     store[key] = text
     return text
 

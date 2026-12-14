@@ -21,7 +21,6 @@ from generated_marks import LISTED, generated_sources, line_counts, listed_with_
 from project_files import (
     GIT_LISTING,
     KEPT,
-    NIGHTLY_UNCONFIGURED,
     SOURCE_FILE,
     biome_formatters,
     group_locks,
@@ -32,7 +31,6 @@ from project_files import (
     project_names,
     read_project_file,
     refuse_ignored_locks,
-    register_nightly,
     sized_source,
     unofficial_names,
 )
@@ -927,10 +925,12 @@ def load_groups(
     from plans import validate_documents
 
     validate_documents(root)
-    config = parse_config(kept_text(root / "hard-eng.gates.json"))
+    config = parse_config(kept_text(root / "hard-eng.gates.json", root))
     if config.get("scan_git_history", True) is not True:
         raise ValueError(
-            "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history from hard-eng.gates.json. Move each history finding to an exact line in the root .gitleaksignore (the full check judges each line), or fix it at its cause; never suppress."
+            "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "
+            "from hard-eng.gates.json. Move each history finding to an exact line in the root "
+            ".gitleaksignore (the full check judges each line), or fix it at its cause; never suppress."
         )
     if "browser" in config:
         from browser import browser_roles
@@ -942,11 +942,6 @@ def load_groups(
         load_checked_policy(root, config, workflow_checked)
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
-    if "shipping" not in config:
-        if "nightly_e2e" in config:
-            register_nightly(root, cast(dict[str, object], config)["nightly_e2e"])
-        else:
-            NIGHTLY_UNCONFIGURED[0] = root
     raw = project_names(root, listed_names(root))
     listed, names = regular_files(root, unofficial_names(root, raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)
