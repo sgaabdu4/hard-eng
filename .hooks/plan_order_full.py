@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
-from py_test_boundaries import py_case_unresolvable
+from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (
     TEMPLATE_SUFFIXES,
     first_test_commit,
@@ -102,16 +102,19 @@ def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows
 def unresolved_param_problem(
     root: Path, plan: str, kind: str, path: str, node: str
 ) -> str | None:
-    """Refusal when a Python parametrized test node uses dynamic parametrization or a JS/TS test is only `test.todo`."""
+    """Refusal when a Python node is dynamically parametrized or missing, or a JS/TS test is only `test.todo`/`test.skip`."""
     head_file = root / path
     if not head_file.is_file():
         return None
-    if path.endswith(".py") and "[" in node:
-        if py_case_unresolvable(head_file.read_text(errors="replace"), node):
+    if path.endswith(".py"):
+        text = head_file.read_text(errors="replace")
+        if "[" in node and py_case_unresolvable(text, node):
             return (
                 f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
                 "that cannot be resolved from history; use static values or explicit ids"
             )
+        if not has_py_test(text, node):
+            return f"{plan}: {kind} first — `{path}::{node}` is not defined in `{path}`"
         return None
     suffix = PurePosixPath(path).suffix.lower()
     if (
@@ -120,7 +123,7 @@ def unresolved_param_problem(
         and has_todo_placeholder(head_file.read_text(errors="replace"), node)
     ):
         return (
-            f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo` "
+            f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo`/`test.skip` "
             "placeholder, not a runnable test"
         )
     return None

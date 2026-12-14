@@ -13,6 +13,7 @@ from gate_config import Gate
 from project_setup import package_script_invocation
 from regression_shell import (
     ENV_ASSIGN,
+    SHELL_DYNAMIC,
     apply_shell_export,
     assign_expanded,
     expand_shell_env,
@@ -114,6 +115,41 @@ def _render_bun_seg(seg: list[str]) -> str:
     return " ".join(parts)
 
 
+def _split_script_tokens(tokens: list[str]) -> list[list[str]]:
+    segs: list[list[str]] = []
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in {"&&", ";"}:
+            if cur:
+                segs.append(cur)
+                cur = []
+        elif tok.endswith(";") and len(tok) > 1:
+            cur.append(tok[:-1])
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def _bun_initial_segs(
+    cmd: list[str], root_pkg: Path, exp_root: Path
+) -> tuple[list[list[str]], Path, Path]:
+    if is_shell_wrapper(cmd):
+        return shell_segments(cmd), root_pkg, exp_root
+    args, resolved = package_script_invocation(cmd, root_pkg, bun_only=True)
+    sub_segs = _split_script_tokens(args)
+    rel_exp = (
+        exp_root / resolved.resolve().relative_to(root_pkg.resolve())
+        if resolved.resolve() != root_pkg.resolve()
+        and resolved.resolve().is_relative_to(root_pkg.resolve())
+        else exp_root
+    )
+    return sub_segs, resolved, rel_exp
+
+
 def _bun_invocation(
     cmd: list[str],
     root_pkg: Path,
@@ -121,17 +157,15 @@ def _bun_invocation(
     exp_root: Path,
     repo_root: Path | None,
 ) -> tuple[dict[str, str], dict[str, str], set[str], list[str], Path, list[list[str]]]:
-    if not is_shell_wrapper(cmd):
-        args, resolved = package_script_invocation(cmd, root_pkg, bun_only=True)
-        bun_env, unsets, clean = split_env_prefix_full(args)
-        return bun_env, bun_env, unsets, clean, resolved, []
+    raw_segs, exec_cwd, exp_cwd = _bun_initial_segs(cmd, root_pkg, exp_root)
+    if not is_shell_wrapper(cmd) and len(raw_segs) <= 1:
+        bun_env, unsets, clean = split_env_prefix_full(raw_segs[0] if raw_segs else [])
+        return bun_env, bun_env, unsets, clean, exec_cwd, []
     shell_env: dict[str, str] = {}
-    exec_cwd = root_pkg
-    exp_cwd = exp_root
     exp_res = exp_root.resolve()
     ordered_segs: list[list[str]] = []
     has_cmd_setup = False
-    for seg in shell_segments(cmd):
+    for seg in raw_segs:
         pref, unsets, tokens = split_env_prefix_full(seg)
         if not tokens:
             assign_expanded(shell_env, pref, exp_cwd, env_base, repo_root)
@@ -155,32 +189,40 @@ def _bun_invocation(
             ordered_segs.append(seg)
             continue
         args, resolved = package_script_invocation(tokens, exec_cwd, bun_only=True)
-        inv_env, inv_unsets, clean = split_env_prefix_full(args)
-        if clean and Path(clean[0]).name == "bun" and "test" in clean[1:]:
-            all_unsets = unsets | inv_unsets
-            merged = {k: v for k, v in shell_env.items() if k not in all_unsets}
-            assign_expanded(merged, pref, exp_cwd, env_base, repo_root)
-            merged.update(inv_env)
-            inline: dict[str, str] = {}
-            assign_expanded(inline, pref, exp_cwd, {**env_base, **shell_env}, repo_root)
-            inline.update(inv_env)
-            if (
-                has_cmd_setup
-                and resolved.resolve() != exec_cwd.resolve()
-                and resolved.resolve().is_relative_to(exec_cwd.resolve())
-            ):
-                rel_sub = resolved.resolve().relative_to(exec_cwd.resolve()).as_posix()
-                ordered_segs.append(["cd", rel_sub])
-            return (
-                merged,
-                inline if has_cmd_setup else merged,
-                all_unsets,
-                clean,
-                resolved,
-                ordered_segs if has_cmd_setup else [],
+        expanded_subs = _split_script_tokens(args)
+        for sub_idx, sub_toks in enumerate(expanded_subs):
+            inv_env, inv_unsets, clean = split_env_prefix_full(sub_toks)
+            if clean and Path(clean[0]).name == "bun" and "test" in clean[1:]:
+                all_unsets = unsets | inv_unsets
+                merged = {k: v for k, v in shell_env.items() if k not in all_unsets}
+                assign_expanded(merged, pref, exp_cwd, env_base, repo_root)
+                merged.update(inv_env)
+                inline: dict[str, str] = {}
+                assign_expanded(
+                    inline, pref, exp_cwd, {**env_base, **shell_env}, repo_root
+                )
+                inline.update(inv_env)
+                if (
+                    has_cmd_setup
+                    and resolved.resolve() != exec_cwd.resolve()
+                    and resolved.resolve().is_relative_to(exec_cwd.resolve())
+                ):
+                    rel_sub = (
+                        resolved.resolve().relative_to(exec_cwd.resolve()).as_posix()
+                    )
+                    ordered_segs.append(["cd", rel_sub])
+                return (
+                    merged,
+                    inline if has_cmd_setup else merged,
+                    all_unsets,
+                    clean,
+                    resolved,
+                    ordered_segs if has_cmd_setup else [],
+                )
+            has_cmd_setup = True
+            ordered_segs.append(
+                seg if sub_idx == 0 and len(expanded_subs) == 1 else sub_toks
             )
-        has_cmd_setup = True
-        ordered_segs.append(seg)
     return {}, {}, set(), [], root_pkg, []
 
 
@@ -229,7 +271,7 @@ def bun_command(
     """Build a single-test `bun test` command, expanding dynamic env/flag values in the detached tree."""
     from regression_commands import _rel_to, test_env
 
-    env = test_env()
+    env = test_env(tree)
     pkg_rel = root_pkg.resolve().relative_to(root.resolve())
     work_pkg = tree / pkg_rel
     bun_env, tail_env, unsets, args, resolved_dir, prefix_segs = _bun_invocation(
@@ -307,25 +349,82 @@ def _seg_uses_chrome(seg: list[str]) -> bool:
     return False
 
 
-def _dart_selected_segs(
-    segs: list[list[str]], *, mixed: bool, is_browser: bool, has_flutter: bool
-) -> list[list[str]]:
-    if not mixed:
-        return segs
-    if is_browser:
-        picked = [
-            s
-            for s in segs
-            if _seg_uses_chrome(s) and any(Path(t).name == "dart" for t in s)
-        ]
-        return picked or segs
-    tool = "flutter" if has_flutter else "dart"
-    picked = [
-        s
-        for s in segs
-        if any(Path(t).name == tool for t in s) and not _seg_uses_chrome(s)
-    ]
-    return picked or segs
+DART_OPT_VALUE = DART_SETUP_VALUE | frozenset(
+    {
+        "--platform",
+        "-p",
+        "--reporter",
+        "-r",
+        "--file-reporter",
+        "--concurrency",
+        "-j",
+        "--timeout",
+        "--tags",
+        "-t",
+        "--exclude-tags",
+        "-x",
+        "--name",
+        "-n",
+        "--plain-name",
+        "-N",
+        "--coverage-path",
+        "--test-randomize-ordering-seed",
+    }
+)
+
+
+def _dart_pos_paths(toks: list[str]) -> list[PurePosixPath]:
+    if "test" not in toks:
+        return []
+    args = toks[toks.index("test") + 1 :]
+    pos: list[PurePosixPath] = []
+    skip = False
+    for tok in args:
+        if skip:
+            skip = False
+            continue
+        if tok in DART_OPT_VALUE:
+            skip = True
+            continue
+        if tok.startswith("-") or any(ch in tok for ch in SHELL_DYNAMIC):
+            continue
+        norm = PurePosixPath(tok.rstrip("/"))
+        if norm.parts:
+            pos.append(norm)
+    return pos
+
+
+def _pick_dart_seg(
+    test_segs: list[tuple[list[str], dict[str, str], set[str]]],
+    rel: str,
+    test_file: Path,
+) -> tuple[list[str], dict[str, str], set[str]]:
+    if len(test_segs) == 1:
+        return test_segs[0]
+    rel_posix = PurePosixPath(rel)
+    is_browser = _dart_is_browser(test_file)
+    best_key: tuple[int, int, int] = (-1, -1, -1)
+    best = test_segs[0]
+    for idx, entry in enumerate(test_segs):
+        toks = entry[0]
+        pos = _dart_pos_paths(toks)
+        if not pos:
+            path_score = 1
+        else:
+            path_score = max(
+                (
+                    2 + len(target.parts)
+                    if rel_posix == target or rel_posix.is_relative_to(target)
+                    else 0
+                )
+                for target in pos
+            )
+        browser_score = 1 if _seg_uses_chrome(toks) == is_browser else 0
+        key = (path_score, browser_score, idx)
+        if key > best_key:
+            best_key = key
+            best = entry
+    return best
 
 
 def dart_command(
@@ -344,7 +443,7 @@ def dart_command(
     pattern = f"^{re.escape(exact)}$"
     wrapped = is_shell_wrapper(gate["command"])
     segs = shell_segments(gate["command"])
-    env = test_env()
+    env = test_env(tree)
     shell_env: dict[str, str] = {}
     exp_segs: list[tuple[list[str], dict[str, str], set[str]]] = []
     for seg in segs:
@@ -370,33 +469,18 @@ def dart_command(
         if any(Path(t).name in {"dart", "flutter"} for t in item[0])
         and "test" in item[0]
     ] or exp_segs
-    has_flutter = any(
-        Path(t).name == "flutter" for toks, _, _ in test_segs for t in toks
+    chosen_toks, chosen_env, chosen_unsets = _pick_dart_seg(
+        test_segs, rel, work_pkg / rel
     )
-    has_chrome = any(_seg_uses_chrome(toks) for toks, _, _ in test_segs)
-    has_non_chrome = any(not _seg_uses_chrome(toks) for toks, _, _ in test_segs)
-    mixed = has_chrome and has_non_chrome
-    is_browser = mixed and _dart_is_browser(work_pkg / rel)
-    selected = _dart_selected_segs(
-        [toks for toks, _, _ in test_segs],
-        mixed=mixed,
-        is_browser=is_browser,
-        has_flutter=has_flutter,
+    for var in chosen_unsets:
+        env.pop(var, None)
+    env.update(chosen_env)
+    flags = DART_SETUP_VALUE | {"--platform", "-p"}
+    setup = keep_flags(chosen_toks, flags)
+    uses_flutter = any(Path(t).name == "flutter" for t in chosen_toks)
+    runner = (
+        [*managed_command(["flutter"], root_pkg), "test", "--no-pub"]
+        if uses_flutter
+        else [*managed_command(["dart"], root_pkg), "test"]
     )
-    selected_ids = {id(s) for s in selected}
-    for toks, seg_env, unsets in test_segs:
-        if id(toks) in selected_ids:
-            for var in unsets:
-                env.pop(var, None)
-            env.update(seg_env)
-    flags = DART_SETUP_VALUE | ({"--platform", "-p"} if not mixed else set())
-    setup = [tok for seg in selected for tok in keep_flags(seg, flags)]
-    if is_browser:
-        runner = [*managed_command(["dart"], root_pkg), "test", "--platform=chrome"]
-    else:
-        runner = (
-            [*managed_command(["flutter"], root_pkg), "test", "--no-pub"]
-            if has_flutter
-            else [*managed_command(["dart"], root_pkg), "test"]
-        )
     return [*runner, *setup, "--reporter=json", rel, "--name", pattern], env, work_pkg

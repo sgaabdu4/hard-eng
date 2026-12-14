@@ -27,7 +27,7 @@ REGEX_PREV_WORDS = frozenset(
     {"return", "case", "throw", "typeof", "void", "delete", "in", "of", "new"}
     | {"await", "yield", "else", "do"}
 )
-_MOD = r"(?:\.(?:only|skip|each|concurrent|serial|failing|if|skipIf))*"
+_MOD = r"(?:\.(?:only|each|concurrent|serial|failing|if|skipIf))*"
 _ARG_MODS = (".each", ".if", ".skipIf")
 _SKIP = (
     r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"
@@ -41,7 +41,7 @@ TITLE_TOKENS: dict[tuple[str, ...], re.Pattern[str]] = {
     ),
 }
 JS_TODO_TOKENS = re.compile(
-    rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD}\.todo)?\b"
+    rf"(?:{_SKIP})|([{{}}])|(?<![\w.$])(describe|test|it)({_MOD}\.(?:todo|skip))?\b"
 )
 FOR_LOOP_EXPR = re.compile(
     r"\bfor\s*\(\s*(?:(?:const|let|var|final)\s+)?([^()]*?)\s+\b(?:of|in)\s+([^);]+)\)"
@@ -364,8 +364,6 @@ PROP_ACCESS = re.compile(
 PRIMITIVE_LIT = re.compile(r"^(?:-?\d+(?:\.\d+)?|true|false|null|undefined)$")
 DART_CONST_PREFIX = re.compile(r"^(?:const\s+)?(?:<[^>\n]+>\s*)?")
 TS_AS_CONST = re.compile(r"\s+as\s+const\s*$")
-EACH_DOLLAR = re.compile(r"\$([A-Za-z_][\w]*)")
-PRINTF_SPEC = frozenset("sidfjop")
 
 
 def _skip_comment(text: str, pos: int) -> int | None:
@@ -649,91 +647,6 @@ def _caps_present(
     return all(_plain_cap_in_scope(scope, cap, prefix) for cap in plain_caps)
 
 
-def _split_printf(raw_title: str) -> tuple[list[str], list[str]]:
-    parts: list[str] = []
-    specs: list[str] = []
-    buf: list[str] = []
-    i, n = 0, len(raw_title)
-    while i < n:
-        if raw_title[i] == "%" and i + 1 < n:
-            nxt = raw_title[i + 1]
-            if nxt == "%":
-                buf.append("%")
-                i += 2
-                continue
-            if nxt in PRINTF_SPEC:
-                parts.append("".join(buf))
-                buf.clear()
-                specs.append(nxt)
-                i += 2
-                continue
-        buf.append(raw_title[i])
-        i += 1
-    parts.append("".join(buf))
-    return parts, specs
-
-
-def _each_printf_matches(
-    text: str,
-    raw_title: str,
-    span: tuple[int, int],
-    table_arg: str,
-    wanted: str,
-    *,
-    require_caps: bool,
-) -> bool:
-    parts, specs = _split_printf(raw_title)
-    if not specs or not "".join(parts).strip():
-        return False
-    caps = _parts_match(parts, wanted)
-    if caps is None:
-        return False
-    if not require_caps:
-        return True
-    prefix = text[: span[0]]
-    scope, _, _, _ = _template_scope(text, span, table_arg)
-    if scope is None or not (rows := _array_elements(scope)):
-        return False
-    for row in rows:
-        cols = _array_elements(row)
-        if cols is not None:
-            if len(cols) >= len(caps) and all(
-                _parse_literal_value(cols[i], prefix) == caps[i]
-                for i in range(len(caps))
-            ):
-                return True
-        elif len(caps) == 1 and _parse_literal_value(row, prefix) == caps[0]:
-            return True
-    return False
-
-
-def _each_dollar_matches(
-    text: str,
-    raw_title: str,
-    span: tuple[int, int],
-    table_arg: str,
-    wanted: str,
-    *,
-    require_caps: bool,
-) -> bool:
-    pieces = EACH_DOLLAR.split(raw_title)
-    if len(pieces) <= 1:
-        return False
-    lits, props = pieces[0::2], pieces[1::2]
-    if not "".join(lits).strip():
-        return False
-    caps = _parts_match(lits, wanted)
-    if caps is None:
-        return False
-    if not require_caps:
-        return True
-    prefix = text[: span[0]]
-    scope, _, _, _ = _template_scope(text, span, table_arg)
-    if scope is None:
-        return False
-    return _prop_pairs_present(scope, list(zip(props, caps, strict=False)), prefix)
-
-
 def _title_matches(
     text: str,
     raw_title: str,
@@ -756,21 +669,7 @@ def _title_matches(
                 exprs = INTERP_EXPR.findall(raw_title)
                 if _caps_present(text, span, table_arg, exprs, caps):
                     return True
-    if (
-        table_arg
-        and "%" in raw_title
-        and _each_printf_matches(
-            text, raw_title, span, table_arg, wanted, require_caps=require_caps
-        )
-    ):
-        return True
-    return bool(
-        table_arg
-        and "$" in raw_title
-        and _each_dollar_matches(
-            text, raw_title, span, table_arg, wanted, require_caps=require_caps
-        )
-    )
+    return False
 
 
 def match_test_title(
@@ -911,11 +810,13 @@ def has_todo_placeholder(text: str, name: str) -> bool:
 def first_test_commit(
     branch: Branch, path: str, name: str, raw_node: str = ""
 ) -> int | None:
-    """First branch commit introducing `path::name` (full pytest nodes, exact JS/Dart titles, grouped chains, and loop-scoped templates)."""
+    """First branch commit introducing `path::name` (AST Python defs/nodes, exact JS/Dart titles, grouped chains, and loop-scoped templates)."""
     import plan_order
 
-    if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
-        return _first_blob_match(branch, path, lambda s: has_py_test(s, raw_node))
+    if path.endswith(".py"):
+        return _first_blob_match(
+            branch, path, lambda s: has_py_test(s, raw_node or name)
+        )
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"

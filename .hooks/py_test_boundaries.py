@@ -522,23 +522,53 @@ def _closure_prod_used(
     return prod_used
 
 
-def _collect_literal_strs(expr: ast.expr | None, out: set[str]) -> None:
+def _collect_literal_strs(
+    expr: ast.expr | None,
+    out: set[str],
+    bindings: dict[str, list[ast.expr]],
+    seen: set[str],
+) -> None:
     if expr is None:
         return
     if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
-        _collect_literal_strs(expr.left, out)
-        _collect_literal_strs(expr.right, out)
+        _collect_literal_strs(expr.left, out, bindings, seen)
+        _collect_literal_strs(expr.right, out, bindings, seen)
         return
     if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
         for elt in expr.elts:
-            _collect_literal_strs(elt, out)
+            _collect_literal_strs(elt, out, bindings, seen)
+        return
+    if isinstance(expr, ast.Starred):
+        _collect_literal_strs(expr.value, out, bindings, seen)
+        return
+    if isinstance(expr, ast.Name) and expr.id in bindings and expr.id not in seen:
+        seen.add(expr.id)
+        for bound in bindings[expr.id]:
+            _collect_literal_strs(bound, out, bindings, seen)
         return
     if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
         out.add(expr.value)
 
 
+def _top_value_bindings(body: list[ast.stmt]) -> dict[str, list[ast.expr]]:
+    bindings: dict[str, list[ast.expr]] = {}
+    for stmt in body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+            for name in _assign_target_names(stmt):
+                if name != "__all__":
+                    bindings.setdefault(name, []).append(stmt.value)
+        elif (
+            isinstance(stmt, ast.AugAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id != "__all__"
+        ):
+            bindings.setdefault(stmt.target.id, []).append(stmt.value)
+    return bindings
+
+
 def _exported_all_names(body: list[ast.stmt]) -> set[str]:
     exported: set[str] = set()
+    bindings = _top_value_bindings(body)
     for stmt in body:
         if (
             "__all__" in _assign_target_names(stmt)
@@ -549,7 +579,7 @@ def _exported_all_names(body: list[ast.stmt]) -> set[str]:
             and isinstance(stmt.target, ast.Name)
             and stmt.target.id == "__all__"
         ):
-            _collect_literal_strs(stmt.value, exported)
+            _collect_literal_strs(stmt.value, exported, bindings, set())
         elif (
             isinstance(stmt, ast.Expr)
             and isinstance(stmt.value, ast.Call)
@@ -559,7 +589,7 @@ def _exported_all_names(body: list[ast.stmt]) -> set[str]:
             and stmt.value.func.attr in {"append", "extend"}
             and len(stmt.value.args) == 1
         ):
-            _collect_literal_strs(stmt.value.args[0], exported)
+            _collect_literal_strs(stmt.value.args[0], exported, bindings, set())
     return exported
 
 

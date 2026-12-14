@@ -109,8 +109,17 @@ def git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
 
 
-def test_env() -> dict[str, str]:
-    return {**git_env(), **ROLE_ENVIRONMENT.get("tests", {})}
+CHECKOUT_PATH_VARS = ("GITHUB_WORKSPACE", "CI_PROJECT_DIR", "BUILD_SOURCESDIRECTORY")
+
+
+def test_env(tree: Path | None = None) -> dict[str, str]:
+    env = {**git_env(), **ROLE_ENVIRONMENT.get("tests", {})}
+    if tree is not None:
+        tree_str = str(tree.resolve())
+        for var in CHECKOUT_PATH_VARS:
+            if var in env:
+                env[var] = tree_str
+    return env
 
 
 def pytest_tokens(cmd: list[str]) -> tuple[list[str], int] | None:
@@ -475,11 +484,16 @@ def _junit_arg_matches(
 ) -> bool:
     expected = (pkg_dir / report_rel).resolve()
     args = tokens[idx + 1 :]
-    _, raw_pos = pytest_split_args(args, eff_cwd)
-    cfg_opts = _cfg_raw_addopts(eff_cwd, args, lookup, repo_root, cfg_cwd)
-    if cfg_opts is None:
-        cfg_opts = _implicit_pytest_addopts(
-            eff_cwd, raw_pos, lookup, repo_root, cfg_cwd
+    raw_setup, raw_pos = pytest_split_args(args, eff_cwd)
+    _, ov_raw = _split_override_addopts(raw_setup)
+    if ov_raw is not None:
+        cfg_opts = ov_raw
+    else:
+        raw_cfg = _cfg_raw_addopts(eff_cwd, args, lookup, repo_root, cfg_cwd)
+        cfg_opts = (
+            raw_cfg
+            if raw_cfg is not None
+            else _implicit_pytest_addopts(eff_cwd, raw_pos, lookup, repo_root, cfg_cwd)
         )
     env_opts: list[str]
     try:
@@ -645,8 +659,8 @@ def _resolve_python_venv(
     return _venv_from_executable(launcher, env)
 
 
-def _extract_override_addopts(
-    setup_args: list[str], work_cwd: Path
+def _split_override_addopts(
+    setup_args: list[str],
 ) -> tuple[list[str], list[str] | None]:
     kept: list[str] = []
     override_raw: str | None = None
@@ -678,6 +692,15 @@ def _extract_override_addopts(
         parsed = shlex.split(override_raw)
     except ValueError:
         parsed = []
+    return kept, parsed
+
+
+def _extract_override_addopts(
+    setup_args: list[str], work_cwd: Path
+) -> tuple[list[str], list[str] | None]:
+    kept, parsed = _split_override_addopts(setup_args)
+    if parsed is None:
+        return kept, None
     return kept, pytest_split_args(parsed, work_cwd)[0]
 
 
@@ -778,22 +801,29 @@ def _python_command(
     rel: str,
     node_target: str,
 ) -> tuple[list[str], dict[str, str], Path] | None:
-    env = test_env()
-    ctx = _python_shell_context(
-        gate["command"],
-        work_pkg,
-        rel,
-        env,
-        repo_root=tree,
-        gate=gate,
-        cfg_pkg=root_pkg,
+    env = test_env(tree)
+    live_ctx = _python_shell_context(
+        gate["command"], root_pkg, rel, test_env(), repo_root=root, gate=gate
     )
+    ctx: PyContext | None = None
+    if live_ctx is not None:
+        work_contexts = _python_shell_contexts(
+            gate["command"], work_pkg, env, repo_root=tree
+        )
+        ctx = next((c for c in work_contexts if c[5] == live_ctx[5]), None)
+    if ctx is None:
+        ctx = _python_shell_context(
+            gate["command"],
+            work_pkg,
+            rel,
+            env,
+            repo_root=tree,
+            gate=gate,
+            cfg_pkg=root_pkg,
+        )
     if ctx is None:
         return None
     shell_env, unsets, exec_cwd, tokens, idx, seg_idx, has_setup = ctx
-    live_ctx = _python_shell_context(
-        gate["command"], root_pkg, rel, env, repo_root=root, gate=gate
-    )
     live_env = live_ctx[0] if live_ctx is not None else shell_env
     keep_shell = _is_shell_wrapper(gate["command"]) and (
         any(ch in gate["command"][2] for ch in SHELL_DYNAMIC) or has_setup
@@ -897,10 +927,7 @@ def build_run(
     if lang == "dart":
         return dart_command(root_pkg, work_pkg, gate, rel, test_name, tree=tree)
     if lang == "swift":
-        sw_env = test_env()
-        for var in ("GITHUB_WORKSPACE", "CI_PROJECT_DIR"):
-            if var in sw_env:
-                sw_env[var] = str(tree.resolve())
+        sw_env = test_env(tree)
         built = swift_command(
             root_pkg,
             work_pkg,
@@ -911,13 +938,15 @@ def build_run(
             segments=shell_segments,
             repo_root=root,
             sw_env=sw_env,
+            tree=tree,
         )
         if built is None:
             return None
         sw_cmd, sw_cwd, seg_env = built
         sw_env.update(seg_env)
-        for var in ("GITHUB_WORKSPACE", "CI_PROJECT_DIR"):
+        tree_str = str(tree.resolve())
+        for var in CHECKOUT_PATH_VARS:
             if var in sw_env and sw_env[var] == str(root.resolve()):
-                sw_env[var] = str(tree.resolve())
+                sw_env[var] = tree_str
         return sw_cmd, sw_env, sw_cwd
     return None
