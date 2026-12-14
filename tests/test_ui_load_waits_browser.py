@@ -165,6 +165,19 @@ SVG_BAR = (
     '<svg role=progressbar aria-label="{}" width=24 height=24>'
     '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
 )
+SVG_BONES = (
+    "<svg width=200 height=50>"
+    '<rect width=200 height=20 fill="#e5e5e5"></rect>'
+    '<rect y=30 width=200 height=20 fill="#e5e5e5"></rect></svg>'
+)
+CLEAR_BOX = '<div style="min-height:120px"></div>'
+ROWS_OR_KEEP = (
+    "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { if (rows.length) "
+    + SHOW
+    + "rows.map((row) => `<p>${row}</p>`).join(''); }, () => { "
+    + FAILED_NOTICE
+    + " });"
+)
 NAMED_BAR = (
     "<div role=progressbar class=bar aria-labelledby={}"
     ' style="width:120px;height:8px;margin:24px 0;background:#ccc"></div>'
@@ -338,6 +351,12 @@ HIDE_SPIN = (
             state_script(FETCH_ROWS, "data", "", FAILED_NOTICE),
             [],
         ),
+        (HEADER + MAIN.replace("BODY", CLEAR_BOX), ROWS_OR_KEEP, []),
+        (
+            HEADER + MAIN.replace("BODY", SVG_BONES),
+            BARS,
+            [("error", "failure-not-shown", "page")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -359,6 +378,8 @@ HIDE_SPIN = (
         "failure-keeps-a-chart-bar-named-by-its-heading",
         "failure-shows-a-retry-beside-a-meter-whose-class-changes-on-load",
         "empty-with-the-held-text-and-no-loading-view",
+        "empty-keeps-a-clear-box-that-only-holds-space",
+        "failure-keeps-svg-skeleton-shapes",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
