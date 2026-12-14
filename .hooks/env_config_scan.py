@@ -273,8 +273,9 @@ def extract_hardcoded_targets(parsed: dict[str, FlatEnv]) -> list[TargetEntry]:
     ]
 
 
-def compile_target_matcher(targets: list[TargetEntry]) -> TargetMatcher:
-    """Compile one O(N) alternation regex and exact lookup table for all target values."""
+def _target_maps(
+    targets: list[TargetEntry],
+) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str, str]]]:
     exact_map: dict[str, tuple[str, str]] = {}
     sub_map: dict[str, tuple[str, str, str]] = {}
     for value, env, label, kind in targets:
@@ -282,6 +283,12 @@ def compile_target_matcher(targets: list[TargetEntry]) -> TargetMatcher:
             exact_map.setdefault(value, (env, label))
         else:
             sub_map.setdefault(value.lower(), (env, label, kind))
+    return exact_map, sub_map
+
+
+def compile_target_matcher(targets: list[TargetEntry]) -> TargetMatcher:
+    """Compile one O(N) alternation regex and exact lookup table for all target values."""
+    exact_map, sub_map = _target_maps(targets)
     if not sub_map:
         return exact_map, None, sub_map
     ordered = sorted(sub_map, key=lambda s: (-len(s), s))
@@ -323,15 +330,18 @@ EMPTY_SOURCE_FACTS = SourceFacts([], [], set(), {}, None, {})
 
 
 class SourceScan(NamedTuple):
-    """Cached live source-scan state reusable for base comparisons."""
+    """Cached live source-scan state reusable for single-pass base comparisons."""
 
     facts: SourceFacts
-    targets: list[TargetEntry]
+    exact_map: dict[str, tuple[str, str]]
+    sub_map: dict[str, tuple[str, str, str]]
+    matched_exact: set[str]
+    matched_sub: set[str]
     hits: list[str]
     hardcoded: list[HardcodedMatch]
 
 
-EMPTY_SOURCE_SCAN = SourceScan(EMPTY_SOURCE_FACTS, [], [], [])
+EMPTY_SOURCE_SCAN = SourceScan(EMPTY_SOURCE_FACTS, {}, {}, set(), set(), [], [])
 
 
 def _file_literals(
@@ -351,6 +361,7 @@ def _hardcoded_matches(
     *,
     matcher: TargetMatcher | None = None,
     literals: dict[str, list[tuple[int, str]]] | None = None,
+    matched_keys: tuple[set[str], set[str]] | None = None,
 ) -> list[tuple[int, str, str, str]]:
     if not targets:
         return []
@@ -370,11 +381,15 @@ def _hardcoded_matches(
         if not stripped:
             continue
         if (exact := exact_map.get(stripped)) is not None:
+            if matched_keys is not None:
+                matched_keys[0].add(stripped)
             add((line_no, exact[0], exact[1], stripped))
         if pattern is None:
             continue
         for match in pattern.finditer(literal):
             matched_value = match.group(0).lower()
+            if matched_keys is not None:
+                matched_keys[1].add(matched_value)
             found = sub_map.get(matched_value)
             if found is not None and _boundary_ok(
                 literal, match.start(), match.end(), found[2]
@@ -467,6 +482,7 @@ def _implicit_canonical_owners(
     matcher: TargetMatcher | None,
     env_reads: dict[str, list[int]] | None = None,
     literals: dict[str, list[tuple[int, str]]] | None = None,
+    matched_keys: tuple[set[str], set[str]] | None = None,
 ) -> tuple[set[str], list[str]]:
     by_pkg: dict[str, list[str]] = {}
     for name in production_names:
@@ -489,6 +505,7 @@ def _implicit_canonical_owners(
                 targets,
                 matcher=matcher,
                 literals=literals,
+                matched_keys=matched_keys,
             )
         ]
         if len(active) <= 1:
@@ -535,14 +552,14 @@ def collect_source_facts(
     return SourceFacts(symlinks, production, package_roots, env_reads, explicit, {})
 
 
-def evaluate_source_facts(
+def _evaluate_with_matcher(
     facts: SourceFacts,
     texts: dict[str, str],
     targets: list[TargetEntry],
+    matcher: TargetMatcher | None,
+    matched_keys: tuple[set[str], set[str]] | None = None,
 ) -> tuple[list[str], list[HardcodedMatch]]:
-    """Evaluate environment-dependent owner and hardcoded-value findings reusing `SourceFacts` and cached literals."""
     findings = list(facts.symlinks)
-    matcher = compile_target_matcher(targets) if targets else None
     owner_files, owner_errors = (
         facts.explicit_owners
         if facts.explicit_owners is not None
@@ -554,6 +571,7 @@ def evaluate_source_facts(
             matcher,
             facts.env_reads,
             facts.literals,
+            matched_keys,
         )
     )
     findings.extend(owner_errors)
@@ -572,6 +590,7 @@ def evaluate_source_facts(
             targets,
             matcher=matcher,
             literals=facts.literals,
+            matched_keys=matched_keys,
         )
         hardcoded.extend(
             (name, line_no, env, label, matched_value)
@@ -579,6 +598,50 @@ def evaluate_source_facts(
         )
         findings.extend(message for _, message in format_hardcoded_hits(name, raw))
     return findings, hardcoded
+
+
+def evaluate_source_scan(
+    facts: SourceFacts,
+    texts: dict[str, str],
+    parsed: dict[str, FlatEnv],
+) -> SourceScan:
+    """Evaluate live source findings once and record matched keys for single-pass base reuse."""
+    targets = extract_hardcoded_targets(parsed)
+    exact_map, pattern, sub_map = (
+        compile_target_matcher(targets) if targets else ({}, None, {})
+    )
+    matched_exact: set[str] = set()
+    matched_sub: set[str] = set()
+    hits, hardcoded = _evaluate_with_matcher(
+        facts,
+        texts,
+        targets,
+        (exact_map, pattern, sub_map) if targets else None,
+        (matched_exact, matched_sub),
+    )
+    return SourceScan(
+        facts, exact_map, sub_map, matched_exact, matched_sub, hits, hardcoded
+    )
+
+
+def evaluate_base_source(
+    live: SourceScan,
+    texts: dict[str, str],
+    base_parsed: dict[str, FlatEnv],
+) -> tuple[list[str], list[HardcodedMatch]]:
+    """Reuse the live source scan when base targets are an unshadowed subset, else evaluate with the same matcher."""
+    base_targets = extract_hardcoded_targets(base_parsed)
+    base_exact, base_sub = _target_maps(base_targets)
+    same_maps = base_exact == live.exact_map and base_sub == live.sub_map
+    if same_maps or (
+        base_exact.items() <= live.exact_map.items()
+        and base_sub.items() <= live.sub_map.items()
+        and live.matched_exact <= base_exact.keys()
+        and live.matched_sub <= base_sub.keys()
+    ):
+        return live.hits, live.hardcoded
+    matcher = compile_target_matcher(base_targets) if base_targets else None
+    return _evaluate_with_matcher(live.facts, texts, base_targets, matcher)
 
 
 def scan_source_findings(

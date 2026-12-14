@@ -672,12 +672,7 @@ def _scan_env_state(
     tracked: set[str] | None,
 ) -> _EnvScanState:
     from env_config_dotenv import dotenv_scan_state, tracked_git_paths
-    from env_config_scan import (
-        SourceScan,
-        collect_source_facts,
-        evaluate_source_facts,
-        extract_hardcoded_targets,
-    )
+    from env_config_scan import collect_source_facts, evaluate_source_scan
     from whole_project import listed_names, text_files
 
     all_names = listed_names(root) if names is None else names
@@ -714,11 +709,8 @@ def _scan_env_state(
     )
     findings.extend(dotenv_hits)
     source_facts = collect_source_facts(root, all_names, all_texts, owners)
-    live_targets = extract_hardcoded_targets(parsed)
-    source_hits, hardcoded = evaluate_source_facts(
-        source_facts, all_texts, live_targets
-    )
-    findings.extend(source_hits)
+    source = evaluate_source_scan(source_facts, all_texts, parsed)
+    findings.extend(source.hits)
     stack_hits: list[str] = []
     if stack:
         from local_stack import local_stack_findings
@@ -734,7 +726,7 @@ def _scan_env_state(
         required,
         (dotenv_fixed, dotenv_candidates),
         stack_hits,
-        SourceScan(source_facts, live_targets, source_hits, hardcoded),
+        source,
     )
 
 
@@ -815,30 +807,24 @@ def companion_env_findings(
         if not state.live:
             return True, [], []
         from env_config_dotenv import variant_findings
-        from env_config_scan import evaluate_source_facts, extract_hardcoded_targets
+        from env_config_scan import evaluate_base_source
         from env_config_values import flatten_json, load_env_json
 
         base_parsed: dict[str, FlatEnv] = {}
         for path, text in sorted(decoded.items()):
             stem = PurePosixPath(path).stem
-            if not ENV_NAME_RE.fullmatch(stem):
-                continue
-            data, _ = load_env_json(path, text)
-            if data is not None:
-                base_parsed[stem] = flatten_json(data)
+            if ENV_NAME_RE.fullmatch(stem):
+                data, _ = load_env_json(path, text)
+                if data is not None:
+                    base_parsed[stem] = flatten_json(data)
         base_dotenv_envs = sorted(
             set(state.required)
             | set(base_parsed)
             | {PurePosixPath(p).stem.lower() for p in present}
         )
         hits = [*dotenv_fixed, *variant_findings(dotenv_candidates, base_dotenv_envs)]
-        base_targets = extract_hardcoded_targets(base_parsed)
-        source_hits, base_hardcoded = (
-            (state.source.hits, state.source.hardcoded)
-            if base_targets == state.source.targets
-            else evaluate_source_facts(
-                state.source.facts, state.all_texts, base_targets
-            )
+        source_hits, base_hardcoded = evaluate_base_source(
+            state.source, state.all_texts, base_parsed
         )
         hits.extend(source_hits)
         hits.extend(state.stack_hits)
@@ -975,18 +961,27 @@ def env_config_command(root: Path) -> int:
     names = listed_names(root)
     texts = text_files(root, names)
     active, _, _, early = activation_state(root, names, strict_policy_file=True)
-    found = early
-    if not found:
-        tracked = tracked_git_paths(root)
-        if not active and not deploy_environments(texts, tracked=tracked):
-            print(
-                "HE-ENV-CONFIG: inactive (no environments/ files and no shipping.environments)."
+    if early:
+        print(
+            "\n".join(
+                escape_unsafe_chars(line)
+                for line in [ENV_CONFIG_HEADER, *(f"  {item}" for item in early)]
             )
-            return 0
-        found = env_config_findings(root, names, texts, tracked=tracked)
-    if found:
-        lines = [ENV_CONFIG_HEADER, *(f"  {item}" for item in found)]
-        print("\n".join(escape_unsafe_chars(line) for line in lines))
+        )
+        return 1
+    tracked = tracked_git_paths(root)
+    if not active and not deploy_environments(texts, tracked=tracked):
+        print(
+            "HE-ENV-CONFIG: inactive (no environments/ files and no shipping.environments)."
+        )
+        return 0
+    if found := env_config_findings(root, names, texts, tracked=tracked):
+        print(
+            "\n".join(
+                escape_unsafe_chars(line)
+                for line in [ENV_CONFIG_HEADER, *(f"  {item}" for item in found)]
+            )
+        )
         return 1
     print("HE-ENV-CONFIG: clean.")
     return 0

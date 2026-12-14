@@ -161,9 +161,7 @@ def _collect_dotenv_entries(
     return findings, candidates
 
 
-def variant_findings(
-    candidates: list[str], active_envs: list[str] | None = None
-) -> list[str]:
+def variant_findings(candidates: list[str], active_envs: list[str]) -> list[str]:
     """Return findings for tracked non-symlink `.env.<env>` candidates matching `active_envs`."""
     return [
         f"{name}:1 stores environment config outside {ENV_DIR}/; "
@@ -176,7 +174,7 @@ def variant_findings(
 def dotenv_scan_state(
     root: Path,
     names: list[str],
-    active_envs: list[str] | None = None,
+    active_envs: list[str],
     tracked_paths: set[str] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """Check tracked `.env*` hygiene and `.gitignore`, returning `(findings, fixed_hits, variant_candidates)` for reuse."""
