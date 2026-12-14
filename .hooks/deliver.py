@@ -163,6 +163,9 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "--write", action="store_true", help="Write the rendered workflow file"
     )
     nightly.add_argument(
+        "--workflow", help="Workflow file path invoking validate-workflow"
+    )
+    nightly.add_argument(
         "--findings",
         nargs="+",
         type=Path,

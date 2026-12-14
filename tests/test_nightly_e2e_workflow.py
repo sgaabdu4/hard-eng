@@ -417,6 +417,16 @@ def _stub_issues(bin_dir: Path, nums: tuple[int, ...]) -> None:
     )
 
 
+def _git_revert_head(root: Path) -> None:
+    subprocess.run(
+        ["git", "revert", "--no-edit", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
 def _assert_config_cache_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import agent_hooks
     import gate_config
@@ -517,13 +527,7 @@ def test_repair_first_revert_body_negation_fences_defer_prefix_docs_and_config_c
         text=True,
     )
     assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
-    subprocess.run(
-        ["git", "revert", "--no-edit", "HEAD"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    _git_revert_head(root)
     with pytest.raises(ValueError, match="#42"):
         plans.validate_plans(root, base_sha, "Ready")
 
@@ -618,6 +622,102 @@ def test_round3_closing_edge_cases(
         plans.validate_plans(root, base_sha, "Ready")
 
 
+def _assert_round4_workflow_mutations(root: Path, cfg: object, wf: str) -> None:
+    from nightly_e2e import NightlyConfig
+    from nightly_e2e_workflow import validate_nightly_workflow
+
+    typed_cfg = cast(NightlyConfig, cfg)
+    no_cmd_cfg = cast(NightlyConfig, {**typed_cfg, "command": []})
+    checks: list[tuple[NightlyConfig, str, str]] = [
+        (no_cmd_cfg, wf, "suite"),
+        (
+            typed_cfg,
+            wf.replace(
+                '    - cron: "0 3 * * MON-FRI"',
+                '    - cron: "0 3 * * MON-FRI"\n    - cron: "0 4 * * *"',
+            ),
+            "schedule",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                """bash scripts/nightly-e2e.sh --grep 'Checkout #42' >"$log" 2>&1""",
+                "bash scripts/nightly-e2e.sh --grep 'Checkout #42'",
+            ),
+            "suite",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
+                "python3 .hooks/hard-eng.py e2e-cleanup",
+            ),
+            "e2e-cleanup",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
+                'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1 || true',
+            ),
+            "e2e-cleanup",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                "      - name: Validate nightly_e2e workflow matches config",
+                "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
+                "      - name: Validate nightly_e2e workflow matches config",
+            ),
+            "timeout",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                "      - name: Validate nightly_e2e workflow matches config",
+                "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
+                "        timeout-minutes: 5\n"
+                "      - name: Validate nightly_e2e workflow matches config",
+            ),
+            "timeout",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                ".hard-eng/nightly-cors-findings.json\n",
+                ".hard-eng/other-cors.json\n",
+                1,
+            ),
+            "cors",
+        ),
+        (
+            typed_cfg,
+            wf.replace(
+                "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/nightly-suite-findings.json",
+                "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/other-suite.json",
+            ),
+            "suite",
+        ),
+        (
+            typed_cfg,
+            wf.split("      - name: Fail job when nightly checks failed")[0],
+            "fail",
+        ),
+        (typed_cfg, wf.replace(" && github.run_attempt == '1'", ""), "file-issues"),
+        (
+            typed_cfg,
+            wf
+            + "  helper:\n    runs-on: ubuntu-latest\n    permissions: {}\n    steps:\n      - run: echo ok\n",
+            "helper",
+        ),
+    ]
+    for check_cfg, text, needle in checks:
+        assert any(
+            needle in p.lower()
+            for p in validate_nightly_workflow(root, check_cfg, text)
+        )
+
+
 def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -654,95 +754,11 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
     multi_wf = render_nightly_workflow(multi_cfg)
     assert isinstance(yaml.safe_load(multi_wf), dict)
     assert validate_nightly_workflow(root, multi_cfg, multi_wf) == []
-
     with pytest.raises(ValueError, match="cron|once"):
         validate_nightly_config(
             {"url": "https://staging.example.test", "schedule": "0 */6 * * *"}
         )
-
-    no_cmd_cfg = cast(NightlyConfig, {**cfg, "command": []})
-    assert any(
-        "suite" in p.lower() for p in validate_nightly_workflow(root, no_cmd_cfg, wf)
-    )
-    two_crons = wf.replace(
-        '    - cron: "0 3 * * MON-FRI"',
-        '    - cron: "0 3 * * MON-FRI"\n    - cron: "0 4 * * *"',
-    )
-    assert any(
-        "schedule" in p.lower() for p in validate_nightly_workflow(root, cfg, two_crons)
-    )
-    bare_suite = wf.replace(
-        """bash scripts/nightly-e2e.sh --grep 'Checkout #42' >"$log" 2>&1""",
-        "bash scripts/nightly-e2e.sh --grep 'Checkout #42'",
-    )
-    assert any(
-        "suite" in p.lower() for p in validate_nightly_workflow(root, cfg, bare_suite)
-    )
-    bare_cleanup = wf.replace(
-        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
-        "python3 .hooks/hard-eng.py e2e-cleanup",
-    )
-    assert any(
-        "e2e-cleanup" in p for p in validate_nightly_workflow(root, cfg, bare_cleanup)
-    )
-    swallow_cleanup = wf.replace(
-        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1',
-        'python3 .hooks/hard-eng.py e2e-cleanup >"$log" 2>&1 || true',
-    )
-    assert any(
-        "e2e-cleanup" in p
-        for p in validate_nightly_workflow(root, cfg, swallow_cleanup)
-    )
-    uses_no_to = wf.replace(
-        "      - name: Validate nightly_e2e workflow matches config",
-        "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
-        "      - name: Validate nightly_e2e workflow matches config",
-    )
-    assert any(
-        "timeout" in p.lower() for p in validate_nightly_workflow(root, cfg, uses_no_to)
-    )
-    uses_over = wf.replace(
-        "      - name: Validate nightly_e2e workflow matches config",
-        "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n"
-        "        timeout-minutes: 5\n"
-        "      - name: Validate nightly_e2e workflow matches config",
-    )
-    assert any(
-        "timeout" in p.lower() for p in validate_nightly_workflow(root, cfg, uses_over)
-    )
-    bad_cors_out = wf.replace(
-        ".hard-eng/nightly-cors-findings.json\n",
-        ".hard-eng/other-cors.json\n",
-        1,
-    )
-    assert any(
-        "cors" in p.lower() for p in validate_nightly_workflow(root, cfg, bad_cors_out)
-    )
-    bad_suite_env = wf.replace(
-        "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/nightly-suite-findings.json",
-        "HARD_ENG_NIGHTLY_FINDINGS: .hard-eng/other-suite.json",
-    )
-    assert any(
-        "suite" in p.lower()
-        for p in validate_nightly_workflow(root, cfg, bad_suite_env)
-    )
-    no_fail_step = wf.split("      - name: Fail job when nightly checks failed")[0]
-    assert any(
-        "fail" in p.lower() for p in validate_nightly_workflow(root, cfg, no_fail_step)
-    )
-    no_attempt = wf.replace(" && github.run_attempt == '1'", "")
-    assert any(
-        "file-issues" in p or "run_attempt" in p
-        for p in validate_nightly_workflow(root, cfg, no_attempt)
-    )
-    extra_job = (
-        wf
-        + "  helper:\n    runs-on: ubuntu-latest\n    permissions: {}\n    steps:\n      - run: echo ok\n"
-    )
-    assert any(
-        "helper" in p or "only" in p.lower()
-        for p in validate_nightly_workflow(root, cfg, extra_job)
-    )
+    _assert_round4_workflow_mutations(root, cfg, wf)
 
     wf_path = root / ".github/workflows/nightly-e2e.yml"
     wf_path.parent.mkdir(parents=True, exist_ok=True)
@@ -792,11 +808,52 @@ def test_round4_workflow_opt_out_parity_scrub_timeouts_and_quoting(
         validate_whole_project(root)
 
 
+def _assert_round4_repair_first(
+    tmp_path: Path, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    import project_files
+
+    base_sha = git(root, "rev-parse", "HEAD").strip()
+    bin_dir = tmp_path / "r4-bin"
+    _stub_issues(bin_dir, (42,))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    (root / "app.py").write_text("VALUE = 1\n")
+    commit(root, "Small product change without fixing nightly issue")
+    project_files.NIGHTLY_CONFIGS.clear()
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+
+    (root / "app.py").write_text("VALUE = 2\n")
+    commit(root, "Partially fixes #42")
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+
+    (root / "app.py").write_text("VALUE = 3\n")
+    commit(root, "Fix staging failure\n\nCloses #42")
+    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
+    _git_revert_head(root)
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, base_sha, "Complete")
+    _git_revert_head(root)
+    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
+
+    (root / "app.py").write_text("VALUE = 4\n")
+    commit(root, "Separate work")
+    base2 = git(root, "rev-parse", "HEAD~1").strip()
+    (root / "PLAN.md").write_text(
+        ready_plan(plan_document())
+        + '\nNightly E2E: N/A — user, this session: wait for the "preview freeze" (#42), "Defer #42 until launch."\n'
+    )
+    commit(root, "Add plan with quoted term in deferral reason")
+    assert plans.validate_plans(root, base2, "Ready") == "Ready"
+
+
 def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import nightly_e2e
-    import plans
     import project_files
     from conftest import SOURCE
     from nightly_e2e import (
@@ -853,9 +910,9 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
     audit_doc = (SOURCE / ".agents/skills/e2e/references/audit-nightly.md").read_text(
         encoding="utf-8"
     )
-    assert (
-        "cors_error_endpoints"
-        in audit_doc.split("HE-SEND-LIMIT", 1)[1].split("\n", 1)[0]
+    assert any(
+        "HE-SEND-LIMIT" in line and "cors_error_endpoints" in line
+        for line in audit_doc.splitlines()
     )
 
     root = _setup_repo(
@@ -926,50 +983,4 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
         == 1
     )
     assert json.loads(out_rec.read_text())["findings"][0]["confirmed"] is False
-
-    base_sha = git(root, "rev-parse", "HEAD").strip()
-    bin_dir = tmp_path / "r4-bin"
-    _stub_issues(bin_dir, (42,))
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-
-    (root / "app.py").write_text("VALUE = 1\n")
-    commit(root, "Small product change without fixing nightly issue")
-    project_files.NIGHTLY_CONFIGS.clear()
-    with pytest.raises(ValueError, match="#42"):
-        plans.validate_plans(root, base_sha, "Complete")
-
-    (root / "app.py").write_text("VALUE = 2\n")
-    commit(root, "Partially fixes #42")
-    with pytest.raises(ValueError, match="#42"):
-        plans.validate_plans(root, base_sha, "Complete")
-
-    (root / "app.py").write_text("VALUE = 3\n")
-    commit(root, "Fix staging failure\n\nCloses #42")
-    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
-    subprocess.run(
-        ["git", "revert", "--no-edit", "HEAD"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    with pytest.raises(ValueError, match="#42"):
-        plans.validate_plans(root, base_sha, "Complete")
-    subprocess.run(
-        ["git", "revert", "--no-edit", "HEAD"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert plans.validate_plans(root, base_sha, "Complete") == "Complete"
-
-    (root / "app.py").write_text("VALUE = 4\n")
-    commit(root, "Separate work")
-    base2 = git(root, "rev-parse", "HEAD~1").strip()
-    (root / "PLAN.md").write_text(
-        ready_plan(plan_document())
-        + '\nNightly E2E: N/A — user, this session: wait for the "preview freeze" (#42), "Defer #42 until launch."\n'
-    )
-    commit(root, "Add plan with quoted term in deferral reason")
-    assert plans.validate_plans(root, base2, "Ready") == "Ready"
+    _assert_round4_repair_first(tmp_path, root, monkeypatch)

@@ -36,7 +36,7 @@ class _SameOriginAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
-def https_opener() -> urllib.request.OpenerDirector:
+def https_opener(*, follow_redirects: bool = True) -> urllib.request.OpenerDirector:
     opener = urllib.request.OpenerDirector()
     secure = {
         scheme: proxy
@@ -44,18 +44,32 @@ def https_opener() -> urllib.request.OpenerDirector:
         if scheme == "https"
     }
     opener.add_handler(urllib.request.ProxyHandler(secure))
-    for handler in (
-        urllib.request.HTTPSHandler,
-        _SameOriginAuthRedirectHandler,
-        urllib.request.HTTPDefaultErrorHandler,
-        urllib.request.HTTPErrorProcessor,
-        urllib.request.UnknownHandler,
-    ):
+    handlers: tuple[type[urllib.request.BaseHandler], ...] = (
+        (
+            urllib.request.HTTPSHandler,
+            _SameOriginAuthRedirectHandler,
+            urllib.request.HTTPDefaultErrorHandler,
+            urllib.request.HTTPErrorProcessor,
+            urllib.request.UnknownHandler,
+        )
+        if follow_redirects
+        else (
+            urllib.request.HTTPSHandler,
+            urllib.request.HTTPDefaultErrorHandler,
+            urllib.request.HTTPErrorProcessor,
+            urllib.request.UnknownHandler,
+        )
+    )
+    for handler in handlers:
         opener.add_handler(handler())
     return opener
 
 
-def open_https(request: urllib.request.Request, timeout: float) -> HTTPResponse:
+def open_https(
+    request: urllib.request.Request, timeout: float, *, follow_redirects: bool = True
+) -> HTTPResponse:
     if not request.full_url.startswith("https://"):
         raise ValueError(f"Only https URLs open here, not {request.full_url}")
-    return https_opener().open(request, timeout=timeout)
+    return https_opener(follow_redirects=follow_redirects).open(
+        request, timeout=timeout
+    )

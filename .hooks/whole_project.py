@@ -526,7 +526,6 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
             return True
     return False
 
-
 def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
     if not _has_e2e_files(texts):
         return []
@@ -538,6 +537,16 @@ def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list
         kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
     if port_hits := e2e_port_hits(texts):
         kinds.append((E2E_PORT_HEADER, port_hits))
+    if any(
+        name.startswith(".github/workflows/")
+        and name.endswith((".yml", ".yaml"))
+        and "nightly-e2e" in text
+        for name, text in texts.items()
+    ):
+        from nightly_e2e_workflow import nightly_workflow_hits
+
+        if nightly_hits := nightly_workflow_hits(root, texts):
+            kinds.append((E2E_CLEANUP_HEADER, nightly_hits))
     return kinds
 
 

@@ -9,7 +9,6 @@ import re
 import subprocess
 import urllib.error
 import urllib.parse as urlparse
-import urllib.request
 from argparse import Namespace
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ import secret_text
 DEFAULT_SCHEDULE = "0 3 * * *"
 DEFAULT_LABEL = "nightly-e2e"
 DEFAULT_MAX_ISSUES_PER_RUN = 5
+MAX_CORS_PROBES = 20
 DEFAULT_WORKFLOW = ".github/workflows/nightly-e2e.yml"
 
 ALLOWED_METHODS = frozenset({"GET", "HEAD"})
@@ -52,10 +52,12 @@ JWT_CANDIDATE_RE = re.compile(
     r"\b[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*\b"
 )
 HOME_PATH_RE = re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s'\"`,;)]+")
-URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>)\]]+")
-REL_URL_QUERY_RE = re.compile(r"(?<![A-Za-z0-9:/])/[A-Za-z0-9._~/%-]+\?[^\s'\"<>)\]]+")
+URL_IN_TEXT_RE = re.compile(r"https?://(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+")
+REL_URL_QUERY_RE = re.compile(
+    r"(?<![A-Za-z0-9:/])/(?:\[redacted[^\]]*\]|[A-Za-z0-9._~/%-])+\?(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+"
+)
 SENSITIVE_PATH_SEG_RE = re.compile(
-    r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)([^/?#\s'\"<>)\]]+)"
+    r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)(?:\[redacted-secret\]|[^?#\s'\"<>)\]])+"
 )
 ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
 DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*,?\s*$")
@@ -63,8 +65,21 @@ NIGHTLY_DEFER_RE = re.compile(
     r"(?im)^Nightly E2E:\s*N/A — user, this session:\s*(\S.*)$"
 )
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+CMD_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 KIND_SEP_RE = re.compile(r"[\s_]+")
 SLASH_COLLAPSE_RE = re.compile(r"/{2,}")
+JSON_SECRET_KEY = (
+    r"(?:authorization|cookie|set-cookie|password|passwd|pwd|secret|"
+    r"api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|"
+    r"auth[_-]?token|client[_-]?secret|session(?:[_-]?id|[_-]?token)?|"
+    r"private[_-]?key|csrf[_-]?token|x-api-key)"
+)
+JSON_SECRET_RE = re.compile(
+    rf'(?i)(["\']{JSON_SECRET_KEY}["\']\s*:\s*["\'])(?:\\.|[^"\'\r\n])*(["\'])'
+)
+ESC_JSON_SECRET_RE = re.compile(
+    rf'(?i)(\\"{JSON_SECRET_KEY}\\"\s*:\s*\\")(?:[^"\\\r\n]|\\(?!"))*(\\")'
+)
 SECRET_PATS = (
     re.compile(r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
@@ -213,11 +228,17 @@ def _hosted_url(raw: object, name: str) -> str:
 
 def _origin_of(url: str) -> str:
     u = urlparse.urlsplit(url)
-    return (
-        f"{u.scheme.lower()}://{u.netloc.lower()}"
-        if u.scheme and u.netloc
-        else url.rstrip("/")
-    )
+    if not u.scheme or not u.hostname:
+        return url.rstrip("/")
+    scheme = u.scheme.lower()
+    host = f"[{u.hostname.lower()}]" if ":" in u.hostname else u.hostname.lower()
+    try:
+        port = u.port
+    except ValueError:
+        return url.rstrip("/")
+    default_port = 443 if scheme == "https" else (80 if scheme == "http" else None)
+    netloc = f"{host}:{port}" if port is not None and port != default_port else host
+    return f"{scheme}://{netloc}"
 
 
 def _bounded_int(raw: object, name: str, low: int, high: int) -> int:
@@ -270,11 +291,16 @@ def _config_lists(
 ) -> tuple[list[str], list[CorsProbeSpec]]:
     cmd, cors = raw.get("command", []), raw.get("cors_error_endpoints", [])
     if not isinstance(cmd, list) or not all(
-        isinstance(p, str) and p.strip() for p in cmd
+        isinstance(p, str) and p.strip() and not CMD_CONTROL_CHAR_RE.search(p)
+        for p in cmd
     ):
         raise ValueError("nightly_e2e.command: list of nonempty strings required")
     if not isinstance(cors, list):
         raise TypeError("nightly_e2e.cors_error_endpoints must be a list")
+    if len(cors) > MAX_CORS_PROBES:
+        raise ValueError(
+            f"nightly_e2e.cors_error_endpoints: max {MAX_CORS_PROBES} endpoints per run (HE-SEND-LIMIT)"
+        )
     return list(cmd), [_cors_spec(x, base_origin) for x in cors]
 
 
@@ -349,6 +375,8 @@ def load_nightly_config(root: Path) -> NightlyConfig | None:
 
 def _scrub_plain(text: str) -> str:
     text = SENSITIVE_PATH_SEG_RE.sub(r"\1[redacted-secret]", text)
+    text = JSON_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
+    text = ESC_JSON_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
     text = JWT_CANDIDATE_RE.sub(
@@ -696,7 +724,7 @@ def evaluate_cors_response(
         for k, v in pairs
         if k.lower() == "access-control-allow-credentials" and v.strip()
     ]
-    expected = origin.rstrip("/")
+    expected = _origin_of(origin)
     if not acaos or (len(acaos) == 1 and not acaos[0]):
         kind = "cors-missing-on-error"
         msg = f"HTTP {status} lacks Access-Control-Allow-Origin for {origin}; browsers turn this into an opaque network TypeError"
@@ -719,21 +747,6 @@ def evaluate_cors_response(
     )
 
 
-def _no_redirect_https_opener() -> urllib.request.OpenerDirector:
-    proxies = urllib.request.getproxies()
-    https_proxy = {"https": proxies["https"]} if "https" in proxies else {}
-    opener = urllib.request.OpenerDirector()
-    for h in (
-        urllib.request.ProxyHandler(https_proxy),
-        urllib.request.HTTPSHandler(),
-        urllib.request.HTTPDefaultErrorHandler(),
-        urllib.request.HTTPErrorProcessor(),
-        urllib.request.UnknownHandler(),
-    ):
-        opener.add_handler(h)
-    return opener
-
-
 def _send_probe(
     req: Request, opener: HttpOpener | None, timeout: float
 ) -> tuple[int, list[tuple[str, str]]]:
@@ -741,9 +754,9 @@ def _send_probe(
         if opener is not None:
             status, hdrs = opener(req, timeout)
             return status, _header_pairs(hdrs)
-        if not req.full_url.startswith("https://"):
-            raise ValueError(f"Only https URLs open here, not {req.full_url}")
-        with _no_redirect_https_opener().open(req, timeout=timeout) as resp:
+        from https_open import open_https
+
+        with open_https(req, timeout, follow_redirects=False) as resp:
             return resp.status, list(resp.headers.items())
     except urllib.error.HTTPError as err:
         return err.code, (list(err.headers.items()) if err.headers else [])
@@ -761,7 +774,7 @@ def probe_cors_error_endpoint(
         _route_path(spec["path"], "cors_error_endpoints[].path"),
         spec.get("method", "GET"),
     )
-    origin = spec["origin"].rstrip("/")
+    origin = _origin_of(spec["origin"])
     url = base_url.rstrip("/") + path
     if _origin_of(url) != _origin_of(base_url):
         raise ValueError(f"CORS probe URL left configured staging host: {url!r}")
@@ -801,10 +814,11 @@ def _parse_recorded_headers(raw_h: object) -> list[tuple[str, str]]:
     raise TypeError("Recorded response headers must be an object or [name, value] list")
 
 
-def _evaluate_recorded(
+def evaluate_recorded_responses(
     entries: Sequence[object], default_origin: str | None
-) -> list[tuple[Finding, bool]]:
-    hits: list[tuple[Finding, bool]] = []
+) -> list[Finding]:
+    """Evaluate recorded HTTP responses JSON marked `serves_cors: true` for cross-origin CORS faults."""
+    hits: list[Finding] = []
     for e in entries:
         if not isinstance(e, dict):
             raise TypeError("Recorded response entry must be a JSON object")
@@ -815,26 +829,22 @@ def _evaluate_recorded(
             raise ValueError(
                 "Recorded response requires an entry 'origin' or --origin flag"
             )
+        code = cast(int, status)
         if (
             e.get("serves_cors") is not True
-            or e.get("headers") is None
             or _origin_of(url) == _origin_of(orig)
+            or not (400 <= code <= 599)
         ):
             continue
+        if e.get("headers") is None:
+            raise ValueError(
+                "Recorded CORS response missing required 'headers' capture (incomplete evidence)"
+            )
         hdrs = _parse_recorded_headers(e["headers"])
         route = r if isinstance(r := e.get("route"), str) else None
-        if hit := evaluate_cors_response(
-            url, orig, cast(int, status), hdrs, route=route
-        ):
-            hits.append((hit, e.get("confirmed") is True))
+        if hit := evaluate_cors_response(url, orig, code, hdrs, route=route):
+            hits.append(hit)
     return hits
-
-
-def evaluate_recorded_responses(
-    entries: Sequence[object], default_origin: str | None
-) -> list[Finding]:
-    """Evaluate recorded HTTP responses JSON marked `serves_cors: true` for cross-origin CORS faults."""
-    return [hit for hit, _ in _evaluate_recorded(entries, default_origin)]
 
 
 def _first_err_line(err: BaseException) -> str:
@@ -874,7 +884,7 @@ def repair_first_problem(
         if p.is_file()
     ]
     defers = [m.group(1) for t in texts for m in NIGHTLY_DEFER_RE.finditer(t)]
-    quoted = [(d, m) for d in defers if (m := PERSON_QUOTE.search(d))]
+    quoted = [(d, ms[-1]) for d in defers if (ms := list(PERSON_QUOTE.finditer(d)))]
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)
