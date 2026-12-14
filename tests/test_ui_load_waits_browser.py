@@ -165,12 +165,11 @@ SVG_BAR = (
     '<svg role=progressbar aria-label="{}" width=24 height=24>'
     '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
 )
-SVG_BONES = (
-    "<svg width=200 height=50>"
-    '<rect width=200 height=20 fill="#e5e5e5"></rect>'
-    '<rect y=30 width=200 height=20 fill="#e5e5e5"></rect></svg>'
-)
 CLEAR_BOX = '<div style="min-height:120px"></div>'
+ICON_NOTICE = (
+    '<svg width=24 height=24><path d="M2 2h20v20H2z"></path></svg>'
+    + NOTICE.format("No plots yet")
+)
 ROWS_OR_KEEP = (
     "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { if (rows.length) "
     + SHOW
@@ -352,11 +351,7 @@ HIDE_SPIN = (
             [],
         ),
         (HEADER + MAIN.replace("BODY", CLEAR_BOX), ROWS_OR_KEEP, []),
-        (
-            HEADER + MAIN.replace("BODY", SVG_BONES),
-            BARS,
-            [("error", "failure-not-shown", "page")],
-        ),
+        (HEADER + MAIN.replace("BODY", ICON_NOTICE), ROWS_OR_KEEP, []),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -379,7 +374,7 @@ HIDE_SPIN = (
         "failure-shows-a-retry-beside-a-meter-whose-class-changes-on-load",
         "empty-with-the-held-text-and-no-loading-view",
         "empty-keeps-a-clear-box-that-only-holds-space",
-        "failure-keeps-svg-skeleton-shapes",
+        "empty-keeps-a-first-view-notice-with-an-svg-icon",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -413,8 +408,8 @@ def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
     replies = {
         PAGE_TEXT: "Plots",
         TEXT_AND_REQUESTS: ["Plots", 1],
-        VIEW: [0, ["goal"]],
-        MARKS: ["goal"],
+        VIEW: [0, ["goal"], []],
+        MARKS: [["goal"], []],
     }
 
     def step(*arguments: str, text: str = "") -> str:

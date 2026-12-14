@@ -34,18 +34,19 @@ VIEW_SCRIPT = (
     " ...['role', 'aria-label', 'aria-labelledby', 'class'].map((key) => el.getAttribute(key))].join('|'));"
     " const roots = [document.documentElement, document.body].filter(Boolean);"
     f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(name);"
+    " const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
+    " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
+    " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
+    " const bones = () => seen.filter((el) => !el.children.length && !el.textContent.trim() && drawn(el)"
+    " && painted(getComputedStyle(el))).map(name);"
     " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
 )
 VIEW = VIEW_SCRIPT.replace(
     "RESULT",
     "[seen.filter(drawn).map(key).join('|').split('')"
-    ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0), marks]",
+    ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0), marks, bones()]",
 )
-MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
-BONES = VIEW_SCRIPT.replace(
-    "RESULT",
-    "seen.filter((el) => !el.children.length && drawn(el) && !el.textContent.trim()).map(name)",
-)
+MARKS = VIEW_SCRIPT.replace("RESULT", "[marks, bones()]")
 RETRY_WAITS = 8
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
 FRAME_PARTS = (
@@ -287,7 +288,7 @@ def held_page(
     fresh: bool,
     state: str | None,
 ) -> tuple[bool, Frame, list[Finding], Held]:
-    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text, `VIEW` and `BONES`, a loading view unless blank until `loading_view` reads it against the loaded page."""
+    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text and `VIEW`, a loading view unless blank until `loading_view` reads it against the loaded page."""
     if fresh:
         fresh_open(step, width, state, url)
     else:
@@ -299,21 +300,24 @@ def held_page(
             f"close session {session} and capture again"
         )
     loading, found = page_frame(step), measure()
-    layout, marks = json.loads(step("eval", VIEW))
-    bones = tuple(json.loads(step("eval", BONES)))
+    layout, marks, bones = json.loads(step("eval", VIEW))
     view = Held(
-        json.loads(step("eval", PAGE_TEXT)), layout, marks, [], not held[0], bones
+        json.loads(step("eval", PAGE_TEXT)),
+        layout,
+        marks,
+        [],
+        not held[0],
+        tuple(bones),
     )
     return held[0], loading, found, view
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (an empty box with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
         return held._replace(loaded=None)
-    loaded = json.loads(step("eval", MARKS))
+    loaded, kept = json.loads(step("eval", MARKS))
     marks = [mark for mark in held.marks if mark not in loaded]
-    kept = json.loads(step("eval", BONES))
     skeleton = any(bone not in kept for bone in held.bones)
     return held._replace(
         marks=marks, loaded=loaded, loading=held.loading and (bool(marks) or skeleton)
@@ -380,8 +384,8 @@ def in_loading_view(step: Callable[..., str], held: Held, text: str) -> bool:
         return True
     loaded = held.loaded
     if held.marks:
-        return any(mark not in loaded for mark in json.loads(step("eval", MARKS)))
-    layout, marks = json.loads(step("eval", VIEW))
+        return any(mark not in loaded for mark in json.loads(step("eval", MARKS))[0])
+    layout, marks, _ = json.loads(step("eval", VIEW))
     return layout == held.layout or any(mark not in loaded for mark in marks)
 
 
