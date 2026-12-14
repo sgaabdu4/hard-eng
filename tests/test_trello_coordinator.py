@@ -31,12 +31,16 @@ from trello_fakes import (
 )
 from trello_fixtures import (
     CLAIM_REF,
+    claim_commit,
     drop_claim,
     enter,
     load_claim,
     load_mods,
+    make_note,
     make_project,
     origin_of,
+    private_remote,
+    run_and_remember,
     second_machine,
 )
 
@@ -629,35 +633,8 @@ def test_one_run_at_a_time(project: Project, mods: Mods) -> None:
     assert lease_owner(project) == project.run_id
 
 
-def private_remote(_place: object) -> bool:
-    return True
-
-
 def failed_private_check(_place: object) -> bool:
     return False
-
-
-def make_note(tmp_path: Path) -> Path:
-    note = tmp_path / "claim-note.txt"
-    note.write_text("Planned text")
-    return note
-
-
-def run_and_remember(project: Project, tmp_path: Path) -> None:
-    project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-    assert project.run("check").code == 0
-    assert (
-        project.run(
-            "comment", "1", str(make_note(tmp_path)), "--run", project.run_id
-        ).code
-        == 0
-    )
-    (project.state / "handover.md").write_text("card 1: worker thread t1\n")
-    assert project.finish().payload == {"finished": True}
-
-
-def claim_commit(project: Project) -> str:
-    return git(origin_of(project), "for-each-ref", "--format=%(objectname)", CLAIM_REF)
 
 
 def test_a_second_machine_is_skipped_and_cannot_write(
@@ -761,10 +738,10 @@ def test_memory_with_a_key_is_never_pushed(
     project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
     assert project.run("check").code == 0
     before = claim_commit(project)
-    (project.state / "notes.md").write_text(f"login was {leak} yesterday\n")
+    (project.state / "handover.md").write_text(f"login was {leak} yesterday\n")
     finished = project.finish()
     assert (finished.code == 1) == refused
-    assert ("notes.md" in str(finished.payload.get("error"))) == refused
+    assert ("handover.md" in str(finished.payload.get("error"))) == refused
     assert leak not in finished.text
     assert (claim_commit(project) == before) == refused
 
@@ -817,7 +794,8 @@ def test_an_unreachable_origin_stops_the_run(project: Project) -> None:
     calls = len(project.fake.calls)
     failed = project.run("check")
     assert failed.code == 1
-    assert "origin" in str(failed.payload["error"])
+    assert "origin could not be reached" in str(failed.payload["error"])
+    assert "does not appear to be a git repository" in str(failed.payload["error"])
     assert len(project.fake.calls) == calls
     assert not (project.state / "lease").exists()
 
@@ -842,6 +820,13 @@ def test_only_a_github_remote_can_be_private(
         (folder / "gh").write_text(f"#!/bin/sh\necho '{answer}'\n")
         answers.append(claim.is_private(place))
     assert answers == [True, False, False, False]
+    public = "https://github.com/o/public.git"
+    git(project.main, "remote", "set-url", "--push", "origin", public)
+    (folder / "gh").write_text('#!/bin/sh\ncase "$*" in *o/r*) echo PRIVATE;; esac\n')
+    assert claim.is_private(place) is False
+    git(project.main, "remote", "set-url", "--push", "origin", "https://github.com/o/r")
+    git(project.main, "remote", "set-url", "--add", "--push", "origin", public)
+    assert claim.is_private(place) is False
 
 
 def test_state_saves_atomically(
