@@ -349,6 +349,11 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
     repaired_base = commit(target, "base repair")
     git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
 
+    git(work, "switch", "-q", "--detach")
+    git(target, "branch", "-D", BRANCH)
+    assert publish(target, monkeypatch) == 1
+    assert git(remote, "rev-parse", BRANCH) == old_remote
+
     git(target, "fetch", "-q", "origin", BRANCH)
     git(
         target,
@@ -359,7 +364,6 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
         "origin",
         f"origin/{BRANCH}:refs/heads/backup-cleanup",
     )
-    git(work, "switch", "-q", "--detach")
     git(target, "branch", "-D", BRANCH)
     assert update_runner.apply_update(target) == 0
     git(work, "switch", "-q", BRANCH)

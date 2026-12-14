@@ -922,14 +922,22 @@ def test_base_first_note_explains_reason_and_update_pr_rerun(
         base_checks=[_run(10, "ci", "failure", suite=42)],
     )
     backup = "git push origin origin/hard-eng/update:refs/heads/<backup>"
-    detach = "detach its worktree, delete `hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
+    behind = (
+        "If `hard-eng/update` or `origin/hard-eng/update` stays behind `origin/main`"
+    )
+    detach = "detach any worktree, delete local `hard-eng/update`, and run `python3 .hooks/hard-eng.py update`"
     cherry = "Cherry-pick any cleanup commits from `<backup>` onto `hard-eng/update`"
     note_base = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
     assert (
         note_base and "fails only on checks that also fail on origin/main" in note_base
     )
     assert f"After it merges, run `{update_runner.UPDATE_COMMAND}`" in note_base
-    assert detach in note_base and backup in note_base and cherry in note_base
+    assert (
+        behind in note_base
+        and detach in note_base
+        and backup in note_base
+        and cherry in note_base
+    )
 
     _mock_github(monkeypatch, base_sha, update_sha)
     note_up = update_notices.base_first_note(repo, NEW_REV, GH_TASK)
