@@ -21,6 +21,7 @@ Deliverables: None
 - #924 comment, prove the check on three real installed projects before refusing: In scope — Real-project verification across three installed projects confirms real hits and zero false positives
 - #924, Cypress two-argument calls with imported or unresolved content: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) The remaining forms include bracket access, arithmetic in declarations, loop labels, destructured defaults, and typed parameters.
 - #924, Selenium strategy aliases and namespaced WebdriverIO factories: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) These aliases can miss a finding.
+- #924, additional missed forms from closing review: Later — coordinator — Authority: "Keep external or unsupported acceptance gaps explicit." (AGENTS.override.md) Relative JavaScript XPath with a string strategy, Cypress arithmetic with two variables, and array or quoted-key destructuring remain outside the matched forms.
 - `AGENTS.override.md:17`, hook-entry work budget (`hook_work.py`): In scope — Hook-entry work budget passes `hook_work.py` (`counts head <= base: yes`)
 
 ## Repository context
@@ -80,6 +81,7 @@ Evidence: The original five selector tests failed before implementation. Seven r
 Hook measurement: Against develop `4fd4182bf`, the installed-project case passed the work-count limit for pre-push, session and guard. Pre-push and session passed the CPU comparison. The original Stop case was idle. A temporary clone with the project's latest real change passed both Stop limits. The first Guard run exceeded the CPU band by less than 2 ms. The three-run Guard comparison against the same base passed both limits.
 Rebased proof: The 54 direct positional-selector, fixed-wait and real-clock tests passed on `02371a908`. Ruff format, lint, complexity and annotations, Pyrefly, Semgrep performance and hot paths passed. Both false-positive fixtures agree with JavaScript runtime behavior.
 Review: The review of `0951854b4` reproduced nine findings. Both false-positive tests failed before the fix at `66cbf1cd7`. The fix preserves unknown Cypress overrides and keeps a local `attach()` result out of WebdriverIO selector bindings. The coordinator declined seven missed forms, which remain in the Later rows.
+Closing review: A fresh Codex session reviewed `a66366bc3` after Claude and Antigravity returned early. Four regression tests reproduced false findings from unknown Cypress spreads and shorthand, local WebdriverIO-like helpers, and shadowed session variables. The closing fixes invalidate overwritten Cypress properties and require an imported WebdriverIO factory with the nearest local session binding. The coordinator ended review rounds after these fixes.
 E2E: N/A — static Python check over test source text.
 Real service: N/A — no external service called.
 AI calls: N/A — no AI calls.
