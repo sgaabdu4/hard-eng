@@ -42,6 +42,10 @@ VIEW = VIEW_SCRIPT.replace(
     ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0), marks]",
 )
 MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
+BONES = VIEW_SCRIPT.replace(
+    "RESULT",
+    "seen.filter((el) => !el.children.length && drawn(el) && !el.textContent.trim()).map(name)",
+)
 RETRY_WAITS = 8
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
 FRAME_PARTS = (
@@ -97,6 +101,7 @@ class Held(NamedTuple):
     marks: list[str]
     loaded: list[str] | None
     loading: bool
+    bones: tuple[str, ...] = ()
 
 
 type StateMeasure = Callable[[], tuple[list[Finding], bool]]
@@ -282,7 +287,7 @@ def held_page(
     fresh: bool,
     state: str | None,
 ) -> tuple[bool, Frame, list[Finding], Held]:
-    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text and `VIEW`, a loading view unless blank until `loading_view` reads it against the loaded page."""
+    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text, `VIEW` and `BONES`, a loading view unless blank until `loading_view` reads it against the loaded page."""
     if fresh:
         fresh_open(step, width, state, url)
     else:
@@ -295,19 +300,23 @@ def held_page(
         )
     loading, found = page_frame(step), measure()
     layout, marks = json.loads(step("eval", VIEW))
-    view = Held(json.loads(step("eval", PAGE_TEXT)), layout, marks, [], not held[0])
+    bones = tuple(json.loads(step("eval", BONES)))
+    view = Held(
+        json.loads(step("eval", PAGE_TEXT)), layout, marks, [], not held[0], bones
+    )
     return held[0], loading, found, view
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: a mark the loaded page also shows is no loading mark, and a held page with no loading mark and the loaded page's text is no loading view; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (an empty box with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
         return held._replace(loaded=None)
     loaded = json.loads(step("eval", MARKS))
     marks = [mark for mark in held.marks if mark not in loaded]
-    other = held.text != json.loads(step("eval", PAGE_TEXT))
+    kept = json.loads(step("eval", BONES))
+    skeleton = any(bone not in kept for bone in held.bones)
     return held._replace(
-        marks=marks, loaded=loaded, loading=held.loading and bool(marks or other)
+        marks=marks, loaded=loaded, loading=held.loading and (bool(marks) or skeleton)
     )
 
 

@@ -667,6 +667,8 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
         return ""
     if script == ui_load_frames.TEXT_AND_REQUESTS:
         return json.dumps(["Notice", 1])
+    if script == ui_load_frames.BONES:
+        return json.dumps([])
     if script in (ui_load_frames.VIEW, ui_load_frames.MARKS):
         return json.dumps([0, []] if script == ui_load_frames.VIEW else [])
     if (
