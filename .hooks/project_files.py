@@ -196,6 +196,19 @@ def nightly_config_for(root: Path) -> "NightlyConfig | None":
     return register_nightly(root, data["nightly_e2e"])
 
 
+def nightly_status(root: Path) -> str:
+    try:
+        cfg = nightly_config_for(root)
+    except (OSError, ValueError, TypeError) as error:
+        return f"\nNightly E2E: invalid config ({error})."
+    if cfg is None:
+        return ""
+    from nightly_e2e import session_nightly_notice
+
+    note = session_nightly_notice(root, cfg)
+    return f"\n{note}" if note else ""
+
+
 def check_nightly_plan(
     root: Path, applicable: Sequence[Path], base: str, stage: str
 ) -> None:

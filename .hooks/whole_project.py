@@ -526,6 +526,7 @@ def _has_e2e_files(texts: dict[str, str]) -> bool:
             return True
     return False
 
+
 def e2e_project_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
     if not _has_e2e_files(texts):
         return []

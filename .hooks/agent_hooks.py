@@ -14,14 +14,7 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import (
-    GIT_LISTING,
-    NIGHTLY_CONFIGS,
-    NIGHTLY_UNCONFIGURED,
-    PROBLEMS_HEADER,
-    keeping,
-    problem_note,
-)
+from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -461,36 +454,17 @@ def dirty_files(
     return digests
 
 
-def _nightly_status(root: Path) -> str:
-    from project_files import nightly_config_for
-
-    try:
-        cfg = nightly_config_for(root)
-    except (OSError, ValueError, TypeError) as error:
-        return f"\nNightly E2E: invalid config ({error})."
-    if cfg is None:
-        return ""
-    from nightly_e2e import session_nightly_notice
-
-    note = session_nightly_notice(root, cfg)
-    return f"\n{note}" if note else ""
-
-
 def gate_status(root: Path) -> str:
     """Say whether `check` can start, so an install never looks active while broken."""
-    from gate_config import SOURCE_FILE, load_groups
+    from gate_config import NIGHTLY_UNCONFIGURED, SOURCE_FILE, load_groups
 
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
-        if NIGHTLY_CONFIGS and NIGHTLY_UNCONFIGURED[0] is not root:
-            status += _nightly_status(root)
     except ModuleNotFoundError as error:
         if error.name != "yaml":
             raise
         status = "Gates: not checked at session start — this python3 has no PyYAML; `check` installs it and runs them."
-        if NIGHTLY_UNCONFIGURED[0] is not root:
-            status += _nightly_status(root)
     except (
         OSError,
         ValueError,
@@ -501,6 +475,12 @@ def gate_status(root: Path) -> str:
         first, _, rest = str(error).strip().partition("\n")
         more = " (`python3 .hooks/hard-eng.py check` prints the rest)" if rest else ""
         status = "Gates: not runnable — " + " ".join(first.split()) + more
+    if NIGHTLY_UNCONFIGURED[0] is not root and not status.startswith(
+        "Gates: not runnable"
+    ):
+        from project_files import nightly_status
+
+        status += nightly_status(root)
     try:
         pending: list[str] = [
             line[3:]
