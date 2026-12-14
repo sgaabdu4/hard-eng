@@ -446,105 +446,82 @@ def built_site(folder: Path, packages: dict[str, str]) -> Path:
     return site
 
 
-def uvx_answers(
-    monkeypatch: pytest.MonkeyPatch, sites: list[Path]
-) -> Callable[[], None]:
-    """Answer the uvx site question with the next site, as a new gate process would after uv built a new environment."""
-    import gate_cache
-
-    answers = iter(sites)
-
-    def run(*_arguments: object, **_options: object) -> SimpleNamespace:
-        return SimpleNamespace(returncode=0, stdout=f"{next(answers)}\n3.15.3\n")
-
-    monkeypatch.setattr(gate_cache, "semgrep_tool", SEMGREP_TOOL)
-    monkeypatch.setattr(gate_cache, "subprocess", SimpleNamespace(run=run))
-    return gate_cache.TOOL_IDENTITIES.clear
-
-
-SEMGREP_1_187 = {
-    "semgrep-1.187.0": "semgrep/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0",
-    "sse_starlette-3.8.0": "sse_starlette/sse.py,sha256=b2,1",
-}
 CLIB_BUILDS = (
     "_ruamel_yaml.cpython-315-darwin.so,sha256=963-XyQOflRbqEN93urQlhDqWDLrB-WMAgm_Y_VHt9o,415712",
     "_ruamel_yaml.cpython-315-darwin.so,sha256=igQ5_WIoM7AwCjJjB7S5tM662awALT3M0M9BxKfISDU,415696",
 )
+ENVIRONMENT = {
+    "semgrep-1.187.0": "semgrep/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0",
+    "sse_starlette-3.8.0": "sse_starlette/sse.py,sha256=b2,1",
+    "ruamel_yaml_clib-0.2.15": CLIB_BUILDS[0],
+}
 
 
-def test_the_rules_key_holds_when_only_the_changing_input_moves(
+@pytest.fixture
+def rebuilt(
     runner: ModuleType,
     semgrep: Semgrep,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
-) -> None:
+) -> Callable[[dict[str, str]], None]:
+    """Run the gate in the environment that uvx names, then in a new gate process after uv built the given one."""
     folder = tmp_path_factory.mktemp("uvx")
-    sites = [
-        built_site(
-            folder / f"env-{build}",
-            {**SEMGREP_1_187, "ruamel_yaml_clib-0.2.15": built},
+
+    def runs(packages: dict[str, str]) -> None:
+        sites = iter(
+            [
+                built_site(folder / "env-0", ENVIRONMENT),
+                built_site(folder / "env-1", packages),
+            ]
         )
-        for build, built in enumerate(CLIB_BUILDS)
-    ]
-    new_process = uvx_answers(monkeypatch, sites)
-    assert not semgrep.run(runner)
-    new_process()
-    assert not semgrep.run(runner)
+
+        def run(*_arguments: object, **_options: object) -> SimpleNamespace:
+            return SimpleNamespace(returncode=0, stdout=f"{next(sites)}\n3.15.3\n")
+
+        monkeypatch.setattr(gate_cache, "semgrep_tool", SEMGREP_TOOL)
+        monkeypatch.setattr(gate_cache, "subprocess", SimpleNamespace(run=run))
+        assert not semgrep.run(runner)
+        gate_cache.TOOL_IDENTITIES.clear()
+        assert not semgrep.run(runner)
+
+    return runs
+
+
+def test_the_rules_key_holds_when_only_the_changing_input_moves(
+    semgrep: Semgrep, rebuilt: Callable[[dict[str, str]], None]
+) -> None:
+    rebuilt({**ENVIRONMENT, "ruamel_yaml_clib-0.2.15": CLIB_BUILDS[1]})
     assert len(semgrep.scans) == 1
 
 
-def package_change_scans(
-    runner: ModuleType,
-    semgrep: Semgrep,
-    monkeypatch: pytest.MonkeyPatch,
-    folder: Path,
-    change: tuple[str, str],
+def changed_package_scans_every_file(
+    semgrep: Semgrep, rebuilt: Callable[[dict[str, str]], None], change: tuple[str, str]
 ) -> None:
-    first = {**SEMGREP_1_187, "ruamel_yaml_clib-0.2.15": CLIB_BUILDS[0]}
-    second = {
-        change[1] if name == change[0] else name: built for name, built in first.items()
-    }
-    new_process = uvx_answers(
-        monkeypatch,
-        [built_site(folder / "env-0", first), built_site(folder / "env-1", second)],
+    rebuilt(
+        {
+            change[1] if name == change[0] else name: built
+            for name, built in ENVIRONMENT.items()
+        }
     )
-    assert not semgrep.run(runner)
-    new_process()
-    assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
     assert semgrep.excluded() == []
 
 
 def test_a_new_semgrep_version_changes_the_rules_key(
-    runner: ModuleType,
-    semgrep: Semgrep,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
+    semgrep: Semgrep, rebuilt: Callable[[dict[str, str]], None]
 ) -> None:
-    package_change_scans(
-        runner,
-        semgrep,
-        monkeypatch,
-        tmp_path_factory.mktemp("uvx"),
-        ("semgrep-1.187.0", "semgrep-1.189.0"),
+    changed_package_scans_every_file(
+        semgrep, rebuilt, ("semgrep-1.187.0", "semgrep-1.189.0")
     )
 
 
 def test_a_changed_scanner_dependency_changes_the_rules_key(
-    runner: ModuleType,
-    semgrep: Semgrep,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
+    semgrep: Semgrep, rebuilt: Callable[[dict[str, str]], None], tmp_path: Path
 ) -> None:
-    folder = tmp_path_factory.mktemp("uvx")
-    package_change_scans(
-        runner,
-        semgrep,
-        monkeypatch,
-        folder,
-        ("sse_starlette-3.8.0", "sse_starlette-3.8.1"),
+    changed_package_scans_every_file(
+        semgrep, rebuilt, ("sse_starlette-3.8.0", "sse_starlette-3.8.1")
     )
-    assert gate_cache.environment_identity(folder / "missing", "3.15.3") is None
+    assert gate_cache.environment_identity(tmp_path / "missing", "3.15.3") is None
 
 
 def test_changed_built_pack_rules_change_the_rules_key(
@@ -566,57 +543,6 @@ def test_changed_built_pack_rules_change_the_rules_key(
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
     assert semgrep.excluded() == []
-
-
-FRESHNESS: Gate = {
-    "name": "freshness",
-    "role": "freshness",
-    "command": ["uv", "tree", "--frozen", "--outdated", "--depth", "1"],
-    "report": {"type": "freshness", "path": "coverage/freshness.txt", "stdout": True},
-}
-
-
-class Freshness:
-    """A stand-in for `uv tree --outdated` that lists no outdated package."""
-
-    def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-        import gate_cache
-
-        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
-        self.runs = 0
-        self.day = "2026-12-06"
-        (runner.ROOT / "pyproject.toml").write_text("[project]\nname = 'x'\n")
-        (runner.ROOT / "uv.lock").write_text("version = 1\n")
-        monkeypatch.setattr(runner, "run_projects", self.tree)
-        monkeypatch.setattr(gate_cache, "today", lambda: self.day)
-
-    def tree(self, *arguments: object) -> object:
-        self.runs += 1
-        output = arguments[5]
-        assert hasattr(output, "write")
-        output.write("x v0.1.0\n")
-        return SimpleNamespace(returncode=0)
-
-    def run(self, runner: ModuleType, path: str = ".") -> bool:
-        group: Group = {"path": path, "checks": [FRESHNESS]}
-        return runner.run_gate(group, FRESHNESS, 60, threading.Lock(), [group], None)
-
-
-@pytest.mark.parametrize("change", ["none", "lockfile", "day", "index"])
-def test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    monkeypatch.delenv("UV_INDEX_URL", raising=False)
-    tree = Freshness(runner, monkeypatch)
-    assert not tree.run(runner)
-    if change == "lockfile":
-        (runner.ROOT / "uv.lock").write_text("version = 2\n")
-    elif change == "day":
-        tree.day = "2026-12-07"
-    elif change == "index":
-        monkeypatch.setenv("UV_INDEX_URL", "https://mirror.example.invalid/simple")
-    assert not tree.run(runner)
-    assert tree.runs == (1 if change == "none" else 2)
 
 
 @pytest.mark.parametrize("role", ["secrets-files", "secrets-history", "lint"])
@@ -733,19 +659,6 @@ def test_a_docs_change_keeps_a_file_with_content_in_the_scan(
         "--exclude=/b.py",
         "--exclude=/c.py",
     ]
-
-
-def test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tree = Freshness(runner, monkeypatch)
-    member = runner.ROOT / "member"
-    member.mkdir()
-    (member / "pyproject.toml").write_text("[project]\nname = 'member'\n")
-    assert not tree.run(runner, "member")
-    (runner.ROOT / "uv.lock").write_text("version = 2\n")
-    assert not tree.run(runner, "member")
-    assert tree.runs == 2
 
 
 @pytest.mark.parametrize(

@@ -2,13 +2,16 @@
 
 import json
 import os
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
+import gate_config
 import pytest
-from conftest import commit, git
+from conftest import CACHED_ROLES, commit, git
 from freshness import stale_dependencies, validate_freshness
-from gate_config import JsonObject
+from gate_config import Gate, Group, JsonObject
 from project_files import keeping
 from test_freshness import (
     PYPI,
@@ -229,3 +232,67 @@ def test_the_passing_summary_names_the_cutoff_that_the_verdict_used(
         "Every direct dependency is on its newest release dated at or before "
         "2026-11-05 00:00 UTC (the two-day cutoff counted from the start of the UTC day)\n"
     )
+
+
+FRESHNESS: Gate = {
+    "name": "freshness",
+    "role": "freshness",
+    "command": ["uv", "tree", "--frozen", "--outdated", "--depth", "1"],
+    "report": {"type": "freshness", "path": "coverage/freshness.txt", "stdout": True},
+}
+
+
+class Freshness:
+    """A stand-in for `uv tree --outdated` that lists no outdated package."""
+
+    def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+        import gate_cache
+
+        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
+        self.runs = 0
+        self.day = "2026-12-06"
+        (runner.ROOT / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+        (runner.ROOT / "uv.lock").write_text("version = 1\n")
+        monkeypatch.setattr(runner, "run_projects", self.tree)
+        monkeypatch.setattr(gate_cache, "today", lambda: self.day)
+
+    def tree(self, *arguments: object) -> object:
+        self.runs += 1
+        output = arguments[5]
+        assert hasattr(output, "write")
+        output.write("x v0.1.0\n")
+        return SimpleNamespace(returncode=0)
+
+    def run(self, runner: ModuleType, path: str = ".") -> bool:
+        group: Group = {"path": path, "checks": [FRESHNESS]}
+        return runner.run_gate(group, FRESHNESS, 60, threading.Lock(), [group], None)
+
+
+@pytest.mark.parametrize("change", ["none", "lockfile", "day", "index"])
+def test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.delenv("UV_INDEX_URL", raising=False)
+    tree = Freshness(runner, monkeypatch)
+    assert not tree.run(runner)
+    if change == "lockfile":
+        (runner.ROOT / "uv.lock").write_text("version = 2\n")
+    elif change == "day":
+        tree.day = "2026-12-07"
+    elif change == "index":
+        monkeypatch.setenv("UV_INDEX_URL", "https://mirror.example.invalid/simple")
+    assert not tree.run(runner)
+    assert tree.runs == (1 if change == "none" else 2)
+
+
+def test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = Freshness(runner, monkeypatch)
+    member = runner.ROOT / "member"
+    member.mkdir()
+    (member / "pyproject.toml").write_text("[project]\nname = 'member'\n")
+    assert not tree.run(runner, "member")
+    (runner.ROOT / "uv.lock").write_text("version = 2\n")
+    assert not tree.run(runner, "member")
+    assert tree.runs == 2
