@@ -647,12 +647,6 @@ def _assert_workspace_update_run(
     shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
     ws_groups: list[Group] = [
         {
-            "path": "mobile",
-            "language": "dart",
-            "depends_on": [],
-            "checks": [install, generated],
-        },
-        {
             "path": "mobile/app",
             "language": "dart",
             "depends_on": ["mobile/shared"],
@@ -669,6 +663,12 @@ def _assert_workspace_update_run(
             "language": "dart",
             "depends_on": ["mobile"],
             "checks": [shared_lint],
+        },
+        {
+            "path": "mobile",
+            "language": "javascript",
+            "depends_on": [],
+            "checks": [install, generated],
         },
     ]
     (repository / "hard-eng.gates.json").write_text(
@@ -827,6 +827,24 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
                         "name": "shell-grep",
                         "role": "lint",
                         "command": ["sh", "-c", "rg -q 'dart analyze' README.md"],
+                    },
+                    {
+                        "name": "multiline-usage",
+                        "role": "lint",
+                        "command": [
+                            "sh",
+                            "-c",
+                            "printf 'usage:\ndart analyze --fatal-infos lib\ndone'",
+                        ],
+                    },
+                    {
+                        "name": "multiline-double-usage",
+                        "role": "lint",
+                        "command": [
+                            "sh",
+                            "-c",
+                            'printf "usage:\ndart analyze --fatal-infos lib\ndone"',
+                        ],
                     },
                     {
                         "name": "heredoc-docs",
