@@ -128,6 +128,7 @@ GROW = (
     "setInterval(() => { const bar = document.getElementById('bar');"
     " if (bar) bar.style.width = `${(parseFloat(bar.style.width) % 90) + 1}%`; }, 100); "
 )
+GOAL = '<progress value=60 max=100 aria-label="Watering goal"></progress>'
 
 
 @pytest.mark.parametrize(
@@ -174,6 +175,13 @@ GROW = (
             ),
             [],
         ),
+        (
+            PLOTS.replace("</nav>", GOAL + "</nav>"),
+            state_script(
+                FETCH_ROWS, "data", ICON.format("Clear filters"), FAILED_NOTICE
+            ),
+            [("empty", "tap-size", "Clear filters")],
+        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -182,6 +190,7 @@ GROW = (
         "empty-keeps-the-skeleton",
         "empty-keeps-a-growing-progress-bar",
         "empty-clears-its-only-busy-mark",
+        "empty-list-under-an-always-shown-meter",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(

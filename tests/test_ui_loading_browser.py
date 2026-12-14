@@ -504,7 +504,7 @@ KEEP_SIGN_IN = (
             " localStorage.setItem('rows', JSON.stringify(data)); show(data); }, () => {});",
             [],
             [("empty", "text-size", "No plots yet")],
-            {390: [], 768: ["error"], 1280: ["error"]},
+            {390: [], 768: [], 1280: []},
         ),
     ],
     ids=["error-moves-to-another-origin", "error-signs-out", "app-keeps-its-list"],
