@@ -7,6 +7,7 @@ import json
 import math
 import re
 import socket
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -372,3 +373,59 @@ def is_isolating_key(key_path: KeyPath) -> bool:
     if len(words) >= 2 and "".join(words[-2:]) in ISOLATING_KEY_COMPOUNDS:
         return True
     return words[-1:] == ["domain"]
+
+
+def _batch_base_blobs(
+    root: Path, base: str, paths: list[str]
+) -> tuple[set[str], dict[str, str]]:
+    import subprocess
+
+    payload = "".join(f"{base}:{path}\n" for path in paths).encode()
+    done = subprocess.run(
+        ["git", "-c", "core.fsmonitor=", "cat-file", "--batch"],
+        cwd=root,
+        input=payload,
+        capture_output=True,
+        check=True,
+    )
+    out = done.stdout
+    pos = 0
+    present: set[str] = set()
+    decoded: dict[str, str] = {}
+    for path in paths:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].decode("utf-8", errors="replace")
+        pos = end + 1
+        if header.endswith(" missing"):
+            continue
+        parts = header.rsplit(" ", 2)
+        size = int(parts[2])
+        raw = out[pos : pos + size]
+        pos += size + 1
+        if parts[1] == "blob":
+            present.add(path)
+            try:
+                decoded[path] = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+    return present, decoded
+
+
+def load_base_envs(
+    root: Path,
+    base: str,
+    paths: list[str],
+    valid_stem: Callable[[str], object],
+) -> tuple[set[str], dict[str, FlatEnv]]:
+    """Read and parse valid `environments/<name>.json` blobs from `base` in one git cat-file call."""
+    if not paths:
+        return set(), {}
+    present, decoded = _batch_base_blobs(root, base, paths)
+    parsed: dict[str, FlatEnv] = {}
+    for path, text in sorted(decoded.items()):
+        stem = PurePosixPath(path).stem
+        if valid_stem(stem):
+            data, _ = load_env_json(path, text)
+            if data is not None:
+                parsed[stem] = flatten_json(data)
+    return present, parsed

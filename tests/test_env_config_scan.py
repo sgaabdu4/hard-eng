@@ -275,10 +275,15 @@ def test_source_symlink_flagged_and_large_input_scales_linearly(tmp_path: Path) 
         )
     }
     live_scan = scan.evaluate_source_scan(
-        scan.collect_source_facts(tmp_path, ["src/a.ts"], texts, []), texts, live_parsed
+        scan.collect_source_facts(tmp_path, ["src/a.ts"], texts, []),
+        texts,
+        live_parsed,
+        base_info=("base", base_parsed),
     )
     assert any("hard-codes apiUrl" in h for h in live_scan.hits)
-    assert scan.evaluate_base_source(live_scan, texts, base_parsed) == ([], [])
+    assert scan.evaluate_base_source(
+        live_scan, texts, base_parsed, base_key="base"
+    ) == ([], [])
 
     parsed = {
         "production": values.flatten_json(

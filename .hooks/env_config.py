@@ -640,6 +640,7 @@ class _EnvScanState(NamedTuple):
     dotenv_state: tuple[list[str], list[str]]
     stack_hits: list[str]
     source: SourceScan
+    base_env: tuple[str, set[str], dict[str, FlatEnv]] | None = None
 
 
 def _empty_env_state(
@@ -670,6 +671,8 @@ def _scan_env_state(
     texts: dict[str, str] | None,
     stack: bool,
     tracked: set[str] | None,
+    base_loader: tuple[str, Callable[[list[str]], tuple[set[str], dict[str, FlatEnv]]]]
+    | None = None,
 ) -> _EnvScanState:
     from env_config_dotenv import dotenv_scan_state, tracked_git_paths
     from env_config_scan import collect_source_facts, evaluate_source_scan
@@ -708,8 +711,14 @@ def _scan_env_state(
         root, all_names, dotenv_envs, tracked_paths=tracked
     )
     findings.extend(dotenv_hits)
+    base_env: tuple[str, set[str], dict[str, FlatEnv]] | None = None
+    base_info: tuple[str, dict[str, FlatEnv]] | None = None
+    if base_loader is not None:
+        present, base_parsed = base_loader[1](all_names)
+        base_env = (base_loader[0], present, base_parsed)
+        base_info = (base_loader[0], base_parsed)
     source_facts = collect_source_facts(root, all_names, all_texts, owners)
-    source = evaluate_source_scan(source_facts, all_texts, parsed)
+    source = evaluate_source_scan(source_facts, all_texts, parsed, base_info=base_info)
     findings.extend(source.hits)
     stack_hits: list[str] = []
     if stack:
@@ -727,6 +736,7 @@ def _scan_env_state(
         (dotenv_fixed, dotenv_candidates),
         stack_hits,
         source,
+        base_env,
     )
 
 
@@ -735,50 +745,16 @@ def _cached_env_state(
     names: list[str] | None = None,
     texts: dict[str, str] | None = None,
     tracked: set[str] | None = None,
+    base_loader: tuple[str, Callable[[list[str]], tuple[set[str], dict[str, FlatEnv]]]]
+    | None = None,
 ) -> _EnvScanState:
     from project_files import keep
 
     return keep(
         "references",
         ("env_config_state", str(root)),
-        lambda: _scan_env_state(root, names, texts, True, tracked),
+        lambda: _scan_env_state(root, names, texts, True, tracked, base_loader),
     )
-
-
-def _batch_base_blobs(
-    root: Path, base: str, paths: list[str]
-) -> tuple[set[str], dict[str, str]]:
-    import subprocess
-
-    payload = "".join(f"{base}:{path}\n" for path in paths).encode()
-    done = subprocess.run(
-        ["git", "-c", "core.fsmonitor=", "cat-file", "--batch"],
-        cwd=root,
-        input=payload,
-        capture_output=True,
-        check=True,
-    )
-    out = done.stdout
-    pos = 0
-    present: set[str] = set()
-    decoded: dict[str, str] = {}
-    for path in paths:
-        end = out.index(b"\n", pos)
-        header = out[pos:end].decode("utf-8", errors="replace")
-        pos = end + 1
-        if header.endswith(" missing"):
-            continue
-        parts = header.rsplit(" ", 2)
-        size = int(parts[2])
-        raw = out[pos : pos + size]
-        pos += size + 1
-        if parts[1] == "blob":
-            present.add(path)
-            try:
-                decoded[path] = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                pass
-    return present, decoded
 
 
 def companion_env_findings(
@@ -790,7 +766,14 @@ def companion_env_findings(
     blocking: Callable[[str], bool],
 ) -> tuple[list[str], list[str], list[HardcodedMatch], list[HardcodedMatch]] | None:
     """Return `(live, base_hits, live_hardcoded, base_hardcoded)` for a companion pre-debt env branch, or `None` when blocked or inactive on `base`."""
-    state = _cached_env_state(root)
+
+    def load_base(names: list[str]) -> tuple[set[str], dict[str, FlatEnv]]:
+        from env_config_values import load_base_envs
+
+        paths = sorted(set(env_json_files(names)) | changed_env)
+        return load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
+
+    state = _cached_env_state(root, base_loader=(base, load_base))
     dotenv_fixed, dotenv_candidates = state.dotenv_state
     if any(blocking(hit) for hit in state.live):
         return None
@@ -800,23 +783,17 @@ def companion_env_findings(
     from project_files import keep
 
     def compute_base() -> tuple[bool, list[str], list[HardcodedMatch]]:
-        all_env = sorted(set(env_json_files(state.all_names)) | changed_env)
-        present, decoded = _batch_base_blobs(root, base, all_env)
+        if state.base_env is not None and state.base_env[0] == base:
+            present, base_parsed = state.base_env[1], state.base_env[2]
+        else:
+            present, base_parsed = load_base(state.all_names)
         if not (present or base_already_active):
             return False, [], []
         if not state.live:
             return True, [], []
         from env_config_dotenv import variant_findings
         from env_config_scan import evaluate_base_source
-        from env_config_values import flatten_json, load_env_json
 
-        base_parsed: dict[str, FlatEnv] = {}
-        for path, text in sorted(decoded.items()):
-            stem = PurePosixPath(path).stem
-            if ENV_NAME_RE.fullmatch(stem):
-                data, _ = load_env_json(path, text)
-                if data is not None:
-                    base_parsed[stem] = flatten_json(data)
         base_dotenv_envs = sorted(
             set(state.required)
             | set(base_parsed)
@@ -824,7 +801,7 @@ def companion_env_findings(
         )
         hits = [*dotenv_fixed, *variant_findings(dotenv_candidates, base_dotenv_envs)]
         source_hits, base_hardcoded = evaluate_base_source(
-            state.source, state.all_texts, base_parsed
+            state.source, state.all_texts, base_parsed, base_key=base
         )
         hits.extend(source_hits)
         hits.extend(state.stack_hits)

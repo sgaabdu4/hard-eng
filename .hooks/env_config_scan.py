@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -286,14 +287,17 @@ def _target_maps(
     return exact_map, sub_map
 
 
+def _compile_sub_pattern(sub_keys: Iterable[str]) -> re.Pattern[str] | None:
+    ordered = sorted(sub_keys, key=lambda s: (-len(s), s))
+    if not ordered:
+        return None
+    return re.compile("|".join(re.escape(item) for item in ordered), re.IGNORECASE)
+
+
 def compile_target_matcher(targets: list[TargetEntry]) -> TargetMatcher:
     """Compile one O(N) alternation regex and exact lookup table for all target values."""
     exact_map, sub_map = _target_maps(targets)
-    if not sub_map:
-        return exact_map, None, sub_map
-    ordered = sorted(sub_map, key=lambda s: (-len(s), s))
-    pattern = re.compile("|".join(re.escape(item) for item in ordered), re.IGNORECASE)
-    return exact_map, pattern, sub_map
+    return exact_map, _compile_sub_pattern(sub_map), sub_map
 
 
 def _boundary_ok(text: str, start: int, end: int, kind: str) -> bool:
@@ -329,6 +333,10 @@ class SourceFacts(NamedTuple):
 EMPTY_SOURCE_FACTS = SourceFacts([], [], set(), {}, None, {})
 
 
+type FileMatches = list[tuple[int, str, str, str]]
+type RevisionHits = tuple[list[str], list[HardcodedMatch]]
+
+
 class SourceScan(NamedTuple):
     """Cached live source-scan state reusable for single-pass base comparisons."""
 
@@ -339,6 +347,8 @@ class SourceScan(NamedTuple):
     matched_sub: set[str]
     hits: list[str]
     hardcoded: list[HardcodedMatch]
+    base_key: str | None = None
+    base_result: RevisionHits | None = None
 
 
 EMPTY_SOURCE_SCAN = SourceScan(EMPTY_SOURCE_FACTS, {}, {}, set(), set(), [], [])
@@ -354,6 +364,37 @@ def _file_literals(
     return lits
 
 
+def _scan_literal_subs(
+    literal: str,
+    pattern: re.Pattern[str] | None,
+    sub_map: dict[str, tuple[str, str, str]],
+    matched_sub: set[str] | None = None,
+) -> list[tuple[str, str, str]]:
+    if pattern is None:
+        return []
+    found: list[tuple[str, str, str]] = []
+    for match in pattern.finditer(literal):
+        value = match.group(0).lower()
+        if matched_sub is not None:
+            matched_sub.add(value)
+        entry = sub_map.get(value)
+        if entry is not None and _boundary_ok(
+            literal, match.start(), match.end(), entry[2]
+        ):
+            found.append((entry[0], entry[1], value))
+    return found
+
+
+def _append_unique(
+    matches: FileMatches,
+    seen: set[tuple[int, str, str, str]],
+    item: tuple[int, str, str, str],
+) -> None:
+    if item not in seen:
+        seen.add(item)
+        matches.append(item)
+
+
 def _hardcoded_matches(
     name: str,
     text: str,
@@ -362,39 +403,28 @@ def _hardcoded_matches(
     matcher: TargetMatcher | None = None,
     literals: dict[str, list[tuple[int, str]]] | None = None,
     matched_keys: tuple[set[str], set[str]] | None = None,
-) -> list[tuple[int, str, str, str]]:
+) -> FileMatches:
     if not targets:
         return []
     exact_map, pattern, sub_map = (
         matcher if matcher is not None else compile_target_matcher(targets)
     )
-    matches: list[tuple[int, str, str, str]] = []
+    matches: FileMatches = []
     seen: set[tuple[int, str, str, str]] = set()
-
-    def add(item: tuple[int, str, str, str]) -> None:
-        if item not in seen:
-            seen.add(item)
-            matches.append(item)
-
+    matched_exact = matched_keys[0] if matched_keys is not None else None
+    matched_sub = matched_keys[1] if matched_keys is not None else None
     for line_no, literal in _file_literals(name, text, literals):
         stripped = literal.strip()
         if not stripped:
             continue
         if (exact := exact_map.get(stripped)) is not None:
-            if matched_keys is not None:
-                matched_keys[0].add(stripped)
-            add((line_no, exact[0], exact[1], stripped))
-        if pattern is None:
-            continue
-        for match in pattern.finditer(literal):
-            matched_value = match.group(0).lower()
-            if matched_keys is not None:
-                matched_keys[1].add(matched_value)
-            found = sub_map.get(matched_value)
-            if found is not None and _boundary_ok(
-                literal, match.start(), match.end(), found[2]
-            ):
-                add((line_no, found[0], found[1], matched_value))
+            if matched_exact is not None:
+                matched_exact.add(stripped)
+            _append_unique(matches, seen, (line_no, exact[0], exact[1], stripped))
+        for env, label, value in _scan_literal_subs(
+            literal, pattern, sub_map, matched_sub
+        ):
+            _append_unique(matches, seen, (line_no, env, label, value))
     return matches
 
 
@@ -552,27 +582,38 @@ def collect_source_facts(
     return SourceFacts(symlinks, production, package_roots, env_reads, explicit, {})
 
 
-def _evaluate_with_matcher(
-    facts: SourceFacts,
-    texts: dict[str, str],
-    targets: list[TargetEntry],
-    matcher: TargetMatcher | None,
-    matched_keys: tuple[set[str], set[str]] | None = None,
-) -> tuple[list[str], list[HardcodedMatch]]:
+def _implicit_owners_from(
+    facts: SourceFacts, file_matches: Callable[[str], FileMatches]
+) -> tuple[set[str], list[str]]:
+    by_pkg: dict[str, list[str]] = {}
+    for name in facts.production:
+        if PurePosixPath(name).stem.lower() in CANONICAL_CONFIG_STEMS:
+            by_pkg.setdefault(_package_root_for(name, facts.package_roots), []).append(
+                name
+            )
+    exempt: set[str] = set()
+    findings: list[str] = []
+    for pkg, files in sorted(by_pkg.items()):
+        active = [name for name in files if facts.env_reads[name] or file_matches(name)]
+        if len(active) <= 1:
+            exempt.update(active if active else files[:1])
+        else:
+            joined = ", ".join(sorted(active))
+            findings.append(
+                f"{pkg}: multiple config files read or hold environment values ({joined}); "
+                "consolidate into one config owner or declare exact paths in shipping.config_owners"
+            )
+    return exempt, findings
+
+
+def _collect_revision_hits(
+    facts: SourceFacts, file_matches: Callable[[str], FileMatches]
+) -> RevisionHits:
     findings = list(facts.symlinks)
     owner_files, owner_errors = (
         facts.explicit_owners
         if facts.explicit_owners is not None
-        else _implicit_canonical_owners(
-            facts.production,
-            texts,
-            targets,
-            facts.package_roots,
-            matcher,
-            facts.env_reads,
-            facts.literals,
-            matched_keys,
-        )
+        else _implicit_owners_from(facts, file_matches)
     )
     findings.extend(owner_errors)
     hardcoded: list[HardcodedMatch] = []
@@ -584,43 +625,195 @@ def _evaluate_with_matcher(
                 f"{name}:{line_no} reads environment variables outside a config owner; "
                 "move reads into the package config owner (or declare it in shipping.config_owners)"
             )
-        raw = _hardcoded_matches(
-            name,
-            texts[name],
-            targets,
-            matcher=matcher,
-            literals=facts.literals,
-            matched_keys=matched_keys,
-        )
+        raw = file_matches(name)
         hardcoded.extend(
-            (name, line_no, env, label, matched_value)
-            for line_no, env, label, matched_value in raw
+            (name, line_no, env, label, val) for line_no, env, label, val in raw
         )
         findings.extend(message for _, message in format_hardcoded_hits(name, raw))
     return findings, hardcoded
+
+
+def _evaluate_with_matcher(
+    facts: SourceFacts,
+    texts: dict[str, str],
+    targets: list[TargetEntry],
+    matcher: TargetMatcher | None,
+    matched_keys: tuple[set[str], set[str]] | None = None,
+) -> RevisionHits:
+    cached: dict[str, FileMatches] = {}
+
+    def for_file(name: str) -> FileMatches:
+        if (hits := cached.get(name)) is None:
+            hits = cached[name] = _hardcoded_matches(
+                name,
+                texts[name],
+                targets,
+                matcher=matcher,
+                literals=facts.literals,
+                matched_keys=matched_keys,
+            )
+        return hits
+
+    return _collect_revision_hits(facts, for_file)
+
+
+class _DualMatcher(NamedTuple):
+    live_exact: dict[str, tuple[str, str]]
+    live_sub: dict[str, tuple[str, str, str]]
+    base_exact: dict[str, tuple[str, str]]
+    base_sub: dict[str, tuple[str, str, str]]
+    shared_sub: dict[str, tuple[str, str, str]]
+    union_count: int
+    union_pattern: re.Pattern[str] | None
+    lazy: list[re.Pattern[str] | None | bool]
+
+
+def _lazy_pattern(
+    dual: _DualMatcher, slot: int, sub_map: dict[str, tuple[str, str, str]]
+) -> re.Pattern[str] | None:
+    cached = dual.lazy[slot]
+    if cached is not False:
+        return cached if isinstance(cached, re.Pattern) else None
+    if not sub_map:
+        pat = None
+    elif len(sub_map) == dual.union_count:
+        pat = dual.union_pattern
+    else:
+        pat = _compile_sub_pattern(sub_map)
+    dual.lazy[slot] = pat
+    return pat
+
+
+def _dual_literal_subs(
+    literal: str, dual: _DualMatcher
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    if dual.union_pattern is None:
+        return [], []
+    raw = list(dual.union_pattern.finditer(literal))
+    if not raw:
+        return [], []
+    if all(m.group(0).lower() in dual.shared_sub for m in raw):
+        shared: list[tuple[str, str, str]] = []
+        for match in raw:
+            val = match.group(0).lower()
+            env, label, kind = dual.shared_sub[val]
+            if _boundary_ok(literal, match.start(), match.end(), kind):
+                shared.append((env, label, val))
+        return shared, shared
+    live_hits = _scan_literal_subs(
+        literal, _lazy_pattern(dual, 0, dual.live_sub), dual.live_sub
+    )
+    base_hits = _scan_literal_subs(
+        literal, _lazy_pattern(dual, 1, dual.base_sub), dual.base_sub
+    )
+    return live_hits, base_hits
+
+
+def _dual_file_matches(
+    name: str,
+    text: str,
+    dual: _DualMatcher,
+    literals: dict[str, list[tuple[int, str]]],
+) -> tuple[FileMatches, FileMatches]:
+    live_out: FileMatches = []
+    base_out: FileMatches = []
+    live_seen: set[tuple[int, str, str, str]] = set()
+    base_seen: set[tuple[int, str, str, str]] = set()
+    for line_no, literal in _file_literals(name, text, literals):
+        stripped = literal.strip()
+        if not stripped:
+            continue
+        if (ex := dual.live_exact.get(stripped)) is not None:
+            _append_unique(live_out, live_seen, (line_no, ex[0], ex[1], stripped))
+        if (ex := dual.base_exact.get(stripped)) is not None:
+            _append_unique(base_out, base_seen, (line_no, ex[0], ex[1], stripped))
+        live_subs, base_subs = _dual_literal_subs(literal, dual)
+        for env, label, val in live_subs:
+            _append_unique(live_out, live_seen, (line_no, env, label, val))
+        for env, label, val in base_subs:
+            _append_unique(base_out, base_seen, (line_no, env, label, val))
+    return live_out, base_out
 
 
 def evaluate_source_scan(
     facts: SourceFacts,
     texts: dict[str, str],
     parsed: dict[str, FlatEnv],
+    *,
+    base_info: tuple[str, dict[str, FlatEnv]] | None = None,
 ) -> SourceScan:
-    """Evaluate live source findings once and record matched keys for single-pass base reuse."""
-    targets = extract_hardcoded_targets(parsed)
-    exact_map, pattern, sub_map = (
-        compile_target_matcher(targets) if targets else ({}, None, {})
-    )
+    """Evaluate live (and optional base) source findings in one matcher pass."""
+    live_targets = extract_hardcoded_targets(parsed)
+    live_exact, live_sub = _target_maps(live_targets)
+    if base_info is not None:
+        base_key, base_parsed = base_info
+        base_exact, base_sub = _target_maps(extract_hardcoded_targets(base_parsed))
+        if live_exact == base_exact and live_sub == base_sub:
+            matcher = (
+                (live_exact, _compile_sub_pattern(live_sub), live_sub)
+                if live_targets
+                else None
+            )
+            hits, hardcoded = _evaluate_with_matcher(
+                facts, texts, live_targets, matcher
+            )
+            return SourceScan(
+                facts,
+                live_exact,
+                live_sub,
+                set(),
+                set(),
+                hits,
+                hardcoded,
+                base_key,
+                (hits, hardcoded),
+            )
+        shared_sub = {k: v for k, v in live_sub.items() if base_sub.get(k) == v}
+        union_keys = set(live_sub) | set(base_sub)
+        dual = _DualMatcher(
+            live_exact,
+            live_sub,
+            base_exact,
+            base_sub,
+            shared_sub,
+            len(union_keys),
+            _compile_sub_pattern(union_keys),
+            [False, False],
+        )
+        per_file: dict[str, tuple[FileMatches, FileMatches]] = {}
+
+        def both(name: str) -> tuple[FileMatches, FileMatches]:
+            if (pair := per_file.get(name)) is None:
+                pair = per_file[name] = _dual_file_matches(
+                    name, texts[name], dual, facts.literals
+                )
+            return pair
+
+        hits, hardcoded = _collect_revision_hits(facts, lambda n: both(n)[0])
+        base_result = _collect_revision_hits(facts, lambda n: both(n)[1])
+        return SourceScan(
+            facts,
+            live_exact,
+            live_sub,
+            set(),
+            set(),
+            hits,
+            hardcoded,
+            base_key,
+            base_result,
+        )
+    pattern = _compile_sub_pattern(live_sub) if live_targets else None
     matched_exact: set[str] = set()
     matched_sub: set[str] = set()
     hits, hardcoded = _evaluate_with_matcher(
         facts,
         texts,
-        targets,
-        (exact_map, pattern, sub_map) if targets else None,
+        live_targets,
+        (live_exact, pattern, live_sub) if live_targets else None,
         (matched_exact, matched_sub),
     )
     return SourceScan(
-        facts, exact_map, sub_map, matched_exact, matched_sub, hits, hardcoded
+        facts, live_exact, live_sub, matched_exact, matched_sub, hits, hardcoded
     )
 
 
@@ -628,8 +821,16 @@ def evaluate_base_source(
     live: SourceScan,
     texts: dict[str, str],
     base_parsed: dict[str, FlatEnv],
-) -> tuple[list[str], list[HardcodedMatch]]:
-    """Reuse the live source scan when base targets are an unshadowed subset, else evaluate with the same matcher."""
+    *,
+    base_key: str | None = None,
+) -> RevisionHits:
+    """Reuse precomputed or unshadowed live source results, else evaluate with the same matcher."""
+    if (
+        base_key is not None
+        and live.base_key == base_key
+        and live.base_result is not None
+    ):
+        return live.base_result
     base_targets = extract_hardcoded_targets(base_parsed)
     base_exact, base_sub = _target_maps(base_targets)
     same_maps = base_exact == live.exact_map and base_sub == live.sub_map
