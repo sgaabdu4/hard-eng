@@ -174,8 +174,8 @@ def gitlab_sharded_hard_eng_prereqs(
     from gate_config import parse_config
     from gitlab_ci import (
         GITLAB_CI_FILE,
-        GITLAB_GLOBAL_KEYS,
         GITLAB_MANAGED_MARKER,
+        _gitlab_jobs,
         _parse_pipeline,
     )
     from shards import shard_count
@@ -224,15 +224,7 @@ def gitlab_sharded_hard_eng_prereqs(
             *(f"hard-eng-tests {i}/{shards}" for i in range(1, shards + 1)),
         }
     )
-    extra_jobs = {
-        key
-        for key, value in data.items()
-        if isinstance(key, str)
-        and not key.startswith(".")
-        and key not in GITLAB_GLOBAL_KEYS
-        and key not in managed
-        and isinstance(value, dict)
-    }
+    extra_jobs = set(_gitlab_jobs(data)) - set(managed)
     return prereqs, prereqs | {"hard-eng"} | extra_jobs
 
 
