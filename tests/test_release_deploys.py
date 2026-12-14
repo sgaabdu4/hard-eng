@@ -524,6 +524,11 @@ def test_a_default_branch_guard_deploys_on_develop_when_develop_is_the_default(
             "${{ ! (startsWith(github.event.head_commit.message, 'chore(')) && github.event_name == 'push' }}",
             [],
         ),
+        (
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            "${{ ! (startsWith(github.event.head_commit.message, 'Revert \"')) && github.event_name == 'push' }}",
+            [],
+        ),
     ],
 )
 def test_a_github_condition_is_read_as_github_runs_it(
