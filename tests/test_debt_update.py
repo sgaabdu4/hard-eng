@@ -645,6 +645,7 @@ def _assert_workspace_update_run(
     repository: Path, install: Gate, generated: Gate, tests: Gate, reader: Gate
 ) -> None:
     shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
+    schema: Gate = {"name": "schema", "role": "build", "command": ["./schema"]}
     ws_groups: list[Group] = [
         {
             "path": "mobile/app",
@@ -660,7 +661,7 @@ def _assert_workspace_update_run(
         },
         {
             "path": "mobile/shared",
-            "language": "dart",
+            "language": "javascript",
             "depends_on": ["mobile"],
             "checks": [shared_lint],
         },
@@ -668,7 +669,7 @@ def _assert_workspace_update_run(
             "path": "mobile",
             "language": "javascript",
             "depends_on": [],
-            "checks": [install, generated],
+            "checks": [install, schema, generated],
         },
     ]
     (repository / "hard-eng.gates.json").write_text(
@@ -685,6 +686,7 @@ def _assert_workspace_update_run(
     from ci_jobs import LanguageFilter, language_groups
     from gate_config import selected_services
     from gate_schedule import gate_order, make_plan
+    from process_group import select_gate
 
     def planned(gs: list[Group]) -> list[str]:
         checks = [(g, c) for g in gs for c in g["checks"]]
@@ -706,18 +708,49 @@ def _assert_workspace_update_run(
         for g, c in gate_order([(g, c) for g in ws_run for c in g["checks"]])
     ] == expected_ws
     raw_order = planned(ws_groups)
-    assert raw_order.index("mobile/generate-code") < raw_order.index("mobile/app/tests")
+    assert (
+        raw_order.index("mobile/schema")
+        < raw_order.index("mobile/generate-code")
+        < raw_order.index("mobile/app/tests")
+    )
     narrowed = language_groups(
         selected_services(repository, ws_groups, {"mobile/app"}), dart_only, ws_groups
     )
     assert planned(narrowed) == expected_ws
+    named = select_gate(
+        language_groups(ws_groups, dart_only, ws_groups),
+        "mobile/app/tests",
+        None,
+        ws_groups,
+    )
+    assert planned(named) == [
+        "mobile/lockfile",
+        "mobile/generate-code",
+        "mobile/app/tests",
+    ]
+    root_ws: list[Group] = [
+        {"path": "app", "language": "dart", "depends_on": ["."], "checks": [tests]},
+        {
+            "path": ".",
+            "language": "javascript",
+            "depends_on": [],
+            "checks": [install, generated],
+        },
+        {
+            "path": ".",
+            "checks": [
+                {"name": "docs-gen", "role": "generated", "command": ["./docs"]}
+            ],
+        },
+    ]
+    assert [
+        c["name"]
+        for g in language_groups(root_ws, dart_only, root_ws)
+        for c in g["checks"]
+    ] == ["tests", "lockfile", "generate-code"]
     assert (
         debt_update.judge_update(
-            repository,
-            ws_base,
-            (ws_groups, ws_run),
-            (set(), {}),
-            dart_only,
+            repository, ws_base, (ws_groups, ws_run), (set(), {}), dart_only
         )
         == 0
     )
@@ -775,170 +808,117 @@ def _assert_workspace_unrun_and_nested_roles(
 def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
     repository: Path,
 ) -> None:
+    def g(name: str, role: str, command: list[str]) -> dict[str, object]:
+        return {"name": name, "role": role, "command": command}
+
     config = {
         "version": 1,
-        "shared": [
-            {
-                "name": "ruff",
-                "role": "lint",
-                "command": ["ruff", "check", "."],
-            }
-        ],
+        "shared": [g("ruff", "lint", ["ruff", "check", "."])],
         "packages": [
             {
                 "path": ".",
                 "language": "dart",
                 "checks": [
-                    {
-                        "name": "analyze-lib",
-                        "role": "types",
-                        "command": ["dart", "analyze", "--fatal-infos", "lib"],
-                    },
-                    {
-                        "name": "analyze-it",
-                        "role": "types-lint",
-                        "command": [
-                            "dart",
-                            "analyze",
-                            "--fatal-infos",
-                            "integration_test",
-                        ],
-                    },
-                    {
-                        "name": "flutter-analyze",
-                        "role": "lint",
-                        "command": ["flutter", "analyze"],
-                    },
-                    {
-                        "name": "shell-analyze",
-                        "role": "types",
-                        "command": [
-                            "sh",
-                            "-c",
-                            "cd . && dart analyze --fatal-infos lib",
-                        ],
-                    },
-                    {
-                        "name": "multiline-analyze",
-                        "role": "types",
-                        "command": [
+                    g(
+                        "analyze-lib",
+                        "types",
+                        ["dart", "analyze", "--fatal-infos", "lib"],
+                    ),
+                    g(
+                        "analyze-it",
+                        "types-lint",
+                        ["dart", "analyze", "--fatal-infos", "integration_test"],
+                    ),
+                    g("flutter-analyze", "lint", ["flutter", "analyze"]),
+                    g(
+                        "shell-analyze",
+                        "types",
+                        ["sh", "-c", "cd . && dart analyze --fatal-infos lib"],
+                    ),
+                    g(
+                        "multiline-analyze",
+                        "types",
+                        [
                             "sh",
                             "-c",
                             'echo "line 1\n# line 2"\ndart analyze --fatal-infos lib',
                         ],
-                    },
-                    {
-                        "name": "fvm-analyze",
-                        "role": "types",
-                        "command": ["fvm", "dart", "analyze", "."],
-                    },
-                    {
-                        "name": "docs-grep",
-                        "role": "lint",
-                        "command": ["rg", "-q", "dart analyze", "README.md"],
-                    },
-                    {
-                        "name": "shell-grep",
-                        "role": "lint",
-                        "command": ["sh", "-c", "rg -q 'dart analyze' README.md"],
-                    },
-                    {
-                        "name": "multiline-usage",
-                        "role": "lint",
-                        "command": [
+                    ),
+                    g("fvm-analyze", "types", ["fvm", "dart", "analyze", "."]),
+                    g("docs-grep", "lint", ["rg", "-q", "dart analyze", "README.md"]),
+                    g(
+                        "shell-grep",
+                        "lint",
+                        ["sh", "-c", "rg -q 'dart analyze' README.md"],
+                    ),
+                    g(
+                        "multiline-usage",
+                        "lint",
+                        [
                             "sh",
                             "-c",
                             "printf 'usage:\ndart analyze --fatal-infos lib\ndone'",
                         ],
-                    },
-                    {
-                        "name": "multiline-double-usage",
-                        "role": "lint",
-                        "command": [
+                    ),
+                    g(
+                        "multiline-double-usage",
+                        "lint",
+                        [
                             "sh",
                             "-c",
                             'printf "usage:\ndart analyze --fatal-infos lib\ndone"',
                         ],
-                    },
-                    {
-                        "name": "heredoc-docs",
-                        "role": "lint",
-                        "command": [
+                    ),
+                    g(
+                        "ansi-usage",
+                        "lint",
+                        [
+                            "bash",
+                            "-c",
+                            "printf $'Don\\'t run directly:\ndart analyze --fatal-infos lib\n# Use the wrapper instead.'",
+                        ],
+                    ),
+                    g(
+                        "heredoc-docs",
+                        "lint",
+                        [
                             "sh",
                             "-c",
                             "diff -u README.md - <<'EOF'\ndart analyze --fatal-infos lib\nEOF",
                         ],
-                    },
-                    {
-                        "name": "asset-lint",
-                        "role": "lint",
-                        "command": ["dart", "run", "tool/check_assets.dart"],
-                    },
-                    {
-                        "name": "format",
-                        "role": "format",
-                        "command": ["dart", "format", "--output=none", "."],
-                    },
-                    {
-                        "name": "tests",
-                        "role": "tests",
-                        "command": ["flutter", "test"],
-                    },
+                    ),
+                    g("asset-lint", "lint", ["dart", "run", "tool/check_assets.dart"]),
+                    g("format", "format", ["dart", "format", "--output=none", "."]),
+                    g("tests", "tests", ["flutter", "test"]),
                 ],
             },
             {
                 "path": "packages/a",
                 "language": "dart",
                 "checks": [
-                    {
-                        "name": "analyze/lib",
-                        "role": "types",
-                        "command": ["dart", "analyze", "--fatal-infos", "lib"],
-                    },
-                    {
-                        "name": "custom-lint",
-                        "role": "lint",
-                        "command": ["dart", "run", "custom_lint"],
-                    },
-                    {
-                        "name": "tests",
-                        "role": "tests",
-                        "command": ["dart", "test"],
-                    },
+                    g(
+                        "analyze/lib",
+                        "types",
+                        ["dart", "analyze", "--fatal-infos", "lib"],
+                    ),
+                    g("custom-lint", "lint", ["dart", "run", "custom_lint"]),
+                    g("tests", "tests", ["dart", "test"]),
                 ],
             },
             {
                 "path": "packages/a/sub",
                 "language": "dart",
-                "checks": [
-                    {
-                        "name": "analyze",
-                        "role": "types",
-                        "command": ["dart", "analyze", "."],
-                    }
-                ],
+                "checks": [g("analyze", "types", ["dart", "analyze", "."])],
             },
             {
                 "path": "packages/b",
                 "language": "dart",
-                "checks": [
-                    {
-                        "name": "analyze",
-                        "role": "types",
-                        "command": ["dart", "analyze", "."],
-                    }
-                ],
+                "checks": [g("analyze", "types", ["dart", "analyze", "."])],
             },
             {
                 "path": "web",
                 "language": "javascript",
-                "checks": [
-                    {
-                        "name": "types",
-                        "role": "types",
-                        "command": ["tsc", "--noEmit"],
-                    }
-                ],
+                "checks": [g("types", "types", ["tsc", "--noEmit"])],
             },
         ],
     }
