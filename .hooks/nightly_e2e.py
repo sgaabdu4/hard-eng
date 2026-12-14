@@ -53,15 +53,18 @@ JWT_CANDIDATE_RE = re.compile(
     r"\b[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*\b"
 )
 HOME_PATH_RE = re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s'\"`,;)]+")
-URL_IN_TEXT_RE = re.compile(r"https?://(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+")
+URL_IN_TEXT_RE = re.compile(
+    r"https?://(?:\[[0-9a-fA-F:.]+\](?:\[redacted[^\]]*\]|[^\s'\"<>)\]])*|(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+)"
+)
 REL_URL_QUERY_RE = re.compile(
     r"(?<![A-Za-z0-9:/])/(?:\[redacted[^\]]*\]|[A-Za-z0-9._~/%-])+\?(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+"
 )
 SENSITIVE_PATH_SEG_RE = re.compile(
     r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)((?:\[redacted-secret\]|[^?#\s'\"<>)\]])+)"
 )
+STATIC_VERSION_SEG_RE = re.compile(r"^[a-z]{1,12}[0-9]$")
 ISSUE_REF_RE = re.compile(r"#([1-9][0-9]*)\b")
-DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*,?\s*$")
+DEFERRED_IDS_RE = re.compile(r"\((#[1-9][0-9]*(?:\s*,\s*#[1-9][0-9]*)*)\)\s*[,:]?\s*$")
 NIGHTLY_DEFER_RE = re.compile(
     r"(?im)^Nightly E2E:\s*N/A — user, this session:\s*(\S.*)$"
 )
@@ -75,14 +78,27 @@ JSON_SECRET_KEY = (
     r"auth[_-]?token|client[_-]?secret|session(?:[_-]?id|[_-]?token)?|"
     r"private[_-]?key|csrf[_-]?token|x-api-key)"
 )
+JSON_DQ_STR = r'"(?:\\.|[^"\\\r\n])*"'
+JSON_SQ_STR = r"'(?:\\.|[^'\\\r\n])*'"
+ESC_JSON_BODY = r'(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n]|[^"\\\r\n])*'
+ESC_JSON_STR = rf'\\"{ESC_JSON_BODY}\\"'
 JSON_DQ_SECRET_RE = re.compile(
     rf'(?i)("{JSON_SECRET_KEY}"\s*:\s*")(?:\\.|[^"\\\r\n])*(")'
 )
 JSON_SQ_SECRET_RE = re.compile(
     rf"(?i)('{JSON_SECRET_KEY}'\s*:\s*')(?:\\.|[^'\\\r\n])*(')"
 )
+JSON_DQ_ARR_SECRET_RE = re.compile(
+    rf'(?i)("{JSON_SECRET_KEY}"\s*:\s*\[\s*){JSON_DQ_STR}(?:\s*,\s*{JSON_DQ_STR})*(\s*\])'
+)
+JSON_SQ_ARR_SECRET_RE = re.compile(
+    rf"(?i)('{JSON_SECRET_KEY}'\s*:\s*\[\s*){JSON_SQ_STR}(?:\s*,\s*{JSON_SQ_STR})*(\s*\])"
+)
 ESC_JSON_SECRET_RE = re.compile(
-    rf'(?i)(\\"{JSON_SECRET_KEY}\\"\s*:\s*\\")(?:[^"\\\r\n]|\\(?!"))*(\\")'
+    rf'(?i)(\\"{JSON_SECRET_KEY}\\"\s*:\s*\\"){ESC_JSON_BODY}(\\")'
+)
+ESC_JSON_ARR_SECRET_RE = re.compile(
+    rf'(?i)(\\"{JSON_SECRET_KEY}\\"\s*:\s*\[\s*){ESC_JSON_STR}(?:\s*,\s*{ESC_JSON_STR})*(\s*\])'
 )
 SECRET_PATS = (
     re.compile(r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+"),
@@ -95,6 +111,7 @@ SECRET_PATS = (
         r"\b" + secret_text.GOOGLE_API_KEY_RE.pattern.lstrip("^").rstrip("$") + r"\b"
     ),
 )
+
 
 CorsProbeSpec = TypedDict(
     "CorsProbeSpec",
@@ -180,15 +197,35 @@ def _flag(raw: Mapping[object, object], key: str, default: bool) -> bool:
     return val
 
 
+def _is_secret_query_param(k: str, v: str, uv: str) -> bool:
+    return (
+        k.lower() in EXTRA_QUERY_KEYS
+        or secret_text.is_secret_key((k,))
+        or secret_text.is_secret_value(v, (k,))
+        or secret_text.is_secret_value(uv, (k,))
+        or bool(EMAIL_RE.search(uv))
+    )
+
+
 def _route_path(raw: object, name: str) -> str:
     path = _text(raw, name)
     if (
         not path.startswith("/")
         or path.startswith("//")
+        or "#" in path
         or any(c.isspace() for c in path)
     ):
         raise ValueError(
             f"nightly_e2e.{name}: single-host path starting with '/' required ({path!r})"
+        )
+    query = urlparse.urlsplit(path).query
+    has_cred = _has_embedded_secret(path) or any(
+        _is_secret_query_param(k, v, urlparse.unquote(v))
+        for k, v in urlparse.parse_qsl(query, keep_blank_values=True)
+    )
+    if has_cred:
+        raise ValueError(
+            f"nightly_e2e.{name}: unauthenticated probe path required (credential or secret query forbidden)"
         )
     return path
 
@@ -334,6 +371,10 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
         )
     wf = canonical_workflow_path(wf)
     env = _text(raw.get("environment", ""), "environment", empty=True)
+    if "${{" in env or "}}" in env:
+        raise ValueError(
+            "nightly_e2e.environment: literal staging environment name required (GitHub expressions forbidden)"
+        )
     if env.lower() in PROD_ENV_NAMES:
         raise ValueError(
             "nightly_e2e.environment: production targets forbidden; use staging or sandbox"
@@ -359,11 +400,6 @@ def sync_nightly(root: Path, raw: object) -> NightlyConfig | None:
     from project_files import NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
 
     cfg = validate_nightly_config(raw)
-    if cfg is None:
-        NIGHTLY_UNCONFIGURED[0] = root
-        if NIGHTLY_CONFIGS:
-            NIGHTLY_CONFIGS[root] = None
-        return None
     if NIGHTLY_UNCONFIGURED[0] == root:
         NIGHTLY_UNCONFIGURED[0] = None
     NIGHTLY_CONFIGS[root] = cfg
@@ -383,7 +419,7 @@ def load_nightly_config(root: Path) -> NightlyConfig | None:
 
 
 def _is_token_segment(seg: str) -> bool:
-    if not seg or seg == "[redacted-secret]":
+    if not seg or seg == "[redacted-secret]" or STATIC_VERSION_SEG_RE.fullmatch(seg):
         return False
     return (
         any(c.isdigit() or c.isupper() for c in seg)
@@ -405,7 +441,10 @@ def _scrub_plain(text: str) -> str:
     text = SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, text)
     text = JSON_DQ_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
     text = JSON_SQ_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
+    text = JSON_DQ_ARR_SECRET_RE.sub(r'\1"[redacted-secret]"\2', text)
+    text = JSON_SQ_ARR_SECRET_RE.sub(r"\1'[redacted-secret]'\2", text)
     text = ESC_JSON_SECRET_RE.sub(r"\1[redacted-secret]\2", text)
+    text = ESC_JSON_ARR_SECRET_RE.sub(r"\1\"[redacted-secret]\"\2", text)
     for pat in SECRET_PATS:
         text = pat.sub("[redacted-secret]", text)
     text = JWT_CANDIDATE_RE.sub(
@@ -423,14 +462,7 @@ def _scrub_query(query: str, depth: int) -> str:
     pairs: list[tuple[str, str]] = []
     for k, v in urlparse.parse_qsl(query, keep_blank_values=True):
         uv = urlparse.unquote(v)
-        hide = (
-            k.lower() in EXTRA_QUERY_KEYS
-            or secret_text.is_secret_key((k,))
-            or secret_text.is_secret_value(v, (k,))
-            or secret_text.is_secret_value(uv, (k,))
-            or bool(EMAIL_RE.search(uv))
-        )
-        if hide:
+        if _is_secret_query_param(k, v, uv):
             cleaned = "[redacted]"
         elif depth < 2 and ("://" in uv or ("?" in uv and "=" in uv)):
             cleaned = (
@@ -450,7 +482,10 @@ def scrub_url(url: str, *, _depth: int = 0) -> str:
         return ""
     if secret_text.SECRET_WEBHOOK_URL_RE.search(s):
         return "[redacted-secret]"
-    u = urlparse.urlsplit(s)
+    try:
+        u = urlparse.urlsplit(s)
+    except ValueError:
+        return _scrub_plain(urlparse.unquote(s))
     clean_path = _scrub_plain(urlparse.unquote(u.path))
     clean_query = _scrub_query(u.query, _depth) if u.query else ""
     if not u.scheme or not u.hostname:
@@ -476,11 +511,13 @@ def scrub_text(text: str) -> str:
 def normalize_route(route: str) -> str:
     """Normalize and scrub a route or full URL into a stable path without query or fragment."""
     s = route.strip()
-    path = (
-        (urlparse.urlsplit(s).path or "/")
-        if ("://" in s or s.startswith("//"))
-        else s.split("#", 1)[0].split("?", 1)[0]
-    )
+    if "://" in s or s.startswith("//"):
+        try:
+            path = urlparse.urlsplit(s).path or "/"
+        except ValueError:
+            path = s.split("#", 1)[0].split("?", 1)[0]
+    else:
+        path = s.split("#", 1)[0].split("?", 1)[0]
     out = SLASH_COLLAPSE_RE.sub("/", _scrub_plain(urlparse.unquote(path)))
     out = out if out.startswith("/") else "/" + out
     return out.rstrip("/") if len(out) > 1 else out
@@ -600,83 +637,50 @@ def _flatten_gh_items(raw_json: str) -> list[dict[object, object]]:
     return [row for row in items if isinstance(row, dict) and "pull_request" not in row]
 
 
-def _forge_issue_items(
+def _gh_issue_items(
     root: Path, label: str | None, *, include_closed: bool, since: str = ""
-) -> tuple[list[dict[object, object]], bool]:
-    from forge import detect_forge, glab
+) -> list[dict[object, object]]:
     from shipping import gh
 
-    if detect_forge(root) != "gitlab":
-        state = "all" if include_closed else "open"
-        lbl = f"&labels={urlparse.quote(label, safe='')}" if label else ""
-        extra = f"&since={since}" if since else ""
-        ep = f"repos/{{owner}}/{{repo}}/issues?state={state}{lbl}{extra}&per_page=100"
-        return _flatten_gh_items(gh(root, "api", "--paginate", "--slurp", ep)), False
-    out: list[dict[object, object]] = []
-    base = (
-        "issue",
-        "list",
-        "--output",
-        "json",
-        *(("--all",) if include_closed else ()),
-        "--per-page",
-        "100",
-        *(("--label", label) if label else ()),
-    )
-    page = 1
-    while True:
-        raw = glab(root, *base, "--page", str(page), timeout=15.0)
-        parsed: object = json.loads(raw) if raw.strip() else []
-        if not isinstance(parsed, list):
-            raise TypeError("GitLab issue listing must return a JSON list")
-        rows = [row for row in parsed if isinstance(row, dict)]
-        out.extend(rows)
-        if len(rows) < 100:
-            return out, True
-        page += 1
+    state = "all" if include_closed else "open"
+    lbl = f"&labels={urlparse.quote(label, safe='')}" if label else ""
+    extra = f"&since={since}" if since else ""
+    ep = f"repos/{{owner}}/{{repo}}/issues?state={state}{lbl}{extra}&per_page=100"
+    return _flatten_gh_items(gh(root, "api", "--paginate", "--slurp", ep))
 
 
 def list_open_nightly_issues(root: Path, label: str = DEFAULT_LABEL) -> list[OpenIssue]:
-    """Query all open issues carrying `label` on GitHub or GitLab (paginated)."""
-    items, is_gl = _forge_issue_items(root, label, include_closed=False)
-    nk, bk = ("iid", "description") if is_gl else ("number", "body")
+    """Query all open GitHub issues carrying `label` (paginated)."""
     return [
         OpenIssue(
             cast(int, num),
-            extract_fingerprints(f"{it.get('title') or ''}\n{it.get(bk) or ''}"),
+            extract_fingerprints(f"{it.get('title') or ''}\n{it.get('body') or ''}"),
         )
-        for it in items
-        if _is_int(num := it.get(nk))
+        for it in _gh_issue_items(root, label, include_closed=False)
+        if _is_int(num := it.get("number"))
     ]
 
 
 def _count_sent_today(root: Path) -> int:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    items, is_gl = _forge_issue_items(
-        root, None, include_closed=True, since=f"{today}T00:00:00Z"
-    )
-    bk = "description" if is_gl else "body"
+    items = _gh_issue_items(root, None, include_closed=True, since=f"{today}T00:00:00Z")
     return sum(
         1
         for row in items
         if str(row.get("created_at") or "").startswith(today)
         and (
-            FINGERPRINT_RE.search(str(row.get(bk) or ""))
+            FINGERPRINT_RE.search(str(row.get("body") or ""))
             or str(row.get("title") or "").startswith("[nightly-e2e] ")
         )
     )
 
 
 def create_nightly_issue(root: Path, label: str, title: str, body: str) -> str:
-    """Create one labeled issue on GitHub or GitLab and return its URL."""
-    from forge import detect_forge, glab
+    """Create one labeled GitHub issue and return its URL."""
     from shipping import gh
 
-    fn, flag = (
-        (glab, "--description") if detect_forge(root) == "gitlab" else (gh, "--body")
-    )
-    return fn(
-        root, "issue", "create", "--label", label, "--title", title, flag, body
+    return gh(
+        root, "issue", "create", "--label", label, "--title", title, "--body", body
     ).strip()
 
 
@@ -697,8 +701,6 @@ def file_nightly_issues(
     """Deduplicate by fingerprint, enforce label-independent daily HE-SEND-LIMIT cap, and file."""
     if not confirmed:
         return FilingResult([], [], [])
-    from forge import detect_forge
-
     label = config["label"]
     open_issues = list_open_nightly_issues(root, label)
     sent_today = _count_sent_today(root)
@@ -708,7 +710,7 @@ def file_nightly_issues(
         max_new=config["max_issues_per_run"],
         already_sent=sent_today,
     )
-    if plan.to_file and detect_forge(root) != "gitlab":
+    if plan.to_file:
         _ensure_gh_label(root, label)
     filed = [
         (
@@ -814,16 +816,16 @@ def probe_cors_error_endpoint(
     except (OSError, ValueError) as err:
         msg = f"CORS probe request failed: {scrub_text(str(err))}"
         return Finding(
-            normalize_route(path), "infra-error", scrub_url(url), msg, category="infra"
+            normalize_route(url), "infra-error", scrub_url(url), msg, category="infra"
         )
-    if hit := evaluate_cors_response(url, origin, status, resp_hdrs, route=path):
+    if hit := evaluate_cors_response(url, origin, status, resp_hdrs):
         return hit
     exp = spec.get("expected_statuses")
     if (exp and status not in exp) or (not exp and not (400 <= status <= 599)):
         want = str(exp) if exp else "4xx/5xx"
         msg = f"Expected error status {want}, got HTTP {status}"
         return Finding(
-            normalize_route(path),
+            normalize_route(url),
             "cors-probe-unexpected-status",
             scrub_url(url),
             msg,
@@ -894,6 +896,16 @@ def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
     return f'Nightly E2E: {len(open_issues)} open `{label}` issue(s): {preview}{more}. Fix one first (`Closes #<n>`) or get explicit user deferral in the plan (`Nightly E2E: N/A — user, this session: <reason> (#<n>), "<user words>"`) before starting new feature work.'
 
 
+def _trailing_user_quote(defer: str) -> re.Match[str] | None:
+    from plan_runs import PERSON_QUOTE
+
+    if not (ms := list(PERSON_QUOTE.finditer(defer))):
+        return None
+    last = ms[-1]
+    before, after = defer[: last.start()].rstrip(), defer[last.end() :].strip()
+    return last if before.endswith((",", ":")) and after in ("", ".") else None
+
+
 def repair_first_problem(
     root: Path,
     config: NightlyConfig,
@@ -903,7 +915,6 @@ def repair_first_problem(
 ) -> str | None:
     """Refuse starting new feature work while open nightly-E2E issues remain unaddressed."""
     from nightly_e2e_workflow import branch_closing_issues, strip_code_fences
-    from plan_runs import PERSON_QUOTE
 
     if stage == "Draft":
         return None
@@ -913,7 +924,7 @@ def repair_first_problem(
         if p.is_file()
     ]
     defers = [m.group(1) for t in texts for m in NIGHTLY_DEFER_RE.finditer(t)]
-    quoted = [(d, ms[-1]) for d in defers if (ms := list(PERSON_QUOTE.finditer(d)))]
+    quoted = [(d, m) for d in defers if (m := _trailing_user_quote(d))]
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)

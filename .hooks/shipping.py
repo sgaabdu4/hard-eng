@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from agent_hooks import reject_attribution
 from gate_config import JsonValue
-from project_files import KEPT, kept_text, parse_project_text
+from project_files import KEPT, NIGHTLY_UNCONFIGURED, kept_text, parse_project_text
 
 if TYPE_CHECKING:
     from delivered_wait import FailedCheck
@@ -378,10 +378,16 @@ def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
             raise ShippingError("hard-eng.gates.json is required for shipping")
         return None
     try:
-        payload = parse_project_text(kept_text(path, root), "hard-eng.gates.json")
+        payload = parse_project_text(kept_text(path), "hard-eng.gates.json")
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
     policy = _policy_block(payload, required)
+    if "nightly_e2e" in payload:
+        from project_files import register_nightly
+
+        register_nightly(root, payload["nightly_e2e"])
+    else:
+        NIGHTLY_UNCONFIGURED[0] = root
     if records is not None:
         records[key] = policy
     return policy
@@ -393,9 +399,7 @@ def _policy_block(payload: object, required: bool) -> ShippingPolicy | None:
     if "shipping" not in payload:
         if required:
             raise ShippingError(
-                "shipping policy is required. Add a `shipping` block to "
-                "hard-eng.gates.json; the block is described in "
-                ".agents/skills/he-ship/references/checks.md"
+                "shipping policy is required. Add a `shipping` block to hard-eng.gates.json; the block is described in .agents/skills/he-ship/references/checks.md"
             )
         return None
     raw = payload["shipping"]
@@ -419,14 +423,11 @@ def pushed_policy(root: Path, revision: str) -> ShippingPolicy:
             )
         except ValueError as error:
             raise ShippingError(
-                f"Pushed commit {short} has an invalid hard-eng.gates.json: {error}; "
-                "fix it, commit it and push again."
+                f"Pushed commit {short} has an invalid hard-eng.gates.json: {error}; fix it, commit it and push again."
             ) from error
     if policy is None:
         raise ShippingError(
-            f"Pushed commit {short} has no shipping policy in hard-eng.gates.json; "
-            "add the shipping block (.agents/skills/he-ship/references/checks.md), "
-            "commit it and push again."
+            f"Pushed commit {short} has no shipping policy in hard-eng.gates.json; add the shipping block (.agents/skills/he-ship/references/checks.md), commit it and push again."
         )
     return policy
 

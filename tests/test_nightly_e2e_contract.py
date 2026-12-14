@@ -355,15 +355,16 @@ def _assert_round6_cache_and_config(
     )
     orig_loads, calls = json.loads, 0
 
-    def counting_loads(s: str, *a: object, **k: object) -> object:
+    def counting_loads(s: str) -> object:
         nonlocal calls
         calls += 1
-        return orig_loads(s, *a, **k)
+        return orig_loads(s)
 
     monkeypatch.setattr(project_files.json, "loads", counting_loads)
     project_files.parse_project_text(
         (dis_repo / "hard-eng.gates.json").read_text(),
         "hard-eng.gates.json",
+        counting_loads,
         root=dis_repo,
     )
     assert calls == 1
