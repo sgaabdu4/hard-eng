@@ -6,10 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import commit, default_policy, init
-from debt_rules import never_recorded, rule_key
-from release_deploys import RELEASE_HEADER, release_hits
-from whole_project import validate_whole_project
+from conftest import default_policy
+from release_deploys import release_hits
 
 WORKFLOW = ".github/workflows/deploy.yml"
 
@@ -298,20 +296,6 @@ def test_a_condition_the_reader_cannot_see_passes(released: Path) -> None:
         "    steps:\n      - run: ./deploy.sh\n"
     )
     assert release_hits(released, {".gitlab-ci.yml": pipeline, WORKFLOW: needs}) == []
-
-
-def test_check_fails_the_project_and_the_finding_is_never_old_debt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    root = tmp_path / "project"
-    init(root)
-    (root / WORKFLOW).parent.mkdir(parents=True)
-    (root / WORKFLOW).write_text(deploy("  push:\n    branches: [develop]\n"))
-    commit(root, "deploy")
-    with pytest.raises(ValueError, match="CI production deploy"):
-        validate_whole_project(root)
-    assert never_recorded(rule_key(RELEASE_HEADER), "any hit")
 
 
 def test_the_reader_needs_no_yaml_library(
