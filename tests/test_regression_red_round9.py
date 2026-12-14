@@ -17,6 +17,42 @@ from test_plan_order import PLAN, ROW, plan, write
 from test_regression_red import _fix_plan, _stub_finish_check
 
 
+def _stub_xcode_bundle(
+    monkeypatch: pytest.MonkeyPatch, target: str, cls: str, leaf: str
+) -> None:
+    import regression_reports
+
+    payload = json.dumps(
+        {
+            "testNodes": [
+                {
+                    "name": f"{target}.xctest",
+                    "nodeType": "Unit test bundle",
+                    "children": [
+                        {
+                            "name": cls,
+                            "nodeType": "Test Suite",
+                            "children": [
+                                {
+                                    "name": f"{leaf}()",
+                                    "nodeIdentifier": f"{cls}/{leaf}()",
+                                    "nodeType": "Test Case",
+                                    "result": "Passed",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+
+    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
+
+
 def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -60,35 +96,7 @@ def test_r9_head_reports_dart_xcode_exact_junit_missing_and_nested_shard(
     (root / "ios/tests.xcresult").mkdir()
     xc_payload = {"result": "Passed", "passedTests": 3, "failedTests": 0}
     (root / "ios/xc-summary.json").write_text(json.dumps(xc_payload))
-    xc_nodes = json.dumps(
-        {
-            "testNodes": [
-                {
-                    "name": "Tests.xctest",
-                    "nodeType": "Unit test bundle",
-                    "children": [
-                        {
-                            "name": "TaxTests",
-                            "nodeType": "Test Suite",
-                            "children": [
-                                {
-                                    "name": "testTax()",
-                                    "nodeIdentifier": "TaxTests/testTax()",
-                                    "nodeType": "Test Case",
-                                    "result": "Passed",
-                                }
-                            ],
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-
-    def _fake_xc(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=xc_nodes, stderr="")
-
-    monkeypatch.setattr(regression_reports.subprocess, "run", _fake_xc)
+    _stub_xcode_bundle(monkeypatch, "Tests", "TaxTests", "testTax")
     xc_report = {"type": "xcode-tests", "tests": "xc-summary.json"}
     xc_gate = cast(
         Gate,

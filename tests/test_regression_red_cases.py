@@ -84,21 +84,24 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
     lock_file = (repository / ".git/hard-eng-scope-lock").open("w+")
     groups = [_python_group()]
     base = git(repository, "rev-parse", "HEAD")
+
+    def _run_finish(argv: list[str]) -> bool:
+        monkeypatch.setattr(sys, "argv", argv)
+        return process_group.finish_check(
+            lock_file,
+            repository,
+            base,
+            (None, frozenset(), 0.0, True),
+            (False, "Complete", [], [], []),
+            (False, False, None, None, groups),
+        )
+
     try:
         monkeypatch.delenv("CI", raising=False)
         saved_mod = sys.modules.pop("regression_red", None)
         try:
             monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/x")
-            monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-            failed = process_group.finish_check(
-                lock_file,
-                repository,
-                base,
-                (None, frozenset(), 0.0, True),
-                (False, "Complete", [], [], []),
-                (False, False, None, None, groups),
-            )
-            assert not failed
+            assert not _run_finish(["hard-eng.py", "check"])
             assert "regression_red" not in sys.modules
         finally:
             if saved_mod is not None:
@@ -111,16 +114,8 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
 
         monkeypatch.setattr(regression_red, "regression_red_problems", _forbid)
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
-        monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--related-tests"])
-        failed = process_group.finish_check(
-            lock_file,
-            repository,
-            base,
-            (None, frozenset(), 0.0, True),
-            (False, "Complete", [], [], []),
-            (False, False, None, None, groups),
-        )
-        assert not failed and ran == []
+        assert not _run_finish(["hard-eng.py", "check", "--related-tests"])
+        assert ran == []
     finally:
         lock_file.close()
 
