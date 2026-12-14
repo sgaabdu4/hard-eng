@@ -164,7 +164,7 @@ def _top_level_assign(line: str) -> int:
             ch == "="
             and depth == 0
             and (idx == 0 or line[idx - 1] not in "=!<>")
-            and (idx + 1 == limit or line[idx + 1] not in "=>")
+            and (idx + 1 == limit or line[idx + 1] != "=")
         ):
             return idx
     return -1
@@ -172,10 +172,11 @@ def _top_level_assign(line: str) -> int:
 
 def _dart_declared(line: str) -> list[str]:
     assign_pos = _top_level_assign(line)
-    if assign_pos != -1:
-        head = line[:assign_pos].split()
-    elif "(" in line:
-        head = line.partition("(")[0].split()
+    text = line if assign_pos == -1 else line[:assign_pos]
+    if "(" in text and (assign_pos == -1 or line.startswith("=>", assign_pos)):
+        head = text.partition("(")[0].split()
+    elif assign_pos != -1:
+        head = text.split()
     else:
         return []
     word = _leading_word(head[-1]) if head else ""
