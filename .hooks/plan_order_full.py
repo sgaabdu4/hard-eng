@@ -117,9 +117,7 @@ def unresolved_param_problem(
     if (
         suffix in TEMPLATE_SUFFIXES
         and suffix != ".dart"
-        and has_todo_placeholder(
-            head_file.read_text(errors="replace"), node, is_dart=False
-        )
+        and has_todo_placeholder(head_file.read_text(errors="replace"), node)
     ):
         return (
             f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo` "

@@ -213,14 +213,6 @@ def _group_path_found(text: str, name: str, file: Path) -> bool:
     return _template_fits(text, leaf, at, file)
 
 
-def _without_todo_tests(text: str) -> str:
-    if ".todo" not in text:
-        return text
-    from test_boundaries import TODO_TEST_RE
-
-    return TODO_TEST_RE.sub("", text)
-
-
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
     missing = []
     texts: dict[Path, str] = {}
@@ -242,27 +234,15 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
         text = (
             texts[file] if file in texts else texts.setdefault(file, uncommented(file))
         )
-        search_text = _without_todo_tests(text) if definition is quoted else text
-        if not re.search(definition, search_text) and not (
+        if not re.search(definition, text) and not (
             definition is quoted
             and (
-                _group_path_found(search_text, name, file)
-                or _template_fits(search_text, name, 0, file)
-                or _table_title_found(search_text, name, file)
+                _group_path_found(text, name, file)
+                or _template_fits(text, name, 0, file)
             )
         ):
             missing.append(f"{path}::{name}")
     return missing
-
-
-def _table_title_found(text: str, name: str, file: Path) -> bool:
-    from test_boundaries import TEMPLATE_SUFFIXES, match_test_title
-
-    if file.suffix.lower() not in TEMPLATE_SUFFIXES:
-        return False
-    return (
-        match_test_title(text, name, is_dart=file.suffix.lower() == ".dart") is not None
-    )
 
 
 def unchanged_plan_test_problem(

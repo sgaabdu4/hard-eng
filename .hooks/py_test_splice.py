@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 
 from py_test_boundaries import (
     PY_MOD_SETUP_NAMES,
@@ -247,17 +248,41 @@ def _module_fixtures(
     return found
 
 
+_SpliceEdits = tuple[
+    list[tuple[int, int, list[str]]],
+    list[tuple[int, list[str]]],
+    list[ast.AST],
+    list[tuple[int, int]],
+]
+
+
+def _collect_named_edits(
+    chosen: Mapping[str, tuple[int, int, ast.AST]],
+    pre_map: Mapping[str, tuple[int, int]],
+    head_lines: list[str],
+) -> _SpliceEdits:
+    edits: list[tuple[int, int, list[str]]] = []
+    anchors: list[tuple[int, int]] = []
+    new_items: list[tuple[int, list[str]]] = []
+    extra: list[ast.AST] = []
+    for name, (h_s, h_e, node) in sorted(chosen.items(), key=lambda kv: kv[1][0]):
+        extra.append(node)
+        snippet = head_lines[h_s - 1 : h_e]
+        if name in pre_map:
+            ps, pe = pre_map[name]
+            edits.append((ps - 1, pe, snippet))
+            anchors.append((ps - 1, h_s))
+        else:
+            new_items.append((h_s, snippet))
+    return edits, new_items, extra, anchors
+
+
 def _module_fixture_edits(
     pre_tree: ast.Module,
     head_tree: ast.Module,
     seed_nodes: list[ast.AST],
     head_lines: list[str],
-) -> tuple[
-    list[tuple[int, int, list[str]]],
-    list[str],
-    list[ast.AST],
-    list[tuple[int, int]],
-]:
+) -> _SpliceEdits:
     head_fx = _module_fixtures(head_tree)
     if not head_fx:
         return [], [], [], []
@@ -271,20 +296,11 @@ def _module_fixture_edits(
             if param in head_fx and param not in chosen:
                 chosen[param] = head_fx[param]
                 queue.append(head_fx[param][2])
-    edits: list[tuple[int, int, list[str]]] = []
-    anchors: list[tuple[int, int]] = []
-    appends: list[str] = []
-    extra: list[ast.AST] = []
-    for name, (h_s, h_e, node, _) in sorted(chosen.items(), key=lambda kv: kv[1][0]):
-        extra.append(node)
-        snippet = head_lines[h_s - 1 : h_e]
-        if name in pre_fx:
-            ps, pe, _, _ = pre_fx[name]
-            edits.append((ps - 1, pe, snippet))
-            anchors.append((ps - 1, h_s))
-        else:
-            appends.append("\n" + "".join(snippet))
-    return edits, appends, extra, anchors
+    return _collect_named_edits(
+        {name: (h_s, h_e, node) for name, (h_s, h_e, node, _) in chosen.items()},
+        {name: (ps, pe) for name, (ps, pe, _, _) in pre_fx.items()},
+        head_lines,
+    )
 
 
 def _top_assign_map(tree: ast.Module) -> dict[str, tuple[int, int, ast.stmt]]:
@@ -386,12 +402,7 @@ def _module_dep_edits(
     seed_nodes: list[ast.AST],
     head_lines: list[str],
     test_names: set[str],
-) -> tuple[
-    list[tuple[int, int, list[str]]],
-    list[tuple[int, list[str]]],
-    list[ast.AST],
-    list[tuple[int, int]],
-]:
+) -> _SpliceEdits:
     pre_funcs, head_funcs = _top_funcs(pre_tree), _top_funcs(head_tree)
     fix_funcs = _top_funcs(fix_tree) if fix_tree is not None else {}
     eligible_funcs = _eligible_module_helpers(
@@ -408,19 +419,11 @@ def _module_dep_edits(
         seed_nodes, eligible_funcs, head_assigns, prod_used
     )
     pre_assigns = _top_assign_map(pre_tree)
-    edits: list[tuple[int, int, list[str]]] = []
-    anchors: list[tuple[int, int]] = []
-    new_items: list[tuple[int, list[str]]] = []
-    extra: list[ast.AST] = []
-    for name, (h_s, h_e, fn) in sorted(chosen_funcs.items(), key=lambda kv: kv[1][0]):
-        extra.append(fn)
-        snippet = head_lines[h_s - 1 : h_e]
-        if name in pre_funcs:
-            ps, pe, _ = pre_funcs[name]
-            edits.append((ps - 1, pe, snippet))
-            anchors.append((ps - 1, h_s))
-        else:
-            new_items.append((h_s, snippet))
+    edits, new_items, extra, anchors = _collect_named_edits(
+        chosen_funcs,
+        {name: (ps, pe) for name, (ps, pe, _) in pre_funcs.items()},
+        head_lines,
+    )
     for h_s, h_e, stmt in sorted(chosen_assigns.values(), key=lambda e: e[0]):
         extra.append(stmt)
         snippet = head_lines[h_s - 1 : h_e]
@@ -442,14 +445,22 @@ def _place_new_deps(
 ) -> tuple[list[tuple[int, int, list[str]]], list[str]]:
     by_pos: dict[int, list[str]] = {}
     tail: list[str] = []
-    for h_s, snippet in new_items:
+    for h_s, snippet in sorted(new_items, key=lambda item: item[0]):
+        lines = (
+            [
+                *snippet[:-1],
+                snippet[-1] if snippet[-1].endswith("\n") else snippet[-1] + "\n",
+            ]
+            if snippet
+            else []
+        )
         after = [pre_s for pre_s, head_s in anchors if head_s > h_s]
         if after:
-            by_pos.setdefault(min(after), []).extend(snippet)
+            by_pos.setdefault(min(after), []).extend(["\n", *lines])
         else:
-            tail.extend(snippet)
-    inserts = [(pos, pos, ["\n", *lines]) for pos, lines in by_pos.items()]
-    return inserts, (["\n" + "".join(tail)] if tail else [])
+            tail.append("\n" + "".join(lines))
+    inserts = [(pos, pos, lines) for pos, lines in by_pos.items()]
+    return inserts, tail
 
 
 def _parse_optional_ast(source: str | None) -> ast.Module | None:
@@ -510,7 +521,7 @@ def splice_python_tests(
     )
     appends.extend(new_chunks)
     seed = [*(e[2] for e in head_nodes.values()), *cls_extra, *new_extra]
-    fx_edits, fx_appends, fx_extra, fx_anchors = _module_fixture_edits(
+    fx_edits, fx_new, fx_extra, fx_anchors = _module_fixture_edits(
         pre_tree, head_tree, seed, head_lines
     )
     dep_edits, new_items, dep_extra, dep_anchors = _module_dep_edits(
@@ -519,10 +530,10 @@ def splice_python_tests(
     replacements.extend(fx_edits)
     replacements.extend(dep_edits)
     dep_inserts, dep_tail = _place_new_deps(
-        new_items, [*anchors, *fx_anchors, *dep_anchors]
+        [*fx_new, *new_items], [*anchors, *fx_anchors, *dep_anchors]
     )
     replacements.extend(dep_inserts)
-    appends = [*fx_appends, *dep_tail, *appends]
+    appends = [*dep_tail, *appends]
     for start, end, snippet in sorted(
         replacements, key=lambda x: (x[0], x[1]), reverse=True
     ):

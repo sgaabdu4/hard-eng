@@ -531,9 +531,10 @@ def _assert_dart_and_swift_commands(root: Path, work: Path) -> None:
         "testTax",
     )
     assert ios_built is not None
-    assert "-only-testing:RunnerTests/CartTaxTests/testTax" in ios_built[0][2]
-    assert "xcresulttool" not in ios_built[0][2]
-    assert "-enableCodeCoverage" not in ios_built[0][2]
+    ios_joined = " ".join(ios_built[0])
+    assert "-only-testing:RunnerTests/CartTaxTests/testTax" in ios_joined
+    assert "xcresulttool" not in ios_joined
+    assert "-enableCodeCoverage" not in ios_joined
     direct_ios = cast(
         Gate,
         {

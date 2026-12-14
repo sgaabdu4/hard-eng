@@ -2,8 +2,9 @@
 
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 GIT_TOPLEVEL_SUBST = re.compile(
     r"(?:\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`)"
@@ -16,6 +17,14 @@ SHELL_VAR_REF = re.compile(
 )
 SHELL_NAMES = frozenset({"sh", "bash", "zsh"})
 SHELL_DYNAMIC = ("$", "`")
+_ASSIGN_TOK = r"[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)"
+_ENV_OPT = r"(?:-[i0v]|-[uCS]\s+\S+|--ignore-environment|--null|--(?:unset|chdir|split-string)(?:=|\s+)\S+|--)"
+SHELL_ENV_LEAD = re.compile(
+    rf"^(\s*(?:{_ASSIGN_TOK}\s+)*(?:env(?:\s+{_ENV_OPT})*\s+)?(?:{_ASSIGN_TOK}\s+)*)"
+)
+SHELL_ASSIGN_TOK = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*)=(?:'[^']*'|\"(?:\\.|[^\"\\])*\"|\S+)"
+)
 
 
 def is_shell_wrapper(cmd: list[str]) -> bool:
@@ -28,6 +37,20 @@ def shell_quote_arg(tok: str) -> str:
     if any(ch in tok for ch in SHELL_DYNAMIC):
         return '"' + tok.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return shlex.quote(tok)
+
+
+def _advance_sep(script: str, end_sep: int, is_and: bool) -> int:
+    n = len(script)
+    ws = {" ", "\t", "\n", "\r"} if is_and else {" ", "\t"}
+    while end_sep < n:
+        if script[end_sep] in ws:
+            end_sep += 1
+        elif is_and and script[end_sep] == "#":
+            nl = script.find("\n", end_sep)
+            end_sep = n if nl < 0 else nl + 1
+        else:
+            break
+    return end_sep
 
 
 def split_shell_script(script: str) -> list[tuple[str, str]]:
@@ -54,13 +77,14 @@ def split_shell_script(script: str) -> list[tuple[str, str]]:
             quote = ch
             i += 1
             continue
+        if ch == "#" and (i == start or script[i - 1] in {" ", "\t", "\n", ";", "&"}):
+            nl = script.find("\n", i)
+            i = n if nl < 0 else nl
+            continue
         if ch in {";", "\n"} or (ch == "&" and i + 1 < n and script[i + 1] == "&"):
-            sep_len = 2 if ch == "&" else 1
+            is_and = ch == "&"
             seg = script[start:i]
-            end_sep = i + sep_len
-            ws = {" ", "\t", "\n", "\r"} if ch == "&" else {" ", "\t"}
-            while end_sep < n and script[end_sep] in ws:
-                end_sep += 1
+            end_sep = _advance_sep(script, i + (2 if is_and else 1), is_and)
             out.append((seg, script[i:end_sep]))
             start = i = end_sep
             continue
@@ -253,3 +277,117 @@ def shell_post_setup_guard(guard_str: str) -> str:
         f"export PYTEST_ADDOPTS; fi; "
         f'PYTHONPATH="{guard_str}"${{PYTHONPATH:+":$PYTHONPATH"}}; export PYTHONPATH; '
     )
+
+
+class _ShellRewriteCtx(NamedTuple):
+    guard_prefix: str
+    resolved_venv: Path | None
+    exec_cwd: Path
+    shell_lookup: Mapping[str, str]
+    split_pytest_args: Callable[[list[str], Path | None], tuple[list[str], list[str]]]
+
+
+def _rewrite_shell_assigns(text: str, ctx: _ShellRewriteCtx) -> str:
+    def repl(match: re.Match[str]) -> str:
+        full, key = match.group(0), match.group(1)
+        if key == "UV_PROJECT_ENVIRONMENT":
+            if ctx.resolved_venv is None:
+                return full
+            return f"UV_PROJECT_ENVIRONMENT={shlex.quote(str(ctx.resolved_venv))}"
+        if key == "PYTHONPATH":
+            val = full.partition("=")[2]
+            return f'PYTHONPATH="{ctx.guard_prefix}":' + val + ':"${PYTHONPATH}"'
+        if key == "PYTEST_ADDOPTS":
+            val = full.partition("=")[2]
+            parsed: list[str]
+            try:
+                raw_tokens = shlex.split(val)
+                joined = raw_tokens[0] if len(raw_tokens) == 1 else " ".join(raw_tokens)
+                parsed = shlex.split(
+                    expand_shell_value(joined, ctx.exec_cwd, ctx.shell_lookup)
+                )
+            except ValueError:
+                parsed = []
+            kept = ctx.split_pytest_args(parsed, ctx.exec_cwd)[0]
+            return f"PYTEST_ADDOPTS={shell_quote_arg(' '.join(kept))}"
+        return full
+
+    return SHELL_ASSIGN_TOK.sub(repl, text)
+
+
+def _render_target_pytest(
+    seg: str,
+    rendered: str,
+    ctx: _ShellRewriteCtx,
+    *,
+    has_setup: bool,
+    chain_guard: bool,
+) -> str:
+    lead = SHELL_ENV_LEAD.match(seg)
+    raw_lead = lead.group(1) if lead else ""
+    cleaned = _rewrite_shell_assigns(raw_lead, ctx).strip()
+    body = f"{cleaned} {rendered}" if cleaned else rendered
+    if not has_setup:
+        return body
+    guarded = shell_post_setup_guard(ctx.guard_prefix) + body
+    return f"{{ {guarded}; }}" if chain_guard else guarded
+
+
+def rewrite_shell_pytest(
+    script: str,
+    shell_args: list[str],
+    literal_args: list[str],
+    guard_dir: Path,
+    resolved_venv: Path | None,
+    target_seg: int,
+    exec_cwd: Path,
+    shell_lookup: Mapping[str, str],
+    split_pytest_args: Callable[[list[str], Path | None], tuple[list[str], list[str]]],
+    *,
+    has_setup: bool = False,
+) -> str:
+    """Rewrite a shell-wrapped pytest script to run the single detached target while guarding post-setup state."""
+    pieces = split_shell_script(script)
+    rendered = " ".join(
+        [
+            *(shell_quote_arg(t) for t in shell_args),
+            *(shlex.quote(t) for t in literal_args),
+        ]
+    )
+    ctx = _ShellRewriteCtx(
+        str(guard_dir), resolved_venv, exec_cwd, shell_lookup, split_pytest_args
+    )
+    kept: list[str] = []
+    seg_no = 0
+    prev_sep = ""
+    for seg, next_sep in pieces:
+        tokens: list[str]
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = []
+        if not tokens:
+            if not prev_sep.strip().startswith("&&"):
+                prev_sep = next_sep
+            continue
+        _, clean = split_env_prefix(tokens)
+        is_pytest = any(Path(tok).name in {"pytest", "py.test"} for tok in clean)
+        if seg_no == target_seg:
+            body = _render_target_pytest(
+                seg,
+                rendered,
+                ctx,
+                has_setup=has_setup,
+                chain_guard=bool(kept and prev_sep.strip().startswith("&&")),
+            )
+            if kept and prev_sep:
+                kept.append(prev_sep)
+            kept.append(body)
+            break
+        if not is_pytest:
+            if kept and prev_sep:
+                kept.append(prev_sep)
+            kept.append(_rewrite_shell_assigns(seg, ctx))
+        prev_sep = next_sep
+        seg_no += 1
+    return "".join(kept)
