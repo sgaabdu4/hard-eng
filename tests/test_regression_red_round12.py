@@ -2,6 +2,7 @@
 
 import inspect
 import json
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +15,7 @@ import regression_commands
 import regression_red
 import regression_reports
 import regression_shell
+import regression_swift
 import test_boundaries
 from conftest import commit
 from gate_config import Gate, Group
@@ -561,3 +563,361 @@ def test_r13_dart_var_xcode_clean_todo_only_and_all_aug(
     )
     sp_aug = py_test_splice.splice_python_tests(pre_aug, head_aug, {"test_r"})
     assert sp_aug is not None and "RATE = 1" in sp_aug and "RATE = 2" not in sp_aug
+
+
+def test_r14_pytest_root_last_writer_comment_guard_and_dart_single_runner(
+    repository: Path, tmp_path: Path
+) -> None:
+    write(repository, "tests/pytest.ini", "[pytest]\n")
+    write(repository, "tests/smoke/setup.cfg", "[flake8]\nmax-line-length = 88\n")
+    write(
+        repository,
+        "tests/smoke/test_tax.py",
+        "class TestTax:\n    def test_total(self): assert True\n",
+    )
+    grp, imp_gate = _smoke_tax_gate(repository)
+    assert (
+        regression_reports.resolve_head_node(
+            repository, grp, imp_gate, "tests/smoke/test_tax.py", "test_total"
+        )
+        == "TestTax::test_total"
+    )
+
+    write(repository, "unit.ini", "[pytest]\n")
+    write(
+        repository,
+        "tests/.pytest.ini",
+        "[pytest]\naddopts = --junitxml=coverage/junit.xml -p myplug\n",
+    )
+    (repository / "tests/pytest.ini").unlink()
+    work = tmp_path / "w14"
+    (work / "tests/smoke").mkdir(parents=True)
+    (work / "tests/.pytest.ini").write_text(
+        "[pytest]\naddopts = --junitxml=coverage/junit.xml -p myplug\n"
+    )
+    nested_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["sh", "-c", "pytest -c unit.ini tests && pytest tests"],
+            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
+        },
+    )
+    nb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "python", "checks": [nested_gate]}),
+        nested_gate,
+        "tests/smoke/test_tax.py",
+        "test_total",
+        "TestTax::test_total",
+    )
+    assert nb is not None
+    assert "unit.ini" not in " ".join(nb[0]) and "-p myplug" in " ".join(nb[0])
+
+    write(repository, "int.ini", "[pytest]\n")
+    both_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    "pytest -c unit.ini --junitxml=coverage/junit.xml tests && "
+                    "pytest -c int.ini --junitxml=coverage/junit.xml tests"
+                ),
+            ],
+            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
+        },
+    )
+    bb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "python", "checks": [both_gate]}),
+        both_gate,
+        "tests/smoke/test_tax.py",
+        "test_total",
+        "TestTax::test_total",
+    )
+    assert bb is not None and "int.ini" in " ".join(bb[0])
+
+    comment_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["sh", "-c", "false && # load fixtures\npytest tests"],
+        },
+    )
+    cb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "python", "checks": [comment_gate]}),
+        comment_gate,
+        "tests/smoke/test_tax.py",
+        "test_total",
+        "TestTax::test_total",
+    )
+    assert cb is not None
+    marker = tmp_path / "r14_ran"
+    probe = cb[0][2].replace("pytest", f"touch {marker} && true")
+    res = subprocess.run(["sh", "-c", probe], cwd=work, check=False)
+    assert res.returncode != 0 and not marker.exists()
+
+    (work / "dart/test/widgets").mkdir(parents=True)
+    (work / "dart/test/widgets/w_test.dart").write_text(
+        'void main() { test("ok", () {}); }\n'
+    )
+    single_flutter = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                "mkdir -p coverage && flutter test --platform chrome --machine test/widgets",
+            ],
+        },
+    )
+    fb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": "dart", "language": "dart", "checks": [single_flutter]}),
+        single_flutter,
+        "dart/test/widgets/w_test.dart",
+        "ok",
+        "ok",
+    )
+    assert fb is not None and "chrome" in " ".join(fb[0])
+
+
+def test_r14_swift_cd_rm_sync_exceptions_todo_self_fixture_and_all(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "w14s"
+    (repository / "ios/Tests").mkdir(parents=True, exist_ok=True)
+    (repository / "ios/Tests/CheckoutTests.swift").write_text(
+        "class CheckoutTests { func testTotal() {} }\n"
+    )
+    (repository / "ios/coverage/tests.xcresult").mkdir(parents=True, exist_ok=True)
+    (repository / "ios/coverage/summary.json").write_text(
+        json.dumps({"result": "Passed", "passedTests": 1, "failedTests": 0})
+    )
+    _stub_xcode_bundle(monkeypatch, "Tests", "CheckoutTests", "testTotal")
+    cd_xc = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    'cd ios && bundle="$PWD/coverage/tests.xcresult" && '
+                    'rm -rf "$bundle" && xcodebuild test -resultBundlePath "$bundle"'
+                ),
+            ],
+            "report": {"type": "xcode-tests", "tests": "ios/coverage/summary.json"},
+        },
+    )
+    assert (
+        regression_reports.resolve_head_node(
+            repository,
+            cast(Group, {"path": ".", "language": "swift", "checks": [cd_xc]}),
+            cd_xc,
+            "ios/Tests/CheckoutTests.swift",
+            "testTotal",
+        )
+        == "testTotal"
+    )
+
+    monkeypatch.setenv("CI_PROJECT_DIR", str(repository.resolve()))
+    (work / "ios/Tests").mkdir(parents=True, exist_ok=True)
+    (work / "ios/Tests/CheckoutTests.swift").write_text(
+        "class CheckoutTests { func testTotal() {} }\n"
+    )
+    ci_xc = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    'bundle="$CI_PROJECT_DIR/ios/coverage/tests.xcresult" && '
+                    'rm -rf "$bundle" && xcodebuild test -resultBundlePath "$bundle"'
+                ),
+            ],
+        },
+    )
+    xb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "swift", "checks": [ci_xc]}),
+        ci_xc,
+        "ios/Tests/CheckoutTests.swift",
+        "testTotal",
+        "testTotal",
+    )
+    assert xb is not None and "rm -rf" not in " ".join(xb[0])
+    assert xb[1].get("CI_PROJECT_DIR") == str(work.resolve())
+
+    (repository / "Modules/Cart/Tests/CartTests").mkdir(parents=True)
+    (work / "Modules/Cart/Tests/CartTests").mkdir(parents=True)
+    (work / "Modules/Cart/Tests/CartTests/CartTests.swift").write_text(
+        "class CartTests { func testTotal() {} }\n"
+    )
+    cd_spm = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                "swift build --package-path Modules/Cart && cd Modules/Cart && swift test --configuration debug",
+            ],
+        },
+    )
+    sb = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "swift", "checks": [cd_spm]}),
+        cd_spm,
+        "Modules/Cart/Tests/CartTests/CartTests.swift",
+        "testTotal",
+        "testTotal",
+    )
+    assert sb is not None and (
+        sb[2].resolve() == (work / "Modules/Cart").resolve()
+        or "Modules/Cart" in " ".join(sb[0])
+    )
+
+    pbx_sync = (
+        "FR01 = { isa = PBXFileReference; path = Other/CheckoutTests.swift; };\n"
+        "BF01 = { isa = PBXBuildFile; fileRef = FR01; };\n"
+        "SP01 = { isa = PBXSourcesBuildPhase; files = (BF01,); };\n"
+        "SG01 = { isa = PBXFileSystemSynchronizedRootGroup; path = Tests; };\n"
+        "SG02 = { isa = PBXFileSystemSynchronizedRootGroup; path = Shopping/Tests; };\n"
+        'NT01 = { isa = PBXNativeTarget; buildPhases = (SP01,); name = LegacyTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        'NT02 = { isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SG01,); name = RootTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        'NT03 = { isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SG02,); name = ShoppingTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+    )
+    assert (
+        regression_swift._pbxproj_target(pbx_sync, "Shopping/Tests/CheckoutTests.swift")
+        == "ShoppingTests"
+    )
+    pbx_exc = (
+        "EX01 = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (CheckoutTests.swift,); target = NT10; };\n"
+        "SG10 = { isa = PBXFileSystemSynchronizedRootGroup; exceptions = (EX01,); path = Tests; };\n"
+        'NT10 = { isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SG10,); name = ExcludedTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        'NT11 = { isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SG10,); name = ActiveTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+    )
+    assert (
+        regression_swift._pbxproj_target(pbx_exc, "Tests/CheckoutTests.swift")
+        == "ActiveTests"
+    )
+
+
+def test_r14_todo_comment_self_table_fixture_order_and_starred_all(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repository, "src/todo2.py", "def v(): return 1\n")
+    base = commit(repository, "r14 todo base")
+    write(
+        repository,
+        PLAN,
+        plan().replace(
+            ROW,
+            "- [ ] Pin: todo comment; `src/todo2.py` → `web/todo2.test.ts::applies cash`",
+        ),
+    )
+    commit(repository, "r14 plan")
+    write(
+        repository,
+        "web/todo2.test.ts",
+        'test.todo(/* pending pricing fixture */ "applies cash");\n',
+    )
+    commit(repository, "r14 todo comment placeholder")
+    write(repository, "src/todo2.py", "def v(): return 2\n")
+    commit(repository, "r14 refactor")
+    with pytest.raises(ValueError, match="applies cash"):
+        plan_order.order_problem(repository, base)
+
+    cls_before = "class Cart:\n    def total(self, x):\n        return x * 2\n"
+    cls_after = (
+        "class Cart:\n"
+        "    CASES = [(1, 2)]\n"
+        "    def total(self, x):\n"
+        "        return x * 2\n"
+        "    def test_total(self):\n"
+        "        for x, want in self.CASES:\n"
+        "            assert self.total(x) == want\n"
+    )
+    assert test_boundaries.same_non_test_code(
+        "src/cart.py", cls_before, cls_after, {"test_total"}
+    )
+
+    pre_fx = (
+        "import pytest\ndef total(): return 1\ndef test_r(cart): assert total() == 2\n"
+    )
+    head_fx = (
+        "import pytest\n"
+        "def total(): return 2\n"
+        "def test_r(cart): assert total() == cart\n"
+        "DEFAULT_PRICE = 2\n"
+        "@pytest.fixture\n"
+        "def cart(price=DEFAULT_PRICE):\n"
+        "    return price\n"
+    )
+    sp_fx = py_test_splice.splice_python_tests(pre_fx, head_fx, {"test_r"})
+    assert sp_fx is not None
+    assert sp_fx.index("DEFAULT_PRICE = 2") < sp_fx.index(
+        "def cart(price=DEFAULT_PRICE):"
+    )
+
+    pre_star = 'COMMON_EXPORTS = []\n__all__ = [*COMMON_EXPORTS, "RATE"]\nRATE = 1\ndef test_r(): assert RATE == 2\n'
+    head_star = 'COMMON_EXPORTS = []\n__all__ = [*COMMON_EXPORTS, "RATE"]\nRATE = 2\ndef test_r(): assert RATE == 2\n'
+    sp_star = py_test_splice.splice_python_tests(pre_star, head_star, {"test_r"})
+    assert sp_star is not None and "RATE = 1" in sp_star and "RATE = 2" not in sp_star
+
+    bun_work = tmp_path / "bun_imp_err"
+    (bun_work / "web/tests").mkdir(parents=True)
+    (bun_work / "web/tests/checkout.test.ts").write_text('test("ok", () => {});\n')
+    fake_bun = tmp_path / "fake_bun.sh"
+    fake_bun.write_text(
+        "#!/bin/sh\nprintf 'error: Cannot find module ./new_mod\\n 0 pass\\n 1 fail\\n'\nexit 1\n"
+    )
+    fake_bun.chmod(0o755)
+    b_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["bun", "test"],
+        },
+    )
+    b_grp = cast(Group, {"path": ".", "language": "javascript", "checks": [b_gate]})
+    target = regression_red.Target(
+        "web/tests/checkout.test.ts",
+        "ok",
+        "ok",
+        frozenset({"web/src.ts"}),
+        "deadbeef1234",
+        b_grp,
+        b_gate,
+    )
+
+    def _fake_build(
+        *_args: object, **_kw: object
+    ) -> tuple[list[str], dict[str, str], Path]:
+        return ([str(fake_bun)], {}, bun_work)
+
+    monkeypatch.setattr(regression_red, "build_run", _fake_build)
+    verdict = regression_red._run_one_target(repository, bun_work, target, 10.0)
+    assert verdict is not None and "did not run and fail" in verdict
