@@ -85,17 +85,30 @@ def quick_groups(
     installed: frozenset[str] = frozenset(),
     static: bool = False,
     ci_owned: bool = False,
-    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
     (STATIC_RUN.set if static else STATIC_RUN.clear)()
     if not quick:
         return leave_to_ci(groups) if ci_owned else groups
-    from dependency_graph import quick_group_checks
+    from process_group import INSTALL_ROLES, install_key
 
-    chosen = quick_group_checks(
-        groups, STATIC_ROLES if static else QUICK_ROLES, installed, reach
-    )
+    roles = STATIC_ROLES if static else QUICK_ROLES
+
+    chosen: list[Group] = [
+        {
+            **group,
+            "checks": [
+                gate
+                for gate in group["checks"]
+                if gate.get("role") in roles
+                or (
+                    gate.get("role") in INSTALL_ROLES
+                    and install_key(group) not in installed
+                )
+            ],
+        }
+        for group in groups
+    ]
     if not static:
         return chosen
     from fallow_settings import without_coverage

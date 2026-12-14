@@ -36,7 +36,7 @@ from dart_boundaries import (
     validate_dart_typing,
 )
 from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
-from dependency_graph import SOURCE_SUFFIXES, biome_children, reach_if_needed
+from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keeping, problem_note, stop_keeping
@@ -725,22 +725,22 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            reach, load = (
-                (r, partial(load_groups, reach=r))
-                if (r := reach_if_needed(config["packages"], bool(languages.only)))
-                is not None
-                else (None, load_groups)
-            )
-            every = load(
+            every = load_groups(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
                 workflow_checked=merging_in_workflow(shard),
                 all_groups=gate is not None,
             )
-            lg = language_groups(every, languages, reach)
             groups = process_group.select_gate(
-                quick_groups(ROOT, lg, quick, installed, static, ci_owned, reach),
+                quick_groups(
+                    ROOT,
+                    language_groups(every, languages),
+                    quick,
+                    installed,
+                    static,
+                    ci_owned,
+                ),
                 gate,
                 shard,
             )
@@ -760,7 +760,8 @@ def check(
                 provision_tools(ROOT, groups, timeout)
                 if not quick and not part:
                     judge_settings(groups, timeout, config)
-            related, started = (base if related_tests else None), time.time()
+            related = base if related_tests else None
+            started = time.time()
             failed = (
                 (run_gates(groups, timeout, related) is not False)
                 | refused_at_end([*late, *rules[1]])
@@ -865,11 +866,11 @@ def adopt(
 
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
-        groups, update = load_groups(ROOT), update or judged is not None
-        reach = reach_if_needed(groups, True) if (judged and chosen.only) else None
-        r = reach or None
-        run = update_run(ROOT, groups, judged, chosen, r) if update else groups
-        provision_tools(ROOT, run, timeout := gate_times.gate_budget(ROOT))
+        groups = load_groups(ROOT)
+        update = update or judged is not None
+        run = update_run(ROOT, groups, judged, chosen) if update else groups
+        timeout = gate_times.gate_budget(ROOT)
+        provision_tools(ROOT, run, timeout)
         RECORDING.set()
         try:
             settled_run(
@@ -879,7 +880,7 @@ def adopt(
             RECORDING.clear()
         found = set(FAILED_GATES), OUTPUTS
         if judged:
-            return judge_update(ROOT, judged, (groups, run), found, chosen, reach)
+            return judge_update(ROOT, judged, (groups, run), found, chosen)
         return record(ROOT, groups, *found, run, update)
 
 

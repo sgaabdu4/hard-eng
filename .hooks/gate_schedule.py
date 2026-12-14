@@ -31,12 +31,30 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 MOUNTINFO_ESCAPE = re.compile(r"\\([0-7]{3})")
 
 SCAN_ROLES = frozenset(
-    {"secrets-files", "secrets-history", "security", "vulnerabilities"}
-) | frozenset({"freshness", "workflows", "ci-security", "shell"})
-QUICK_ROLES = (
-    frozenset({"format", "lint", "format-lint", "shipped-format", "types"})
-    | frozenset({"annotations", "typing-style", "imports", "focused-tests"})
-    | frozenset({"secrets-files"})
+    {
+        "secrets-files",
+        "secrets-history",
+        "security",
+        "vulnerabilities",
+        "freshness",
+        "workflows",
+        "ci-security",
+        "shell",
+    }
+)
+QUICK_ROLES = frozenset(
+    {
+        "format",
+        "lint",
+        "format-lint",
+        "shipped-format",
+        "types",
+        "annotations",
+        "typing-style",
+        "imports",
+        "focused-tests",
+        "secrets-files",
+    }
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 CI_LEAVES = threading.Event()
@@ -57,18 +75,47 @@ class NoCoverage(threading.Event):
 
 STATIC_RUN = NoCoverage()
 STATIC_ROLES = frozenset(
-    {"complexity", "dead-code", "duplicates", "dead-code-duplicates"}
-) | frozenset({"dependencies", "types-lint", "react", "security"})
+    {
+        "complexity",
+        "dead-code",
+        "duplicates",
+        "dead-code-duplicates",
+        "dependencies",
+        "types-lint",
+        "react",
+        "security",
+    }
+)
 READ_ONLY_ROLES = (
     QUICK_ROLES
     | SCAN_ROLES
-    | STATIC_ROLES
-    | frozenset({"tests", "performance", "deployment", "boundaries"})
-    | frozenset({"container-vulnerabilities", "project-typecheck", "project-types"})
-    | frozenset({"project-annotations", "project-typing-style"})
+    | {
+        "tests",
+        "performance",
+        "complexity",
+        "dead-code",
+        "duplicates",
+        "dead-code-duplicates",
+        "dependencies",
+        "types-lint",
+        "react",
+        "deployment",
+        "container-vulnerabilities",
+        "boundaries",
+        "project-typecheck",
+        "project-types",
+        "project-annotations",
+        "project-typing-style",
+    }
 )
 METADATA_SCAN_ROLES = frozenset(
-    {"secrets-history", "vulnerabilities", "freshness", "workflows", "ci-security"}
+    {
+        "secrets-history",
+        "vulnerabilities",
+        "freshness",
+        "workflows",
+        "ci-security",
+    }
 )
 
 
@@ -122,41 +169,46 @@ def gate_order(
 ) -> list[Check]:
     """Setup first; writers as early as what they read allows; scans once disturbing
     writers and overlapping report cleaners finish; other readers; performance last."""
-    from dependency_graph import promote_ancestor_generators
-
     links = reach or {}
-    checks = promote_ancestor_generators(checks, links)
-    setup = [c for c in checks if c[1].get("role") == "lockfiles"]
-    perf = [c for c in checks if timed(c[1]) and c[1].get("role") != "lockfiles"]
-    scans = [c for c in checks if early_scan(c[1])]
+    setup = [item for item in checks if item[1].get("role") == "lockfiles"]
+    perf = [
+        item for item in checks if timed(item[1]) and item[1].get("role") != "lockfiles"
+    ]
+    scans = [item for item in checks if early_scan(item[1])]
     order: list[Check] = []
     for item in checks:
         if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
         if writes(item[1]):
-            after = [i + 1 for i, o in enumerate(order) if stays_after(item, o)]
+            after = [i + 1 for i, other in enumerate(order) if stays_after(item, other)]
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
     buckets: dict[int, list[Check]] = {}
     for item in scans:
-        hit = (
-            i + 1
-            for i, o in enumerate(order)
-            if _disturbs_scan(o, item, links) or _cleared_by(item, o)
+        pos = max(
+            (
+                i + 1
+                for i, other in enumerate(order)
+                if _disturbs_scan(other, item, links) or _cleared_by(item, other)
+            ),
+            default=0,
         )
-        buckets.setdefault(max(hit, default=0), []).append(item)
-    merged = [x for i, item in enumerate(order) for x in (*buckets.get(i, ()), item)]
-    return setup + merged + buckets.get(len(order), []) + perf
+        buckets.setdefault(pos, []).append(item)
+    merged: list[Check] = []
+    for i, item in enumerate(order):
+        merged.extend(buckets.get(i, ()))
+        merged.append(item)
+    merged.extend(buckets.get(len(order), ()))
+    return setup + merged + perf
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
-    a, b = first["path"], second["path"]
     return (
         inside(first, second)
         or inside(second, first)
-        or b in reach.get(a, ())
-        or a in reach.get(b, ())
+        or second["path"] in reach.get(first["path"], ())
+        or first["path"] in reach.get(second["path"], ())
     )
 
 
@@ -178,21 +230,31 @@ def _report_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
 
 def _clear_dirs(group: Group, gate: Gate) -> set[PurePosixPath]:
     js_dir = PurePosixPath(group["path"])
-    extra = (r.parent for r in _report_paths(group, gate) if r.parent != js_dir)
-    return {js_dir / "coverage", *extra}
+    dirs = {js_dir / "coverage"}
+    for report in _report_paths(group, gate):
+        if report.parent != js_dir:
+            dirs.add(report.parent)
+    return dirs
 
 
 def _command_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
     paths: list[PurePosixPath] = []
     for token in gate.get("command", ()):
-        cand = token.partition("=")[2] if token.startswith("-") else token
-        if not cand or "://" in cand:
+        candidate = token.partition("=")[2] if token.startswith("-") else token
+        if not candidate or "://" in candidate:
             continue
-        parts = (cand, cand.partition(":")[2]) if ":" in cand else (cand,)
+        parts = (
+            (candidate, candidate.partition(":")[2])
+            if ":" in candidate
+            else (candidate,)
+        )
         for part in parts:
             if part and not part.startswith(("-", "/")):
-                joined = posixpath.normpath(posixpath.join(group["path"], part))
-                paths.append(PurePosixPath(joined))
+                paths.append(
+                    PurePosixPath(
+                        posixpath.normpath(posixpath.join(group["path"], part))
+                    )
+                )
     return paths
 
 
@@ -231,7 +293,10 @@ def leave_out(
     for group in groups:
         stays = []
         for gate in group["checks"]:
-            (left.append((group, gate)) if leaves(group, gate) else stays.append(gate))
+            if leaves(group, gate):
+                left.append((group, gate))
+            else:
+                stays.append(gate)
         kept.append({**group, "checks": stays})
     return kept, left
 
@@ -252,23 +317,6 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     (first, a), (second, b) = earlier, later
     if {a.get("role"), b.get("role")} & {"lockfiles", "performance"}:
         return True
-    fp = first["path"]
-    if (
-        a.get("role") == "generated"
-        and PurePosixPath(fp) in PurePosixPath(second["path"]).parents
-        and fp in reach.get(second["path"], ())
-    ):
-        return True
-    if (
-        b.get("role") == "generated"
-        and b.get("writes", True) is not False
-        and a.get("role") in {"build", "generated"}
-        and fp in reach.get(second["path"], ())
-    ):
-        from dependency_graph import is_workspace_gen
-
-        if is_workspace_gen(second["path"], reach):
-            return True
     parallel = parallel_gate(a), parallel_gate(b)
     if first is second and not any(parallel):
         return True
@@ -280,11 +328,9 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
         and not _metadata_vs_build(a, b)
     ):
         return True
-    return (
-        _cleared_by(later, earlier)
-        or _cleared_by(earlier, later)
-        or feeds(earlier, later, reach)
-    )
+    if _cleared_by(later, earlier) or _cleared_by(earlier, later):
+        return True
+    return feeds(earlier, later, reach)
 
 
 def feeds(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:

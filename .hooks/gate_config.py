@@ -8,12 +8,9 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from dependency_graph import (
-    add_generator_tools,
-    ancestor_prereqs,
     cycle_members,
     dependency_review_guidance,
     expand_dependents,
-    generator_reach,
     impact_inputs,
     is_workflow,
     readers_above,
@@ -548,7 +545,6 @@ def affected_groups(
     *,
     prove_update: bool = False,
     dependents: bool = True,
-    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     packages = groups[:-1]
     if guidance := dependency_review_guidance(packages):
@@ -575,37 +571,31 @@ def affected_groups(
     else:
         selected = expand_dependents(packages, by_path, selected)
     print("Affected packages and dependents: " + ", ".join(sorted(selected)))
-    return selected_services(root, packages, selected, reach) + [groups[-1]]
+    return selected_services(root, packages, selected) + [groups[-1]]
 
 
 def selected_services(
-    root: Path,
-    packages: list[Group],
-    selected: set[str],
-    reach: dict[str, set[str]] | None = None,
+    root: Path, packages: list[Group], selected: set[str]
 ) -> list[Group]:
-    """Keep ancestor dependency and generator checks and the lockfiles a Dart analyzer reads."""
-    links = generator_reach(packages) if reach is None else reach
+    """Keep ancestor dependency checks and the lockfiles a Dart analyzer reads."""
+    affected = []
     dart = {
         (root / g["path"]).resolve() for g in packages if g.get("language") == "dart"
     }
     chosen = {(root / path).resolve() for path in selected}
-    kept: dict[int, list[Gate]] = {}
-    for i, group in enumerate(packages):
+    for group in packages:
         here = (root / group["path"]).resolve()
         holds = any(path.is_relative_to(here) for path in chosen)
         nested = here in dart and any(here.is_relative_to(p) for p in chosen & dart)
         roles = (
             {"lockfiles", "vulnerabilities", "freshness"} if holds else {"lockfiles"}
         )
-        gen = holds and any(group["path"] in links.get(p, ()) for p in selected)
+        services = [gate for gate in group["checks"] if gate.get("role") in roles]
         if group["path"] in selected:
-            kept[i] = group["checks"]
-        elif (holds or nested) and (
-            services := ancestor_prereqs(group["checks"], roles, gen)
-        ):
-            kept[i] = services
-    return add_generator_tools(packages, kept, links)
+            affected.append(group)
+        elif (holds or nested) and services:
+            affected.append({**group, "checks": services})
+    return affected
 
 
 def validate_performance(group: Group) -> None:
@@ -924,7 +914,6 @@ def load_groups(
     starting: bool = False,
     workflow_checked: bool = False,
     all_groups: bool = False,
-    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     from plans import validate_documents
 
@@ -949,7 +938,7 @@ def load_groups(
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(
-            root, config, listed, base, dependents, starting, names, all_groups, reach
+            root, config, listed, base, dependents, starting, names, all_groups
         )
     finally:
         del LISTED[root]
@@ -968,7 +957,6 @@ def checked_groups(
     starting: bool,
     names: list[str],
     all_groups: bool = False,
-    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
     groups = config_groups(config)
@@ -985,13 +973,21 @@ def checked_groups(
     for gate in config["shared"]:
         if gate.get("role") == "secrets-history":
             gate["command"] = new_commits_command(gate["command"], root, base)
-    if all_groups:
-        return groups
-    selected = affected_groups(
-        root, groups, base, prove_update=True, dependents=dependents, reach=reach
+    selected = (
+        groups
+        if all_groups
+        else affected_groups(
+            root, groups, base, prove_update=True, dependents=dependents
+        )
     )
-    if base is None or not any(
-        c.get("role") == "freshness" for g in selected for c in g["checks"]
+    if (
+        all_groups
+        or base is None
+        or not any(
+            gate.get("role") == "freshness"
+            for group in selected
+            for gate in group["checks"]
+        )
     ):
         return selected
     from update_gates import without_freshness_for_update

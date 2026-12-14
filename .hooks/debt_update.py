@@ -111,17 +111,16 @@ def _dart_analyze(gate: Gate) -> bool:
         return True
     if (script := _shell_script(words)) is None:
         return False
+    from contextlib import suppress
+
     from command_guard import shell_segments
     from workflow_shell import logical_shell_lines
 
-    try:
-        return any(
-            _matches_analyzer(part)
-            for _, line, _ in logical_shell_lines(script)
-            for part in shell_segments(line)
-        )
-    except ValueError:
-        return False
+    for _, line, _ in logical_shell_lines(script):
+        with suppress(ValueError):
+            if any(_matches_analyzer(part) for part in shell_segments(line)):
+                return True
+    return False
 
 
 def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
@@ -214,13 +213,12 @@ def update_run(
     groups: list[Group],
     judged: str | None = None,
     languages: LanguageFilter = NO_LANGUAGES,
-    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
-    """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
-    from dependency_graph import add_generator_tools, ancestor_prereqs, reachable
+    """The changed gates and the gates that feed them, with the dependency install and codegen of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
+    from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
-    from process_group import _package_prereq
+    from process_group import INSTALL_ROLES, _package_prereq
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -234,11 +232,7 @@ def update_run(
     if not changed:
         return []
     groups = without_freshness_for_update(root, base, groups)
-    links = (
-        reach
-        if reach is not None
-        else reachable([group for group in groups if "depends_on" in group])
-    )
+    links = reachable([group for group in groups if "depends_on" in group])
     every = [(group, gate) for group in groups for gate in group["checks"]]
     waiting = [
         item for item in every if f"{item[0]['path']}/{item[1]['name']}" in changed
@@ -258,43 +252,42 @@ def update_run(
         for gate in group["checks"]
         if (id(group), id(gate)) in chosen
     ]
-    kept_map: dict[int, list[Gate]] = {}
-    for i, group in enumerate(groups):
+    kept: list[Group] = []
+    for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
-            lead = ancestor_prereqs(group["checks"], {"lockfiles"}, True)
             lead = [
-                *[g for g in lead if g.get("role") == "lockfiles"],
-                *[g for g in lead if g.get("role") != "lockfiles"],
+                *[g for g in group["checks"] if g.get("role") == "lockfiles"],
+                *[g for g in group["checks"] if g.get("role") == "generated"],
             ]
             lead_ids = {id(gate) for gate in lead}
-            kept_map[i] = [*lead, *[g for g in checks if id(g) not in lead_ids]]
+            kept.append(
+                {
+                    **group,
+                    "checks": [*lead, *[g for g in checks if id(g) not in lead_ids]],
+                }
+            )
             continue
-        hit_roles = {
-            gate.get("role")
+        prereqs = [
+            gate
             for gate in group["checks"]
-            if gate.get("role") in {"lockfiles", "generated"}
+            if gate.get("role") in INSTALL_ROLES
             and any(
                 _package_prereq(gate, group, hit_g, hit_c, home, deps)
                 for hit_g, hit_c, home, deps in selected
             )
-        }
-        if hit_roles:
-            prereqs = ancestor_prereqs(
-                group["checks"],
-                {"lockfiles"} if "lockfiles" in hit_roles else set(),
-                "generated" in hit_roles,
-            )
-            kept_map[i] = [
+        ]
+        if prereqs:
+            ordered = [
                 *[g for g in prereqs if g.get("role") == "lockfiles"],
                 *[g for g in prereqs if g.get("role") != "lockfiles"],
             ]
-    kept = add_generator_tools(groups, kept_map, links, lockfiles_first=True)
+            kept.append({**group, "checks": ordered})
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages, links)
+    return language_groups(kept, languages)
 
 
 def unrun(run: list[Group]) -> list[Group]:
@@ -469,7 +462,6 @@ def judge_update(
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
     languages: LanguageFilter = NO_LANGUAGES,
-    reach: dict[str, set[str]] | None = None,
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, gate_keys
@@ -519,7 +511,7 @@ def judge_update(
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
         fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
-        mine = gate_keys(language_groups(run[0], languages, reach))
+        mine = gate_keys(language_groups(run[0], languages))
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
         fresh.gates = kept | {

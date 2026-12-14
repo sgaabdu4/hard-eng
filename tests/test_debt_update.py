@@ -645,8 +645,13 @@ def _assert_workspace_update_run(
     repository: Path, install: Gate, generated: Gate, tests: Gate, reader: Gate
 ) -> None:
     shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
-    build_gen: Gate = {"name": "build-gen", "role": "build", "command": ["./build-gen"]}
     ws_groups: list[Group] = [
+        {
+            "path": "mobile",
+            "language": "dart",
+            "depends_on": [],
+            "checks": [install, generated],
+        },
         {
             "path": "mobile/app",
             "language": "dart",
@@ -665,7 +670,6 @@ def _assert_workspace_update_run(
             "depends_on": ["mobile"],
             "checks": [shared_lint],
         },
-        {"path": "mobile", "depends_on": [], "checks": [install, build_gen, generated]},
     ]
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"version": 1, "shared": [], "packages": ws_groups})
@@ -677,66 +681,32 @@ def _assert_workspace_update_run(
     (repository / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
     )
-    ws_tip = commit(repository, "bump workspace decimate")
-    from unittest import mock
-
-    import dependency_graph
-    from ci_jobs import LanguageFilter, language_groups
-    from gate_config import affected_groups
+    commit(repository, "bump workspace decimate")
+    from ci_jobs import LanguageFilter
     from gate_schedule import gate_order
 
     dart_only = LanguageFilter(("dart",), ())
-    ws_reach = dependency_graph.reachable(ws_groups)
-    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only, ws_reach)
+    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
     expected_ws = [
         "mobile/lockfile",
-        "mobile/build-gen",
         "mobile/generate-code",
         "mobile/app/tests",
         "mobile/app/dead-code",
     ]
-
-    def names_of(run: list[Group]) -> list[str]:
-        return [
-            f"{g['path']}/{c['name']}"
-            for g, c in gate_order([(g, c) for g in run for c in g["checks"]], ws_reach)
-        ]
-
-    assert names_of(ws_run) == expected_ws
-    with mock.patch.object(
-        dependency_graph, "reachable", side_effect=AssertionError("rebuilt reach")
-    ):
-        assert (
-            debt_update.judge_update(
-                repository,
-                ws_base,
-                (ws_groups, ws_run),
-                (set(), {}),
-                dart_only,
-                ws_reach,
-            )
-            == 0
-        )
-    (repository / DEBT_FILE).write_text(
-        Record({"mobile/app/dead-code": Counter({"x": 1})}, {}, [(1, 0)]).text()
-    )
-    full_ws: list[Group] = [*ws_groups, {"path": ".", "checks": []}]
-
-    def pick() -> list[str]:
-        aff = affected_groups(repository, full_ws, ws_tip, reach=ws_reach)
-        return names_of(language_groups(aff, dart_only, ws_reach))
-
-    assert pick() == expected_ws
-    (repository / DEBT_FILE).unlink()
-    (repository / "environments").mkdir(exist_ok=True)
-    (repository / "environments/production.json").write_text("{}\n")
-    all_ordered = pick()
+    assert [
+        f"{g['path']}/{c['name']}"
+        for g, c in gate_order([(g, c) for g in ws_run for c in g["checks"]])
+    ] == expected_ws
     assert (
-        all_ordered.index("mobile/build-gen")
-        < all_ordered.index("mobile/generate-code")
-        < all_ordered.index("mobile/app/tests")
+        debt_update.judge_update(
+            repository,
+            ws_base,
+            (ws_groups, ws_run),
+            (set(), {}),
+            dart_only,
+        )
+        == 0
     )
-    (repository / "environments/production.json").unlink()
 
 
 def _assert_workspace_unrun_and_nested_roles(
