@@ -1,5 +1,6 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -13,7 +14,7 @@ from gate_times import gate_budget, gate_key
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, install_key, run_in_group
 from project_files import KEPT
-from py_test_boundaries import splice_python_tests
+from py_test_splice import splice_python_tests
 from regression_commands import (
     PY_JUNIT_FILE,
     _python_shell_contexts,
@@ -27,12 +28,10 @@ from regression_commands import (
 )
 from regression_js_dart import bun_parts
 from regression_reports import (
-    head_test_proven as _head_test_proven,
-)
-from regression_reports import (
     judge_junit,
     judge_outcome,
     judge_xcode_summary,
+    resolve_head_node,
 )
 from regression_shell import expand_shell_value as _expand_shell_value
 from regression_shell import shell_segments
@@ -176,14 +175,13 @@ def _gate_path_score(
     return best
 
 
-def _top_owners(
+def _ranked_owners(
     test_path: str, test_groups: list[tuple[Group, Gate]], root: Path | None = None
 ) -> list[tuple[Group, Gate]]:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
-    best_score: tuple[int, int] | None = None
-    tied: list[tuple[Group, Gate]] = []
-    for group, gate in test_groups:
+    scored: list[tuple[tuple[int, int], int, Group, Gate]] = []
+    for idx, (group, gate) in enumerate(test_groups):
         if wanted_lang is not None and group.get("language") != wanted_lang:
             continue
         pkg = PurePosixPath(group["path"])
@@ -193,21 +191,9 @@ def _top_owners(
         p_score = _gate_path_score(root, group, gate, rel)
         if p_score < 0:
             continue
-        score = (depth, p_score)
-        if best_score is None or score > best_score:
-            best_score, tied = score, [(group, gate)]
-        elif score == best_score:
-            tied.append((group, gate))
-    return tied
-
-
-def _owner_for(
-    test_path: str,
-    test_groups: list[tuple[Group, Gate]],
-    root: Path | None = None,
-) -> tuple[Group, Gate] | None:
-    tied = _top_owners(test_path, test_groups, root)
-    return tied[0] if tied else None
+        scored.append(((depth, p_score), -idx, group, gate))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [(g, gt) for _, _, g, gt in scored]
 
 
 def _gate_eligible(
@@ -216,7 +202,6 @@ def _gate_eligible(
     gate: Gate,
     failed: set[str],
     shard: str | None,
-    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None,
 ) -> bool:
     if group.get("language") not in SUPPORTED_LANGUAGES or shard == "merge":
@@ -228,10 +213,27 @@ def _gate_eligible(
         return False
     if installs is not None and installs.get(install_key(group)) is False:
         return False
-    key = gate_key(group, gate, None)
-    if key in failed or ran.get(key) is not False:
+    if gate_key(group, gate, None) in failed:
         return False
     return supported_runner(root / group["path"], group, gate)
+
+
+def _pick_owner(
+    root: Path,
+    owners: list[tuple[Group, Gate]],
+    eligible: dict[tuple[str, str | None, str], tuple[Group, Gate]],
+    path: str,
+    node: str,
+    since: float | None,
+) -> tuple[Group, Gate, str] | None:
+    for og, ogt in owners:
+        cand = eligible.get((og["path"], og.get("language"), ogt["name"]))
+        if cand is None:
+            continue
+        resolved = resolve_head_node(root, cand[0], cand[1], path, node, since=since)
+        if resolved is not None:
+            return cand[0], cand[1], resolved
+    return None
 
 
 def _targets(
@@ -240,7 +242,6 @@ def _targets(
     groups: list[Group],
     failed_gates: Sequence[str],
     shard: str | None,
-    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None,
     *,
     all_groups: list[Group] | None = None,
@@ -254,7 +255,7 @@ def _targets(
     eligible = {
         (g["path"], g.get("language"), gt["name"]): (g, gt)
         for g, gt in executed
-        if _gate_eligible(root, g, gt, failed, shard, ran, installs)
+        if _gate_eligible(root, g, gt, failed, shard, installs)
     }
     if not eligible:
         return []
@@ -271,39 +272,31 @@ def _targets(
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
     for path, leaf, node, files, fix_sha in cands:
-        owners = _top_owners(path, full_tests, root)
-        if not owners:
-            continue
-        if owners[0][0].get("language") == "swift" and any(
-            PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
+        owners = _ranked_owners(path, full_tests, root)
+        if not owners or (
+            owners[0][0].get("language") == "swift"
+            and any(
+                PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"}
+                for f in files
+            )
         ):
             continue
-        active = next(
-            (
-                cand
-                for og, ogt in owners
-                if (cand := eligible.get((og["path"], og.get("language"), ogt["name"])))
-                is not None
-                and _head_test_proven(root, cand[0], cand[1], path, node, since=since)
-            ),
-            None,
-        )
-        if active is None:
-            continue
-        pre_fix = _parent_commit(root, fix_sha)
-        if pre_fix is None:
+        chosen = _pick_owner(root, owners, eligible, path, node, since)
+        if chosen is None or (pre_fix := _parent_commit(root, fix_sha)) is None:
             continue
         dedup = (
             pre_fix,
-            active[0]["path"],
-            active[0].get("language") or "",
+            chosen[0]["path"],
+            chosen[0].get("language") or "",
             path,
-            node,
+            chosen[2],
         )
         if dedup in seen:
             continue
         seen.add(dedup)
-        found.append(Target(path, leaf, node, files, pre_fix, active[0], active[1]))
+        found.append(
+            Target(path, leaf, chosen[2], files, pre_fix, chosen[0], chosen[1])
+        )
     return found
 
 
@@ -714,7 +707,6 @@ def regression_red_problems(
     failed_gates: Sequence[str] = (),
     *,
     shard: str | None = None,
-    ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None = None,
     all_groups: list[Group] | None = None,
     candidates: Sequence[RegressionCandidate] | None = None,
@@ -731,7 +723,6 @@ def regression_red_problems(
         groups,
         failed_gates,
         shard,
-        ran,
         installs,
         all_groups=all_groups,
         candidates=candidates,
@@ -747,6 +738,66 @@ def regression_red_problems(
     return problems
 
 
+def _load_full_cache(path: Path) -> list[RegressionCandidate] | None:
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, list):
+        return None
+    return [
+        RegressionCandidate(
+            str(p), str(leaf), str(node), frozenset(str(f) for f in files), str(sha)
+        )
+        for p, leaf, node, files, sha in raw
+    ]
+
+
+def _save_full_cache(path: Path, candidates: Sequence[RegressionCandidate]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [[c.path, c.leaf, c.node, sorted(c.files), c.fix_sha] for c in candidates]
+    path.write_text(json.dumps(rows) + "\n")
+
+
+def _full_order_candidates(
+    root: Path, point: str | None
+) -> tuple[list[RegressionCandidate] | None, str | None]:
+    if point is None or point == "HEAD":
+        return [], None
+    from branch_cache import passed, state_key
+    from plan_order import order_problem
+    from plans import plan_files
+    from project_files import keeping
+
+    held = KEPT.get("references", {}).get(("regression_targets", str(root), point))
+    key = state_key(root, point, plan_files(root))
+    full_path = key[0].with_name(key[1] + ".full") if key is not None else None
+    if isinstance(held, list):
+        cands = [c for c in held if isinstance(c, RegressionCandidate)]
+        if full_path is not None:
+            _save_full_cache(full_path, cands)
+        return cands, None
+    if full_path is not None and passed(key):
+        if (cached := _load_full_cache(full_path)) is not None:
+            return cached, None
+        try:
+            with keeping("references"):
+                order_problem(root, point)
+                loaded = KEPT.get("references", {}).get(
+                    ("regression_targets", str(root), point)
+                )
+        except ValueError as error:
+            return None, str(error)
+        cands = (
+            [c for c in loaded if isinstance(c, RegressionCandidate)]
+            if isinstance(loaded, list)
+            else []
+        )
+        _save_full_cache(full_path, cands)
+        return cands, None
+    return [], None
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -758,24 +809,24 @@ def check_regressions(
     """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
     if shard == "merge":
         return False
+    point = base or judged_point(root)
+    cands, order_err = _full_order_candidates(root, point)
+    if order_err is not None:
+        print(f"FAIL {order_err}", flush=True)
+        return True
     failed_set = set(failed_gates)
     if _lockfile_failed(groups, failed_set):
         return False
-    ran = {
-        gate_key(g, gt, None): False
-        for g, gt in _all_test_groups(groups)
-        if gate_key(g, gt, None) not in failed_set
-    }
     return bool(
         regression_red_problems(
             root,
-            base,
+            point,
             groups,
             failed_gates,
             shard=shard,
-            ran=ran,
             installs=INSTALLS,
             all_groups=_full_groups(groups),
+            candidates=cands,
             since=since,
         )
     )

@@ -4,8 +4,8 @@ import json
 import stat
 import subprocess
 import sys
-from collections.abc import Callable
-from pathlib import Path
+from collections.abc import Callable, Sequence
+from pathlib import Path, PurePosixPath
 from typing import IO, cast
 
 import plan_order
@@ -19,7 +19,35 @@ from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, ROW, plan, write
 
-RAN_ROOT = {"./tests": False}
+PY_REPORT = "coverage/tests.xml"
+
+
+def _write_py_report(
+    root: Path,
+    test_path: str,
+    names: Sequence[str],
+    *,
+    pkg: str = ".",
+    part: str | None = None,
+) -> Path:
+    mod = PurePosixPath(test_path).with_suffix("").as_posix().replace("/", ".")
+    if pkg != "." and test_path.startswith(f"{pkg}/"):
+        mod = (
+            PurePosixPath(test_path.removeprefix(f"{pkg}/"))
+            .with_suffix("")
+            .as_posix()
+            .replace("/", ".")
+        )
+    cases = "".join(f'<testcase classname="{mod}" name="{n}"/>' for n in names)
+    base_dir = (
+        root / "coverage/shards" / part / ("" if pkg == "." else pkg)
+        if part is not None
+        else root / pkg
+    )
+    out = base_dir / PY_REPORT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f"<testsuite>{cases}</testsuite>\n")
+    return out
 
 
 def _fix_plan(row: str) -> str:
@@ -37,6 +65,7 @@ def _python_group(
         "name": "tests",
         "role": "tests",
         "command": cmd or [sys.executable, "-m", "pytest"],
+        "report": {"type": "python-tests", "tests": PY_REPORT},
     }
     if part is not None:
         gate["part"] = part
@@ -120,12 +149,11 @@ def _ordered_red(
     failed_gates: list[str] | None = None,
     *,
     shard: str | None = None,
-    ran: dict[str, bool] = RAN_ROOT,
 ) -> list[str]:
     with project_files.keeping("references"):
         plan_order.order_problem(root, base)
         return regression_red.regression_red_problems(
-            root, base, groups, failed_gates or [], shard=shard, ran=ran
+            root, base, groups, failed_gates or [], shard=shard
         )
 
 
@@ -138,12 +166,15 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
         "def total(x: int) -> int:\n    return x * 2\n",
     )
     groups = [_python_group()]
-    problems = _ordered_red(repository, base, groups, ran=RAN_ROOT)
+    rep = _write_py_report(repository, "tests/test_calc.py", ["test_tax"])
+    problems = _ordered_red(repository, base, groups)
     assert problems == [
         f"`tests/test_calc.py::test_tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
-    assert (
-        _ordered_red(repository, base, groups, ["./tests"], ran={"./tests": True}) == []
+    assert _ordered_red(repository, base, groups, ["./tests"]) == []
+    _write_py_report(repository, "tests/test_calc.py", ["test_tax"], part="1")
+    (repository / "coverage/shards/1/shard-files.txt").write_text(
+        "tests/test_calc.py\n"
     )
     assert (
         _ordered_red(
@@ -152,12 +183,13 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
             [_python_group(part="1")],
             ["./tests@shard"],
             shard="1",
-            ran={"./tests@shard": True},
         )
         == []
     )
-    assert _ordered_red(repository, base, groups, ran={}) == []
-    assert _ordered_red(repository, base, groups, ran={"./tests@related": False}) == []
+    rep.unlink()
+    assert _ordered_red(repository, base, groups) == []
+    _write_py_report(repository, "tests/test_calc.py", ["test_other"])
+    assert _ordered_red(repository, base, groups) == []
     nested = [_python_group("."), _python_group("sub")]
     write(
         repository,
@@ -177,16 +209,8 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     commit(repository, "sub test")
     write(repository, "sub/src/m.py", "V = 1\n")
     commit(repository, "sub fix")
-    assert (
-        _ordered_red(
-            repository,
-            sub_base,
-            nested,
-            ["sub/tests"],
-            ran={"./tests": False, "sub/tests": True},
-        )
-        == []
-    )
+    _write_py_report(repository, "sub/tests/test_m.py", ["test_v"], pkg="sub")
+    assert _ordered_red(repository, sub_base, nested, ["sub/tests"]) == []
     assert len(_worktrees(repository)) == 1
 
     git(repository, "switch", "-q", "-c", "param-cases", base)
@@ -207,9 +231,12 @@ def test_a_regression_test_that_passes_on_the_pre_fix_tree_fails(
     param_pre = commit(repository, "param test")
     write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x * 2\n")
     commit(repository, "param fix")
+    _write_py_report(
+        repository, "tests/test_calc.py", ["test_total[zero]", "test_total[positive]"]
+    )
     ran_cmds: list[list[str]] = []
     _wrap_run_in_group(monkeypatch, lambda cmd, _cwd: ran_cmds.append(cmd))
-    param_problems = _ordered_red(repository, base, groups, ran=RAN_ROOT)
+    param_problems = _ordered_red(repository, base, groups)
     assert param_problems == [
         f"`tests/test_calc.py::test_total` passes on the code before the fix at `{param_pre[:12]}`; it does not reproduce the bug."
     ]
@@ -287,13 +314,12 @@ def test_a_regression_test_that_fails_before_and_passes_after_passes(
         return real_history(root, point, paths)
 
     monkeypatch.setattr(plan_order, "read_history", counted_history)
+    _write_py_report(repository, "tests/test_calc.py", ["test_tax"])
     with project_files.keeping("references"):
         plan_order.order_problem(repository, base)
         assert len(reads) == 1
         assert (
-            regression_red.regression_red_problems(
-                repository, base, [_python_group()], ran=RAN_ROOT
-            )
+            regression_red.regression_red_problems(repository, base, [_python_group()])
             == []
         )
         assert len(reads) == 1
@@ -322,7 +348,8 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
     commit(repository, "failing helper test")
     write(repository, "tests/helper.py", "def value() -> int:\n    return 1\n")
     commit(repository, "fix helper")
-    assert _ordered_red(repository, base2, [_python_group()], ran=RAN_ROOT) == []
+    _write_py_report(repository, "tests/test_helper.py", ["test_helper_value"])
+    assert _ordered_red(repository, base2, [_python_group()]) == []
 
     fake_pytest = repository.parent / "pytest"
     fake_pytest.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
@@ -333,7 +360,7 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
         "hard-eng.gates.json",
         json.dumps({"packages": bad_runner, "shared": []}),
     )
-    incomplete = _ordered_red(repository, base2, bad_runner, ran=RAN_ROOT)
+    incomplete = _ordered_red(repository, base2, bad_runner)
     assert len(incomplete) == 1 and "did not run and fail" in incomplete[0]
 
     write(
@@ -347,7 +374,7 @@ def _assert_helper_and_runner_failures(repository: Path, base: str) -> None:
         "from nonexistent_module_xyz import nope\ndef test_helper_value() -> None:\n    assert nope\n",
     )
     commit(repository, "broken collection import")
-    coll = _ordered_red(repository, base2, [_python_group()], ran=RAN_ROOT)
+    coll = _ordered_red(repository, base2, [_python_group()])
     assert len(coll) == 1 and "did not run and fail" in coll[0]
     assert len(_worktrees(repository)) == 1
 
@@ -631,7 +658,12 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
                 "checks": [
                     cast(
                         Gate,
-                        {"name": "tests", "role": "tests", "command": ["bun", "test"]},
+                        {
+                            "name": "tests",
+                            "role": "tests",
+                            "command": ["bun", "test"],
+                            "report": {"type": "lcov-tests", "tests": "bun.xml"},
+                        },
                     )
                 ],
             },
@@ -642,7 +674,11 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "hard-eng.gates.json",
         json.dumps({"packages": groups, "shared": []}),
     )
-    assert _ordered_red(repository, base, groups, ran=RAN_ROOT) == [
+    (repository / "bun.xml").write_text(
+        '<testsuite file="tests/calc.test.ts">'
+        '<testcase name="adds tax" classname="cart" file="tests/calc.test.ts"/></testsuite>\n'
+    )
+    assert _ordered_red(repository, base, groups) == [
         f"`tests/calc.test.ts::cart > adds tax` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
     write(
@@ -655,7 +691,7 @@ def test_a_bun_regression_test_is_checked_on_the_pre_fix_tree(
         "});\n",
     )
     commit(repository, "real bun workspace regression test")
-    assert _ordered_red(repository, base, groups, ran=RAN_ROOT) == []
+    assert _ordered_red(repository, base, groups) == []
     assert len(_worktrees(repository)) == 1
 
 
@@ -859,13 +895,10 @@ def test_a_pin_row_triggers_no_pre_fix_red_run(
     write(repository, "src/calc.py", "def total(x: int) -> int:\n    return int(x)\n")
     commit(repository, "refactor")
 
+    _write_py_report(repository, "tests/test_calc.py", ["test_pin"])
+
     def forbidden(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("Pin rows must not create a worktree or run tests")
 
     monkeypatch.setattr(regression_red, "_run_group", forbidden)
-    assert (
-        regression_red.regression_red_problems(
-            repository, base, [_python_group()], ran=RAN_ROOT
-        )
-        == []
-    )
+    assert _ordered_red(repository, base, [_python_group()]) == []

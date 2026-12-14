@@ -453,6 +453,19 @@ def prepare_swiftpm(root_pkg: Path, work_pkg: Path, pkg_arg: str | None) -> None
         shutil.copy2(src_res_file, dst_res_file)
 
 
+def xcode_bundle_arg(
+    cmd: list[str], segments: Callable[[list[str]], list[list[str]]]
+) -> str | None:
+    """Return the `-resultBundlePath` value from an `xcodebuild` gate command, if any."""
+    for seg in segments(cmd):
+        if not any(Path(tok).name == "xcodebuild" for tok in seg):
+            continue
+        for i, tok in enumerate(seg):
+            if tok == "-resultBundlePath" and i + 1 < len(seg):
+                return seg[i + 1]
+    return None
+
+
 def swift_package_rel(
     gate: Gate, segments: Callable[[list[str]], list[list[str]]]
 ) -> str | None:
@@ -518,23 +531,12 @@ def swift_command(
             if cls is not None
             else rf"(^|\.|/){re.escape(test_name)}(\(\))?$"
         )
-    offline: list[str] = []
-    if "--skip-update" not in swift_seg:
-        offline.append("--skip-update")
-    if not (
-        {
-            "--disable-automatic-resolution",
-            "--only-use-versions-from-resolved-file",
-            "--force-resolved-versions",
-        }
-        & set(swift_seg)
-    ):
-        offline.append("--disable-automatic-resolution")
     return [
         *managed_command(["swift"], root_pkg),
         "test",
         *pkg_flags,
-        *offline,
+        "--skip-update",
+        "--disable-automatic-resolution",
         "--filter",
         flt,
     ]

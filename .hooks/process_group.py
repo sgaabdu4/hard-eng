@@ -6,7 +6,6 @@ import os
 import re
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -526,12 +525,14 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        skip = os.getenv("HARD_ENG_PUSH_REF") or quick or static or gate
-        narrow = any(a.startswith(tuple(NARROW_FLAGS.split())) for a in sys.argv[1:])
-        if not (skip or shard == "merge" or STOPPED.is_set() or narrow):
-            from regression_red import check_regressions as _red
+        skip = quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")
+        if not (skip or shard == "merge" or STOPPED.is_set()):
+            import sys
 
-            failed |= _red(root, base, groups, failed_gates, shard, started)
+            if not any(a.startswith(tuple(NARROW_FLAGS.split())) for a in sys.argv[1:]):
+                from regression_red import check_regressions as _red
+
+                failed |= _red(root, base, groups, failed_gates, shard, started)
     failed |= not quick and ci_duties(root, base)
     if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])
