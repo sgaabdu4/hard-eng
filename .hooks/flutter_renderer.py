@@ -44,3 +44,11 @@ def impeller_findings(root: Path, names: Iterable[str]) -> list[str]:
             for hit in pattern.finditer(code)
         ]
     return found
+
+
+def impeller_check(root: Path, names: Iterable[str]) -> None:
+    if found := impeller_findings(root, names):
+        raise ValueError(
+            "HE-UI-SOURCE: A Flutter app keeps the Impeller renderer on; "
+            "remove the opt-out. " + "; ".join(found)
+        )
