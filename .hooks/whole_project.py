@@ -580,6 +580,14 @@ def workflow_kinds(
             and "schedule" in text
             and "hard-eng.py" in text
             and "nightly-e2e" in text
+            and (
+                "file-issues" in text
+                or (
+                    "cors-check" in text
+                    and "--responses" not in text
+                    and "--url" not in text
+                )
+            )
         ):
             has_nightly = True
     if has_nightly and (workflows or (NIGHTLY_CONFIGS and root in NIGHTLY_CONFIGS)):

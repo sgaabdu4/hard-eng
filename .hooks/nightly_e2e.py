@@ -22,6 +22,7 @@ DEFAULT_SCHEDULE = "0 3 * * *"
 DEFAULT_LABEL = "nightly-e2e"
 DEFAULT_MAX_ISSUES_PER_RUN = 5
 MAX_CORS_PROBES = 10
+MAX_ISSUE_PAGES = 5
 CORS_PROBE_TIMEOUT = 10.0
 DEFAULT_WORKFLOW = ".github/workflows/nightly-e2e.yml"
 
@@ -32,7 +33,7 @@ INFRA_KINDS = frozenset(
 )
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 EXTRA_QUERY_KEYS = secret_text.URL_CREDENTIAL_PARAM_KEYS | frozenset(
-    {"key", "auth", "code", "session", "email", "phone"}
+    {"key", "auth", "code", "session", "email", "phone", "token_hash"}
 )
 ACAO = "access-control-allow-origin"
 CORS_HEADERS = (
@@ -52,16 +53,16 @@ JWT_CANDIDATE_RE = re.compile(
     r"\b[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*\b"
 )
 HOME_PATH_RE = re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s'\"`,;)]+")
-URL_IN_TEXT_RE = re.compile(
-    r"https?://(?:\[[0-9a-fA-F:.]+\](?:\[redacted[^\]]*\]|[^\s'\"<>)\]])*|(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+)"
-)
+URL_TEXT_PART = r"(?:\[redacted[^\]]*\]|\[[A-Za-z0-9_-]*\]|[^\s'\"<>)\]])"
+URL_IN_TEXT_RE = re.compile(rf"https?://(?:\[[0-9a-fA-F:.]+\])?{URL_TEXT_PART}*")
 REL_URL_QUERY_RE = re.compile(
-    r"(?<![A-Za-z0-9:/])/(?:\[redacted[^\]]*\]|[A-Za-z0-9._~/%-])+\?(?:\[redacted[^\]]*\]|[^\s'\"<>)\]])+"
+    rf"(?<![A-Za-z0-9:/])/(?:\[redacted[^\]]*\]|[A-Za-z0-9._~/%-])+\?{URL_TEXT_PART}+"
 )
 SENSITIVE_PATH_SEG_RE = re.compile(
     r"(?i)(/(?:reset(?:-?password)?|password-?reset|verify(?:-?email)?|confirm(?:-?email)?|magic-?link|invite|invitations?|activate|activation|auth/callback|oauth/callback|unsubscribe|token|tokens|session|sessions)/)((?:\[redacted-secret\]|[^?#\s'\"<>)\]])+)"
 )
 STATIC_VERSION_SEG_RE = re.compile(r"^[a-z]{1,12}(?:-[a-z]{1,12})*[0-9]$")
+PROVIDER_SLUG_RE = re.compile(r"[a-z]{2,12}(?:-[a-z][a-z0-9]{0,11})+")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 CMD_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 KIND_SEP_RE = re.compile(r"[\s_]+")
@@ -77,6 +78,9 @@ JSON_SECRET_KEY = (
 JSON_DQ_VAL = r'(?:\\.|[^"\\\r\n])*'
 JSON_SQ_VAL = r"(?:\\.|[^'\\\r\n])*"
 ESC_JSON_BODY = r'(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n]|[^"\\\r\n])*'
+ADDRESS_OBJECT_RE = re.compile(
+    r'"(?:street|shipping|billing)[_-]?address"\s*:\s*(?=[{\[])', re.IGNORECASE
+)
 
 
 def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
@@ -109,6 +113,10 @@ def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
                     re.compile(
                         rf"(?i)({q}value{q}\s*:\s*{q}){v}({q}\s*,\s*{q}name{q}\s*:\s*{q}{k}{q})"
                     ),
+                    r"\1[redacted-secret]\2",
+                ),
+                (
+                    re.compile(rf"(?i)(\[\s*{q}{k}{q}\s*,\s*{q}){v}({q}\s*\])"),
                     r"\1[redacted-secret]\2",
                 ),
             )
@@ -378,6 +386,10 @@ def _config_lists(
         for p in cmd
     ):
         raise ValueError("nightly_e2e.command: list of nonempty strings required")
+    if any("${{" in p for p in cmd):
+        raise ValueError(
+            "nightly_e2e.command: literal arguments required (GitHub expressions forbidden)"
+        )
     if not isinstance(cors, list):
         raise TypeError("nightly_e2e.cors_error_endpoints must be a list")
     if len(cors) > MAX_CORS_PROBES:
@@ -391,10 +403,10 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
     """Validate optional `nightly_e2e` block in hard-eng.gates.json; None when disabled."""
     if not isinstance(raw, dict):
         raise TypeError("nightly_e2e must be a JSON object")
-    if bad := sorted(set(raw) - set(NightlyConfig.__annotations__)):
-        raise ValueError(f"nightly_e2e has unknown key {bad[0]!r}")
     if not _flag(raw, "enabled", True):
         return None
+    if bad := sorted(set(raw) - set(NightlyConfig.__annotations__)):
+        raise ValueError(f"nightly_e2e has unknown key {bad[0]!r}")
     import nightly_e2e_workflow as nwf
 
     fields = _text(raw.get("schedule", DEFAULT_SCHEDULE), "schedule").split()
@@ -434,7 +446,6 @@ def validate_nightly_config(raw: object) -> NightlyConfig | None:
 
 
 def sync_nightly(root: Path, raw: object) -> NightlyConfig | None:
-    """Validate and sync `root` in `project_files.NIGHTLY_CONFIGS`."""
     from project_files import NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
 
     cfg = validate_nightly_config(raw)
@@ -445,7 +456,6 @@ def sync_nightly(root: Path, raw: object) -> NightlyConfig | None:
 
 
 def load_nightly_config(root: Path) -> NightlyConfig | None:
-    """Read and validate `nightly_e2e` from hard-eng.gates.json; None when absent or disabled."""
     if not (path := root / "hard-eng.gates.json").is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -456,11 +466,12 @@ def load_nightly_config(root: Path) -> NightlyConfig | None:
     )
 
 
-def _is_token_segment(seg: str) -> bool:
+def _is_token_segment(seg: str, provider: bool) -> bool:
     if (
         not seg
         or seg == "[redacted-secret]"
         or (len(seg) < 20 and STATIC_VERSION_SEG_RE.fullmatch(seg))
+        or (provider and len(seg) <= 24 and PROVIDER_SLUG_RE.fullmatch(seg))
     ):
         return False
     return (
@@ -472,9 +483,10 @@ def _is_token_segment(seg: str) -> bool:
 
 def _scrub_sensitive_path(m: re.Match[str]) -> str:
     prefix, tail = m.group(1), m.group(2)
+    callback = prefix.lower().endswith(("auth/callback/", "oauth/callback/"))
     cleaned = [
-        "[redacted-secret]" if _is_token_segment(seg) else seg
-        for seg in tail.split("/")
+        "[redacted-secret]" if _is_token_segment(seg, callback and i == 0) else seg
+        for i, seg in enumerate(tail.split("/"))
     ]
     return prefix + "/".join(cleaned)
 
@@ -484,8 +496,26 @@ def _has_credential_path(path: str) -> bool:
     return SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, decoded) != decoded
 
 
+def _scrub_addresses(text: str) -> str:
+    if not ADDRESS_OBJECT_RE.search(text):
+        return text
+    decoder, cursor = json.JSONDecoder(), 0
+    parts: list[str] = []
+    for match in ADDRESS_OBJECT_RE.finditer(text):
+        if (start := match.end()) < cursor:
+            continue
+        try:
+            _, end = decoder.raw_decode(text, start)
+        except ValueError:
+            continue
+        parts.extend((text[cursor:start], '"[redacted-secret]"'))
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _scrub_plain(text: str) -> str:
-    text = SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, text)
+    text = _scrub_addresses(SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, text))
     for pat, repl in JSON_SCRUB_SUBS:
         text = pat.sub(repl, text)
     for pat in SECRET_PATS:
@@ -520,7 +550,6 @@ def _scrub_query(query: str, depth: int) -> str:
 
 
 def scrub_url(url: str, *, _depth: int = 0) -> str:
-    """Strip userinfo, webhooks, sensitive query values, nested URLs, and decoded path secrets/PII."""
     if not (s := url.strip()):
         return ""
     if secret_text.SECRET_WEBHOOK_URL_RE.search(s):
@@ -545,7 +574,6 @@ def scrub_url(url: str, *, _depth: int = 0) -> str:
 
 
 def scrub_text(text: str) -> str:
-    """Remove secrets, URL credentials, relative query tokens, webhooks, emails, phones, and home paths."""
     out = URL_IN_TEXT_RE.sub(lambda m: scrub_url(m[0]), text)
     out = REL_URL_QUERY_RE.sub(lambda m: scrub_url(m[0]), out)
     return _scrub_plain(out)
@@ -625,7 +653,6 @@ def _clip(text: str, limit: int) -> str:
 
 
 def format_issue_body(f: Finding) -> str:
-    """Format a scrubbed, bounded, plain-English issue body for a confirmed finding."""
     lines = [
         f"Fingerprint: {failure_fingerprint(f.route, f.kind)}",
         f"Route: {normalize_route(f.route)}",
@@ -663,7 +690,6 @@ def plan_issue_filings(
     max_new: int = DEFAULT_MAX_ISSUES_PER_RUN,
     already_sent: int = 0,
 ) -> FilingPlan:
-    """Deduplicate confirmed findings against open issues and enforce HE-SEND-LIMIT cap."""
     existing = {fp: issue.number for issue in open_issues for fp in issue.fingerprints}
     budget, seen = max(0, max_new - max(0, already_sent)), set()
     to_file: list[tuple[str, Finding]] = []
@@ -681,18 +707,6 @@ def plan_issue_filings(
     return FilingPlan(to_file, skipped, deferred)
 
 
-def _flatten_gh_items(raw_json: str) -> list[dict[object, object]]:
-    parsed: object = json.loads(raw_json) if raw_json.strip() else []
-    if not isinstance(parsed, list) or not all(isinstance(p, list) for p in parsed):
-        raise TypeError("GitHub paginated issue listing must return a list of pages")
-    return [
-        row
-        for page in parsed
-        for row in page
-        if isinstance(row, dict) and "pull_request" not in row
-    ]
-
-
 def _gh_issue_items(
     root: Path, label: str | None, *, include_closed: bool, since: str = ""
 ) -> list[dict[object, object]]:
@@ -702,11 +716,25 @@ def _gh_issue_items(
     lbl = f"&labels={urlparse.quote(label, safe='')}" if label else ""
     extra = f"&since={since}" if since else ""
     ep = f"repos/{{owner}}/{{repo}}/issues?state={state}{lbl}{extra}&per_page=100"
-    return _flatten_gh_items(gh(root, "api", "--paginate", "--slurp", ep))
+    items: list[dict[object, object]] = []
+    for page in range(1, MAX_ISSUE_PAGES + 1):
+        headers, _, body = gh(root, "api", "--include", f"{ep}&page={page}").partition(
+            "\n\n"
+        )
+        rows: object = json.loads(body)
+        if not isinstance(rows, list):
+            raise TypeError("GitHub issue listing must return a JSON list")
+        items.extend(
+            row for row in rows if isinstance(row, dict) and "pull_request" not in row
+        )
+        if not re.search(
+            r'^link:.*\brel="next"', headers, re.IGNORECASE | re.MULTILINE
+        ):
+            return items
+    raise ValueError("Nightly E2E issue lookup exceeded the GitHub page budget")
 
 
 def list_open_nightly_issues(root: Path, label: str = DEFAULT_LABEL) -> list[OpenIssue]:
-    """Query all open GitHub issues carrying `label` (paginated)."""
     return [
         OpenIssue(
             cast(int, num),
@@ -732,7 +760,6 @@ def _count_sent_today(root: Path) -> int:
 
 
 def create_nightly_issue(root: Path, label: str, title: str, body: str) -> str:
-    """Create one labeled GitHub issue passing the body on stdin and return its URL."""
     from shipping import _GH_TIMEOUT, ShippingError
 
     cmd = [
@@ -780,7 +807,6 @@ def _ensure_gh_label(root: Path, label: str) -> None:
 def file_nightly_issues(
     root: Path, config: NightlyConfig, confirmed: Sequence[Finding]
 ) -> FilingResult:
-    """Deduplicate by fingerprint, enforce label-independent daily HE-SEND-LIMIT cap, and file."""
     if not confirmed:
         return FilingResult([], [], [])
     from shipping import ShippingError
@@ -832,7 +858,6 @@ def evaluate_cors_response(
     serves_cors: bool = True,
     route: str | None = None,
 ) -> Finding | None:
-    """Fail when a 4xx/429/5xx response on a CORS endpoint lacks a valid exact Access-Control-Allow-Origin."""
     if not serves_cors or not (400 <= status <= 599):
         return None
     pairs = _header_pairs(headers)
@@ -887,7 +912,6 @@ def probe_cors_error_endpoint(
     opener: HttpOpener | None = None,
     timeout: float = CORS_PROBE_TIMEOUT,
 ) -> Finding | None:
-    """Probe one configured read-only endpoint at the staging host boundary for CORS on error responses."""
     path = _route_path(spec["path"], "cors_error_endpoints[].path")
     origin, url = _origin_of(spec["origin"]), base_url.rstrip("/") + path
     if _origin_of(url) != _origin_of(base_url):
@@ -964,7 +988,6 @@ def _first_err_line(err: BaseException) -> str:
 
 
 def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
-    """Return a concise SessionStart notice listing open nightly-E2E issue numbers only."""
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)

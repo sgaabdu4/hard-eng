@@ -21,7 +21,7 @@ PLAN_CLOSES_RE = re.compile(
     r"(?im)^(?:\s*[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
 )
 NEGATED_CLOSE_RE = re.compile(
-    r"(?i)(?:\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\b[^.;:!?\n,(—–]*$|\b(?:partially|partly|partial|incomplete(?:ly)?|towards?)\s+$)"
+    r"(?i)(?:\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\b[^.;:!?\n,(—–]*$|\b(?:partially|partly|partial|incomplete(?:ly)?|towards?)\s+$|^\s*wip\b\s*[:–—-]?\s*$)"
 )
 TRAILING_PARTIAL_RE = re.compile(
     r"(?i)^\s*(?:[([\-—–,:]+\s*)?(?:partially|partly|partial|incomplete(?:ly)?|unfinished|wip|not\s+(?:yet\s+)?(?:complete|done|fixed|finished|resolved))\b"

@@ -285,16 +285,16 @@ def _assert_round6_workflow_guards(root: Path, cfg: object, wf: str) -> None:
         (
             typed,
             wf.replace(
-                "    timeout-minutes: 30\n",
-                "    timeout-minutes: 30\n    if: false\n",
+                "    timeout-minutes: 35\n",
+                "    timeout-minutes: 35\n    if: false\n",
             ),
             "if",
         ),
         (
             typed,
             wf.replace(
-                "    timeout-minutes: 30\n",
-                "    timeout-minutes: 30\n    continue-on-error: ${{ vars.SOFT == 'true' }}\n",
+                "    timeout-minutes: 35\n",
+                "    timeout-minutes: 35\n    continue-on-error: ${{ vars.SOFT == 'true' }}\n",
             ),
             "continue-on-error",
         ),

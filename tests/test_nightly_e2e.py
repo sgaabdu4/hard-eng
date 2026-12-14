@@ -87,8 +87,11 @@ def _write_stub_forge(
         '    if "labels=" in ep:\n'
         '        want = ep.split("labels=", 1)[1].split("&", 1)[0]\n'
         '        ps = [[i for i in p if want in i.get("labels", [want])] for p in ps]\n'
-        '    if "--slurp" not in argv: raise SystemExit(1)\n'
-        "    print(json.dumps(ps)); raise SystemExit(0)\n"
+        '    if "--include" not in argv: raise SystemExit(1)\n'
+        '    page = int(ep.rsplit("&page=", 1)[1])\n'
+        '    print("HTTP/2.0 200 OK")\n'
+        "    if page < len(ps): print('Link: <https://example.test/next>; rel=\"next\"')\n"
+        "    print(); print(json.dumps(ps[page - 1] if page <= len(ps) else [])); raise SystemExit(0)\n"
         'if argv[:2] == ["issue", "create"]:\n'
         '    lbl = argv[argv.index("--label") + 1] if "--label" in argv else ""\n'
         '    if req_lbl and lbl not in json.loads(lp.read_text()): print("no label", file=sys.stderr); raise SystemExit(1)\n'
