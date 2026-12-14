@@ -32,6 +32,34 @@ DELIVER_COMMANDS = frozenset(
 )
 
 
+def add_nightly_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    nightly = add_parser(
+        "nightly-e2e",
+        help="Render or validate the opt-in nightly E2E workflow, check CORS on error responses, or file deduplicated issues",
+    )
+    nightly.add_argument(
+        "action",
+        choices=("render-workflow", "validate-workflow", "cors-check", "file-issues"),
+    )
+    nightly.add_argument(
+        "--write", action="store_true", help="Write the rendered workflow file"
+    )
+    nightly.add_argument(
+        "--findings",
+        nargs="+",
+        type=Path,
+        help="Findings JSON file(s) to filter and file",
+    )
+    nightly.add_argument(
+        "--responses",
+        type=Path,
+        help="Recorded HTTP responses JSON for offline CORS error checks",
+    )
+    nightly.add_argument("--url", help="Target URL for cors-check")
+    nightly.add_argument("--origin", help="Request Origin header for cors-check")
+    nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
+
+
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     add_parser(
@@ -151,31 +179,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
-    nightly = add_parser(
-        "nightly-e2e",
-        help="Render or validate the opt-in nightly E2E workflow, check CORS on error responses, or file deduplicated issues",
-    )
-    nightly.add_argument(
-        "action",
-        choices=("render-workflow", "validate-workflow", "cors-check", "file-issues"),
-    )
-    nightly.add_argument(
-        "--write", action="store_true", help="Write the rendered workflow file"
-    )
-    nightly.add_argument(
-        "--findings",
-        nargs="+",
-        type=Path,
-        help="Findings JSON file(s) to filter and file",
-    )
-    nightly.add_argument(
-        "--responses",
-        type=Path,
-        help="Recorded HTTP responses JSON for offline CORS error checks",
-    )
-    nightly.add_argument("--url", help="Target URL for cors-check")
-    nightly.add_argument("--origin", help="Request Origin header for cors-check")
-    nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
+    add_nightly_command(add_parser)
     shipping = add_parser(
         "ship", help="Verify PR delivery or perform guarded shipping actions"
     )
