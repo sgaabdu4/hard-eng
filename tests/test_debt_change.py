@@ -332,9 +332,9 @@ def test_an_unproven_update_names_its_own_step(
     monkeypatch.setattr(update, "update_wrote", unproven)
     if cause == "network":
         with pytest.raises(ValueError, match="when GitHub answers"):
-            debt.sole_update(target, base)
+            debt_change.first_record_kind(target, base)
         return
-    assert not debt.sole_update(target, base)
+    assert debt_change.first_record_kind(target, base) != "sole"
     told = capfd.readouterr().err
     assert "is not older than" in told
     assert "when GitHub answers" not in told
@@ -650,7 +650,7 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
         assert debt.judged_update(project, main) is True
         _, refused = debt.checked_rules(project, main, False, False, None)
         assert refused == []
-        assert debt.sole_update(project, main) is False
+        assert debt_change.first_record_kind(project, main) == "env"
     assert diff_calls == 1
     assert load_spy.call_count == 1
     assert env_spy.call_count == 1

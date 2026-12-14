@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import debt
+import debt_change
 import pytest
 import update
 from conftest import commit, git
@@ -86,7 +87,7 @@ def test_a_project_file_that_only_drops_deleted_paths_is_part_of_the_update(
         (target / NOTES).write_text("An unrelated edit.\n")
     recorded(target, 2, 2, 0)
     commit(target, "Update Hard Eng")
-    assert debt.sole_update(target, base) is alone
+    assert (debt_change.first_record_kind(target, base) == "sole") is alone
     for full in (False, True):
         if alone:
             debt.require_shrink(target, base, full=full)

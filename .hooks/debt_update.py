@@ -14,6 +14,7 @@ from debt import (
     conflicted,
     growth,
     load_record,
+    resolved_update_base,
 )
 from gate_config import (
     DEBT_FILE,
@@ -74,8 +75,6 @@ def update_run(
 
     current = None if conflicted(root) else load_record(root)
     waiting = current is not None and current.pending
-    from debt_change import resolved_update_base
-
     base = (
         resolved_update_base(root, judged)[0] if judged else default_branch_point(root)
     )
@@ -379,11 +378,7 @@ def judge_update(
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, gate_keys
-    from debt_change import (
-        env_update_problems,
-        first_record_kind,
-        resolved_update_base,
-    )
+    from debt_change import env_update_problems, first_record_kind
 
     base = resolved_update_base(root, base)[0]
     failed = found[0] | (

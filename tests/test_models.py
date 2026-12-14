@@ -340,6 +340,8 @@ def test_failed_git_read_on_trusted_base_fails_closed(
         *,
         cwd: Path | None = None,
         capture_output: bool = False,
+        stdout: int | None = None,
+        stderr: int | None = None,
         text: bool = False,
         check: bool = False,
     ) -> subprocess.CompletedProcess[str]:
@@ -347,12 +349,10 @@ def test_failed_git_read_on_trusted_base_fails_closed(
             return subprocess.CompletedProcess(
                 args, 128, stdout="", stderr="fatal: missing promisor object"
             )
+        if capture_output:
+            stdout = stderr = subprocess.PIPE
         return real_run(
-            args,
-            cwd=cwd,
-            capture_output=capture_output,
-            text=text,
-            check=check,
+            args, cwd=cwd, stdout=stdout, stderr=stderr, text=text, check=check
         )
 
     monkeypatch.setattr(models.subprocess, "run", fail_show)
