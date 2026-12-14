@@ -314,6 +314,60 @@ def _resolve_expr(
     return val
 
 
+def _find_top_colon(masked: str, start: int, end: int) -> int:
+    depth = 0
+    for idx in range(start, end):
+        ch = masked[idx]
+        depth += (ch in OPENERS) - (ch in CLOSERS)
+        if ch == ":" and depth == 0:
+            return idx
+    return -1
+
+
+def _parse_object_entry(
+    masked: str,
+    comment_blanked: str,
+    span: tuple[int, int],
+    values: dict[str, list[tuple[int, int, JsValue]]],
+    props: dict[str, JsValue],
+) -> None:
+    es, pos = span
+    if masked[es : es + 3] == "...":
+        spread = masked[es + 3 : pos].strip()
+        if MEMBER_EXPR.fullmatch(spread) and isinstance(
+            base := _resolve_expr(spread, es, values), dict
+        ):
+            props.update(base)
+        return
+    colon = _find_top_colon(masked, es, pos)
+    if colon < 0:
+        shorthand = masked[es:pos].strip()
+        if (
+            IDENT_AT.fullmatch(shorthand)
+            and (resolved := _lookup_binding(values, shorthand, es)) is not None
+        ):
+            props[shorthand] = resolved
+        return
+    raw_key = comment_blanked[es:colon].strip()
+    key = (
+        _read_quoted(comment_blanked, es)
+        if raw_key[:1] in "'\""
+        else raw_key
+        if IDENT_AT.fullmatch(raw_key)
+        else ""
+    )
+    if (
+        key
+        and (
+            val := _eval_rhs_value(
+                masked, comment_blanked, _skip_ws(masked, colon + 1), values
+            )
+        )
+        is not None
+    ):
+        props[key] = val
+
+
 def _parse_object_props(
     masked: str,
     comment_blanked: str,
@@ -328,48 +382,11 @@ def _parse_object_props(
         ch = masked[pos] if pos < close else ","
         if pos < close:
             depth += (ch in OPENERS) - (ch in CLOSERS)
-        if depth != 0 or ch != ",":
-            continue
-        es = _skip_ws(masked, entry_start)
-        entry_start = pos + 1
-        if es >= pos:
-            continue
-        if masked[es : es + 3] == "...":
-            spread = masked[es + 3 : pos].strip()
-            if MEMBER_EXPR.fullmatch(spread) and isinstance(
-                base := _resolve_expr(spread, es, values), dict
-            ):
-                props.update(base)
-            continue
-        colon, d = -1, 0
-        for idx in range(es, pos):
-            c = masked[idx]
-            d += (c in OPENERS) - (c in CLOSERS)
-            if c == ":" and d == 0:
-                colon = idx
-                break
-        if colon < 0:
-            shorthand = masked[es:pos].strip()
-            if (
-                IDENT_AT.fullmatch(shorthand)
-                and (resolved := _lookup_binding(values, shorthand, es)) is not None
-            ):
-                props[shorthand] = resolved
-            continue
-        raw_key = comment_blanked[es:colon].strip()
-        key = (
-            _read_quoted(comment_blanked, es)
-            if raw_key[:1] in "'\""
-            else raw_key
-            if IDENT_AT.fullmatch(raw_key)
-            else ""
-        )
-        if key:
-            val_pos = _skip_ws(masked, colon + 1)
-            if (
-                val := _eval_rhs_value(masked, comment_blanked, val_pos, values)
-            ) is not None:
-                props[key] = val
+        if depth == 0 and ch == ",":
+            es = _skip_ws(masked, entry_start)
+            entry_start = pos + 1
+            if es < pos:
+                _parse_object_entry(masked, comment_blanked, (es, pos), values, props)
     return props
 
 
@@ -423,6 +440,26 @@ def _add_dollar_param_bindings(
                     dollars.setdefault(name, []).append((start, end, False))
 
 
+def _add_dollar_import_and_func_bindings(
+    text: str,
+    masked: str,
+    scopes: list[tuple[int, int]],
+    dollars: dict[str, list[tuple[int, int, bool]]],
+) -> None:
+    full = (0, len(text))
+    for match in IMPORT_FROM.finditer(masked):
+        is_ui = bool(UI_DOLLAR_MODULES.match(_read_quoted(text, match.end() - 1)))
+        for name in _import_names(match[1]):
+            if name in ("$", "$$"):
+                dollars.setdefault(name, []).append((*full, is_ui))
+    for match in FUNC_DOLLAR.finditer(masked):
+        if not DECLARE_BEFORE.search(masked, max(0, match.start() - 24), match.start()):
+            dollars.setdefault(match[1], []).append(
+                (*_enclosing_scope(scopes, match.start()), False)
+            )
+    _add_dollar_param_bindings(masked, dollars)
+
+
 def _collect_dollar_bindings(
     text: str,
     masked: str,
@@ -432,21 +469,8 @@ def _collect_dollar_bindings(
 ) -> dict[str, list[tuple[int, int, bool]]]:
     dollars: dict[str, list[tuple[int, int, bool]]] = {}
     sessions: dict[str, list[tuple[int, int, bool]]] = {}
-    full = (0, len(text))
     if "$" in masked:
-        for match in IMPORT_FROM.finditer(masked):
-            is_ui = bool(UI_DOLLAR_MODULES.match(_read_quoted(text, match.end() - 1)))
-            for name in _import_names(match[1]):
-                if name in ("$", "$$"):
-                    dollars.setdefault(name, []).append((*full, is_ui))
-        for match in FUNC_DOLLAR.finditer(masked):
-            if not DECLARE_BEFORE.search(
-                masked, max(0, match.start() - 24), match.start()
-            ):
-                dollars.setdefault(match[1], []).append(
-                    (*_enclosing_scope(scopes, match.start()), False)
-                )
-        _add_dollar_param_bindings(masked, dollars)
+        _add_dollar_import_and_func_bindings(text, masked, scopes, dollars)
     for keyword, decl_start, raw_pattern, destructured, _, rhs_start in decls:
         span = _decl_scope(masked, scopes, keyword, decl_start)
         if (
