@@ -826,14 +826,14 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
     head_sha = _push_update(repo, force=True)
     git(repo, "checkout", "-q", "fix/repair")
     _mock_github(monkeypatch, base_sha, head_sha)
-    import debt
-    import debt_update
+    import project_files
+    import update_gates
     from gate_config import Gate
 
     parse_calls = 0
     gates_reads = 0
-    real_table = debt_update.gate_table
-    real_git_file = debt.git_file
+    real_table = update_gates.gate_table
+    real_git_file = project_files.git_file
 
     def counted_table(text: str) -> dict[str, tuple[str, Gate]]:
         nonlocal parse_calls
@@ -846,8 +846,8 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
             gates_reads += 1
         return real_git_file(root, rev, path)
 
-    monkeypatch.setattr(debt_update, "gate_table", counted_table)
-    monkeypatch.setattr(debt, "git_file", counted_git_file)
+    monkeypatch.setattr(update_gates, "gate_table", counted_table)
+    monkeypatch.setattr(project_files, "git_file", counted_git_file)
     assert update_notices.base_blocked(repo, GH_TASK) == expected
     if expected is not None:
         assert gates_reads == 0

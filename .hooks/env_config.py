@@ -23,7 +23,6 @@ ENV_CONFIG_HEADER = (
     "fix the cause, never suppress it."
 )
 ENV_NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-SCHEMA_SUFFIX = ".schema.json"
 DEPLOYS = " deploys to the "
 HOSTED_ENVS = frozenset({"production", "staging"})
 GITLAB_GLOBALS = frozenset({"default", "include", "stages", "variables", "workflow"})
@@ -161,14 +160,9 @@ def read_env_policy(
     return True, envs, owners, None
 
 
-def _is_schema_file(name: str) -> bool:
-    base = PurePosixPath(name).name.lower()
-    return base == "schema.json" or base.endswith(SCHEMA_SUFFIX)
-
-
 def all_env_entries(root: Path, names: list[str]) -> list[str]:
     """All live tracked/untracked entries at or under `environments/` (excluding schemas)."""
-    from env_config_values import has_symlink_component
+    from env_config_values import has_symlink_component, is_schema_file
 
     found: list[str] = []
     seen: set[str] = set()
@@ -186,24 +180,12 @@ def all_env_entries(root: Path, names: list[str]) -> list[str]:
         if name in seen or not (name == ENV_DIR or name.startswith(f"{ENV_DIR}/")):
             continue
         is_link = has_symlink_component(root, name)
-        if _is_schema_file(name) and name.count("/") == 1 and not is_link:
+        if is_schema_file(name) and name.count("/") == 1 and not is_link:
             continue
         if is_link or (root / name).exists():
             found.append(name)
             seen.add(name)
     return found
-
-
-def env_json_files(names: list[str]) -> list[str]:
-    """Direct `environments/*.json` files (excluding schemas)."""
-    return sorted(
-        name
-        for name in names
-        if name.startswith(f"{ENV_DIR}/")
-        and name.count("/") == 1
-        and name.endswith(".json")
-        and not _is_schema_file(name)
-    )
 
 
 def load_env_json_file(
@@ -704,6 +686,8 @@ def _scan_env_state(
     )
     findings.extend(_deploy_findings(deployed, parsed))
     findings.extend(file_errors)
+    from env_config_values import env_json_files
+
     dotenv_envs = sorted(
         set(required)
         | set(parsed)
@@ -772,7 +756,7 @@ def companion_env_findings(
     from project_files import keep
 
     def compute_base() -> tuple[bool, list[str], list[HardcodedMatch]]:
-        from env_config_values import load_base_envs
+        from env_config_values import env_json_files, load_base_envs
 
         paths = sorted(set(env_json_files(state.all_names)) | changed_env)
         present, base_parsed = load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
@@ -854,7 +838,7 @@ def _quick_source_findings(
     changed_sources: list[str],
 ) -> list[str]:
     from env_config_scan import is_exempt_source, scan_source_findings
-    from env_config_values import flatten_json
+    from env_config_values import env_json_files, flatten_json
     from whole_project import listed_names, text_files
 
     all_names = _cached_repo_names(root, changed)
@@ -879,6 +863,17 @@ def _quick_source_findings(
     return scan_source_findings(root, all_names, texts, parsed, owners, added=added)
 
 
+def _shifted_hardcoded_hits(
+    root: Path, target: str, state: _EnvScanState, changed_env: list[str]
+) -> list[str]:
+    from env_config_scan import shifted_hardcoded_hits
+    from env_config_values import env_json_files, load_base_envs
+
+    paths = sorted(set(env_json_files(state.all_names)) | set(changed_env))
+    _, base_parsed = load_base_envs(root, target, paths, ENV_NAME_RE.fullmatch)
+    return shifted_hardcoded_hits(state.source, state.all_texts, base_parsed)
+
+
 def env_config_quick_check(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
@@ -891,13 +886,15 @@ def env_config_quick_check(
     has_shipping = read_env_policy(root, strict=False)[0]
     if not has_env_dir and not has_shipping:
         return
+    state: _EnvScanState | None = None
     if any(_is_config_path(name) for name in changed):
-        found = env_config_findings(root, stack=False)
+        state = _scan_env_state(root, None, None, False, None)
+        found = list(state.live)
     else:
         from env_config_scan import is_exempt_source
 
         changed_sources = [name for name in sorted(added) if not is_exempt_source(name)]
-        found: list[str] = (
+        found = (
             _quick_source_findings(root, added, changed, changed_sources)
             if changed_sources
             else []
@@ -905,6 +902,7 @@ def env_config_quick_check(
     if found and (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 
+        before_found = found
         found = [
             hit
             for _, hits in recorded_rules(
@@ -917,6 +915,23 @@ def env_config_quick_check(
             )
             for hit in hits
         ]
+        if state is not None and base is not None:
+            remaining = set(found)
+            if any(
+                " hard-codes " in hit and hit not in remaining for hit in before_found
+            ):
+                from debt_change import resolved_update_base
+                from env_config_values import env_json_files
+
+                if changed_env := env_json_files(sorted(changed)):
+                    target = resolved_update_base(root, base)[0]
+                    found.extend(
+                        hit
+                        for hit in _shifted_hardcoded_hits(
+                            root, target, state, changed_env
+                        )
+                        if hit not in remaining
+                    )
     if found:
         raise ValueError(
             "\n".join([ENV_CONFIG_HEADER, *(f"  {item}" for item in found)])

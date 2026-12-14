@@ -94,8 +94,8 @@ def deleted_path_edits(
     """The project files among `own` whose committed text only drops names of paths this change deletes, each with its quote pair and at most one run of commas, spaces, line breaks or newline escapes, or the start of the run after it, beside it, as the update's own removal needs."""
     import re
 
-    from debt import git_file
     from plans import _git_output
+    from project_files import git_file
 
     diff = ["diff", "--name-only", "--diff-filter=D", "--no-renames", base, "HEAD"]
     gone = set(_git_output(root, *diff, "--").splitlines()) & names

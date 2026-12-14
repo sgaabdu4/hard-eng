@@ -806,26 +806,24 @@ def maybe_installed(name: str) -> bool:
 
 def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
     """The installed revision and the revision at the base, when both are commit ids."""
-    try:
-        revision = json.loads((root / SOURCE_FILE).read_text()).get("revision")
-        previous = json.loads(
-            subprocess.check_output(
-                ["git", "show", f"{base}:{SOURCE_FILE}"],
-                cwd=root,
-                text=True,
-                stderr=subprocess.DEVNULL,
+    from project_files import keep
+
+    def read() -> tuple[str, str] | None:
+        try:
+            rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+            cmd = ["git", "show", f"{base}:{SOURCE_FILE}"]
+            raw = subprocess.check_output(
+                cmd, cwd=root, text=True, stderr=subprocess.DEVNULL
             )
-        ).get("revision")
-    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
+            prev = json.loads(raw).get("revision")
+        except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
+            return None
+        ok = isinstance(rev, str) and isinstance(prev, str)
+        if ok and COMMIT_ID.fullmatch(rev) and COMMIT_ID.fullmatch(prev):
+            return rev, prev
         return None
-    if (
-        isinstance(revision, str)
-        and isinstance(previous, str)
-        and COMMIT_ID.fullmatch(revision)
-        and COMMIT_ID.fullmatch(previous)
-    ):
-        return revision, previous
-    return None
+
+    return keep("references", ("recorded_revisions", str(root), base), read)
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:

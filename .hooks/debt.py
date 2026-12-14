@@ -1,6 +1,7 @@
 """Old findings recorded at install or update, which each later PR shrinks by a tenth of the total."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group
-from project_files import GIT_LISTING, read_project_file
+from project_files import GIT_LISTING, git_file, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
 WORD_CHARACTER = re.compile(r"\w")
@@ -370,9 +371,9 @@ def conflicted(root: Path) -> bool:
 
 
 def load_record(root: Path) -> Record | None:
-    path = root / DEBT_FILE
-    if not path.is_file():
+    if not os.path.isfile(os.path.join(root, DEBT_FILE)):
         return None
+    path = root / DEBT_FILE
     try:
         return parse(read_project_file(path, root))
     except ValueError:
@@ -716,6 +717,10 @@ def recorded_schedules(
     if before is not None and base is not None and (updating or before.pending):
         if not updating or no_change(root, base) or sole_update(root, base):
             return added_schedule(new, before)
+        from debt_change import _clean_env_fix, first_record_kind
+
+        if first_record_kind(root, base) == "env" and _clean_env_fix(root, base, new):
+            return added_schedule(new, before)
         added = sum(growth(new, before).values())
         return counted_schedules(head or new, before, True, added)[0]
     from debt_change import keeps_schedules
@@ -778,34 +783,29 @@ def updated_debt(root: Path, changes: dict[str, str]) -> None:
     changes[DEBT_FILE] = mark.text()
 
 
-def git_file(root: Path, base: str, name: str) -> str | None:
-    from plans import _git_output
-    from project_files import keep
-
-    def read() -> str | None:
-        try:
-            return _git_output(root, "show", f"{base}:{name}")
-        except subprocess.CalledProcessError:
-            return None
-
-    return keep("references", ("git_file", str(root), base, name), read)
-
-
 def sole_update(root: Path, base: str) -> bool:
     """The committed change holds only what the verified update wrote, besides the debt file, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
-    from debt_change import committed_names, update_alone
+    from debt_change import first_record_kind
 
-    names = committed_names(root, base)
-    return not names or update_alone(root, base, names)
+    return first_record_kind(root, base) == "sole"
 
 
 def judged_update(root: Path, base: str) -> bool:
-    """The change holds only a Hard Eng update, or a first-record update with `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
-    if not update_change(root, base):
-        return False
-    from debt_change import first_record_update
+    """The change holds only a Hard Eng update, or an update with non-schema `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    if update_change(root, base):
+        from debt_change import first_record_kind
 
-    return first_record_update(root, base)
+        return first_record_kind(root, base) in {"sole", "env"}
+    if not os.path.isfile(os.path.join(root, SOURCE_FILE)):
+        return False
+    from plans import default_branch_point
+
+    point = default_branch_point(root)
+    if point is None or point == base or not update_change(root, point):
+        return False
+    from debt_change import resolved_update_base
+
+    return resolved_update_base(root, base)[1]
 
 
 def counted_schedules(
@@ -923,24 +923,17 @@ def waiting_problems(
     ]
 
 
-def update_problems(
-    root: Path, base: str, current: Record, before: Record, full: bool
+def _shrink_at_base(
+    root: Path, base: str | None, current: Record, full: bool
 ) -> list[str]:
-    """A change that carries a Hard Eng update keeps each schedule and starts one for its lines; with other work in it, the full check counts it once, as `adopt` does."""
-    added = sum(growth(current, before).values())
-    if not sole_update(root, base):
-        from debt_change import unchanged_growth
+    from debt_change import received_base, record_problems
 
-        if left := unchanged_growth(root, base, current, before):
-            return [
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(left)}, which this Hard Eng update did not change; repair the new findings instead"
-            ]
-        return schedule_problems(current, before, True, added, base) if full else []
-    if current.schedules == added_schedule(current, before):
-        return []
-    return [
-        f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
-    ]
+    before, updating = received_base(root, base)
+    if base is not None and not updating:
+        found = waiting_problems(root, base, current, before)
+        if found is not None:
+            return found
+    return record_problems(root, base, current, before, updating, full)
 
 
 def shrink_problems(
@@ -952,13 +945,7 @@ def shrink_problems(
     loaded: bool = False,
 ) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
-    from debt_change import (
-        dropped_foreign_mark,
-        kept_mark,
-        received_base,
-        record_problems,
-        refuse_new_debt,
-    )
+    from debt_change import dropped_foreign_mark, kept_mark, refuse_new_debt
 
     if not loaded:
         current = load_record(root)
@@ -972,12 +959,11 @@ def shrink_problems(
         return kept
     if dropped := dropped_foreign_mark(root, base, current, full):
         return dropped
-    before, updating = received_base(root, base)
-    if base is not None and not updating:
-        found = waiting_problems(root, base, current, before)
-        if found is not None:
-            return found
-    return record_problems(root, base, current, before, updating, full)
+    if base is not None:
+        from debt_change import update_base_point
+
+        base = update_base_point(root, base)
+    return _shrink_at_base(root, base, current, full)
 
 
 def bounded(text: str, *, tail: bool = False) -> str:

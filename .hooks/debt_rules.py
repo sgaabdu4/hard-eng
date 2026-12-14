@@ -319,14 +319,15 @@ def env_blocking_finding(hit: str) -> bool:
 def clean_env_fix(
     root: Path, base: str, record: Record, *, check_disk: bool = True
 ) -> bool:
-    """Whether a companion pre-debt env branch carries only pre-existing non-blocking base HE-ENV-CONFIG findings."""
+    """Whether a companion env branch carries only pre-existing non-blocking base HE-ENV-CONFIG findings."""
     recorded = record.rules.get("HE-ENV-CONFIG")
     if recorded and any(env_blocking_finding(hit) for hit in recorded):
         return False
     if not check_disk:
         return True
     from debt_change import committed_names
-    from env_config import companion_env_findings, env_json_files
+    from env_config import companion_env_findings
+    from env_config_values import env_json_files
 
     changed_env = set(env_json_files(sorted(committed_names(root, base))))
     compared = companion_env_findings(
@@ -354,6 +355,22 @@ def clean_env_fix(
         line, count, _ = old_count(hit, {})
         allowed_counts[rule_form(line)] += count
     return not (recorded_counts - allowed_counts)
+
+
+def env_record_stale(tree: Path, record: Record) -> bool:
+    """True when `record` holds a blocking HE-ENV-CONFIG line or differs from live non-blocking findings on `tree`."""
+    from env_config import env_config_findings
+
+    recorded = record.rules.get("HE-ENV-CONFIG", Counter())
+    if any(env_blocking_finding(hit) for hit in recorded):
+        return True
+    live: Counter[str] = Counter()
+    for hit in env_config_findings(tree):
+        if not env_blocking_finding(hit):
+            line, count, _ = old_count(hit, {})
+            live[rule_form(line)] += count
+    saved = Counter(rule_form(line) for line in recorded.elements())
+    return saved != live
 
 
 def ordered_findings(
