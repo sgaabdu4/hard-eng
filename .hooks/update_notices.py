@@ -194,8 +194,8 @@ def _recordable_entries(tree: Path) -> bool:
         return False
     table = debt_update.gate_table((tree / "hard-eng.gates.json").read_text())
     for key, lines in current.gates.items():
-        gate = table.get(key)
-        if gate is None or not debt.recordable(gate) or debt.never_recorded(lines):
+        entry = table.get(key)
+        if entry is None or not debt.recordable(entry[1]) or debt.never_recorded(lines):
             return False
     for rule, lines in current.rules.items():
         if any(debt_rules.never_recorded(rule, hit) for hit in lines):
@@ -207,8 +207,8 @@ def _valid_update_debt(
     tree: Path, tip: str, rev_base: str, rev_update: str, non_debt: set[str]
 ) -> bool:
     import debt
-    import update_drops
     import debt_update
+    import update_drops
     from gate_config import DEBT_FILE
 
     mode = update_drops.git_blob_mode(tree, "HEAD", DEBT_FILE)
