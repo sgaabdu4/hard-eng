@@ -196,9 +196,7 @@ def test_a_numeric_shard_skips_rule_and_settings_checks_while_rest_runs_them(
         seen_rules.append(screens)
         return set(), []
 
-    def fake_changed(
-        changed: set[str], _quick: bool, _verify: bool, _complete: bool
-    ) -> None:
+    def fake_changed(changed: set[str], _quick: bool, _verify: bool) -> None:
         seen_changed.append(changed)
 
     def fake_settings(*_args: object) -> None:
