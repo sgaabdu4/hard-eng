@@ -16,6 +16,8 @@ ABBREVIATIONS = frozenset(
 DOTTED = re.compile(r"^(?:[^\W\d_]\.)+$")
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿]+")
 CJK_END = re.compile(r"([。！？])")
+SENTENCE_WORDS = 20
+PARAGRAPH_SENTENCES = 4
 
 
 def word_weight(token: str) -> int:
@@ -44,19 +46,21 @@ def ends_sentence(token: str, following: str | None) -> bool:
     return head == SLOT or head.isupper() or head.isdigit() or not head.isalpha()
 
 
-def measure_line(text: str) -> tuple[int, int, int]:
-    tokens = WORD.findall(text)
-    words = sentences = longest = current = 0
+def sentence_spans(tokens: list[str]) -> list[tuple[int, int]]:
+    """The word count and first token index of each sentence."""
+    spans: list[tuple[int, int]] = []
+    current = start = 0
     for index, token in enumerate(tokens):
-        weight = word_weight(token)
-        words += weight
-        current += weight
+        current += word_weight(token)
         following = tokens[index + 1] if index + 1 < len(tokens) else None
         if current and ends_sentence(token, following):
-            sentences += 1
-            longest = max(longest, current)
-            current = 0
+            spans.append((current, start))
+            current, start = 0, index + 1
     if current:
-        sentences += 1
-        longest = max(longest, current)
-    return words, sentences, longest
+        spans.append((current, start))
+    return spans
+
+
+def measure_line(text: str) -> tuple[int, int, int]:
+    counts = [words for words, _ in sentence_spans(WORD.findall(text))]
+    return sum(counts), len(counts), max(counts, default=0)

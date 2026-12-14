@@ -421,7 +421,7 @@ def _body_problem(
     head: str | None = None,
 ) -> str | None:
     """The text rules, and CI's screen check when the project names screen paths and this checkout holds the PR head and its base; CI runs that check on every other PR."""
-    from pr_text import body_problems, local_body_problems
+    from pr_text import local_body_problems, written_body_problems
 
     known = None
     screens = _names_screen_paths(root) and _held_here(root, head)
@@ -431,7 +431,7 @@ def _body_problem(
     problems = (
         local_body_problems(root, body, known, pictures)
         if screens
-        else body_problems(body)
+        else written_body_problems(body)
     )
     return (
         f"{'\n'.join(problems)}\nFix the body, then run the command again."

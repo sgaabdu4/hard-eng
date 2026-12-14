@@ -57,6 +57,12 @@ CODE_FENCE = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
+NOT_PROSE = ("-", "*", "+", "|", "#", ">", "<", "!", " ", "\t")
+FORM_LABEL_WORDS = 3
+CLOSING_WORDS = frozenset(
+    ("close", "closes", "closed", "fix", "fixes", "fixed")
+    + ("resolve", "resolves", "resolved")
+)
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -109,6 +115,60 @@ def _size_problems(body: str) -> list[str]:
                 f"PR body line {number} has {len(line):,} characters "
                 f'(it starts "{line.strip()[:40]}"); the limit is {MAX_LINE_CHARACTERS}. '
                 "Split it into a list or short paragraphs, or move it into a <details> block"
+            )
+    return problems
+
+
+def _prose_line(line: str) -> bool:
+    """False for a blank line, list item, table row, heading, quote, tag, picture, indented line, form line or closing line."""
+    if not line.strip() or line.startswith(NOT_PROSE):
+        return False
+    head = line.split(" ", 1)[0]
+    if head[-1:] in ".)" and head[:-1].isdigit():
+        return False
+    label, colon, _ = line.partition(":")
+    if colon and label[:1].isupper() and len(label.split()) <= FORM_LABEL_WORDS:
+        return False
+    return not (head.lower() in CLOSING_WORDS and "#" in line)
+
+
+def _paragraphs(body: str) -> list[str]:
+    """Each run of prose lines in the visible body, joined, since a soft line break does not end a sentence."""
+    paragraphs: list[str] = []
+    lines: list[str] = []
+    for line in [*_visible(body).split("\n"), ""]:
+        if _prose_line(line):
+            lines.append(line.strip())
+        elif lines:
+            paragraphs.append(" ".join(lines))
+            lines = []
+    return paragraphs
+
+
+def _prose_problems(body: str) -> list[str]:
+    """Name each prose sentence over the word limit and each paragraph over the sentence limit."""
+    from sentence_measure import (
+        CJK_END,
+        PARAGRAPH_SENTENCES,
+        SENTENCE_WORDS,
+        WORD,
+        sentence_spans,
+    )
+
+    problems: list[str] = []
+    for paragraph in _paragraphs(body):
+        tokens = WORD.findall(CJK_END.sub(r"\1 ", paragraph))
+        spans = sentence_spans(tokens)
+        problems += [
+            f'PR body sentence has {words} words (it starts "{" ".join(tokens[start : start + 6])}"); '
+            f"the limit is {SENTENCE_WORDS}. Split it into shorter sentences or a list"
+            for words, start in spans
+            if words > SENTENCE_WORDS
+        ]
+        if len(spans) > PARAGRAPH_SENTENCES:
+            problems.append(
+                f'PR body paragraph has {len(spans)} sentences (it starts "{" ".join(tokens[:6])}"); '
+                f"the limit is {PARAGRAPH_SENTENCES}. Split it into shorter paragraphs or a list"
             )
     return problems
 
@@ -246,6 +306,11 @@ def body_problems(body: str) -> list[str]:
         )
     problems.extend(_size_problems(body))
     return problems
+
+
+def written_body_problems(body: str) -> list[str]:
+    """`body_problems` plus the sentence and paragraph limits, for a body sent now; CI and `ship ready` judge older bodies too, so they keep `body_problems`."""
+    return body_problems(body) + _prose_problems(body)
 
 
 def body_problem(body: str) -> str | None:
@@ -522,7 +587,7 @@ def local_body_problems(
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
-    problems = body_problems(body)
+    problems = written_body_problems(body)
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
