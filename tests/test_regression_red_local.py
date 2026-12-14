@@ -1,0 +1,158 @@
+"""A local full check that leaves the tests gate to CI still runs the Regression row tests on the pre-fix tree."""
+
+import json
+import sys
+from pathlib import Path
+
+import plan_order
+import process_group
+import project_files
+import pytest
+import regression_red
+import reports
+from conftest import commit
+from gate_config import Group
+from test_plan_order import PLAN, write
+from test_regression_red import (
+    _fix_plan,
+    _python_group,
+    _setup_calc_fix,
+    _stub_finish_check,
+)
+
+ROW = "- [ ] Regression: the total is doubled; `src/newmod.py` → `tests/test_calc.py::test_tax`"
+
+
+def local_complete(
+    root: Path,
+    base: str,
+    monkeypatch: pytest.MonkeyPatch,
+    packages: list[Group] | None = None,
+) -> bool:
+    """The end of a local `check --plan-stage Complete` that leaves the tests gate to CI."""
+    _stub_finish_check(monkeypatch)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    monkeypatch.setattr(
+        sys, "argv", ["hard-eng.py", "check", "--plan-stage", "Complete"]
+    )
+    groups: list[Group] = reports.quick_groups(
+        root, packages or [_python_group()], False, frozenset(), False, True
+    )
+    with (
+        project_files.keeping("references"),
+        (root / ".git/hard-eng-local-lock").open("w+") as lock,
+    ):
+        plan_order.order_problem(root, base)
+        return process_group.finish_check(
+            lock,
+            root,
+            base,
+            (None, frozenset(), 0.0, True),
+            (False, "Complete", [], [], []),
+            (False, False, None, None, groups),
+        )
+
+
+def test_a_regression_test_that_cannot_load_on_the_pre_fix_tree_fails_the_local_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x\n")
+    write(
+        repository,
+        "hard-eng.gates.json",
+        json.dumps({"packages": [_python_group()], "shared": []}),
+    )
+    base = commit(repository, "base")
+    write(repository, PLAN, _fix_plan(ROW))
+    commit(repository, "plan")
+    write(
+        repository,
+        "tests/test_calc.py",
+        "from src.newmod import total\n\ndef test_tax() -> None:\n    assert total(1) == 2\n",
+    )
+    commit(repository, "regression test")
+    write(repository, "src/newmod.py", "def total(x: int) -> int:\n    return x * 2\n")
+    commit(repository, "fix")
+    assert local_complete(repository, base, monkeypatch)
+    assert "did not run and fail on the pre-fix tree" in capfd.readouterr().out
+
+
+def spy_on_replays(monkeypatch: pytest.MonkeyPatch) -> list[regression_red.Target]:
+    replayed: list[regression_red.Target] = []
+    real = regression_red._run_group
+
+    def spy(
+        root: Path, pre_fix: str, items: list[regression_red.Target], timeout: float
+    ) -> list[str]:
+        replayed.extend(items)
+        return real(root, pre_fix, items, timeout)
+
+    monkeypatch.setattr(regression_red, "_run_group", spy)
+    return replayed
+
+
+def test_a_regression_test_that_fails_by_assertion_on_the_pre_fix_tree_passes_the_local_check(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "other-test-ran"
+    base, _pre_fix = _setup_calc_fix(
+        repository,
+        "from pathlib import Path\nfrom src.calc import total\n\n"
+        "def test_tax() -> None:\n    assert total(1) == 2\n\n"
+        f"def test_other() -> None:\n    Path({str(marker)!r}).write_text('x')\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    replayed = spy_on_replays(monkeypatch)
+    assert not local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax"]
+    assert not marker.exists()
+
+
+def test_a_regression_test_in_a_class_is_replayed_with_its_class(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _pre_fix = _setup_calc_fix(
+        repository,
+        "from src.calc import total\n\nclass TestTax:\n"
+        "    def test_tax(self) -> None:\n        assert total(1) == 2\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    replayed = spy_on_replays(monkeypatch)
+    assert not local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["TestTax::test_tax"]
+
+
+def test_a_test_that_two_tests_gates_could_own_is_left_to_ci(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _pre_fix = _setup_calc_fix(
+        repository,
+        "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(1) == 2\n",
+        "def total(x: int) -> int:\n    return x * 2\n",
+    )
+    group = _python_group()
+    other = {**group["checks"][0], "name": "integration"}
+    other["report"] = {"type": "python-tests", "tests": "coverage/integration.xml"}
+    group["checks"].append(other)
+    replayed = spy_on_replays(monkeypatch)
+    assert not local_complete(repository, base, monkeypatch, [group])
+    assert replayed == []
+
+
+def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "tests/test_tax.py",
+        "class TestTax:\n    def test_total(self) -> None: ...\n\n"
+        "class TaxAssertions:\n    def test_helper(self) -> None: ...\n\n"
+        "def test_helper() -> None: ...\n",
+    )
+    group = _python_group()
+
+    def node(name: str) -> str | None:
+        return regression_red._plan_node(tmp_path, group, "tests/test_tax.py", name)
+
+    assert node("test_total") == "TestTax::test_total"
+    assert node("test_total[cash]") == "TestTax::test_total[cash]"
+    assert node("test_helper") == "test_helper"
