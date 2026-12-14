@@ -492,11 +492,24 @@ def private_mcp_release(
     return target
 
 
-@pytest.mark.parametrize("ignored", [True, False], ids=["ignored", "untracked"])
-def test_an_update_refuses_to_replace_a_local_file_git_does_not_track(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, ignored: bool
+def test_an_update_leaves_a_git_ignored_mcp_file_alone(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = private_mcp_release(release, monkeypatch, ignored)
+    target = private_mcp_release(release, monkeypatch, True)
+    assert update_runner.apply_update(target) == 0
+    assert "ready on" in (target / update_runner.RESULT_FILE).read_text()
+    branch = update_runner.UPDATE_BRANCH
+    files = git(target, "ls-tree", "-r", "--name-only", branch).splitlines()
+    assert ".mcp.json" not in files
+    for name in (".agents/mcp_config.json", ".codex/config.toml"):
+        assert "private" not in git(target, "show", f"{branch}:{name}")
+    assert (target / ".mcp.json").read_text() == PRIVATE_MCP
+
+
+def test_an_update_refuses_to_replace_a_local_file_git_does_not_track(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = private_mcp_release(release, monkeypatch, False)
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()
     assert ".mcp.json" in result and "ready on" not in result
@@ -567,12 +580,15 @@ def test_a_setup_rerun_refuses_to_replace_a_local_file_git_does_not_track(
     target = private_mcp_release(release, monkeypatch, True)
     monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     update_runner.record_result(target, update_runner.failed_update("old refusal"))
-    with pytest.raises(ValueError, match=r"\.mcp\.json"):
+    written = (".agents/mcp_config.json", ".codex/config.toml")
+    with pytest.raises(ValueError, match="does not track: " + ", ".join(written)):
         update_runner.locked_update(target, repair=True)
     recorded = (target / update_runner.RESULT_FILE).read_text()
-    assert ".mcp.json" in recorded and "old refusal" not in recorded
+    assert written[0] in recorded and "old refusal" not in recorded
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
     assert (target / ".mcp.json").read_text() == PRIVATE_MCP
+    for name in written:
+        assert "private" not in (target / name).read_text()
 
 
 def test_a_failing_project_commit_hook_leaves_the_checkout_and_worktrees_unchanged(
