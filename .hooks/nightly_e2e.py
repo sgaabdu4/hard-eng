@@ -45,6 +45,7 @@ CORS_HEADERS = (
 )
 
 FINGERPRINT_RE = re.compile(r"\bnightly-e2e:[0-9a-f]{12}\b")
+NEXT_PAGE_LINK_RE = re.compile(r'^link:.*\brel="next"', re.IGNORECASE | re.MULTILINE)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 PHONE_RE = re.compile(
     r"(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)|\d{2,5})[\s.-]?\d{3,5}(?:[\s.-]?\d{3,5})?(?!\d)"
@@ -727,9 +728,7 @@ def _gh_issue_items(
         items.extend(
             row for row in rows if isinstance(row, dict) and "pull_request" not in row
         )
-        if not re.search(
-            r'^link:.*\brel="next"', headers, re.IGNORECASE | re.MULTILINE
-        ):
+        if not NEXT_PAGE_LINK_RE.search(headers):
             return items
     raise ValueError("Nightly E2E issue lookup exceeded the GitHub page budget")
 
