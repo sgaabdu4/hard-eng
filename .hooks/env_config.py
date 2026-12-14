@@ -640,7 +640,6 @@ class _EnvScanState(NamedTuple):
     dotenv_state: tuple[list[str], list[str]]
     stack_hits: list[str]
     source: SourceScan
-    base_env: tuple[str, set[str], dict[str, FlatEnv]] | None = None
 
 
 def _empty_env_state(
@@ -671,11 +670,14 @@ def _scan_env_state(
     texts: dict[str, str] | None,
     stack: bool,
     tracked: set[str] | None,
-    base_loader: tuple[str, Callable[[list[str]], tuple[set[str], dict[str, FlatEnv]]]]
-    | None = None,
 ) -> _EnvScanState:
     from env_config_dotenv import dotenv_scan_state, tracked_git_paths
-    from env_config_scan import collect_source_facts, evaluate_source_scan
+    from env_config_scan import (
+        SourceScan,
+        collect_source_facts,
+        evaluate_source_facts,
+        extract_hardcoded_targets,
+    )
     from whole_project import listed_names, text_files
 
     all_names = listed_names(root) if names is None else names
@@ -711,15 +713,12 @@ def _scan_env_state(
         root, all_names, dotenv_envs, tracked_paths=tracked
     )
     findings.extend(dotenv_hits)
-    base_env: tuple[str, set[str], dict[str, FlatEnv]] | None = None
-    base_info: tuple[str, dict[str, FlatEnv]] | None = None
-    if base_loader is not None:
-        present, base_parsed = base_loader[1](all_names)
-        base_env = (base_loader[0], present, base_parsed)
-        base_info = (base_loader[0], base_parsed)
     source_facts = collect_source_facts(root, all_names, all_texts, owners)
-    source = evaluate_source_scan(source_facts, all_texts, parsed, base_info=base_info)
-    findings.extend(source.hits)
+    live_targets = extract_hardcoded_targets(parsed)
+    source_hits, hardcoded = evaluate_source_facts(
+        source_facts, all_texts, live_targets
+    )
+    findings.extend(source_hits)
     stack_hits: list[str] = []
     if stack:
         from local_stack import local_stack_findings
@@ -735,8 +734,7 @@ def _scan_env_state(
         required,
         (dotenv_fixed, dotenv_candidates),
         stack_hits,
-        source,
-        base_env,
+        SourceScan(source_facts, live_targets, source_hits, hardcoded),
     )
 
 
@@ -745,15 +743,13 @@ def _cached_env_state(
     names: list[str] | None = None,
     texts: dict[str, str] | None = None,
     tracked: set[str] | None = None,
-    base_loader: tuple[str, Callable[[list[str]], tuple[set[str], dict[str, FlatEnv]]]]
-    | None = None,
 ) -> _EnvScanState:
     from project_files import keep
 
     return keep(
         "references",
         ("env_config_state", str(root)),
-        lambda: _scan_env_state(root, names, texts, True, tracked, base_loader),
+        lambda: _scan_env_state(root, names, texts, True, tracked),
     )
 
 
@@ -766,14 +762,7 @@ def companion_env_findings(
     blocking: Callable[[str], bool],
 ) -> tuple[list[str], list[str], list[HardcodedMatch], list[HardcodedMatch]] | None:
     """Return `(live, base_hits, live_hardcoded, base_hardcoded)` for a companion pre-debt env branch, or `None` when blocked or inactive on `base`."""
-
-    def load_base(names: list[str]) -> tuple[set[str], dict[str, FlatEnv]]:
-        from env_config_values import load_base_envs
-
-        paths = sorted(set(env_json_files(names)) | changed_env)
-        return load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
-
-    state = _cached_env_state(root, base_loader=(base, load_base))
+    state = _cached_env_state(root)
     dotenv_fixed, dotenv_candidates = state.dotenv_state
     if any(blocking(hit) for hit in state.live):
         return None
@@ -783,16 +772,16 @@ def companion_env_findings(
     from project_files import keep
 
     def compute_base() -> tuple[bool, list[str], list[HardcodedMatch]]:
-        if state.base_env is not None and state.base_env[0] == base:
-            present, base_parsed = state.base_env[1], state.base_env[2]
-        else:
-            present, base_parsed = load_base(state.all_names)
+        from env_config_values import load_base_envs
+
+        paths = sorted(set(env_json_files(state.all_names)) | changed_env)
+        present, base_parsed = load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
         if not (present or base_already_active):
             return False, [], []
         if not state.live:
             return True, [], []
         from env_config_dotenv import variant_findings
-        from env_config_scan import evaluate_base_source
+        from env_config_scan import evaluate_source_facts, extract_hardcoded_targets
 
         base_dotenv_envs = sorted(
             set(state.required)
@@ -800,8 +789,13 @@ def companion_env_findings(
             | {PurePosixPath(p).stem.lower() for p in present}
         )
         hits = [*dotenv_fixed, *variant_findings(dotenv_candidates, base_dotenv_envs)]
-        source_hits, base_hardcoded = evaluate_base_source(
-            state.source, state.all_texts, base_parsed, base_key=base
+        base_targets = extract_hardcoded_targets(base_parsed)
+        source_hits, base_hardcoded = (
+            (state.source.hits, state.source.hardcoded)
+            if base_targets == state.source.targets
+            else evaluate_source_facts(
+                state.source.facts, state.all_texts, base_targets
+            )
         )
         hits.extend(source_hits)
         hits.extend(state.stack_hits)

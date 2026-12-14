@@ -418,8 +418,6 @@ def load_base_envs(
     valid_stem: Callable[[str], object],
 ) -> tuple[set[str], dict[str, FlatEnv]]:
     """Read and parse valid `environments/<name>.json` blobs from `base` in one git cat-file call."""
-    if not paths:
-        return set(), {}
     present, decoded = _batch_base_blobs(root, base, paths)
     parsed: dict[str, FlatEnv] = {}
     for path, text in sorted(decoded.items()):

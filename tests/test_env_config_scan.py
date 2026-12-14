@@ -159,11 +159,12 @@ def test_implicit_canonical_owner_allows_one_and_flags_two(tmp_path: Path) -> No
         "src/app.ts": "export const ok = 1;\n",
     }
     facts = scan.collect_source_facts(tmp_path, list(texts), texts, [])
-    assert scan.evaluate_source_scan(facts, texts, parsed).hits == []
+    targets = scan.extract_hardcoded_targets(parsed)
+    assert scan.evaluate_source_facts(facts, texts, targets)[0] == []
 
     texts["src/env.ts"] = "export const other = process.env.OTHER;\n"
     facts2 = scan.collect_source_facts(tmp_path, list(texts), texts, [])
-    findings = scan.evaluate_source_scan(facts2, texts, parsed).hits
+    findings = scan.evaluate_source_facts(facts2, texts, targets)[0]
     assert any(
         "multiple config files read or hold environment values" in f for f in findings
     )
@@ -250,40 +251,65 @@ def test_source_symlink_flagged_and_large_input_scales_linearly(tmp_path: Path) 
     (tmp_path / "src").mkdir()
     (tmp_path / "src/link.ts").symlink_to(tmp_path / "real.ts")
     facts = scan.collect_source_facts(tmp_path, ["src/link.ts"], {}, [])
-    findings = scan.evaluate_source_scan(
+    findings = scan.evaluate_source_facts(
         facts,
         {},
-        {"production": values.flatten_json({"apiUrl": "https://api.example.com"})},
-    ).hits
+        scan.extract_hardcoded_targets(
+            {"production": values.flatten_json({"apiUrl": "https://api.example.com"})}
+        ),
+    )[0]
     assert any("src/link.ts:1 is a symlink" in f for f in findings)
 
     texts = {"src/a.ts": 'const u = "https://api.example.com/\u0130stanbul";\n'}
-    base_parsed = {
-        "production": values.flatten_json(
-            {
-                "apiUrl": "https://api.example.com",
-                "regionalUrl": "https://api.example.com/istanbul",
-            }
-        )
-    }
-    live_parsed = {
-        "production": values.flatten_json(
-            {
-                "apiUrl": "https://api.example.com",
-                "regionalUrl": "https://api.example.com/ankara",
-            }
-        )
-    }
-    live_scan = scan.evaluate_source_scan(
-        scan.collect_source_facts(tmp_path, ["src/a.ts"], texts, []),
-        texts,
-        live_parsed,
-        base_info=("base", base_parsed),
+    dotted_facts = scan.collect_source_facts(tmp_path, ["src/a.ts"], texts, [])
+    base_overlap = scan.extract_hardcoded_targets(
+        {
+            "production": values.flatten_json(
+                {
+                    "apiUrl": "https://api.example.com",
+                    "regionalUrl": "https://api.example.com/istanbul",
+                }
+            )
+        }
     )
-    assert any("hard-codes apiUrl" in h for h in live_scan.hits)
-    assert scan.evaluate_base_source(
-        live_scan, texts, base_parsed, base_key="base"
-    ) == ([], [])
+    live_overlap = scan.extract_hardcoded_targets(
+        {
+            "production": values.flatten_json(
+                {
+                    "apiUrl": "https://api.example.com",
+                    "regionalUrl": "https://api.example.com/ankara",
+                }
+            )
+        }
+    )
+    assert any(
+        "hard-codes apiUrl" in h
+        for h in scan.evaluate_source_facts(dotted_facts, texts, live_overlap)[0]
+    )
+    assert scan.evaluate_source_facts(dotted_facts, texts, base_overlap) == ([], [])
+
+    base_alias = scan.extract_hardcoded_targets(
+        {
+            "production": values.flatten_json(
+                {"regionalUrl": "https://api.example.com/\u0130stanbul"}
+            )
+        }
+    )
+    live_alias = scan.extract_hardcoded_targets(
+        {
+            "production": values.flatten_json(
+                {
+                    "regionalUrl": "https://api.example.com/\u0130stanbul",
+                    "aliasUrl": "https://api.example.com/istanbul",
+                }
+            )
+        }
+    )
+    assert scan.evaluate_source_facts(dotted_facts, texts, base_alias) == ([], [])
+    assert any(
+        "hard-codes regionalUrl" in h
+        for h in scan.evaluate_source_facts(dotted_facts, texts, live_alias)[0]
+    )
 
     parsed = {
         "production": values.flatten_json(
