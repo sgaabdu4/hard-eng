@@ -937,6 +937,31 @@ def test_pr_text_command_checks_local_body_file_without_github_api(
     assert "PASS pr-text:" in capsys.readouterr().out
 
 
+_LONG = (
+    "The new check reads each sentence of the body and refuses any "
+    "that runs longer than the limit of twenty words.\n"
+)
+
+
+def _body_file(tmp_path: Path, prose: str) -> str:
+    body = tmp_path / "body.md"
+    body.write_text(f"{_VALID}\n{prose}")
+    return str(body)
+
+
+def test_a_written_body_refuses_a_sentence_over_twenty_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    long = _body_file(tmp_path, _LONG)
+    assert pr_text_command(root, body_file=long, base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert 'sentence has 21 words (it starts "The new check reads each' in err
+    assert "the limit is 20" in err
+    short = _body_file(tmp_path, _LONG.replace("The new check", "The check"))
+    assert pr_text_command(root, body_file=short, base="HEAD") == 0
+
+
 def test_remove_claude_footer_skips_gh_api_when_event_body_has_no_footer(
     tmp_path: Path,
 ) -> None:
