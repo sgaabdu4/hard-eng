@@ -67,3 +67,11 @@ def test_a_stale_ref_below_the_wanted_name_does_not_stand_in_for_it(
     git(clone, "update-ref", "refs/remotes/origin/rel/v1", newest)
     with pytest.raises(shipping.ShippingError):
         shipping._fetch_remote_base(clone, "rel", str(remote))
+
+
+def test_a_fetch_of_a_missing_remote_branch_keeps_its_own_error(
+    tmp_path: Path,
+) -> None:
+    remote, clone, _older, _newest = remote_and_clone(tmp_path)
+    with pytest.raises(shipping.ShippingError, match="couldn't find remote ref"):
+        shipping._fetch_remote_base(clone, "nope", str(remote))
