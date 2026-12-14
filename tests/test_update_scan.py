@@ -13,7 +13,7 @@ from conftest import commit, git
 from gate_config import DEBT_FILE
 from test_debt_schedule import made_up_release
 from test_debt_update import BRANCH, RECORDED, RECORDS, marked_tip, update_branch
-from test_gate_cache import Semgrep
+from test_gate_cache import Semgrep, hook_change
 
 
 def test_a_scan_longer_than_any_fixed_total_records_and_reaches_the_push(
@@ -86,3 +86,24 @@ def test_a_rerun_in_a_new_worktree_reuses_the_security_pass_and_rescans_a_change
         assert not recorded(runner, semgrep)
     assert len(semgrep.scans) == 2
     assert not any(part.startswith("--exclude=/a.py") for part in semgrep.scans[-1])
+
+
+@pytest.mark.parametrize("change", ["release", "registry pack", "rules file", "tool"])
+def test_a_recording_after_a_new_release_rules_or_tool_runs_the_gate_again(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
+) -> None:
+    release = hook_change(monkeypatch, tmp_path)
+    semgrep = stand_in(runner, monkeypatch)
+    assert not recorded(runner, semgrep)
+    if change == "release":
+        release()
+    elif change == "registry pack":
+        semgrep.packs["p/secrets"] = b"rules: [{id: two}]\n"
+    elif change == "rules file":
+        (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
+    else:
+        semgrep.tool = "tool two"
+    assert not recorded(runner, semgrep)
+    assert len(semgrep.scans) == 2
+    kept = ["--exclude=/b.py", "--exclude=/c.py"] if change == "release" else []
+    assert semgrep.excluded() == kept
