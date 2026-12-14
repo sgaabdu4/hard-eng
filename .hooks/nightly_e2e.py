@@ -70,7 +70,9 @@ JSON_SECRET_KEY = (
     r"(?:authorization|cookie|set-cookie|password|passwd|pwd|passphrase|secret|"
     r"token|jwt|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|"
     r"auth[_-]?token|client[_-]?secret|session(?:[_-]?id|[_-]?token)?|"
-    r"private[_-]?key|csrf[_-]?token|x-api-key)"
+    r"private[_-]?key|csrf[_-]?token|x-api-key|"
+    r"recipient(?:[_-]?name)?|(?:full|first|last)[_-]?name|"
+    r"(?:street|shipping|billing)[_-]?address)"
 )
 JSON_DQ_VAL = r'(?:\\.|[^"\\\r\n])*'
 JSON_SQ_VAL = r"(?:\\.|[^'\\\r\n])*"
@@ -111,11 +113,30 @@ def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
                 ),
             )
         )
+    header_name = rf"""\bname\s*:\s*['"]{k}['"]"""
+    for quote, value in (('"', JSON_DQ_VAL), ("'", JSON_SQ_VAL)):
+        out.extend(
+            (
+                (
+                    re.compile(
+                        rf"(?i)({header_name}\s*,\s*value\s*:\s*{quote}){value}({quote})"
+                    ),
+                    r"\1[redacted-secret]\2",
+                ),
+                (
+                    re.compile(
+                        rf"(?i)(\bvalue\s*:\s*{quote}){value}({quote}\s*,\s*{header_name})"
+                    ),
+                    r"\1[redacted-secret]\2",
+                ),
+            )
+        )
     return tuple(out)
 
 
 JSON_SCRUB_SUBS = _build_json_scrub_subs()
 SECRET_PATS = (
+    re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^:/@\s'"]+:[^/@\s'"]+@[^\s'"><)\]]+"""),
     re.compile(r"(?i)\b(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]+"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(
@@ -234,10 +255,9 @@ def _route_path(raw: object, name: str) -> str:
             f"nightly_e2e.{name}: single-host path starting with '/' required ({path!r})"
         )
     parts = urlparse.urlsplit(path)
-    dec_path = urlparse.unquote(parts.path)
     has_cred = (
         _has_embedded_secret(path)
-        or SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, dec_path) != dec_path
+        or _has_credential_path(parts.path)
         or any(
             _is_secret_query_param(k, v, urlparse.unquote(v))
             for k, v in urlparse.parse_qsl(parts.query, keep_blank_values=True)
@@ -277,6 +297,8 @@ def _hosted_url(raw: object, name: str) -> str:
     if _has_embedded_secret(url):
         raise ValueError(f"nightly_e2e.{name}: must not contain secrets")
     u = urlparse.urlsplit(url)
+    if _has_credential_path(u.path):
+        raise ValueError(f"nightly_e2e.{name}: path must not contain credentials")
     scheme, host, _, user, pwd, bad = secret_text.parse_url_safe(url)
     if bad or scheme != "https" or not host or user or pwd:
         raise ValueError(f"nightly_e2e.{name}: hosted https:// URL required")
@@ -455,6 +477,11 @@ def _scrub_sensitive_path(m: re.Match[str]) -> str:
         for seg in tail.split("/")
     ]
     return prefix + "/".join(cleaned)
+
+
+def _has_credential_path(path: str) -> bool:
+    decoded = urlparse.unquote(path)
+    return SENSITIVE_PATH_SEG_RE.sub(_scrub_sensitive_path, decoded) != decoded
 
 
 def _scrub_plain(text: str) -> str:
@@ -824,7 +851,7 @@ def evaluate_cors_response(
         msg = f"HTTP {status} returned duplicate Access-Control-Allow-Origin headers ({', '.join(acaos)!r}) for {origin}"
     else:
         acao, acac = acaos[0], acacs[0] if acacs else ""
-        if (acao == "*" and acac != "true") or acao == expected:
+        if acao == expected:
             return None
         kind = "cors-invalid-on-error"
         msg = f"HTTP {status} returned invalid CORS headers (ACAO={acao!r}, ACAC={acac!r}) for {origin}"
@@ -941,7 +968,7 @@ def session_nightly_notice(root: Path, config: NightlyConfig) -> str:
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)
-    except (OSError, ValueError, subprocess.SubprocessError) as err:
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as err:
         return f"Nightly E2E: could not check open `{label}` issues ({_first_err_line(err)}); inspect open issues before starting new feature work."
     if not open_issues:
         return ""

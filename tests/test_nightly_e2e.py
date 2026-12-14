@@ -851,7 +851,8 @@ def _assert_repair_gate_edge_states(
         ready_plan(plan_document())
         + '\nNightly E2E: N/A — user, this session: forge offline (#55), "Proceed while GitHub is unreachable."\n'
     )
-    assert plans.validate_plans(root, base_sha, "Ready") == "Ready"
+    with pytest.raises(ValueError, match="could not check open"):
+        plans.validate_plans(root, base_sha, "Ready")
 
     empty_bin = tmp_path / "empty-bin"
     _write_stub_forge(empty_bin, "gh", [])

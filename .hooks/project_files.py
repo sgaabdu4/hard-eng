@@ -437,7 +437,11 @@ def parse_project_text[T](
             NIGHTLY_UNCONFIGURED[0] = root
             if NIGHTLY_CONFIGS:
                 NIGHTLY_CONFIGS[root] = None
-        else:
+        elif not (
+            NIGHTLY_UNCONFIGURED[0] is root
+            and isinstance(raw := parsed["nightly_e2e"], dict)
+            and raw.get("enabled") is False
+        ):
             register_nightly(root, parsed["nightly_e2e"])
     return parsed
 
