@@ -266,7 +266,7 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
         picks, skips = chosen(child(job, "environment"), release)
         results = [judged(own, release), picks]
         gates = [own]
-        if not any(s in own.replace(" ", "") for s in STATUS_CALLS):
+        if not runs_after_a_skip(own):
             gates += [
                 inline(child(child(jobs, n), "if")) for n in listed(child(job, "needs"))
             ]
@@ -278,6 +278,14 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
         ways = reach if ways is None else within(ways, reach)
         hits += findings(name, job_id, [w for w in ways if w not in skips], release)
     return hits, next(iter(deploying), "")
+
+
+def runs_after_a_skip(condition: str) -> bool:
+    """Whether a job condition can run the job after a needed job was skipped: a status call other than a plain `success()`, or `success()` only inside a negation."""
+    compact = condition.replace(" ", "").replace('"', "'")
+    return any(s in compact for s in STATUS_CALLS) or (
+        "success()" in compact and "success()" not in outside_negations(compact)
+    )
 
 
 def push_only(conditions: list[str], events: set[str]) -> bool:
