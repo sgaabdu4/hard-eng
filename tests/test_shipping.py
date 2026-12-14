@@ -788,7 +788,7 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
             "fetch",
             "--no-tags",
             "https://github.com/acme/widget.git",
-            "refs/heads/main:refs/remotes/origin/main",
+            "+refs/heads/main:refs/remotes/origin/main",
         ):
             return ""
         return real_git(root, *args, **limits)
@@ -857,7 +857,7 @@ def test_delivered_rejects_unmerged_or_unreachable_pr(
             "fetch",
             "--no-tags",
             "https://github.com/acme/widget.git",
-            "refs/heads/main:refs/remotes/origin/main",
+            "+refs/heads/main:refs/remotes/origin/main",
         ):
             return ""
         return real_git(root, *args, **limits)

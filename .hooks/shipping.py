@@ -791,7 +791,7 @@ def remote_ref(name: str) -> str:
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
     names = (base, *others)
-    specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in names]
+    specs = [f"+refs/heads/{name}:{remote_ref(name)}" for name in names]
     try:
         git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
     except ShippingError:
