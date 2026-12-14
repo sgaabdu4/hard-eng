@@ -337,6 +337,80 @@ def ancestor_prereqs(
     ]
 
 
+def _is_writing_gen(gate: Gate) -> bool:
+    return gate.get("role") == "generated" and gate.get("writes", True) is not False
+
+
+def is_workspace_gen(path: str, links: dict[str, set[str]]) -> bool:
+    parent = PurePosixPath(path)
+    return any(
+        parent in PurePosixPath(other).parents and path in deps
+        for other, deps in links.items()
+    )
+
+
+def needs_reach(groups: list[Group], only: bool) -> bool:
+    return only or any(_is_writing_gen(c) for g in groups for c in g["checks"])
+
+
+def reach_if_needed(groups: list[Group], only: bool) -> dict[str, set[str]] | None:
+    return generator_reach(groups) if needs_reach(groups, only) else None
+
+
+def _merge_prereqs(
+    group: Group,
+    existing: list[Gate],
+    prereqs: list[Gate],
+    *,
+    lockfiles_first: bool,
+) -> list[Gate]:
+    keep_ids = {id(g) for g in existing} | {id(g) for g in prereqs}
+    merged = [g for g in group["checks"] if id(g) in keep_ids]
+    if not lockfiles_first:
+        return merged
+    return [
+        *[g for g in merged if g.get("role") == "lockfiles"],
+        *[g for g in merged if g.get("role") != "lockfiles"],
+    ]
+
+
+def add_generator_tools(
+    groups: list[Group],
+    kept: dict[int, list[Gate]],
+    reach: dict[str, set[str]] | None,
+    *,
+    lockfiles_first: bool = False,
+    expand: bool = True,
+) -> list[Group]:
+    """Retain or merge lockfile, build, and generator prerequisites of packages a writing workspace generator depends on."""
+    gen_idx = (
+        [i for i, checks in kept.items() if any(_is_writing_gen(c) for c in checks)]
+        if expand
+        else []
+    )
+    if gen_idx:
+        links = generator_reach(groups) if reach is None else reach
+        ws_gens = [
+            groups[i]["path"]
+            for i in gen_idx
+            if is_workspace_gen(groups[i]["path"], links)
+        ]
+        tools = {dep for gp in ws_gens for dep in links.get(gp, ())}
+        for i, group in enumerate(groups):
+            if group["path"] in tools and (
+                prereqs := ancestor_prereqs(
+                    group["checks"], {"lockfiles", "build"}, True
+                )
+            ):
+                kept[i] = _merge_prereqs(
+                    group,
+                    kept.get(i, []),
+                    prereqs,
+                    lockfiles_first=lockfiles_first,
+                )
+    return [{**groups[i], "checks": kept[i]} for i in sorted(kept)]
+
+
 def _ancestor_dep(
     ordered: list[tuple[Group, Gate]], gp: str, links: dict[str, set[str]]
 ) -> int | None:
@@ -353,6 +427,25 @@ def _ancestor_dep(
     )
 
 
+def _pull_late_gen_deps(
+    ordered: list[tuple[Group, Gate]], gp: str, gp_deps: set[str]
+) -> list[tuple[Group, Gate]]:
+    first_gp = next(i for i, (g, _) in enumerate(ordered) if g["path"] == gp)
+    late = [
+        x
+        for i, x in enumerate(ordered)
+        if i > first_gp
+        and x[0]["path"] in gp_deps
+        and x[1].get("role") in {"build", "generated"}
+    ]
+    if not late:
+        return ordered
+    late_ids = {id(x) for x in late}
+    rest = [x for x in ordered if id(x) not in late_ids]
+    pos = next(i for i, (g, _) in enumerate(rest) if g["path"] == gp)
+    return [*rest[:pos], *late, *rest[pos:]]
+
+
 def promote_ancestor_generators(
     checks: list[tuple[Group, Gate]], links: dict[str, set[str]]
 ) -> list[tuple[Group, Gate]]:
@@ -365,6 +458,12 @@ def promote_ancestor_generators(
     ):
         if (dep := _ancestor_dep(ordered, gp, links)) is None:
             continue
+        writes = any(g["path"] == gp and _is_writing_gen(c) for g, c in ordered)
+        gp_deps = links.get(gp, set()) if writes else set()
+        if gp_deps:
+            ordered = _pull_late_gen_deps(ordered, gp, gp_deps)
+            dep = _ancestor_dep(ordered, gp, links)
+            assert dep is not None
         last_gen = max(
             i
             for i, (g, c) in enumerate(ordered)
@@ -373,7 +472,17 @@ def promote_ancestor_generators(
         if last_gen < dep:
             continue
         moved = [
-            x for i, x in enumerate(ordered) if i <= last_gen and x[0]["path"] == gp
+            x
+            for i, x in enumerate(ordered)
+            if i <= last_gen
+            and (
+                x[0]["path"] == gp
+                or (
+                    i > dep
+                    and x[0]["path"] in gp_deps
+                    and x[1].get("role") in {"build", "generated"}
+                )
+            )
         ]
         moved_ids = {id(x) for x in moved}
         rest = [x for x in ordered if id(x) not in moved_ids]
@@ -387,6 +496,7 @@ def quick_group_checks(
     groups: list[Group],
     roles: frozenset[str],
     installed: frozenset[str],
+    reach: dict[str, set[str]] | None = None,
 ) -> list[Group]:
     from process_group import INSTALL_ROLES, install_key
 
@@ -396,13 +506,29 @@ def quick_group_checks(
         if any(c.get("role") in INSTALL_ROLES for c in g["checks"])
         and install_key(g) not in installed
     }
+    writing = {
+        groups[i]["path"]
+        for i in uninstalled
+        if "path" in groups[i] and any(_is_writing_gen(c) for c in groups[i]["checks"])
+    }
+    links: dict[str, set[str]] = (
+        (generator_reach(groups) if reach is None else reach) if writing else {}
+    )
+    tool_deps = {
+        dep
+        for gp in writing
+        if is_workspace_gen(gp, links)
+        for dep in links.get(gp, ())
+    }
     return [
         {
             **group,
             "checks": ancestor_prereqs(
                 group["checks"],
-                roles | ({"lockfiles"} if i in uninstalled else set()),
-                i in uninstalled,
+                roles
+                | ({"lockfiles"} if i in uninstalled else set())
+                | ({"build"} if group.get("path") in tool_deps else set()),
+                i in uninstalled or group.get("path") in tool_deps,
             ),
         }
         for i, group in enumerate(groups)

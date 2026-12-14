@@ -259,6 +259,16 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
         and fp in reach.get(second["path"], ())
     ):
         return True
+    if (
+        b.get("role") == "generated"
+        and b.get("writes", True) is not False
+        and a.get("role") in {"build", "generated"}
+        and fp in reach.get(second["path"], ())
+    ):
+        from dependency_graph import is_workspace_gen
+
+        if is_workspace_gen(second["path"], reach):
+            return True
     parallel = parallel_gate(a), parallel_gate(b)
     if first is second and not any(parallel):
         return True

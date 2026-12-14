@@ -888,11 +888,14 @@ def _assert_clean_linked_snapshot_work(
     (linked / "test/fixtures/.env.other.dart").write_text("const other = 1;\n")
     other_rev = commit(linked, "tracked relative dart symlink and extra env fixture")
     git(linked, "reset", "--hard", rev)
-    (linked / ".dart_tool").mkdir()
-    (linked / ".dart_tool/package_config.json").write_text("{}\n")
-    (linked / ".custom-hooks").mkdir()
-    (linked / ".custom-hooks/shim").write_text("#!/bin/sh\n")
-    (linked / ".custom-hooks/post-checkout").write_text("#!/bin/sh\nexit 0\n")
+    _write_tree(
+        linked,
+        {
+            ".dart_tool/package_config.json": "{}\n",
+            ".custom-hooks/shim": "#!/bin/sh\n",
+            ".custom-hooks/post-checkout": "#!/bin/sh\nexit 0\n",
+        },
+    )
     (linked / ".custom-hooks/post-checkout").chmod(0o755)
     inc = tmp_path / "worktree-hooks.gitconfig"
     inc.write_text("[core]\n\thooksPath = .custom-hooks\n")

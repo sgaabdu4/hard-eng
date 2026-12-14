@@ -133,6 +133,14 @@ def _skip_pending_heredocs(
     return index
 
 
+def _subst_or_arith_start(line: str, index: int, allow_arith: bool) -> int:
+    if line[index : index + 2] == "$(":
+        return index + 2
+    if allow_arith and line[index : index + 2] == "((":
+        return index + 1
+    return -1
+
+
 def _scan_subst_step(
     line: str,
     index: int,
@@ -141,7 +149,8 @@ def _scan_subst_step(
     token: list[str],
     pending: deque[tuple[str, bool]],
     cmd_start: bool,
-    arith: bool = False,
+    arith: bool,
+    substs: list[str] | None,
 ) -> tuple[int, int, bool, bool]:
     char = line[index]
     if char in {"'", '"'}:
@@ -154,9 +163,14 @@ def _scan_subst_step(
         nl = line.find("\n", index)
         nxt = len(line) if nl < 0 else _skip_pending_heredocs(line, nl + 1, pending)
         return nxt, depth, True, True
-    if char == "$" and line[index : index + 2] == "$(":
+    if (
+        nested := _subst_or_arith_start(
+            line, index, not arith and cmd_start and not token
+        )
+    ) >= 0:
         _finish_case_word(token, cases, cmd_start)
-        end, closed = _scan_cmd_subst_end(line, index + 2)
+        nested_substs = substs if arith and nested == index + 2 else None
+        end, closed = _scan_cmd_subst_end(line, nested, nested_substs)
         return end, depth, False, closed
     if line[index : index + 2] == "<<":
         if arith:
@@ -179,8 +193,11 @@ def _scan_subst_step(
     return index + 1, depth, cmd_start, True
 
 
-def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
+def _scan_cmd_subst_end(
+    line: str, index: int, substs: list[str] | None = None
+) -> tuple[int, bool]:
     arith = index < len(line) and line[index] == "("
+    start = index
     depth, cmd_start = (2 if arith else 1), True
     if arith:
         index += 1
@@ -189,20 +206,20 @@ def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
     pending: deque[tuple[str, bool]] = deque()
     while index < len(line) and depth > 0:
         index, depth, cmd_start, ok = _scan_subst_step(
-            line, index, depth, cases, token, pending, cmd_start, arith
+            line, index, depth, cases, token, pending, cmd_start, arith, substs
         )
         if not ok:
             return index, False
+    if substs is not None and depth == 0 and not arith:
+        substs.append(line[start : index - 1])
     return index, depth == 0
 
 
 def _consume_cmd_subst(
     line: str, index: int, word: list[str], substs: list[str] | None = None
 ) -> int:
-    end, closed = _scan_cmd_subst_end(line, index + 2)
+    end, _ = _scan_cmd_subst_end(line, index + 2, substs)
     word.append(line[index:end])
-    if substs is not None and closed:
-        substs.append(line[index + 2 : end - 1])
     return end
 
 
@@ -241,8 +258,8 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
         if char == "#" and not word_open:
             index, word_open = _comment_end(line, index), False
             continue
-        if char == "$" and line[index : index + 2] == "$(":
-            index, word_open = _scan_cmd_subst_end(line, index + 2)[0], True
+        if (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
+            index, word_open = _scan_cmd_subst_end(line, nested)[0], True
             continue
         if line[index : index + 2] == "<<":
             hd, index = _parse_heredoc_op(line, index)
@@ -270,8 +287,12 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
         elif char == "#" and not in_double and not word_open:
             index, word_open = _comment_end(line, index), False
             continue
-        elif char == "$" and line[index : index + 2] == "$(":
-            index, closed = _scan_cmd_subst_end(line, index + 2)
+        elif (
+            nested := _subst_or_arith_start(
+                line, index, not in_double and not word_open
+            )
+        ) >= 0:
+            index, closed = _scan_cmd_subst_end(line, nested)
             if not closed:
                 return 1
             word_open = True
@@ -295,8 +316,8 @@ def _op_continuation_cut(line: str) -> tuple[int, str] | None:
             break
         elif char.isspace():
             index, word_open = index + 1, False
-        elif char == "$" and line[index : index + 2] == "$(":
-            index, _ = _scan_cmd_subst_end(line, index + 2)
+        elif (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
+            index, _ = _scan_cmd_subst_end(line, nested)
             last_op, word_open = "", True
         elif char in {"|", "&"} and (index == 0 or line[index - 1] != ">"):
             op = _read_shell_op(line, index)
@@ -326,8 +347,8 @@ def _has_open_quote(line: str) -> bool:
         elif char == "#" and not word_open:
             index, word_open = _comment_end(line, index), False
             continue
-        elif char == "$" and line[index : index + 2] == "$(":
-            index, word_open = _scan_cmd_subst_end(line, index + 2)[0], True
+        elif (nested := _subst_or_arith_start(line, index, not word_open)) >= 0:
+            index, word_open = _scan_cmd_subst_end(line, nested)[0], True
             continue
         elif char in {"'", '"'}:
             quote, word_open = char, True

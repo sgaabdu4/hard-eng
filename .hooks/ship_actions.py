@@ -162,13 +162,14 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def _local_files(root: Path) -> list[tuple[str, bool]]:
+def _local_files(root: Path, hooks_dir: str | None = None) -> list[tuple[str, bool]]:
     flags = ("--others", "--ignored", "--exclude-standard", "--directory")
     ignored = git(root, "ls-files", "-z", *flags)
     if not ignored:
         return []
-    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
-    hooks = os.path.realpath(git(root, *cmd).strip())
+    if hooks_dir is None:
+        cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+        hooks_dir = os.path.realpath(git(root, *cmd).strip())
     root_str = str(root)
     found: list[tuple[str, bool]] = []
     for name in filter(None, ignored.split("\0")):
@@ -180,7 +181,7 @@ def _local_files(root: Path) -> list[tuple[str, bool]]:
             found.append((name, False))
         elif (
             (is_dart or base in NATIVE_CONFIG_FILES) and os.path.isfile(source)
-        ) or os.path.realpath(source) == hooks:
+        ) or os.path.realpath(source) == hooks_dir:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
             found.append((name, True))
     return found
@@ -316,25 +317,23 @@ def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
     return cache[0]
 
 
-def _snap_dart_entries(checkout: Path) -> tuple[set[str], set[str]]:
-    links, env_files = set(), set()
+def _snap_dart_entries(checkout: Path) -> set[str]:
+    found: set[str] = set()
     prefix, stack = f"{checkout}{os.sep}", [str(checkout)]
     while stack:
         with os.scandir(stack.pop()) as entries:
             for e in entries:
                 if e.name == ".git":
                     continue
-                if e.name.endswith(".dart"):
-                    rel = e.path.removeprefix(prefix).replace("\\", "/")
-                    if e.is_symlink():
-                        links.add(rel)
-                    elif e.name.startswith(".env") and e.is_file(follow_symlinks=False):
-                        env_files.add(rel)
+                if e.name.endswith(".dart") and (
+                    e.is_symlink() or e.is_file(follow_symlinks=False)
+                ):
+                    found.add(e.path.removeprefix(prefix).replace("\\", "/"))
                 elif e.is_dir(follow_symlinks=False) and not os.path.exists(
                     f"{e.path}/.git"
                 ):
                     stack.append(e.path)
-    return links, env_files
+    return found
 
 
 def _main_match(main: set[Path], name: str, raw: bytes) -> Path | None:
@@ -362,41 +361,51 @@ def _can_copy(
     )
 
 
+def _abs_dart_links(checkout: Path, names: set[str]) -> list[str]:
+    return [
+        n
+        for n in names
+        if (checkout / n).is_symlink()
+        and (t := (checkout / n).readlink()).is_absolute()
+        and t.as_posix().endswith(f"/{n}")
+    ]
+
+
+def _strip_main_legacy_links(root: Path, checkout: Path, dart: set[str]) -> None:
+    links = _abs_dart_links(checkout, dart)
+    roots = {root, root.resolve()}
+    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
+    if legacy:
+        out = git(checkout, "ls-files", "-z", "--others", "--", *legacy)
+        for name in set(out.split("\0")) - {""}:
+            (checkout / name).unlink()
+
+
 def _strip_legacy_dart_links(
     root: Path,
     checkout: Path,
     wanted: list[tuple[str, bool]],
     cache: list[set[Path]],
+    hook_dart: set[str] | None = None,
 ) -> dict[str, Path]:
-    linked = os.path.isfile(f"{root}/.git")
-    snap_links, snap_env = _snap_dart_entries(checkout) if linked else (set(), set())
     dart = {n for n, c in wanted if c and n.endswith(".dart")}
-    links = [
+    if hook_dart is None:
+        _strip_main_legacy_links(root, checkout, dart)
+        return {}
+    links = _abs_dart_links(checkout, hook_dart)
+    files = [
         n
-        for n in ({n for n in dart if (checkout / n).is_symlink()} | snap_links)
-        if (t := (checkout / n).readlink()).is_absolute()
-        and t.as_posix().endswith(f"/{n}")
+        for n in hook_dart
+        if not (checkout / n).is_symlink() and (checkout / n).is_file()
     ]
-    pre = [
-        n
-        for n in dart
-        if linked and not (checkout / n).is_symlink() and (checkout / n).is_file()
-    ]
-    main_env = [
-        n for n in snap_env if n not in dart and not os.path.lexists(f"{root}/{n}")
-    ]
-    if not (links or pre or main_env):
+    if not (links or files):
         return {}
     main = _main_roots(root, cache)
     roots = {root, root.resolve()} | main
-    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not (candidates := [*legacy, *pre, *main_env]):
-        return {}
-    out = git(checkout, "ls-files", "-z", "--others", "--", *candidates)
-    untracked = set(out.split("\0")) - {""}
     extra: dict[str, Path] = {}
-    for name in (n for n in legacy if n in untracked):
-        target = (checkout / name).readlink()
+    for name in links:
+        if (target := (checkout / name).readlink()) not in {r / name for r in roots}:
+            continue
         (checkout / name).unlink()
         if (
             name not in dart
@@ -404,21 +413,12 @@ def _strip_legacy_dart_links(
             and any(within_root(target, r) for r in main)
         ):
             extra[name] = target
-    resolved = root.resolve() if pre else None
-    for name in (n for n in pre if n in untracked):
-        dest, raw = checkout / name, (checkout / name).read_bytes()
-        if (
-            not (resolved and within_root(root / name, resolved))
-            or raw == (root / name).read_bytes()
-        ):
-            continue
-        if _main_match(main, name, raw):
-            dest.unlink()
-    for name in (n for n in main_env if n in untracked):
+    for name in files:
         dest = checkout / name
         if (src := _main_match(main, name, dest.read_bytes())) is not None:
             dest.unlink()
-            extra[name] = src
+            if name not in dart:
+                extra[name] = src
     return extra
 
 
@@ -426,12 +426,15 @@ def link_local_files(
     root: Path,
     checkout: Path,
     replace_legacy: bool = False,
+    *,
+    hooks_dir: str | None = None,
+    hook_dart: set[str] | None = None,
 ) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted = _local_files(root)
+    wanted = _local_files(root, hooks_dir)
     main_cache: list[set[Path]] = []
     extra: dict[str, Path] = (
-        _strip_legacy_dart_links(root, checkout, wanted, main_cache)
+        _strip_legacy_dart_links(root, checkout, wanted, main_cache, hook_dart)
         if replace_legacy
         else {}
     )
@@ -483,9 +486,14 @@ def prepare_checkout(
     checkout: Path,
     environment: dict[str, str],
     replace_legacy: bool = False,
+    *,
+    hooks_dir: str | None = None,
+    hook_dart: set[str] | None = None,
 ) -> None:
     update_submodules(checkout, root, environment)
-    link_local_files(root, checkout, replace_legacy=replace_legacy)
+    link_local_files(
+        root, checkout, replace_legacy, hooks_dir=hooks_dir, hook_dart=hook_dart
+    )
 
 
 def post_checkout(checkout: Path) -> int:
@@ -497,6 +505,26 @@ def post_checkout(checkout: Path) -> int:
     if "bare" not in main and Path(main["worktree"]).resolve() != checkout.resolve():
         prepare_checkout(Path(main["worktree"]), checkout, environment)
     return 0
+
+
+def _run_linked_post_checkout(
+    root: Path, checkout: Path, revision: str, environment: dict[str, str]
+) -> tuple[str, set[str]]:
+    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hooks_dir = os.path.realpath(git(root, *cmd).strip())
+    hook = Path(hooks_dir) / "post-checkout"
+    if not (hook.is_file() and os.access(hook, os.X_OK)):
+        return hooks_dir, set()
+    before = _snap_dart_entries(checkout)
+    head_oid = (
+        revision
+        if OBJECT_ID.fullmatch(revision)
+        else git(checkout, "rev-parse", "HEAD").strip()
+    )
+    subprocess.run(
+        [str(hook), "0" * 40, head_oid, "1"], cwd=checkout, env=environment, check=True
+    )
+    return hooks_dir, _snap_dart_entries(checkout) - before
 
 
 @contextmanager
@@ -515,7 +543,8 @@ def snapshot(
     )
     with tmp as temporary, owned(Path(temporary)):
         checkout = Path(temporary) / "project"
-        hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
+        linked = prepare and os.path.isfile(f"{root}/.git")
+        hooks = ["-c", "core.hooksPath=/dev/null"] if (not prepare or linked) else []
         add = ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision]
         try:
             subprocess.run(add, cwd=root, env=environment, check=True)
@@ -525,7 +554,19 @@ def snapshot(
             environment[DART_CACHE] = cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = cache
             if prepare:
-                prepare_checkout(root, checkout, environment, replace_legacy=True)
+                hooks_dir, hook_dart = (
+                    _run_linked_post_checkout(root, checkout, revision, environment)
+                    if linked
+                    else (None, None)
+                )
+                prepare_checkout(
+                    root,
+                    checkout,
+                    environment,
+                    replace_legacy=True,
+                    hooks_dir=hooks_dir,
+                    hook_dart=hook_dart,
+                )
             yield checkout
         finally:
             if (checkout / ".git").exists():
