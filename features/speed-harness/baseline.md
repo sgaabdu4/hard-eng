@@ -1,6 +1,6 @@
 # Speed harness: measured baseline (14 Dec 2026)
 
-Machine: the maintainer's Mac, develop `94476739e`. Load average was 103 to 130 during the local runs (other agents ran at the same time), so local wall times are high. Each multiplier in the plan is re-measured by its slice under the same conditions on both sides: 2 runs each side, no cache, inside a real check.
+Machine: the maintainer's Mac. Rows below come from develop `94476739e` unless the raw-file table names `4fd4182bf` (the owner's baseline of the same day). Load average was 103 to 130 during the local runs (other agents ran at the same time), so local wall times are high. Each multiplier in the plan is re-measured by its slice under the same conditions on both sides: 2 runs each side, no cache, inside a real check.
 
 ## Stop check (`check --quick`)
 
@@ -70,3 +70,44 @@ No Vitest or Deno tests gate is among the slow gates of A, B or C.
 | Deptry with no list, roots `. .hooks` | same | 2 issues, both the Python starter's own `main` module |
 | Deptry today | `uv run --no-sync --with deptry deptry .` | 294 files, no issue; `.hooks` itself is not scanned |
 | Time, 2 runs each | `/usr/bin/time -p` | today 0.83 s and 0.90 s; with the extra roots 1.22 s and 1.37 s (load about 60 to 90) |
+
+## Raw files
+
+| File | Command | develop |
+| --- | --- | --- |
+| [ci-usage.out](raw/ci-usage.out) | `python3 .hooks/hard-eng.py ci-usage --runs 150` | `4fd4182bf` |
+| [check-quick-pass.out](raw/check-quick-pass.out), [check-quick-fail.out](raw/check-quick-fail.out) | `check --quick` on a clean tree, and with one seeded Python file of 4 faults | `4fd4182bf` |
+| [check-static-pass.out](raw/check-static-pass.out), [check-static-fail.out](raw/check-static-fail.out) | `check --static`, the same two cases | `4fd4182bf` |
+| [check-sizes.txt](raw/check-sizes.txt) | `wc` and wall clock of the four check outputs | `4fd4182bf` |
+| [bloat-audit.out](raw/bloat-audit.out) | `python3 .hooks/hard-eng.py bloat-audit` | `4fd4182bf` |
+| [tool-pins.out](raw/tool-pins.out) | `python3 .hooks/hard-eng.py tool-pins` | `4fd4182bf` |
+| [tool-pins-94476739e.out](raw/tool-pins-94476739e.out) | `python3 .hooks/hard-eng.py tool-pins` | `94476739e` |
+| [shard-times.out](raw/shard-times.out) | `python3 .hooks/hard-eng.py shard-times` on recent CI JUnit files | `4fd4182bf` |
+| [check-quick-timed-1.out](raw/check-quick-timed-1.out), [check-quick-timed-2.out](raw/check-quick-timed-2.out) | `check --quick`, each line timestamped | `94476739e` |
+
+## Output size and tokens
+
+Tokens are counted with the `o200k_base` tokenizer (tiktoken 0.12.0). It is a proxy: Claude's own counts differ. Slice 3 measures with the agent's real usage figures.
+
+| Output | Bytes | Lines | Tokens |
+| --- | --- | --- | --- |
+| `check --quick` pass | 361 | 7 | 145 |
+| `check --quick` fail (4 faults) | 3,465 | 107 | 1,153 |
+| `check --static` pass | 163 | 3 | 38 |
+| `check --static` fail | 3,893 | 43 | 991 |
+| Hand-written one-line-per-fault form of the quick fail (a projection, not tool output) | 609 | 7 | 168 |
+
+## Starting failures
+
+| Check | Result |
+| --- | --- |
+| `tool-pins` on `94476739e` | exit 1: biome 2.6.10 (newest 2.6.11), fallow 3.56.0 (3.57.0), mise 2026.12.6 (2026.12.7), skylos 5.11.0 (5.12.0), uv 0.13.14 (0.13.15); Semgrep has a dated hold |
+| local `check --static` | `security` timed out at 600 s with one changed hook file; the cause is the Semgrep ticket |
+| `bloat-audit` | 830 files; 1 thin wrapper module; 63 pass-through functions (review candidates, not failures) |
+
+## macOS Flutter canary (push only)
+
+| What | Command | Result |
+| --- | --- | --- |
+| Step times, 2 recent passing push runs | `gh api …/actions/runs/<id>/jobs` | checkout 10 s and 11 s; tool cache restore 45 s and 40 s (1.92 GB, 16 s of it unpacking); "Set up and check the new project" 156 s and 150 s |
+| Longest gap in one job log | `gh run view --job <id> --log`, gaps between timestamps | 154 s with no output inside the set-up step, so the log cannot split it |
