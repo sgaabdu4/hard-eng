@@ -73,7 +73,7 @@ def _rules(root: Path) -> Rules:
     with keeping("listings"):
         folders = plan_folders(root)
         plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
-        _, fixes = _judged(root, plans)
+        _, fixes, _ = _judged(root, plans)
     fixed = {
         name
         for rows in fixes.values()
