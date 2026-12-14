@@ -372,6 +372,26 @@ def test_a_cheerio_member_alias_in_a_unit_test_passes() -> None:
     assert _hits("tests/xml.test.ts", spec) == []
 
 
+def test_a_local_attach_helper_is_not_a_webdriverio_selector() -> None:
+    spec = (
+        'import { load } from "cheerio";\n'
+        "function attach(xml: string) { return load(xml, { xml: true }); }\n"
+        'const $ = attach("<invoice/>");\n'
+        '$("invoice:nth-of-type(2)");\n'
+    )
+    assert _hits("tests/xml.test.ts", spec) == []
+
+
+def test_cypress_options_override_a_spread_content_property() -> None:
+    spec = (
+        'const defaults = { contains: "Paid" };\n'
+        "function makeOptions() { return { matchCase: false }; }\n"
+        "const settings = { ...defaults, contains: makeOptions() };\n"
+        'cy.contains("li:nth-child(2)", settings.contains);\n'
+    )
+    assert _hits("tests/orders.cy.ts", spec) == []
+
+
 def test_loop_binding_covers_an_unbraced_conditional_body() -> None:
     spec = (
         'import { load } from "cheerio";\n'
