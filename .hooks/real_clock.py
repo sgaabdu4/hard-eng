@@ -100,14 +100,12 @@ SELECTOR_CALL_HINTS = (
     "By.xpath",
     "By.className",
     "cy",
-    "contains",
     "closest",
     "matches",
     ".find",
     ".click",
     ".hover",
     "document.evaluate",
-    "$",
 )
 PLAYWRIGHT_TAIL = (
     "wait for the element, the network call or the state instead; for a set length, "
