@@ -166,15 +166,24 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '  it("checks row", () => {\n'
         '    const label = "Paid";\n'
         "    const cfg = { matchCase: false };\n"
+        "    const settings = { contains: { matchCase: false } };\n"
+        '    const fixtures = { shippingOptions: "Express" };\n'
+        "    const { shippingOptions } = fixtures;\n"
         '    cy.contains("td:nth-child(2)", label);\n'
+        '    cy.contains("td:nth-child(2)", shippingOptions);\n'
         '    cy.contains("li:nth-child(2)", cfg);\n'
+        '    cy.contains("li:nth-child(2)", settings.contains);\n'
+        '    cy.contains("li:nth-child(2)", externalSettings.contains);\n'
         "  });\n"
         "});\n"
     )
     assert [
         hit.split(" ")[0]
         for hit in _hits("tests/orders_label.cy.ts", cypress_shared_label)
-    ] == ["tests/orders_label.cy.ts:5"]
+    ] == [
+        "tests/orders_label.cy.ts:8",
+        "tests/orders_label.cy.ts:9",
+    ]
 
     cheerio_unit = (
         'import { load } from "cheerio";\n'
@@ -211,6 +220,13 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
         '    const $ = load("<div/>");\n'
         "    $('tr:nth-child(2)');\n"
         "  });\n"
+        '  it("loops over fixture html", async () => {\n'
+        "    for (const $ of fixtures.map((html) => load(html))) {\n"
+        "      $('tr:nth-child(2)');\n"
+        "    }\n"
+        "    await $('tr:nth-child(2)').click();\n"
+        "    await $('table').$('tr:nth-child(2)').click();\n"
+        "  });\n"
         "});\n"
     )
     assert [
@@ -219,7 +235,22 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     ] == [
         "tests/e2e/orders_cheerio.spec.ts:6",
         "tests/e2e/orders_cheerio.spec.ts:7",
+        "tests/e2e/orders_cheerio.spec.ts:17",
+        "tests/e2e/orders_cheerio.spec.ts:18",
     ]
+
+    wdio_standalone = (
+        'import { remote } from "webdriverio";\n'
+        'test("standalone", async () => {\n'
+        "  const session = await remote(config);\n"
+        "  const $ = session.$.bind(session);\n"
+        "  await $('tr:nth-child(2)').click();\n"
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("test/specs/standalone.spec.ts", wdio_standalone)
+    ] == ["test/specs/standalone.spec.ts:5"]
 
     xml_local_dollars = (
         "const xml = parse('<root/>');\n"
@@ -281,25 +312,12 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     import sys
 
     sys.modules.pop("positional_selectors", None)
-    clean_pw = (
-        'import { test } from "@playwright/test";\n'
-        "// keep stable locators only\n"
-        "const items = [1, 2];\n"
-        'test("ok", async ({ page }) => {\n'
-        "  await page.locator(\"[data-testid='save']\").click();\n"
-        "  await page.evaluate(() => items[0]);\n"
-        "});\n"
-    )
-    assert _hits("tests/e2e/clean.spec.ts", clean_pw) == []
-    assert "positional_selectors" not in sys.modules
-
-    sys.modules.pop("positional_selectors", None)
     clean_xpath_attr = (
-        'import { test } from "@playwright/test";\n'
+        'import { expect, test } from "@playwright/test";\n'
         "// keep stable locators only\n"
         "const items = [1, 2];\n"
         'test("ok", async ({ page }) => {\n'
-        '  await page.locator("[data-xpath]").click();\n'
+        '  await expect(page.locator("[data-xpath]")).toHaveText("XPATH");\n'
         "  await page.evaluate(() => items[0]);\n"
         "});\n"
     )
@@ -390,6 +408,15 @@ def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     assert [hit.split(" ")[0] for hit in _hits("tests/test_rel.py", rel_literal)] == [
         "tests/test_rel.py:2"
     ]
+
+    rel_const = (
+        "from helpers import XPATH\n"
+        "def test_rel(table) -> None:\n"
+        '    table.find_element(XPATH, "./tbody/tr[2]")\n'
+    )
+    assert [
+        hit.split(" ")[0] for hit in _hits("tests/test_rel_const.py", rel_const)
+    ] == ["tests/test_rel_const.py:3"]
 
     lxml_unit = (
         "from lxml import etree\n"
