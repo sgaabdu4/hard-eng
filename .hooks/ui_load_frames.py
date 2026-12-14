@@ -188,10 +188,8 @@ def held_page(
     return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
 
 
-def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bool]:
-    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open. Where it landed and whether the settle limit ended first; an error or blank page keeps no image."""
-    step("open", url)
-    step("wait", "--load", "load")
+def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
+    """Wait for the open page to settle; where it landed and whether the settle limit ended first; an error or blank page keeps no image."""
     status, blank, landed, limited = settled_after_moves(step)
     if status >= 400:
         raise ValueError(
@@ -203,6 +201,13 @@ def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bo
             "so no image was kept"
         )
     return landed, limited
+
+
+def loaded_open(step: Callable[..., str], url: str, width: int) -> tuple[str, bool]:
+    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+    step("open", url)
+    step("wait", "--load", "load")
+    return check_settled(step, width)
 
 
 def past_held(
