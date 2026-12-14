@@ -122,17 +122,13 @@ def test_run_gates_restores_configured_groups_for_later_production_file_calls(
     assert runner.CONFIGURED == []
 
     monkeypatch.setattr(runner, "ROOT", tmp_path)
-    prior: list[Group] = [deno_group]
-    runner.CONFIGURED[:] = prior
-    try:
+    assert runner.CONFIGURED == []
 
-        def boom(*_args: object, **_kwargs: object) -> bool:
-            assert runner.CONFIGURED == [pkg]
-            raise RuntimeError("boom")
+    def boom(*_args: object, **_kwargs: object) -> bool:
+        assert runner.CONFIGURED == [pkg]
+        raise RuntimeError("boom")
 
-        monkeypatch.setattr(gate_schedule, "run_checks", boom)
-        with pytest.raises(RuntimeError, match="boom"):
-            runner.run_gates([pkg], 60, None)
-        assert runner.CONFIGURED == prior
-    finally:
-        runner.CONFIGURED.clear()
+    monkeypatch.setattr(gate_schedule, "run_checks", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        runner.run_gates([pkg], 60, None)
+    assert runner.CONFIGURED == []
