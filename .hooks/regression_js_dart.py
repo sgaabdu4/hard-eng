@@ -471,7 +471,7 @@ def _pick_dart_seg(
             )
         name_score = _dart_name_score(toks, exact)
         browser_score = 1 if _seg_uses_chrome(toks) == is_browser else 0
-        runner_score = 1 if Path(toks[0]).name == "flutter" else 0
+        runner_score = 0 if "$vm_tests" in toks else 1
         key = (path_score, name_score, browser_score, runner_score, idx)
         if key > best_key:
             best_key = key
