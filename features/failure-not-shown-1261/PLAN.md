@@ -83,6 +83,7 @@ Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
 Retro: Pending
 Review declined: .hooks/browser.py:666 .hooks/browser.py:690 .hooks/ui_load_frames.py:419 skip the held and loaded snapshots for captures with a selector wait :: one text read and one view read per width, small next to the settle waits; skipping them would pass the wait steps into the held and loaded opens for no change in any finding.
+Review declined: .hooks/browser.py:690 a loaded fetch whose body arrives seconds after its headers settles on the skeleton :: the slow-body case of `test_an_empty_reply_pending_past_the_quiet_time_is_judged_after_it_lands` passed on the code before the emptied-reply fix, so this browser hands a small JSON reply to the page only with its body; timing every reply body would hold streaming replies open, and a loaded page caught at the skeleton is the settle wait's limit, not this change's.
 Review declined: tests/test_ui_load_waits_browser.py:242 delay directly in the slow-reply handler :: a direct delay is the fixed wait that `.hooks/real_clock.py` refuses in tests; the timer models a data service that answers later.
 
 Delivery target: PR
