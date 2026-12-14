@@ -104,7 +104,8 @@ def is_private(place: Place) -> bool:
     found = GITHUB.fullmatch(url)
     if not found:
         return False
-    command = ["gh", "repo", "view", found.group(1), "--json", "visibility"]
+    repository = f"github.com/{found.group(1)}"
+    command = ["gh", "repo", "view", repository, "--json", "visibility"]
     try:
         answer = subprocess.run(
             [*command, "-q", ".visibility"],
