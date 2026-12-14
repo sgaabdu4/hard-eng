@@ -288,7 +288,7 @@ def update_run(
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages, links)
+    return language_groups(kept, languages, groups)
 
 
 def _order_kept(kept: list[Group], links: dict[str, set[str]]) -> list[Group]:

@@ -166,7 +166,7 @@ def language_filter(args: Namespace) -> LanguageFilter:
 def language_groups(
     groups: list[Group],
     languages: LanguageFilter,
-    reach: dict[str, set[str]] | None = None,
+    all_groups: list[Group] | None = None,
 ) -> list[Group]:
     """Groups of the chosen languages; `only` keeps ancestor lockfiles and declared ancestor generated gates."""
     only, skip = languages
@@ -177,11 +177,11 @@ def language_groups(
         return g.get("language") not in skip and (not only or g.get("language") in only)
 
     selected = [(g["path"], PurePosixPath(g["path"])) for g in groups if chosen(g)]
-    if only and reach is None and any("depends_on" in g for g in groups):
+    links: dict[str, set[str]] = {}
+    if only and any("depends_on" in g for g in (all_groups or groups)):
         from dependency_graph import reachable
 
-        reach = reachable([g for g in groups if "depends_on" in g])
-    links = reach or {}
+        links = reachable([g for g in (all_groups or groups) if "depends_on" in g])
     result: list[Group] = []
     for group in groups:
         if chosen(group):
