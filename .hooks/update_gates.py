@@ -37,37 +37,6 @@ def validate_gates(root: Path, source: Path, changes: dict[str, str | None]) -> 
         raise ValueError(f"the updated hooks reject {name}: {reason}")
 
 
-def _calls_hard_eng(text: str, workflow: str) -> bool:
-    import yaml
-
-    try:
-        loaded = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return True
-    jobs = loaded.get("jobs") if isinstance(loaded, dict) else None
-    return isinstance(jobs, dict) and any(
-        isinstance(job, dict) and job.get("uses") == workflow for job in jobs.values()
-    )
-
-
-def _unproven_caller(root: Path, base: str, name: str) -> bool:
-    from ci_mise_cache import CALLER_WORKFLOW, is_caller_workflow
-    from debt import git_file
-
-    if not is_caller_workflow(root, base, name):
-        return False
-    target = root / name
-    head = (
-        target.read_text(errors="replace")
-        if target.is_file() and not target.is_symlink()
-        else ""
-    )
-    return any(
-        CALLER_WORKFLOW in text and _calls_hard_eng(text, CALLER_WORKFLOW)
-        for text in (git_file(root, base, name) or "", head)
-    )
-
-
 def without_freshness_for_update(
     root: Path, base: str, groups: list[Group]
 ) -> list[Group]:
@@ -90,11 +59,11 @@ def without_freshness_for_update(
     manifests = set(LANGUAGES) | {name for v in LOCKFILES.values() for name in v}
     if any(Path(name).name in manifests for name in extra):
         return groups
-    if any(
-        is_sibling_workflow(name) and _unproven_caller(root, judged, name)
-        for name in extra
-    ):
-        return groups
+    if any(is_sibling_workflow(name) for name in extra):
+        from ci_mise_cache import is_caller_workflow
+
+        if any(is_caller_workflow(root, judged, name) for name in extra):
+            return groups
     print("Hard Eng update matches its verified release; skipping freshness.")
     return [
         {**x, "checks": [g for g in x["checks"] if g.get("role") != "freshness"]}
