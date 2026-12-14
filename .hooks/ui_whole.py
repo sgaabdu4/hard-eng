@@ -520,6 +520,17 @@ def _skip_other_tag(low: str, start: int) -> int:
     return start + 1 if end == -1 else end + 1
 
 
+def _find_raw_close(low: str, pos: int, tag: str) -> int:
+    marker = f"</{tag}"
+    while (close := low.find(marker, pos)) != -1:
+        after = close + len(marker)
+        if _tag_boundary(low, after):
+            end = _tag_end(low, after)
+            return len(low) if end == -1 else end + 1
+        pos = after
+    return len(low)
+
+
 def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
     if low.startswith("<!--", start):
         end = low.find("-->", start + 4)
@@ -536,9 +547,11 @@ def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
         )
     if low.startswith("<style", start) and _tag_boundary(low, start + 6):
         end = _tag_end(low, start + 6)
-        close = -1 if end == -1 else low.find("</style", end + 1)
-        close_end = -1 if close == -1 else _tag_end(low, close + 7)
-        return (len(low), templates) if close_end == -1 else (close_end + 1, templates)
+        return (
+            (len(low), templates)
+            if end == -1
+            else (_find_raw_close(low, end + 1, "style"), templates)
+        )
     return _skip_other_tag(low, start), templates
 
 
@@ -551,9 +564,7 @@ def _has_app_script(text: str) -> bool:
                 return False
             if not templates and _is_loader_tag(low[start + 7 : end]):
                 return True
-            close = low.find("</script", end + 1)
-            close_end = -1 if close == -1 else _tag_end(low, close + 8)
-            pos = len(low) if close_end == -1 else close_end + 1
+            pos = _find_raw_close(low, end + 1, "script")
         else:
             pos, templates = _advance_html_tag(low, start, templates)
     return False

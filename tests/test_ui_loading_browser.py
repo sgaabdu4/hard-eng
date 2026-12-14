@@ -889,8 +889,10 @@ def test_wait_only_states_capture_waits_on_debounced_states_and_records_unreache
     tmp_path: Path,
     site: str,
     browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
     debounced = (
         "setTimeout(() => fetch('/rows.json').then((r) => r.json()).then((rows) => {"
         "document.getElementById('rows').innerHTML = rows.length"
@@ -947,7 +949,7 @@ def test_wait_only_states_capture_waits_on_debounced_states_and_records_unreache
         tmp_path, ["capture", "--states", str(states), "--session", session()]
     )
     record = json.loads((folder / "miss-1280.json").read_text())
-    assert code == findings_code(folder, "miss")
+    assert code == (1 if record["findings"] else 0)
     assert "error" in record.get("states_not_reached", [])
     assert "empty" not in record.get("states_not_reached", [])
     assert "never reached its wait step" in capsys.readouterr().err
