@@ -103,6 +103,7 @@ def test_a_moved_line_is_old_and_only_the_verification_line_counts(
     archive = "features/archive/PLAN.md"
     (root / archive).parent.mkdir(parents=True)
     git(root, "mv", PLAN, archive)
+    assert record_problem(root, archive, base) is None
     commit(root, "archive the plan")
     assert record_problem(root, archive, base) is None
 
@@ -111,6 +112,10 @@ def test_a_moved_line_is_old_and_only_the_verification_line_counts(
     quote = "```\nReal service: Passed — svc: the issue's own words\n```\n"
     (root / PLAN).write_text(plan_text(LINES[0], quote))
     commit(root, "the plan quotes the issue")
+    assert record_problem(root, PLAN, base) is not None
+    spaced = plan_text(LINES[0]).replace("## Verification\n", "## Verification \n")
+    (root / PLAN).write_text(spaced)
+    commit(root, "a space after the heading")
     assert record_problem(root, PLAN, base) is not None
 
 
@@ -187,6 +192,15 @@ def test_a_linked_test_project_file_is_refused(tmp_path: Path) -> None:
     marker = root / "ran"
     done = real_service(
         root, "--plan", PLAN, "--target", "linked", "--", "touch", str(marker)
+    )
+    assert done.returncode == 2
+    assert not marker.exists() and records(root) == []
+
+    (root / "environments/linked.json").unlink()
+    (root / "environments").rename(root / "settings")
+    (root / "environments").symlink_to("settings")
+    done = real_service(
+        root, "--plan", PLAN, "--target", "staging", "--", "touch", str(marker)
     )
     assert done.returncode == 2
     assert not marker.exists() and records(root) == []
