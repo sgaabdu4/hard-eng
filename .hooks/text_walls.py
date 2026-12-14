@@ -15,6 +15,7 @@ from flutter_screens import screen_files
 from generated_marks import generated_sources
 from project_files import GIT_LISTING
 from text_readers import (
+    CJK_END,
     CLOSERS,
     HAS_LETTER_OR_DIGIT,
     SENTENCE_ENDS,
@@ -102,7 +103,9 @@ def flatten(parts: list[object]) -> str:
 
 def measure(parts: list[object]) -> tuple[int, int, int]:
     """Words, sentences and the longest sentence of one block; a line break ends a sentence."""
-    lines = [measure_line(line) for line in flatten(parts).split("\n")]
+    lines = [
+        measure_line(CJK_END.sub(r"\1 ", line)) for line in flatten(parts).split("\n")
+    ]
     return (
         sum(line[0] for line in lines),
         sum(line[1] for line in lines),
