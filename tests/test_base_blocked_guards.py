@@ -701,6 +701,43 @@ def test_same_revision_update_blocks_on_app_failure_and_mismatched_workflow_id(
     )
     assert update_notices.base_blocked(repo, GH_TASK) is None
 
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=[PR_RUN],
+        push_runs=[
+            {"id": 1, "workflow_id": 7, "head_branch": "main", "check_suite_id": 42}
+        ],
+        update_checks=[
+            _run(10, "ci", "failure", suite=50),
+            _run(20, "ext-check", "failure", app=99, suite=80),
+        ],
+        base_checks=[
+            _run(10, "ci", "failure", suite=42),
+            _run(20, "ext-check", "failure", app=99, suite=81),
+        ],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+
+
+def test_companion_env_allows_folded_first_record_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha = _setup_companion_env_base(tmp_path, monkeypatch)
+    first_debt = _debt({"./lint": {"app.py: E1": 1}}, [1])
+    (repo / "hard-eng.debt.json").write_text(json.dumps(first_debt, indent=2) + "\n")
+    git(repo, "add", "hard-eng.debt.json")
+    git(repo, "commit", "-q", "--amend", "--no-edit")
+    _write_clean_companion_env(repo)
+    second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
+    (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
+    commit(repo, update_pr.RECORD_SUBJECT)
+    head_sha = _push_update(repo, force=True)
+    git(repo, "checkout", "-q", "fix/repair")
+    _mock_github(monkeypatch, base_sha, head_sha)
+    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
+
 
 def test_companion_env_allows_repeated_record_commit_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -756,6 +793,20 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     git(work, "switch", "-q", BRANCH)
     _amend_waiting_debt(work)
     git(work, "cherry-pick", remote_clean, local_clean)
+    git(work, "revert", "--no-edit", "HEAD~1")
+    assert publish(target, monkeypatch) == 1
+    assert git(remote, "rev-parse", BRANCH) == old_remote
+
+    git(work, "reset", "-q", "--hard", "HEAD~1")
+    git(
+        target,
+        "push",
+        "-q",
+        f"--force-with-lease={BRANCH}:{old_remote}",
+        "origin",
+        "--delete",
+        BRANCH,
+    )
 
     def clear_debt(tree: Path, _branch: str, _timeout: float) -> bool:
         (tree / "hard-eng.debt.json").unlink()
