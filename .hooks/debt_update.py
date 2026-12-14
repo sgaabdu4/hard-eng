@@ -283,11 +283,47 @@ def update_run(
                 *[g for g in prereqs if g.get("role") != "lockfiles"],
             ]
             kept.append({**group, "checks": ordered})
+    kept = _order_kept(kept, links)
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages)
+    return language_groups(kept, languages, links)
+
+
+def _order_kept(kept: list[Group], links: dict[str, set[str]]) -> list[Group]:
+    from process_group import INSTALL_ROLES
+
+    ordered: list[Group] = []
+    seen: set[int] = set()
+    visiting: set[int] = set()
+
+    def visit(idx: int) -> None:
+        if idx in seen or idx in visiting:
+            return
+        visiting.add(idx)
+        group = kept[idx]
+        path, folder = group["path"], PurePosixPath(group["path"])
+        deps = links.get(path, ())
+        for other_idx, other in enumerate(kept):
+            if other_idx == idx:
+                continue
+            other_path = other["path"]
+            is_dep = other_path in deps
+            is_ancestor_install = (
+                PurePosixPath(other_path) in folder.parents
+                and path not in links.get(other_path, ())
+                and any(g.get("role") in INSTALL_ROLES for g in other["checks"])
+            )
+            if is_dep or is_ancestor_install:
+                visit(other_idx)
+        visiting.remove(idx)
+        seen.add(idx)
+        ordered.append(group)
+
+    for idx in range(len(kept)):
+        visit(idx)
+    return ordered
 
 
 def unrun(run: list[Group]) -> list[Group]:
