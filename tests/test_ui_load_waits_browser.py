@@ -158,7 +158,7 @@ SHADOW_BAR = (
 SPIN = (
     "<style>@keyframes turn{to{transform:rotate(1turn)}}"
     "@media (prefers-reduced-motion:reduce){.spin{animation:none}}</style>"
-    '<div class=spin style="width:24px;height:24px;background:#ccc;'
+    '<div class=spin style="width:24px;height:24px;margin:24px 0;background:#ccc;'
     'animation:turn 1s linear infinite"></div>'
 )
 HIDE_SPIN = (
@@ -232,7 +232,7 @@ HIDE_SPIN = (
             [("error", "failure-not-shown", "page")],
         ),
         (
-            PLOTS.replace("<h1>Plots</h1>", "<h1>Plots</h1>" + SPIN),
+            PLOTS.replace("</main>", SPIN + "</main>"),
             state_script(
                 FETCH_ROWS,
                 "data",
