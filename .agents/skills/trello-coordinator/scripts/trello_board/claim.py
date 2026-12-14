@@ -10,10 +10,9 @@ from pathlib import Path
 from .api import Secrets, TrelloError
 from .secrets import Place, git
 from .shapes import Obj, obj, stamp, text
-from .state import lease_is_live, lease_lock, utc_now, write_atomic
+from .state import MEMORY_FILES, lease_is_live, lease_lock, utc_now, write_atomic
 
 REF = "refs/trello-coordinator/claim"
-MEMORY_SUFFIXES = (".md", ".log", ".json")
 MACHINE_FILE = "machine"
 RECORD_FILE = "claim-record"
 HOLDER_FILE = "holder"
@@ -66,18 +65,12 @@ def machine_id(state: Path) -> str:
         return found
 
 
-def is_memory_name(name: str) -> bool:
-    return name.endswith(MEMORY_SUFFIXES)
-
-
 def memory_files(state: Path) -> list[Path]:
-    if not state.is_dir():
-        return []
-    return sorted(
+    return [
         path
-        for path in state.iterdir()
-        if path.is_file() and not path.is_symlink() and is_memory_name(path.name)
-    )
+        for name in MEMORY_FILES
+        if (path := state / name).is_file() and not path.is_symlink()
+    ]
 
 
 def refuse_keys(files: list[Path], secrets: Secrets) -> None:
@@ -100,12 +93,14 @@ def plumbing(
 ) -> str:
     done = git(place.main, *arguments, stdin=stdin, env=env)
     if done.returncode:
-        raise TrelloError("git could not build or read the claim commit")
+        reason = done.stderr.strip()
+        raise TrelloError(f"git could not build or read the claim commit: {reason}")
     return done.stdout
 
 
 def is_private(place: Place) -> bool:
-    url = git(place.main, "remote", "get-url", "origin").stdout.strip()
+    urls = git(place.main, "remote", "get-url", "--push", "--all", "origin").stdout
+    url = urls.strip()
     found = GITHUB.fullmatch(url)
     if not found:
         return False
@@ -128,7 +123,7 @@ def is_private(place: Place) -> bool:
 def remote_sha(place: Place) -> str:
     found = network(place, "ls-remote", "origin", REF)
     if found.returncode:
-        raise TrelloError("origin could not be reached")
+        raise TrelloError(f"origin could not be reached: {found.stderr.strip()}")
     words = found.stdout.split()
     return words[0] if words else ""
 
@@ -139,9 +134,12 @@ def fetch_commit(place: Place, sha: str) -> None:
 
     if present():
         return
-    network(place, "fetch", "--no-tags", "origin", REF)
+    fetched = network(place, "fetch", "--no-tags", "origin", REF)
     if not present():
-        raise TrelloError("The claim could not be read from origin; run it again")
+        reason = f": {fetched.stderr.strip()}" if fetched.returncode else ""
+        raise TrelloError(
+            f"The claim could not be read from origin; run it again{reason}"
+        )
 
 
 def holder_of(place: Place, sha: str) -> Obj:
@@ -172,29 +170,29 @@ def build_tree(
     return plumbing(place, "mktree", stdin=listing).strip()
 
 
-def push(place: Place, sha: str, expected: str) -> bool:
+def push(place: Place, sha: str, expected: str) -> str | None:
     lease = f"--force-with-lease={REF}:{expected}"
     done = network(place, "push", "--no-verify", lease, "origin", f"{sha}:{REF}")
-    return done.returncode == 0
+    return done.stderr.strip() if done.returncode else None
 
 
-def publish(place: Place, tree: str, since: str, expected: str) -> bool:
+def publish(place: Place, tree: str, since: str, expected: str) -> str | None:
     message = f"Coordinator claim since {since}"
     options = ("-c", "commit.gpgsign=false", "commit-tree", tree, "-m", message)
     sha = plumbing(place, *options, env=IDENTITY).strip()
-    if not push(place, sha, expected):
-        return False
+    if (refusal := push(place, sha, expected)) is not None:
+        return refusal
     write_record(place.state, Record(sha, since))
-    return True
+    return None
 
 
-def rejected(place: Place, expected: str) -> TrelloError:
+def rejected(place: Place, expected: str, refusal: str) -> TrelloError:
     if remote_sha(place) == expected:
-        return TrelloError("origin refused the claim push")
+        return TrelloError(f"origin refused the claim push: {refusal}")
     return TrelloError("Another machine holds the coordinator claim now")
 
 
-def take(place: Place, secrets: Secrets, expected: str) -> bool:
+def take(place: Place, secrets: Secrets, expected: str) -> str | None:
     since = stamp(utc_now())
     memory = shared_memory(place)
     tree = build_tree(place, secrets, machine_id(place.state), since, memory)
@@ -206,16 +204,17 @@ def hold(place: Place, secrets: Secrets) -> Obj | None:
     record = load_record(place.state)
     if remote and record and record.sha == remote:
         return None
+    refusal: str | None = None
     for wait in OPEN_CLAIM_WAITS:
         if remote:
             break
-        if take(place, secrets, ""):
+        if (refusal := take(place, secrets, "")) is None:
             return None
         # A push that lost the ref lock fails before the winner's ref shows.
         time.sleep(wait)
         remote = remote_sha(place)
     if not remote:
-        raise TrelloError("The coordinator claim could not be taken")
+        raise TrelloError(f"The coordinator claim could not be taken: {refusal}")
     holder = holder_of(place, remote)
     since = text(holder.get("since"))
     if text(holder.get("machine")) == machine_id(place.state):
@@ -232,15 +231,15 @@ def require(place: Place) -> None:
 
 def save(place: Place, secrets: Secrets) -> None:
     record = load_record(place.state)
-    memory = shared_memory(place) if record else []
+    memory: list[Path] = shared_memory(place) if record else []
     if record is None or not memory:
         return
     tree = build_tree(place, secrets, machine_id(place.state), record.since, memory)
     saved = git(place.main, "rev-parse", "--verify", "-q", f"{record.sha}^{{tree}}")
     if saved.stdout.strip() == tree:
         return
-    if not publish(place, tree, record.since, record.sha):
-        raise rejected(place, record.sha)
+    if (refusal := publish(place, tree, record.since, record.sha)) is not None:
+        raise rejected(place, record.sha, refusal)
 
 
 def restore(place: Place, sha: str) -> bool:
@@ -250,7 +249,7 @@ def restore(place: Place, sha: str) -> bool:
     kept = {
         name: meta.split()[2]
         for meta, _, name in rows
-        if name and meta.split()[1] == "blob" and is_memory_name(name)
+        if name in MEMORY_FILES and meta.split()[1] == "blob"
     }
     if not kept:
         return False
@@ -275,8 +274,8 @@ def takeover(place: Place, secrets: Secrets, every_minutes: float) -> Obj:
             restored = restore(place, remote)
         since = stamp(utc_now())
         tree = build_tree(place, secrets, me, since, shared_memory(place))
-        if not publish(place, tree, since, remote):
-            raise rejected(place, remote)
+        if (refusal := publish(place, tree, since, remote)) is not None:
+            raise rejected(place, remote, refusal)
     return {
         "tookOver": True,
         "previousSince": previous,
