@@ -466,6 +466,12 @@ def _github_commit_statuses(
     return statuses
 
 
+def _suite_matches_pr(prs: object, pr_number: int) -> bool:
+    if not isinstance(prs, list) or not prs:
+        return True
+    return any(isinstance(pr, dict) and pr.get("number") == pr_number for pr in prs)
+
+
 def _github_head_suites(
     root: Path, repository: str, head: str, pr_number: int
 ) -> tuple[dict[int, tuple[int, str, str]], set[int]]:
@@ -496,16 +502,10 @@ def _github_head_suites(
             continue
         event = str(run.get("event") or "")
         branch = str(run.get("head_branch") or "")
-        prs = run.get("pull_requests")
-        pr_ok = True
-        if (
-            event in {"pull_request", "pull_request_target"}
-            and isinstance(prs, list)
-            and prs
-        ):
-            pr_ok = any(
-                isinstance(pr, dict) and pr.get("number") == pr_number for pr in prs
-            )
+        pr_ok = event not in {
+            "pull_request",
+            "pull_request_target",
+        } or _suite_matches_pr(run.get("pull_requests"), pr_number)
         if event in applicable_events and branch == UPDATE_BRANCH and pr_ok:
             applicable[suite_id] = (wf_id, event, branch)
         else:
@@ -513,24 +513,64 @@ def _github_head_suites(
     return applicable, excluded
 
 
+def _github_app_suites(
+    root: Path,
+    repository: str,
+    head: str,
+    pr_number: int,
+    actions_suites: set[int],
+) -> set[int]:
+    from shipping import _api_items
+
+    suites = _api_items(
+        root,
+        f"repos/{repository}/commits/{head}/check-suites?per_page=100",
+        "check_suites",
+        "update check suites",
+    )
+    allowed: set[int] = set()
+    for suite in suites:
+        suite_sha = suite.get("head_sha")
+        if suite_sha is not None and (
+            not isinstance(suite_sha, str) or suite_sha.lower() != head
+        ):
+            continue
+        suite_id, app = suite.get("id"), suite.get("app")
+        if (
+            not isinstance(suite_id, int)
+            or isinstance(suite_id, bool)
+            or suite_id in actions_suites
+            or (isinstance(app, dict) and app.get("slug") == "github-actions")
+        ):
+            continue
+        if str(suite.get("head_branch") or "") == UPDATE_BRANCH and _suite_matches_pr(
+            suite.get("pull_requests"), pr_number
+        ):
+            allowed.add(suite_id)
+    return allowed
+
+
+def _suite_id_of(suite: object) -> int | None:
+    if isinstance(suite, dict):
+        raw = suite.get("id")
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            return raw
+    return None
+
+
 def _update_check_producer(
     applicable: dict[int, tuple[int, str, str]],
-    excluded: set[int],
+    app_suites: set[int],
     app: object,
-    suite: object,
+    suite_id: int | None,
 ) -> tuple[object, ...] | None:
-    suite_id = (
-        suite.get("id")
-        if isinstance(suite, dict)
-        and isinstance(suite.get("id"), int)
-        and not isinstance(suite.get("id"), bool)
-        else None
-    )
-    if suite_id is not None and suite_id in applicable:
-        return ("actions", applicable[suite_id])
-    if suite_id is not None and suite_id in excluded:
+    if suite_id is None:
         return None
-    if isinstance(app, dict) and app.get("slug") == "github-actions":
+    if suite_id in applicable:
+        return ("actions", applicable[suite_id])
+    if suite_id not in app_suites or (
+        isinstance(app, dict) and app.get("slug") == "github-actions"
+    ):
         return None
     app_id = (
         app.get("id")
@@ -573,8 +613,23 @@ def _github_update_failed_checks(
     from update_pr import FAILED, SKIPPED
 
     applicable, excluded = _github_head_suites(root, repository, head, pr_number)
+    actions_suites = set(applicable) | excluded
     endpoint = f"repos/{repository}/commits/{head}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "update checks")
+    needs_app_suites = any(
+        (sid := _suite_id_of(run.get("check_suite"))) is not None
+        and sid not in actions_suites
+        and not (
+            isinstance(app := run.get("app"), dict)
+            and app.get("slug") == "github-actions"
+        )
+        for run in listed
+    )
+    app_suites = (
+        _github_app_suites(root, repository, head, pr_number, actions_suites)
+        if needs_app_suites
+        else set()
+    )
     grouped: dict[tuple[str, tuple[object, ...]], list[dict[str, JsonValue]]] = {}
     for run in listed:
         name = run.get("name")
@@ -582,7 +637,7 @@ def _github_update_failed_checks(
             return None
         _check_revision(run, head)
         producer = _update_check_producer(
-            applicable, excluded, run.get("app"), run.get("check_suite")
+            applicable, app_suites, run.get("app"), _suite_id_of(run.get("check_suite"))
         )
         if producer is None:
             continue

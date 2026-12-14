@@ -269,6 +269,26 @@ def _make_repo(
     return repo, base_sha, update_sha
 
 
+def _status_reply(
+    ep: str,
+    args: tuple[str, ...],
+    head_sha: str,
+    base_sha: str,
+    u_stats: list[dict[str, object]],
+    b_stats: list[dict[str, object]],
+) -> str:
+    if f"/commits/{head_sha}/status" in ep:
+        pages = [
+            {"sha": head_sha, "total_count": len(u_stats), "statuses": [s]}
+            for s in u_stats
+        ] or [{"sha": head_sha, "total_count": 0, "statuses": []}]
+        slurped = "--paginate" in args and "--slurp" in args
+        return json.dumps(pages if slurped else pages[0])
+    return json.dumps(
+        [{"sha": base_sha, "total_count": len(b_stats), "statuses": b_stats}]
+    )
+
+
 def _mock_github(
     monkeypatch: pytest.MonkeyPatch,
     base_sha: str,
@@ -351,22 +371,7 @@ def _mock_github(
                 rows = runs_payload if "event=push" in ep else h_runs
                 return json.dumps([{"total_count": len(rows), "workflow_runs": rows}])
             if "/status" in ep:
-                if f"/commits/{head_sha}/status" in ep:
-                    pages = [
-                        {"sha": head_sha, "total_count": len(u_stats), "statuses": [s]}
-                        for s in u_stats
-                    ] or [{"sha": head_sha, "total_count": 0, "statuses": []}]
-                    slurped = "--paginate" in args and "--slurp" in args
-                    return json.dumps(pages if slurped else pages[0])
-                return json.dumps(
-                    [
-                        {
-                            "sha": base_sha,
-                            "total_count": len(b_stats),
-                            "statuses": b_stats,
-                        }
-                    ]
-                )
+                return _status_reply(ep, args, head_sha, base_sha, u_stats, b_stats)
             if "/check-suites" in ep:
                 return json.dumps(
                     [{"total_count": len(h_suites), "check_suites": h_suites}]

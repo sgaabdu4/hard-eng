@@ -394,6 +394,16 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
     assert (work / "cleanup.txt").read_text() == "cleanup\n"
 
 
+PR_RUN: dict[str, object] = {
+    "id": 1,
+    "workflow_id": 7,
+    "event": "pull_request",
+    "head_branch": BRANCH,
+    "pull_requests": [{"number": 9}],
+    "check_suite_id": 50,
+}
+
+
 def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -404,14 +414,6 @@ def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
         with_debt=True,
         debt_payload=UPDATE_DEBT,
     )
-    pr_run: dict[str, object] = {
-        "id": 1,
-        "workflow_id": 7,
-        "event": "pull_request",
-        "head_branch": BRANCH,
-        "pull_requests": [{"number": 9}],
-        "check_suite_id": 50,
-    }
     unrelated_runs: tuple[dict[str, object], ...] = (
         {
             "id": 2,
@@ -441,7 +443,7 @@ def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
             monkeypatch,
             base_sha,
             update_sha,
-            head_runs=[pr_run, other],
+            head_runs=[PR_RUN, other],
             update_checks=[
                 _run(10, "ci", "success", suite=50),
                 _run(20, "extra", "failure", suite=60),
@@ -453,7 +455,7 @@ def test_github_ignores_unrelated_branch_dispatch_and_other_pr_runs(
             monkeypatch,
             base_sha,
             update_sha,
-            head_runs=[pr_run, other],
+            head_runs=[PR_RUN, other],
             update_checks=[
                 _run(10, "extra", "failure", suite=50),
                 _run(20, "ci", "success", suite=60),
@@ -702,14 +704,6 @@ def test_github_ignores_unrelated_third_party_app_suites(
         with_debt=True,
         debt_payload=UPDATE_DEBT,
     )
-    pr_run: dict[str, object] = {
-        "id": 1,
-        "workflow_id": 7,
-        "event": "pull_request",
-        "head_branch": BRANCH,
-        "pull_requests": [{"number": 9}],
-        "check_suite_id": 50,
-    }
     unrelated_suites: tuple[dict[str, object], ...] = (
         {
             "id": 80,
@@ -728,7 +722,7 @@ def test_github_ignores_unrelated_third_party_app_suites(
             monkeypatch,
             base_sha,
             update_sha,
-            head_runs=[pr_run],
+            head_runs=[PR_RUN],
             head_suites=[bad_suite],
             update_checks=[
                 _run(10, "ci", "success", suite=50),
@@ -741,7 +735,7 @@ def test_github_ignores_unrelated_third_party_app_suites(
             monkeypatch,
             base_sha,
             update_sha,
-            head_runs=[pr_run],
+            head_runs=[PR_RUN],
             head_suites=[bad_suite],
             update_checks=[
                 _run(10, "extra", "failure", suite=50),
@@ -754,7 +748,7 @@ def test_github_ignores_unrelated_third_party_app_suites(
         monkeypatch,
         base_sha,
         update_sha,
-        head_runs=[pr_run],
+        head_runs=[PR_RUN],
         head_suites=[
             {
                 "id": 70,
