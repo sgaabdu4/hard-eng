@@ -31,7 +31,6 @@ STARTING = threading.Lock()
 MAIN_STARTING = threading.Event()
 DEFERRED_STOP = threading.Event()
 INSTALLS: dict[str, bool] = {}
-NARROW_FLAGS = "--only-language --skip-language --without-dependents --related-tests"
 GIT_ENV_STRIP = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
     | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
@@ -525,14 +524,10 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
-        skip = quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")
-        if not (skip or shard == "merge" or STOPPED.is_set()):
-            import sys
+        if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
+            from regression_red import check_regressions as _red
 
-            if not any(a.startswith(tuple(NARROW_FLAGS.split())) for a in sys.argv[1:]):
-                from regression_red import check_regressions as _red
-
-                failed |= _red(root, base, groups, failed_gates, shard, started)
+            failed |= _red(root, base, groups, failed_gates, shard, started)
     failed |= not quick and ci_duties(root, base)
     if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])

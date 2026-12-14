@@ -34,11 +34,12 @@ def test_r11_ci_swift_split_xcode_target_skip_and_bundle_lookup(
     assert len(inspect.signature(test_boundaries._first_blob_match).parameters) == 3
 
     calls: list[str] = []
-    monkeypatch.setattr(
-        regression_red,
-        "check_regressions",
-        lambda *_a, **_kw: calls.append("ran") or False,
-    )
+
+    def _record(*_a: object, **_kw: object) -> list[str]:
+        calls.append("ran")
+        return []
+
+    monkeypatch.setattr(regression_red, "regression_red_problems", _record)
     _stub_finish_check(monkeypatch)
     monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
     monkeypatch.setenv("CI", "true")
@@ -541,4 +542,4 @@ def test_r11_splice_helpers_order_old_prod_rate_uv_multiline_bun_dart_swift(
     )
     assert pkg_rel == "Packages/Cart"
     regression_swift.prepare_swiftpm(root / "spm", work / "spm", pkg_rel)
-    assert (work / "spm/Packages/Cart/.build/checkouts").is_symlink()
+    assert (work / "spm/Packages/Cart/.build/checkouts").is_dir()

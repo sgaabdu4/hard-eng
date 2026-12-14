@@ -12,7 +12,7 @@ ENV_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 ENV_OPT_VALUE = frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
 ENV_OPT_BARE = frozenset({"-i", "-0", "-v", "--ignore-environment", "--null", "--"})
 SHELL_VAR_REF = re.compile(
-    r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"
+    r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:-|-(?!})|:\+|\+(?!}))([^}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))"
 )
 SHELL_NAMES = frozenset({"sh", "bash", "zsh"})
 SHELL_DYNAMIC = ("$", "`")
@@ -54,11 +54,11 @@ def split_shell_script(script: str) -> list[tuple[str, str]]:
             quote = ch
             i += 1
             continue
-        if ch == ";" or (ch == "&" and i + 1 < n and script[i + 1] == "&"):
+        if ch in {";", "\n"} or (ch == "&" and i + 1 < n and script[i + 1] == "&"):
             sep_len = 2 if ch == "&" else 1
             seg = script[start:i]
             end_sep = i + sep_len
-            while end_sep < n and script[end_sep].isspace():
+            while end_sep < n and script[end_sep] in {" ", "\t"}:
                 end_sep += 1
             out.append((seg, script[i:end_sep]))
             start = i = end_sep
@@ -124,6 +124,27 @@ def split_env_prefix(tokens: list[str]) -> tuple[dict[str, str], list[str]]:
     return assigned, rest
 
 
+def _sub_shell_var(
+    match: re.Match[str],
+    lookup: Mapping[str, str],
+    base_cwd: Path,
+    repo_root: Path | None,
+) -> str:
+    braced, op, arg, bare = match.groups()
+    name = braced or bare or ""
+    if op is None:
+        return lookup.get(name, match.group(0))
+    val = lookup.get(name)
+    is_set = val is not None and (val != "" if op.startswith(":") else True)
+    if op in {":-", "-"}:
+        return (
+            val
+            if is_set and val is not None
+            else expand_shell_value(arg or "", base_cwd, lookup, repo_root)
+        )
+    return expand_shell_value(arg or "", base_cwd, lookup, repo_root) if is_set else ""
+
+
 def expand_shell_value(
     raw: str,
     base_cwd: Path,
@@ -138,7 +159,7 @@ def expand_shell_value(
         return text
     lookup = {**env, "PWD": str(base_cwd.resolve())}
     return SHELL_VAR_REF.sub(
-        lambda m: lookup.get(m.group(1) or m.group(2) or "", m.group(0)), text
+        lambda m: _sub_shell_var(m, lookup, base_cwd, repo_root), text
     )
 
 

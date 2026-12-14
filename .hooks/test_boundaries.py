@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import has_py_test, py_non_test_dump
+from py_test_boundaries import has_py_test, same_py_non_test
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
@@ -338,117 +338,215 @@ def _template_scope(
         if loop is None:
             return None, {}, {}, None
         expr, obj_map, arr_map, loop_var = loop
-    inner = expr.strip("() ")
+    inner = expr
+    if inner.startswith("(") and inner.endswith(")"):
+        inner = inner[1:-1].strip()
     if IDENT_RE.match(inner):
         return _resolve_var_init(prefix, inner), obj_map, arr_map, loop_var
-    return expr, obj_map, arr_map, loop_var
+    return inner, obj_map, arr_map, loop_var
 
 
 INTERP_EXPR = re.compile(r"\$\{([^}]+)\}")
 PROP_ACCESS = re.compile(
     r"""(?:\.([A-Za-z_$][\w$]*)|\[['"]([A-Za-z_$][\w$]*)['"]\])$"""
 )
+PRIMITIVE_LIT = re.compile(r"^(?:-?\d+(?:\.\d+)?|true|false|null|undefined)$")
+DART_CONST_PREFIX = re.compile(r"^(?:const\s+)?(?:<[^>\n]+>\s*)?")
+TS_AS_CONST = re.compile(r"\s+as\s+const\s*$")
+EACH_DOLLAR = re.compile(r"\$([A-Za-z_][\w]*)")
+PRINTF_SPEC = frozenset("sidfjop")
 
 
-def _object_blocks(scope: str) -> list[str]:
-    blocks: list[str] = []
-    i, n = 0, len(scope)
-    while i < n:
-        ch = scope[i]
-        if ch in "\"'`":
-            i = _scan_quoted_end(scope, i, ch)
-            continue
-        if ch == "{":
-            start, depth, i = i, 1, i + 1
-            while i < n and depth > 0:
-                c = scope[i]
-                if c in "\"'`":
-                    i = _scan_quoted_end(scope, i, c)
-                    continue
-                if c == "{":
-                    depth += 1
-                elif c == "}":
-                    depth -= 1
-                i += 1
-            blocks.append(scope[start:i])
-            continue
-        i += 1
-    return blocks
+def _skip_comment(text: str, pos: int) -> int | None:
+    n = len(text)
+    if text[pos] == "/" and pos + 1 < n:
+        if text[pos + 1] == "/":
+            end = text.find("\n", pos + 2)
+            return n if end < 0 else end + 1
+        if text[pos + 1] == "*":
+            end = text.find("*/", pos + 2)
+            return n if end < 0 else end + 2
+    return None
 
 
-def _prop_cap_matches(text: str, prop: str, cap: str) -> bool:
-    ep, ec = re.escape(prop), re.escape(cap)
-    pat = (
-        rf"""(?:["']{ep}["']|\b{ep})\s*:\s*(?:["'`]{ec}["'`]|(?<![\w$]){ec}(?![\w$]))"""
-    )
-    return bool(re.search(pat, text))
+def _clean_expr(expr: str) -> str:
+    text = TS_AS_CONST.sub("", expr.strip()).strip()
+    text = DART_CONST_PREFIX.sub("", text, count=1).strip()
+    while len(text) >= 2 and text[0] == "(" and text[-1] == ")":
+        inner = text[1:-1].strip()
+        if not inner:
+            break
+        text = inner
+    return text
 
 
-def _prop_pairs_present(scope: str, prop_pairs: list[tuple[str, str]]) -> bool:
-    blocks = _object_blocks(scope)
-    if blocks:
-        return any(
-            all(_prop_cap_matches(blk, prop, cap) for prop, cap in prop_pairs)
-            for blk in blocks
-        )
-    return all(_prop_cap_matches(scope, prop, cap) for prop, cap in prop_pairs)
-
-
-def _value_in_text(text: str, cap: str) -> bool:
-    return bool(
-        re.search(
-            rf"""(?:["'`]{re.escape(cap)}["'`]|(?<![\w$]){re.escape(cap)}(?![\w$]))""",
-            text,
-        )
+def _unescape_quoted(inner: str) -> str:
+    return re.sub(
+        r"\\([\\'\"`ntr])",
+        lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)),
+        inner,
     )
 
 
-def _scan_array_row(inner: str, start: int) -> tuple[list[str], int]:
+def _parse_literal_value(expr: str, prefix: str | None = None) -> str | None:
+    text = _clean_expr(expr).rstrip("!").strip()
+    if not text:
+        return None
+    if text[0] in "\"'`":
+        end = _scan_quoted_end(text, 0, text[0])
+        if end != len(text) or text[-1] != text[0]:
+            return None
+        inner = text[1:-1]
+        if text[0] == "`" and "${" in inner:
+            return None
+        return _unescape_quoted(inner)
+    if PRIMITIVE_LIT.match(text):
+        return text
+    if prefix is not None and IDENT_RE.match(text):
+        init = _resolve_var_init(prefix, text)
+        return _parse_literal_value(init) if init is not None else None
+    return None
+
+
+def _split_top_level(inner: str) -> list[str]:
     parts: list[str] = []
-    i, n, depth, seg = start + 1, len(inner), 1, start + 1
-    while i < n and depth > 0:
-        c = inner[i]
-        if c in "\"'`":
-            i = _scan_quoted_end(inner, i, c)
-            continue
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-            if depth == 0:
-                parts.append(inner[seg:i])
-                return parts, i + 1
-        elif c == "," and depth == 1:
-            parts.append(inner[seg:i])
-            seg = i + 1
-        i += 1
-    return parts, i
-
-
-def _array_rows(scope: str) -> list[list[str]]:
-    inner = scope.strip()
-    if inner.startswith("[") and inner.endswith("]"):
-        inner = inner[1:-1]
-    rows: list[list[str]] = []
-    i, n = 0, len(inner)
+    i, n, depth, start = 0, len(inner), 0, 0
     while i < n:
         ch = inner[i]
         if ch in "\"'`":
             i = _scan_quoted_end(inner, i, ch)
-        elif ch == "[":
-            row, i = _scan_array_row(inner, i)
-            rows.append(row)
-        else:
-            i += 1
-    return rows
+            continue
+        if (after := _skip_comment(inner, i)) is not None:
+            i = after
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            if item := inner[start:i].strip():
+                parts.append(item)
+            start = i + 1
+        i += 1
+    if tail := inner[start:].strip():
+        parts.append(tail)
+    return parts
 
 
-def _arr_pairs_present(scope: str, arr_pairs: list[tuple[int, str]]) -> bool:
-    rows = _array_rows(scope)
-    return bool(rows) and any(
-        all(idx < len(r) and _value_in_text(r[idx], cap) for idx, cap in arr_pairs)
-        for r in rows
+def _matching_close(text: str, open_ch: str, close_ch: str) -> bool:
+    if not text.startswith(open_ch) or not text.endswith(close_ch):
+        return False
+    i, n, depth = 0, len(text), 0
+    while i < n:
+        ch = text[i]
+        if ch in "\"'`":
+            i = _scan_quoted_end(text, i, ch)
+            continue
+        if (after := _skip_comment(text, i)) is not None:
+            i = after
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i == n - 1
+        i += 1
+    return False
+
+
+def _array_elements(scope: str) -> list[str] | None:
+    text = _clean_expr(scope)
+    if not _matching_close(text, "[", "]"):
+        return None
+    return _split_top_level(text[1:-1])
+
+
+def _find_top_colon(entry: str) -> int:
+    i, n, depth = 0, len(entry), 0
+    while i < n:
+        ch = entry[i]
+        if ch in "\"'`":
+            i = _scan_quoted_end(entry, i, ch)
+            continue
+        if (after := _skip_comment(entry, i)) is not None:
+            i = after
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == ":" and depth == 0:
+            return i
+        i += 1
+    return -1
+
+
+def _object_fields(block: str) -> dict[str, str] | None:
+    text = _clean_expr(block)
+    if not _matching_close(text, "{", "}"):
+        return None
+    fields: dict[str, str] = {}
+    for entry in _split_top_level(text[1:-1]):
+        if entry.startswith("..."):
+            continue
+        colon = _find_top_colon(entry)
+        if colon < 0:
+            if IDENT_RE.match(entry):
+                fields[entry] = entry
+            continue
+        raw_key = entry[:colon].strip()
+        key = (
+            _parse_literal_value(raw_key)
+            if raw_key and raw_key[0] in "\"'`"
+            else (raw_key if IDENT_RE.match(raw_key) else None)
+        )
+        if key is not None:
+            fields[key] = entry[colon + 1 :].strip()
+    return fields
+
+
+def _obj_prop_matches(
+    block: str, prop: str, cap: str, prefix: str | None = None
+) -> bool:
+    fields = _object_fields(block)
+    if fields is None or prop not in fields:
+        return False
+    return _parse_literal_value(fields[prop], prefix) == cap
+
+
+def _prop_pairs_present(
+    scope: str, prop_pairs: list[tuple[str, str]], prefix: str | None = None
+) -> bool:
+    items = _array_elements(scope)
+    blocks = items if items is not None else [scope]
+    return any(
+        all(_obj_prop_matches(blk, prop, cap, prefix) for prop, cap in prop_pairs)
+        for blk in blocks
     )
+
+
+def _plain_cap_in_scope(scope: str, cap: str, prefix: str | None = None) -> bool:
+    items = _array_elements(scope)
+    if items is not None:
+        return any(_parse_literal_value(item, prefix) == cap for item in items)
+    return _parse_literal_value(scope, prefix) == cap
+
+
+def _arr_pairs_present(
+    scope: str, arr_pairs: list[tuple[int, str]], prefix: str | None = None
+) -> bool:
+    rows = _array_elements(scope)
+    if not rows:
+        return False
+    for row in rows:
+        cols = _array_elements(row)
+        if cols is not None and all(
+            idx < len(cols) and _parse_literal_value(cols[idx], prefix) == cap
+            for idx, cap in arr_pairs
+        ):
+            return True
+    return False
 
 
 def _standalone_cap_matches(prefix: str, expr: str, cap: str) -> bool:
@@ -458,13 +556,13 @@ def _standalone_cap_matches(prefix: str, expr: str, cap: str) -> bool:
         if not IDENT_RE.match(base):
             return False
         init = _resolve_var_init(prefix, base)
-        return init is not None and _prop_cap_matches(
-            init, m.group(1) or m.group(2), cap
+        return init is not None and _obj_prop_matches(
+            init, m.group(1) or m.group(2), cap, prefix
         )
     if not IDENT_RE.match(name):
         return False
     init = _resolve_var_init(prefix, name)
-    return init is not None and _value_in_text(init, cap)
+    return init is not None and _parse_literal_value(init, prefix) == cap
 
 
 def _classify_loop_cap(
@@ -533,11 +631,96 @@ def _caps_present(
             arr_pairs.append(payload)
         elif kind == "plain" and isinstance(payload, str):
             plain_caps.append(payload)
-    if prop_pairs and not _prop_pairs_present(scope, prop_pairs):
+    if prop_pairs and not _prop_pairs_present(scope, prop_pairs, prefix):
         return False
-    if arr_pairs and not _arr_pairs_present(scope, arr_pairs):
+    if arr_pairs and not _arr_pairs_present(scope, arr_pairs, prefix):
         return False
-    return all(_value_in_text(scope, cap) for cap in plain_caps)
+    return all(_plain_cap_in_scope(scope, cap, prefix) for cap in plain_caps)
+
+
+def _split_printf(raw_title: str) -> tuple[list[str], list[str]]:
+    parts: list[str] = []
+    specs: list[str] = []
+    buf: list[str] = []
+    i, n = 0, len(raw_title)
+    while i < n:
+        if raw_title[i] == "%" and i + 1 < n:
+            nxt = raw_title[i + 1]
+            if nxt == "%":
+                buf.append("%")
+                i += 2
+                continue
+            if nxt in PRINTF_SPEC:
+                parts.append("".join(buf))
+                buf.clear()
+                specs.append(nxt)
+                i += 2
+                continue
+        buf.append(raw_title[i])
+        i += 1
+    parts.append("".join(buf))
+    return parts, specs
+
+
+def _each_printf_matches(
+    text: str,
+    raw_title: str,
+    span: tuple[int, int],
+    table_arg: str,
+    wanted: str,
+    *,
+    require_caps: bool,
+) -> bool:
+    parts, specs = _split_printf(raw_title)
+    if not specs or not "".join(parts).strip():
+        return False
+    caps = _parts_match(parts, wanted)
+    if caps is None:
+        return False
+    if not require_caps:
+        return True
+    prefix = text[: span[0]]
+    scope, _, _, _ = _template_scope(text, span, table_arg)
+    if scope is None or not (rows := _array_elements(scope)):
+        return False
+    for row in rows:
+        cols = _array_elements(row)
+        if cols is not None:
+            if len(cols) >= len(caps) and all(
+                _parse_literal_value(cols[i], prefix) == caps[i]
+                for i in range(len(caps))
+            ):
+                return True
+        elif len(caps) == 1 and _parse_literal_value(row, prefix) == caps[0]:
+            return True
+    return False
+
+
+def _each_dollar_matches(
+    text: str,
+    raw_title: str,
+    span: tuple[int, int],
+    table_arg: str,
+    wanted: str,
+    *,
+    require_caps: bool,
+) -> bool:
+    pieces = EACH_DOLLAR.split(raw_title)
+    if len(pieces) <= 1:
+        return False
+    lits, props = pieces[0::2], pieces[1::2]
+    if not "".join(lits).strip():
+        return False
+    caps = _parts_match(lits, wanted)
+    if caps is None:
+        return False
+    if not require_caps:
+        return True
+    prefix = text[: span[0]]
+    scope, _, _, _ = _template_scope(text, span, table_arg)
+    if scope is None:
+        return False
+    return _prop_pairs_present(scope, list(zip(props, caps, strict=False)), prefix)
 
 
 def _title_matches(
@@ -552,18 +735,31 @@ def _title_matches(
 ) -> bool:
     if raw_title == wanted:
         return True
-    if not allow_template or "${" not in raw_title:
-        return False
-    parts = INTERP_PART.split(raw_title)
-    if len(parts) <= 1 or not "".join(parts).strip():
-        return False
-    caps = _parts_match(parts, wanted)
-    if caps is None:
-        return False
-    if not require_caps:
+    if allow_template and "${" in raw_title:
+        parts = INTERP_PART.split(raw_title)
+        if len(parts) > 1 and "".join(parts).strip():
+            caps = _parts_match(parts, wanted)
+            if caps is not None:
+                if not require_caps:
+                    return True
+                exprs = INTERP_EXPR.findall(raw_title)
+                if _caps_present(text, span, table_arg, exprs, caps):
+                    return True
+    if (
+        table_arg
+        and "%" in raw_title
+        and _each_printf_matches(
+            text, raw_title, span, table_arg, wanted, require_caps=require_caps
+        )
+    ):
         return True
-    exprs = INTERP_EXPR.findall(raw_title)
-    return _caps_present(text, span, table_arg, exprs, caps)
+    return bool(
+        table_arg
+        and "$" in raw_title
+        and _each_dollar_matches(
+            text, raw_title, span, table_arg, wanted, require_caps=require_caps
+        )
+    )
 
 
 def match_test_title(
@@ -645,28 +841,20 @@ def same_non_test_code(path: str, before: str, after: str, names: set[str]) -> b
     if not names:
         return False
     if path.endswith(".py"):
-        left = py_non_test_dump(before, names)
-        return left is not None and left == py_non_test_dump(after, names)
+        return same_py_non_test(before, after, names)
     return False
 
 
 def _first_blob_match(
     branch: Branch,
     path: str,
-    token: str | None,
     matches: Callable[[str], bool],
 ) -> int | None:
     import plan_order
 
-    added_tok = plan_order._test_line(token) if token is not None else None
     for index, commit in enumerate(branch.commits):
         touch = commit.files.get(path)
-        if touch is None:
-            continue
-        if added_tok is not None:
-            if not added_tok(touch):
-                continue
-        elif not any(line[:1] == "+" for line in touch.patch):
+        if touch is None or not any(line[:1] == "+" for line in touch.patch):
             continue
         after = plan_order._held(branch.root, commit.sha, path) or ""
         if not matches(after):
@@ -684,14 +872,13 @@ def first_test_commit(
     import plan_order
 
     if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
-        return _first_blob_match(branch, path, None, lambda s: has_py_test(s, raw_node))
+        return _first_blob_match(branch, path, lambda s: has_py_test(s, raw_node))
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"
         found = _first_blob_match(
             branch,
             path,
-            None,
             lambda s: match_test_title(s, name, is_dart=is_dart) is not None,
         )
         return (

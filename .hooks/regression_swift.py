@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from gate_config import Gate
+from regression_shell import (
+    apply_shell_export,
+    assign_expanded,
+    expand_shell_value,
+    is_shell_wrapper,
+    split_env_prefix_full,
+)
 from tool_setup import managed_command
 
 XCODEBUILD_TEST = re.compile(r"\bxcodebuild\b([^;\n]*?)\btest\b")
@@ -430,6 +438,8 @@ def prepare_swiftpm(root_pkg: Path, work_pkg: Path, pkg_arg: str | None) -> None
 
     src = root_pkg / pkg_arg if pkg_arg else root_pkg
     dst = work_pkg / pkg_arg if pkg_arg else work_pkg
+    if src.resolve() == dst.resolve():
+        return
     src_build = src / ".build"
     dst_build = dst / ".build"
     if (src_build / "checkouts").is_dir():
@@ -466,19 +476,88 @@ def xcode_bundle_arg(
     return None
 
 
-def swift_package_rel(
-    gate: Gate, segments: Callable[[list[str]], list[list[str]]]
+def _swift_configuration(seg: list[str]) -> str | None:
+    for i, tok in enumerate(seg):
+        if tok in {"--configuration", "-c"} and i + 1 < len(seg):
+            return seg[i + 1]
+        if tok.startswith(("--configuration=", "-c=")):
+            return tok.partition("=")[2]
+    return None
+
+
+def _expand_swift_pkg_shell(
+    cmd: list[str],
+    segments: Callable[[list[str]], list[list[str]]],
+    raw_arg: str,
+    root_pkg: Path,
+    repo_root: Path | None,
+) -> str:
+    shell_env: dict[str, str] = {}
+    for seg in segments(cmd):
+        pref, unsets, toks = split_env_prefix_full(seg)
+        if not toks:
+            assign_expanded(shell_env, pref, root_pkg, os.environ, repo_root)
+        elif toks[0] == "export":
+            apply_shell_export(shell_env, toks, root_pkg, os.environ, repo_root)
+        elif any(Path(t).name == "swift" for t in toks):
+            seg_env = {k: v for k, v in shell_env.items() if k not in unsets}
+            assign_expanded(seg_env, pref, root_pkg, os.environ, repo_root)
+            return expand_shell_value(
+                raw_arg, root_pkg, {**os.environ, **seg_env}, repo_root
+            )
+    return raw_arg
+
+
+def _resolve_swift_pkg_arg(
+    gate: Gate,
+    segments: Callable[[list[str]], list[list[str]]],
+    raw_arg: str | None,
+    root_pkg: Path | None,
+    repo_root: Path | None,
 ) -> str | None:
-    """Return `--package-path` for a SwiftPM gate command, if any."""
-    swift_seg = next(
-        (
-            seg
-            for seg in segments(gate["command"])
-            if seg and Path(seg[0]).name == "swift"
-        ),
-        None,
+    if not raw_arg:
+        return None
+    expanded = (
+        _expand_swift_pkg_shell(gate["command"], segments, raw_arg, root_pkg, repo_root)
+        if root_pkg is not None and is_shell_wrapper(gate["command"])
+        else raw_arg
     )
-    return _swift_package_path(swift_seg) if swift_seg is not None else None
+    if root_pkg is None:
+        return expanded
+    pkg_res = root_pkg.resolve()
+    cand = (
+        Path(expanded) if Path(expanded).is_absolute() else pkg_res / expanded
+    ).resolve()
+    if cand == pkg_res:
+        return None
+    if cand.is_relative_to(pkg_res):
+        return cand.relative_to(pkg_res).as_posix()
+    if repo_root is not None and cand.is_relative_to(repo_root.resolve()):
+        return os.path.relpath(cand, pkg_res).replace("\\", "/")
+    return expanded
+
+
+def _find_swift_seg(
+    cmd: list[str], segments: Callable[[list[str]], list[list[str]]]
+) -> list[str] | None:
+    for seg in segments(cmd):
+        _, _, toks = split_env_prefix_full(seg)
+        if toks and Path(toks[0]).name == "swift":
+            return toks
+    return None
+
+
+def swift_package_rel(
+    gate: Gate,
+    segments: Callable[[list[str]], list[list[str]]],
+    *,
+    root_pkg: Path | None = None,
+    repo_root: Path | None = None,
+) -> str | None:
+    """Return detached-tree-relative `--package-path` for a SwiftPM gate command, if any."""
+    swift_seg = _find_swift_seg(gate["command"], segments)
+    raw = _swift_package_path(swift_seg) if swift_seg is not None else None
+    return _resolve_swift_pkg_arg(gate, segments, raw, root_pkg, repo_root)
 
 
 def swift_command(
@@ -490,6 +569,7 @@ def swift_command(
     *,
     is_shell: Callable[[list[str]], bool],
     segments: Callable[[list[str]], list[list[str]]],
+    repo_root: Path | None = None,
 ) -> list[str] | None:
     """Build a single-test `xcodebuild` or `swift test` command for `rel_test::test_name`."""
     cmd = gate["command"]
@@ -504,13 +584,15 @@ def swift_command(
         return _xcode_command(
             cmd, f"-only-testing:{target}/{cls_name}/{test_name}", is_shell
         )
-    swift_seg = next(
-        (seg for seg in segments(cmd) if seg and Path(seg[0]).name == "swift"), None
-    )
+    swift_seg = _find_swift_seg(cmd, segments)
     if swift_seg is None:
         return None
-    pkg_arg = _swift_package_path(swift_seg)
+    pkg_arg = _resolve_swift_pkg_arg(
+        gate, segments, _swift_package_path(swift_seg), root_pkg, repo_root
+    )
     pkg_flags = ["--package-path", pkg_arg] if pkg_arg else []
+    cfg = _swift_configuration(swift_seg)
+    cfg_flags = ["--configuration", cfg] if cfg else []
     spm_root = root_pkg / pkg_arg if pkg_arg else root_pkg
     spm_work = work_pkg / pkg_arg if pkg_arg else work_pkg
     spm_rel = rel_test
@@ -535,6 +617,7 @@ def swift_command(
         *managed_command(["swift"], root_pkg),
         "test",
         *pkg_flags,
+        *cfg_flags,
         "--skip-update",
         "--disable-automatic-resolution",
         "--filter",

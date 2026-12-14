@@ -88,28 +88,39 @@ def test_narrowed_scope_pre_push_skip_and_mutation_runs_red(
         monkeypatch.delenv("CI", raising=False)
         saved_mod = sys.modules.pop("regression_red", None)
         try:
-            for push_ref, argv in (
-                (None, ["hard-eng.py", "check", "--related-tests"]),
-                ("refs/heads/fix/x", ["hard-eng.py", "check"]),
-            ):
-                if push_ref is None:
-                    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
-                else:
-                    monkeypatch.setenv("HARD_ENG_PUSH_REF", push_ref)
-                monkeypatch.setattr(sys, "argv", argv)
-                failed = process_group.finish_check(
-                    lock_file,
-                    repository,
-                    base,
-                    (None, frozenset(), 0.0, True),
-                    (False, "Complete", [], [], []),
-                    (False, False, None, None, groups),
-                )
-                assert not failed
-                assert "regression_red" not in sys.modules
+            monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/x")
+            monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+            failed = process_group.finish_check(
+                lock_file,
+                repository,
+                base,
+                (None, frozenset(), 0.0, True),
+                (False, "Complete", [], [], []),
+                (False, False, None, None, groups),
+            )
+            assert not failed
+            assert "regression_red" not in sys.modules
         finally:
             if saved_mod is not None:
                 sys.modules["regression_red"] = saved_mod
+        ran: list[str] = []
+
+        def _forbid(*_a: object, **_kw: object) -> list[str]:
+            ran.append("ran")
+            return ["fail"]
+
+        monkeypatch.setattr(regression_red, "regression_red_problems", _forbid)
+        monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+        monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--related-tests"])
+        failed = process_group.finish_check(
+            lock_file,
+            repository,
+            base,
+            (None, frozenset(), 0.0, True),
+            (False, "Complete", [], [], []),
+            (False, False, None, None, groups),
+        )
+        assert not failed and ran == []
     finally:
         lock_file.close()
 
@@ -296,7 +307,7 @@ def test_python_shell_bare_cov_uv_frozen_poetry_workspace_and_bun_cwd(
     assert run_spec is not None
     cmd, _env, run_cwd = run_spec
     assert run_cwd.resolve() == (work / "web").resolve()
-    assert cmd[-3:] == ["tests/a.test.ts", "-t", r"^calls\ >\ saves\ a\ note$"]
+    assert cmd[-3:] == ["./tests/a.test.ts", "-t", r"^calls\ >\ saves\ a\ note$"]
     assert "web/test-support/setup.ts" in regression_commands.setup_overlay_paths(
         root, js_root, cwd_gate
     )
