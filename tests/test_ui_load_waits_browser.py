@@ -414,11 +414,11 @@ def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
         still_held,
     )
 
-    replies: dict[str, object] = {
+    replies = {
         PAGE_TEXT: "Plots",
         TEXT_AND_REQUESTS: ["Plots", 1],
-        VIEW: [0, ["goal"], []],
-        MARKS: [["goal"], []],
+        VIEW: [0, ["goal"]],
+        MARKS: ["goal"],
     }
 
     def step(*arguments: str, text: str = "") -> str:

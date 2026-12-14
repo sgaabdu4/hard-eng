@@ -598,7 +598,7 @@ def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
             late = last_wait and calls["text"] > RETRY_WAITS
             return json.dumps(["Plots failed to load" if late else held.text, requests])
         if arguments[:2] == ("eval", VIEW):
-            return json.dumps([0, [], []])
+            return json.dumps([0, []])
         if arguments[:2] == ("wait", "1000"):
             calls["wait"] += 1
         return ""
@@ -667,8 +667,14 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
         return ""
     if script == ui_load_frames.TEXT_AND_REQUESTS:
         return json.dumps(["Notice", 1])
-    if script in (ui_load_frames.VIEW, ui_load_frames.MARKS):
-        return json.dumps([0, [], []] if script == ui_load_frames.VIEW else [[], []])
+    views: dict[str, list[object]] = {
+        ui_load_frames.HELD: [0, [], []],
+        ui_load_frames.VIEW: [0, []],
+        ui_load_frames.LOADED: [[], []],
+        ui_load_frames.MARKS: [],
+    }
+    if script in views:
+        return json.dumps(views[script])
     if (
         "foldCandidates()" in script
         and "data-he-ring" not in script

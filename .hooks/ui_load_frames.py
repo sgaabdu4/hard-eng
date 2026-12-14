@@ -37,16 +37,19 @@ VIEW_SCRIPT = (
     " const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
     " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
     " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
+    " const group = (el) => { let box = el.parentElement; while (box && box.children.length < 2) box = box.parentElement; return box; };"
     " const bones = () => seen.filter((el) => !el.children.length && !el.textContent.trim() && drawn(el)"
-    " && painted(getComputedStyle(el))).map(name);"
+    " && painted(getComputedStyle(el)) && !(group(el)?.innerText || '').trim()).map(name);"
     " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
 )
-VIEW = VIEW_SCRIPT.replace(
-    "RESULT",
-    "[seen.filter(drawn).map(key).join('|').split('')"
-    ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0), marks, bones()]",
+LAYOUT = (
+    "seen.filter(drawn).map(key).join('|').split('')"
+    ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0)"
 )
-MARKS = VIEW_SCRIPT.replace("RESULT", "[marks, bones()]")
+HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, bones()]")
+VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
+LOADED = VIEW_SCRIPT.replace("RESULT", "[marks, bones()]")
+MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
 RETRY_WAITS = 8
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
 FRAME_PARTS = (
@@ -288,7 +291,7 @@ def held_page(
     fresh: bool,
     state: str | None,
 ) -> tuple[bool, Frame, list[Finding], Held]:
-    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text and `VIEW`, a loading view unless blank until `loading_view` reads it against the loaded page."""
+    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text and `HELD` view, a loading view unless blank until `loading_view` reads it against the loaded page."""
     if fresh:
         fresh_open(step, width, state, url)
     else:
@@ -300,7 +303,7 @@ def held_page(
             f"close session {session} and capture again"
         )
     loading, found = page_frame(step), measure()
-    layout, marks, bones = json.loads(step("eval", VIEW))
+    layout, marks, bones = json.loads(step("eval", HELD))
     view = Held(
         json.loads(step("eval", PAGE_TEXT)),
         layout,
@@ -313,10 +316,10 @@ def held_page(
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text in a group of boxes with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
         return held._replace(loaded=None)
-    loaded, kept = json.loads(step("eval", MARKS))
+    loaded, kept = json.loads(step("eval", LOADED))
     marks = [mark for mark in held.marks if mark not in loaded]
     skeleton = any(bone not in kept for bone in held.bones)
     return held._replace(
@@ -384,8 +387,8 @@ def in_loading_view(step: Callable[..., str], held: Held, text: str) -> bool:
         return True
     loaded = held.loaded
     if held.marks:
-        return any(mark not in loaded for mark in json.loads(step("eval", MARKS))[0])
-    layout, marks, _ = json.loads(step("eval", VIEW))
+        return any(mark not in loaded for mark in json.loads(step("eval", MARKS)))
+    layout, marks = json.loads(step("eval", VIEW))
     return layout == held.layout or any(mark not in loaded for mark in marks)
 
 
