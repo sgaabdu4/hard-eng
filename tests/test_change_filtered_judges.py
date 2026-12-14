@@ -1,6 +1,7 @@
 """A run limited to the changed packages still judges each package against every group."""
 
 import json
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -88,7 +89,11 @@ def test_run_gates_restores_configured_groups_for_later_production_file_calls(
 
     app = tmp_path / "app"
     app.mkdir()
-    pkg: Group = {"path": "app", "depends_on": [], "checks": [gate("suite", "pass")]}
+    pkg: Group = {
+        "path": "app",
+        "depends_on": [],
+        "checks": [{"name": "suite", "command": [sys.executable, "-c", "pass"]}],
+    }
     (tmp_path / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [pkg], "shared": []})
     )
