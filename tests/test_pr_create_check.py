@@ -370,7 +370,10 @@ def test_an_edit_that_sends_no_body_is_not_measured(tmp_path: Path) -> None:
     ):
         assert bash(command, tmp_path) == "", command
     update = {"number": 12, "title": "New"}
-    tool = {"tool_name": "mcp__t3-code__pull_request_update", "tool_input": update}
+    tool: dict[str, object] = {
+        "tool_name": "mcp__t3-code__pull_request_update",
+        "tool_input": update,
+    }
     assert refusal(tool) == ""
 
 
