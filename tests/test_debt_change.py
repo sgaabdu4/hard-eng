@@ -663,6 +663,19 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     assert old_local.call_count == 0
     assert update_pr.record_waiting(project, stale=True) is True
     assert len(seen) == 2
+    completed = subprocess.CompletedProcess(
+        ["python"], 0, stdout=f"{debt_update.STALE_MARK}\n", stderr="Installed pyyaml\n"
+    )
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            debt_update.subprocess, "run", mock.Mock(return_value=completed)
+        )
+        assert debt_update.load_tip(
+            project, (project, "refs/heads/hard-eng/update", "main")
+        ) == (
+            None,
+            True,
+        )
     git(project, "switch", "-q", "hard-eng/update")
     (project / ".hooks/debt_update.py").write_text(
         "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
@@ -753,12 +766,15 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
     _assert_non_env_companion_refused(project, main, env_tip, recorded_tip, capsys)
 
 
-def _brownfield_appwrite_base(project: Path) -> None:
+def _brownfield_appwrite_base(project: Path, *, appwrite: bool = True) -> None:
     (project / ".gitignore").write_text("build/\n")
-    (project / "appwrite.config.json").write_text(
-        json.dumps({"projectId": "proj-1", "functions": [{"path": "functions/api"}]})
-        + "\n"
-    )
+    if appwrite:
+        (project / "appwrite.config.json").write_text(
+            json.dumps(
+                {"projectId": "proj-1", "functions": [{"path": "functions/api"}]}
+            )
+            + "\n"
+        )
     (project / "hard-eng.gates.json").write_text(
         json.dumps(
             {
@@ -772,6 +788,19 @@ def _brownfield_appwrite_base(project: Path) -> None:
     (project / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
+
+
+def _assert_companion_refused(
+    project: Path, main: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    rules = debt_rules.rule_lines(project, main)
+    forged = debt.Record({"./lint": debt.Counter({"a.py:N:N: F1 bad": 1})}, rules, [])
+    forged.schedules = [(forged.lines(), 0)]
+    (project / debt.DEBT_FILE).write_text(forged.text())
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main, full=True)
 
 
 def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None:
@@ -818,7 +847,10 @@ def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None
     add_origin(project)
     git(project, "fetch", "-q", "origin")
     assert (
-        debt_update.stale_env_record(project, "hard-eng/update", saved, "main") is False
+        debt_update.stale_env_record(
+            project, "hard-eng/update", debt.parse(json.loads(saved)), "main"
+        )
+        is False
     )
     for full in (False, True):
         debt.require_shrink(project, main, full=full)
@@ -870,54 +902,82 @@ def test_companion_env_fix_refuses_new_hardcoded_source_finding(
         'export const LEGACY_API = "https://legacy.example.com";\n'
         'export const FAILOVER_API = "https://failover.example.com";\n'
     )
-    main = commit(project, "brownfield base with hardcoded api url")
+    (project / "src/config.ts").write_text("export const A = process.env.A;\n")
+    (project / "src/env.ts").write_text("export const B = process.env.B;\n")
+    (project / ".env.staging").write_text("PUBLIC_FLAG=1\n")
+    (project / ".env.qa").write_text("PUBLIC_QA=1\n")
+    envs = project / "environments"
+    envs.mkdir()
+    (envs / "local.json").write_text(
+        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000"}\n'
+    )
+    (envs / "production.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
+    main = commit(project, "brownfield base with pre-existing env debt")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    dsn = (
+        '{"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}'
+    )
+    (envs / "production.json").write_text(
+        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com"}}\n'
+    )
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    dsn_tip = commit(project, "Add only Sentry DSN keeping existing apiUrl")
+    live_dsn = env_config.env_config_findings(project)
+    assert any("src/client.ts:1 hard-codes apiUrl" in hit for hit in live_dsn)
+    assert any("multiple config files" in hit for hit in live_dsn)
+    assert any(".env.staging:1 stores environment config" in hit for hit in live_dsn)
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
+    debt.require_shrink(project, main, full=True)
+    (envs / "production.json").write_text(
+        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com"}}\n'
+    )
+    commit(project, "Switch apiUrl to failover literal on line 2")
+    assert any(
+        "src/client.ts:2 hard-codes apiUrl" in hit
+        for hit in env_config.env_config_findings(project)
+    )
+    _assert_companion_refused(project, main, capsys)
+    git(project, "reset", "--hard", "-q", dsn_tip)
+    (envs / "qa.json").write_text(
+        '{"sentry": {"dsn": null, "environment": "qa"}, "apiUrl": "https://qa.example.com"}\n'
+    )
+    commit(project, "Add qa.json activating tracked .env.qa")
+    assert any(
+        ".env.qa:1 stores environment config" in hit
+        for hit in env_config.env_config_findings(project)
+    )
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+
+
+def test_companion_env_fix_refuses_inactive_base_activation(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _brownfield_appwrite_base(project, appwrite=False)
+    (project / "src").mkdir()
+    (project / "src/a.ts").write_text("export const X = process.env.X;\n")
+    main = commit(project, "inactive base with no deploy or env files")
+    assert env_config.env_config_findings(project) == []
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
     envs = project / "environments"
     envs.mkdir()
     (envs / "local.json").write_text(
-        json.dumps(
-            {
-                "sentry": {"dsn": None, "environment": "local"},
-                "apiUrl": "http://localhost:3000",
-            }
-        )
-        + "\n"
+        '{"sentry": {"dsn": null, "environment": "local"}}\n'
     )
     (envs / "production.json").write_text(
-        json.dumps(
-            {
-                "sentry": {
-                    "dsn": "https://abc123@o1.ingest.sentry.io/42",
-                    "environment": "production",
-                },
-                "apiUrl": "https://failover.example.com",
-            }
-        )
-        + "\n"
+        '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n'
     )
     plan = project / "features/env-fix/PLAN.md"
     plan.parent.mkdir(parents=True)
     plan.write_text("# Env fix\n\nStatus: Complete\n")
-    commit(project, "Add env configs whose apiUrl matches unchanged source")
-    live = env_config.env_config_findings(project)
-    assert any("src/client.ts:2 hard-codes apiUrl" in hit for hit in live)
-    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
-    assert ALONE in capsys.readouterr().out
-    rules = debt_rules.rule_lines(project, main)
-    forged = debt.Record({"./lint": debt.Counter({"a.py:N:N: F1 bad": 1})}, rules, [])
-    forged.schedules = [(forged.lines(), 0)]
-    (project / debt.DEBT_FILE).write_text(forged.text())
-    for full in (False, True):
-        with pytest.raises(ValueError, match=ALONE):
-            debt.require_shrink(project, main, full=full)
-    assert debt_rules.env_blocking_finding(
-        ".: multiple config files read or hold environment values (a.ts, b.ts)"
-    )
-    assert debt_rules.env_blocking_finding(
-        ".env.staging:1 stores environment config outside environments/"
-    )
+    commit(project, "Activate HE-ENV-CONFIG for the first time beside update")
+    _assert_companion_refused(project, main, capsys)
 
 
 def test_quick_check_skips_debt_update_import_without_env_debt(

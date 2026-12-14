@@ -165,6 +165,8 @@ def dotenv_findings(
     names: list[str],
     active_envs: list[str] | None = None,
     tracked_paths: set[str] | None = None,
+    *,
+    check_gitignore: bool = True,
 ) -> list[str]:
     """Check tracked `.env*` hygiene (including symlinks) and `.gitignore` coverage."""
     tracked = tracked_git_paths(root) if tracked_paths is None else tracked_paths
@@ -177,7 +179,7 @@ def dotenv_findings(
                 f"{name}:1 stores environment config outside {ENV_DIR}/; "
                 f"move non-secret values into {ENV_DIR}/<name>.json and secrets into .env.local or CI"
             )
-    if not gitignore_covers_local_env(root):
+    if check_gitignore and not gitignore_covers_local_env(root):
         findings.append(
             ".gitignore:1 does not ignore .env.local and .env.*.local (root and nested); "
             "add `.env.local` and `.env.*.local` to .gitignore"
