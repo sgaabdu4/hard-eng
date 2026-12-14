@@ -407,7 +407,7 @@ def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
         still_held,
     )
 
-    replies = {
+    replies: dict[str, object] = {
         PAGE_TEXT: "Plots",
         TEXT_AND_REQUESTS: ["Plots", 1],
         VIEW: [0, ["goal"], []],
