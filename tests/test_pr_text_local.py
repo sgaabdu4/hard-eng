@@ -5,9 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import gitlab_ship
 import pytest
-from pr_text import pr_text_command
-from test_pr_text import _GOOD, _VALID, _project
+import shipping
+from pr_text import body_problem, event_problem, pr_text_command, ready_problem
+from test_pr_text import _GOOD, _VALID, _event, _project
 from test_shipping import _SUMMARY, _native
 
 
@@ -132,3 +134,145 @@ def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fo
     _native(root, "commit", "-qm", "screen on the base")
     _native(root, "switch", "-q", "feature/shipping")
     assert local_body_problems(root, _VALID, "main", None) == []
+
+
+_LONG = (
+    "The new check reads each sentence of the body and refuses any "
+    "that runs longer than the limit of twenty words.\n"
+)
+_FIVE = "One fact.\nTwo facts here. Three now. Four more. Five end.\n"
+
+
+def _body_file(tmp_path: Path, prose: str) -> str:
+    body = tmp_path / "body.md"
+    body.write_text(f"{_VALID}\n{prose}")
+    return str(body)
+
+
+def test_a_written_body_refuses_a_sentence_over_twenty_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    long = _body_file(tmp_path, _LONG)
+    assert pr_text_command(root, body_file=long, base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert 'sentence has 21 words (it starts "The new check reads each' in err
+    assert "the limit is 20" in err
+    short = _body_file(tmp_path, _LONG.replace("The new check", "The check"))
+    assert pr_text_command(root, body_file=short, base="HEAD") == 0
+
+
+def test_a_written_body_refuses_a_paragraph_over_four_sentences(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    five = _body_file(tmp_path, _FIVE)
+    assert pr_text_command(root, body_file=five, base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert 'paragraph has 5 sentences (it starts "One fact. Two facts here.' in err
+    assert "the limit is 4" in err
+    four = _body_file(tmp_path, _FIVE.replace(" Five end.", ""))
+    assert pr_text_command(root, body_file=four, base="HEAD") == 0
+    broken = _body_file(tmp_path, _LONG.replace(" any ", "\nany "))
+    assert pr_text_command(root, body_file=broken, base="HEAD") == 1
+    assert "sentence has 21 words" in capsys.readouterr().err
+
+
+def _words(count: int) -> str:
+    return " ".join(["word"] * count)
+
+
+_SKIPPED = (
+    "\n".join(f"- `.hooks/module_{number}.py`" for number in range(25))
+    + f"\n\n| {_words(30)} |\n|---|\n\n## {_words(30)}\n\n> {_words(30)}\n\n"
+    + f"Undo: {_words(30)}.\nNot checked: {_words(30)}.\n"
+    + ", ".join(f"closes #{number}" for number in range(11)).capitalize()
+    + f"\n\n```text\n{_words(30)}\n```\n\n    {_words(30)}\n\n"
+    + f"<details>\n<summary>More</summary>\n\n{_words(30)}\n\n</details>\n\n"
+)
+
+
+def test_the_sentence_measure_skips_lists_tables_headings_and_form_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    beside = _body_file(tmp_path, _SKIPPED + _LONG)
+    assert pr_text_command(root, body_file=beside, base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert err.count("PR body sentence has") == 1
+    assert 'it starts "The new check' in err
+    assert "PR body paragraph has" not in err
+    skipped = _body_file(tmp_path, _SKIPPED)
+    assert pr_text_command(root, body_file=skipped, base="HEAD") == 0
+
+
+_VERSIONED = (
+    "The hook in `.hooks/pr_text.py` now reads 3.12.1 and v1.2.3 bodies, see "
+    ".hooks/sentence_measure.py and docs/adr/0003.md for each new plain rule today.\n\n"
+    "Python 3.12. Node 22.1.0 works. Use v1.2.3 now. Read .hooks/a.py first.\n"
+)
+
+
+def test_paths_and_versions_count_as_one_word() -> None:
+    from pr_text import written_body_problems
+
+    assert written_body_problems(f"{_VALID}\n{_VERSIONED}") == []
+    longer = _VERSIONED.replace("plain rule", "plain short rule")
+    assert written_body_problems(f"{_VALID}\n{longer}") == [
+        (
+            'PR body sentence has 21 words (it starts "The hook in `.hooks/pr_text.py` now reads"); '
+            "the limit is 20. Split it into shorter sentences or a list"
+        )
+    ]
+    more = _VERSIONED.replace("first.", "first. Then stop.")
+    found = written_body_problems(f"{_VALID}\n{more}")
+    assert [problem.split(" (")[0] for problem in found] == [
+        "PR body paragraph has 5 sentences"
+    ]
+
+
+@pytest.mark.parametrize("prose", [_LONG, _FIVE], ids=["sentence", "paragraph"])
+def test_ci_ship_and_gitlab_pass_an_open_pr_with_long_sentences(
+    tmp_path: Path, prose: str
+) -> None:
+    from pr_text import written_body_problems
+
+    body = f"{_VALID}\n{prose}"
+    root = _project(tmp_path)
+    assert written_body_problems(body)
+    assert event_problem(_event(tmp_path, body), root) is None
+    pull = shipping._PullRequest(
+        state="open",
+        draft=False,
+        head_ref="task",
+        head_sha="c" * 40,
+        head_repository="acme/widget",
+        base_ref="main",
+        base_repository="acme/widget",
+        body=body,
+        mergeable=True,
+        mergeable_state="clean",
+        merged=False,
+        merged_at=None,
+        merge_commit_sha=None,
+        commits=1,
+        rebaseable=True,
+    )
+    assert ready_problem(pull, root, 1) is None
+    assert body_problem(body) is None
+    host = ("gitlab.com", "acme/widget", 1)
+    assert gitlab_ship.gitlab_mr_text_problem(pull, root, *host, []) is None
+
+
+@pytest.mark.parametrize("prose", [_LONG, _FIVE], ids=["sentence", "paragraph"])
+def test_pr_text_body_file_refuses_long_prose(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], prose: str
+) -> None:
+    root = _project(tmp_path)
+    assert (
+        pr_text_command(root, body_file=_body_file(tmp_path, prose), base="HEAD") == 1
+    )
+    err = capsys.readouterr().err
+    limit = "the limit is 20" if prose == _LONG else "the limit is 4"
+    assert limit in err
+    assert f'it starts "{" ".join(prose.split()[:3])}' in err
