@@ -358,3 +358,132 @@ def test_r15_skip_comment_missing_class_and_static_all_unpack(
     head_src = pre_src.replace("RATE = 1", "RATE = 2")
     spliced = py_test_splice.splice_python_tests(pre_src, head_src, {"test_r"})
     assert spliced is not None and "RATE = 1" in spliced and "RATE = 2" not in spliced
+
+
+def test_r16_dart_name_pbx_objects_describe_skip_bun_nospace_and_xcode_proj(
+    repository: Path, tmp_path: Path
+) -> None:
+    root, work = tmp_path / "r16", tmp_path / "w16"
+    for d in ("dart/test", "web/tests", "ios/App.xcodeproj", "ios/Example.xcodeproj"):
+        (root / d).mkdir(parents=True)
+        (work / d).mkdir(parents=True)
+    (work / "dart/test/shared_test.dart").write_text(
+        'void main() { test("browser renders", () {}); }\n'
+    )
+    name_flutter = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    "flutter test --name vm test && "
+                    "flutter test --platform chrome --name browser test"
+                ),
+            ],
+        },
+    )
+    fb = regression_commands.build_run(
+        root,
+        work,
+        cast(Group, {"path": "dart", "language": "dart", "checks": [name_flutter]}),
+        name_flutter,
+        "dart/test/shared_test.dart",
+        "browser renders",
+        "browser renders",
+    )
+    assert fb is not None and "chrome" in " ".join(fb[0])
+
+    full_pbx = (
+        "// !$*UTF8*$!\n{\n\tobjects = {\n"
+        "\t\tGP01 = { isa = PBXGroup; children = (); name = Products; };\n"
+        "\t\tSG01 = { isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; path = Tests; };\n"
+        '\t\tNT01 = { isa = PBXNativeTarget; fileSystemSynchronizedGroups = (SG01,); name = AppUnitTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        "\t};\n}\n"
+    )
+    assert (
+        regression_swift._pbxproj_target(full_pbx, "Tests/CheckoutTests.swift")
+        == "AppUnitTests"
+    )
+
+    write(repository, "src/m16.py", "def v(): return 1\n")
+    base = commit(repository, "r16 base")
+    write(
+        repository,
+        PLAN,
+        plan().replace(
+            ROW,
+            "- [ ] Pin: skip suite; `src/m16.py` → `web/suite.test.ts::applies cash`",
+        ),
+    )
+    commit(repository, "r16 plan")
+    write(
+        repository,
+        "web/suite.test.ts",
+        'describe.skip("Checkout", () => {\n  test("applies cash", () => {});\n});\n',
+    )
+    commit(repository, "r16 skipped suite")
+    write(repository, "src/m16.py", "def v(): return 2\n")
+    commit(repository, "r16 refactor")
+    write(
+        repository,
+        "web/suite.test.ts",
+        'describe("Checkout", () => {\n  test("applies cash", () => {});\n});\n',
+    )
+    commit(repository, "r16 enabled suite")
+    with pytest.raises(ValueError, match="applies cash"):
+        plan_order.order_problem(repository, base)
+
+    (root / "web/package.json").write_text(
+        json.dumps({"scripts": {"test:coverage": "mkdir -p coverage&& bun test"}})
+    )
+    (work / "web/tests/a.test.ts").write_text('test("ok", () => {});\n')
+    ns_gate = cast(
+        Gate,
+        {"name": "tests", "role": "tests", "command": ["bun", "run", "test:coverage"]},
+    )
+    ns_grp = cast(Group, {"path": "web", "language": "javascript", "checks": [ns_gate]})
+    assert regression_commands.supported_runner(root / "web", ns_grp, ns_gate)
+
+    base_pbx = (
+        "/* Begin PBXBuildFile section */\n/* End PBXBuildFile section */\n"
+        "/* Begin PBXFileReference section */\n/* End PBXFileReference section */\n"
+        "/* Begin PBXNativeTarget section */\n"
+        '\t\tNT01 = { isa = PBXNativeTarget; buildPhases = (SP01,); name = ExTests; productType = "com.apple.product-type.bundle.unit-test"; };\n'
+        "/* End PBXNativeTarget section */\n"
+        "/* Begin PBXSourcesBuildPhase section */\n"
+        "\t\tSP01 = { isa = PBXSourcesBuildPhase; files = (); };\n"
+        "/* End PBXSourcesBuildPhase section */\n"
+    )
+    head_ex = (
+        base_pbx.replace(
+            "/* End PBXFileReference section */",
+            "\t\tFR99 = { isa = PBXFileReference; path = Tests/NewTests.swift; };\n/* End PBXFileReference section */",
+        )
+        .replace(
+            "/* End PBXBuildFile section */",
+            "\t\tBF99 = { isa = PBXBuildFile; fileRef = FR99; };\n/* End PBXBuildFile section */",
+        )
+        .replace("files = ();", "files = (BF99,);")
+    )
+    (root / "ios/Example.xcodeproj/project.pbxproj").write_text(head_ex)
+    (work / "ios/Example.xcodeproj/project.pbxproj").write_text(base_pbx)
+    (root / "ios/App.xcodeproj/project.pbxproj").write_text(base_pbx)
+    (work / "ios/App.xcodeproj/project.pbxproj").write_text(base_pbx)
+    app_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["xcodebuild", "-project", "App.xcodeproj", "test"],
+        },
+    )
+    pbxs = regression_swift.xcode_pbx_paths(
+        work / "ios", app_gate, regression_commands.shell_segments
+    )
+    regression_swift.sync_xcode_test_sources(
+        root, work, {"ios/Tests/NewTests.swift"}, set(), pbxs
+    )
+    assert (work / "ios/Example.xcodeproj/project.pbxproj").read_text() == base_pbx
