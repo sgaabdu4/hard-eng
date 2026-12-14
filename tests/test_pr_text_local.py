@@ -282,6 +282,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         ),
         ("Show `已保存。请继续` here. Then sync. Run tests. Open the PR.\n", False),
         ("One fact. Two facts here. Three now. Four end.\n***\nFive end.\n", False),
+        (f"{_LONG}- - -\n", True),
         (f"- item\n\n  {_words(30)}\n", False),
         (
             (
@@ -317,6 +318,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "double backtick code",
         "CJK in code",
         "thematic break",
+        "spaced break under prose",
         "list item paragraph",
         "picture lines",
         "issue number lead",
