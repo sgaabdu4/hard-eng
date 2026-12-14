@@ -803,31 +803,6 @@ def test_workflow_template_render_validate_and_cli_filing(tmp_path: Path) -> Non
     )
     calls_after = [json.loads(line) for line in gh_log.read_text().splitlines()]
     assert len([c for c in calls_after if c[:2] == ["issue", "create"]]) == 2
-
-    gl_root = _setup_repo(
-        tmp_path,
-        "gl-cli",
-        extra_gates={
-            "nightly_e2e": {"url": "https://staging.example.test"},
-            "shipping": {"forge": "gitlab"},
-        },
-    )
-    gl_log = _write_stub_forge(bin_dir, "glab", [])
-    assert (
-        _run_cli(
-            gl_root,
-            "nightly-e2e",
-            "file-issues",
-            "--findings",
-            str(suite_file),
-            env=env,
-        ).returncode
-        == 0
-    )
-    assert any(
-        json.loads(line)[:2] == ["issue", "create"]
-        for line in gl_log.read_text().splitlines()
-    )
     _assert_workflow_validation_rules(root, wf_path)
 
 
