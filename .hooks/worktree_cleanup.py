@@ -480,6 +480,7 @@ class Action(NamedTuple):
 class Plan(NamedTuple):
     actions: list[Action]
     kept: list[str]
+    worktrees: tuple[Path, ...] = ()
 
 
 def run_command(command: list[str], cwd: Path) -> Ran:
@@ -721,18 +722,18 @@ def plan_tidy(
     used: frozenset[str] = frozenset(),
     pull_merged: PullMerged | None = None,
     images: bool = True,
-    records: list[dict[str, str]] | None = None,
 ) -> Plan:
     """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned, `pull_merged` tells whether the forge merged a pull request with that head, and the sweep that runs with no ship step plans no images."""
     from ship_actions import worktrees
 
-    listed = worktrees(coordinator) if records is None else records
-    main = Path(listed[0]["worktree"])
+    listed = worktrees(coordinator)
+    recorded = tuple(Path(record["worktree"]) for record in listed)
+    main = recorded[0]
     here = Path.cwd().resolve()
     others = listed[1:]
     actions: list[Action] = []
     kept: list[str] = []
-    stays = [Path(record["worktree"]) for record in listed]
+    stays = list(recorded)
     pinned = set(used)
     busy: list[Path] | None = busy_folders(run) if others else []
     plain = not others or run(
@@ -789,13 +790,13 @@ def plan_tidy(
         )
     scratch.close()
     if not images:
-        return Plan(actions, kept)
+        return Plan(actions, kept, recorded)
     try:
         image_actions, limits = image_plan(main, stays, pinned, base, run)
     except ValueError as error:
         image_actions: list[Action] = []
         limits = [f"images: not checked, because {error}"]
-    return Plan(actions + image_actions, kept + limits)
+    return Plan(actions + image_actions, kept + limits, recorded)
 
 
 def pins(root: Path) -> set[str]:
@@ -944,17 +945,13 @@ def tidy_worktrees(
     coordinator: Path, base: str, pull_merged: PullMerged | None = None
 ) -> int:
     """Remove the merged worktrees and print each removal and each kept item; returns how many went."""
-    from ship_actions import worktrees
-
-    records = worktrees(coordinator)
-    plan = plan_tidy(
-        coordinator, base, pull_merged=pull_merged, images=False, records=records
-    )
+    plan = plan_tidy(coordinator, base, pull_merged=pull_merged, images=False)
     lines = apply_plan(plan, coordinator)
     gone = _removed_worktrees(lines)
-    recorded = [Path(record["worktree"]) for record in records]
     ns_lines = (
-        stale_namespace_lines(_staying_worktrees(recorded, gone), gone) if gone else []
+        stale_namespace_lines(_staying_worktrees(plan.worktrees, gone), gone)
+        if gone
+        else []
     )
     for line in [*lines, *ns_lines]:
         print(line, file=sys.stderr, flush=True)
@@ -968,17 +965,11 @@ def tidy(
     run: Runner | None = None,
     removed: Iterable[Path] = (),
 ) -> None:
-    from ship_actions import worktrees
-
     run = run or run_command
-    records = worktrees(coordinator)
-    plan = plan_tidy(
-        coordinator, base, run, used=frozenset(used or ()), records=records
-    )
+    plan = plan_tidy(coordinator, base, run, used=frozenset(used or ()))
     lines = apply_plan(plan, coordinator, run)
     gone = [*_removed_worktrees(lines), *removed]
-    recorded = [Path(record["worktree"]) for record in records]
-    browser_lines = old_browser_lines(_staying_worktrees(recorded, gone), gone)
+    browser_lines = old_browser_lines(_staying_worktrees(plan.worktrees, gone), gone)
     for line in [*lines, *browser_lines]:
         print(line, flush=True)
 

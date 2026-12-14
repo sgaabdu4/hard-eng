@@ -165,17 +165,8 @@ def quick_mode() -> bool:
 
 
 def yaml_python(*arguments: str) -> list[str]:
-    return [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "pyyaml",
-        "--python",
-        sys.executable,
-        "python",
-        *arguments,
-    ]
+    base = ["uv", "run", "--no-project", "--with", "pyyaml", "--python"]
+    return [*base, sys.executable, "python", *arguments]
 
 
 def ensure_python_runtime() -> None:
@@ -465,6 +456,14 @@ def tool_name(tool: str) -> str:
     return TOOL_VERSION_SUFFIX.sub("", tool)
 
 
+def native_data_dir(shared: Path) -> Path:
+    """The MISE_DATA_DIR provisioning selects for native tools."""
+    for key in ("HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR"):
+        if value := os.environ.get(key, "").strip():
+            return Path(value)
+    return (shared if "RUNNER_TEMP" in os.environ else shared / "shared") / "mise/data"
+
+
 def provision_batch(
     batch: list[str], timeout: float, offline: bool | None = None
 ) -> None:
@@ -474,15 +473,10 @@ def provision_batch(
     storage = shared if "RUNNER_TEMP" in os.environ else checkout_storage(shared)
     launchers = (persistent if persistent != shared else storage) / LAUNCHER_FOLDER
     environment = os.environ.copy()
-    for name, directory in {
-        "MISE_DATA_DIR": storage / "mise/data",
-        "MISE_CACHE_DIR": storage / "mise/cache",
-        "MISE_STATE_DIR": storage / "mise/state",
-        "BUN_INSTALL_CACHE_DIR": shared / "bun/cache",
-    }.items():
-        environment.setdefault(name, str(directory))
-    if native_data := os.environ.get("HARD_ENG_NATIVE_DATA_DIR"):
-        environment["MISE_DATA_DIR"] = native_data
+    environment.setdefault("MISE_CACHE_DIR", str(storage / "mise/cache"))
+    environment.setdefault("MISE_STATE_DIR", str(storage / "mise/state"))
+    environment.setdefault("BUN_INSTALL_CACHE_DIR", str(shared / "bun/cache"))
+    environment["MISE_DATA_DIR"] = str(native_data_dir(shared))
     bun_node(storage, environment)
     if shutil.which("gh"):
         environment.setdefault(
@@ -703,6 +697,13 @@ def use_installed_tools(
             )
 
 
+def _installed_version(executable: Path, resolved: Path, data: Path) -> str:
+    parts = resolved.relative_to(data).parts
+    if len(parts) > 3 and parts[0] == "installs":
+        return parts[2]
+    return executable.parents[1].resolve().name
+
+
 def broken_tools(
     batch: list[str],
     data_directory: Path,
@@ -719,25 +720,22 @@ def broken_tools(
         if not (name := names.get(tool_name(tool))):
             continue
         executable = shutil.which(name)
-        if executable and Path(executable).resolve().is_relative_to(resolved_data):
-            # The executable sits in <installs>/<tool>/<version link>/bin.
-            version = Path(executable).parents[1].resolve().name
+        resolved = Path(executable).resolve() if executable else None
+        if executable and resolved and resolved.is_relative_to(resolved_data):
+            version = _installed_version(Path(executable), resolved, resolved_data)
             try:
                 if name == "agent-browser":
                     from browser_engine import native_browser_within
 
                     executable = native_browser_within(executable, resolved_data)
-                probes[tool] = (
-                    name,
-                    version,
-                    subprocess.Popen(
-                        [executable, VERSION_ARGS.get(name, "--version")],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                    ),
+                proc = subprocess.Popen(
+                    [executable, VERSION_ARGS.get(name, "--version")],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
                 )
+                probes[tool] = (name, version, proc)
             except OSError as error:
                 broken[tool] = version, f"tool install broken: {name} {version} {error}"
         elif all_tools:
