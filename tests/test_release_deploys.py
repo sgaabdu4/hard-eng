@@ -585,6 +585,11 @@ def test_split_pr_guards_across_needed_and_deploy_jobs_pass(released: Path) -> N
         "if: github.event_name != 'pull_request'\n",
         "if: ${{ !success() && github.event_name != 'pull_request' }}\n",
     )
-    assert release_hits(released, {WORKFLOW: rollback}) == [
-        f"{WORKFLOW}: job `ship` deploys to production on a pull request; only a push to `main` may start it"
-    ]
+    unhealthy = text.replace(
+        "if: github.event_name != 'pull_request'\n",
+        "if: ${{ !(success() && github.event_name != 'workflow_dispatch') && github.event_name != 'pull_request' }}\n",
+    )
+    for form in (rollback, unhealthy):
+        assert release_hits(released, {WORKFLOW: form}) == [
+            f"{WORKFLOW}: job `ship` deploys to production on a pull request; only a push to `main` may start it"
+        ]
