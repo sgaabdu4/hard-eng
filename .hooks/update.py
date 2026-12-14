@@ -186,10 +186,10 @@ def freshness_notice(
         if not verified_revision(previous):
             raise ValueError("installed revision has no passing Hard Eng check")
         newest, before = newer_revisions(previous, opened)
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-        raise ValueError(
-            f"Hard Eng freshness could not be verified: {error}"
-        ) from error
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as err:
+        raise ValueError(f"Hard Eng freshness could not be verified: {err}") from err
+    if before is None and newest is None:
+        return None
     from update_notices import base_first_note, newer_notice, stale_error
 
     if before is not None:

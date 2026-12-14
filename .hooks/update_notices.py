@@ -1,6 +1,9 @@
 """What ship says about a Hard Eng release that is newer than the installed one."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
@@ -10,6 +13,10 @@ from update_runner import (
     last_result,
     update_running,
 )
+
+if TYPE_CHECKING:
+    import debt
+    from gate_config import Gate
 
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
@@ -78,21 +85,44 @@ def _linear_commits(
     return out
 
 
-def _valid_first_record_blob(tree: Path, sha: str, record: object) -> bool:
+def _gate_table_cached(
+    text: str, cache: dict[str, dict[str, tuple[str, Gate]]]
+) -> dict[str, tuple[str, Gate]]:
+    if (table := cache.get(text)) is None:
+        import debt_update
+
+        table = debt_update.gate_table(text)
+        cache[text] = table
+    return table
+
+
+def _valid_first_record_blob(
+    tree: Path,
+    sha: str,
+    record: debt.Record,
+    gates_changed_after: bool,
+    gate_tables: dict[str, dict[str, tuple[str, Gate]]],
+    head_gates_text: str,
+) -> bool:
     import debt
 
     if (
-        not isinstance(record, debt.Record)
-        or record.pending
+        record.pending
         or not record.lines()
         or record.schedules != [(record.lines(), 0)]
     ):
         return False
-    gates_text = debt.git_file(tree, sha, "hard-eng.gates.json")
-    return gates_text is not None and _recordable_record(gates_text, record)
+    gates_text = (
+        debt.git_file(tree, sha, "hard-eng.gates.json")
+        if gates_changed_after
+        else head_gates_text
+    )
+    return gates_text is not None and _recordable_record(
+        _gate_table_cached(gates_text, gate_tables), record
+    )
 
 
-def _load_debt_commit(tree: Path, sha: str) -> tuple[str, object] | None:
+def _load_debt_commit(tree: Path, sha: str) -> tuple[str, debt.Record] | None:
     import json
 
     import debt
@@ -107,13 +137,18 @@ def _load_debt_commit(tree: Path, sha: str) -> tuple[str, object] | None:
     raw = debt.git_file(tree, sha, DEBT_FILE)
     if raw is None:
         return None
-    try:
-        return raw, debt.parse(json.loads(raw))
-    except (ValueError, TypeError):
-        return None
+    return raw, debt.parse(json.loads(raw))
 
 
-def _valid_first_debt_commit(tree: Path, tip: str, sha: str, companion: bool) -> bool:
+def _valid_first_debt_commit(
+    tree: Path,
+    tip: str,
+    sha: str,
+    companion: bool,
+    gates_changed_after: bool,
+    gate_tables: dict[str, dict[str, tuple[str, Gate]]],
+    head_gates_text: str,
+) -> bool:
     import debt
     from gate_config import WAITING_HEAD
 
@@ -121,8 +156,6 @@ def _valid_first_debt_commit(tree: Path, tip: str, sha: str, companion: bool) ->
     if loaded is None:
         return False
     raw, record = loaded
-    if not isinstance(record, debt.Record):
-        return False
     if record.pending:
         if not raw.startswith(WAITING_HEAD):
             return False
@@ -134,7 +167,9 @@ def _valid_first_debt_commit(tree: Path, tip: str, sha: str, companion: bool) ->
             and record.rules == before.rules
             and record.schedules == before.schedules
         )
-    return companion and _valid_first_record_blob(tree, sha, record)
+    return companion and _valid_first_record_blob(
+        tree, sha, record, gates_changed_after, gate_tables, head_gates_text
+    )
 
 
 def _commit_zero_valid(
@@ -155,6 +190,8 @@ def _valid_debt_commits(
     debt_commits: list[tuple[int, str, str, set[str]]],
     revision_update: bool,
     companion: bool,
+    gates_changed_after: bool,
+    gate_tables: dict[str, dict[str, tuple[str, Gate]]],
 ) -> bool:
     from gate_config import DEBT_FILE
     from update_pr import RECORD_SUBJECT
@@ -167,17 +204,35 @@ def _valid_debt_commits(
     follow = debt_commits[1:]
     if len(follow) > 1 and not companion:
         return False
+    head_gates_text = (
+        "" if gates_changed_after else (tree / "hard-eng.gates.json").read_text()
+    )
     return (
         revision_update
         and first_idx == 0
-        and _valid_first_debt_commit(tree, tip, first_sha, companion)
+        and _valid_first_debt_commit(
+            tree,
+            tip,
+            first_sha,
+            companion,
+            gates_changed_after,
+            gate_tables,
+            head_gates_text,
+        )
         and all(
             subject == RECORD_SUBJECT and files == {DEBT_FILE}
             for _, _, subject, files in follow
         )
         and all(
             (loaded := _load_debt_commit(tree, sha)) is not None
-            and _valid_first_record_blob(tree, sha, loaded[1])
+            and _valid_first_record_blob(
+                tree,
+                sha,
+                loaded[1],
+                gates_changed_after,
+                gate_tables,
+                head_gates_text,
+            )
             for _, sha, _, _ in follow[:-1]
         )
     )
@@ -193,6 +248,7 @@ def _commits_pure(
     non_debt: set[str],
     deleted_refs: set[str],
     companion: set[str],
+    gate_tables: dict[str, dict[str, tuple[str, Gate]]],
 ) -> bool:
     from gate_config import DEBT_FILE
     from update_pr import RECORD_SUBJECT, generated
@@ -226,19 +282,29 @@ def _commits_pure(
         non_debt_seen |= commit_non_debt
         if DEBT_FILE in file_set:
             debt_commits.append((index, sha, subject, file_set))
+    gates_changed_after = any(
+        "hard-eng.gates.json" in file_set for _, _, _, file_set in commits[1:]
+    )
     return non_debt_seen == non_debt and _valid_debt_commits(
-        tree, tip, changed, debt_commits, rev_update != rev_base, bool(companion)
+        tree,
+        tip,
+        changed,
+        debt_commits,
+        rev_update != rev_base,
+        bool(companion),
+        gates_changed_after,
+        gate_tables,
     )
 
 
-def _recordable_record(gates_text: str, current: object) -> bool:
+def _recordable_record(
+    table: dict[str, tuple[str, Gate]], current: debt.Record
+) -> bool:
     import debt
     import debt_rules
-    import debt_update
 
-    if not isinstance(current, debt.Record) or current.pending:
+    if current.pending:
         return False
-    table = debt_update.gate_table(gates_text)
     for key, lines in current.gates.items():
         entry = table.get(key)
         if entry is None or not debt.recordable(entry[1]) or debt.never_recorded(lines):
@@ -250,7 +316,12 @@ def _recordable_record(gates_text: str, current: object) -> bool:
 
 
 def _valid_update_debt(
-    tree: Path, tip: str, rev_base: str, rev_update: str, non_debt: set[str]
+    tree: Path,
+    tip: str,
+    rev_base: str,
+    rev_update: str,
+    non_debt: set[str],
+    gate_tables: dict[str, dict[str, tuple[str, Gate]]],
 ) -> bool:
     import debt
     import debt_update
@@ -275,7 +346,10 @@ def _valid_update_debt(
     if (
         current is None
         or not current.lines()
-        or not _recordable_record((tree / "hard-eng.gates.json").read_text(), current)
+        or not _recordable_record(
+            _gate_table_cached((tree / "hard-eng.gates.json").read_text(), gate_tables),
+            current,
+        )
     ):
         return False
     if before is None:
@@ -374,6 +448,7 @@ def _verified_update_tree(
         proven, companion = classified
         update_paths = non_debt - companion
         rev_update, base_rev, deleted_refs = proven
+        gate_tables: dict[str, dict[str, tuple[str, Gate]]] = {}
         if (
             base_rev != rev_base
             or not _commits_pure(
@@ -386,11 +461,12 @@ def _verified_update_tree(
                 non_debt,
                 deleted_refs,
                 companion,
+                gate_tables,
             )
             or (
                 DEBT_FILE in changed
                 and not _valid_update_debt(
-                    tree, tip, rev_base, rev_update, update_paths
+                    tree, tip, rev_base, rev_update, update_paths, gate_tables
                 )
             )
             or (companion and not _companion_env_clean(tree, tip))
@@ -771,14 +847,14 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
     follow = (
         f"After it merges, run `{UPDATE_COMMAND}`. "
         f"If `{UPDATE_BRANCH}` or `origin/{UPDATE_BRANCH}` stays behind `origin/{base}` "
-        f"with cleanup commits, save each tip locally first "
-        f"(`git branch <remote-backup> origin/{UPDATE_BRANCH}` for remote cleanup, "
-        f"`git branch <local-backup> {UPDATE_BRANCH}` for local-only cleanup). "
+        f"with cleanup or debt-record commits, save each tip locally first "
+        f"(`git branch <remote-backup> origin/{UPDATE_BRANCH}` before running `{UPDATE_COMMAND}`, "
+        f"and `git branch <local-backup> {UPDATE_BRANCH}` for local-only cleanup). "
         f"Then detach any worktree, delete local `{UPDATE_BRANCH}`, "
         f"run `python3 .hooks/hard-eng.py update`, cherry-pick any saved cleanup commits "
         f"onto `{UPDATE_BRANCH}`, and run `{UPDATE_COMMAND}`. "
         f"Only if `{UPDATE_COMMAND}` refuses to replace `origin/{UPDATE_BRANCH}` "
-        f"because remote cleanup sits on it, delete remote `{UPDATE_BRANCH}` with "
+        f"because remote cleanup or debt-record commits sit on it, delete remote `{UPDATE_BRANCH}` with "
         f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse <remote-backup>) origin --delete {UPDATE_BRANCH}` "
         f"and run `{UPDATE_COMMAND}` again."
     )
