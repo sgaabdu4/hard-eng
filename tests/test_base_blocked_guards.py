@@ -319,7 +319,42 @@ def test_waiting_and_clear_with_cleanup_commit_and_zero_net_debt_diff_allowed(
         target, "diff", "--name-only", base_sha, head_sha
     )
     _mock_github(monkeypatch, base_sha, head_sha)
+    from collections.abc import Callable
+    from typing import ParamSpec
+
+    in_debt_commits = False
+    gates_reads = 0
+    real_read_text = Path.read_text
+
+    def counted_read_text(
+        self: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
+        nonlocal gates_reads
+        if in_debt_commits and self.name == "hard-eng.gates.json":
+            gates_reads += 1
+        return real_read_text(self, encoding=encoding, errors=errors)
+
+    params = ParamSpec("params")
+
+    def track_reads(fn: Callable[params, bool]) -> Callable[params, bool]:
+        def wrapped(*args: params.args, **kwargs: params.kwargs) -> bool:
+            nonlocal in_debt_commits
+            in_debt_commits = True
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                in_debt_commits = False
+
+        return wrapped
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    monkeypatch.setattr(
+        update_notices,
+        "_valid_debt_commits",
+        track_reads(update_notices._valid_debt_commits),
+    )
     assert update_notices.base_blocked(target, GH_TASK) == (GH_UPDATE, "main")
+    assert gates_reads == 0
 
 
 def test_present_zero_findings_debt_file_refused(
@@ -754,6 +789,19 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
         )
         commit(repo, update_pr.RECORD_SUBJECT)
         if expected is not None:
+            env_dir = repo / "environments"
+            env_dir.mkdir(exist_ok=True)
+            (env_dir / "local.json").write_text(
+                json.dumps(
+                    {
+                        "environment": "local",
+                        "sentry": {"dsn": None, "environment": "local"},
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            commit(repo, "add local env config before retry")
             retry_debt = _debt({"./lint": {"app.py: E1": 3}}, [3])
             (repo / "hard-eng.debt.json").write_text(
                 json.dumps(retry_debt, indent=2) + "\n"
@@ -791,28 +839,29 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
     assert update_notices.base_blocked(repo, GH_TASK) == expected
     if expected is not None:
         assert gates_reads == 0
-        assert parse_calls <= 3
+        assert parse_calls == 2
 
 
 def test_freshness_notice_skips_update_notices_import_when_current(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
+    import subprocess
     import sys
 
+    hooks_dir = Path(update.__file__).resolve().parent
     (tmp_path / ".hooks").mkdir()
     (tmp_path / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-
-    def _verified(_rev: str) -> bool:
-        return True
-
-    def _no_newer(_prev: str, _opened: str | None) -> tuple[str | None, str | None]:
-        return None, None
-
-    monkeypatch.setattr(update, "verified_revision", _verified)
-    monkeypatch.setattr(update, "newer_revisions", _no_newer)
-    monkeypatch.delitem(sys.modules, "update_notices", raising=False)
-    assert update.freshness_notice(tmp_path, "2026-01-01T00:00:00Z", GH_TASK) is None
-    assert "update_notices" not in sys.modules
+    script = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(hooks_dir)!r}); "
+        "import update; "
+        "assert 'update_notices' not in sys.modules; "
+        "update.verified_revision = lambda _r: True; "
+        "update.newer_revisions = lambda _p, _o: (None, None); "
+        f"assert update.freshness_notice(Path({str(tmp_path)!r}), '2026-01-01T00:00:00Z', {GH_TASK!r}) is None; "
+        "assert 'update_notices' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def _seed_shipping_main(target: Path, shared_text: str) -> None:
