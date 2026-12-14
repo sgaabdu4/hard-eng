@@ -214,6 +214,13 @@ def test_rendered_and_plain_pages_pass(files: dict[str, str]) -> None:
             },
             id="unquoted-relative-flutter-loader",
         ),
+        pytest.param(
+            {
+                "index.html": '<!doctype html><head><meta name="description" content="Learn the <template> element"></head>'
+                '<body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>\n'
+            },
+            id="template-tag-inside-quoted-attribute",
+        ),
         pytest.param({"static/index.html": EMPTY_REACT}, id="authored-entry-in-static"),
     ],
 )
@@ -246,6 +253,9 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
         {
             "docs/index.html": '<!doctype html><body><template><script type="module" src="/demo.js"></script></template></body>\n'
         },
+        {
+            "docs/index.html": "<!doctype html><body><iframe srcdoc=\"<script type='module' src='/app.js'></script>\"></iframe></body>\n"
+        },
     ],
     ids=[
         "no-html-file",
@@ -256,6 +266,7 @@ def test_hidden_markup_and_other_packages_do_not_count_as_a_shell(
         "deferred-data-src-flutter-loader",
         "consent-gated-flutter-loader",
         "module-loader-inside-template",
+        "module-loader-inside-srcdoc",
     ],
 )
 def test_a_project_with_no_html_entry_loads_no_shell_patterns(
@@ -291,3 +302,12 @@ def test_old_shell_findings_are_recorded_and_an_added_one_still_fails(
     added = {"admin.html": lines}
     blocks = whole_blocks(root, {"admin.html"}, added)
     assert any(f"admin.html:4: {BLANK_ENTRY}" in block for block in blocks), blocks
+
+
+def test_shell_findings_trusts_the_single_loader_decision() -> None:
+    import ui_shell
+
+    plain = "<!doctype html><body><div id=root></div></body>\n"
+    assert ui_shell.shell_findings({"index.html": plain}, ["index.html"]) == [
+        f"index.html:1: {BLANK_ENTRY}"
+    ]
