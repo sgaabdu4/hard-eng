@@ -289,7 +289,8 @@ def capture_stepped_page(
     ):
         require(run_tool(tool, folder, args.session, *step))
     limited = False
-    for taken in ([], args.steps):
+    rounds: list[list[list[str]]] = [[], args.steps]
+    for taken in rounds:
         take_steps(tool, folder, args.session, taken)
         reply = require(
             run_tool(
@@ -309,10 +310,11 @@ def capture_stepped_page(
             )
         if args.state:
             refuse_sign_in_page(root, args, str(landed), width)
-    if limited:
-        from ui_shell import wait_for_app
+        if busy:
+            from ui_shell import wait_for_app
 
-        wait_for_app(tool, folder, args.session, width, wait=False)
+            wait_for_app(tool, folder, args.session, width, wait=False)
+    if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",
