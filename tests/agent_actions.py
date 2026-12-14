@@ -9,7 +9,7 @@ from typing import NamedTuple
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
-LINE_PREFIX = re.compile(r"^(?:[^\s:]+\.md(?::\d+:|-\d+-)|\d+\s*(?:\t|→|:|-))")
+LINE_PREFIX = re.compile(r"^\d+\s*(?:\t|→|:|-)")
 PATH_LINE = re.compile(r"^([^\s:]+\.md)(?::\d+:|-\d+-)(.*)$")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
@@ -171,7 +171,9 @@ def returned_lines(seen: str) -> set[str]:
         if not stripped:
             continue
         lines.add(stripped)
-        if (unprefixed := LINE_PREFIX.sub("", stripped).strip()) != stripped:
+        if found := PATH_LINE.match(stripped):
+            lines.add(found.group(2).strip())
+        elif (unprefixed := LINE_PREFIX.sub("", stripped).strip()) != stripped:
             lines.add(unprefixed)
     return lines
 
@@ -195,10 +197,15 @@ def names_path(prefix: str, rel: str) -> bool:
 
 
 def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
-    """Whole lines in ok actions that identify rel itself: a Read of rel or path-prefixed grep/rg lines for rel."""
+    """Whole lines in ok actions that identify rel itself: a Read of rel, a command that names rel by its exact path, or path-prefixed grep/rg lines for rel."""
     lines: set[str] = set()
     for action in actions:
-        if action.kind == "reference" and names_path(action.detail, rel):
+        literal = action.kind == "command" and any(
+            names_path(word.strip("'\""), rel)
+            for word in action.detail.split()
+            if not set(word) & set("*?[")
+        )
+        if literal or (action.kind == "reference" and names_path(action.detail, rel)):
             lines.update(returned_lines(action.result))
             continue
         if action.kind != "command":
