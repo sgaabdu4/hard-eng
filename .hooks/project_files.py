@@ -756,3 +756,24 @@ def git_file(root: Path, base: str, name: str) -> str | None:
         ("git_file", str(root), base, name),
         lambda: git_stdout(root, "show", f"{base}:{name}"),
     )
+
+
+def split_outside(line: str) -> list[str]:
+    """Split a line at semicolons that are outside quotes and brackets."""
+    parts: list[str] = []
+    depth = 0
+    closer = ""
+    start = 0
+    for index, char in enumerate(line):
+        if closer:
+            closer = "" if char == closer else closer
+        elif char in '"“':
+            closer = "”" if char == "“" else '"'
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth = max(depth - 1, 0)
+        elif char == ";" and depth == 0:
+            parts.append(line[start:index])
+            start = index + 1
+    return [*parts, line[start:]]

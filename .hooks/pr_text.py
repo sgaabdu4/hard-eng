@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gate_config import JsonObject, JsonValue
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, split_outside
 
 if TYPE_CHECKING:
     from shipping import _PullRequest
@@ -172,8 +172,6 @@ def _diagrams(body: str) -> list[str]:
 
 
 def _flow_statements(block: str) -> list[str]:
-    from text_readers import split_outside
-
     lines = [line.strip() for line in block.split("\n")]
     if lines and lines[0] == "---" and "---" in lines[1:]:
         lines = lines[lines.index("---", 1) + 1 :]
