@@ -1,0 +1,153 @@
+"""The real-service run record: the command records only a run that exits 0 on a test project, and the Complete check and `ship ready` refuse a new `Real service: Passed` line whose plan has no record (#1011)."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import cast
+
+import pytest
+from conftest import SOURCE, commit, git, init
+from shipping import ShippingPolicy, _PullRequest
+
+PLAN = "features/pay/PLAN.md"
+REQUIRED = "Real service: Required — svc: one create call on the test project.\n"
+LINES = (
+    "Real service: Passed — svc: called create, got 201\n",
+    "Real service: Passed — payments API: pending payment was created on the test account.\n",
+)
+NO_RECORD = (
+    f"{PLAN}: no record of this run; run it with "
+    f"`python3 .hooks/hard-eng.py real-service --plan {PLAN} --target"
+)
+
+
+def plan_text(line: str, note: str = "") -> str:
+    return f"# Pay\n\nStatus: Complete\n{note}\n## Verification\n\n{line}"
+
+
+def project(tmp_path: Path, line: str) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "environments").mkdir()
+    for name in ("staging", "local", "production"):
+        (root / f"environments/{name}.json").write_text('{"svc": {"url": "x"}}\n')
+    (root / PLAN).parent.mkdir(parents=True)
+    (root / PLAN).write_text(plan_text(line))
+    return root, commit(root, "base")
+
+
+def real_service(root: Path, *words: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "real-service", *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def records(root: Path) -> list[dict[str, object]]:
+    path = root / ".git/hard-eng/real-service.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+def record(root: Path, plan: str, at: str) -> None:
+    path = root / ".git/hard-eng/real-service.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as file:
+        file.write(json.dumps({"commit": at, "plan": plan}) + "\n")
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
+    from real_service import record_check, record_problem
+
+    root, base = project(tmp_path, REQUIRED)
+    (root / PLAN).write_text(plan_text(line))
+    head = commit(root, "the run line says Passed")
+    problem = record_problem(root, PLAN, base)
+    assert problem is not None and problem.startswith(NO_RECORD)
+    with pytest.raises(ValueError, match="no record of this run"):
+        record_check(root, {PLAN}, base)
+    record(root, "features/other/PLAN.md", head)
+    git(root, "switch", "-qc", "elsewhere", base)
+    (root / "note.txt").write_text("not on the branch\n")
+    record(root, PLAN, commit(root, "a commit that the head does not hold"))
+    git(root, "switch", "-q", "-")
+    assert record_problem(root, PLAN, base) is not None
+    record(root, PLAN, base)
+    assert record_problem(root, PLAN, base) is None
+
+    old, at = project(tmp_path / "old", line)
+    (old / PLAN).write_text(plan_text(line, "An edit that keeps the line.\n"))
+    commit(old, "edit")
+    assert record_problem(old, PLAN, at) is None
+
+
+def test_the_command_records_only_a_run_that_exits_0(tmp_path: Path) -> None:
+    root, head = project(tmp_path, LINES[0])
+    printed = "import os; print('201', os.environ['HARD_ENG_TARGET'])"
+    done = real_service(
+        root, "--plan", PLAN, "--target", "staging", "--", sys.executable, "-c", printed
+    )
+    assert done.returncode == 0, done.stderr
+    assert "201 environments/staging.json" in done.stdout
+    [entry] = records(root)
+    assert entry["commit"] == head and entry["plan"] == PLAN
+    assert entry["target"] == "staging"
+    assert entry["command"] == [sys.executable, "-c", printed]
+    assert entry["digest"] == hashlib.sha256(b"201 environments/staging.json\n").hexdigest()
+    assert isinstance(entry["time"], str) and entry["time"]
+
+    failed = real_service(
+        root, "--plan", PLAN, "--target", "staging", "--", sys.executable, "-c", "raise SystemExit(3)"
+    )
+    assert failed.returncode == 3
+    assert "no record" in failed.stderr
+    assert len(records(root)) == 1
+
+
+@pytest.mark.parametrize("target", ["local", "production", "missing", "../staging"])
+def test_the_command_runs_only_against_a_test_project(tmp_path: Path, target: str) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    marker = root / "ran"
+    done = real_service(
+        root, "--plan", PLAN, "--target", target, "--", "touch", str(marker)
+    )
+    assert done.returncode == 2
+    assert "environments/" in done.stderr
+    assert not marker.exists() and records(root) == []
+
+
+def test_only_the_complete_check_and_ship_ready_read_the_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+    import ship_scope
+    from real_service import record_problem
+    from shipping import ShippingError
+
+    root, base = project(tmp_path, REQUIRED)
+    (root / PLAN).write_text(plan_text(LINES[0]))
+    commit(root, "the run line says Passed")
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    gate_runner.changed_file_rules({PLAN}, False, True, base, False)
+    with pytest.raises(ValueError, match="no record of this run"):
+        gate_runner.changed_file_rules({PLAN}, False, True, base, True)
+
+    monkeypatch.setattr(ship_scope, "plan_target", lambda _root, plan: (plan, "Merge"))
+    policy = cast(ShippingPolicy, {"delivery": [], "base": "develop"})
+
+    def fetch() -> _PullRequest:
+        return cast(_PullRequest, None)
+
+    ship_scope.resolve_scope(root, root / PLAN, policy, fetch, False)
+    with pytest.raises(ShippingError, match="no record of this run"):
+        ship_scope.resolve_scope(root, root / PLAN, policy, fetch, True)
+
+    for name in ("GITHUB_ACTIONS", "CI"):
+        with monkeypatch.context() as ci:
+            ci.setenv(name, "true")
+            assert record_problem(root, PLAN, base) is None
