@@ -35,7 +35,9 @@ def project(tmp_path: Path, line: str) -> tuple[Path, str]:
         (root / f"environments/{name}.json").write_text('{"svc": {"url": "x"}}\n')
     (root / PLAN).parent.mkdir(parents=True)
     (root / PLAN).write_text(plan_text(line))
-    return root, commit(root, "base")
+    base = commit(root, "base")
+    git(root, "switch", "-qc", "task")
+    return root, base
 
 
 def real_service(root: Path, *words: str) -> subprocess.CompletedProcess[str]:
@@ -50,7 +52,11 @@ def real_service(root: Path, *words: str) -> subprocess.CompletedProcess[str]:
 
 def records(root: Path) -> list[dict[str, object]]:
     path = root / ".git/hard-eng/real-service.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    return (
+        [json.loads(line) for line in path.read_text().splitlines()]
+        if path.is_file()
+        else []
+    )
 
 
 def record(root: Path, plan: str, at: str) -> None:
@@ -62,15 +68,14 @@ def record(root: Path, plan: str, at: str) -> None:
 
 @pytest.mark.parametrize("line", LINES)
 def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
-    from real_service import record_check, record_problem
+    from real_service import record_problem, record_problems
 
     root, base = project(tmp_path, REQUIRED)
     (root / PLAN).write_text(plan_text(line))
     head = commit(root, "the run line says Passed")
     problem = record_problem(root, PLAN, base)
     assert problem is not None and problem.startswith(NO_RECORD)
-    with pytest.raises(ValueError, match="no record of this run"):
-        record_check(root, {PLAN}, base)
+    assert record_problems(root, [PLAN]) == [problem]
     record(root, "features/other/PLAN.md", head)
     git(root, "switch", "-qc", "elsewhere", base)
     (root / "note.txt").write_text("not on the branch\n")
@@ -80,6 +85,7 @@ def test_a_passed_line_needs_a_run_record(tmp_path: Path, line: str) -> None:
     record(root, PLAN, base)
     assert record_problem(root, PLAN, base) is None
 
+    (tmp_path / "old").mkdir()
     old, at = project(tmp_path / "old", line)
     (old / PLAN).write_text(plan_text(line, "An edit that keeps the line.\n"))
     commit(old, "edit")
@@ -98,11 +104,22 @@ def test_the_command_records_only_a_run_that_exits_0(tmp_path: Path) -> None:
     assert entry["commit"] == head and entry["plan"] == PLAN
     assert entry["target"] == "staging"
     assert entry["command"] == [sys.executable, "-c", printed]
-    assert entry["digest"] == hashlib.sha256(b"201 environments/staging.json\n").hexdigest()
+    assert (
+        entry["digest"]
+        == hashlib.sha256(b"201 environments/staging.json\n").hexdigest()
+    )
     assert isinstance(entry["time"], str) and entry["time"]
 
     failed = real_service(
-        root, "--plan", PLAN, "--target", "staging", "--", sys.executable, "-c", "raise SystemExit(3)"
+        root,
+        "--plan",
+        PLAN,
+        "--target",
+        "staging",
+        "--",
+        sys.executable,
+        "-c",
+        "raise SystemExit(3)",
     )
     assert failed.returncode == 3
     assert "no record" in failed.stderr
@@ -110,7 +127,9 @@ def test_the_command_records_only_a_run_that_exits_0(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("target", ["local", "production", "missing", "../staging"])
-def test_the_command_runs_only_against_a_test_project(tmp_path: Path, target: str) -> None:
+def test_the_command_runs_only_against_a_test_project(
+    tmp_path: Path, target: str
+) -> None:
     root, _ = project(tmp_path, LINES[0])
     marker = root / "ran"
     done = real_service(
@@ -133,11 +152,14 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
     (root / PLAN).write_text(plan_text(LINES[0]))
     commit(root, "the run line says Passed")
     monkeypatch.setattr(gate_runner, "ROOT", root)
-    gate_runner.changed_file_rules({PLAN}, False, True, base, False)
+    gate_runner.changed_file_rules({PLAN}, False, True, False)
     with pytest.raises(ValueError, match="no record of this run"):
-        gate_runner.changed_file_rules({PLAN}, False, True, base, True)
+        gate_runner.changed_file_rules({PLAN}, False, True, True)
 
-    monkeypatch.setattr(ship_scope, "plan_target", lambda _root, plan: (plan, "Merge"))
+    def plan_target(_root: Path, plan: Path) -> tuple[Path, str]:
+        return plan, "Merge"
+
+    monkeypatch.setattr(ship_scope, "plan_target", plan_target)
     policy = cast(ShippingPolicy, {"delivery": [], "base": "develop"})
 
     def fetch() -> _PullRequest:
