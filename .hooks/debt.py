@@ -371,7 +371,7 @@ def conflicted(root: Path) -> bool:
 
 
 def load_record(root: Path) -> Record | None:
-    if not os.path.isfile(os.path.join(root, DEBT_FILE)):
+    if not os.path.isfile(f"{root}/{DEBT_FILE}"):
         return None
     path = root / DEBT_FILE
     try:

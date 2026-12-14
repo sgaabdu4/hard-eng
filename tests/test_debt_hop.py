@@ -893,7 +893,8 @@ def _assert_existing_debt_env_refusals(
     prod_file.write_text(clean_prod.replace("42", "99"))
     (project / debt.DEBT_FILE).write_text(debt_json([(100, 1)]))
     commit(project, "Follow-up clean env edit with forged schedule")
-    _refuse_shrink(project, recorded_tip, fulls=(False, True))
+    resolved = debt_change.update_base_point(project, recorded_tip)
+    _refuse_shrink(project, resolved, fulls=(False, True))
     git(project, "reset", "--hard", "-q", recorded_tip)
     for raw in (
         debt_json([(12, 0)], pending="main"),
@@ -915,13 +916,8 @@ def _assert_existing_debt_env_refusals(
 
 def _assert_existing_debt_base_env_and_clear(project: Path) -> None:
     import debt_rules
-    from test_update_pr_refusal import (
-        ENV_LINT as LINT,
-    )
-    from test_update_pr_refusal import (
-        debt_json,
-        write_env_plan,
-    )
+    from test_update_pr_refusal import ENV_LINT as LINT
+    from test_update_pr_refusal import debt_json, write_env_plan
 
     git(project, "switch", "-qf", "main")
     git(project, "branch", "-D", "hard-eng/update")
