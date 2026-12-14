@@ -323,10 +323,13 @@ def ui_evidence(
         )
         if early is not None:
             return early
-    named = [routes for routes in plan_routes.values() if routes]
     unchanged_scopes = [routes for _, routes in unchanged]
     listed = (
-        [route for scope in (*named, *unchanged_scopes) for route in scope]
+        [
+            route
+            for scope in (*plan_routes.values(), *unchanged_scopes)
+            for route in scope
+        ]
         if all(unchanged_scopes)
         else []
     )
