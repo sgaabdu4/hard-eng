@@ -392,3 +392,45 @@ def test_issue_lookup_stops_when_the_page_budget_is_exhausted(
     with pytest.raises(ValueError, match="page budget"):
         list_open_nightly_issues(tmp_path)
     assert len(pages) == 5
+
+
+def test_cors_only_workflow_has_no_cleanup_step(tmp_path: Path) -> None:
+    from nightly_e2e import load_nightly_config
+    from nightly_e2e_workflow import render_nightly_workflow, validate_nightly_workflow
+
+    cors_only = {
+        "url": "https://staging.example.test",
+        "cors_error_endpoints": [{"path": "/api/missing", "origin": ORIGIN}],
+    }
+    root = _setup_repo(tmp_path, "cors-only", extra_gates={"nightly_e2e": cors_only})
+    cfg = load_nightly_config(root)
+    assert cfg is not None
+    text = render_nightly_workflow(cfg)
+    assert "e2e-cleanup" not in text
+    assert validate_nightly_workflow(root, cfg, text) == []
+
+    suite_root = _setup_repo(
+        tmp_path, "suite", extra_gates={"nightly_e2e": {**cors_only, **CONFIG}}
+    )
+    suite_cfg = load_nightly_config(suite_root)
+    assert suite_cfg is not None
+    suite_text = render_nightly_workflow(suite_cfg)
+    assert "e2e-cleanup" in suite_text
+    without_cleanup = suite_text.split("      - name: Verify no tagged E2E")[0]
+    assert any(
+        "e2e-cleanup" in problem
+        for problem in validate_nightly_workflow(suite_root, suite_cfg, without_cleanup)
+    )
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["X-API-Key", "x-auth-token", "X-Csrf-Token", "Proxy-Authorization"],
+)
+def test_plain_header_dump_hides_secret_headers(header: str) -> None:
+    from nightly_e2e import scrub_text
+
+    dump = f"GET /api HTTP/1.1\n{header}: staging-key-7f3a9c\nAccept: */*\n"
+    cleaned = scrub_text(dump)
+    assert "staging-key-7f3a9c" not in cleaned
+    assert "Accept: */*" in cleaned
