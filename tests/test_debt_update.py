@@ -682,8 +682,16 @@ def _assert_workspace_update_run(
         "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
     )
     commit(repository, "bump workspace decimate")
-    from ci_jobs import LanguageFilter
-    from gate_schedule import gate_order
+    from ci_jobs import LanguageFilter, language_groups
+    from gate_config import selected_services
+    from gate_schedule import gate_order, make_plan
+
+    def planned(gs: list[Group]) -> list[str]:
+        checks = [(g, c) for g in gs for c in g["checks"]]
+        return [
+            f"{g['path']}/{c['name']}"
+            for g, c in make_plan(checks, ws_groups, None).ordered
+        ]
 
     dart_only = LanguageFilter(("dart",), ())
     ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
@@ -697,6 +705,12 @@ def _assert_workspace_update_run(
         f"{g['path']}/{c['name']}"
         for g, c in gate_order([(g, c) for g in ws_run for c in g["checks"]])
     ] == expected_ws
+    raw_order = planned(ws_groups)
+    assert raw_order.index("mobile/generate-code") < raw_order.index("mobile/app/tests")
+    narrowed = language_groups(
+        selected_services(repository, ws_groups, {"mobile/app"}), dart_only, ws_groups
+    )
+    assert planned(narrowed) == expected_ws
     assert (
         debt_update.judge_update(
             repository,
