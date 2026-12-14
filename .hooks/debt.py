@@ -791,17 +791,19 @@ def git_file(root: Path, base: str, name: str) -> str | None:
 
 def sole_update(root: Path, base: str) -> bool:
     """The committed change holds only what the verified update wrote, besides the debt file, so it counts no PR; a file a gate rewrote in the tree is no part of it."""
-    from debt_change import update_alone
-    from plans import _git_output
+    from debt_change import committed_names, update_alone
 
-    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    names = set(diff.splitlines()) - {DEBT_FILE}
+    names = committed_names(root, base)
     return not names or update_alone(root, base, names)
 
 
 def judged_update(root: Path, base: str) -> bool:
-    """The change holds only a Hard Eng update, so CI derives its debt record again."""
-    return update_change(root, base) and sole_update(root, base)
+    """The change holds only a Hard Eng update, or a first-record update with `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    if not update_change(root, base):
+        return False
+    from debt_change import first_record_update
+
+    return first_record_update(root, base)
 
 
 def counted_schedules(
@@ -867,14 +869,23 @@ def checked_rules(
     if quick:
         require_shrink(root, base, full=False)
         return validate_rules(root, base, screens, full=False, stage=stage), []
-    refused = shrink_problems(root, base, True)
-    if WAITING_ASK in refused:
-        raise ValueError("\n".join(refused))
+    current = load_record(root)
+    if current is not None and current.pending:
+        refused = shrink_problems(root, base, True, current=current, loaded=True)
+        if WAITING_ASK in refused:
+            raise ValueError("\n".join(refused))
+        try:
+            changed = validate_rules(root, base, screens, full=True, stage=stage)
+        except RuleFindings as found:
+            return found.changed, [*refused, str(found)]
+        return changed, refused
+    rule_errors: list[str] = []
     try:
         changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
-        return found.changed, [*refused, str(found)]
-    return changed, refused
+        changed, rule_errors = found.changed, [str(found)]
+    refused = shrink_problems(root, base, True, current=current, loaded=True)
+    return changed, [*refused, *rule_errors]
 
 
 def refused_at_end(refused: list[str]) -> bool:
@@ -886,27 +897,6 @@ def refused_at_end(refused: list[str]) -> bool:
 def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
     if problems := shrink_problems(root, base, full):
         raise ValueError("\n".join(problems))
-
-
-def new_file_problems(root: Path, base: str | None, current: Record) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone, or in the first install, which may bring project files such as its performance suite; a release PR that carries the update and counted PRs only keeps its share."""
-    if base is None:
-        return []
-    if current.pending or current.schedules == [(current.lines(), 0)]:
-        from debt_change import UPDATE_ALONE
-
-        if git_file(root, base, SOURCE_FILE) is None or sole_update(root, base):
-            return []
-        return [UPDATE_ALONE]
-    if not sole_update(root, base):
-        if (count := current.lines()) <= (allowed := current.allowed()):
-            return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
-        ]
-    return [
-        f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
-    ]
 
 
 def waiting_problems(
@@ -951,7 +941,14 @@ def update_problems(
     ]
 
 
-def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
+def shrink_problems(
+    root: Path,
+    base: str | None,
+    full: bool,
+    *,
+    current: Record | None = None,
+    loaded: bool = False,
+) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     from debt_change import (
         dropped_foreign_mark,
@@ -961,7 +958,8 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
         refuse_new_debt,
     )
 
-    current = load_record(root)
+    if not loaded:
+        current = load_record(root)
     if current is None:
         return dropped_foreign_mark(root, base, None, full)
     try:

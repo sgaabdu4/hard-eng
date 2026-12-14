@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext, suppress
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -18,7 +18,7 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
-from generated_marks import ONE_COMMIT
+from generated_marks import GENERATOR_SUFFIXES, ONE_COMMIT
 from merge_landing import (
     SENT,
     authorize_merge,
@@ -43,9 +43,16 @@ from push_text import (
     push_check,
     runner_text,
     spared,
+    stopped_line,
     warn_push_budget,
+    with_look_problem,
 )
-from ship_record import forget_ship, record_ship
+from ship_record import (
+    common_directory,
+    forget_ship,
+    record_ship,
+    require_stage_options,
+)
 from shipping import (
     FETCH_TIMEOUT,
     Shipment,
@@ -65,7 +72,6 @@ from tool_setup import DART_CACHE, TOOL_OWNER
 from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
 
@@ -73,38 +79,27 @@ DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
 def remote_base(root: Path, branch: str | None) -> str | None:
     """The remote base revision, or None when the remote has no branches yet."""
     push_url = git(root, "remote", "get-url", "--push", "origin").strip()
-    reference = f"refs/heads/{branch}" if branch else "HEAD"
-    same_remote = bool(branch) and (
-        git(root, "remote", "get-url", "origin").strip() == push_url
-    )
-    advertised: list[str] = (
-        git(root, "ls-remote", "--heads", "origin", reference).split()
-        if same_remote
-        else []
+    ref = f"refs/heads/{branch}" if branch else "HEAD"
+    same = bool(branch) and git(root, "remote", "get-url", "origin").strip() == push_url
+    advertised = (
+        git(root, "ls-remote", "--heads", "origin", ref).split() if same else []
     )
     if not advertised:
         if not git(root, "ls-remote", "--heads", push_url).strip():
             return None
-        if same_remote:
-            raise ShippingError(f"git query failed: {reference} not found")
-        advertised = git(root, "ls-remote", "--exit-code", "origin", reference).split()
+        if same:
+            raise ShippingError(f"git query failed: {ref} not found")
+        advertised = git(root, "ls-remote", "--exit-code", "origin", ref).split()
     if (
         len(advertised) != 2
-        or advertised[1] != reference
-        or OBJECT_ID.fullmatch(advertised[0]) is None
+        or advertised[1] != ref
+        or not OBJECT_ID.fullmatch(advertised[0])
     ):
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
     if not known(root, revision):
-        git(
-            root,
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "origin",
-            revision,
-            timeout=FETCH_TIMEOUT,
-        )
+        fetch = ("fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
     return revision
 
 
@@ -120,26 +115,8 @@ def _cached_remote_base(
 
 def stop_number(code: int) -> int | None:
     """The signal that ended a check, from its exit code or its wait status."""
-    return next(
-        (
-            int(number)
-            for number in (signal.SIGTERM, signal.SIGHUP)
-            if code in {128 + number, -number}
-        ),
-        None,
-    )
-
-
-STOP_MARK = "the pre-push check was stopped by"
-
-
-def stopped_line(number: int) -> str:
-    return (
-        f"Hard Eng: {STOP_MARK} {signal.Signals(number).name} "
-        "before it finished. The stop is not a fault in the project, and neither is "
-        "a gate that the stop ended. Fix any other failure printed above, then run "
-        "the push again."
-    )
+    sigs = (signal.SIGTERM, signal.SIGHUP)
+    return next((int(n) for n in sigs if code in {128 + n, -n}), None)
 
 
 def run_hard_eng(
@@ -185,32 +162,29 @@ def within_root(source: Path, root_resolved: Path) -> bool:
         return False
 
 
-def local_files(root: Path) -> Iterator[tuple[str, bool]]:
+def local_files(root: Path) -> list[tuple[str, bool]]:
     """Ignored paths of the main checkout that a new worktree gets: (name, copied)."""
-    ignored = git(
-        root,
-        "ls-files",
-        "-z",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "--directory",
-    )
-    hooks = Path(
-        git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks").strip()
-    ).resolve()
+    flags = ("--others", "--ignored", "--exclude-standard", "--directory")
+    ignored = git(root, "ls-files", "-z", *flags)
+    if not ignored:
+        return []
+    cmd = ("rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    hooks = os.path.realpath(git(root, *cmd).strip())
+    root_str = str(root)
+    found: list[tuple[str, bool]] = []
     for name in filter(None, ignored.split("\0")):
-        source = root / name
-        base = name.rsplit("/", 1)[-1]
+        source, base = f"{root_str}/{name}", name.rsplit("/", 1)[-1]
+        is_dart = name.endswith(".dart")
         if name in LOCAL_FILES or (
-            base.startswith(".env") and not name.endswith(".dart") and source.is_file()
+            base.startswith(".env") and not is_dart and os.path.isfile(source)
         ):
-            yield name, False
+            found.append((name, False))
         elif (
-            (name.endswith(".dart") or base in NATIVE_CONFIG_FILES) and source.is_file()
-        ) or source.resolve() == hooks:
+            (is_dart or base in NATIVE_CONFIG_FILES) and os.path.isfile(source)
+        ) or os.path.realpath(source) == hooks:
             # Git ignores files inside a linked folder, not the link; Husky's folder holds only shims.
-            yield name, True
+            found.append((name, True))
+    return found
 
 
 DIRECTIVE = re.compile(r"^[ \t]*(?:import|export|part)\s+([^;]*);", re.MULTILINE)
@@ -226,7 +200,9 @@ def written_by_generator(
 ) -> bool:
     """A file that a tool of the project writes again; a link would let that tool write into the main checkout. `mains` holds each package's main gen-l10n file, read once."""
     path = PurePosixPath(name)
-    if path.name.count(".") > 1:
+    if path.name.count(".") > 1 and not (
+        path.name.startswith(".env") and not path.name.endswith(GENERATOR_SUFFIXES)
+    ):
         return True
     for folder in path.parents:
         package = checkout / folder
@@ -240,13 +216,9 @@ def written_by_generator(
             relative = path.relative_to(folder)
             stem, _, extension = file.partition(".")
             # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
+            pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
             return output in (None, relative.parent) and (
-                relative.name == file
-                or re.fullmatch(
-                    rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}",
-                    relative.name,
-                )
-                is not None
+                relative.name == file or re.fullmatch(pat, relative.name) is not None
             )
     return False
 
@@ -281,18 +253,17 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
 
     def package_of(folder: str) -> tuple[str, str] | None:
         if folder not in packages:
-            pubspec = checkout / folder / "pubspec.yaml"
-            match = (
-                PACKAGE_NAME.search(pubspec.read_text()) if pubspec.is_file() else None
-            )
-            if match:
-                packages[folder] = (folder, match.group(1))
-            else:
-                packages[folder] = (
+            pub = checkout / folder / "pubspec.yaml"
+            hit = PACKAGE_NAME.search(pub.read_text()) if pub.is_file() else None
+            packages[folder] = (
+                (folder, hit.group(1))
+                if hit
+                else (
                     None
                     if folder == "."
                     else package_of(posixpath.dirname(folder) or ".")
                 )
+            )
         return packages[folder]
 
     found: set[str] = set()
@@ -310,7 +281,7 @@ def imported_files(checkout: Path, candidates: set[str]) -> set[str]:
 
 
 def _submodule_paths(checkout: Path) -> set[Path]:
-    if not (checkout / ".gitmodules").is_file():
+    if not os.path.isfile(f"{checkout}/.gitmodules"):
         return set()
     return {
         Path(entry.split("\t", 1)[1])
@@ -330,68 +301,157 @@ def _safe_parents(checkout: Path, target: Path, submodules: set[Path]) -> bool:
     )
 
 
-def _strip_legacy_dart_links(
-    root: Path, checkout: Path, wanted: list[tuple[str, bool]]
-) -> None:
-    links = [
-        n
-        for n, c in wanted
-        if c and n.endswith(".dart") and (checkout / n).is_symlink()
-    ]
-    if not links:
-        return
-    roots = {root, root.resolve()}
-    legacy = [n for n in links if (checkout / n).readlink() in {r / n for r in roots}]
-    if not legacy:
-        return
-    untracked = set(
-        filter(
-            None,
-            git(checkout, "ls-files", "-z", "--others", "--", *legacy).split("\0"),
-        )
+def _main_roots(root: Path, cache: list[set[Path]]) -> set[Path]:
+    if not cache:
+        roots: set[Path] = set()
+        with suppress(OSError, ValueError, ShippingError):
+            first = next(iter(worktrees(root)), None)
+            if first and "bare" not in first and (top := first.get("worktree")):
+                roots = {Path(top), Path(top).resolve()}
+        cache.append(roots)
+    return cache[0]
+
+
+def _can_copy(
+    root: Path,
+    source: Path,
+    name: str,
+    resolved: Path,
+    cache: list[set[Path]],
+) -> bool:
+    if within_root(source, resolved):
+        return True
+    if not (name.endswith(".dart") and source.is_symlink()):
+        return False
+    main = _main_roots(root, cache)
+    return source.readlink() in {r / name for r in main} and any(
+        within_root(source, r) for r in main
     )
-    for name in legacy:
-        if name in untracked:
-            (checkout / name).unlink()
+
+
+def _same_bytes(first: Path, second: Path) -> bool:
+    with suppress(OSError):
+        return (
+            first.is_file()
+            and first.stat().st_size == second.stat().st_size
+            and first.read_bytes() == second.read_bytes()
+        )
+    return False
+
+
+def _is_legacy_candidate(target: Path, name: str, linked: bool) -> bool:
+    if target.is_symlink():
+        dest = target.readlink()
+        return dest.is_absolute() and dest.as_posix().endswith(f"/{name}")
+    return linked and target.is_file()
+
+
+def _legacy_match(
+    target: Path, name: str, roots: set[Path], linked: bool
+) -> Path | None:
+    if target.is_symlink():
+        dest = target.readlink()
+        return (
+            dest if dest.is_absolute() and dest in {r / name for r in roots} else None
+        )
+    if linked and target.is_file():
+        return next((r / name for r in roots if _same_bytes(r / name, target)), None)
+    return None
+
+
+def _strip_legacy_dart_files(
+    root: Path,
+    checkout: Path,
+    wanted: list[tuple[str, bool]],
+    cache: list[set[Path]],
+) -> dict[str, Path]:
+    linked = os.path.isfile(f"{root}/.git")
+    raw = (
+        [
+            n
+            for n in git(checkout, "ls-files", "-z", "--others", "--", "*.dart").split(
+                "\0"
+            )
+            if n
+        ]
+        if linked
+        else [n for n, c in wanted if c and n.endswith(".dart")]
+    )
+    names = [n for n in raw if _is_legacy_candidate(checkout / n, n, linked)]
+    if not names:
+        return {}
+    main_roots = _main_roots(root, cache) if linked else set()
+    roots = {root, root.resolve()} | main_roots
+    matched = {
+        name: src
+        for name in names
+        if (src := _legacy_match(checkout / name, name, roots, linked)) is not None
+    }
+    if not matched:
+        return {}
+    untracked = (
+        set(matched)
+        if linked
+        else set(
+            git(checkout, "ls-files", "-z", "--others", "--", *matched).split("\0")
+        )
+        - {""}
+    )
+    wanted_names = {n for n, _ in wanted}
+    extra: dict[str, Path] = {}
+    for name in untracked:
+        (checkout / name).unlink()
+        if name not in wanted_names and matched[name] in {r / name for r in main_roots}:
+            extra[name] = matched[name]
+    return extra
 
 
 def link_local_files(root: Path, checkout: Path, replace_legacy: bool = False) -> None:
     """Copy ignored imported Dart files and native Firebase configs, and link ignored local .env* and settings files."""
-    wanted = list(local_files(root))
-    if replace_legacy:
-        _strip_legacy_dart_links(root, checkout, wanted)
-    dart = {
-        n
-        for n, _ in wanted
-        if n.endswith(".dart") and not n.rsplit("/", 1)[-1].startswith(".env")
-    }
+    wanted = local_files(root)
+    main_cache: list[set[Path]] = []
+    extra = (
+        _strip_legacy_dart_files(root, checkout, wanted, main_cache)
+        if replace_legacy
+        else {}
+    )
+    if not wanted and not extra:
+        return
+    all_dart = {n for n, _ in wanted if n.endswith(".dart")} | set(extra)
     mains: dict[Path, LocalizationOutput] = {}
-    missing = {
+    generated = {n for n in all_dart if written_by_generator(checkout, n, mains)}
+    need_import = {
         n
-        for n in dart
-        if not (checkout / n).exists()
-        and not (checkout / n).is_symlink()
-        and not written_by_generator(checkout, n, mains)
+        for n in all_dart - generated
+        if n in extra or not n.rsplit("/", 1)[-1].startswith(".env")
+    }
+    missing = {
+        n for n in need_import if not ((p := checkout / n).exists() or p.is_symlink())
     }
     imported = imported_files(checkout, missing) if missing else set()
-    resolved: Path | None = None
-    submodules = _submodule_paths(checkout) if wanted else set()
-    for name, copied in wanted:
-        if name in dart and name not in imported:
+    resolved, submodules = None, _submodule_paths(checkout)
+    entries = [(n, c, root / n, False) for n, c in wanted] + [
+        (n, True, src, True) for n, src in extra.items()
+    ]
+    for name, copied, source, from_main in entries:
+        if name in generated or (name in need_import and name not in imported):
             continue
-        source, target = root / name, checkout / name
+        target = checkout / name
         if target.exists() or target.is_symlink():
             continue
         if copied and not source.is_dir():
-            resolved = resolved or root.resolve()
-            if within_root(source, resolved) and _safe_parents(
-                checkout, target, submodules
-            ):
+            if from_main:
+                allowed = any(
+                    within_root(source, r) for r in _main_roots(root, main_cache)
+                )
+            else:
+                resolved = resolved or root.resolve()
+                allowed = _can_copy(root, source, name, resolved, main_cache)
+            if allowed and _safe_parents(checkout, target, submodules):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
-        elif target.parent.is_dir() and not (
-            submodules
-            and any(p in submodules for p in target.relative_to(checkout).parents)
+        elif target.parent.is_dir() and not any(
+            p in submodules for p in target.relative_to(checkout).parents
         ):
             if copied:
                 shutil.copytree(source, target, symlinks=True)
@@ -431,39 +491,27 @@ def snapshot(
     """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs; `ref` is the local ref that the push names."""
     from tidy_guards import copies_folder, owned
 
-    with (
-        tempfile.TemporaryDirectory(
-            prefix="hard-eng-push-", dir=copies_folder(root, environment)
-        ) as temporary,
-        owned(Path(temporary)),
-    ):
+    tmp = tempfile.TemporaryDirectory(
+        prefix="hard-eng-push-", dir=copies_folder(root, environment)
+    )
+    with tmp as temporary, owned(Path(temporary)):
         checkout = Path(temporary) / "project"
         hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
-        subprocess.run(
-            ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision],
-            cwd=root,
-            env=environment,
-            check=True,
-        )
+        add = ["git", *hooks, "worktree", "add", "--detach", str(checkout), revision]
         try:
-            environment[TOOL_OWNER] = os.pathsep.join(
-                [str(checkout.resolve()), str(root.resolve())]
-            )
-            environment[PUSH_REF] = ref
-            environment[ONE_COMMIT] = str(checkout.resolve())
-            dart_cache = str(Path(temporary) / "dart-cache")
-            environment[DART_CACHE] = dart_cache
-            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
+            subprocess.run(add, cwd=root, env=environment, check=True)
+            res, cache = str(checkout.resolve()), str(Path(temporary) / "dart-cache")
+            environment[TOOL_OWNER] = f"{res}{os.pathsep}{root.resolve()}"
+            environment[PUSH_REF], environment[ONE_COMMIT] = ref, res
+            environment[DART_CACHE] = cache
+            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = cache
             if prepare:
                 prepare_checkout(root, checkout, environment, replace_legacy=True)
             yield checkout
         finally:
-            subprocess.run(
-                ["git", "worktree", "remove", "--force", str(checkout)],
-                cwd=root,
-                env=environment,
-                check=True,
-            )
+            if (checkout / ".git").exists():
+                cmd = ["git", "worktree", "remove", "--force", str(checkout)]
+                subprocess.run(cmd, cwd=root, env=environment, check=True)
             if prepare:
                 drop_derived_data(checkout)
 
@@ -473,10 +521,8 @@ def drop_derived_data(checkout: Path) -> None:
     roots = {checkout, checkout.resolve()}
     for info in DERIVED_DATA.glob("*/info.plist"):
         with suppress(OSError, ValueError, ExpatError):
-            workspace = plistlib.loads(info.read_bytes()).get("WorkspacePath")
-            if isinstance(workspace, str) and any(
-                Path(workspace).is_relative_to(root) for root in roots
-            ):
+            ws = plistlib.loads(info.read_bytes()).get("WorkspacePath")
+            if isinstance(ws, str) and any(Path(ws).is_relative_to(r) for r in roots):
                 shutil.rmtree(info.parent, ignore_errors=True)
 
 
@@ -525,11 +571,10 @@ def push_base(
     remote_tips: dict[str, str | None] | None = None,
 ) -> str | None:
     """Diff base for one pushed ref; None checks everything on a remote's first push."""
+    direct = "Push a task branch and use a PR; direct base updates are blocked"
     if set(remote) != {"0"}:
         if target == f"refs/heads/{branch}":
-            raise ValueError(
-                "Push a task branch and use a PR; direct base updates are blocked"
-            )
+            raise ValueError(direct)
         if set(revision) == {"0"}:
             return remote
         if base := landed_base(root, remote, branch, revision):
@@ -541,9 +586,7 @@ def push_base(
     if base is None:
         print("The remote has no branches yet; checking everything for its first push.")
     elif target == f"refs/heads/{branch}":
-        raise ValueError(
-            "Push a task branch and use a PR; direct base updates are blocked"
-        )
+        raise ValueError(direct)
     else:
         # A new branch owns only what it added since leaving the base, not later base edits.
         with suppress(ShippingError):
@@ -556,7 +599,9 @@ def warn_ssh(root: Path) -> None:
 
     with suppress(ShippingError):
         remote = git(root, "remote", "get-url", "--push", "origin")
-        if GITHUB_SSH_PREFIX.match(remote):
+        if remote.removeprefix("ssh://").startswith(
+            ("git@github.com:", "git@github.com/")
+        ):
             forge, url = "GitHub", "https://github.com/<owner>/<repo>.git"
         elif GITLAB_SSH_PREFIX.match(remote):
             forge, url = "GitLab", "https://<host>/<group>/<repo>.git"
@@ -564,8 +609,7 @@ def warn_ssh(root: Path) -> None:
             return
         print(
             f"Hard Eng: origin pushes to {forge} over SSH, which can drop the idle "
-            "connection while these checks run (push exit 141 after they pass). "
-            f"Switch to HTTPS: git remote set-url origin {url}",
+            f"connection while these checks run (push exit 141 after they pass). Switch to HTTPS: git remote set-url origin {url}",
             flush=True,
         )
 
@@ -583,10 +627,8 @@ def base_leaves_checks_to_ci(
     except (ShippingError, ValueError):
         return False
     held = None if tip is None else policy_at(root, tip)
-    return (
-        held is not None
-        and held["pre_push_checks"] == "ci"
-        and held["base"] == policy["base"]
+    return bool(
+        held and held["pre_push_checks"] == "ci" and held["base"] == policy["base"]
     )
 
 
@@ -624,24 +666,6 @@ def pre_push(root: Path) -> int:
         if STOP_SIGNAL and stop.code == 128 + STOP_SIGNAL[0]:
             print(stopped_line(STOP_SIGNAL[0]), flush=True)
         raise
-
-
-def with_look_problem(
-    root: Path, revision: str, base: str | None, error: ValueError
-) -> str:
-    """The missing review, plus the missing look records when this checkout is the pushed revision and clean."""
-    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
-        return str(error)
-    from local_ui_proof import local_ui_proof_problem
-
-    with suppress(ShippingError, ValueError, OSError), keeping("records"):
-        if (
-            git(root, "rev-parse", "HEAD").strip() == revision
-            and not git(root, "status", "--porcelain").strip()
-            and (problem := local_ui_proof_problem(root, base))
-        ):
-            return f"{error}\nUI evidence: {problem}"
-    return str(error)
 
 
 def check_pushes(root: Path) -> int:
@@ -682,24 +706,22 @@ def check_pushes(root: Path) -> int:
         with snapshot(
             root, revision, environment, not scan_only, fields[0]
         ) as checkout:
-            if returncode := push_checks(
-                checkout,
-                environment,
-                base,
-                ci,
-                passed,
-                remote_tips.get(policy["base"]) if ci else None,
-            ):
-                if (number := stop_number(returncode)) is not None:
+            target_tip = remote_tips.get(policy["base"]) if ci else None
+            if rc := push_checks(checkout, environment, base, ci, passed, target_tip):
+                if (number := stop_number(rc)) is not None:
                     print(stopped_line(number), flush=True)
-                return returncode
+                return rc
             if mutates and base is not None:
-                limit = policy["pre_push_mutation_seconds"]
-                began = time.monotonic()
-                arguments = ["mutation", "--base", base, "--in-place"]
-                run_hard_eng(
-                    checkout, [*arguments, "--seconds", str(limit)], environment
-                )
+                limit, began = policy["pre_push_mutation_seconds"], time.monotonic()
+                cmd = [
+                    "mutation",
+                    "--base",
+                    base,
+                    "--in-place",
+                    "--seconds",
+                    str(limit),
+                ]
+                run_hard_eng(checkout, cmd, environment)
                 mutating += time.monotonic() - began
         warn_push_budget(time.monotonic() - started - mutating, policy)
     print(f"Pre-push verification: {time.monotonic() - started:.2f}s")
@@ -707,23 +729,11 @@ def check_pushes(root: Path) -> int:
 
 
 def worktrees(root: Path) -> list[dict[str, str]]:
-    records = git(root, "worktree", "list", "--porcelain", "-z")
     return [
-        {
-            key: value
-            for key, _, value in (
-                field.partition(" ") for field in record.split("\0") if field
-            )
-        }
-        for record in records.split("\0\0")
-        if record
+        {(p := f.partition(" "))[0]: p[2] for f in r.split("\0") if f}
+        for r in git(root, "worktree", "list", "--porcelain", "-z").split("\0\0")
+        if r
     ]
-
-
-def common_directory(root: Path) -> Path:
-    return Path(
-        git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-    ).resolve()
 
 
 def unchanged_checkout(shipment: Shipment) -> None:
@@ -757,9 +767,7 @@ def cleanup_guard(coordinator: Path, shipment: Shipment) -> None:
     records = worktrees(coordinator)
     if not records or Path(records[0]["worktree"]).resolve() == target:
         raise ValueError("The main worktree must be preserved")
-    matches = [
-        record for record in records if Path(record["worktree"]).resolve() == target
-    ]
+    matches = [r for r in records if Path(r["worktree"]).resolve() == target]
     if len(matches) != 1 or "locked" in matches[0] or "prunable" in matches[0]:
         raise ValueError("Cleanup needs one available, unlocked task worktree")
     branch = f"refs/heads/{shipment.branch}"
@@ -791,34 +799,22 @@ def remote_branch(root: Path, remote: str, branch: str) -> str | None:
 
 def cleanup(coordinator: Path, shipment: Shipment) -> None:
     cleanup_guard(coordinator, shipment)
-    if (
-        git(shipment.root, "remote", "get-url", shipment.remote).strip()
-        != shipment.remote_url
-    ):
+    url = git(shipment.root, "remote", "get-url", shipment.remote).strip()
+    if url != shipment.remote_url:
         raise ValueError(
             "Cleanup preserves a task whose remote changed after verification"
         )
-    push_urls = git(
-        shipment.root, "remote", "get-url", "--push", "--all", shipment.remote
-    ).splitlines()
-    if push_urls != [shipment.remote_url]:
+    push_cmd = ("remote", "get-url", "--push", "--all", shipment.remote)
+    if git(shipment.root, *push_cmd).splitlines() != [shipment.remote_url]:
         raise ValueError("Cleanup preserves a task with a different push endpoint")
     remote_head = remote_branch(shipment.root, shipment.remote_url, shipment.branch)
     if remote_head not in (None, shipment.head_sha):
         raise ValueError("Cleanup preserves a remote branch with additional work")
+    ref = f"refs/heads/{shipment.branch}"
     if remote_head is not None:
-        reference = f"refs/heads/{shipment.branch}"
-        git(
-            shipment.root,
-            "push",
-            f"--force-with-lease={reference}:{shipment.head_sha}",
-            shipment.remote_url,
-            f":{reference}",
-        )
-        if (
-            remote_branch(shipment.root, shipment.remote_url, shipment.branch)
-            is not None
-        ):
+        lease = f"--force-with-lease={ref}:{shipment.head_sha}"
+        git(shipment.root, "push", lease, shipment.remote_url, f":{ref}")
+        if remote_branch(shipment.root, shipment.remote_url, shipment.branch):
             raise ValueError("Remote branch still exists; local worktree retained")
         print(f"Removed remote task branch {shipment.branch}", flush=True)
     tracking = f"refs/remotes/{shipment.remote}/{shipment.branch}"
@@ -831,13 +827,7 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     used = stop_stack(shipment.root, coordinator)
     git(coordinator, *removal_command(shipment.root)[1:])
     print(f"Removed task worktree {shipment.root}", flush=True)
-    git(
-        coordinator,
-        "update-ref",
-        "-d",
-        f"refs/heads/{shipment.branch}",
-        shipment.head_sha,
-    )
+    git(coordinator, "update-ref", "-d", ref, shipment.head_sha)
     print(f"Removed local task branch {shipment.branch}", flush=True)
     tidy(coordinator, shipment.merged_sha or shipment.base, used)
     from temp_budget import remove_old_test_folders
@@ -862,20 +852,11 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
 
             merge_join(shipment)
         else:
+            admin = ["--admin"] if shipment.review_bypass else []
+            args = ("pr", "merge", shipment.pr_url, f"--{method}", *admin)
+            tail = ("--match-head-commit", shipment.head_sha)
             how = send_merge(
-                target,
-                found,
-                shipment.head_sha,
-                lambda: gh(
-                    target,
-                    "pr",
-                    "merge",
-                    shipment.pr_url,
-                    f"--{method}",
-                    *(["--admin"] if shipment.review_bypass else []),
-                    "--match-head-commit",
-                    shipment.head_sha,
-                ),
+                target, found, shipment.head_sha, lambda: gh(target, *args, *tail)
             )
     except ShippingError as failure:
         from ship_scope import rebase_problem
@@ -883,49 +864,27 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
         if (
             method != "join"
             and _pull(target, *_pr_url(shipment.pr_url)).rebaseable is False
-            and (
-                problem := rebase_problem(
-                    target, shipment.repository, shipment.base, shipment.head_sha
-                )
-            )
         ):
-            raise ShippingError(problem) from failure
+            problem = rebase_problem(
+                target, shipment.repository, shipment.base, shipment.head_sha
+            )
+            if problem:
+                raise ShippingError(problem) from failure
         raise
     return prove_merged(target, plan, found, verify, how)
-
-
-def require_stage_options(
-    stage: str, worktree: str | None, merge_method: str | None
-) -> None:
-    if stage not in {"ready", "merge", "delivered", "cleanup"}:
-        raise ValueError("Unknown shipping stage")
-    if stage == "merge" and merge_method != "rebase":
-        raise ValueError(
-            "Hard Eng merges by rebase only; squash and merge commits are refused"
-        )
-    if stage == "cleanup" and not worktree:
-        raise ValueError(
-            "Cleanup needs --worktree <path of the task's worktree>; "
-            "run it from the repository's main checkout."
-        )
 
 
 def pass_review(shipment: Shipment) -> None:
     """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
     from ship_scope import review_point, ship_size
 
-    number = int(shipment.pr_url.rsplit("/", 1)[1])
-    forget_ship(shipment.root, number)
-    verdict = ship_size(shipment.root, review_point(shipment))
-    if note := shipping_note(shipment.root, shipment.head_sha, verdict=verdict):
+    s, number = shipment, int(shipment.pr_url.rsplit("/", 1)[1])
+    forget_ship(s.root, number)
+    if note := shipping_note(
+        s.root, s.head_sha, verdict=ship_size(s.root, review_point(s))
+    ):
         print(note)
-    record_ship(
-        shipment.root,
-        number,
-        shipment.head_sha,
-        shipment.method,
-        shipment.delivery_target,
-    )
+    record_ship(s.root, number, s.head_sha, s.method, s.delivery_target)
 
 
 @keeping("records")
@@ -965,13 +924,12 @@ def run(
             start_tidy(target)
     if stage == "cleanup":
         cleanup(coordinator, shipment)
-    revision = shipment.merged_sha or shipment.head_sha
     if bypassed:
         print(
             "Review bypass: only the author can give the required review, so the "
             "merge uses admin rights once every other requirement passes."
         )
-    print(f"PASS ship {stage}: {pr_url} at {revision}")
+    print(f"PASS ship {stage}: {pr_url} at {shipment.merged_sha or shipment.head_sha}")
     return 0
 
 

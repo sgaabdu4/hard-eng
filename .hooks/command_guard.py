@@ -189,7 +189,7 @@ class _ShellWords:
         self.segments: list[list[str]] = []
         self.current: list[str] = []
         self.word: list[str] | None = None
-        self.quoted = self.target = False
+        self.quoted = self.target = self.ansi_next = False
 
     def read(self) -> list[list[str]]:
         text = self.text
@@ -199,19 +199,24 @@ class _ShellWords:
             if letter == "\\":
                 self.add(text[self.at : self.at + 1])
                 self.at += 1
+                self.ansi_next = False
             elif letter in "'\"":
                 self.quote(letter)
             elif letter in "<>" or text[self.at - 1 : self.at + 1] == "&>":
                 self.redirect()
+                self.ansi_next = False
             elif letter in BREAKS:
                 self.end_word()
                 if letter not in " \t\r":
                     self.end_segment()
+                self.ansi_next = False
             elif letter == "#" and self.word is None:
                 end = text.find("\n", self.at)
                 self.at = len(text) if end < 0 else end
+                self.ansi_next = False
             else:
                 self.add(letter)
+                self.ansi_next = letter == "$"
         self.end_word()
         self.end_segment()
         return self.segments
@@ -222,6 +227,7 @@ class _ShellWords:
         self.word.append(letters)
 
     def quote(self, mark: str) -> None:
+        ansi, self.ansi_next = mark == "'" and self.ansi_next, False
         self.add("")
         self.quoted = True
         while self.at < len(self.text):
@@ -234,7 +240,7 @@ class _ShellWords:
                 and letter == "\\"
                 and self.at < len(self.text)
                 and self.text[self.at] in '$`"\\\n'
-            ):
+            ) or (ansi and letter == "\\" and self.at < len(self.text)):
                 letter = self.text[self.at]
                 self.at += 1
             self.add(letter)

@@ -334,10 +334,13 @@ def gate_error_line(
 
 
 def select_gate(
-    groups: "list[Group]", name: str | None, shard: str | None = None
+    groups: "list[Group]",
+    name: str | None,
+    shard: str | None = None,
+    all_groups: "list[Group] | None" = None,
 ) -> "list[Group]":
     """Filter groups to one named gate (`<name>`, `<path>/<name>`, or `<language>:<path>/<name>`) plus prerequisite installs, then apply any shard filter."""
-    selected = _pick_named_gate(groups, name) if name else groups
+    selected = _pick_named_gate(groups, name, all_groups) if name else groups
     if shard:
         from shards import shard_groups
 
@@ -440,7 +443,9 @@ def _package_prereq(
     )
 
 
-def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
+def _pick_named_gate(
+    groups: "list[Group]", name: str, all_groups: "list[Group] | None" = None
+) -> "list[Group]":
     matches: list[tuple[int, Group, Gate]] = [
         (i, g, c)
         for i, g in enumerate(groups)
@@ -469,7 +474,7 @@ def _pick_named_gate(groups: "list[Group]", name: str) -> "list[Group]":
     deps = (
         set()
         if is_shared or hit_c.get("role") == "lockfiles"
-        else _transitive_deps(groups, hit_g)
+        else _transitive_deps(groups if all_groups is None else all_groups, hit_g)
     )
     result: list[Group] = []
     for i, g in enumerate(groups):

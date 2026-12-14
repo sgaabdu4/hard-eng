@@ -5,12 +5,17 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+import change_size
 import ci_setup
 import debt
+import debt_change
+import debt_rules
+import debt_update
+import env_config
 import pytest
 import update
 import update_pr
-from conftest import add_origin, commit, git
+from conftest import add_origin, commit, default_policy, git
 from gate_config import Gate, Group
 from release_history import StaleRelease
 from test_debt_schedule import (
@@ -118,13 +123,33 @@ def test_a_new_record_beside_other_commits_is_refused(
 def test_a_release_pr_that_brings_the_first_record_to_main_passes(
     project: Path,
 ) -> None:
-    main = git(project, "rev-parse", "HEAD")
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "shared": [],
+                "packages": [],
+                "shipping": {**default_policy(), "base": "integration"},
+            }
+        )
+    )
+    main = commit(project, "shipping policy targeting integration")
     git(project, "switch", "-qc", "integration")
     install(project, NEW)
     worked(project, 10, [(10, 0)], "update")
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     worked(project, 9, [(10, 1)], "pr1")
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     debt.require_shrink(project, main)
+    for bad in ([(10, 2)], [(10, 1), (10, 0)], [(10, 0)], [(20, 1)]):
+        worked(project, 9, bad, f"bad-{bad[0][0]}-{bad[0][1]}-{len(bad)}")
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", "refs/remotes/origin/integration")
     worked(project, 10, [(10, 1)], "too-many")
+    git(project, "update-ref", "refs/remotes/origin/integration", "HEAD")
     with pytest.raises(ValueError, match="at most 9 lines; it holds 10"):
         debt.require_shrink(project, main)
 
@@ -374,3 +399,327 @@ def test_the_update_proof_reads_no_commit_history_when_the_release_moved(
         update, "commit_subjects", mock.Mock(side_effect=AssertionError)
     )
     assert update.update_since(project, base) == (NEW, OLD)
+
+
+def _setup_deploy_predebt(project: Path) -> None:
+    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "shipping": default_policy(),
+                "shared": [LINT["checks"][0]],
+                "packages": [],
+            }
+        )
+    )
+
+
+def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
+    _setup_deploy_predebt(project)
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    main = commit(project, "deploy config before debt")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    envs = project / "environments"
+    envs.mkdir()
+    local_text = (
+        json.dumps({"sentry": {"dsn": None, "environment": "local"}}, indent=2) + "\n"
+    )
+    prod_text = (
+        json.dumps(
+            {
+                "sentry": {
+                    "dsn": "https://abc123@o1.ingest.sentry.io/42",
+                    "environment": "production",
+                }
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    (envs / "local.json").write_text(local_text)
+    (envs / "production.json").write_text(prod_text)
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    env_tip = commit(
+        project, "Add clean environment configs and plan for HE-ENV-CONFIG"
+    )
+    assert env_config.env_config_findings(project) == []
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
+    git(project, "add", debt.DEBT_FILE)
+    recorded_tip = commit(project, "Record first debt with clean env configs")
+    return main, env_tip, recorded_tip, prod_text
+
+
+def _assert_first_record_refusals(
+    project: Path,
+    main: str,
+    saved: str,
+    clean_prod: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prod_file = project / "environments/production.json"
+    prod_file.write_text('{"sentry": {"dsn": "", "environment": "production"}}\n')
+    findings = env_config.env_config_findings(project)
+    assert findings and any(
+        debt_rules.never_recorded("HE-ENV-CONFIG", hit) for hit in findings
+    )
+    assert debt_rules.never_recorded(
+        "HE-ENV-CONFIG",
+        "environments/production.json:1 stores a secret value at apiKey",
+    )
+    assert debt_change.beside_other_work(
+        project, main, None, True, debt.parse(json.loads(saved))
+    )
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    forged_dirty = {**json.loads(saved), "schedules": [{"total": 100, "prs": 1}]}
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged_dirty))
+    with pytest.raises(ValueError, match="starts with one schedule"):
+        debt.require_shrink(project, main)
+    assert debt.judged_update(project, main) is True
+    (project / debt.DEBT_FILE).write_text(saved)
+    prod_file.write_text(clean_prod)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            env_config,
+            "env_config_findings",
+            mock.Mock(side_effect=AssertionError("quick check ran whole env scan")),
+        )
+        debt.require_shrink(project, main, full=False)
+    with monkeypatch.context() as patched:
+        patched.setenv("GITHUB_ACTIONS", "true")
+        (project / debt.DEBT_FILE).write_text(debt.Record({}, {}, [], "main").text())
+        _, refused = debt.checked_rules(project, main, False, False, None)
+        assert any(ALONE in msg for msg in refused)
+        patched.setattr(
+            debt_update, "changed_gate_keys", mock.Mock(return_value={"./lint"})
+        )
+        with pytest.raises(ValueError, match="no old finding of ./lint"):
+            debt_update.judge_update(project, main, ([], []), (set(), {}))
+
+
+def _assert_non_env_companion_refused(
+    project: Path,
+    main: str,
+    env_tip: str,
+    recorded_tip: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git(project, "reset", "--hard", "-q", recorded_tip)
+    (project / "lib").mkdir()
+    (project / "lib/app.dart").write_text("void main() {}\n")
+    commit(project, "smuggle code edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", env_tip)
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": []})
+    )
+    commit(project, "hand-edit gates beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    git(project, "reset", "--hard", "-q", f"{env_tip}~1")
+    (project / "environments").mkdir(exist_ok=True)
+    (project / "environments/env.schema.json").write_text('{"type": "object"}\n')
+    commit(project, "schema-only edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    git(project, "reset", "--hard", "-q", env_tip)
+    (project / "environments/env.schema.json").write_text('{"type": "object"}\n')
+    forged_start: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 100, "prs": 0}],
+        "gates": {},
+        "rules": {MARKER: {f"fake{i}.py:N holds a TODO marker": 1 for i in range(100)}},
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged_start))
+    commit(project, "env + schema + forged 100-line start")
+    forged_schema: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 100, "prs": 1}],
+        "gates": {},
+        "rules": {MARKER: {f"fake{i}.py:N holds a TODO marker": 1 for i in range(4)}},
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged_schema))
+    commit(project, "env + schema + forged counted record")
+    assert debt.judged_update(project, main) is False
+    for extra in (None, "lib/smuggle.dart"):
+        if extra is not None:
+            (project / extra).parent.mkdir(exist_ok=True)
+            (project / extra).write_text("void main() {}\n")
+            commit(project, "smuggle code + forged 2-commit history")
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(project, main)
+        with (
+            mock.patch.object(debt_change, "committed_base", return_value=""),
+            pytest.raises(ValueError, match=ALONE),
+        ):
+            debt.require_shrink(project, main)
+    git(project, "reset", "--hard", "-q", f"{env_tip}~1")
+    plan = project / "features/plan-only/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Plan only\n\nStatus: Complete\n")
+    commit(project, "plan-only edit beside first record")
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+
+
+def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setup_deploy_predebt(project)
+    commit(project, "deploy config before debt")
+    add_origin(project)
+    git(project, "fetch", "-q", "origin")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    stale: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 3, "prs": 0}],
+        "gates": {},
+        "rules": {
+            MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2},
+            "HE-ENV-CONFIG": {
+                "environments/production.json:N is missing; create non-secret config": 1
+            },
+        },
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(stale))
+    commit(project, "Update Hard Eng")
+    envs = project / "environments"
+    envs.mkdir()
+    (envs / "local.json").write_text(
+        '{"sentry": {"dsn": null, "environment": "local"}}\n'
+    )
+    (envs / "production.json").write_text(
+        '{"sentry": {"dsn": "https://abc@o1.ingest.sentry.io/42", "environment": "production"}}\n'
+    )
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    commit(project, "Fix environment configs")
+    seen: list[Path] = []
+
+    def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+        seen.append(tree)
+        refreshed: dict[str, object] = {
+            "version": 1,
+            "schedules": [{"total": 2, "prs": 0}],
+            "gates": {},
+            "rules": {MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}},
+        }
+        (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
+        return True
+
+    import update_runner
+
+    stale_spy = mock.Mock(wraps=debt_update.stale_env_record)
+    monkeypatch.setattr(debt_update, "stale_env_record", stale_spy)
+    monkeypatch.setattr(update_pr, "scan_update", fake_scan)
+    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, None)))
+    monkeypatch.setattr(
+        update_runner,
+        "update_base",
+        mock.Mock(side_effect=AssertionError("re-resolved update_base")),
+    )
+    monkeypatch.setattr(
+        update_pr, "replaceable_remote", mock.Mock(return_value=("", False))
+    )
+    assert update_pr.push_lease(project, "main", True) == ("", False)
+    assert len(seen) == 1
+    assert stale_spy.call_count == 1
+    assert (
+        "HE-ENV-CONFIG"
+        not in json.loads(
+            git(project, "show", "refs/heads/hard-eng/update:hard-eng.debt.json")
+        )["rules"]
+    )
+    assert update_pr.push_lease(project, "main", True) == ("", False)
+    assert len(seen) == 1
+    assert stale_spy.call_count == 2
+
+
+def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    import whole_project
+    from project_files import keeping
+
+    main, _, _, _ = _predebt_env_update(project)
+    diff_calls = 0
+    real_git = plans._git_output
+
+    def count_diff(root: Path, *args: str) -> str:
+        nonlocal diff_calls
+        if args[:3] == ("diff", "--name-only", "--no-renames"):
+            diff_calls += 1
+        return real_git(root, *args)
+
+    load_spy = mock.Mock(wraps=debt.load_record)
+    env_spy = mock.Mock(wraps=env_config.validate_env_files)
+    list_spy = mock.Mock(wraps=whole_project.listed_names)
+    text_spy = mock.Mock(wraps=whole_project.text_files)
+    monkeypatch.setattr(plans, "_git_output", count_diff)
+    monkeypatch.setattr(debt, "load_record", load_spy)
+    monkeypatch.setattr(env_config, "validate_env_files", env_spy)
+    monkeypatch.setattr(whole_project, "listed_names", list_spy)
+    monkeypatch.setattr(whole_project, "text_files", text_spy)
+    with keeping("references"):
+        assert debt.judged_update(project, main) is True
+        _, refused = debt.checked_rules(project, main, False, False, None)
+        assert refused == []
+        assert debt.sole_update(project, main) is False
+    assert diff_calls == 1
+    assert load_spy.call_count == 1
+    assert env_spy.call_count == 1
+    assert list_spy.call_count == 1
+    assert text_spy.call_count == 1
+
+
+def test_first_record_update_allows_only_clean_env_json_fixes(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    main, env_tip, recorded_tip, clean_prod = _predebt_env_update(project)
+    capsys.readouterr()
+    assert change_size.size_verdict(project, point=main)[0] is False
+    for full in (False, True):
+        debt.require_shrink(project, main, full=full)
+    assert debt.judged_update(project, main) is True
+    assert (
+        debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
+        == 0
+    )
+    saved = (project / debt.DEBT_FILE).read_text()
+    forged = {**json.loads(saved), "schedules": [{"total": 100, "prs": 1}]}
+    (project / debt.DEBT_FILE).write_text(json.dumps(forged))
+    with pytest.raises(ValueError, match="starts with one schedule"):
+        debt.require_shrink(project, main)
+    padded = json.loads(saved)
+    padded["rules"][MARKER]["fake.py:N holds a TODO marker"] = 1
+    (project / debt.DEBT_FILE).write_text(json.dumps(padded))
+    with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+        debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
+    env_rule = json.loads(saved)
+    env_rule["rules"]["HE-ENV-CONFIG"] = {"environments/production.json:N bad": 1}
+    env_rule["schedules"] = [{"total": 4, "prs": 0}]
+    (project / debt.DEBT_FILE).write_text(json.dumps(env_rule))
+    assert debt_change.beside_other_work(
+        project, main, None, True, debt.parse(env_rule)
+    )
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main)
+    (project / debt.DEBT_FILE).write_text(saved)
+    _assert_first_record_refusals(project, main, saved, clean_prod, monkeypatch)
+    _assert_non_env_companion_refused(project, main, env_tip, recorded_tip, capsys)

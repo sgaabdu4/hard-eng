@@ -682,3 +682,17 @@ def test_update_pr_does_not_trust_a_remote_branch_that_was_deleted_after_a_fetch
     assert publish_second_update(feature, monkeypatch) == 1
     assert git(feature[2], "rev-parse", BRANCH) == before
     assert "not replaced" in capsys.readouterr().out
+
+
+def test_fix_steps_without_debt_file_allows_env_json_on_update_branch(
+    feature: tuple[Path, Path, Path],
+) -> None:
+    _, target, _ = feature
+    steps = update_pr.fix_steps(target)
+    assert "main holds no hard-eng.debt.json yet" in steps
+    assert "environments/*.json" in steps
+    assert "plan" in steps
+    assert "HE-ENV-CONFIG" in steps
+    assert update_runner.UPDATE_BRANCH in steps
+    assert BASE_FIRST in steps
+    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" not in steps

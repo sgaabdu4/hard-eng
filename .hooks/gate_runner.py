@@ -735,7 +735,7 @@ def check(
             groups = process_group.select_gate(
                 quick_groups(
                     ROOT,
-                    language_groups(every, languages),
+                    language_groups(every, languages, config["packages"]),
                     quick,
                     installed,
                     static,
@@ -743,6 +743,7 @@ def check(
                 ),
                 gate,
                 shard,
+                config["packages"],
             )
             timeout = timeout or gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(

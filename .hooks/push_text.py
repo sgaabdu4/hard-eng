@@ -393,3 +393,40 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     if note := change_size.count_note(count):
         print(note)
     return scanned or judged
+
+
+STOP_MARK = "the pre-push check was stopped by"
+
+
+def stopped_line(number: int) -> str:
+    import signal
+
+    return (
+        f"Hard Eng: {STOP_MARK} {signal.Signals(number).name} "
+        "before it finished. The stop is not a fault in the project, and neither is "
+        "a gate that the stop ended. Fix any other failure printed above, then run "
+        "the push again."
+    )
+
+
+def with_look_problem(
+    root: Path, revision: str, base: str | None, error: ValueError
+) -> str:
+    """The missing review, plus the missing look records when this checkout is the pushed revision and clean."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+        return str(error)
+    from local_ui_proof import local_ui_proof_problem
+    from project_files import keeping
+    from shipping import ShippingError, git
+
+    try:
+        with keeping("records"):
+            if (
+                git(root, "rev-parse", "HEAD").strip() == revision
+                and not git(root, "status", "--porcelain").strip()
+                and (problem := local_ui_proof_problem(root, base))
+            ):
+                return f"{error}\nUI evidence: {problem}"
+    except (ShippingError, ValueError, OSError):
+        pass
+    return str(error)

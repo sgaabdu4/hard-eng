@@ -13,7 +13,6 @@ from debt import (
     base_record,
     git_file,
     parse,
-    sole_update,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
@@ -559,7 +558,6 @@ def record_problems(
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
     from debt import (
         growth,
-        new_file_problems,
         no_change,
         schedule_problems,
         update_problems,
@@ -571,7 +569,7 @@ def record_problems(
             and (joined := join_problems(root, base, current)) is not None
         ):
             return joined
-        return new_file_problems(root, base, current)
+        return new_file_problems(root, base, current, full)
     if full and (joined := join_problems(root, base, current)) is not None:
         return joined
     grown = growth(current, before)
@@ -656,17 +654,148 @@ def refuse_mark(
         raise ValueError(UPDATE_ALONE)
 
 
+def committed_names(root: Path, base: str) -> set[str]:
+    from plans import _git_output
+    from project_files import keep
+
+    def read() -> set[str]:
+        diff = _git_output(
+            root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
+        )
+        return set(diff.splitlines()) - {DEBT_FILE}
+
+    return keep("references", ("committed_names", str(root), base), read)
+
+
+def first_record_kind(root: Path, base: str) -> str:
+    """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
+    from project_files import keep
+
+    def classify() -> str:
+        from env_config import env_json_files
+        from plans import is_plan_path
+
+        names = committed_names(root, base)
+        if not names or update_alone(root, base, names):
+            return "sole"
+        if not update_change(root, base) or git_file(root, base, SOURCE_FILE) is None:
+            return "other"
+        env_files = set(env_json_files(sorted(names)))
+        if not env_files:
+            return "other"
+        rest = names - env_files - {n for n in names if is_plan_path(Path(n))}
+        return "env" if rest and update_alone(root, base, rest) else "other"
+
+    return keep("references", ("first_record_kind", str(root), base), classify)
+
+
+def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
+    if "HE-ENV-CONFIG" in record.rules:
+        return False
+    if not check_disk:
+        return True
+    from env_config import env_config_findings
+
+    return not env_config_findings(root)
+
+
+def first_record_update(root: Path, base: str) -> bool:
+    """True for a sole Hard Eng update, or a first-record update carrying only `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    kind = first_record_kind(root, base)
+    return kind == "sole" or (kind == "env" and own_record(root, base) is None)
+
+
+def _parse_record(raw: str | None) -> Record | None:
+    if not raw:
+        return None
+    try:
+        return parse(json.loads(raw))
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _integration_tip(root: Path, base: str, current: Record) -> str | None:
+    if not (ship_base := committed_base(root, base)):
+        return None
+    ref = f"origin/{ship_base}"
+    if (
+        ancestor(root, ref, base)
+        or (held := _parse_record(git_file(root, ref, DEBT_FILE))) is None
+    ):
+        return None
+    from debt import growth
+
+    if held.pending or growth(current, held) or current.schedules != held.schedules:
+        return None
+    return ref
+
+
+def _counted_history(root: Path, base: str, current: Record) -> bool:
+    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and the exact counted schedules of `current`."""
+    from plans import _git_output
+
+    if not current.schedules or any(not total for total, _ in current.schedules):
+        return False
+    if (
+        current.schedules[0][1] < 1
+        or (tip := _integration_tip(root, base, current)) is None
+    ):
+        return False
+    try:
+        commits = _git_output(
+            root, "rev-list", "--reverse", f"{base}..{tip}", "--", DEBT_FILE
+        ).splitlines()
+    except subprocess.CalledProcessError:
+        return False
+    parsed = (_parse_record(git_file(root, sha, DEBT_FILE)) for sha in commits)
+    first = next((rec for rec in parsed if rec and not rec.pending), None)
+    return (
+        first is not None
+        and first.schedules == [(first.lines(), 0)]
+        and current.schedules[0][0] == first.lines()
+    )
+
+
 def beside_other_work(
     root: Path, base: str | None, before: Record | None, updating: bool, new: Record
 ) -> bool:
     """A first record that holds lines, written in a change that holds other work beside the update; a scan that finds nothing writes no record, so the check has nothing to refuse."""
-    return bool(
-        base is not None
-        and before is None
-        and updating
-        and new.lines()
-        and git_file(root, base, SOURCE_FILE)
-        and not sole_update(root, base)
+    if base is None or before is not None or not updating or not new.lines():
+        return False
+    if not git_file(root, base, SOURCE_FILE):
+        return False
+    kind = first_record_kind(root, base)
+    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, new))
+
+
+def new_file_problems(
+    root: Path, base: str | None, current: Record, full: bool
+) -> list[str]:
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or a recorded first record with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
+    if base is None:
+        return []
+    kind = first_record_kind(root, base)
+    if current.pending or current.schedules == [(current.lines(), 0)]:
+        clean_env = (
+            kind == "env"
+            and not current.pending
+            and _clean_env_fix(root, current, check_disk=full)
+        )
+        if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
+            return []
+        return [UPDATE_ALONE]
+    if kind == "other" and _counted_history(root, base, current):
+        if (count := current.lines()) <= (allowed := current.allowed()):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+        ]
+    return (
+        [UPDATE_ALONE]
+        if kind == "other"
+        else [
+            f"HE-DEBT-SHRINK-ONLY: a new {DEBT_FILE} starts with one schedule of its {current.lines()} lines and prs 0; run {ADOPT}"
+        ]
     )
 
 
@@ -695,11 +824,9 @@ def unchanged_growth(
 
 def release_written(root: Path, base: str) -> set[str]:
     """The committed names of this change that its verified update wrote, as CI's update judge reads them; none when no update is proven, so the project's own edits never count as the release's."""
-    from plans import _git_output
     from update import update_since, update_wrote
 
-    diff = _git_output(root, "diff", "--name-only", "--no-renames", base, "HEAD", "--")
-    names = set(diff.splitlines()) - {DEBT_FILE}
+    names = committed_names(root, base)
     if (found := update_since(root, base)) is None:
         return set()
     return update_wrote(root, base, names, found)
@@ -852,9 +979,10 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
     """HE-DEBT-SHRINK-ONLY: only a change that installs or updates Hard Eng can add the debt file."""
     from plans import default_branch_point
 
-    given = base is not None
-    base = base or default_branch_point(root)
-    target = join_target(root, base)
+    given, target = (
+        base is not None,
+        join_target(root, base or default_branch_point(root)),
+    )
     if (
         target is not None
         and git_file(root, target, DEBT_FILE) is None

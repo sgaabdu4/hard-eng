@@ -89,16 +89,10 @@ STATIC_ROLES = frozenset(
 READ_ONLY_ROLES = (
     QUICK_ROLES
     | SCAN_ROLES
+    | STATIC_ROLES
     | {
         "tests",
         "performance",
-        "complexity",
-        "dead-code",
-        "duplicates",
-        "dead-code-duplicates",
-        "dependencies",
-        "types-lint",
-        "react",
         "deployment",
         "container-vulnerabilities",
         "boundaries",
@@ -109,13 +103,7 @@ READ_ONLY_ROLES = (
     }
 )
 METADATA_SCAN_ROLES = frozenset(
-    {
-        "secrets-history",
-        "vulnerabilities",
-        "freshness",
-        "workflows",
-        "ci-security",
-    }
+    {"secrets-history", "vulnerabilities", "freshness", "workflows", "ci-security"}
 )
 
 
@@ -129,9 +117,9 @@ def early_scan(gate: Gate) -> bool:
 
 
 def writes(gate: Gate) -> bool:
-    if "writes" in gate:
-        return gate["writes"]
-    return gate.get("role") not in READ_ONLY_ROLES
+    return (
+        gate["writes"] if "writes" in gate else gate.get("role") not in READ_ONLY_ROLES
+    )
 
 
 def timed(gate: Gate) -> bool:
@@ -150,9 +138,8 @@ def stays_after(item: Check, earlier: Check) -> bool:
 
 
 def _metadata_vs_build(first: Gate, second: Gate) -> bool:
-    return (
-        first.get("role") == "build" and second.get("role") in METADATA_SCAN_ROLES
-    ) or (second.get("role") == "build" and first.get("role") in METADATA_SCAN_ROLES)
+    roles = {first.get("role"), second.get("role")}
+    return "build" in roles and bool(roles & METADATA_SCAN_ROLES)
 
 
 def _disturbs_scan(writer: Check, scan: Check, reach: dict[str, set[str]]) -> bool:
@@ -164,6 +151,27 @@ def _disturbs_scan(writer: Check, scan: Check, reach: dict[str, set[str]]) -> bo
     )
 
 
+def _insert_writer(order: list[Check], item: Check, links: dict[str, set[str]]) -> None:
+    p, cap = item[0]["path"], None
+    if item[1].get("role") == "generated":
+        cap = next(
+            (
+                i
+                for i, (g, _) in enumerate(order)
+                if p != g["path"]
+                and inside(g, item[0])
+                and p in links.get(g["path"], ())
+            ),
+            None,
+        )
+    own = [o for o in order[cap:] if o[0]["path"] == p] if cap is not None else []
+    if cap is not None:
+        order[cap:] = [o for o in order[cap:] if o[0]["path"] != p]
+    after = [i + 1 for i, o in enumerate(order[:cap]) if stays_after(item, o)]
+    pos = max(after, default=0)
+    order[pos:pos] = [*own, item]
+
+
 def gate_order(
     checks: list[Check], reach: dict[str, set[str]] | None = None
 ) -> list[Check]:
@@ -171,17 +179,14 @@ def gate_order(
     writers and overlapping report cleaners finish; other readers; performance last."""
     links = reach or {}
     setup = [item for item in checks if item[1].get("role") == "lockfiles"]
-    perf = [
-        item for item in checks if timed(item[1]) and item[1].get("role") != "lockfiles"
-    ]
+    perf = [x for x in checks if timed(x[1]) and x[1].get("role") != "lockfiles"]
     scans = [item for item in checks if early_scan(item[1])]
     order: list[Check] = []
     for item in checks:
         if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
         if writes(item[1]):
-            after = [i + 1 for i, other in enumerate(order) if stays_after(item, other)]
-            order.insert(max(after, default=0), item)
+            _insert_writer(order, item, links)
         else:
             order.append(item)
     buckets: dict[int, list[Check]] = {}
@@ -195,12 +200,8 @@ def gate_order(
             default=0,
         )
         buckets.setdefault(pos, []).append(item)
-    merged: list[Check] = []
-    for i, item in enumerate(order):
-        merged.extend(buckets.get(i, ()))
-        merged.append(item)
-    merged.extend(buckets.get(len(order), ()))
-    return setup + merged + perf
+    merged = [x for i, item in enumerate(order) for x in (*buckets.get(i, ()), item)]
+    return setup + merged + buckets.get(len(order), []) + perf
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:

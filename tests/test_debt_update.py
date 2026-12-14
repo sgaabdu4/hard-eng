@@ -11,6 +11,7 @@ from types import ModuleType
 import change_size
 import debt
 import debt_update
+import gate_schedule
 import gate_times
 import pytest
 import update
@@ -55,8 +56,8 @@ def answers(value: bool) -> Callable[..., bool]:
     return answer
 
 
-def marked_tip(_root: Path) -> tuple[str | None, bool]:
-    return None, True
+def marked_tip(_root: Path) -> tuple[str | None, str | None]:
+    return None, None
 
 
 def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
@@ -574,3 +575,406 @@ def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_
         "core/lockfile",
         "core/tests",
     }
+
+
+def test_update_run_prepends_lockfiles_then_generated_without_duplicates(
+    repository: Path,
+) -> None:
+    generated: Gate = {
+        "name": "generate-code",
+        "role": "generated",
+        "command": ["./generate-code"],
+    }
+    install: Gate = {
+        "name": "lockfile",
+        "role": "lockfiles",
+        "command": ["flutter", "pub", "get"],
+    }
+    tests: Gate = {"name": "tests", "role": "tests", "command": ["flutter", "test"]}
+    reader: Gate = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": ["dart-decimate", "check", "."],
+        "report": {"type": "dart-decimate"},
+    }
+
+    def write_gates(decimate: str, gen_cmd: list[str]) -> list[Group]:
+        app_gen: Gate = {**generated, "command": gen_cmd}
+        packages: list[Group] = [
+            {
+                "path": "app",
+                "language": "dart",
+                "checks": [app_gen, install, tests, reader],
+            },
+            {
+                "path": "other",
+                "language": "dart",
+                "checks": [install, generated, tests],
+            },
+        ]
+        (repository / "hard-eng.gates.json").write_text(
+            json.dumps({"version": 1, "shared": [], "packages": packages})
+        )
+        (repository / ".hooks").mkdir(exist_ok=True)
+        (repository / ".hooks/tool_setup.py").write_text(
+            f"TOOL_VERSIONS: dict[str, str] = { ({'dart-decimate': decimate})!r}\n"
+        )
+        return [{"path": ".", "checks": []}, *packages]
+
+    write_gates("1.0.0", ["./generate-code"])
+    base = commit(repository, "gates")
+    groups = write_gates("1.1.0", ["./generate-code"])
+    commit(repository, "bump decimate")
+    run = debt_update.update_run(repository, groups, base)
+    assert [group["path"] for group in run] == ["app"]
+    expected = ["lockfile", "generate-code", "tests", "dead-code"]
+    assert [gate["name"] for gate in run[0]["checks"]] == expected
+    ordered = gate_schedule.gate_order(
+        [(group, gate) for group in run for gate in group["checks"]]
+    )
+    assert [gate["name"] for _, gate in ordered] == expected
+    groups = write_gates("1.1.0", ["./generate-code", "--strict"])
+    commit(repository, "also change generated gate")
+    deduped = debt_update.update_run(repository, groups, base)
+    assert [gate["name"] for gate in deduped[0]["checks"]] == expected
+    _assert_workspace_update_run(repository, install, generated, tests, reader)
+    _assert_workspace_unrun_and_nested_roles(repository, install, tests, reader)
+
+
+def _assert_workspace_update_run(
+    repository: Path, install: Gate, generated: Gate, tests: Gate, reader: Gate
+) -> None:
+    shared_lint: Gate = {"name": "lint", "role": "lint", "command": ["dart", "analyze"]}
+    schema: Gate = {"name": "schema", "role": "build", "command": ["./schema"]}
+    ws_groups: list[Group] = [
+        {
+            "path": "mobile/app",
+            "language": "dart",
+            "depends_on": ["mobile/shared"],
+            "checks": [tests, reader],
+        },
+        {
+            "path": "mobile/other",
+            "language": "dart",
+            "depends_on": [],
+            "checks": [generated, tests],
+        },
+        {
+            "path": "mobile/shared",
+            "language": "javascript",
+            "depends_on": ["mobile"],
+            "checks": [shared_lint],
+        },
+        {
+            "path": "mobile",
+            "language": "javascript",
+            "depends_on": [],
+            "checks": [install, schema, generated],
+        },
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": ws_groups})
+    )
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.0.0'}\n"
+    )
+    ws_base = commit(repository, "workspace gates")
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {'dart-decimate': '1.2.0'}\n"
+    )
+    commit(repository, "bump workspace decimate")
+    from ci_jobs import LanguageFilter, language_groups
+    from gate_config import selected_services
+    from gate_schedule import gate_order, make_plan
+    from process_group import select_gate
+
+    def planned(gs: list[Group]) -> list[str]:
+        checks = [(g, c) for g in gs for c in g["checks"]]
+        return [
+            f"{g['path']}/{c['name']}"
+            for g, c in make_plan(checks, ws_groups, None).ordered
+        ]
+
+    dart_only = LanguageFilter(("dart",), ())
+    ws_run = debt_update.update_run(repository, ws_groups, ws_base, dart_only)
+    expected_ws = [
+        "mobile/lockfile",
+        "mobile/generate-code",
+        "mobile/app/tests",
+        "mobile/app/dead-code",
+    ]
+    assert [
+        f"{g['path']}/{c['name']}"
+        for g, c in gate_order([(g, c) for g in ws_run for c in g["checks"]])
+    ] == expected_ws
+    raw_order = planned(ws_groups)
+    assert (
+        raw_order.index("mobile/schema")
+        < raw_order.index("mobile/generate-code")
+        < raw_order.index("mobile/app/tests")
+    )
+    narrowed = language_groups(
+        selected_services(repository, ws_groups, {"mobile/app"}), dart_only, ws_groups
+    )
+    assert planned(narrowed) == expected_ws
+    named = select_gate(
+        language_groups(ws_groups, dart_only, ws_groups),
+        "mobile/app/tests",
+        None,
+        ws_groups,
+    )
+    assert planned(named) == [
+        "mobile/lockfile",
+        "mobile/generate-code",
+        "mobile/app/tests",
+    ]
+    root_ws: list[Group] = [
+        {"path": "app", "language": "dart", "depends_on": ["."], "checks": [tests]},
+        {
+            "path": ".",
+            "language": "javascript",
+            "depends_on": [],
+            "checks": [install, generated],
+        },
+        {
+            "path": ".",
+            "checks": [
+                {"name": "docs-gen", "role": "generated", "command": ["./docs"]}
+            ],
+        },
+    ]
+    assert [
+        c["name"]
+        for g in language_groups(root_ws, dart_only, root_ws)
+        for c in g["checks"]
+    ] == ["tests", "lockfile", "generate-code"]
+    assert (
+        debt_update.judge_update(
+            repository, ws_base, (ws_groups, ws_run), (set(), {}), dart_only
+        )
+        == 0
+    )
+
+
+def _assert_workspace_unrun_and_nested_roles(
+    repository: Path, install: Gate, tests: Gate, reader: Gate
+) -> None:
+    lock_only: list[Group] = [
+        {"path": "mobile", "language": "dart", "checks": [install]},
+        {"path": "mobile/app", "language": "dart", "checks": [tests, reader]},
+    ]
+    debt.AFTER_RUN.append(True)
+    try:
+        debt.RAN.clear()
+        kept = debt_update.unrun(lock_only)
+        assert [f"{g['path']}/{c['name']}" for g in kept for c in g["checks"]] == [
+            "mobile/lockfile",
+            "mobile/app/tests",
+            "mobile/app/dead-code",
+        ]
+        debt.RAN.update({"mobile/app/tests": False, "mobile/app/dead-code": False})
+        assert debt_update.unrun(lock_only) == []
+    finally:
+        debt.AFTER_RUN.clear()
+        debt.RAN.clear()
+    fmt: Gate = {"name": "format", "role": "format", "command": ["dart", "format", "."]}
+    nested_groups: list[Group] = [
+        {"path": ".", "language": "dart", "checks": [fmt]},
+        {"path": "packages/app", "language": "dart", "checks": [install, tests]},
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": nested_groups})
+    )
+    fmt_base = commit(repository, "nested dart format gate")
+    fmt_changed: Gate = {
+        "name": "format",
+        "role": "format",
+        "command": ["dart", "format", "--output=none", "."],
+    }
+    nested_changed: list[Group] = [
+        {"path": ".", "language": "dart", "checks": [fmt_changed]},
+        {"path": "packages/app", "language": "dart", "checks": [install, tests]},
+    ]
+    (repository / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": nested_changed})
+    )
+    commit(repository, "change root format gate")
+    fmt_run = debt_update.update_run(repository, nested_changed, fmt_base)
+    assert [f"{g['path']}/{c['name']}" for g in fmt_run for c in g["checks"]] == [
+        "./format"
+    ]
+
+
+def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
+    repository: Path,
+) -> None:
+    def g(name: str, role: str, command: list[str]) -> dict[str, object]:
+        return {"name": name, "role": role, "command": command}
+
+    config = {
+        "version": 1,
+        "shared": [g("ruff", "lint", ["ruff", "check", "."])],
+        "packages": [
+            {
+                "path": ".",
+                "language": "dart",
+                "checks": [
+                    g(
+                        "analyze-lib",
+                        "types",
+                        ["dart", "analyze", "--fatal-infos", "lib"],
+                    ),
+                    g(
+                        "analyze-it",
+                        "types-lint",
+                        ["dart", "analyze", "--fatal-infos", "integration_test"],
+                    ),
+                    g("flutter-analyze", "lint", ["flutter", "analyze"]),
+                    g(
+                        "shell-analyze",
+                        "types",
+                        ["sh", "-c", "cd . && dart analyze --fatal-infos lib"],
+                    ),
+                    g(
+                        "multiline-analyze",
+                        "types",
+                        [
+                            "sh",
+                            "-c",
+                            'echo "line 1\n# line 2"\ndart analyze --fatal-infos lib',
+                        ],
+                    ),
+                    g("fvm-analyze", "types", ["fvm", "dart", "analyze", "."]),
+                    g("docs-grep", "lint", ["rg", "-q", "dart analyze", "README.md"]),
+                    g(
+                        "shell-grep",
+                        "lint",
+                        ["sh", "-c", "rg -q 'dart analyze' README.md"],
+                    ),
+                    g(
+                        "multiline-usage",
+                        "lint",
+                        [
+                            "sh",
+                            "-c",
+                            "printf 'usage:\ndart analyze --fatal-infos lib\ndone'",
+                        ],
+                    ),
+                    g(
+                        "multiline-double-usage",
+                        "lint",
+                        [
+                            "sh",
+                            "-c",
+                            'printf "usage:\ndart analyze --fatal-infos lib\ndone"',
+                        ],
+                    ),
+                    g(
+                        "ansi-usage",
+                        "lint",
+                        [
+                            "bash",
+                            "-c",
+                            "printf $'Don\\'t run directly:\ndart analyze --fatal-infos lib\n# Use the wrapper instead.'",
+                        ],
+                    ),
+                    g(
+                        "heredoc-docs",
+                        "lint",
+                        [
+                            "sh",
+                            "-c",
+                            "diff -u README.md - <<'EOF'\ndart analyze --fatal-infos lib\nEOF",
+                        ],
+                    ),
+                    g("asset-lint", "lint", ["dart", "run", "tool/check_assets.dart"]),
+                    g("format", "format", ["dart", "format", "--output=none", "."]),
+                    g("tests", "tests", ["flutter", "test"]),
+                ],
+            },
+            {
+                "path": "packages/a",
+                "language": "dart",
+                "checks": [
+                    g(
+                        "analyze/lib",
+                        "types",
+                        ["dart", "analyze", "--fatal-infos", "lib"],
+                    ),
+                    g("custom-lint", "lint", ["dart", "run", "custom_lint"]),
+                    g("tests", "tests", ["dart", "test"]),
+                ],
+            },
+            {
+                "path": "packages/a/sub",
+                "language": "dart",
+                "checks": [g("analyze", "types", ["dart", "analyze", "."])],
+            },
+            {
+                "path": "packages/b",
+                "language": "dart",
+                "checks": [g("analyze", "types", ["dart", "analyze", "."])],
+            },
+            {
+                "path": "web",
+                "language": "javascript",
+                "checks": [g("types", "types", ["tsc", "--noEmit"])],
+            },
+        ],
+    }
+    (repository / "hard-eng.gates.json").write_text(json.dumps(config))
+    (repository / ".hooks").mkdir(exist_ok=True)
+    (repository / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    for rel in (
+        "analysis_options.yaml",
+        "packages/a/analysis_options.yaml",
+        "packages/a/analyze/analysis_options.yaml",
+        "packages/b/analysis_options.yaml",
+    ):
+        path = repository / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("plugins:\n  flutter_skill_lints: ^1.0.0\n")
+    base = commit(repository, "dart gates")
+    (repository / "analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    base2 = commit(repository, "bump root analysis options")
+    assert debt_update.changed_gate_keys(repository, base) == {
+        "./analyze-lib",
+        "./analyze-it",
+        "./flutter-analyze",
+        "./shell-analyze",
+        "./multiline-analyze",
+        "./fvm-analyze",
+        "packages/a/analyze/lib",
+        "packages/a/custom-lint",
+        "packages/a/sub/analyze",
+        "packages/b/analyze",
+    }
+    (repository / "packages/a/analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    base3 = commit(repository, "bump package a analysis options")
+    assert debt_update.changed_gate_keys(repository, base2) == {
+        "packages/a/analyze/lib",
+        "packages/a/custom-lint",
+        "packages/a/sub/analyze",
+    }
+    (repository / "packages/a/analyze/analysis_options.yaml").write_text(
+        "plugins:\n  flutter_skill_lints: ^2.0.0\n"
+    )
+    commit(repository, "bump nested path matching gate name prefix")
+    assert debt_update.changed_gate_keys(repository, base3) == set()
+    from unittest import mock
+
+    with mock.patch.object(
+        debt_update, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
+    ):
+        assert not debt_update.changed(
+            {"name": "sh", "role": "lint", "command": ["sh", "-c", "dart analyze ."]},
+            set(),
+            {"README.md"},
+            ".",
+        )

@@ -199,32 +199,46 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
     return found
 
 
-def _unclosed_cmd_subst_depth(line: str) -> int:
-    in_double = False
-    index = 0
+def _has_open_construct(line: str) -> bool:
+    in_double, prev_dollar, index = False, False, 0
     while index < len(line):
         char = line[index]
         if char == "'" and not in_double:
-            index = _consume_quoted(line, index, "'", [])
+            ansi = prev_dollar
+            index += 1
+            while index < len(line) and line[index] != "'":
+                index += 2 if ansi and line[index] == "\\" else 1
+            if index >= len(line):
+                return True
+            index, prev_dollar = index + 1, False
             continue
         if char == "\\" and index + 1 < len(line):
-            index += 2
+            index, prev_dollar = index + 2, False
             continue
         if char == '"':
-            in_double = not in_double
+            in_double, prev_dollar = not in_double, False
         elif (
-            char == "#" and not in_double and (index == 0 or line[index - 1].isspace())
+            char == "#"
+            and not in_double
+            and (
+                index == 0
+                or line[index - 1].isspace()
+                or line[index - 1] in SHELL_OPERATORS
+            )
         ):
             nl = line.find("\n", index)
-            index = len(line) if nl < 0 else nl + 1
+            index, prev_dollar = len(line) if nl < 0 else nl + 1, False
             continue
         elif char == "$" and line[index : index + 2] == "$(":
             index, closed = _scan_cmd_subst_end(line, index + 2)
             if not closed:
-                return 1
+                return True
+            prev_dollar = False
             continue
+        else:
+            prev_dollar = char == "$"
         index += 1
-    return 0
+    return in_double
 
 
 def _op_continuation_cut(line: str) -> tuple[int, str] | None:
@@ -256,13 +270,13 @@ def _op_continuation_cut(line: str) -> tuple[int, str] | None:
 def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
     parts = [raw[index]]
     while index + 1 < len(raw):
-        if _has_line_continuation(parts[-1]):
+        if _has_open_construct("".join(parts)):
+            index += 1
+            parts.append("\n" + raw[index])
+        elif _has_line_continuation(parts[-1]):
             parts[-1] = parts[-1][:-1]
             index += 1
             parts.append(raw[index])
-        elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
-            index += 1
-            parts.append("\n" + raw[index])
         elif (
             not _find_heredocs("".join(parts))
             and (cont := _op_continuation_cut(parts[-1])) is not None

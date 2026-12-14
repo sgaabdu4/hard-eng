@@ -3,7 +3,7 @@
 import ast
 import subprocess
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ci_jobs import NO_LANGUAGES, LanguageFilter, language_groups
 from command_words import tool_name
@@ -44,22 +44,96 @@ def pins(text: str | None) -> dict[str, str]:
     return {}
 
 
-def gate_table(text: str | None) -> dict[str, Gate]:
+def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
     if not text:
         return {}
     groups = config_groups(parse_config(text, require_impact_review=False))
     return {
-        f"{group['path']}/{gate['name']}": gate
+        f"{group['path']}/{gate['name']}": (group["path"], gate)
         for group in groups
         for gate in group["checks"]
     }
 
 
-def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
-    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds."""
+DART_ANALYZERS = (
+    ("dart", "analyze"),
+    ("flutter", "analyze"),
+    ("dart", "run", "custom_lint"),
+    ("flutter", "pub", "run", "custom_lint"),
+)
+SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+WRAPPERS = frozenset({"env", "exec", "command", "fvm", "time"})
+
+
+def _matches_analyzer(words: list[str]) -> bool:
+    at = 0
+    while at < len(words):
+        word = words[at]
+        if "=" in word and not word.startswith("-"):
+            at += 1
+            continue
+        if tool_name(word) in WRAPPERS:
+            at += 1
+            while at < len(words) and words[at].startswith("-"):
+                at += 1
+            continue
+        break
+    if at >= len(words):
+        return False
+    exe = tool_name(words[at])
+    if exe not in {"dart", "flutter"}:
+        return False
+    sub = [exe, *(w for w in words[at + 1 :] if not w.startswith("-"))]
+    return any(tuple(sub[: len(pair)]) == pair for pair in DART_ANALYZERS)
+
+
+def _shell_script(words: list[str]) -> str | None:
+    at = 0
+    while at < len(words) and (
+        ("=" in words[at] and not words[at].startswith("-"))
+        or tool_name(words[at]) in WRAPPERS
+    ):
+        at += 1
+    if at >= len(words) or tool_name(words[at]) not in SHELLS:
+        return None
+    for idx in range(at + 1, len(words) - 1):
+        flag = words[idx]
+        if flag == "--":
+            return None
+        if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
+            return words[idx + 1]
+    return None
+
+
+def _dart_analyze(gate: Gate) -> bool:
+    words = gate["command"]
+    if _matches_analyzer(words):
+        return True
+    if (script := _shell_script(words)) is None:
+        return False
+    from contextlib import suppress
+
+    from command_guard import shell_segments
+    from workflow_shell import logical_shell_lines
+
+    for _, line, _ in logical_shell_lines(script):
+        with suppress(ValueError):
+            if any(_matches_analyzer(part) for part in shell_segments(line)):
+                return True
+    return False
+
+
+def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
+    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds, and a Dart or Flutter analysis gate reads `analysis_options.yaml` at its package or any ancestor folder."""
     from hot_paths import SEMGREP_FOLDER
 
     if {tool_name(word) for word in gate["command"]} & moved:
+        return True
+    pkg = PurePosixPath(package)
+    options = {
+        (folder / "analysis_options.yaml").as_posix() for folder in (pkg, *pkg.parents)
+    }
+    if options & files and _dart_analyze(gate):
         return True
     named = {part for word in gate["command"] for part in word.split("=")}
     if gate.get("role") == "security":
@@ -95,8 +169,9 @@ def changed_gate_keys(
         )
     return {
         key
-        for key, gate in new.items()
-        if (entries and old.get(key) != gate) or changed(gate, moved, files)
+        for key, (package, gate) in new.items()
+        if (entries and (old.get(key) or (None, None))[1] != gate)
+        or changed(gate, moved, files, package)
     }
 
 
@@ -139,10 +214,11 @@ def update_run(
     judged: str | None = None,
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> list[Group]:
-    """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
+    """The changed gates and the gates that feed them, with the dependency install and codegen of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
     from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
+    from process_group import INSTALL_ROLES, _package_prereq
     from update_gates import without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
@@ -156,7 +232,7 @@ def update_run(
     if not changed:
         return []
     groups = without_freshness_for_update(root, base, groups)
-    reach = reachable([group for group in groups if "depends_on" in group])
+    links = reachable([group for group in groups if "depends_on" in group])
     every = [(group, gate) for group in groups for gate in group["checks"]]
     waiting = [
         item for item in every if f"{item[0]['path']}/{item[1]['name']}" in changed
@@ -168,40 +244,112 @@ def update_run(
         waiting += [
             item
             for item in every
-            if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
+            if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, links)
         ]
+    selected = [
+        (group, gate, PurePosixPath(group["path"]), links.get(group["path"], set()))
+        for group in groups
+        for gate in group["checks"]
+        if (id(group), id(gate)) in chosen
+    ]
     kept: list[Group] = []
     for group in groups:
         checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
-            installs = [
-                gate for gate in group["checks"] if gate.get("role") == "lockfiles"
+            lead = [
+                *[g for g in group["checks"] if g.get("role") == "lockfiles"],
+                *[g for g in group["checks"] if g.get("role") == "generated"],
             ]
+            lead_ids = {id(gate) for gate in lead}
             kept.append(
                 {
                     **group,
-                    "checks": [*installs, *[g for g in checks if g not in installs]],
+                    "checks": [*lead, *[g for g in checks if id(g) not in lead_ids]],
                 }
             )
+            continue
+        prereqs = [
+            gate
+            for gate in group["checks"]
+            if gate.get("role") in INSTALL_ROLES
+            and any(
+                _package_prereq(gate, group, hit_g, hit_c, home, deps)
+                for hit_g, hit_c, home, deps in selected
+            )
+        ]
+        if prereqs:
+            ordered = [
+                *[g for g in prereqs if g.get("role") == "lockfiles"],
+                *[g for g in prereqs if g.get("role") != "lockfiles"],
+            ]
+            kept.append({**group, "checks": ordered})
+    kept = _order_kept(kept, links)
     if AFTER_RUN and AFTER_RUN[0]:
         from shards import shard_groups
 
         kept = shard_groups(kept, "rest")
-    return language_groups(kept, languages)
+    return language_groups(kept, languages, groups)
+
+
+def _order_kept(kept: list[Group], links: dict[str, set[str]]) -> list[Group]:
+    ordered: list[Group] = []
+    seen: set[int] = set()
+    visiting: set[int] = set()
+
+    def visit(idx: int) -> None:
+        if idx in seen or idx in visiting:
+            return
+        visiting.add(idx)
+        group = kept[idx]
+        path, folder = group["path"], PurePosixPath(group["path"])
+        deps = links.get(path, ())
+        for other_idx, other in enumerate(kept):
+            if other_idx == idx:
+                continue
+            other_path = other["path"]
+            if (
+                other_path in deps
+                and PurePosixPath(other_path) in folder.parents
+                and any(g.get("role") == "generated" for g in other["checks"])
+            ):
+                visit(other_idx)
+        visiting.remove(idx)
+        seen.add(idx)
+        ordered.append(group)
+
+    for idx in range(len(kept)):
+        visit(idx)
+    return ordered
 
 
 def unrun(run: list[Group]) -> list[Group]:
     """The gates a deferred judge still runs: the check's own run already ran the others."""
     from debt import RAN
+    from process_group import _package_prereq
 
     if not AFTER_RUN:
         return run
+    pending = [
+        (
+            group,
+            [g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN],
+        )
+        for group in run
+    ]
+    active = [
+        (group, gate, PurePosixPath(group["path"]))
+        for group, checks in pending
+        for gate in checks
+        if gate.get("role") != "lockfiles"
+    ]
     left: list[Group] = []
-    for group in run:
-        checks = [
-            g for g in group["checks"] if f"{group['path']}/{g['name']}" not in RAN
-        ]
-        if any(gate.get("role") != "lockfiles" for gate in checks):
+    for group, checks in pending:
+        if any(gate.get("role") != "lockfiles" for gate in checks) or any(
+            _package_prereq(gate, group, hit_g, hit_c, home, set())
+            for gate in checks
+            for hit_g, hit_c, home in active
+            if id(group) != id(hit_g)
+        ):
             left.append({**group, "checks": checks})
     return left
 
@@ -416,6 +564,40 @@ def judge_update(
     if problems:
         raise ValueError("\n".join(problems))
     return 0
+
+
+def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
+    """True when a pre-debt update branch holds a stale recorded `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
+    import json
+
+    from debt import parse
+
+    if '"HE-ENV-CONFIG"' not in text:
+        return False
+    try:
+        record = parse(json.loads(text))
+    except (ValueError, KeyError, TypeError):
+        return False
+    if (
+        "HE-ENV-CONFIG" not in record.rules
+        or git_file(root, f"origin/{base}", DEBT_FILE) is not None
+    ):
+        return False
+    from env_config import env_json_files
+    from plans import _git_output
+
+    try:
+        diff = _git_output(
+            root,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            f"origin/{base}..{branch}",
+            "--",
+        )
+    except subprocess.CalledProcessError:
+        return False
+    return bool(env_json_files(diff.splitlines()))
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:
