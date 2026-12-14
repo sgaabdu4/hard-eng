@@ -946,7 +946,7 @@ def test_r8_plugin_secret_never_recorded_and_strict_proxy_placeholders(
     with pytest.raises(ValueError, match="Proxy-Authorization"):
         validate_whole_project(repo)
 
-    recorded = {
+    recorded: dict[str, object] = {
         "version": 1,
         "schedules": [{"total": 1, "prs": 0}],
         "gates": {},
