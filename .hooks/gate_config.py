@@ -988,15 +988,10 @@ def checked_groups(
             root, groups, base, prove_update=True, dependents=dependents
         )
     )
-    if (
-        all_groups
-        or base is None
-        or not any(
-            gate.get("role") == "freshness"
-            for group in selected
-            for gate in group["checks"]
-        )
-    ):
+    has_fresh = any(
+        g.get("role") == "freshness" for grp in selected for g in grp["checks"]
+    )
+    if all_groups or base is None or not has_fresh:
         return selected
     from update_gates import without_freshness_for_update
 
