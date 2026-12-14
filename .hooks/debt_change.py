@@ -752,14 +752,10 @@ def _clean_env_fix(
 
 def update_base_point(root: Path, base: str, point: str | None = None) -> str:
     """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
-    point = follow_up_point(root, base) if point is None else point
-    if (
-        point is None
-        or not ancestor(root, base, "HEAD")
-        or not ancestor(root, point, base)
-    ):
-        return base
-    return point if first_record_kind(root, point) in {"sole", "env"} else base
+    target = follow_up_point(root, base) if point is None else point
+    if target and ancestor(root, base, "HEAD") and ancestor(root, target, base):
+        return target if first_record_kind(root, target) in {"sole", "env"} else base
+    return base
 
 
 def resolved_update_base(root: Path, base: str) -> str:
