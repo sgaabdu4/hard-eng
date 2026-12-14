@@ -594,8 +594,8 @@ def _validate_target(root: Path, content: str) -> None:
         raise ValueError(problem)
 
 
-def _validate_shipping(root: Path, path: Path, status: str) -> None:
-    if status == "Ready" and DELIVERY_TARGET_FIELD.search(content := path.read_text()):
+def _validate_ready_shipping(root: Path, path: Path) -> None:
+    if DELIVERY_TARGET_FIELD.search(content := path.read_text()):
         _validate_target(root, content)
 
 
@@ -647,7 +647,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         if status == "Complete":
             _validate_complete_shipping(root, path, age, edited=edited)
         elif status == "Ready":
-            _validate_shipping(root, path, status)
+            _validate_ready_shipping(root, path)
     except ValueError as error:
         raise ValueError(f"{path.relative_to(root)}: {error}") from error
     return status

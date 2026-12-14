@@ -101,7 +101,7 @@ def scope_problem(root: Path, path: Path, changed: set[str], base: str) -> None:
 def waits_on_design_only(root: Path, parent: Path) -> bool:
     """A Draft plan that would be Ready but for its design proof: judged as a Ready plan, its every fault is a `ux_reference` fault."""
     from plan_runs import active_plan_errors
-    from plans import _parse_sections, _validate_shipping, header_status
+    from plans import _parse_sections, _validate_ready_shipping, header_status
 
     content = parent.read_text()
     try:
@@ -109,7 +109,7 @@ def waits_on_design_only(root: Path, parent: Path) -> bool:
             return False
         sections, errors = _parse_sections(content)
         errors += active_plan_errors(parent, content, sections, "Ready", changed=True)
-        _validate_shipping(root, parent, "Ready")
+        _validate_ready_shipping(root, parent)
     except (ValueError, KeyError):
         return False
     return bool(errors) and all(error.startswith("ux_reference:") for error in errors)

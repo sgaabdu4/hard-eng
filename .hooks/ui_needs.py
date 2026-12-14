@@ -323,8 +323,13 @@ def ui_evidence(
         )
         if early is not None:
             return early
-    scopes = [*plan_routes.values(), *(routes for _, routes in unchanged)]
-    listed = [route for scope in scopes for route in scope] if all(scopes) else []
+    named = [routes for routes in plan_routes.values() if routes]
+    unchanged_scopes = [routes for _, routes in unchanged]
+    listed = (
+        [route for scope in (*named, *unchanged_scopes) for route in scope]
+        if all(unchanged_scopes)
+        else []
+    )
     look = _local_look_problem(
         root,
         evidence,

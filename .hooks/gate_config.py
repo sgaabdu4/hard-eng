@@ -981,17 +981,18 @@ def checked_groups(
     for gate in config["shared"]:
         if gate.get("role") == "secrets-history":
             gate["command"] = new_commits_command(gate["command"], root, base)
-    selected = (
-        groups
-        if all_groups
-        else affected_groups(
+    selected = groups
+    if not all_groups:
+        selected = affected_groups(
             root, groups, base, prove_update=True, dependents=dependents
         )
-    )
-    has_fresh = any(
-        g.get("role") == "freshness" for grp in selected for g in grp["checks"]
-    )
-    if all_groups or base is None or not has_fresh:
+    if (
+        all_groups
+        or base is None
+        or not any(
+            g.get("role") == "freshness" for grp in selected for g in grp["checks"]
+        )
+    ):
         return selected
     from update_gates import without_freshness_for_update
 
