@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import subprocess
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from time import sleep
@@ -390,6 +389,7 @@ def _ci_api_bytes_request(
     url: str, headers: dict[str, str], description: str
 ) -> tuple[bytes, str]:
     import http.client
+    import urllib.request
 
     import https_open
     from shipping import ShippingError
