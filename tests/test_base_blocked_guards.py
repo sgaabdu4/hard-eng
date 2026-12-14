@@ -510,6 +510,13 @@ def test_github_base_comparison_preserves_check_type(
         base_sha,
         update_sha,
         head_runs=pr_runs,
+        head_suites=[
+            {
+                "id": 99,
+                "head_branch": BRANCH,
+                "app": {"id": 99, "slug": "ext-ci"},
+            }
+        ],
         update_checks=[
             _run(10, "ci", "success", suite=50),
             _run(20, "ci", "failure", app=99, suite=99),
@@ -683,3 +690,82 @@ def test_base_first_note_covers_local_and_remote_cleanup_backups(
     assert "git push origin origin/hard-eng/update:refs/heads/<remote-backup>" in note
     assert "git branch <local-backup> hard-eng/update" in note
     assert "with cleanup commits" in note
+
+
+def test_github_ignores_unrelated_third_party_app_suites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, update_sha = _make_repo(
+        tmp_path,
+        monkeypatch,
+        forge_kind="github",
+        with_debt=True,
+        debt_payload=UPDATE_DEBT,
+    )
+    pr_run: dict[str, object] = {
+        "id": 1,
+        "workflow_id": 7,
+        "event": "pull_request",
+        "head_branch": BRANCH,
+        "pull_requests": [{"number": 9}],
+        "check_suite_id": 50,
+    }
+    unrelated_suites: tuple[dict[str, object], ...] = (
+        {
+            "id": 80,
+            "head_branch": "backup-cleanup",
+            "app": {"id": 99, "slug": "ext-ci"},
+        },
+        {
+            "id": 80,
+            "head_branch": BRANCH,
+            "pull_requests": [{"number": 99}],
+            "app": {"id": 99, "slug": "ext-ci"},
+        },
+    )
+    for bad_suite in unrelated_suites:
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=[pr_run],
+            head_suites=[bad_suite],
+            update_checks=[
+                _run(10, "ci", "success", suite=50),
+                _run(20, "ext-check", "failure", app=99, suite=80),
+            ],
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) is None
+
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=[pr_run],
+            head_suites=[bad_suite],
+            update_checks=[
+                _run(10, "extra", "failure", suite=50),
+                _run(20, "ci", "success", app=99, suite=80),
+            ],
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) is None
+
+    _mock_github(
+        monkeypatch,
+        base_sha,
+        update_sha,
+        head_runs=[pr_run],
+        head_suites=[
+            {
+                "id": 70,
+                "head_branch": BRANCH,
+                "pull_requests": [{"number": 9}],
+                "app": {"id": 99, "slug": "ext-ci"},
+            }
+        ],
+        update_checks=[
+            _run(10, "ci", "success", suite=50),
+            _run(20, "ext-check", "failure", app=99, suite=70),
+        ],
+    )
+    assert update_notices.base_blocked(repo, GH_TASK) == (GH_UPDATE, "main")
