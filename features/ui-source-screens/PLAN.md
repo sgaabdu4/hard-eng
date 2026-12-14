@@ -87,6 +87,7 @@ Review declined: .hooks/flutter_renderer.py:20 a conditional expression that pic
 Review declined: .hooks/comments.py:720 .hooks/flutter_renderer.py:34 a native app's `AndroidManifest.xml` or `Info.plist` edit loads the scanner and opens the file :: issue #1026 asks for a plain text read of changed platform files; the read is the check itself, it runs only when such a file changes, and hook work on the installed case reads "counts head <= base: yes".
 Review declined: .hooks/ui_exempt.py:165 an import inside an Astro HTML comment still counts :: commented-out imports in Astro markup are rare, and an extra importer keeps a card judged, never the other way.
 Review declined: .hooks/look_facts.py:440 a light-DOM canvas app loses its empty-area line :: a page with no text whose only media is one large canvas gains nothing from an empty-area share; the line stays for every other page.
+Review declined: .hooks/ui_exempt.py:171 .hooks/source_scan.py:102 .hooks/ui_whole.py:495 tests/test_ui_exempt_server_image.py:227 a comment right before a regex literal that holds a backtick hides a later lazy import :: it needs a comment inside a call, a backtick regex and a later template literal in one screen file; the regex context comes from the shared `source_scan` reader, which every scan uses, so a change there is its own fix.
 Review declined: .hooks/ui_whole.py:766 the type annotation is outside this change :: pyrefly in strict mode reports the empty map in a changed file, and AGENTS.md repairs every code finding in its own commit.
 
 ## ux_reference
