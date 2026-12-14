@@ -124,6 +124,8 @@ def test_round5_workflow_identity_markers_order_soft_fail_and_canonical_paths(
     )
 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    old_nightly = wf_path.with_name("old-nightly.yml")
+    old_nightly.write_text(wf)
     monkeypatch.setenv(
         "GITHUB_WORKFLOW_REF",
         "org/app/.github/workflows/old-nightly.yml@refs/heads/main",
@@ -134,6 +136,7 @@ def test_round5_workflow_identity_markers_order_soft_fail_and_canonical_paths(
     )
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.delenv("GITHUB_WORKFLOW_REF", raising=False)
+    old_nightly.unlink()
 
     _assert_workflow_contract_round5(root, cfg, wf)
 
@@ -468,7 +471,7 @@ def test_round6_cache_workflows_guards_checkout_and_config(
     folded_wf.write_text(
         "name: Folded\non:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  nightly-e2e:\n"
         "    runs-on: ubuntu-latest\n    steps:\n      - run: >\n          python3 .hooks/hard-eng.py\n"
-        "          nightly-e2e\n          validate-workflow\n"
+        "          nightly-e2e\n          cors-check\n"
     )
     commit(folded, "Add folded nightly workflow while disabled")
     with pytest.raises(ValueError, match="delete"):

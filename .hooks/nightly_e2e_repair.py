@@ -27,7 +27,9 @@ TRAILING_PARTIAL_RE = re.compile(
     r"(?i)^\s*(?:[([\-—–,:]+\s*)?(?:partially|partly|partial|incomplete(?:ly)?|unfinished|wip|not\s+(?:yet\s+)?(?:complete|done|fixed|finished|resolved))\b"
 )
 REVERT_COMMIT_RE = re.compile(r"(?im)^This reverts commit ([0-9a-f]{7,40})\b\.?$")
-REVERT_SUBJ_PREFIX_RE = re.compile(r'^Revert\s+"(?:\\.|[^"])*"\s*')
+REVERT_SUBJ_PREFIX_RE = re.compile(r'^Revert\s+"(.+)"(?:\s|$)')
+type IssueDeltas = list[tuple[int, set[int]]]
+type CommitDeltas = Mapping[str, tuple[str, IssueDeltas]]
 
 
 def strip_code_fences(text: str) -> str:
@@ -59,19 +61,27 @@ def _operative_closes(text: str, *, line_start: bool = False) -> set[int]:
     }
 
 
-def _commit_deltas_for(
-    msg: str, commit_deltas: Mapping[str, list[tuple[int, set[int]]]]
-) -> list[tuple[int, set[int]]]:
+def _reverted_deltas(
+    targets: Sequence[str], subject: str | None, commit_deltas: CommitDeltas
+) -> IssueDeltas:
+    matched = [
+        ds
+        for sha, (_, ds) in commit_deltas.items()
+        if any(sha.startswith(target) for target in targets)
+    ]
+    if not matched and subject is not None:
+        titled = [ds for title, ds in commit_deltas.values() if title == subject]
+        if len(titled) == 1:
+            matched = titled
+    return [(-sign, nums) for changes in matched for sign, nums in changes]
+
+
+def _commit_deltas_for(msg: str, commit_deltas: CommitDeltas) -> IssueDeltas:
     if targets := REVERT_COMMIT_RE.findall(msg):
-        deltas = [
-            (-sign, nums)
-            for target in targets
-            for sha, prev in commit_deltas.items()
-            if sha.startswith(target)
-            for sign, nums in prev
-        ]
         lines = msg.splitlines()
-        subj = REVERT_SUBJ_PREFIX_RE.sub("", lines[0].lstrip())
+        quoted = REVERT_SUBJ_PREFIX_RE.match(lines[0])
+        deltas = _reverted_deltas(targets, quoted[1] if quoted else None, commit_deltas)
+        subj = lines[0][quoted.end() :] if quoted else lines[0]
         body = "\n".join(
             [subj, *(ln for ln in lines[1:] if not REVERT_COMMIT_RE.match(ln))]
         )
@@ -84,7 +94,7 @@ def _commit_deltas_for(
 def branch_closing_issues(root: Path, base: str, texts: Sequence[str]) -> set[int]:
     """Collect operative non-reverted closing issue numbers from branch commits and plans."""
     counts: dict[int, int] = {}
-    commit_deltas: dict[str, list[tuple[int, set[int]]]] = {}
+    commit_deltas: dict[str, tuple[str, IssueDeltas]] = {}
     if base and base != "HEAD":
         cmd = ["git", "log", "--reverse", "--format=%x1e%H%n%B", f"{base}..HEAD"]
         done = subprocess.run(
@@ -98,7 +108,7 @@ def branch_closing_issues(root: Path, base: str, texts: Sequence[str]) -> set[in
                 if not (sha := sha.strip()) or not (msg := msg.strip()):
                     continue
                 deltas = _commit_deltas_for(msg, commit_deltas)
-                commit_deltas[sha] = deltas
+                commit_deltas[sha] = (msg.partition("\n")[0], deltas)
                 for sign, nums in deltas:
                     for n in nums:
                         counts[n] = max(0, counts.get(n, 0) + sign)
@@ -144,12 +154,8 @@ def repair_first_problem(
     label = config["label"]
     try:
         open_issues = list_open_nightly_issues(root, label)
-    except (OSError, ValueError, subprocess.SubprocessError) as err:
-        return (
-            None
-            if deferred_ids
-            else f"Nightly E2E repair-first gate: could not check open `{label}` issues ({_first_err_line(err)}); check connectivity or record an issue-bound user deferral"
-        )
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as err:
+        return f"Nightly E2E repair-first gate: could not check open `{label}` issues ({_first_err_line(err)}); restore forge connectivity to verify open issues and deferrals"
     if not open_issues:
         return None
     open_ids = {i.number for i in open_issues}

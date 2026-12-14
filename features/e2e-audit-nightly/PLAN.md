@@ -63,7 +63,7 @@ Execution: Single builder. Order: (1) commit Ready plan; (2) commit failing red-
 - Hook startup latency / `hook_work.py` regression: mitigated by pure bytecode guards (`"nightly_e2e" in config`, `NIGHTLY_UNCONFIGURED[0] is not root`, `if NIGHTLY_CONFIGS:`), adding zero calls (including zero `Path.__hash__`, `isinstance`, or `list.clear` calls), imports, file opens, process starts, git starts, or regex compiles when unconfigured or `"enabled": false`.
 - File length (`HE-FILE-LENGTH`, 1,000-line cap): workflow rendering/validation lives in `.hooks/nightly_e2e_workflow.py` and every touched file stays `<= 999` lines.
 - Overlap with PR #1266: keep `.agents/skills/e2e/SKILL.md` diff minimal (+2 routing lines) and avoid touching `e2e_ports`/`e2e_accounts`.
-- Forge connectivity and auth: `session` degrades cleanly with a notice; repair-first gate fails closed unless the plan carries a valid quoted user deferral (bound to cited `#<n>` issue numbers when open issues are listed).
+- Forge connectivity and auth: `session` prints a notice on outage. The repair-first gate requires the open issue list to verify that a quoted user deferral covers every open issue.
 - Recovery: revert branch commits; no external state or remote mutations performed.
 
 ## ux_reference
@@ -71,6 +71,9 @@ Execution: Single builder. Order: (1) commit Ready plan; (2) commit failing red-
 N/A — no app UI or visual screen changes; this change adds CLI/hook checks and Markdown skill documentation.
 
 ## Verification
+
+Review declined: .hooks/nightly_e2e_workflow.py:108 .hooks/nightly_e2e_workflow.py:759 tests/test_nightly_e2e_workflow.py:377 Rerun the entire custom suite before accepting its confirmed report :: Reports from project suites declare confirmation at the suite boundary. Hard Eng retries its own CORS probes. A generic second invocation could repeat setup or mutations. Built-in browser probe retries remain in the Later row.
+Review declined: .hooks/nightly_e2e.py:742 .hooks/nightly_e2e.py:768 Remove automatic issue label creation :: Label creation is an existing supported path and the duplicate-label response is handled. Removing it would require a separate manual setup step for projects that rely on this path.
 
 Result: Passed
 Evidence: Rebased onto `origin/develop` (`d43f92f6feba`); focused pytest passed (`828 passed` across `test_nightly_e2e.py`, `test_nightly_e2e_workflow.py`, `test_nightly_e2e_contract.py`, `test_agent_doc_cases.py`, `test_skill_links.py`, `test_instruction_text.py`, `test_plan_controls.py`, `test_plans.py`, `test_plan_runs.py`, `test_plan_e2e.py`, `test_shipping.py`, `test_shipping_plan.py`, `test_shipping_policy.py`, `test_agent_hooks.py`, `test_e2e_cleanup.py`, `test_stop_checks.py`, `test_ci_setup_pr_text.py`, and `test_updates.py`); rendered single-line and multiline workflows passed `actionlint` and `zizmor --offline --persona=pedantic` with 0 findings; Codex `tests/agent_checks.py --client codex --judge --case nightly-e2e-rules` passed (`PASS nightly-e2e-rules #1`; Claude `--judge` skipped because Claude CLI is logged out on this host); Writing Great Skills Reader completed 2 passes; `check --base origin/develop --plan-stage Complete` passed all local gates plus `./security` (0 findings); `hook_work.py --base origin/develop` passed (`counts head <= base: yes` on every measured entry); addressed all round-1 (37), round-2 (32), round-3 (7), round-4 (27), and round-5 (18 fixed, 1 declined below) adversarial review findings with red-first tests; every touched file is `<= 1,000` lines and `.agents/skills/e2e/SKILL.md` is 7,318/8,000 bytes.

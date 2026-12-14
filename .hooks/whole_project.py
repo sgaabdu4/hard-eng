@@ -30,7 +30,7 @@ from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING, NIGHTLY_UNCONFIGURED
+from project_files import GIT_LISTING, NIGHTLY_CONFIGS, NIGHTLY_UNCONFIGURED
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
@@ -582,7 +582,7 @@ def workflow_kinds(
             and "nightly-e2e" in text
         ):
             has_nightly = True
-    if workflows and has_nightly:
+    if has_nightly and (workflows or (NIGHTLY_CONFIGS and root in NIGHTLY_CONFIGS)):
         from e2e_cleanup import E2E_CLEANUP_HEADER
         from nightly_e2e_workflow import nightly_workflow_hits
 

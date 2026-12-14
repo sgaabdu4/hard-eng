@@ -26,10 +26,12 @@ MONTH_NAMES = {m.upper(): i for i, m in enumerate(calendar.month_abbr) if m}
 WEEKDAY_NAMES = {"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 CRON_NAMES: tuple[dict[str, int], ...] = ({}, {}, {}, MONTH_NAMES, WEEKDAY_NAMES)
 
-PINNED_CHECKOUT_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}\b")
-UNPINNED_CHECKOUT_RE = re.compile(r"actions/checkout@(?!([0-9a-f]{40})\b)")
+PINNED_CHECKOUT_RE = re.compile(r"actions/checkout@[0-9a-f]{40}")
 NIGHTLY_ENTRY_RE = re.compile(
-    r"\b(?:\.hooks/)?hard-eng\.py\s+nightly-e2e\s+(validate-workflow|file-issues|cors-check)\b"
+    r"\b(?:\.hooks/)?hard-eng\.py\s+nightly-e2e\s+(file-issues|cors-check)\b"
+)
+FORGE_TOKEN_RE = re.compile(
+    r"\b(?:github\.token|secrets\.github_token)\b", re.IGNORECASE
 )
 LINE_CONT_RE = re.compile(r"\\\n\s*")
 CORS_CMD = f"python3 .hooks/hard-eng.py nightly-e2e cors-check --out {CORS_REPORT_PATH}"
@@ -38,7 +40,6 @@ FILE_ISSUES_IF = "always() && steps.validate.outcome == 'success'"
 FILE_ISSUES_STEP_RE = re.compile(
     r"(?m)^\s*python3\s+\.hooks/hard-eng\.py\s+nightly-e2e\s+file-issues(?:\s|$)"
 )
-REPORT_TOKENS = (CORS_REPORT_PATH, SUITE_REPORT_PATH, "HARD_ENG_NIGHTLY_FINDINGS")
 SCRUB_PIPE = (
     'python3 -c \'import sys; sys.path.insert(0, ".hooks"); '
     "from nightly_e2e import scrub_text; "
@@ -200,14 +201,36 @@ def _check_schedule(wf: str, parsed: dict[object, object], want_cron: str) -> li
     return []
 
 
-def _has_non_root_workdir(obj: Mapping[object, object]) -> bool:
+def _scope_issues(wf: str, scope: str, obj: Mapping[object, object]) -> list[str]:
     defs = obj.get("defaults")
-    wd = (
-        defs["run"].get("working-directory")
-        if isinstance(defs, dict) and isinstance(defs.get("run"), dict)
-        else None
+    run = defs.get("run") if isinstance(defs, dict) else None
+    options = run if isinstance(run, dict) else {}
+    wd = options.get("working-directory")
+    issues = [
+        f"{wf}: {scope} {message}"
+        for bad, message in (
+            (
+                wd is not None and str(wd).strip() not in ("", ".", "./"),
+                "working-directory must stay at checkout root",
+            ),
+            (options.get("shell", "bash") != "bash", "shell must be bash"),
+            (
+                _exports_forge_token(obj),
+                "GitHub token must stay in the file-issues step",
+            ),
+        )
+        if bad
+    ]
+    return issues
+
+
+def _exports_forge_token(obj: Mapping[object, object]) -> bool:
+    env = obj.get("env")
+    return isinstance(env, dict) and any(
+        str(key).upper() in {"GH_TOKEN", "GITHUB_TOKEN"}
+        or FORGE_TOKEN_RE.search(str(value))
+        for key, value in env.items()
     )
-    return wd is not None and str(wd).strip() not in ("", ".", "./")
 
 
 def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list[str]:
@@ -219,7 +242,7 @@ def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list
             continue
         r = s.get("run")
         if (isinstance(r, str) and _active_shell(r).strip() == "exit 1") or (
-            PINNED_CHECKOUT_RE.match(str(s.get("uses") or ""))
+            PINNED_CHECKOUT_RE.fullmatch(str(s.get("uses") or ""))
             and "timeout-minutes" not in s
         ):
             continue
@@ -263,7 +286,9 @@ def _checkout_step_ok(steps: list[object], idxs: list[int]) -> bool:
         return False
     if "if" in step or not _forbids_soft_fail(step):
         return False
-    return step.get("with") == {"persist-credentials": False}
+    return step.get("with") == {
+        "persist-credentials": False
+    } and not _exports_forge_token(step)
 
 
 def _single_step_ok(
@@ -298,23 +323,18 @@ def _single_step_ok(
     return soft_ok and if_ok and env_ok
 
 
-def _report_leak_issues(
+def _extra_step_issues(
     wf: str, steps: list[object], roles: Mapping[str, list[int]]
 ) -> list[str]:
-    allowed = {*roles["cors"], *roles["suite"], *roles["file"]}
-    post_suite = {*roles["file"], *roles["cleanup"], *roles["fail"]}
-    suite_end = max(roles["suite"], default=-1)
-    for i, step in enumerate(steps):
-        if suite_end >= 0 and i > suite_end and i not in post_suite:
-            return [f"{wf}: unexpected step after `suite` may expose raw report"]
-        if i not in allowed and isinstance(step, dict):
-            blob = json.dumps(
-                {k: step[k] for k in ("run", "env", "with") if k in step}, default=str
-            )
-            if any(tok in blob for tok in REPORT_TOKENS):
-                return [
-                    f"{wf}: only generated producer/filing steps may access nightly report files or HARD_ENG_NIGHTLY_FINDINGS"
-                ]
+    assigned = {idx for indexes in roles.values() for idx in indexes}
+    if len(assigned) != len(steps):
+        return [
+            f"{wf}: unexpected step outside the generated scrubbed steps may expose a raw report"
+        ]
+    if any(
+        isinstance(step, dict) and step.get("shell", "bash") != "bash" for step in steps
+    ):
+        return [f"{wf}: nightly step shell must be bash"]
     return []
 
 
@@ -339,7 +359,7 @@ def _step_roles(steps: list[object]) -> dict[str, list[int]]:
     for i, s in enumerate(steps):
         if not isinstance(s, dict):
             continue
-        if PINNED_CHECKOUT_RE.match(str(s.get("uses") or "")):
+        if PINNED_CHECKOUT_RE.fullmatch(str(s.get("uses") or "")):
             roles["checkout"].append(i)
         if (sid := s.get("id")) in ("validate", "cors", "suite"):
             roles[str(sid)].append(i)
@@ -449,7 +469,7 @@ def _step_contract_issues(
     return [
         *issues,
         *_producer_contract_issues(wf, steps, roles, exp, config),
-        *_report_leak_issues(wf, steps, roles),
+        *_extra_step_issues(wf, steps, roles),
         *_order_issue(wf, roles),
         *_timeout_budget_issues(wf, job.get("timeout-minutes"), steps),
     ]
@@ -464,10 +484,6 @@ def _job_contract_issues(
         (
             "strategy" in job,
             "must not declare `strategy` (matrix fan-out races HE-SEND-LIMIT)",
-        ),
-        (
-            _has_non_root_workdir(job),
-            "defaults.run.working-directory must stay at checkout root",
         ),
         (not _forbids_soft_fail(job), "must not set `continue-on-error`"),
         (
@@ -489,7 +505,11 @@ def _job_contract_issues(
     )
     issues = [f"{wf}: nightly-e2e job {msg}" for bad, msg in rules if bad]
     steps = raw if isinstance(raw := job.get("steps"), list) else []
-    return [*issues, *_step_contract_issues(wf, job, steps, config)]
+    return [
+        *issues,
+        *_scope_issues(wf, "nightly-e2e job", job),
+        *_step_contract_issues(wf, job, steps, config),
+    ]
 
 
 def _jobs_contract_issues(wf: str, jobs: object, config: NightlyConfig) -> list[str]:
@@ -517,10 +537,25 @@ def _running_workflow_from_env() -> str | None:
     return canonical_workflow_path(before_at[idx:]) if idx >= 0 else None
 
 
-def _is_nightly_runtime() -> bool:
-    return os.environ.get("GITHUB_EVENT_NAME") == "schedule" or os.environ.get(
-        "HARD_ENG_E2E_RUN_ID", ""
-    ).startswith("nightly-")
+def _running_nightly_workflow(root: Path, cfg: NightlyConfig | None) -> str | None:
+    path = _running_workflow_from_env()
+    if not path or not valid_workflow_path(path):
+        return None
+    if os.environ.get("HARD_ENG_E2E_RUN_ID", "").startswith("nightly-"):
+        return path
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return None
+    if cfg and path == cfg["workflow"]:
+        return path
+    file = root / path
+    return (
+        path
+        if file.is_file()
+        and _is_nightly_workflow_text(
+            file.read_text(encoding="utf-8", errors="replace")
+        )
+        else None
+    )
 
 
 def _step_is_nightly_entry(step: object) -> bool:
@@ -528,7 +563,7 @@ def _step_is_nightly_entry(step: object) -> bool:
         return False
     flat = " ".join(LINE_CONT_RE.sub(" ", _active_shell(run)).split())
     return any(
-        m.group(1) in ("validate-workflow", "file-issues") or "--responses" not in flat
+        m.group(1) == "file-issues" or "--responses" not in flat
         for m in NIGHTLY_ENTRY_RE.finditer(flat)
     )
 
@@ -571,6 +606,10 @@ def _other_nightly_workflows(root: Path, configured_wf: str) -> list[str]:
     ]
 
 
+def _missing_workflow(wf: str) -> str:
+    return f"{wf}: missing; run nightly-e2e render-workflow --write"
+
+
 def validate_nightly_workflow(
     root: Path,
     config: NightlyConfig,
@@ -597,7 +636,7 @@ def validate_nightly_workflow(
             for o in _other_nightly_workflows(root, wf)
         ]
         if not (wf_path := root / wf).is_file():
-            return [*extras, f"{wf}: missing; run nightly-e2e render-workflow --write"]
+            return [*extras, _missing_workflow(wf)]
         text = wf_path.read_text(encoding="utf-8")
     try:
         parsed = yaml.safe_load(text)
@@ -606,15 +645,13 @@ def validate_nightly_workflow(
     if not isinstance(parsed, dict):
         return [*extras, f"{wf}: workflow must be a YAML mapping"]
     issues = [*extras, *_check_schedule(wf, parsed, config["schedule"])]
-    if UNPINNED_CHECKOUT_RE.search(text):
-        issues.append(f"{wf}: pin actions/checkout to a 40-char SHA")
     if parsed.get("permissions") != {}:
         issues.append(f"{wf}: declare top-level `permissions: {{}}`")
-    if _has_non_root_workdir(parsed):
-        issues.append(
-            f"{wf}: workflow defaults.run.working-directory must stay at checkout root"
-        )
-    return [*issues, *_jobs_contract_issues(wf, parsed.get("jobs"), config)]
+    return [
+        *issues,
+        *_scope_issues(wf, "workflow", parsed),
+        *_jobs_contract_issues(wf, parsed.get("jobs"), config),
+    ]
 
 
 def nightly_workflow_hits(root: Path, texts: Mapping[str, str]) -> list[str]:
@@ -624,6 +661,13 @@ def nightly_workflow_hits(root: Path, texts: Mapping[str, str]) -> list[str]:
     cfg = nightly_config_for(root)
     configured = canonical_workflow_path(cfg["workflow"]) if cfg else None
     hits: list[str] = []
+    if (
+        cfg
+        and (cfg["command"] or cfg["cors_error_endpoints"])
+        and not (root / cfg["workflow"]).is_file()
+        and cfg["workflow"] not in texts
+    ):
+        hits.append(_missing_workflow(cfg["workflow"]))
     for name in sorted(texts):
         if not (
             name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
@@ -711,9 +755,6 @@ def workflow_command(
         replace_file(target, rendered)
         print(cfg["workflow"])
         return 0
-    from tool_setup import ensure_python_runtime
-
-    ensure_python_runtime()
     if problems := validate_nightly_workflow(
         root, cfg, running_workflow=running_workflow
     ):
@@ -860,69 +901,70 @@ def _cmd_cors_check(root: Path, args: Namespace) -> int:
 
 
 def _cmd_file_issues(root: Path, args: Namespace) -> int:
-    from nightly_e2e import _is_infra, file_nightly_issues
+    from nightly_e2e import file_nightly_issues, scrub_text
 
     if not (paths := [Path(p) for p in (args.findings or ())]):
         raise ValueError("nightly-e2e file-issues requires --findings <path>")
     cfg = _require_config(root)
-    entries = [e for p in paths for e in _load_json_list(p, "findings", "--findings")]
-    confirmed = [
-        f
-        for f, skip in (_finding_from_json(x) for x in entries)
-        if not skip and not _is_infra(f)
-    ]
+    confirmed: list[Finding] = []
+    report_failed = False
+    for path in paths:
+        try:
+            entries = _load_json_list(path, "findings", "--findings")
+            confirmed.extend(_confirmed_from_entries(entries))
+        except (OSError, TypeError, ValueError) as err:
+            print(
+                f"{scrub_text(str(path))}: invalid nightly report ({type(err).__name__})",
+                file=sys.stderr,
+            )
+            report_failed = True
     res = file_nightly_issues(root, cfg, confirmed)
     print(
         f"Nightly E2E issues: {len(res.filed)} filed, {len(res.skipped_duplicates)} duplicate(s) skipped, {len(res.deferred_by_cap)} deferred by HE-SEND-LIMIT cap (max {cfg['max_issues_per_run']})."
     )
     for fp, url in res.filed:
         print(f"  {fp} -> {url}")
-    return 1 if confirmed else 0
+    return 1 if confirmed or report_failed else 0
 
 
-def _disabled_workflow_path(root: Path) -> str:
-    from nightly_e2e import DEFAULT_WORKFLOW
+def _confirmed_from_entries(entries: list[object]) -> list[Finding]:
+    from nightly_e2e import _is_infra
 
-    if (p := root / "hard-eng.gates.json").is_file():
-        data = json.loads(p.read_text(encoding="utf-8"))
-        blk = data.get("nightly_e2e") if isinstance(data, dict) else None
-        if (
-            isinstance(blk, dict)
-            and isinstance(w := blk.get("workflow"), str)
-            and w.strip()
-        ):
-            return canonical_workflow_path(w.strip())
-    return DEFAULT_WORKFLOW
+    return [
+        f
+        for f, skip in map(_finding_from_json, entries)
+        if not skip and not _is_infra(f)
+    ]
 
 
 def _validate_command(root: Path) -> int:
     from nightly_e2e import load_nightly_config
+    from tool_setup import ensure_python_runtime
 
-    nightly_run = _is_nightly_runtime()
-    if nightly_run and os.environ.get("GITHUB_ACTIONS") == "true":
+    ensure_python_runtime()
+    cfg = load_nightly_config(root)
+    running_wf = _running_nightly_workflow(root, cfg)
+    if (
+        running_wf or os.environ.get("HARD_ENG_E2E_RUN_ID", "").startswith("nightly-")
+    ) and os.environ.get("GITHUB_ACTIONS") == "true":
         from gitlab_ci import require_ci_checkout
 
         hint = "remove `ref:` from the checkout step and any step that moves HEAD before the check"
         require_ci_checkout(
             root, "GITHUB_SHA", "GITHUB_WORKSPACE", "GITHUB_REPOSITORY", hint
         )
-    running_wf = _running_workflow_from_env() if nightly_run else None
-    if (cfg := load_nightly_config(root)) is None:
-        for wf in dict.fromkeys(
-            p for p in (running_wf, _disabled_workflow_path(root)) if p
-        ):
-            if (p := root / wf).is_file() and _is_nightly_workflow_text(
-                p.read_text(encoding="utf-8", errors="replace")
-            ):
-                print(
-                    f"{wf}: nightly_e2e is disabled; delete {wf} to stop scheduled GitHub Actions runs",
-                    file=sys.stderr,
-                )
-                return 1
-        raise ValueError("nightly_e2e is not enabled in hard-eng.gates.json")
-    return workflow_command(
-        root, cfg, "validate-workflow", False, running_workflow=running_wf
-    )
+    if cfg is not None:
+        return workflow_command(
+            root, cfg, "validate-workflow", False, running_workflow=running_wf
+        )
+    if retained := _other_nightly_workflows(root, ""):
+        for wf in retained:
+            print(
+                f"{wf}: nightly_e2e is disabled; delete {wf} to stop scheduled GitHub Actions runs",
+                file=sys.stderr,
+            )
+        return 1
+    raise ValueError("nightly_e2e is not enabled in hard-eng.gates.json")
 
 
 def run_nightly_command(root: Path, args: Namespace) -> int:
