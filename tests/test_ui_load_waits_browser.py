@@ -272,7 +272,7 @@ HIDE_SPIN = (
             BARS.replace(
                 "() => {});", "() => { " + SHOW + f"'{ICON.format('Try again')}'; }});"
             ),
-            [("error", "tap-size", "Try again")],
+            [("error", "action-row-gap", "div"), ("error", "tap-size", "Try again")],
         ),
         (
             HEADER.replace("</nav>", SVG_BAR.format("Watering goal", "#2a6") + "</nav>")
