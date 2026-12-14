@@ -13,7 +13,7 @@ import update
 import update_notices
 import update_pr
 import update_runner
-from conftest import commit, git
+from conftest import commit, default_policy, git
 from test_base_blocked import (
     GH_TASK,
     GH_UPDATE,
@@ -762,6 +762,20 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
 ) -> None:
     source, target, remote = feature
     use_fake_gh(monkeypatch)
+    orig_branch = git(target, "branch", "--show-current")
+    git(target, "fetch", "-q", "origin", "main")
+    git(target, "switch", "-q", "--detach", "origin/main")
+    gates = json.loads((target / "hard-eng.gates.json").read_text())
+    gates["shipping"] = {
+        **default_policy(),
+        "checks": ["ci"],
+        "forge": "github",
+    }
+    (target / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    (target / "shared.txt").write_text("one\ntwo\nthree\nfour\nfive\n")
+    commit(target, "seed shared file")
+    git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
+    git(target, "switch", "-q", orig_branch)
     newer_release(source, monkeypatch, "upgrade before local-only backup refresh")
     assert update_runner.apply_update(target) == 0
     work = target.parent / "refresh-local-only-wt"
@@ -769,6 +783,7 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     base_update = git(work, "rev-parse", "HEAD")
 
     (work / "remote-plan.md").write_text("# Companion\n\nStatus: Complete\n")
+    (work / "shared.txt").write_text("one-clean\ntwo\nthree\nfour\nfive\n")
     remote_clean = commit(work, "remote companion cleanup")
     assert publish(target, monkeypatch) == 0
     old_remote = git(remote, "rev-parse", BRANCH)
@@ -780,7 +795,7 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     assert git(remote, "rev-parse", BRANCH) == old_remote
 
     git(target, "switch", "-q", "--detach", "origin/main")
-    (target / "repaired.txt").write_text("fixed\n")
+    (target / "shared.txt").write_text("one\ntwo\nthree-fixed\nfour\nfive\n")
     repaired_base = commit(target, "base repair")
     git(target, "-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main")
 
@@ -793,11 +808,12 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     git(work, "switch", "-q", BRANCH)
     _amend_waiting_debt(work)
     git(work, "cherry-pick", remote_clean, local_clean)
+    clean_tip = git(work, "rev-parse", "HEAD")
     git(work, "revert", "--no-edit", "HEAD~1")
     assert publish(target, monkeypatch) == 1
     assert git(remote, "rev-parse", BRANCH) == old_remote
 
-    git(work, "reset", "-q", "--hard", "HEAD~1")
+    git(work, "reset", "-q", "--hard", clean_tip)
     git(
         target,
         "push",
@@ -817,4 +833,7 @@ def test_local_backup_and_cherry_pick_replaces_remote_cleanup_without_remote_bac
     final_remote = git(remote, "rev-parse", BRANCH)
     assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
     assert (work / "remote-plan.md").read_text() == "# Companion\n\nStatus: Complete\n"
+    assert (
+        work / "shared.txt"
+    ).read_text() == "one-clean\ntwo\nthree-fixed\nfour\nfive\n"
     assert (work / "local-clean.txt").read_text() == "local cleanup\n"

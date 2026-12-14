@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from forge import is_gitlab_ci
@@ -669,27 +670,27 @@ def _job_variable_hits(name: str, scope: str, body: dict[object, object]) -> lis
     return hits
 
 
-def gitlab_job_names(data: dict[object, object]) -> dict[str, dict[object, object]]:
-    return {
-        k: v
+def gitlab_job_items(
+    data: dict[object, object],
+) -> Iterator[tuple[str, dict[object, object]]]:
+    return (
+        (k, v)
         for k, v in data.items()
         if isinstance(k, str)
         and k not in GITLAB_GLOBAL_KEYS
         and not k.startswith(".")
         and isinstance(v, dict)
-    }
+    )
 
 
 def _gitlab_jobs(data: dict[object, object]) -> dict[str, dict[object, object]]:
     return {
-        k: _resolve_job(data, v, frozenset((k,)))
-        for k, v in gitlab_job_names(data).items()
+        k: _resolve_job(data, v, frozenset((k,))) for k, v in gitlab_job_items(data)
     }
 
 
 def _job_triggers_mr_pipeline(job: dict[object, object]) -> bool:
-    rules = job.get("rules")
-    if isinstance(rules, list) and any(
+    if isinstance(rules := job.get("rules"), list) and any(
         isinstance(rule, dict)
         and not _is_unresolved_ref(rule)
         and str(rule.get("when") or "on_success") != "never"
@@ -697,14 +698,12 @@ def _job_triggers_mr_pipeline(job: dict[object, object]) -> bool:
         for rule in _flatten_rules(rules)
     ):
         return True
-    only = job.get("only")
-    refs = only.get("refs") if isinstance(only, dict) else only
+    refs = only.get("refs") if isinstance(only := job.get("only"), dict) else only
     return isinstance(refs, list) and "merge_requests" in refs
 
 
 def _pipeline_has_mr_jobs_without_workflow(data: dict[object, object]) -> bool:
-    workflow = data.get("workflow")
-    return not (isinstance(workflow, dict) and "rules" in workflow) and any(
+    return not (isinstance(wf := data.get("workflow"), dict) and "rules" in wf) and any(
         _job_triggers_mr_pipeline(job) for job in _gitlab_jobs(data).values()
     )
 

@@ -115,6 +115,20 @@ def _commit_zero_valid(
     return subject == REPAIR_SUBJECT
 
 
+def _valid_folded_first_debt(tree: Path, sha: str) -> bool:
+    import debt
+    import update_drops
+    from gate_config import DEBT_FILE
+
+    if (
+        update_drops.git_blob_mode(tree, sha, DEBT_FILE)
+        not in update_drops.REGULAR_MODES
+    ):
+        return False
+    record = debt.base_record(tree, sha)
+    return record is not None and not record.pending
+
+
 def _valid_debt_commits(
     tree: Path,
     tip: str,
@@ -134,10 +148,13 @@ def _valid_debt_commits(
     follow = debt_commits[1:]
     if len(follow) > 1 and not companion:
         return False
+    first_ok = _valid_waiting_commit(tree, tip, first_sha) or (
+        companion and _valid_folded_first_debt(tree, first_sha)
+    )
     return (
         revision_update
         and first_idx == 0
-        and _valid_waiting_commit(tree, tip, first_sha)
+        and first_ok
         and all(
             subject == RECORD_SUBJECT and files == {DEBT_FILE}
             for _, _, subject, files in follow
@@ -285,7 +302,7 @@ def _classify_update_tree(
         return None
     if kind == "sole":
         return proven, set()
-    if kind != "env" or debt.base_record(tree, tip) is not None:
+    if debt.base_record(tree, tip) is not None:
         return None
     allowed_modes = update_drops.REGULAR_MODES | {None}
     if any(
@@ -460,7 +477,7 @@ def _suite_matches_pr(prs: object, pr_number: int) -> bool:
 
 def _github_head_suites(
     root: Path, repository: str, head: str, pr_number: int
-) -> tuple[dict[int, tuple[int, str, str]], set[int]]:
+) -> dict[int, tuple[int, str, str]]:
     from shipping import _api_items
 
     runs = _api_items(
@@ -471,7 +488,6 @@ def _github_head_suites(
     )
     applicable_events = {"pull_request", "pull_request_target", "push"}
     applicable: dict[int, tuple[int, str, str]] = {}
-    excluded: set[int] = set()
     for run in runs:
         run_sha = run.get("head_sha")
         if run_sha is not None and (
@@ -494,9 +510,7 @@ def _github_head_suites(
         } or _suite_matches_pr(run.get("pull_requests"), pr_number)
         if event in applicable_events and branch == UPDATE_BRANCH and pr_ok:
             applicable[suite_id] = (wf_id, event, branch)
-        else:
-            excluded.add(suite_id)
-    return applicable, excluded
+    return applicable
 
 
 def _suite_id_of(suite: object) -> int | None:
@@ -544,7 +558,7 @@ def _github_update_failed_checks(
     from shipping import _api_items, _check_revision, newest_run
     from update_pr import FAILED, SKIPPED
 
-    applicable, excluded = _github_head_suites(root, repository, head, pr_number)
+    applicable = _github_head_suites(root, repository, head, pr_number)
     endpoint = f"repos/{repository}/commits/{head}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "update checks")
     grouped: dict[tuple[str, tuple[int, str, str]], list[dict[str, JsonValue]]] = {}
@@ -561,7 +575,7 @@ def _github_update_failed_checks(
             grouped.setdefault((name, applicable[suite_id]), []).append(run)
             continue
         app_id, is_actions = _app_id_of(run.get("app"))
-        if is_actions or (suite_id is not None and suite_id in excluded):
+        if is_actions:
             continue
         app_grouped.setdefault((name, app_id, suite_id), []).append(run)
     latest: dict[tuple[str, tuple[int, str, str]], tuple[str, str]] = {}
@@ -622,25 +636,31 @@ def _github_base_failed_checks(
             and not isinstance(wf_id, bool)
         ):
             suite_workflows[suite_id] = wf_id
-    if not suite_workflows:
-        return failed
     endpoint = f"repos/{repository}/commits/{tip}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "base checks")
-    by_key: dict[tuple[int, str], list[dict[str, JsonValue]]] = {}
+    by_key: dict[str, list[dict[str, JsonValue]]] = {}
     for run in listed:
         name = run.get("name")
+        if not isinstance(name, str) or not name:
+            continue
         suite_id = _suite_id_of(run.get("check_suite"))
-        if isinstance(name, str) and name and suite_id in suite_workflows:
-            by_key.setdefault((suite_workflows[suite_id], name), []).append(run)
+        if suite_id in suite_workflows:
+            by_key.setdefault(f"actions:{suite_workflows[suite_id]}:{name}", []).append(
+                run
+            )
+            continue
+        app_id, is_actions = _app_id_of(run.get("app"))
+        if app_id is not None and not is_actions:
+            by_key.setdefault(f"app:{app_id}:{name}", []).append(run)
     real_failures = FAILED - {"CANCELLED"}
-    for (wf_id, name), candidates in by_key.items():
+    for key, candidates in by_key.items():
         latest = newest_run(candidates)
         _check_revision(latest, tip)
         if (
             str(latest.get("status") or "").lower() == "completed"
             and str(latest.get("conclusion") or "").upper() in real_failures
         ):
-            failed.add(f"actions:{wf_id}:{name}")
+            failed.add(key)
     return failed
 
 
@@ -736,7 +756,10 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
         f"with cleanup commits, save each tip locally first "
         f"(`git branch <remote-backup> origin/{UPDATE_BRANCH}` for remote cleanup, "
         f"`git branch <local-backup> {UPDATE_BRANCH}` for local-only cleanup). "
-        f"Then detach any worktree, delete local `{UPDATE_BRANCH}`, and run `python3 .hooks/hard-eng.py update`. "
+        f"Then detach any worktree, delete local `{UPDATE_BRANCH}`, "
+        f"delete remote `{UPDATE_BRANCH}` with "
+        f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse origin/{UPDATE_BRANCH}) origin --delete {UPDATE_BRANCH}`, "
+        f"and run `python3 .hooks/hard-eng.py update`. "
         f"Cherry-pick any saved cleanup commits onto `{UPDATE_BRANCH}`, then run `{UPDATE_COMMAND}`."
     )
     if reason == "base":
