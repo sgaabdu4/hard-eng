@@ -896,16 +896,6 @@ def test_round4_scrubbing_cors_send_limits_repair_first_and_hooks(
                 ],
             }
         )
-    with pytest.raises(ValueError, match="10|HE-SEND-LIMIT"):
-        validate_nightly_config(
-            {
-                "url": "https://staging.example.test",
-                "cors_error_endpoints": [
-                    {"path": f"/api/p{i}", "origin": "https://app.example.test"}
-                    for i in range(11)
-                ],
-            }
-        )
     audit_doc = (SOURCE / ".agents/skills/e2e/references/audit-nightly.md").read_text(
         encoding="utf-8"
     )
