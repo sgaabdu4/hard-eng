@@ -23,6 +23,12 @@ NO_RECORD = (
 )
 
 
+@pytest.fixture(autouse=True)
+def local_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GITHUB_ACTIONS", "CI"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def plan_text(line: str, note: str = "") -> str:
     return f"# Pay\n\nStatus: Complete\n{note}\n## Verification\n\n{line}"
 
@@ -224,9 +230,10 @@ def test_with_no_test_project_file_the_target_names_the_test_account(
 def test_only_the_complete_check_and_ship_ready_read_the_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import plans
     import ship_scope
     from change_size import deferred_stage
-    from real_service import record_problem
+    from real_service import record_problem, record_problems
     from shipping import ShippingError
 
     root, base = project(tmp_path, REQUIRED)
@@ -253,7 +260,12 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
     with pytest.raises(ShippingError, match="no record of this run"):
         ship_scope.resolve_scope(root, root / PLAN, policy, fetch, True)
 
+    def no_lookup(_root: Path) -> str | None:
+        raise AssertionError("CI looked up the branch point")
+
     for name in ("GITHUB_ACTIONS", "CI"):
         with monkeypatch.context() as ci:
             ci.setenv(name, "true")
+            ci.setattr(plans, "default_branch_point", no_lookup)
             assert record_problem(root, PLAN, base) is None
+            assert record_problems(root, None) == []
