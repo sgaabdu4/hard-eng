@@ -568,7 +568,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
             raise ValueError("eval failed: the page navigated during the script")
         return [{"rule": "text-size", "at": "Use your garden account"}], False
 
-    held: Held = ("Rows arrive soon", [0, False])
+    held: Held = ("Rows arrive soon", [0, False, False])
     places = {390: (Path("plots-390.json"), plots, held)}
     assert state_pages(step, measure, plots, places, list, (), None) == {
         390: {"error": None, "empty": None}

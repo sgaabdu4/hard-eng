@@ -687,6 +687,7 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
+    held = load.loading_view(step, held)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     image = shoot_page(

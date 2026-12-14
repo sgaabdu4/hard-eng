@@ -278,6 +278,16 @@ def held_page(
     return held[0], loading, found, view
 
 
+def loading_view(step: Callable[..., str], held: Held) -> Held:
+    """The held page read against the open loaded page: its loading mark counts only when the loaded page shows none, and a held page with neither that mark nor other text than the loaded page is no loading view, so its text is empty and no state page waits on it."""
+    text, view = held
+    loaded_marked = bool(json.loads(step("eval", VIEW))[1])
+    marked = bool(view[1]) and not loaded_marked
+    if not marked and text == json.loads(step("eval", PAGE_TEXT)):
+        text = ""
+    return text, [view[0], marked, loaded_marked]
+
+
 def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
     """Wait for the open page to settle; where it landed and whether the settle limit ended first; an error or blank page keeps no image."""
     status, blank, landed, limited = settled_after_moves(step)
@@ -381,15 +391,17 @@ def kept_view(
     page: tuple[bool, str] | None,
     landed: str,
 ) -> StatePage | None:
-    """A state page that went quiet on the held page's loading view, so the user still sees loading: the held page's text with a loading mark still shown, or with no mark on either page and the held layout; None for any other page."""
+    """A state page that went quiet on the held page's loading view (`loading_view`), so the user still sees loading: the held page's text with a loading mark the loaded page lacks, or with no such mark on either page and the held layout; None for any other page."""
     if page is None or page[1] != landed or not held[0]:
         return None
     text, _ = json.loads(step("eval", TEXT_AND_REQUESTS))
     if text != held[0]:
         return None
     layout, marked = json.loads(step("eval", VIEW))
-    held_layout, held_marked = held[1]
-    if not (marked or (not held_marked and layout == held_layout)):
+    held_layout, held_marked, loaded_marked = held[1]
+    if not (
+        (marked and not loaded_marked) or (not held_marked and layout == held_layout)
+    ):
         return None
     return page[0], [{"rule": NOT_SHOWN[state], "at": "page"}]
 
