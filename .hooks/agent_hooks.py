@@ -483,7 +483,7 @@ def gate_status(root: Path) -> str:
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
-        if NIGHTLY_CONFIGS:
+        if NIGHTLY_CONFIGS and NIGHTLY_UNCONFIGURED[0] is not root:
             status += _nightly_status(root)
     except ModuleNotFoundError as error:
         if error.name != "yaml":
