@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 from test_browser import session
-from ui_capture import PRESS_STYLE
+from ui_capture import PRESS_STYLE, findings_code
 
 NEW_RULES = {
     "blank-before-code",
@@ -65,11 +65,10 @@ def capture_findings(
         tmp_path,
         ["capture", f"{site}/plots.html", "--session", session(), "--name", "plots"],
     )
-    assert code == 0
+    folder = tmp_path / ".hard-eng/browser"
+    assert code == findings_code(folder, "plots")
     return {
-        width: json.loads(
-            (tmp_path / f".hard-eng/browser/plots-{width}.json").read_text()
-        )["findings"]
+        width: json.loads((folder / f"plots-{width}.json").read_text())["findings"]
         for width in browser.WIDTHS
     }
 

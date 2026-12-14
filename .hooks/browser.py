@@ -44,8 +44,8 @@ TIMEOUT = 600
 STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
-StateMeasure = Callable[[], tuple[list[dict[str, object]], bool]]
-Findings = Callable[[], list[dict[str, object]]]
+type StateMeasure = Callable[[], tuple[list[dict[str, object]], bool]]
+type Findings = Callable[[], list[dict[str, object]]]
 PORTS = {"http": 80, "https": 443}
 NO_REPLY = "the command reached the daemon but no response came back"
 READABLE_KINDS = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
@@ -782,24 +782,22 @@ def refuse_dead_local_server(url: str) -> None:
 
 
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
-    from ui_load_frames import add_states, frames_before_code, state_pages
-
     images: list[Path] = []
     try:
-        stepped = bool(getattr(args, "steps", None))
+        if getattr(args, "steps", None):
+            for width in WIDTHS:
+                images.append(capture_page(tool, root, args, width, {})[0])
+            return images
+        from ui_load_frames import add_states, frames_before_code, state_pages
+
         step, measure, probe = tool_steps(tool, root, args, check_folds=True)
-        before: dict[int, dict[str, object]] = (
-            {width: {} for width in WIDTHS}
-            if stepped
-            else frames_before_code(step, args.url, args.state, args.session)
-        )
+        before = frames_before_code(step, args.url, args.state, args.session)
         places: dict[int, tuple[Path, str, str]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
             places[width] = (image.with_suffix(".json"), landed, held)
-        if not stepped:
-            add_states(state_pages(step, measure, args.url, places, probe), places)
+        add_states(state_pages(step, measure, args.url, places, probe), places)
     except BaseException:
         forget(images)
         raise
@@ -854,50 +852,6 @@ def measure(root: Path, argv: list[str]) -> int:
     if found:
         print(line, file=sys.stderr)
     return 0
-
-
-def drag(root: Path, argv: list[str]) -> int:
-    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
-    from ui_drag_probe import READ_JS, drag_faults, log_script, path
-
-    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
-    parser.add_argument("--session", required=True)
-    parser.add_argument("--name", required=True)
-    parser.add_argument("--item", required=True)
-    parser.add_argument("--to", required=True)
-    parser.add_argument("--handle")
-    args = parser.parse_args(argv)
-    tool, folder = ensure_tool(), output_folder(root)
-    limit_sessions(tool, folder, args.session)
-    session = args.session
-
-    def step(*arguments: str) -> str:
-        return require(run_tool(tool, folder, session, *arguments))
-
-    script = log_script(args.item, args.to, args.handle)
-    reply = json.loads(json.loads(step("eval", script)))
-    if "missing" in reply:
-        raise ValueError(f"no element on the open page matches {reply['missing']}")
-    if "offscreen" in reply:
-        raise ValueError(
-            f"{reply['offscreen']} is off screen or at its edge, where auto-scroll "
-            "moves the list; drag between items in the middle of the screen"
-        )
-    start = [str(round(value)) for value in reply["from"]]
-    step("mouse", "move", *start)
-    step("mouse", "down")
-    for x, y in path(reply["from"], reply["to"]):
-        step("mouse", "move", str(x), str(y))
-    step("mouse", "up")
-    step("wait", "800")
-    log = json.loads(json.loads(step("eval", READ_JS)))
-    faults = drag_faults(log)
-    record = folder / f"{args.name}-drag.json"
-    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
-    print(record)
-    for fault in faults:
-        print(f"drag: {fault}", file=sys.stderr)
-    return 1 if faults else 0
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -971,6 +925,8 @@ def dispatch(root: Path, argv: list[str]) -> int:
     if argv[:1] == ["measure"]:
         return measure(root, argv[1:])
     if argv[:1] == ["drag"]:
+        from ui_drag_probe import drag
+
         return drag(root, argv[1:])
     if reason := refusal(argv):
         print(reason, file=sys.stderr)

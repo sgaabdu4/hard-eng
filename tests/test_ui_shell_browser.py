@@ -46,9 +46,9 @@ def test_capture_waits_for_the_app(
 ) -> None:
     write_page(tmp_path, mark, TAKE_OVER)
     url = f"{site}/orders.html"
-    assert (
-        browser.browser_command(tmp_path, ["capture", url, "--session", session()]) == 0
-    )
+    assert browser.browser_command(
+        tmp_path, ["capture", url, "--session", session()]
+    ) == (1 if found else 0)
     assert rules(tmp_path, "capture") == [found] * 3
 
 
