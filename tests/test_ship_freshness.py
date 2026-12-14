@@ -275,11 +275,11 @@ def base_answers(
                     else []
                 )
                 return json.dumps([{"total_count": len(runs), "workflow_runs": runs}])
-            if endpoint.endswith("/status"):
+            if "/status" in endpoint:
                 sha = (
                     head if head and f"/commits/{head}/status" in endpoint else base_sha
                 )
-                return json.dumps({"sha": sha, "statuses": []})
+                return json.dumps([{"sha": sha, "total_count": 0, "statuses": []}])
             if head and f"/commits/{head}/check-runs" in endpoint:
                 update_runs: list[dict[str, object]] = [
                     {

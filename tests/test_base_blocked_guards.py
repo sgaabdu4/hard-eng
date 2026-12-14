@@ -63,11 +63,8 @@ def test_github_check_producer_scoping_and_commit_statuses(
         with_debt=True,
         debt_payload=UPDATE_DEBT,
     )
-    _mock_github(
-        monkeypatch,
-        base_sha,
-        update_sha,
-        head_runs=[
+    cross_producer_runs: tuple[list[dict[str, object]], ...] = (
+        [
             {"id": 1, "workflow_id": 7, "event": "pull_request", "check_suite_id": 50},
             {
                 "id": 2,
@@ -76,20 +73,49 @@ def test_github_check_producer_scoping_and_commit_statuses(
                 "check_suite_id": 60,
             },
         ],
-        update_checks=[
-            _run(10, "ci", "cancelled", suite=50),
-            _run(20, "ci", "success", suite=60),
-            _run(30, "extra", "failure", suite=50),
+        [
+            {
+                "id": 1,
+                "workflow_id": 7,
+                "event": "push",
+                "head_branch": BRANCH,
+                "check_suite_id": 50,
+            },
+            {
+                "id": 2,
+                "workflow_id": 7,
+                "event": "push",
+                "head_branch": "backup-cleanup",
+                "check_suite_id": 60,
+            },
         ],
     )
-    assert update_notices.base_blocked(repo, GH_TASK) is None
+    for head_runs in cross_producer_runs:
+        _mock_github(
+            monkeypatch,
+            base_sha,
+            update_sha,
+            head_runs=head_runs,
+            update_checks=[
+                _run(10, "ci", "cancelled", suite=50),
+                _run(20, "ci", "success", suite=60),
+                _run(30, "extra", "failure", suite=50),
+            ],
+        )
+        assert update_notices.base_blocked(repo, GH_TASK) is None
 
     _mock_github(
         monkeypatch,
         base_sha,
         update_sha,
         head_runs=[
-            {"id": 1, "workflow_id": 7, "event": "pull_request", "check_suite_id": 50}
+            {
+                "id": 1,
+                "workflow_id": 7,
+                "event": "pull_request",
+                "head_branch": BRANCH,
+                "check_suite_id": 50,
+            }
         ],
         update_checks=[
             _run(10, "ci", "failure", suite=50),
@@ -133,7 +159,10 @@ def test_github_check_producer_scoping_and_commit_statuses(
             r_head,
             update_checks=[_run(10, "ci", "failure", suite=50)],
             base_checks=[_run(10, "ci", "failure", suite=42)],
-            update_statuses=[{"context": "deploy-preview", "state": "failure"}],
+            update_statuses=[
+                {"context": "other-ok", "state": "success"},
+                {"context": "deploy-preview", "state": "failure"},
+            ],
             base_statuses=[{"context": "deploy-preview", "state": base_state}],
         )
         assert update_notices.base_blocked(repair, GH_TASK) == expected
@@ -251,6 +280,16 @@ def test_real_verified_update_passes_and_amended_install_refuses(
     assert update_notices.base_blocked(target, GH_TASK) is None
 
 
+def _amend_waiting_debt(tree: Path) -> None:
+    waiting = (
+        json.dumps(_debt(dict[str, dict[str, int]](), [], pending="main"), indent=2)
+        + "\n"
+    )
+    (tree / "hard-eng.debt.json").write_text(waiting)
+    git(tree, "add", "hard-eng.debt.json")
+    git(tree, "commit", "-q", "--amend", "--no-edit")
+
+
 def test_waiting_and_clear_with_cleanup_commit_and_zero_net_debt_diff_allowed(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -260,13 +299,7 @@ def test_waiting_and_clear_with_cleanup_commit_and_zero_net_debt_diff_allowed(
         "release dropping skill with waiting mark",
         "wait-clear-tree",
     )
-    waiting = (
-        json.dumps(_debt(dict[str, dict[str, int]](), [], pending="main"), indent=2)
-        + "\n"
-    )
-    (fixing / "hard-eng.debt.json").write_text(waiting)
-    git(fixing, "add", "hard-eng.debt.json")
-    git(fixing, "commit", "-q", "--amend", "--no-edit")
+    _amend_waiting_debt(fixing)
     (fixing / "scripts/ci_paths.py").write_text(
         'PATHS = [\n    ".hooks/hard-eng.py",\n]\n'
     )
@@ -328,14 +361,22 @@ def test_post_merge_refresh_steps_rebuild_debt_and_keep_cleanup(
     )
     git(work, "switch", "-q", "--detach")
     git(target, "branch", "-D", BRANCH)
-    assert publish(target, monkeypatch) == 0
-    rebuilt = git(remote, "rev-parse", BRANCH)
-    assert rebuilt != old_remote
-    assert git(target, "merge-base", "--is-ancestor", repaired_base, rebuilt) == ""
-
+    assert update_runner.apply_update(target) == 0
     git(work, "switch", "-q", BRANCH)
+    _amend_waiting_debt(work)
     git(work, "cherry-pick", cleanup_sha)
+    seen_cleanup: list[bool] = []
+
+    def spy_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+        seen_cleanup.append((tree / "cleanup.txt").exists())
+        (tree / "hard-eng.debt.json").unlink()
+        return True
+
+    monkeypatch.setattr(update_pr, "scan_update", spy_scan)
     assert publish(target, monkeypatch) == 0
+    assert seen_cleanup == [True]
+    assert not (work / "hard-eng.debt.json").exists()
     final_remote = git(remote, "rev-parse", BRANCH)
+    assert final_remote != old_remote
     assert git(target, "merge-base", "--is-ancestor", repaired_base, final_remote) == ""
     assert (work / "cleanup.txt").read_text() == "cleanup\n"
