@@ -1,11 +1,15 @@
 """Page script text for the screen-flash checks: the frame log of every page, the findings that read it, and the press-style reader."""
 
+import json
+
+BUSY = "[aria-busy=true],[role=progressbar],progress"
+
 FRAME_LOG_JS = r"""const frames = [];
 Object.defineProperty(window, "__heFrames", { value: frames });
 const MEDIA = "img,svg,video,canvas,input,select,textarea";
 const INSIDE = "main,article,section,aside,dialog,[role=main]";
 const BARS = "header,nav,footer";
-const BUSY = "[aria-busy=true],[role=progressbar],progress";
+const BUSY = BUSY_JSON;
 const VISIBLE = { checkOpacity: true, checkVisibilityCSS: true };
 const drawn = (el) => {
   const s = getComputedStyle(el), b = el.getBoundingClientRect();
@@ -163,6 +167,8 @@ for (const el of controls) {
 
 def frame_log(remount_ms: float, text_share: float) -> str:
     """The part of the hold script that logs blank frames, redrawn bars and page-level loading states."""
-    return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms)).replace(
-        "TEXT_SHARE", str(text_share)
+    return (
+        FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms))
+        .replace("TEXT_SHARE", str(text_share))
+        .replace("BUSY_JSON", json.dumps(BUSY))
     )

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -654,8 +654,8 @@ def capture_page(
     args: argparse.Namespace,
     width: int,
     before: dict[str, object],
-) -> tuple[Path, str, str]:
-    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
+) -> tuple[Path, str, tuple[str, Sequence[object]]]:
+    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text and layout."""
     import ui_load_frames as load
     from browser_notes import pointer_file
     from ui_shell import wait_for_app
@@ -663,7 +663,7 @@ def capture_page(
     folder = output_folder(root)
     step, measure, _ = load.tool_steps(tool, root, args.session)
     fresh = bool(args.steps)
-    blank, loading, held_found, held_text = load.held_page(
+    blank, loading, held_found, held = load.held_page(
         step, lambda: measure()[0], args.url, width, args.session, fresh, args.state
     )
     landed, limited = load.loaded_open(step, args.url, width, fresh, args.state)
@@ -701,7 +701,7 @@ def capture_page(
         loading=(blank, held_found),
         frames=frames,
     )
-    return image, landed, held_text
+    return image, landed, held
 
 
 def refuse_sign_in_page(
@@ -781,7 +781,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         before = frames_before_code(
             step, args.url, args.state, args.session, bool(args.steps)
         )
-        places: dict[int, tuple[Path, str, str]] = {}
+        places: dict[int, tuple[Path, str, tuple[str, Sequence[object]]]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)

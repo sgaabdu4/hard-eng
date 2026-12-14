@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
+from ui_flash import BUSY
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
 
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
@@ -15,8 +16,23 @@ HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
 EMPTY_ON = ("eval", f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'empty')")
 MODE = "window.__heMode || ''"
 PAGE_TEXT = "document.body ? document.body.innerText : ''"
-TEXT_AND_REQUESTS = f"[{PAGE_TEXT}, (window.__heRequests || []).filter((entry) => !entry.prefetch).length]"
+QUIET_MS = 5000
+TEXT_AND_REQUESTS = (
+    f"[{PAGE_TEXT}, (window.__heRequests || []).filter((entry) => !entry.prefetch"
+    f" && (!entry.end || performance.now() - entry.start < {QUIET_MS})).length]"
+)
+VIEW = (
+    "((shown) => [[...(document.body ? document.body.querySelectorAll('*') : [])]"
+    ".filter((el) => el.offsetWidth && el.offsetHeight && shown(el))"
+    ".map((el) => [el.localName, el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].join(' '))"
+    ".join('|').split('').reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0),"
+    f" [...document.querySelectorAll({json.dumps(BUSY)})].some(shown)"
+    " || document.getAnimations().some((run) => run.playState === 'running' && run.effect"
+    " && run.effect.getComputedTiming().iterations === Infinity)])"
+    "((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
+)
 RETRY_WAITS = 8
+NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
 FRAME_PARTS = (
     "header,nav,h1,[role=banner],[role=navigation],"
     ":is(header,[role=banner]) :is(a,button,[role=button])"
@@ -62,6 +78,7 @@ return JSON.stringify({ blank, parts, ran });
 
 Finding = dict[str, object]
 Frame = dict[str, object]
+Held = tuple[str, Sequence[object]]
 type StateMeasure = Callable[[], tuple[list[Finding], bool]]
 type Findings = Callable[[], list[Finding]]
 
@@ -244,8 +261,8 @@ def held_page(
     session: str,
     fresh: bool,
     state: str | None,
-) -> tuple[bool, Frame, list[Finding], str]:
-    """Open the page with its data requests held; its blank flag, frame parts, findings and text."""
+) -> tuple[bool, Frame, list[Finding], Held]:
+    """Open the page with its data requests held; its blank flag, frame parts, findings, and its text and `VIEW`."""
     if fresh:
         fresh_open(step, width, state, url)
     else:
@@ -257,7 +274,8 @@ def held_page(
             f"close session {session} and capture again"
         )
     loading, found = page_frame(step), measure()
-    return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
+    view = (json.loads(step("eval", PAGE_TEXT)), json.loads(step("eval", VIEW)))
+    return held[0], loading, found, view
 
 
 def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
@@ -293,7 +311,7 @@ def loaded_open(
 def past_held(
     step: Callable[..., str], opened: tuple[bool, str] | None, held: str
 ) -> tuple[bool, str] | None:
-    """Wait while the page still shows the held page's text, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page with no text, or a page that sent no data request, is not waited on, so a blank state page is judged as blank and a static page costs no wait."""
+    """Wait while the page still shows the held page's text, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page with no text, or a page with no data request pending or started in the last `QUIET_MS`, is not waited on, so a blank state page is judged as blank, a static page costs no wait and a quiet page goes to `kept_view`."""
     for _ in range(RETRY_WAITS):
         if not still_held(step, opened, held):
             return opened
@@ -356,16 +374,52 @@ def _judge_state(
     return None if found is None else (page[0], found)
 
 
+def kept_view(
+    step: Callable[..., str],
+    state: str,
+    held: Held,
+    page: tuple[bool, str] | None,
+    landed: str,
+) -> StatePage | None:
+    """A state page that went quiet on the held page's loading view, so the user still sees loading: the held page's text with a loading mark still shown, or with no mark on either page and the held layout; None for any other page."""
+    if page is None or page[1] != landed or not held[0]:
+        return None
+    text, _ = json.loads(step("eval", TEXT_AND_REQUESTS))
+    if text != held[0]:
+        return None
+    layout, marked = json.loads(step("eval", VIEW))
+    held_layout, held_marked = held[1]
+    if not (marked or (not held_marked and layout == held_layout)):
+        return None
+    return page[0], [{"rule": NOT_SHOWN[state], "at": "page"}]
+
+
+def state_page(
+    step: Callable[..., str],
+    judge: Callable[[tuple[bool, str] | None], StatePage | None],
+    state: str,
+    opened: tuple[bool, str] | None,
+    places: tuple[Sequence[Sequence[str]], Held, str],
+) -> StatePage | None:
+    """One state open after its setup: a reached wait selector counts as moved past the held page; else the held wait, then the not-shown fault or the measure."""
+    wait_steps, held, landed = places
+    ready = _wait_ready(step, opened, wait_steps)
+    if ready is not None and any(not wait[1].isdigit() for wait in wait_steps):
+        return judge(ready)
+    page = past_held(step, ready, held[0])
+    return kept_view(step, state, held, page, landed) or judge(page)
+
+
 def state_pages(
     step: Callable[..., str],
     measure: Callable[[], tuple[list[Finding], bool]],
     url: str,
-    places: dict[int, tuple[Path, str, str]],
+    places: dict[int, tuple[Path, str, Held]],
     probe: Callable[[], list[Finding]],
     wait_steps: Sequence[Sequence[str]],
     auth_state: str | None,
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
+    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that goes quiet on the held loading view gets its not-shown fault. A page that lands elsewhere than the loaded page, never reaches its wait step, keeps sending requests on the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
     if not wait_steps:
         step(*FAIL_DATA)
@@ -378,8 +432,15 @@ def state_pages(
             else:
                 step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
-            page = past_held(step, _wait_ready(step, opened, wait_steps), held)
-            pages[width][state] = _judge_state(step, measure, landed, probe, page)
+            pages[width][state] = state_page(
+                step,
+                lambda page, landed=landed: _judge_state(
+                    step, measure, landed, probe, page
+                ),
+                state,
+                opened,
+                (wait_steps, held, landed),
+            )
         if not setup and not wait_steps:
             step("network", "unroute", "**")
     return pages
@@ -397,7 +458,7 @@ def state_extra(
 
 def add_states(
     pages: dict[int, dict[str, StatePage | None]],
-    places: dict[int, tuple[Path, str, str]],
+    places: dict[int, tuple[Path, str, Held]],
 ) -> None:
     """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen."""
     for width, (record, _, _) in places.items():
