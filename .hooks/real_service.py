@@ -208,8 +208,7 @@ def record_problems(root: Path, base: str | None) -> list[str]:
     from gate_config import changed_files
     from plans import default_branch_point, is_plan_path
 
-    point = base or default_branch_point(root)
-    if _in_ci() or point is None:
+    if _in_ci() or (point := base or default_branch_point(root)) is None:
         return []
     return [
         problem
