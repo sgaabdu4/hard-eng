@@ -9,6 +9,7 @@ import plan_order
 import process_group
 import project_files
 import pytest
+import regression_commands
 import regression_red
 import reports
 from conftest import commit
@@ -153,7 +154,7 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
     group = _python_group()
 
     def node(name: str) -> str | None:
-        return regression_red._plan_node(tmp_path, group, "tests/test_tax.py", name)
+        return regression_commands.plan_node(tmp_path, group, "tests/test_tax.py", name)
 
     assert node("test_total") == "TestTax::test_total"
     assert node("test_total[cash]") == "TestTax::test_total[cash]"
@@ -166,7 +167,7 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
         "class BillChecks(BillCase): ...\n",
     )
     assert (
-        regression_red._plan_node(tmp_path, group, "tests/test_bill.py", "test_sum")
+        regression_commands.plan_node(tmp_path, group, "tests/test_bill.py", "test_sum")
         is None
     )
     write(
@@ -176,7 +177,9 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
         "class BillChecks(BillCase):\n    def test_total(self) -> None: ...\n",
     )
     assert (
-        regression_red._plan_node(tmp_path, group, "tests/test_checks.py", "test_total")
+        regression_commands.plan_node(
+            tmp_path, group, "tests/test_checks.py", "test_total"
+        )
         is None
     )
 

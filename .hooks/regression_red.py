@@ -1,6 +1,6 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
-import ast
+import hashlib
 import json
 import os
 import shutil
@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
 from gate_config import TEST_FOLDERS, Gate, Group
-from gate_times import gate_budget, gate_key
+from gate_times import gate_budget, gate_key, gate_store
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED, install_key, run_in_group
 from project_files import KEPT, is_ci_env
@@ -24,6 +24,7 @@ from regression_commands import (
     _uv_exec_dir,
     build_run,
     git_env,
+    plan_node,
     pytest_split_args,
     setup_overlay_paths,
     supported_runner,
@@ -56,6 +57,10 @@ NARROW_FLAGS = (
     "--only-language",
     "--skip-language",
 )
+
+
+RECORD = "regression-red.json"
+RECORD_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -218,38 +223,6 @@ def _gate_eligible(
     return supported_runner(root / group["path"], group, gate)
 
 
-def _plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
-    """The node that the report gives CI, read from the test file: a method of a test class takes its class. None when the file does not say which."""
-    if group.get("language") != "python" or "::" in node:
-        return node
-    try:
-        body = ast.parse((root / path).read_text()).body
-    except (OSError, SyntaxError, ValueError):
-        return node
-    kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
-    name = node.partition("[")[0]
-    classes = [c for c in body if isinstance(c, ast.ClassDef)]
-    declaring = [
-        c
-        for c in classes
-        if any(isinstance(f, kinds) and f.name == name for f in c.body)
-    ]
-    collected = [
-        c.name
-        for c in declaring
-        if c.name.startswith("Test")
-        or any(ast.unparse(base).endswith("TestCase") for base in c.bases)
-    ]
-    plain = any(isinstance(item, kinds) and item.name == name for item in body)
-    parents = {ast.unparse(base) for c in classes for base in c.bases}
-    if not declaring:
-        return node
-    if plain and not collected:
-        return node
-    one = len(declaring) == 1 and collected and not plain
-    return f"{collected[0]}::{node}" if one and collected[0] not in parents else None
-
-
 def _pick_owner(
     root: Path,
     owners: list[tuple[Group, Gate]],
@@ -263,7 +236,7 @@ def _pick_owner(
             rivals = sum(group["path"] == og["path"] for group, _ in owners)
             return (
                 (og, ogt, resolved)
-                if rivals == 1 and (resolved := _plan_node(root, og, path, node))
+                if rivals == 1 and (resolved := plan_node(root, og, path, node))
                 else None
             )
         resolved = resolve_head_node(root, og, ogt, path, node, since=since)
@@ -587,13 +560,13 @@ def _sync_xcode_for_items(
         sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pbxs)
 
 
-def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
-    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
+def _overlay_plan(
+    root: Path, pre_fix: str, items: list[Target]
+) -> tuple[set[str], list[tuple[str, str]], list[str]]:
     all_fixed = {f for item in items for f in item.files}
     explicit = {item.path for item in items}
     for item in items:
         explicit |= setup_overlay_paths(root, item.group, item.gate)
-    root_resolved, tree_resolved = root.resolve(), tree.resolve()
     done = _git(
         root,
         "-c",
@@ -605,13 +578,13 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
         pre_fix,
     )
     parts: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
-    overlaid: set[str] = set()
-    for index in range(0, len(parts) - 1, 2):
-        status, rel = parts[index], parts[index + 1]
-        if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel)):
-            _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
-            if status != "D":
-                overlaid.add(rel)
+    changed = [
+        (parts[index], parts[index + 1])
+        for index in range(0, len(parts) - 1, 2)
+        if parts[index + 1]
+        and parts[index + 1] not in all_fixed
+        and (parts[index + 1] in explicit or _is_test_input(parts[index + 1]))
+    ]
     tracked: set[str] = set()
     if explicit:
         ls = _git(
@@ -619,10 +592,21 @@ def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) ->
         )
         if ls.returncode == 0:
             tracked = {p for p in ls.stdout.split("\0") if p}
-    for rel in sorted(explicit & tracked):
-        if rel not in all_fixed:
-            overlay_entry(root, root_resolved, tree_resolved, rel)
+    return all_fixed, changed, sorted((explicit & tracked) - all_fixed)
+
+
+def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
+    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
+    root_resolved, tree_resolved = root.resolve(), tree.resolve()
+    all_fixed, changed, tracked = _overlay_plan(root, pre_fix, items)
+    overlaid: set[str] = set()
+    for status, rel in changed:
+        _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
+        if status != "D":
             overlaid.add(rel)
+    for rel in tracked:
+        overlay_entry(root, root_resolved, tree_resolved, rel)
+        overlaid.add(rel)
     _sync_xcode_for_items(root, tree, overlaid, all_fixed, items)
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
@@ -797,6 +781,44 @@ def _run_group(
     return problems
 
 
+def _red_key(root: Path, item: Target) -> str:
+    """Names one red result: the pre-fix tree, the test, its file and every test input laid over that tree; empty when git cannot say."""
+    tree = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
+    _, changed, tracked = _overlay_plan(root, item.pre_fix, [item])
+    files = sorted({item.path, *(r for s, r in changed if s != "D"), *tracked})
+    files = [rel for rel in files if (root / rel).is_file()]
+    blobs = _git(root, "hash-object", "--", *files)
+    if tree.returncode or blobs.returncode:
+        return ""
+    gone = [rel for status, rel in changed if status == "D"]
+    parts = [
+        tree.stdout.strip(),
+        f"{item.path}::{item.name}",
+        item.group["path"],
+        " ".join(item.gate["command"]),
+        *blobs.stdout.split(),
+        *gone,
+    ]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def _recorded(root: Path) -> list[str]:
+    try:
+        raw = json.loads((gate_store(root) / RECORD).read_text())
+    except (OSError, ValueError):
+        return []
+    return [key for key in raw if isinstance(key, str)] if isinstance(raw, list) else []
+
+
+def _record(root: Path, keys: list[str]) -> None:
+    path = gate_store(root) / RECORD
+    kept = [*dict.fromkeys([*_recorded(root), *keys])][-RECORD_LIMIT:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_suffix(f".{os.getpid()}.tmp")
+    scratch.write_text(json.dumps(kept) + "\n")
+    os.replace(scratch, path)
+
+
 def regression_red_problems(
     root: Path,
     base: str | None,
@@ -829,9 +851,24 @@ def regression_red_problems(
     if not by_env:
         return []
     timeout = gate_budget(root)
+    known = set(_recorded(root))
     problems: list[str] = []
+    proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
-        problems += _run_group(root, pre_fix, items, timeout)
+        pending = [
+            (i, k) for i in items if not (k := _red_key(root, i)) or k not in known
+        ]
+        if not pending:
+            continue
+        found = _run_group(root, pre_fix, [i for i, _ in pending], timeout)
+        problems += found
+        proved += [
+            k
+            for i, k in pending
+            if k and not any(p.startswith(f"`{i.path}::{i.name}`") for p in found)
+        ]
+    if proved:
+        _record(root, proved)
     return problems
 
 
