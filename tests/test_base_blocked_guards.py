@@ -753,6 +753,12 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
             json.dumps(first_debt, indent=2) + "\n"
         )
         commit(repo, update_pr.RECORD_SUBJECT)
+        if expected is not None:
+            retry_debt = _debt({"./lint": {"app.py: E1": 3}}, [3])
+            (repo / "hard-eng.debt.json").write_text(
+                json.dumps(retry_debt, indent=2) + "\n"
+            )
+            commit(repo, update_pr.RECORD_SUBJECT)
     _write_clean_companion_env(repo)
     second_debt = _debt({"./lint": {"app.py: E1": 2}}, [2])
     (repo / "hard-eng.debt.json").write_text(json.dumps(second_debt, indent=2) + "\n")
@@ -760,7 +766,46 @@ def test_companion_env_validates_folded_and_repeated_first_record_retries(
     head_sha = _push_update(repo, force=True)
     git(repo, "checkout", "-q", "fix/repair")
     _mock_github(monkeypatch, base_sha, head_sha)
+    import debt
+    import debt_update
+    from gate_config import Gate, Group
+
+    parse_calls = 0
+    gates_reads = 0
+    real_table = debt_update.gate_table
+    real_git_file = debt.git_file
+
+    def counted_table(text: str) -> dict[str, tuple[Group, Gate]]:
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_table(text)
+
+    def counted_git_file(root: Path, rev: str, path: str) -> str | None:
+        nonlocal gates_reads
+        if path == "hard-eng.gates.json" and rev != base_sha:
+            gates_reads += 1
+        return real_git_file(root, rev, path)
+
+    monkeypatch.setattr(debt_update, "gate_table", counted_table)
+    monkeypatch.setattr(debt, "git_file", counted_git_file)
     assert update_notices.base_blocked(repo, GH_TASK) == expected
+    if expected is not None:
+        assert gates_reads == 0
+        assert parse_calls <= 3
+
+
+def test_freshness_notice_skips_update_notices_import_when_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / update.SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    monkeypatch.setattr(update, "verified_revision", lambda _rev: True)
+    monkeypatch.setattr(update, "newer_revisions", lambda _prev, _opened: (None, None))
+    monkeypatch.delitem(sys.modules, "update_notices", raising=False)
+    assert update.freshness_notice(tmp_path, "2026-01-01T00:00:00Z", GH_TASK) is None
+    assert "update_notices" not in sys.modules
 
 
 def _seed_shipping_main(target: Path, shared_text: str) -> None:
