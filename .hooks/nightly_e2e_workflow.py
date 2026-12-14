@@ -31,7 +31,8 @@ NIGHTLY_ENTRY_RE = re.compile(
     r"\b(?:\.hooks/)?hard-eng\.py\s+nightly-e2e\s+(file-issues|cors-check)\b"
 )
 FORGE_TOKEN_RE = re.compile(
-    r"\b(?:github\.token|secrets\.github_token)\b", re.IGNORECASE
+    r"""\b(?:github|secrets)\s*(?:\.\s*(?:token|github_token)\b|\[\s*['"](?:token|github_token)['"]\s*\])""",
+    re.IGNORECASE,
 )
 LINE_CONT_RE = re.compile(r"\\\n\s*")
 CORS_CMD = f"python3 .hooks/hard-eng.py nightly-e2e cors-check --out {CORS_REPORT_PATH}"
@@ -54,10 +55,10 @@ CLEANUP_RUN = (
 WORKFLOW_TEMPLATE = (
     "name: Nightly Staging E2E\n\non:\n  schedule:\n    - cron: {schedule}\n\npermissions: {{}}\n\n"
     "concurrency:\n  group: nightly-e2e-${{{{ github.ref }}}}\n  cancel-in-progress: false\n\n"
-    "jobs:\n  nightly-e2e:\n    name: nightly-e2e\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n"
+    "jobs:\n  nightly-e2e:\n    name: nightly-e2e\n    runs-on: ubuntu-latest\n    timeout-minutes: 35\n"
     "    permissions:\n      contents: read\n      issues: write  # file deduplicated nightly-e2e issues\n"
     '{env_block}    env:\n      HARD_ENG_E2E_RUN_ID: "nightly-${{{{ github.run_id }}}}"\n      E2E_BASE_URL: {url}\n'
-    "    steps:\n      - uses: {checkout}\n        with:\n          persist-credentials: false\n"
+    "    steps:\n      - uses: {checkout}\n        timeout-minutes: 4\n        with:\n          persist-credentials: false\n"
     "      - name: Validate nightly_e2e workflow matches config\n        id: validate\n        timeout-minutes: 2\n"
     "        run: python3 .hooks/hard-eng.py nightly-e2e validate-workflow\n{cors_step}{cmd_step}"
     f"      - name: File deduplicated nightly E2E issues\n        if: {FILE_ISSUES_IF}\n        timeout-minutes: 3\n"
@@ -77,7 +78,7 @@ def _scrubbed_run(cmd: str, note: str = "") -> str:
         f"          {ln}" if ln else "" for ln in f'{cmd} >"$log" 2>&1'.split("\n")
     )
     return (
-        f"{head}          log=$(mktemp)\n          trap 'rm -f \"$log\"' EXIT\n"
+        f"{head}          mkdir -p .hard-eng\n          log=$(mktemp)\n          trap 'rm -f \"$log\"' EXIT\n"
         f'          set +e\n{body}\n          rc=$?\n          {SCRUB_PIPE} <"$log"\n          exit "$rc"\n'
     )
 
@@ -241,10 +242,7 @@ def _timeout_budget_issues(wf: str, job_to: object, steps: list[object]) -> list
         if not isinstance(s, dict):
             continue
         r = s.get("run")
-        if (isinstance(r, str) and _active_shell(r).strip() == "exit 1") or (
-            PINNED_CHECKOUT_RE.fullmatch(str(s.get("uses") or ""))
-            and "timeout-minutes" not in s
-        ):
+        if isinstance(r, str) and _active_shell(r).strip() == "exit 1":
             continue
         if not _is_pos_int(st := s.get("timeout-minutes")):
             return [f"{wf}: workflow step missing integer timeout-minutes"]
@@ -286,9 +284,13 @@ def _checkout_step_ok(steps: list[object], idxs: list[int]) -> bool:
         return False
     if "if" in step or not _forbids_soft_fail(step):
         return False
-    return step.get("with") == {
-        "persist-credentials": False
-    } and not _exports_forge_token(step)
+    opts = step.get("with")
+    return (
+        isinstance(opts, dict)
+        and opts.get("persist-credentials") is False
+        and set(opts) <= {"persist-credentials", "fetch-depth", "submodules"}
+        and not _exports_forge_token(step)
+    )
 
 
 def _single_step_ok(
@@ -538,12 +540,10 @@ def _running_workflow_from_env() -> str | None:
 
 
 def _running_nightly_workflow(root: Path, cfg: NightlyConfig | None) -> str | None:
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return None
     path = _running_workflow_from_env()
     if not path or not valid_workflow_path(path):
-        return None
-    if os.environ.get("HARD_ENG_E2E_RUN_ID", "").startswith("nightly-"):
-        return path
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
         return None
     if cfg and path == cfg["workflow"]:
         return path
@@ -563,7 +563,8 @@ def _step_is_nightly_entry(step: object) -> bool:
         return False
     flat = " ".join(LINE_CONT_RE.sub(" ", _active_shell(run)).split())
     return any(
-        m.group(1) == "file-issues" or "--responses" not in flat
+        m.group(1) == "file-issues"
+        or ("--responses" not in flat and "--url" not in flat)
         for m in NIGHTLY_ENTRY_RE.finditer(flat)
     )
 
@@ -944,9 +945,7 @@ def _validate_command(root: Path) -> int:
     ensure_python_runtime()
     cfg = load_nightly_config(root)
     running_wf = _running_nightly_workflow(root, cfg)
-    if (
-        running_wf or os.environ.get("HARD_ENG_E2E_RUN_ID", "").startswith("nightly-")
-    ) and os.environ.get("GITHUB_ACTIONS") == "true":
+    if running_wf and os.environ.get("GITHUB_ACTIONS") == "true":
         from gitlab_ci import require_ci_checkout
 
         hint = "remove `ref:` from the checkout step and any step that moves HEAD before the check"
