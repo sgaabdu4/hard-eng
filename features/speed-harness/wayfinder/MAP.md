@@ -1,0 +1,29 @@
+# Speed harness map
+
+## Destination
+
+Each open decision of the [speed harness plan](../PLAN.md) has an answer, so every slice can go to a builder. Building the slices is outside this map.
+
+## Notes
+
+Domain: Hard Eng checks, hooks and CI. Skills: he-plan, research, he-build. Participation: autonomous under the coordinator; the owner answers the grilling tickets. Standing preferences: no hook gets slower; no new machinery where removal works; no niche cases; every new rule reaches every installed project through `update-pr` and `adopt`.
+
+## Decisions so far
+
+None.
+
+## Not yet specified
+
+- Where the 5 s to 8 s before the first Stop gate goes (imports are 0.8 s). Slice 4 measures it first.
+
+## Out of scope
+
+- A warm runner image or a persistent public runner: cost and trust model (see [sources](../sources.md)).
+
+## Tickets
+
+- [Promote HE-SEND-LIMIT to a check](send-limit-check.md): grilling, open
+- [Machine check for HE-SLOWNESS-BUG](slowness-check.md): grilling, open
+- [Merge throughput](merge-throughput.md): grilling, open
+- [Local Semgrep reuse miss](semgrep-local-miss.md): research, open
+- [Device budget baselines](device-baselines.md): research, open
