@@ -391,3 +391,186 @@ def test_r12_each_plan_tests_todo_inline_class_table_and_splice_defaults_all(
         "def make_cart(price=DEFAULT_PRICE):"
     )
     assert py_test_boundaries.has_py_test("def test_ok(): pass\n", "test_ok")
+
+
+def test_r13_dot_pytest_addopts_and_shell_guard(
+    repository: Path, tmp_path: Path
+) -> None:
+    import subprocess
+
+    write(repository, "tests/.pytest.ini", "[pytest]\n")
+    write(
+        repository,
+        "tests/smoke/test_tax.py",
+        "class TestTax:\n    def test_total(self): assert True\n",
+    )
+    write(repository, "unit.ini", "[pytest]\n")
+    write(repository, "int.ini", "[pytest]\naddopts = --junitxml=coverage/junit.xml\n")
+    (repository / "coverage").mkdir(exist_ok=True)
+    (repository / "coverage/junit.xml").write_text(
+        '<testsuite><testcase classname="smoke.test_tax.TestTax" name="test_total"/></testsuite>\n'
+    )
+    dot_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "pytest",
+                "tests/smoke/test_tax.py",
+                "--junitxml=coverage/junit.xml",
+            ],
+            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
+        },
+    )
+    grp = cast(Group, {"path": ".", "language": "python", "checks": [dot_gate]})
+    assert (
+        regression_reports.resolve_head_node(
+            repository, grp, dot_gate, "tests/smoke/test_tax.py", "test_total"
+        )
+        == "TestTax::test_total"
+    )
+
+    work = tmp_path / "w13"
+    (work / "tests/smoke").mkdir(parents=True)
+    addopts_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                "pytest -c unit.ini tests; pytest -c int.ini tests",
+            ],
+            "report": {"type": "python-tests", "tests": "coverage/junit.xml"},
+        },
+    )
+    ab = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": ".", "language": "python", "checks": [addopts_gate]}),
+        addopts_gate,
+        "tests/smoke/test_tax.py",
+        "test_total",
+        "TestTax::test_total",
+    )
+    assert ab is not None and "int.ini" in " ".join(ab[0])
+
+    marker = work / "ran.txt"
+    seed_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": ["sh", "-c", "false &&\npytest tests"],
+        },
+    )
+    sb = regression_commands.build_run(
+        repository, work, grp, seed_gate, "tests/smoke/test_tax.py", "test_x", "test_x"
+    )
+    assert sb is not None and sb[0][0] == "sh"
+    probe_script = sb[0][2].replace("pytest", f"touch {marker} && true")
+    res = subprocess.run(["sh", "-c", probe_script], check=False, capture_output=True)
+    assert res.returncode != 0 and not marker.exists()
+
+
+def test_r13_dart_var_xcode_clean_todo_only_and_all_aug(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "w13b"
+    for d in ("dart/test/widgets", "dart/test/browser", "ios/Tests"):
+        (work / d).mkdir(parents=True)
+    (work / "dart/test/widgets/w_test.dart").write_text(
+        'void main() { test("ok", () {}); }\n'
+    )
+    d_gate = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    "platform=chrome; flutter test --machine test/widgets && "
+                    'dart test --platform "$platform" --reporter=json test/browser'
+                ),
+            ],
+        },
+    )
+    db = regression_commands.build_run(
+        repository,
+        work,
+        cast(Group, {"path": "dart", "language": "dart", "checks": [d_gate]}),
+        d_gate,
+        "dart/test/widgets/w_test.dart",
+        "ok",
+        "ok",
+    )
+    assert db is not None and "chrome" not in " ".join(db[0])
+
+    (repository / "ios/Tests").mkdir(parents=True, exist_ok=True)
+    (repository / "ios/Tests/CheckoutTests.swift").write_text(
+        "class CheckoutTests { func testTotal() {} }\n"
+    )
+    (repository / "ios/coverage/tests.xcresult").mkdir(parents=True, exist_ok=True)
+    (repository / "ios/summary.json").write_text(
+        json.dumps({"result": "Passed", "passedTests": 1, "failedTests": 0})
+    )
+    _stub_xcode_bundle(monkeypatch, "Tests", "CheckoutTests", "testTotal")
+    clean_xc = cast(
+        Gate,
+        {
+            "name": "tests",
+            "role": "tests",
+            "command": [
+                "sh",
+                "-c",
+                (
+                    "xcodebuild clean && bundle=coverage/tests.xcresult && "
+                    'xcodebuild test -resultBundlePath "$bundle"'
+                ),
+            ],
+            "report": {"type": "xcode-tests", "tests": "summary.json"},
+        },
+    )
+    assert (
+        regression_reports.resolve_head_node(
+            repository,
+            cast(Group, {"path": "ios", "language": "swift", "checks": [clean_xc]}),
+            clean_xc,
+            "ios/Tests/CheckoutTests.swift",
+            "testTotal",
+        )
+        == "testTotal"
+    )
+
+    write(repository, "src/todo_mod.py", "def v(): return 1\n")
+    base = commit(repository, "r13 base")
+    write(
+        repository,
+        PLAN,
+        plan().replace(
+            ROW, "- [ ] Pin: todo; `src/todo_mod.py` → `web/todo.test.ts::only todo`"
+        ),
+    )
+    commit(repository, "r13 plan")
+    write(repository, "web/todo.test.ts", 'test.todo("only todo");\n')
+    commit(repository, "add todo placeholder")
+    write(repository, "src/todo_mod.py", "def v(): return 2\n")
+    commit(repository, "refactor without runnable pin")
+    assert plan_tests.missing_tests(
+        repository, [("web/todo.test.ts", "only todo")]
+    ) == ["web/todo.test.ts::only todo"]
+    with pytest.raises(ValueError, match="only todo"):
+        plan_order.order_problem(repository, base)
+
+    pre_aug = (
+        '__all__ = []\n__all__ += ["RATE"]\nRATE = 1\ndef test_r(): assert RATE == 2\n'
+    )
+    head_aug = (
+        '__all__ = []\n__all__ += ["RATE"]\nRATE = 2\ndef test_r(): assert RATE == 2\n'
+    )
+    sp_aug = py_test_splice.splice_python_tests(pre_aug, head_aug, {"test_r"})
+    assert sp_aug is not None and "RATE = 1" in sp_aug and "RATE = 2" not in sp_aug
