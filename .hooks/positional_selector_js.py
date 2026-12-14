@@ -285,8 +285,6 @@ def _is_ui_dollar_rhs(
     if rhs_start < 0:
         return False
     head = comment_blanked[rhs_start : rhs_start + 120]
-    if WDIO_SESSION_RHS.match(head):
-        return True
     if req := REQUIRE_CALL.match(head):
         return bool(
             UI_DOLLAR_MODULES.match(_read_quoted(text, rhs_start + req.end() - 1))
@@ -372,16 +370,11 @@ def _parse_object_entry(
         if IDENT_AT.fullmatch(raw_key)
         else ""
     )
-    if (
-        key
-        and (
-            val := _eval_rhs_value(
-                masked, comment_blanked, (_skip_ws(masked, colon + 1), pos), values
-            )
+    if key:
+        value = _eval_rhs_value(
+            masked, comment_blanked, (_skip_ws(masked, colon + 1), pos), values
         )
-        is not None
-    ):
-        props[key] = val
+        props[key] = "unknown" if value is None else value
 
 
 def _parse_object_props(
