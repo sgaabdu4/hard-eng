@@ -513,7 +513,7 @@ def test_an_update_refuses_to_replace_a_local_file_git_does_not_track(
     assert update_runner.apply_update(target) == 0
     result = (target / update_runner.RESULT_FILE).read_text()
     assert ".mcp.json" in result and "ready on" not in result
-    assert "move or rename them, then rerun setup to retry: curl " in result
+    assert "move or rename the rest, then rerun setup to retry: curl " in result
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
     assert (target / ".mcp.json").read_text() == PRIVATE_MCP
     assert update_runner.apply_update(target) == 0
@@ -581,8 +581,11 @@ def test_a_setup_rerun_refuses_to_replace_a_local_file_git_does_not_track(
     monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     update_runner.record_result(target, update_runner.failed_update("old refusal"))
     written = (".agents/mcp_config.json", ".codex/config.toml")
-    with pytest.raises(ValueError, match="does not track: " + ", ".join(written)):
+    with pytest.raises(
+        ValueError, match="does not track: " + ", ".join(written)
+    ) as refusal:
         update_runner.locked_update(target, repair=True)
+    assert "commit the ones to share, move or rename the rest" in str(refusal.value)
     recorded = (target / update_runner.RESULT_FILE).read_text()
     assert written[0] in recorded and "old refusal" not in recorded
     assert not git(target, "branch", "--list", update_runner.UPDATE_BRANCH)
