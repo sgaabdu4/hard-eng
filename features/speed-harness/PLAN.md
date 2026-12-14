@@ -67,7 +67,7 @@ Single source: Shard weights stay in `hard-eng.shard-times.json`; per-file resul
 
 ## Decisions + authorization
 
-Blockers: Starting failures to repair first, in a separate baseline-repair plan: (1) `tool-pins` exits 1 on develop `94476739e`: biome, fallow, mise, skylos and uv trail their newest stable release; (2) a local `check --static` timed out in `security` at 600 s (the Semgrep ticket finds the cause). Which builder owns this repair?
+Blockers: Starting failures to repair first, in a separate baseline-repair plan: (1) `tool-pins` exits 1 on develop `94476739e`: biome, fallow, mise, skylos and uv trail their newest stable release; (2) a local `check --static` timed out in `security` at 600 s (the Semgrep ticket finds the cause). Owner: builder `dabb3e8d`, assigned in the coordinator review of 14 Dec 2026. Part A moves the stale pins in a version-only PR into develop. Part B reproduces the local `security` timeout once and records the gate time and whether Semgrep reused base results: a full-scan timeout moves slice 7 to the front as the repair step; a pass well under 600 s with reuse is recorded as load-only and closes item (2). The plan stays Draft until Part A merges and Part B is settled.
 Handoff: Clarification
 Authority: Pending — plan only, from the coordinator's brief of 14 Dec 2026; no build, no PR, no push.
 
