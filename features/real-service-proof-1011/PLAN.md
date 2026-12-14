@@ -1,6 +1,6 @@
 # A Real service Passed line needs a record of the run
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -45,8 +45,7 @@ Decision: only a `Real service: Passed` line that differs from the plan at the b
 Decision: a run by hand writes no record. In a project with a test project file the user cannot skip the run, so the run goes through the command; the rule text drops "or by hand" and names the command.
 Decision: `ship ready` on GitLab does not call `resolve_scope`, so it does not read the records; a project on GitLab still gets the refusal from `check --plan-stage Complete`.
 Decision: #1011 stays open (`Refs #1011`): the reproduction line is refused by the Complete check and `ship ready`, but comment items 1 and 4 are Later rows.
-Handoff: Approval
-Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator's go of 14 Dec: "yes, build #1011 at this size (plan 6972ba3ec). All four choices stand"
 Hosts: the command and the check run the same in every host; CI skips the check.
 
 ## Acceptance + steps
