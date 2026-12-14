@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from test_browser import Site, session
+from test_browser import Site
 from test_ui_loading_browser import (
     BONES,
     FETCH_ROWS,
@@ -21,6 +21,7 @@ from test_ui_loading_browser import (
     state_script,
     write_site,
 )
+from ui_capture import shared_session
 
 FIRST_VISIT = (
     "<script>if (!sessionStorage.getItem('seen')) {"
@@ -47,10 +48,11 @@ def test_a_numeric_wait_longer_than_the_state_limit_is_unreached() -> None:
 def capture_record(
     tmp_path: Path, browser: ModuleType, arguments: list[str], name: str
 ) -> dict[str, object]:
-    """The 1280 record of a one-width capture, after its exit code matches its findings."""
-    code = browser.browser_command(
-        tmp_path, ["capture", *arguments, "--session", session()]
-    )
+    """The 1280 record of a one-width capture in the worker's shared browser, after its exit code matches its findings."""
+    with shared_session(browser) as shared:
+        code = browser.browser_command(
+            tmp_path, ["capture", *arguments, "--session", shared]
+        )
     record = json.loads((tmp_path / f".hard-eng/browser/{name}-1280.json").read_text())
     assert code == (1 if record["findings"] else 0)
     return record
