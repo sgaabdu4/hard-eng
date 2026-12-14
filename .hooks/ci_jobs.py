@@ -188,9 +188,9 @@ def language_groups(
             result.append(group)
         elif only:
             folder, gpath = PurePosixPath(group["path"]), group["path"]
-            ancestors = [c for c, p in selected if folder in p.parents]
-            roles = {"lockfiles"} if ancestors else set()
-            if any(gpath in links.get(c, ()) for c in ancestors):
+            anc = [c for c, p in selected if folder in p.parents]
+            roles = {"lockfiles"} if anc else set()
+            if group.get("language") and any(gpath in links.get(c, ()) for c in anc):
                 roles.add("generated")
             if installs := [g for g in group["checks"] if g.get("role") in roles]:
                 result.append({**group, "checks": installs})

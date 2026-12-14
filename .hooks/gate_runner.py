@@ -743,6 +743,7 @@ def check(
                 ),
                 gate,
                 shard,
+                config["packages"],
             )
             timeout = timeout or gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(

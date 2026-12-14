@@ -339,13 +339,22 @@ def _same_bytes(first: Path, second: Path) -> bool:
     return False
 
 
-def _legacy_match(target: Path, name: str, roots: set[Path]) -> Path | None:
+def _is_legacy_candidate(target: Path, name: str, linked: bool) -> bool:
+    if target.is_symlink():
+        dest = target.readlink()
+        return dest.is_absolute() and dest.as_posix().endswith(f"/{name}")
+    return linked and target.is_file()
+
+
+def _legacy_match(
+    target: Path, name: str, roots: set[Path], linked: bool
+) -> Path | None:
     if target.is_symlink():
         dest = target.readlink()
         return (
             dest if dest.is_absolute() and dest in {r / name for r in roots} else None
         )
-    if target.is_file():
+    if linked and target.is_file():
         return next((r / name for r in roots if _same_bytes(r / name, target)), None)
     return None
 
@@ -357,17 +366,18 @@ def _strip_legacy_dart_files(
     cache: list[set[Path]],
 ) -> dict[str, Path]:
     linked = os.path.isfile(f"{root}/.git")
-    if linked:
-        out = git(checkout, "ls-files", "-z", "--others", "--", "*.dart")
-        names = [n for n in out.split("\0") if n]
-    else:
-        names = [
+    raw = (
+        [
             n
-            for n, c in wanted
-            if c
-            and n.endswith(".dart")
-            and ((p := checkout / n).is_symlink() or p.is_file())
+            for n in git(checkout, "ls-files", "-z", "--others", "--", "*.dart").split(
+                "\0"
+            )
+            if n
         ]
+        if linked
+        else [n for n, c in wanted if c and n.endswith(".dart")]
+    )
+    names = [n for n in raw if _is_legacy_candidate(checkout / n, n, linked)]
     if not names:
         return {}
     main_roots = _main_roots(root, cache) if linked else set()
@@ -375,7 +385,7 @@ def _strip_legacy_dart_files(
     matched = {
         name: src
         for name in names
-        if (src := _legacy_match(checkout / name, name, roots)) is not None
+        if (src := _legacy_match(checkout / name, name, roots, linked)) is not None
     }
     if not matched:
         return {}

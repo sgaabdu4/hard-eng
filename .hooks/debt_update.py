@@ -292,8 +292,6 @@ def update_run(
 
 
 def _order_kept(kept: list[Group], links: dict[str, set[str]]) -> list[Group]:
-    from process_group import INSTALL_ROLES
-
     ordered: list[Group] = []
     seen: set[int] = set()
     visiting: set[int] = set()
@@ -309,13 +307,11 @@ def _order_kept(kept: list[Group], links: dict[str, set[str]]) -> list[Group]:
             if other_idx == idx:
                 continue
             other_path = other["path"]
-            is_dep = other_path in deps
-            is_ancestor_install = (
-                PurePosixPath(other_path) in folder.parents
-                and path not in links.get(other_path, ())
-                and any(g.get("role") in INSTALL_ROLES for g in other["checks"])
-            )
-            if is_dep or is_ancestor_install:
+            if (
+                other_path in deps
+                and PurePosixPath(other_path) in folder.parents
+                and any(g.get("role") == "generated" for g in other["checks"])
+            ):
                 visit(other_idx)
         visiting.remove(idx)
         seen.add(idx)
