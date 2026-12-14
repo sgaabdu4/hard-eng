@@ -233,11 +233,15 @@ def refuse_untracked_overlap(
         from hook_chain import SETUP_COMMAND
         from update_runner import remember_failure, update_attempt
 
+        step = (
+            "move or rename them"
+            if parents.intersection(found)
+            else "commit the ones to share, move or rename the rest"
+        )
         error = ValueError(
             "The update would replace local files that Git does not track: "
             + ", ".join(found)
-            + "; commit the ones to share, move or rename the rest, "
-            + f"then rerun setup to retry: {SETUP_COMMAND}"
+            + f"; {step}, then rerun setup to retry: {SETUP_COMMAND}"
         )
         if not repair:
             remember_failure(root, update_attempt(tip, revision), error)
