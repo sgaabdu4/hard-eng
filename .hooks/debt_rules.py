@@ -307,6 +307,55 @@ def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
         return rule_lines(tree, None)
 
 
+def env_blocking_finding(hit: str) -> bool:
+    """True when an HE-ENV-CONFIG line must be fixed on a companion env branch rather than carried from base."""
+    from env_config import ENV_DIR
+
+    return hit.startswith(
+        (f"{ENV_DIR}/", f"{ENV_DIR}:", "hard-eng.gates.json:")
+    ) or never_recorded("HE-ENV-CONFIG", hit)
+
+
+def clean_env_fix(
+    root: Path, base: str, record: Record, *, check_disk: bool = True
+) -> bool:
+    """Whether a companion pre-debt env branch carries only pre-existing non-blocking base HE-ENV-CONFIG findings."""
+    recorded = record.rules.get("HE-ENV-CONFIG")
+    if recorded and any(env_blocking_finding(hit) for hit in recorded):
+        return False
+    if not check_disk:
+        return True
+    from debt_change import committed_names
+    from env_config import companion_env_findings, env_json_files
+
+    changed_env = set(env_json_files(sorted(committed_names(root, base))))
+    compared = companion_env_findings(
+        root,
+        base,
+        changed_env,
+        has_recorded=bool(recorded),
+        blocking=env_blocking_finding,
+    )
+    if compared is None:
+        return False
+    live, base_hits, live_hardcoded, base_hardcoded = compared
+    if not live and not recorded:
+        return True
+    allowed = [hit for hit in base_hits if not env_blocking_finding(hit)]
+    if Counter(live) - Counter(allowed) or Counter(live_hardcoded) - Counter(
+        base_hardcoded
+    ):
+        return False
+    if not recorded:
+        return True
+    recorded_counts = Counter(rule_form(line) for line in recorded.elements())
+    allowed_counts: Counter[str] = Counter()
+    for hit in allowed:
+        line, count, _ = old_count(hit, {})
+        allowed_counts[rule_form(line)] += count
+    return not (recorded_counts - allowed_counts)
+
+
 def ordered_findings(
     lines: list[str], directory: Path, from_root: bool = False
 ) -> list[str]:

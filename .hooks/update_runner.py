@@ -617,12 +617,28 @@ def repair_checkout(root: Path, previous: str) -> str:
         changes[GATES_FILE] = (
             None if waits == (root / GATES_FILE).read_text() else waits
         )
+    from ci_mise_cache import is_caller_permission_migration
+
+    def _checkout_writable(name: str, content: str) -> bool:
+        target = root / name
+        if name == GATES_FILE or (not target.exists() and not target.is_symlink()):
+            return True
+        return (
+            update.is_sibling_workflow(name)
+            and target.is_file()
+            and not target.is_symlink()
+            and update.contained(root, target)
+            and is_caller_permission_migration(
+                target.read_text(errors="replace"), content
+            )
+        )
+
     written = {
         name: content
         for name, content in sorted(changes.items())
         if content is not None
         and not update.maybe_installed(name)
-        and (name == GATES_FILE or not (root / name).exists())
+        and _checkout_writable(name, content)
     }
     for name, content in written.items():
         update.replace_file(root / name, content.encode())

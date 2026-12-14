@@ -939,12 +939,25 @@ def installed_update_paths(root: Path, base: str) -> set[str]:
     return proven_installed(root, base, found[2], *found[:2])
 
 
+def is_sibling_workflow(name: str) -> bool:
+    return (
+        name.startswith(".github/workflows/")
+        and "/" not in name[18:]
+        and name.endswith((".yml", ".yaml"))
+        and not maybe_installed(name)
+    )
+
+
 def proven_installed(
     root: Path, base: str, names: set[str], revision: str, previous: str
 ) -> set[str]:
-    """The installed paths among these names, when the verified release installs them exactly."""
-    installed = {name for name in names if maybe_installed(name)}
-    return update_wrote(root, base, installed, (revision, previous))
+    """The installed paths and exact migrated caller workflows among these names."""
+    chosen = {n for n in names if maybe_installed(n)}
+    if siblings := [n for n in names - chosen if is_sibling_workflow(n)]:
+        from ci_mise_cache import migrated_callers
+
+        chosen |= migrated_callers(root, base, siblings)
+    return update_wrote(root, base, chosen, (revision, previous))
 
 
 def update_wrote(

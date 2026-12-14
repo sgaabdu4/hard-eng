@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from env_config_names import ENV_DIR, PRODUCTION
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from env_config_scan import HardcodedMatch, SourceScan
     from env_config_values import FlatEnv
     from gate_config import JsonValue
 
@@ -627,29 +630,68 @@ def sentry_notice(root: Path, ci_texts: dict[str, str]) -> str | None:
     return None
 
 
-def _scan_env_config(
+class _EnvScanState(NamedTuple):
+    live: list[str]
+    all_names: list[str]
+    all_texts: dict[str, str]
+    declared: list[str] | None
+    deployed: dict[str, str]
+    required: list[str]
+    dotenv_state: tuple[list[str], list[str]]
+    stack_hits: list[str]
+    source: SourceScan
+
+
+def _empty_env_state(
+    findings: list[str],
+    all_names: list[str],
+    all_texts: dict[str, str],
+    declared: list[str] | None,
+    deployed: dict[str, str],
+) -> _EnvScanState:
+    from env_config_scan import EMPTY_SOURCE_SCAN
+
+    return _EnvScanState(
+        findings,
+        all_names,
+        all_texts,
+        declared,
+        deployed,
+        [],
+        ([], []),
+        [],
+        EMPTY_SOURCE_SCAN,
+    )
+
+
+def _scan_env_state(
     root: Path,
     names: list[str] | None,
     texts: dict[str, str] | None,
     stack: bool,
     tracked: set[str] | None,
-) -> list[str]:
-    from env_config_dotenv import dotenv_findings, tracked_git_paths
-    from env_config_scan import scan_source_findings
+) -> _EnvScanState:
+    from env_config_dotenv import dotenv_scan_state, tracked_git_paths
+    from env_config_scan import (
+        SourceScan,
+        collect_source_facts,
+        evaluate_source_facts,
+        extract_hardcoded_targets,
+    )
     from whole_project import listed_names, text_files
 
     all_names = listed_names(root) if names is None else names
     all_texts = text_files(root, all_names) if texts is None else texts
     active, declared, owners, early = activation_state(root, all_names)
     if early:
-        return early
+        return _empty_env_state(early, all_names, all_texts, declared, {})
     if stack and tracked is None:
         tracked = tracked_git_paths(root)
     deployed: dict[str, str] = (
         deploy_environments(all_texts, tracked=tracked) if stack else {}
     )
     if not active and not deployed:
-        return []
+        return _empty_env_state([], all_names, all_texts, declared, deployed)
     required, staging = required_environments(root, declared)
     required.extend(env for env in sorted(deployed) if env not in required)
     findings: list[str] = []
@@ -667,15 +709,104 @@ def _scan_env_config(
         | set(parsed)
         | {PurePosixPath(p).stem.lower() for p in env_json_files(all_names)}
     )
-    findings.extend(
-        dotenv_findings(root, all_names, dotenv_envs, tracked_paths=tracked)
+    dotenv_hits, dotenv_fixed, dotenv_candidates = dotenv_scan_state(
+        root, all_names, dotenv_envs, tracked_paths=tracked
     )
-    findings.extend(scan_source_findings(root, all_names, all_texts, parsed, owners))
+    findings.extend(dotenv_hits)
+    source_facts = collect_source_facts(root, all_names, all_texts, owners)
+    live_targets = extract_hardcoded_targets(parsed)
+    source_hits, hardcoded = evaluate_source_facts(
+        source_facts, all_texts, live_targets
+    )
+    findings.extend(source_hits)
+    stack_hits: list[str] = []
     if stack:
         from local_stack import local_stack_findings
 
-        findings.extend(local_stack_findings(all_names, all_texts))
-    return findings
+        stack_hits = local_stack_findings(all_names, all_texts)
+        findings.extend(stack_hits)
+    return _EnvScanState(
+        findings,
+        all_names,
+        all_texts,
+        declared,
+        deployed,
+        required,
+        (dotenv_fixed, dotenv_candidates),
+        stack_hits,
+        SourceScan(source_facts, live_targets, source_hits, hardcoded),
+    )
+
+
+def _cached_env_state(
+    root: Path,
+    names: list[str] | None = None,
+    texts: dict[str, str] | None = None,
+    tracked: set[str] | None = None,
+) -> _EnvScanState:
+    from project_files import keep
+
+    return keep(
+        "references",
+        ("env_config_state", str(root)),
+        lambda: _scan_env_state(root, names, texts, True, tracked),
+    )
+
+
+def companion_env_findings(
+    root: Path,
+    base: str,
+    changed_env: set[str],
+    *,
+    has_recorded: bool,
+    blocking: Callable[[str], bool],
+) -> tuple[list[str], list[str], list[HardcodedMatch], list[HardcodedMatch]] | None:
+    """Return `(live, base_hits, live_hardcoded, base_hardcoded)` for a companion pre-debt env branch, or `None` when blocked or inactive on `base`."""
+    state = _cached_env_state(root)
+    dotenv_fixed, dotenv_candidates = state.dotenv_state
+    if any(blocking(hit) for hit in state.live):
+        return None
+    base_already_active = state.declared is not None or bool(state.deployed)
+    if not state.live and not has_recorded and base_already_active:
+        return [], [], [], []
+    from project_files import keep
+
+    def compute_base() -> tuple[bool, list[str], list[HardcodedMatch]]:
+        from env_config_values import load_base_envs
+
+        paths = sorted(set(env_json_files(state.all_names)) | changed_env)
+        present, base_parsed = load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
+        if not (present or base_already_active):
+            return False, [], []
+        if not state.live:
+            return True, [], []
+        from env_config_dotenv import variant_findings
+        from env_config_scan import evaluate_source_facts, extract_hardcoded_targets
+
+        base_dotenv_envs = sorted(
+            set(state.required)
+            | set(base_parsed)
+            | {PurePosixPath(p).stem.lower() for p in present}
+        )
+        hits = [*dotenv_fixed, *variant_findings(dotenv_candidates, base_dotenv_envs)]
+        base_targets = extract_hardcoded_targets(base_parsed)
+        source_hits, base_hardcoded = (
+            (state.source.hits, state.source.hardcoded)
+            if base_targets == state.source.targets
+            else evaluate_source_facts(
+                state.source.facts, state.all_texts, base_targets
+            )
+        )
+        hits.extend(source_hits)
+        hits.extend(state.stack_hits)
+        return True, hits, base_hardcoded
+
+    base_active, base_hits, base_hardcoded = keep(
+        "references", ("base_companion_findings", str(root), base), compute_base
+    )
+    if not base_active:
+        return None
+    return state.live, base_hits, state.source.hardcoded, base_hardcoded
 
 
 def env_config_findings(
@@ -688,14 +819,8 @@ def env_config_findings(
 ) -> list[str]:
     """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
     if not stack:
-        return _scan_env_config(root, names, texts, False, tracked)
-    from project_files import keep
-
-    return keep(
-        "references",
-        ("env_config_findings", str(root)),
-        lambda: _scan_env_config(root, names, texts, True, tracked),
-    )
+        return _scan_env_state(root, names, texts, False, tracked)[0]
+    return _cached_env_state(root, names, texts, tracked)[0]
 
 
 def _is_config_path(name: str) -> bool:

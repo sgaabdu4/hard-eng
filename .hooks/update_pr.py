@@ -252,47 +252,25 @@ def merged_update(root: Path, tip: str) -> bool:
     return ahead == ["0"] or landed(root, tip, branch)
 
 
-LOAD_CHECK = """
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-import debt
-from gate_config import load_groups
-try:
-    load_groups(Path(sys.argv[2]))
-    debt.load(Path(sys.argv[2]))
-except (OSError, ValueError, TypeError, KeyError) as error:
-    sys.exit(str(error))
-"""
+def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
+    """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale first-record env debt."""
+    from debt_update import load_tip
 
-
-def load_refusal(tree: Path) -> str | None:
-    from tool_setup import yaml_python
-
-    result = subprocess.run(
-        yaml_python("-I", "-c", LOAD_CHECK, str(tree / ".hooks"), str(tree)),
-        cwd=tree,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    if result.returncode:
-        shown = result.stderr.strip()
-        if shown.startswith("Traceback"):
-            shown = shown.splitlines()[-1]
-        return shown or f"exit {result.returncode}"
-    return None
-
-
-def tip_refusal(root: Path) -> tuple[str | None, str | None]:
-    """The new release's load refusal on the update branch tip, and its debt file text (empty when absent)."""
-    with candidate_worktree(root, f"refs/heads/{UPDATE_BRANCH}") as tip:
+    branch = f"refs/heads/{UPDATE_BRANCH}"
+    with candidate_worktree(root, branch) as tip:
         mark = tip / DEBT_FILE
         text = (
             mark.read_text(encoding="utf-8", errors="replace") if mark.is_file() else ""
         )
-        return load_refusal(tip), text
+        stale_args = (
+            (root, branch, base)
+            if text
+            and not text.startswith(WAITING_HEAD)
+            and git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None
+            else None
+        )
+        refusal, stale = load_tip(tip, stale_args)
+        return refusal, text, stale
 
 
 def fix_steps(root: Path) -> str:
@@ -702,47 +680,39 @@ def scan_update(root: Path, branch: str, timeout: float) -> bool:
     return True
 
 
-def record_waiting(
-    root: Path, base: str | None = None, text: str | None = None
-) -> bool:
+def record_waiting(root: Path, text: str | None = None, *, stale: bool = False) -> bool:
     """Scan with the new release when the update branch holds the waiting mark or a stale first-record env debt, and commit the record; False leaves the branch as it was."""
-    from debt_update import stale_env_record
-
     branch = f"refs/heads/{UPDATE_BRANCH}"
     if text is None:
-        shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
-        text = "" if shown is None else "\n".join(shown)
-    if not text or not (
-        text.startswith(WAITING_HEAD)
-        or (base is not None and stale_env_record(root, branch, text, base))
-    ):
+        text = "\n".join(git_lines(root, "show", f"{branch}:{DEBT_FILE}") or [])
+    waiting = text.startswith(WAITING_HEAD)
+    if not text or not (waiting or stale):
         return True
-    tip = (git_lines(root, "rev-parse", branch) or [""])[0]
-    generated = SOURCE_FILE in (
-        git_lines(root, "diff-tree", "--no-commit-id", "--name-only", "-r", tip) or []
-    )
-    folding = ["--amend", "--no-edit"] if generated else ["-m", RECORD_SUBJECT]
-    found = branch_worktree(root)
-    worktree = found if found is not None and found.is_dir() else None
+    worktree = found if (found := branch_worktree(root)) and found.is_dir() else None
     if worktree is not None and git_lines(worktree, "status", "--porcelain") != []:
         print(
             f"{worktree} holds uncommitted changes on {UPDATE_BRANCH}, so the old findings were not "
             f"recorded and {UPDATE_BRANCH} was not pushed. Commit or remove them, then run `{UPDATE_COMMAND}` again."
         )
         return False
+    tip = (git_lines(root, "rev-parse", branch) or [""])[0]
+    files = (
+        git_lines(root, "diff-tree", "--no-commit-id", "--name-only", "-r", tip) or []
+    )
+    folding = (
+        ["--amend", "--no-edit"] if SOURCE_FILE in files else ["-m", RECORD_SUBJECT]
+    )
     ctx = nullcontext(worktree) if worktree else candidate_worktree(root, branch)
     with ctx as tree:
         if not scan_update(tree, UPDATE_BRANCH, UPDATE_SCAN_SECONDS):
             return False
+        if not git_lines(tree, "status", "--porcelain", "--", DEBT_FILE):
+            return not waiting
         subprocess.run(["git", "add", "-A", "--", DEBT_FILE], cwd=tree, check=True)
-        done = subprocess.run(
-            ["git", "commit", "--quiet", *folding, "--only", "--", DEBT_FILE],
-            cwd=tree,
-            check=False,
-        )
-        if done.returncode:
+        cmd = ["git", "commit", "--quiet", *folding, "--only", "--", DEBT_FILE]
+        if code := subprocess.run(cmd, cwd=tree, check=False).returncode:
             print(
-                f"The commit of the recorded {DEBT_FILE} failed (exit {done.returncode}); {UPDATE_BRANCH} was not pushed."
+                f"The commit of the recorded {DEBT_FILE} failed (exit {code}); {UPDATE_BRANCH} was not pushed."
             )
             return False
         folded = (git_lines(tree, "rev-parse", "HEAD") or [""])[0]
@@ -758,14 +728,16 @@ def record_waiting(
 
 
 def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
-    refusal, debt_text = tip_refusal(root) if check_tip else (None, None)
+    refusal, debt_text, stale = (
+        tip_refusal(root, base) if check_tip else (None, None, False)
+    )
     if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
         return None, False
-    if debt_text != "" and not record_waiting(root, base, debt_text):
+    if debt_text != "" and not record_waiting(root, debt_text, stale=stale):
         return None, False
     return replaceable_remote(root, base)
 

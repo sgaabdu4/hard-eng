@@ -1,6 +1,8 @@
 """Which change may add or carry the debt record: an install or update, alone or beside other work, a dependency bump, and the first record that a release PR brings."""
 
+import builtins
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -33,6 +35,11 @@ from test_debt_schedule import (
     worked,
 )
 from test_debt_update import answers
+from test_update_pr_refusal import (
+    assert_stale_tip_edges,
+    env_debt,
+    install_candidate_hooks,
+)
 from test_updates import select_release
 
 __all__ = ["project"]
@@ -425,28 +432,8 @@ def _predebt_env_update(project: Path) -> tuple[str, str, str, str]:
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
     commit(project, "Update Hard Eng")
-    envs = project / "environments"
-    envs.mkdir()
-    local_text = (
-        json.dumps({"sentry": {"dsn": None, "environment": "local"}}, indent=2) + "\n"
-    )
-    prod_text = (
-        json.dumps(
-            {
-                "sentry": {
-                    "dsn": "https://abc123@o1.ingest.sentry.io/42",
-                    "environment": "production",
-                }
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    (envs / "local.json").write_text(local_text)
-    (envs / "production.json").write_text(prod_text)
-    plan = project / "features/env-fix/PLAN.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    _write_env_plan(project)
+    prod_text = (project / "environments/production.json").read_text()
     env_tip = commit(
         project, "Add clean environment configs and plan for HE-ENV-CONFIG"
     )
@@ -573,59 +560,66 @@ def _assert_non_env_companion_refused(
     assert ALONE in capsys.readouterr().out
 
 
+def _write_env_plan(
+    project: Path,
+    local_text: str = '{"sentry": {"dsn": null, "environment": "local"}}\n',
+    prod_text: str = '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n',
+) -> None:
+    envs = project / "environments"
+    envs.mkdir(exist_ok=True)
+    (envs / "local.json").write_text(local_text)
+    (envs / "production.json").write_text(prod_text)
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+
+
 def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import update_runner
+
     _setup_deploy_predebt(project)
+    (project / ".gitignore").write_text("build/\n")
+    repo_root = Path(__file__).resolve().parents[1]
+    for doc in ("PRODUCT.md", "DESIGN.md"):
+        shutil.copyfile(repo_root / doc, project / doc)
     commit(project, "deploy config before debt")
     add_origin(project)
     git(project, "fetch", "-q", "origin")
     git(project, "switch", "-qc", "hard-eng/update")
     updated(project)
-    stale: dict[str, object] = {
-        "version": 1,
-        "schedules": [{"total": 3, "prs": 0}],
-        "gates": {},
-        "rules": {
-            MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2},
+    install_candidate_hooks(project)
+    gi_hit = (
+        ".gitignore:N does not ignore .env.local and .env.*.local (root and nested); "
+        "add `.env.local` and `.env.*.local` to .gitignore"
+    )
+    marker_hits = {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}
+    stale = env_debt(
+        {
+            MARKER: marker_hits,
             "HE-ENV-CONFIG": {
-                "environments/production.json:N is missing; create non-secret config": 1
+                gi_hit: 1,
+                "environments/production.json:N is missing; create non-secret config": 1,
             },
-        },
-    }
+        }
+    )
     (project / debt.DEBT_FILE).write_text(json.dumps(stale))
     commit(project, "Update Hard Eng")
-    envs = project / "environments"
-    envs.mkdir()
-    (envs / "local.json").write_text(
-        '{"sentry": {"dsn": null, "environment": "local"}}\n'
-    )
-    (envs / "production.json").write_text(
-        '{"sentry": {"dsn": "https://abc@o1.ingest.sentry.io/42", "environment": "production"}}\n'
-    )
-    plan = project / "features/env-fix/PLAN.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    _write_env_plan(project)
     commit(project, "Fix environment configs")
+    git(project, "switch", "-q", "main")
     seen: list[Path] = []
+    refreshed = env_debt({MARKER: marker_hits, "HE-ENV-CONFIG": {gi_hit: 1}})
 
     def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
         seen.append(tree)
-        refreshed: dict[str, object] = {
-            "version": 1,
-            "schedules": [{"total": 2, "prs": 0}],
-            "gates": {},
-            "rules": {MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}},
-        }
         (tree / debt.DEBT_FILE).write_text(json.dumps(refreshed))
         return True
 
-    import update_runner
-
-    stale_spy = mock.Mock(wraps=debt_update.stale_env_record)
-    monkeypatch.setattr(debt_update, "stale_env_record", stale_spy)
+    old_local = mock.Mock(return_value=True)
+    monkeypatch.setattr(debt_update, "stale_env_record", old_local)
     monkeypatch.setattr(update_pr, "scan_update", fake_scan)
-    monkeypatch.setattr(update_pr, "tip_refusal", mock.Mock(return_value=(None, None)))
     monkeypatch.setattr(
         update_runner,
         "update_base",
@@ -635,17 +629,15 @@ def test_update_pr_retry_refreshes_stale_env_debt_after_companion_fix(
         update_pr, "replaceable_remote", mock.Mock(return_value=("", False))
     )
     assert update_pr.push_lease(project, "main", True) == ("", False)
-    assert len(seen) == 1
-    assert stale_spy.call_count == 1
-    assert (
-        "HE-ENV-CONFIG"
-        not in json.loads(
-            git(project, "show", "refs/heads/hard-eng/update:hard-eng.debt.json")
-        )["rules"]
-    )
+    assert len(seen) == 1 and old_local.call_count == 0
+    assert json.loads(
+        git(project, "show", "refs/heads/hard-eng/update:hard-eng.debt.json")
+    )["rules"]["HE-ENV-CONFIG"] == {gi_hit: 1}
     assert update_pr.push_lease(project, "main", True) == ("", False)
-    assert len(seen) == 1
-    assert stale_spy.call_count == 2
+    assert len(seen) == 1 and old_local.call_count == 0
+    assert update_pr.record_waiting(project, stale=True) is True
+    assert len(seen) == 2
+    assert_stale_tip_edges(project, stale, gi_hit, monkeypatch)
 
 
 def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
@@ -723,3 +715,250 @@ def test_first_record_update_allows_only_clean_env_json_fixes(
     (project / debt.DEBT_FILE).write_text(saved)
     _assert_first_record_refusals(project, main, saved, clean_prod, monkeypatch)
     _assert_non_env_companion_refused(project, main, env_tip, recorded_tip, capsys)
+
+
+def _brownfield_appwrite_base(project: Path, *, appwrite: bool = True) -> None:
+    (project / ".gitignore").write_text("build/\n")
+    if appwrite:
+        (project / "appwrite.config.json").write_text(
+            json.dumps(
+                {"projectId": "proj-1", "functions": [{"path": "functions/api"}]}
+            )
+            + "\n"
+        )
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "shipping": default_policy(),
+                "shared": [LINT["checks"][0]],
+                "packages": [],
+            }
+        )
+    )
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+
+
+def _assert_companion_refused(
+    project: Path, main: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+    rules = debt_rules.rule_lines(project, main)
+    forged = debt.Record({"./lint": debt.Counter({"a.py:N:N: F1 bad": 1})}, rules, [])
+    forged.schedules = [(forged.lines(), 0)]
+    (project / debt.DEBT_FILE).write_text(forged.text())
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main, full=True)
+
+
+def test_companion_env_fix_allows_untouched_base_env_debt(project: Path) -> None:
+    _brownfield_appwrite_base(project)
+    (project / "functions/api/lib").mkdir(parents=True)
+    (project / "functions/api/lib/main.dart").write_text(
+        "import 'dart:io';\nString x() => Platform.environment['API_URL'] ?? '';\n"
+    )
+    (project / "README.md").write_text("# App\n")
+    (project / ".github/workflows").mkdir(parents=True)
+    (project / ".github/workflows/ci.yml").write_text(
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo ok\n"
+    )
+    main = commit(project, "brownfield base with untouched env-config debt")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    local_clean = '{"sentry": {"dsn": null, "environment": "local"}, "flag": 1}\n'
+    prod_clean = (
+        '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", '
+        '"environment": "production"}, "flag": 2}\n'
+    )
+    _write_env_plan(project, local_clean, prod_clean)
+    commit(project, "Add clean environment configs and plan")
+    live = env_config.env_config_findings(project)
+    assert live and any(hit.startswith(".gitignore:") for hit in live)
+    assert not any(
+        hit.startswith(("environments/", "environments:", "hard-eng.gates.json:"))
+        or debt_rules.never_recorded("HE-ENV-CONFIG", hit)
+        for hit in live
+    )
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
+    git(project, "add", debt.DEBT_FILE)
+    commit(project, "Record first debt keeping untouched-base HE-ENV-CONFIG lines")
+    saved = (project / debt.DEBT_FILE).read_text()
+    assert len(json.loads(saved)["rules"]["HE-ENV-CONFIG"]) >= 4
+    add_origin(project)
+    git(project, "fetch", "-q", "origin")
+    assert (
+        debt_update.stale_env_record(
+            project, project, "hard-eng/update", debt.parse(json.loads(saved)), "main"
+        )
+        is False
+    )
+    for full in (False, True):
+        debt.require_shrink(project, main, full=full)
+    assert (
+        debt_update.judge_update(project, main, ([LINT], [LINT]), ({"./lint"}, FOUND))
+        == 0
+    )
+    _assert_blocking_env_refusals(project, main, saved, prod_clean)
+
+
+def _assert_blocking_env_refusals(
+    project: Path, main: str, saved: str, prod_clean: str
+) -> None:
+    prod_file = project / "environments/production.json"
+    prod_file.write_text(prod_clean.replace('"flag": 2', '"flag": "x"'))
+    assert any(
+        hit.startswith("environments:")
+        for hit in env_config.env_config_findings(project)
+    )
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main, full=True)
+    prod_file.write_text(prod_clean)
+    for bad_hit in (
+        "environments:N is a symlink; keep environment configs as regular files",
+        "environments/production.json:N leaves placeholder value at api.url",
+        "hard-eng.gates.json: shipping.environments must be a list",
+        f"appwrite.config.json:N {env_config.DEPLOYS} production",
+    ):
+        broken = json.loads(saved)
+        broken["rules"]["HE-ENV-CONFIG"][bad_hit] = 1
+        broken["schedules"] = [{"total": broken["schedules"][0]["total"] + 1, "prs": 0}]
+        (project / debt.DEBT_FILE).write_text(json.dumps(broken))
+        with pytest.raises(ValueError, match=ALONE):
+            debt.require_shrink(project, main, full=False)
+    (project / debt.DEBT_FILE).write_text(saved)
+    bad_gates = json.loads((project / "hard-eng.gates.json").read_text())
+    bad_gates["shipping"]["environments"] = "production"
+    (project / "hard-eng.gates.json").write_text(json.dumps(bad_gates))
+    with pytest.raises(ValueError, match=ALONE):
+        debt.require_shrink(project, main, full=True)
+
+
+def _assert_single_pass_companion(
+    project: Path, main: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import env_config_dotenv
+    import env_config_scan
+
+    gen_spy = mock.Mock(wraps=env_config_scan.generated_sources)
+    dot_spy = mock.Mock(wraps=env_config_dotenv._collect_dotenv_entries)
+    lit_files: list[str] = []
+    real_lits = env_config_scan.string_literals
+
+    def count_lits(name: str, text: str) -> list[tuple[int, str]]:
+        lit_files.append(name)
+        return real_lits(name, text)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(env_config_scan, "generated_sources", gen_spy)
+        patched.setattr(env_config_dotenv, "_collect_dotenv_entries", dot_spy)
+        patched.setattr(env_config_scan, "string_literals", count_lits)
+        debt.require_shrink(project, main, full=True)
+    assert gen_spy.call_count == 1
+    assert dot_spy.call_count == 1
+    assert lit_files and len(lit_files) == len(set(lit_files))
+
+
+def test_companion_env_fix_refuses_new_hardcoded_source_finding(
+    project: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _brownfield_appwrite_base(project)
+    (project / "src").mkdir()
+    (project / "src/client.ts").write_text(
+        'export const APIS = ["https://legacy.example.com", "https://failover.example.com"];\n'
+    )
+    (project / "src/config.ts").write_text("export const A = process.env.A;\n")
+    (project / "src/env.ts").write_text("export const B = process.env.B;\n")
+    (project / ".env.staging").write_text("PUBLIC_FLAG=1\n")
+    (project / ".env.legacy").write_text("PUBLIC_LEGACY=1\n")
+    (project / ".env.qa").write_text("PUBLIC_QA=1\n")
+    envs = project / "environments"
+    envs.mkdir()
+    (envs / "local.json").write_text(
+        '{"sentry": {"dsn": null, "environment": "local"}, "apiUrl": "http://localhost:3000"}\n'
+    )
+    (envs / "production.json").write_text(
+        '{"sentry": {"dsn": "https://sentry.io/organizations/acme/projects/app/", '
+        '"environment": "production"}, "apiUrl": "https://legacy.example.com"}\n'
+    )
+    (envs / "prod_backup.json").write_text('{"apiUrl": "https://legacy.example.com"}\n')
+    (envs / "legacy.json").write_bytes(b'{"note": "caf\xe9"}\n')
+    main = commit(project, "brownfield base with pre-existing env debt")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    dsn = (
+        '{"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}'
+    )
+    (envs / "production.json").write_text(
+        f'{{"sentry": {dsn}, "apiUrl": "https://legacy.example.com"}}\n'
+    )
+    (envs / "prod_backup.json").unlink()
+    (envs / "legacy.json").write_text(
+        '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/43", "environment": "legacy"}, '
+        '"apiUrl": "https://old-legacy.example.com"}\n'
+    )
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+    dsn_tip = commit(project, "Add Sentry DSNs keeping existing apiUrl and legacy env")
+    live_dsn = env_config.env_config_findings(project)
+    assert any("src/client.ts:1 hard-codes apiUrl" in hit for hit in live_dsn)
+    assert any("multiple config files" in hit for hit in live_dsn)
+    assert any(".env.staging:1 stores environment config" in hit for hit in live_dsn)
+    assert any(".env.legacy:1 stores environment config" in hit for hit in live_dsn)
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 0
+    _assert_single_pass_companion(project, main, monkeypatch)
+    (envs / "production.json").write_text(
+        f'{{"sentry": {dsn}, "apiUrl": "https://failover.example.com"}}\n'
+    )
+    commit(project, "Switch apiUrl to failover literal on same line 1")
+    _assert_companion_refused(project, main, capsys)
+    git(project, "reset", "--hard", "-q", dsn_tip)
+    (envs / "qa.json").write_text(
+        '{"sentry": {"dsn": "https://def456@o1.ingest.sentry.io/99", "environment": "qa"}, '
+        '"apiUrl": "https://qa.example.com"}\n'
+    )
+    commit(project, "Add qa.json with valid DSN activating tracked .env.qa")
+    qa_live = env_config.env_config_findings(project)
+    assert not any(debt_rules.env_blocking_finding(hit) for hit in qa_live)
+    assert any(".env.qa:1 stores environment config" in hit for hit in qa_live)
+    assert debt.record(project, [LINT], {"./lint"}, FOUND, update=True) == 1
+    assert ALONE in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("clean_gi", [True, False])
+def test_companion_env_fix_refuses_inactive_base_activation(
+    project: Path, capsys: pytest.CaptureFixture[str], clean_gi: bool
+) -> None:
+    _brownfield_appwrite_base(project, appwrite=False)
+    if clean_gi:
+        (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    else:
+        (project / "src").mkdir()
+        (project / "src/a.ts").write_text("export const X = process.env.X;\n")
+    main = commit(project, "inactive base with no deploy or env files")
+    assert env_config.env_config_findings(project) == []
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    _write_env_plan(project)
+    commit(project, "Activate HE-ENV-CONFIG for the first time beside update")
+    _assert_companion_refused(project, main, capsys)
+
+
+def test_quick_check_skips_debt_update_import_without_env_debt(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _, _, _ = _predebt_env_update(project)
+    spy = mock.Mock(wraps=builtins.__import__)
+    monkeypatch.setattr(builtins, "__import__", spy)
+    debt.require_shrink(project, main, full=False)
+    imported = {call.args[0] for call in spy.call_args_list if call.args}
+    assert not ({"debt_update", "debt_rules"} & imported)

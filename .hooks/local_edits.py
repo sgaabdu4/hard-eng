@@ -297,7 +297,7 @@ DART_PLUGIN_KEY_RE = (
     r"(^[[:space:]]+|plugins:[[:space:]]*\{[^}]*)"
     r"(flutter_skill_lints|riverpod_lint)[[:space:]]*:"
 )
-WORKFLOW_MIGRATION_RE = r"hard-eng-tools/"
+WORKFLOW_MIGRATION_RE = r"hard-eng-tools/|\./\.github/workflows/hard-eng\.yml"
 
 
 def _grep_revision(

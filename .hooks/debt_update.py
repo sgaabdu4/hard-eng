@@ -566,23 +566,52 @@ def judge_update(
     return 0
 
 
-def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
-    """True when a pre-debt update branch holds a stale recorded `HE-ENV-CONFIG` entry alongside committed `environments/<name>.json` fixes."""
-    import json
+STALE_MARK = "hard-eng:stale-env-record"
+LOAD_CHECK = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import debt
+from gate_config import load_groups
+try:
+    load_groups(Path(sys.argv[2]))
+    record = debt.load_record(Path(sys.argv[2]))
+except (OSError, ValueError, TypeError, KeyError) as error:
+    sys.exit(str(error))
+if len(sys.argv) > 3:
+    from debt_update import stale_env_record
+    if stale_env_record(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], record, sys.argv[5]):
+        print({STALE_MARK!r})
+"""
 
-    from debt import parse
 
-    if '"HE-ENV-CONFIG"' not in text:
-        return False
-    try:
-        record = parse(json.loads(text))
-    except (ValueError, KeyError, TypeError):
-        return False
-    if (
-        "HE-ENV-CONFIG" not in record.rules
-        or git_file(root, f"origin/{base}", DEBT_FILE) is not None
-    ):
-        return False
+def load_tip(
+    tree: Path, stale: tuple[Path, str, str] | None = None
+) -> tuple[str | None, bool]:
+    """Run the candidate release's load check, plus its `stale_env_record` when `stale` (`root, branch, base`) is given."""
+    from tool_setup import yaml_python
+
+    extra = [str(stale[0]), stale[1], stale[2]] if stale else []
+    result = subprocess.run(
+        yaml_python("-I", "-c", LOAD_CHECK, str(tree / ".hooks"), str(tree), *extra),
+        cwd=tree,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    if result.returncode:
+        shown = result.stderr.strip()
+        if shown.startswith("Traceback"):
+            shown = shown.splitlines()[-1]
+        return shown or f"exit {result.returncode}", False
+    return None, bool(stale) and STALE_MARK in result.stdout.splitlines()
+
+
+def stale_env_record(
+    tree: Path, root: Path, branch: str, record: Record, base: str
+) -> bool:
+    """True when a pre-debt update branch's recorded HE-ENV-CONFIG lines differ from live non-blocking findings or still hold a blocking entry beside committed `environments/<name>.json` fixes."""
     from env_config import env_json_files
     from plans import _git_output
 
@@ -597,7 +626,21 @@ def stale_env_record(root: Path, branch: str, text: str, base: str) -> bool:
         )
     except subprocess.CalledProcessError:
         return False
-    return bool(env_json_files(diff.splitlines()))
+    if not env_json_files(diff.splitlines()):
+        return False
+    from debt_rules import env_blocking_finding, old_count, rule_form
+    from env_config import env_config_findings
+
+    recorded = record.rules.get("HE-ENV-CONFIG", Counter())
+    if any(env_blocking_finding(hit) for hit in recorded):
+        return True
+    live: Counter[str] = Counter()
+    for hit in env_config_findings(tree):
+        if not env_blocking_finding(hit):
+            line, count, _ = old_count(hit, {})
+            live[rule_form(line)] += count
+    saved = Counter(rule_form(line) for line in recorded.elements())
+    return saved != live
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:

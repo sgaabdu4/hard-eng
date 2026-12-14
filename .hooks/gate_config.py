@@ -465,7 +465,7 @@ def changed_packages(
     )
     if isinstance(narrowed, str):
         return narrowed
-    if narrowed == set(by_path) or names - other != installed_update_paths(root, base):
+    if narrowed == set(by_path) or (names - other) - installed_update_paths(root, base):
         return selected
     print(
         "Hard Eng update in this change matches its verified release; checking the "

@@ -689,14 +689,14 @@ def first_record_kind(root: Path, base: str) -> str:
     return keep("references", ("first_record_kind", str(root), base), classify)
 
 
-def _clean_env_fix(root: Path, record: Record, *, check_disk: bool = True) -> bool:
-    if "HE-ENV-CONFIG" in record.rules:
-        return False
-    if not check_disk:
+def _clean_env_fix(
+    root: Path, base: str, record: Record, *, check_disk: bool = True
+) -> bool:
+    if not record.rules.get("HE-ENV-CONFIG") and not check_disk:
         return True
-    from env_config import env_config_findings
+    from debt_rules import clean_env_fix
 
-    return not env_config_findings(root)
+    return clean_env_fix(root, base, record, check_disk=check_disk)
 
 
 def first_record_update(root: Path, base: str) -> bool:
@@ -765,7 +765,7 @@ def beside_other_work(
     if not git_file(root, base, SOURCE_FILE):
         return False
     kind = first_record_kind(root, base)
-    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, new))
+    return kind != "sole" and not (kind == "env" and _clean_env_fix(root, base, new))
 
 
 def new_file_problems(
@@ -779,7 +779,7 @@ def new_file_problems(
         clean_env = (
             kind == "env"
             and not current.pending
-            and _clean_env_fix(root, current, check_disk=full)
+            and _clean_env_fix(root, base, current, check_disk=full)
         )
         if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
             return []
@@ -891,16 +891,16 @@ def deleted_path_edits(
     name = r"[\w./@+-]"
     hit = re.compile(rf"(?:(?<!{name})|(?<=\\n))(['\"`]?)(?:{paths})\1(?!{name})")
 
-    def dropped(old: str | None, new: str | None) -> bool:
+    def dropped(path: str) -> bool:
+        try:
+            old, new = git_file(root, base, path), git_file(root, "HEAD", path)
+        except UnicodeDecodeError:
+            return False
         if old is None or new is None or len(new) >= len(old):
             return False
         return only_drops(old, new, {m.start(): m.end() for m in hit.finditer(old)})
 
-    return {
-        f
-        for f in own - gone
-        if dropped(git_file(root, base, f), git_file(root, "HEAD", f))
-    }
+    return {f for f in own - gone if dropped(f)}
 
 
 def joiner_stops(text: str, at: int) -> list[int]:

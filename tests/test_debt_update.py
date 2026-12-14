@@ -56,8 +56,8 @@ def answers(value: bool) -> Callable[..., bool]:
     return answer
 
 
-def marked_tip(_root: Path) -> tuple[str | None, str | None]:
-    return None, None
+def marked_tip(_root: Path, _base: str) -> tuple[str | None, str | None, bool]:
+    return None, None, False
 
 
 def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
