@@ -8,7 +8,6 @@ import math
 import os
 import re
 import shlex
-import subprocess
 import sys
 import urllib.parse as urlparse
 from argparse import Namespace
@@ -39,20 +38,6 @@ FILE_ISSUES_IF = "always() && steps.validate.outcome == 'success'"
 FILE_ISSUES_STEP_RE = re.compile(
     r"(?m)^\s*python3\s+\.hooks/hard-eng\.py\s+nightly-e2e\s+file-issues(?:\s|$)"
 )
-CLOSES_ISSUE_RE = re.compile(
-    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
-)
-PLAN_CLOSES_RE = re.compile(
-    r"(?im)^(?:\s*[-*]\s+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b"
-)
-NEGATED_CLOSE_RE = re.compile(
-    r"(?i)(?:\b(?:not|never|no|without|don['’]t|doesn['’]t|didn['’]t|won['’]t|cannot|can['’]t)\b[^.;:!?\n,(—–]*$|\b(?:partially|partly|partial|incomplete(?:ly)?|towards?)\s+$)"
-)
-TRAILING_PARTIAL_RE = re.compile(
-    r"(?i)^\s*(?:[([\-—–,:]+\s*)?(?:partially|partly|partial|incomplete(?:ly)?|unfinished|wip|not\s+(?:yet\s+)?(?:complete|done|fixed|finished|resolved))\b"
-)
-REVERT_COMMIT_RE = re.compile(r"(?im)^This reverts commit ([0-9a-f]{7,40})\b\.?$")
-REVERT_SUBJ_PREFIX_RE = re.compile(r'^Revert\s+"(?:\\.|[^"])*"\s*')
 REPORT_TOKENS = (CORS_REPORT_PATH, SUITE_REPORT_PATH, "HARD_ENG_NIGHTLY_FINDINGS")
 SCRUB_PIPE = (
     'python3 -c \'import pathlib, sys; sys.path.insert(0, ".hooks"); '
@@ -730,84 +715,6 @@ def workflow_command(
         return 1
     print(f"{cfg['workflow']}: valid.")
     return 0
-
-
-def strip_code_fences(text: str) -> str:
-    """Remove Markdown fenced code blocks and blockquote lines before scanning declarations."""
-    out: list[str] = []
-    fence = ""
-    for line in text.splitlines():
-        s = line.lstrip()
-        if fence:
-            if s.startswith(fence):
-                fence = ""
-            continue
-        if s.startswith(("```", "~~~")):
-            fence = s[:3]
-            continue
-        if not s.startswith(">"):
-            out.append(line)
-    return "\n".join(out)
-
-
-def _operative_closes(text: str, *, line_start: bool = False) -> set[int]:
-    pat = PLAN_CLOSES_RE if line_start else CLOSES_ISSUE_RE
-    return {
-        int(m.group(1))
-        for line in strip_code_fences(text).splitlines()
-        for m in pat.finditer(line)
-        if not NEGATED_CLOSE_RE.search(line[: m.start()])
-        and not TRAILING_PARTIAL_RE.search(line[m.end() :])
-    }
-
-
-def _commit_deltas_for(
-    msg: str, commit_deltas: Mapping[str, list[tuple[int, set[int]]]]
-) -> list[tuple[int, set[int]]]:
-    if targets := REVERT_COMMIT_RE.findall(msg):
-        deltas = [
-            (-sign, nums)
-            for target in targets
-            for sha, prev in commit_deltas.items()
-            if sha.startswith(target)
-            for sign, nums in prev
-        ]
-        lines = msg.splitlines()
-        subj = REVERT_SUBJ_PREFIX_RE.sub("", lines[0].lstrip())
-        body = "\n".join(
-            [subj, *(ln for ln in lines[1:] if not REVERT_COMMIT_RE.match(ln))]
-        )
-        if own := _operative_closes(body):
-            deltas.append((1, own))
-        return deltas
-    return [(1, _operative_closes(msg))]
-
-
-def branch_closing_issues(root: Path, base: str, texts: Sequence[str]) -> set[int]:
-    """Collect operative non-reverted closing issue numbers from branch commits and plans."""
-    counts: dict[int, int] = {}
-    commit_deltas: dict[str, list[tuple[int, set[int]]]] = {}
-    if base and base != "HEAD":
-        cmd = ["git", "log", "--reverse", "--format=%x1e%H%n%B", f"{base}..HEAD"]
-        done = subprocess.run(
-            cmd, cwd=root, capture_output=True, text=True, errors="replace", check=False
-        )
-        if done.returncode == 0:
-            for chunk in done.stdout.split("\x1e"):
-                if "\n" not in chunk:
-                    continue
-                sha, msg = chunk.split("\n", 1)
-                if not (sha := sha.strip()) or not (msg := msg.strip()):
-                    continue
-                deltas = _commit_deltas_for(msg, commit_deltas)
-                commit_deltas[sha] = deltas
-                for sign, nums in deltas:
-                    for n in nums:
-                        counts[n] = max(0, counts.get(n, 0) + sign)
-    closed = {n for n, c in counts.items() if c > 0}
-    for text in texts:
-        closed.update(_operative_closes(text, line_start=True))
-    return closed
 
 
 def _load_json_list(path: Path, key: str, flag: str) -> list[object]:

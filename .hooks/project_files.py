@@ -194,10 +194,10 @@ def check_nightly_plan(
     stage: str,
     changed: Sequence[str] | set[str] = (),
 ) -> None:
-    if nightly_config_for(root) is not None:
-        from nightly_e2e import check_nightly_repair
+    if (cfg := nightly_config_for(root)) is not None:
+        from nightly_e2e_repair import check_nightly_repair
 
-        check_nightly_repair(root, applicable, base, stage, changed)
+        check_nightly_repair(root, cfg, applicable, base, stage, changed)
 
 
 def installed_paths(root: Path) -> list[str]:
