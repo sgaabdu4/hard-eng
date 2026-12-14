@@ -123,6 +123,10 @@ def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -
         )
         == []
     )
+    for read in (f"cat {lm}", f"sed -n '1,400p' {SOURCE / lm}"):
+        assert rule_files_read(
+            [Action("command", read, True, "", lm_text)], SOURCE
+        ) == [lm]
     assert (
         rule_files_read(
             [
