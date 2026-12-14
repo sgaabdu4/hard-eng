@@ -789,8 +789,17 @@ def remote_ref(name: str) -> str:
 
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
-    specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
-    git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    names = (base, *others)
+    specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in names]
+    try:
+        git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    except ShippingError:
+        # Another worktree can win the lock on a shared tracking ref with the same commit.
+        for name in names:
+            ref = remote_ref(name)
+            held = git(root, "for-each-ref", "--format=%(refname) %(objectname)", ref)
+            if f"{ref} {_remote_sha(root, name, remote_url)}" not in held.splitlines():
+                raise
     return remote_ref(base)
 
 
