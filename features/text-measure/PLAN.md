@@ -60,7 +60,7 @@ Authority: Autonomous — the coordinator's rulings of 14 Dec 2026 in this sessi
 ## Baseline + execution
 
 Result: Passed
-Evidence: `check --quick --plan-stage Draft` on develop 94476739e with this plan: exit 0, every gate passed. Reach probe (no repo change): the planned measure over the 60 latest merged PR bodies of this repo refused 11 bodies, 15 sentences of 21 to 31 words and no paragraph over 4 sentences. Each was read: all are real sentences over 20 words; none came from a form line, a path, a version, a list or a table.
+Evidence: `check --quick --plan-stage Draft` on develop 94476739e with this plan: exit 0, every gate passed. Reach probe (no repo change), run again after review round 2 with the built `_prose_problems`: over the 60 latest merged PR bodies of this repo it refuses 14 bodies, 16 sentences of 21 to 38 words and 1 paragraph of 5 sentences. Each was read in full: all are real long sentences or a real 5-sentence paragraph; none came from a form line, a closing line, a path, a version, a list, a table or code. Labels other than the three form labels, such as `Open:` or `Not in this PR:`, are now measured, and each such hit was a real long sentence.
 Execution: one builder, this session, from the newest develop, which now holds #1277 (its `_body_problem` in `pr_create_check.py` has two branches, `local_body_problems` and `body_problems`; the write-path measure covers both). Order: the 21-word failing test (run red on unchanged develop), the move commit, the measure in the write paths, the other tests, then the rule text (trim `requirements.md` first); each code-defect review runs through `challenge`.
 
 ## Risks + recovery
