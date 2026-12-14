@@ -790,12 +790,11 @@ def remote_ref(name: str) -> str:
 
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
-    names = (base, *others)
-    specs = [f"+refs/heads/{name}:{remote_ref(name)}" for name in names]
+    specs = [f"+refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
     try:
         git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
     except ShippingError:
-        for name in names:
+        for name in (base, *others):
             held = git(root, "for-each-ref", TRACKED, remote_ref(name))
             tip = git(root, "ls-remote", "--heads", remote_url, f"refs/heads/{name}")
             if tip.strip() not in held.splitlines():
