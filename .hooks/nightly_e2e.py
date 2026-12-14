@@ -76,6 +76,7 @@ JSON_SECRET_KEY = (
     r"recipient(?:[_-]?name)?|(?:full|first|last)[_-]?name|"
     r"(?:street|shipping|billing)[_-]?address)"
 )
+HEADER_TAIL = r"[ \t]*:[^\r\n]*(?:\r?\n[ \t]*-[ \t][^\r\n]*)*"
 JSON_DQ_VAL = r'(?:\\.|[^"\\\r\n])*'
 JSON_SQ_VAL = r"(?:\\.|[^'\\\r\n])*"
 ESC_JSON_BODY = r'(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n]|[^"\\\r\n])*'
@@ -146,7 +147,7 @@ def _build_json_scrub_subs() -> tuple[tuple[re.Pattern[str], str], ...]:
 JSON_SCRUB_SUBS = _build_json_scrub_subs()
 SECRET_PATS = (
     re.compile(r"""(?i)\b[a-z][a-z0-9+.-]*://[^:/@\s'"]+:[^/@\s'"]+@[^\s'"><)\]]+"""),
-    re.compile(rf"(?i)\b{JSON_SECRET_KEY}[ \t]*:[^\r\n]*"),
+    re.compile(rf"(?i)\b{JSON_SECRET_KEY}{HEADER_TAIL}"),
     re.compile(r"(?i)\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(
         secret_text.SECRET_WEBHOOK_URL_RE.pattern.removeprefix("^"), re.IGNORECASE

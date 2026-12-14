@@ -412,3 +412,14 @@ def test_empty_secret_header_keeps_the_next_line() -> None:
 
     cleaned = scrub_text("GET /api HTTP/1.1\nX-API-Key:\nAccept: */*\n")
     assert "Accept: */*" in cleaned
+
+
+def test_yaml_list_cookie_header_values_are_scrubbed() -> None:
+    from nightly_e2e import scrub_text
+
+    cleaned = scrub_text(
+        "set-cookie:\n- sid=staging-key-7f3a9c\n- theme=dark\nAccept: */*\n"
+    )
+    assert "staging-key-7f3a9c" not in cleaned
+    assert "theme=dark" not in cleaned
+    assert "Accept: */*" in cleaned
