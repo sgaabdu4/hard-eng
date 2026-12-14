@@ -228,23 +228,26 @@ def _plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
         return node
     kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
     name = node.partition("[")[0]
-    classes = [
-        item.name
-        for item in body
-        if isinstance(item, ast.ClassDef)
-        and (
-            item.name.startswith("Test")
-            or any(ast.unparse(base).endswith("TestCase") for base in item.bases)
-        )
-        and any(isinstance(f, kinds) and f.name == name for f in item.body)
+    classes = [c for c in body if isinstance(c, ast.ClassDef)]
+    declaring = [
+        c
+        for c in classes
+        if any(isinstance(f, kinds) and f.name == name for f in c.body)
+    ]
+    collected = [
+        c.name
+        for c in declaring
+        if c.name.startswith("Test")
+        or any(ast.unparse(base).endswith("TestCase") for base in c.bases)
     ]
     plain = any(isinstance(item, kinds) and item.name == name for item in body)
-    parents = {
-        ast.unparse(b) for c in body if isinstance(c, ast.ClassDef) for b in c.bases
-    }
-    if len(classes) + plain > 1 or parents & set(classes):
-        return None
-    return f"{classes[0]}::{node}" if classes else node
+    parents = {ast.unparse(base) for c in classes for base in c.bases}
+    if not declaring:
+        return node
+    if plain and not collected:
+        return node
+    one = len(declaring) == 1 and collected and not plain
+    return f"{collected[0]}::{node}" if one and collected[0] not in parents else None
 
 
 def _pick_owner(

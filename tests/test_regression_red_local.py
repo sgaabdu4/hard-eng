@@ -169,3 +169,13 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
         regression_red._plan_node(tmp_path, group, "tests/test_bill.py", "test_sum")
         is None
     )
+    write(
+        tmp_path,
+        "tests/test_checks.py",
+        "import unittest\n\nclass BillCase(unittest.TestCase): ...\n\n"
+        "class BillChecks(BillCase):\n    def test_total(self) -> None: ...\n",
+    )
+    assert (
+        regression_red._plan_node(tmp_path, group, "tests/test_checks.py", "test_total")
+        is None
+    )
