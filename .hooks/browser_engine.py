@@ -110,12 +110,14 @@ def native_target() -> NativeTarget | None:
     return None
 
 
-def _usable_binary(path: Path) -> bool:
+def _nonempty_file(path: Path) -> bool:
     try:
-        if not path.is_file() or path.stat().st_size <= 0:
-            return False
+        return path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
+
+
+def _ensure_executable(path: Path) -> bool:
     if sys.platform == "win32":
         return True
     if not os.access(path, os.X_OK):
@@ -170,31 +172,42 @@ def _package_root(tool: Path) -> Path | None:
     return _shim_package_root(tool)
 
 
-def resolve_native_browser(tool: str) -> str:
-    """Resolve an agent-browser PATH entry directly to its native platform binary, or return tool unchanged."""
+def _native_candidates(pkg: Path, target: NativeTarget) -> Iterable[Path]:
+    for name in target.candidates:
+        yield pkg / "bin" / name
+    for directory in (pkg, *pkg.parents):
+        if directory.name == "node_modules":
+            continue
+        yield directory / "node_modules" / target.package_name / "bin" / target.file
+
+
+def _resolve_native(tool: str, store: Path | None = None) -> str:
     target = native_target()
     pkg = _package_root(Path(tool))
     if target is None or pkg is None:
         return tool
-    for name in target.candidates:
-        candidate = pkg / "bin" / name
-        if _usable_binary(candidate):
-            return str(candidate)
-    for directory in (pkg, *pkg.parents):
-        if directory.name == "node_modules":
+    if store is not None and not pkg.resolve().is_relative_to(store):
+        raise FileNotFoundError(f"native binary outside tool store: {pkg}")
+    for candidate in _native_candidates(pkg, target):
+        if not _nonempty_file(candidate):
             continue
-        candidate = (
-            directory / "node_modules" / target.package_name / "bin" / target.file
-        )
-        if _usable_binary(candidate):
+        if store is not None and not candidate.resolve().is_relative_to(store):
+            raise FileNotFoundError(f"native binary outside tool store: {candidate}")
+        if _ensure_executable(candidate):
             return str(candidate)
     return tool
 
 
+def resolve_native_browser(tool: str) -> str:
+    """Resolve an agent-browser PATH entry directly to its native platform binary, or return tool unchanged."""
+    return _resolve_native(tool)
+
+
 def native_browser_within(tool: str, store: Path) -> str:
     """Resolve tool to its native binary inside store; fail when lookup escapes store."""
-    candidate = resolve_native_browser(tool)
-    if not Path(candidate).resolve().is_relative_to(store):
+    resolved_store = store.resolve()
+    candidate = _resolve_native(tool, resolved_store)
+    if not Path(candidate).resolve().is_relative_to(resolved_store):
         raise FileNotFoundError(f"native binary outside tool store: {candidate}")
     return candidate
 
@@ -388,32 +401,20 @@ def _version_key(name: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in parts)
 
 
-def _managed_tool_stores(markers: Path) -> tuple[Path, ...]:
-    stores = [markers.resolve()]
-    for key in ("MISE_DATA_DIR", "HARD_ENG_NATIVE_DATA_DIR"):
-        if value := os.environ.get(key, "").strip():
-            stores.append(Path(value).resolve())
-    return tuple(stores)
-
-
 def _tool_version_folder(tool: str, markers: Path) -> Path | None:
     if not tool:
         return None
-    from tool_setup import TOOL_VERSIONS
+    from tool_setup import TOOL_VERSIONS, native_data_dir
 
     expected = TOOL_VERSIONS["agent-browser"]
+    version = (
+        native_data_dir(markers).resolve() / "installs/npm-agent-browser" / expected
+    )
     path = Path(tool).resolve()
-    stores = _managed_tool_stores(markers)
-    for parent in path.parents:
-        if (
-            parent.name == expected
-            and parent.parent.name == "npm-agent-browser"
-            and parent.parent.parent.name == "installs"
-            and path.relative_to(parent).parts[0] in {"bin", "node_modules"}
-            and any(parent.is_relative_to(store) for store in stores)
-        ):
-            return parent
-    return None
+    if not path.is_relative_to(version):
+        return None
+    parts = path.relative_to(version).parts
+    return version if parts and parts[0] in {"bin", "node_modules"} else None
 
 
 def remove_old_browsers(

@@ -411,7 +411,9 @@ def test_no_task_images_means_no_image_listing(tmp_path: Path) -> None:
     main = _project(tmp_path, COMPOSE_SCRIPT)
     _compose_history(main)
     docker = FakeDocker()
-    assert plan_tidy(main, "main", docker.run) == worktree_cleanup.Plan([], [])
+    assert plan_tidy(main, "main", docker.run) == worktree_cleanup.Plan(
+        [], [], (main.resolve(),)
+    )
     assert docker.calls == []
 
 
@@ -637,9 +639,18 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
     )
     stale_ns = _make_ns_dir(ns_root, "he-dead000002", age_old=True)
 
+    real_worktrees = ship_actions.worktrees
+    calls: list[Path] = []
+
+    def spy_worktrees(root: Path) -> list[dict[str, str]]:
+        calls.append(root)
+        return real_worktrees(root)
+
+    monkeypatch.setattr(ship_actions, "worktrees", spy_worktrees)
     docker = FakeDocker()
     docker.busy = [tmp_path / "elsewhere"]
     tidy(main, base, run=docker.run)
+    assert calls.count(main) == 1
     out = capsys.readouterr().out
     assert main_ns.is_dir() and stay_ns.is_dir() and locked_ns.is_dir()
     assert not task_ns.exists() and not stale_ns.exists()
@@ -660,14 +671,7 @@ def test_cleanup_sweeps_removed_worktree_and_stale_namespaces_and_keeps_staying(
     task2_ns = _make_ns_dir(
         ns_root, browser_engine.checkout_namespace(task2 / ".hard-eng/browser")
     )
-    real_worktrees = ship_actions.worktrees
-    calls: list[Path] = []
-
-    def spy_worktrees(root: Path) -> list[dict[str, str]]:
-        calls.append(root)
-        return real_worktrees(root)
-
-    monkeypatch.setattr(ship_actions, "worktrees", spy_worktrees)
+    calls.clear()
     assert worktree_cleanup.tidy_worktrees(main, base2) == 1
     assert calls.count(main) == 1
     assert not task2_ns.exists()
