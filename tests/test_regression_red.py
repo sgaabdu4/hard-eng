@@ -740,7 +740,6 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
             (True, False, None, None, True, none_late, None, False, {"./tests": False}),
             (False, True, None, None, True, none_late, None, False, {"./tests": False}),
             (False, False, "merge", None, True, none_late, None, True, empty_settled),
-            (False, False, "2", None, True, none_late, None, True, {"./tests": False}),
             (
                 False,
                 False,
@@ -824,7 +823,7 @@ def test_pre_fix_red_check_runs_only_in_full_check_and_ci(
 
         monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-        for shard in (None, "rest", "1"):
+        for shard in (None, "rest", "1", "2"):
             if shard is None:
                 monkeypatch.delenv("CI", raising=False)
             else:

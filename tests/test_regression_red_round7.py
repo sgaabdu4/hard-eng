@@ -43,7 +43,7 @@ def test_r7_gate_passed_record_and_marker_split_ownership(
     write(repository, "pkg.py", "def tax(x):\n    return x\n")
     commit(repository, "fix")
 
-    monkeypatch.setattr(gate_schedule, "PASSED_TESTS", set(), raising=False)
+    monkeypatch.setattr(gate_schedule, "PASSED_TESTS", [], raising=False)
     called: list[str] = []
 
     def fake_run_group(*_args: object) -> list[str]:
@@ -393,6 +393,7 @@ def test_r7_shell_pytest_and_no_partial(
 def test_r7_bun_xcode_swift_and_cocoapods(tmp_path: Path) -> None:
     import regression_commands
     import regression_red
+    import regression_swift
 
     root, work = tmp_path / "r7b", tmp_path / "w7b"
     for d in (root, work):
@@ -450,7 +451,7 @@ def test_r7_bun_xcode_swift_and_cocoapods(tmp_path: Path) -> None:
     )
     (work / "App.xcodeproj/project.pbxproj").write_text(base_pbx)
     (root / "App.xcodeproj/project.pbxproj").write_text(head_pbx)
-    regression_commands.sync_xcode_test_sources(
+    regression_swift.sync_xcode_test_sources(
         root, work, {"RunnerTests/Fixtures/Fixture.swift"}, set()
     )
     synced = (work / "App.xcodeproj/project.pbxproj").read_text()

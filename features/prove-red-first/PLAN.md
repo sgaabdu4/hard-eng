@@ -21,7 +21,7 @@ Deliverables: None
 - #1106 Mechanism 2, pre-fix red run on parent of first fix commit in temporary worktree: In scope — A Regression test that passes on the code before the fix fails in full check and CI with the exact message
 - #1106 Mechanism 2, test that fails before and passes after passes: In scope — A Regression test that fails on the pre-fix tree and passes at HEAD passes and removes its temporary worktree
 - #1106 Mechanism 2, single-test commands for pytest, Bun, Flutter, and Swift built by the runner: In scope — The runner builds single-test commands for pytest, Bun, Flutter/Dart, and Swift without altering gate commands
-- #1106 Mechanism 2, full check and CI only with zero Stop, pre-push, session, or guard cost: In scope — Pre-fix red check runs only in full check and CI on packages whose tests gate passed, never in Stop, pre-push, session, guard, or non-first shards
+- #1106 Mechanism 2, full check and CI only with zero Stop, pre-push, session, or guard cost: In scope — Pre-fix red check runs only in full check and CI on packages and shards whose tests gate ran and passed the test, never in Stop, pre-push, session, guard, or merge shards
 - #1106 Mechanism 3, Pin rows for refactors landing before refactor commits with no red run: In scope — A Pin row fails when its test lands with or after the first change to any file it names, passes when added earlier, and triggers no pre-fix red run
 - #1106 Tests, Pin row missing test or target file fails clearly: In scope — A Pin row without a test reference or refactored file path fails with the required row form
 
@@ -50,7 +50,7 @@ Decision: in `Pin:` and `Regression:` rows, if a named test is a class method or
 - [x] A Regression test that passes on the code before the fix fails in full check and CI with the exact message `` `<test>` passes on the code before the fix at `<commit>`; it does not reproduce the bug. `` → `tests/test_regression_red.py::test_a_regression_test_that_passes_on_the_pre_fix_tree_fails`
 - [x] A Regression test that fails on the pre-fix tree and passes at HEAD passes and removes its temporary worktree → `tests/test_regression_red.py::test_a_regression_test_that_fails_before_and_passes_after_passes`
 - [x] The runner builds single-test commands for pytest, Bun, Flutter/Dart, and Swift without altering gate commands → `tests/test_regression_red.py::test_single_test_commands_for_each_stack` and `tests/test_regression_red.py::test_a_bun_regression_test_is_checked_on_the_pre_fix_tree`
-- [x] Pre-fix red check runs only in full check and CI on packages whose tests gate passed, never in Stop, pre-push, session, guard, or non-first shards → `tests/test_regression_red.py::test_pre_fix_red_check_runs_only_in_full_check_and_ci`
+- [x] Pre-fix red check runs only in full check and CI on packages and shards whose tests gate ran and passed the test, never in Stop, pre-push, session, guard, or merge shards → `tests/test_regression_red.py::test_pre_fix_red_check_runs_only_in_full_check_and_ci`
 - [x] Static, file-length, `known_first_party`, canary, and `hook_work.py` invariants hold with `.hooks/gate_runner.py` untouched → N/A — verified by `check --base origin/develop --plan-stage Complete`, `release_canary.py` `install_new` read, and `hook_work.py --base origin/develop` on an installed project, recorded in Verification
 
 ## Baseline + execution

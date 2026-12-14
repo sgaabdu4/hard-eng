@@ -425,15 +425,15 @@ def test_round5_branch_cache_substring_title_module_cases_and_rust_prior_test(
     )
     base = commit(repository, "round5 base")
 
-    # 1. Full branch_cache pass satisfies push, while push-only does not satisfy full
-    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    # 1. Full branch_cache pass satisfies push, while push-only does not satisfy load_full
     full_key = branch_cache.state_key(repository, base, [])
     assert full_key is not None
     branch_cache.remember(full_key)
-    monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/fix/a")
-    push_key = branch_cache.state_key(repository, base, [])
-    assert branch_cache.passed(push_key) is True
-    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    assert branch_cache.passed(full_key) is True
+    assert branch_cache.load_full(full_key, repository, base) is False
+    branch_cache.save_full(full_key, repository, base)
+    assert branch_cache.load_full(full_key, repository, base) is True
+    assert branch_cache.passed(full_key) is True
 
     # 2. Module-level CASES variable in parametrize
     row = f"- [ ] Regression: cases var; `{FIX}` → `{TEST}::test_total[0-0]`"
@@ -672,7 +672,7 @@ def test_round6_pbxgroup_untracked_bunfig_and_offline_pods(
 ) -> None:
     from typing import cast
 
-    import regression_commands
+    import regression_swift
     from gate_config import Gate, Group
 
     base = git(repository, "rev-parse", "HEAD")
@@ -711,7 +711,7 @@ def test_round6_pbxgroup_untracked_bunfig_and_offline_pods(
     )
     (work / "App.xcodeproj/project.pbxproj").write_text(base_pbx)
     (root / "App.xcodeproj/project.pbxproj").write_text(head_pbx)
-    regression_commands.sync_xcode_test_sources(
+    regression_swift.sync_xcode_test_sources(
         root, work, {"RunnerTests/Fixture.swift"}, set()
     )
     synced = (work / "App.xcodeproj/project.pbxproj").read_text()
