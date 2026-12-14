@@ -464,7 +464,12 @@ def _pick_dart_seg(
             path_score = max(
                 (
                     2 + len(target.parts)
-                    if rel_posix == target or rel_posix.is_relative_to(target)
+                    if rel_posix == target
+                    or rel_posix.is_relative_to(target)
+                    or (
+                        len(rel_posix.parts) == len(target.parts)
+                        and rel_posix.match(str(target))
+                    )
                     else 0
                 )
                 for target in pos
