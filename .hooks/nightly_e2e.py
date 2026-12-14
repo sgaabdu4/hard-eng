@@ -76,7 +76,7 @@ JSON_SECRET_KEY = (
     r"recipient(?:[_-]?name)?|(?:full|first|last)[_-]?name|"
     r"(?:street|shipping|billing)[_-]?address)"
 )
-HEADER_TAIL = r"[ \t]*:(?:[ \t]*[^\s][^\r\n]*|(?:\r?\n[ \t]*-[ \t][^\r\n]*)*)"
+HEADER_TAIL = r"[ \t]*:(?:[ \t]*[^\s#][^\r\n]*|[ \t]*(?:#[^\r\n]*)?(?:\r?\n[ \t]*-[ \t][^\r\n]*)*)"
 JSON_DQ_VAL = r'(?:\\.|[^"\\\r\n])*'
 JSON_SQ_VAL = r"(?:\\.|[^'\\\r\n])*"
 ESC_JSON_BODY = r'(?:\\\\\\\\|\\\\\\"|\\\\[^"\\\r\n]|\\[^"\\\r\n]|[^"\\\r\n])*'
