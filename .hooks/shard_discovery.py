@@ -2,6 +2,7 @@
 
 import os
 import shlex
+from collections.abc import Sequence
 from fnmatch import fnmatchcase
 from glob import has_magic
 from pathlib import Path
@@ -62,12 +63,19 @@ def override_given(arguments: list[str], index: int) -> tuple[str, str] | None:
 
 def _pytest_table(path: Path) -> dict[str, object] | None:
     section = file_sections(path)
-    if path.name == "pyproject.toml":
+    if path.suffix == ".toml":
         table = section("tool.pytest") or {}
         legacy = table.get("ini_options")
         native = {key: table[key] for key in table if key != "ini_options"}
-        return native or (legacy if isinstance(legacy, dict) else None)
-    return section("tool:pytest" if path.name == "setup.cfg" else "pytest")
+        return (
+            native
+            or (legacy if isinstance(legacy, dict) else None)
+            or (None if path.name == "pyproject.toml" else section("pytest"))
+        )
+    if path.name == "setup.cfg":
+        return section("tool:pytest")
+    found = section("pytest")
+    return section("tool:pytest") if found is None and path.suffix == ".cfg" else found
 
 
 def _string_list(value: object, default: list[str]) -> list[str]:
@@ -100,6 +108,24 @@ def pytest_config(directory: Path) -> tuple[Path, str, dict[str, object]]:
                 continue
             return base, os.path.relpath(candidate, folder), found or {}
     return folder, "", {}
+
+
+def pytest_config_for_paths(
+    directory: Path, paths: Sequence[Path]
+) -> tuple[Path, str, dict[str, object]]:
+    """Pytest config resolved from the common ancestor of existing collection `paths`, or `directory`."""
+    dirs = [
+        (p if p.is_dir() else p.parent).resolve()
+        for p in paths
+        if p.exists() or p.parent.exists()
+    ]
+    start = directory
+    if dirs:
+        try:
+            start = Path(os.path.commonpath(dirs))
+        except ValueError:
+            start = directory
+    return pytest_config(start)
 
 
 def pytest_addopts(directory: Path) -> tuple[str, list[str]]:

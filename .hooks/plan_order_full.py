@@ -1,0 +1,377 @@
+"""Full-check plan/Regression/Pin commit-order enforcement and Regression candidate caching (#1106)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, NamedTuple
+
+import plan_order
+from py_test_boundaries import has_py_test, py_case_unresolvable
+from test_boundaries import (
+    TEMPLATE_SUFFIXES,
+    first_test_commit,
+    has_todo_placeholder,
+    test_only_commit,
+)
+
+if TYPE_CHECKING:
+    from plan_order import Branch, RegressionCandidate
+
+PIN_ROW = "- [ ] Pin:"
+PIN_FORM = (
+    f"that starts `{PIN_ROW}` and names, each in backticks, the test as "
+    "`<test path>::<test>` and each file that the refactor changes"
+)
+OrderedRow = tuple[str, str, str, frozenset[str]]
+OrderedRows = tuple[list[OrderedRow], bool]
+
+
+class FullJudged(NamedTuple):
+    plans: dict[str, list[tuple[str, str]]]
+    fixes: dict[str, OrderedRows]
+    pins: dict[str, OrderedRows]
+    hotfixes: dict[str, str]
+
+
+def _norm_path(raw: str) -> str:
+    return PurePosixPath(raw).as_posix()
+
+
+def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
+    if not raw or raw.startswith("/") or ".." in PurePosixPath(raw).parts:
+        return None
+    norm = _norm_path(raw)
+    return norm if (norm in changed or (root / norm).is_file()) else None
+
+
+def row_references(rest: str) -> list[tuple[str, str, str]]:
+    """Normalized `(path, leaf_name, raw_node)` for each backticked `path::...` reference on one row."""
+    by_pair: dict[tuple[str, str], list[str]] = {}
+    for token in rest.split("`")[1::2]:
+        raw_path, sep, raw_node = token.partition("::")
+        if sep and raw_path and not any(ch.isspace() for ch in raw_path):
+            leaf = raw_node.rsplit("::", 1)[-1].split("[", 1)[0]
+            by_pair.setdefault((_norm_path(raw_path), leaf), []).append(raw_node)
+    return [
+        (
+            norm := _norm_path(path),
+            leaf,
+            (by_pair.get((norm, leaf)) or [leaf]).pop(0),
+        )
+        for path, leaf in plan_order.line_references(rest)
+    ]
+
+
+def full_ordered_rows(
+    sections: dict[str, str],
+    label: str,
+    keep_file: Callable[[str], str | None] | None = None,
+) -> OrderedRows:
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized paths."""
+    found: list[OrderedRow] = []
+    bad = False
+    keep = keep_file or (lambda w: _norm_path(w) if w and not w.isspace() else None)
+    for rest in plan_order.CHECKBOX_REST.findall(
+        sections.get("Acceptance + steps", "")
+    ):
+        if not rest.strip().startswith(label):
+            continue
+        tests = row_references(rest)
+        files = frozenset(
+            norm
+            for word in rest.split("`")[1::2]
+            if "::" not in word and (norm := keep(word)) is not None
+        )
+        if not tests or not files:
+            bad = True
+            continue
+        found += [(path, leaf, node, files) for path, leaf, node in tests]
+    return found, bad
+
+
+def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows | None:
+    """Each `Pin:` row's test and refactored repository files; None when the plan has no `Pin:` row."""
+    rows, bad = full_ordered_rows(
+        sections, "Pin:", keep_file=lambda raw: _is_repo_file(root, changed, raw)
+    )
+    return (rows, bad) if rows or bad else None
+
+
+def unresolved_param_problem(
+    root: Path, plan: str, kind: str, path: str, node: str
+) -> str | None:
+    """Refusal when a Python node is dynamically parametrized or missing, or a JS/TS test is only `test.todo`/`test.skip`."""
+    head_file = root / path
+    if not head_file.is_file():
+        return None
+    if path.endswith(".py"):
+        text = head_file.read_text(errors="replace")
+        if "[" in node and py_case_unresolvable(text, node):
+            return (
+                f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
+                "that cannot be resolved from history; use static values or explicit ids"
+            )
+        if not has_py_test(text, node):
+            return f"{plan}: {kind} first — `{path}::{node}` is not defined in `{path}`"
+        return None
+    suffix = PurePosixPath(path).suffix.lower()
+    if (
+        suffix in TEMPLATE_SUFFIXES
+        and suffix != ".dart"
+        and has_todo_placeholder(head_file.read_text(errors="replace"), node)
+    ):
+        return (
+            f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo`/`test.skip` "
+            "placeholder, not a runnable test"
+        )
+    return None
+
+
+def full_plan_first(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    skip: set[str] | None = None,
+) -> list[str]:
+    """Full-mode plan-first ordering resolving grouped JS/Dart titles and full pytest nodes."""
+    added: dict[str, int] = {}
+    for path, ref in {ref for refs in plans.values() for ref in refs}:
+        leaf = ref.rsplit("::", 1)[-1].split("[", 1)[0]
+        if (
+            index := first_test_commit(branch, _norm_path(path), leaf, ref)
+        ) is not None:
+            added[f"{path}::{ref}"] = index
+    return plan_order._plan_first_problems(branch, plans, added, skip)
+
+
+def first_change(
+    branch: Branch,
+    path: str,
+    files: frozenset[str],
+    test_commits: dict[int, set[str]],
+) -> int | None:
+    """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
+    other = files - {path}
+    for index, commit in enumerate(branch.commits):
+        if not other.isdisjoint(commit.files):
+            return index
+        if path in files and path in commit.files:
+            names = test_commits.get(index)
+            if not names and not path.endswith(".rs"):
+                return index
+            if not test_only_commit(branch.root, commit.sha, path, names or set()):
+                return index
+    return None
+
+
+def _late_ordered(
+    branch: Branch,
+    plan: str,
+    row: OrderedRow,
+    tests: dict[tuple[str, str], int | None],
+    kind: str,
+) -> tuple[str | None, int | None]:
+    path, name, node, files = row
+    added = tests[(path, node)]
+    by_commit: dict[int, set[str]] = {}
+    if path in files:
+        for (where, item), idx in tests.items():
+            if where == path and idx is not None:
+                by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
+    changed_at = first_change(branch, path, files, by_commit)
+    if changed_at is None:
+        return None, None
+    if added is None:
+        return unresolved_param_problem(branch.root, plan, kind, path, node), None
+    if added < changed_at:
+        return None, changed_at if kind == "regression" else None
+    if kind == "regression" and branch.before_update(changed_at):
+        return None, None
+    action, wanted = (
+        ("fix", "failing test") if kind == "regression" else ("refactor", "pin test")
+    )
+    shown = node if node and node != name else name
+    return (
+        f"{plan}: {kind} first — `{path}::{shown}` was added in "
+        f"{branch.short(added)}, with or after the {action} in "
+        f"{branch.short(changed_at)}; commit the {wanted} first: {plan_order.REWRITE}"
+    ), None
+
+
+def row_order_problems(
+    branch: Branch, plan: str, rows: list[OrderedRow], kind: str
+) -> tuple[list[str], list[RegressionCandidate]]:
+    added = {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
+    problems: list[str] = []
+    candidates: list[RegressionCandidate] = []
+    for row in rows:
+        problem, changed_at = _late_ordered(branch, plan, row, added, kind)
+        if problem:
+            problems.append(problem)
+        elif kind == "regression" and changed_at is not None:
+            p, leaf, n, files = row
+            candidates.append(
+                plan_order.RegressionCandidate(
+                    p, leaf, n, files, branch.commits[changed_at].sha
+                )
+            )
+    return problems, candidates
+
+
+def full_regression_first(
+    branch: Branch, fixes: dict[str, OrderedRows]
+) -> tuple[list[str], list[RegressionCandidate]]:
+    problems: list[str] = []
+    candidates: list[RegressionCandidate] = []
+    for plan, (rows, bad) in fixes.items():
+        if bad or not rows:
+            if not plan_order._older_than_rule(branch, plan):
+                problems.append(
+                    f"{plan}: the Same cause line names a fix, so it needs an "
+                    f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
+                    "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
+                )
+            continue
+        found, ready = row_order_problems(branch, plan, rows, "regression")
+        problems += found
+        candidates += ready
+    return problems, candidates
+
+
+def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
+    """A Pin row names a pin test that lands before the first commit changing any file the row names."""
+    problems: list[str] = []
+    for plan, (rows, bad) in pin_rows.items():
+        if bad:
+            problems.append(f"{plan}: a Pin row needs an acceptance row {PIN_FORM}")
+            continue
+        problems += row_order_problems(branch, plan, rows, "pin")[0]
+    return problems
+
+
+def _full_judged(root: Path, changed: set[str]) -> FullJudged:
+    from plan_hotfix import is_hotfix_text
+
+    found: dict[str, list[tuple[str, str]]] = {}
+    fixes: dict[str, OrderedRows] = {}
+    pin_rows: dict[str, OrderedRows] = {}
+    hotfixes: dict[str, str] = {}
+    for path in plan_order.plan_files(root):
+        name = path.relative_to(root).as_posix()
+        text = path.read_text() if name in changed else ""
+        if plan_order.plan_status(text) is None:
+            continue
+        if is_hotfix_text(text):
+            hotfixes[name] = text
+        try:
+            sections = plan_order.plan_sections(text, allow_placeholders=True)
+        except (ValueError, KeyError):
+            found[name] = []
+            continue
+        rows = plan_order.CHECKBOX_REST.findall(sections.get("Acceptance + steps", ""))
+        found[name] = [
+            (p, node) for rest in rows for p, _, node in row_references(rest)
+        ]
+        cause = next(
+            (
+                ln.removeprefix("Same cause:").strip()
+                for ln in sections.get("Repository context", "").splitlines()
+                if ln.startswith("Same cause:")
+            ),
+            "N/A",
+        )
+        if not cause.startswith("N/A"):
+            fixes[name] = full_ordered_rows(sections, "Regression:")
+        if (
+            "Pin:" in sections.get("Acceptance + steps", "")
+            and (pinned := pins(sections, root, changed)) is not None
+        ):
+            pin_rows[name] = pinned
+    return FullJudged(found, fixes, pin_rows, hotfixes)
+
+
+def _full_order_problems(
+    branch: Branch,
+    found: FullJudged,
+    mocks: list[str],
+    patterns: list[str],
+    screens: set[str],
+) -> tuple[list[str], list[RegressionCandidate]]:
+    plan_issues = full_plan_first(branch, found.plans)
+    fix_issues, candidates = full_regression_first(branch, found.fixes)
+    pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
+    mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
+    if not (plan_issues or fix_issues or pin_issues or mock_issues):
+        return [], candidates
+    landed, unlanded = plan_order._landed(branch, found.hotfixes)
+    if unlanded is None:
+        return plan_issues + fix_issues + pin_issues + mock_issues, candidates
+    extra = plan_order.Branch(
+        branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
+    )
+    if landed and plan_issues:
+        landed_plans = {k: v for k, v in found.plans.items() if k in landed}
+        plan_issues = full_plan_first(
+            branch, found.plans, skip=landed
+        ) + full_plan_first(extra, landed_plans)
+    judged_fixes = {
+        k: v for k, v in found.fixes.items() if k not in landed or (v[0] and not v[1])
+    }
+    fix_issues, candidates = full_regression_first(extra, judged_fixes)
+    if pin_issues:
+        pin_issues = pin_first(extra, found.pins)
+    if landed and mock_issues:
+        mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, landed)
+    return plan_issues + fix_issues + pin_issues + mock_issues, candidates
+
+
+def full_order_problem(root: Path, point: str) -> None:
+    """Full-check plan/Regression/Pin commit-order enforcement and Regression candidate caching."""
+    from capture_fresh import ui_patterns
+    from plan_features import feature, screen_key
+    from project_files import KEPT
+
+    changed = plan_order.changed_files(root, point) or set()
+    found = _full_judged(root, changed)
+    if not found.plans:
+        if "references" in KEPT:
+            KEPT["references"][("regression_targets", str(root), point)] = []
+        return
+    patterns = ui_patterns(root)
+    tests = {_norm_path(p) for refs in found.plans.values() for p, _ in refs} & changed
+    screens = (
+        {name for name in changed if any(fnmatchcase(name, p) for p in patterns)}
+        if patterns
+        else set()
+    )
+    features = {name for name in changed if feature(name, root)} | {
+        name for name in screens if screen_key(name)
+    }
+    if not (tests or screens or features or found.fixes or found.pins):
+        if "references" in KEPT:
+            KEPT["references"][("regression_targets", str(root), point)] = []
+        return
+    mocks = set(found.plans) | (
+        plan_order._parents(root, found.plans) if screens or features else set()
+    )
+    ordered = {
+        name
+        for group in (found.fixes, found.pins)
+        for rows, _ in group.values()
+        for path, _, _, files in rows
+        for name in (path, *files)
+    }
+    paths = mocks | tests | screens | features | ordered
+    branch = plan_order.Branch(root, point, plan_order.read_history(root, point, paths))
+    problems, candidates = _full_order_problems(
+        branch, found, sorted(mocks), patterns, screens
+    )
+    if "references" in KEPT:
+        KEPT["references"][("regression_targets", str(root), point)] = candidates
+    if features:
+        problems += plan_order.unplanned_features(
+            branch, sorted(mocks), features, patterns
+        )
+    if problems:
+        raise ValueError("; ".join(problems))

@@ -1,5 +1,6 @@
 """Place an installed Hard Eng release in upstream history, rewrites included."""
 
+import json
 import re
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from gate_config import SOURCE_FILE
+from project_files import git_file, keep
 
 COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 
@@ -94,3 +96,50 @@ def ordered(source: Path, revision: str, previous: str) -> None:
             "rewrite); updating from its own tree.",
             file=sys.stderr,
         )
+
+
+def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
+    """The installed revision and the revision at the base, when both are commit ids."""
+
+    def read() -> tuple[str, str] | None:
+        try:
+            rev = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+            raw = git_file(root, base, SOURCE_FILE)
+            prev = None if raw is None else json.loads(raw).get("revision")
+        except (OSError, ValueError, AttributeError):
+            return None
+        ok = isinstance(rev, str) and isinstance(prev, str)
+        if ok and COMMIT_ID.fullmatch(rev) and COMMIT_ID.fullmatch(prev):
+            return rev, prev
+        return None
+
+    return keep("references", ("recorded_revisions", str(root), base), read)
+
+
+def _branch_update_point(root: Path, base: str) -> str | None:
+    from plans import default_branch_point
+
+    point = default_branch_point(root)
+    if point is None or point == base:
+        return None
+    prev = recorded_revisions(root, point)
+    return point if prev is not None and prev[0] != prev[1] else None
+
+
+def follow_up_point(root: Path, base: str) -> str | None:
+    """Return the shipping branch point when `base` keeps the same marker past an update commit."""
+    revs = recorded_revisions(root, base)
+    if revs is None or revs[0] != revs[1]:
+        return None
+    return _branch_update_point(root, base)
+
+
+def update_candidate(root: Path, base: str) -> tuple[str, bool] | None:
+    """Return `(target, follow_up)` when `base` or a follow-up shipping branch point moved the Hard Eng marker, else None."""
+    revs = recorded_revisions(root, base)
+    if revs is None:
+        return None
+    if revs[0] != revs[1]:
+        return base, False
+    point = _branch_update_point(root, base)
+    return None if point is None else (point, True)

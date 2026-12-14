@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import debt
+import debt_change
 import debt_update
 import gate_config
 import pytest
@@ -16,8 +17,23 @@ import ship_actions
 import update
 import update_pr
 import update_runner
-from conftest import WORKFLOW_TEMPLATE, add_origin, commit, git, remove_application
-from test_debt_schedule import scheduled
+from conftest import (
+    WORKFLOW_TEMPLATE,
+    add_origin,
+    commit,
+    default_policy,
+    git,
+    remove_application,
+)
+from gate_config import Group
+from test_debt_schedule import MARKER, project, scheduled
+
+__all__ = ["project"]
+
+ENV_LINT: Group = {
+    "path": ".",
+    "checks": [{"name": "lint", "role": "lint", "command": ["ruff"]}],
+}
 from test_update_pr import (
     BRANCH,
     FakeGh,
@@ -756,14 +772,229 @@ def assert_stale_tip_edges(
         commit(project, msg)
         git(project, "switch", "-q", "main")
         assert update_pr.tip_refusal(project, "main")[2] is True
-    git(project, "switch", "-q", "hard-eng/update")
-    (project / ".hooks/debt_update.py").write_text(
-        "def stale_env_record(*_a):\n    raise AssertionError('ran on base with debt')\n"
-    )
-    commit(project, "guard stale_env_record against existing-debt base")
     git(project, "switch", "-q", "main")
     (project / debt.DEBT_FILE).write_text(json.dumps(stale))
     base_with_debt = commit(project, "base already holds debt record")
     git(project, "update-ref", "refs/remotes/origin/main", base_with_debt)
     refusal, _, is_stale = update_pr.tip_refusal(project, "main")
+    assert refusal is None and is_stale is True
+    git(project, "switch", "-q", "hard-eng/update")
+    (project / ".hooks/debt_update.py").write_text(
+        "def stale_env_record(*_a):\n    raise AssertionError('ran on waiting record')\n"
+    )
+    parsed = debt.parse(stale)
+    waiting = debt.Record(parsed.gates, parsed.rules, parsed.schedules, "main")
+    (project / debt.DEBT_FILE).write_text(waiting.text())
+    commit(project, "guard stale_env_record against waiting record")
+    git(project, "switch", "-q", "main")
+    refusal, _, is_stale = update_pr.tip_refusal(project, "main")
     assert refusal is None and is_stale is False
+
+
+def setup_deploy_predebt(project: Path) -> None:
+    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    (project / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
+    (project / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "shipping": default_policy(),
+                "shared": [ENV_LINT["checks"][0]],
+                "packages": [],
+            }
+        )
+    )
+
+
+def record_env_lint(project: Path) -> tuple[int, str]:
+    lint_ten = "".join(f"a.py:{n}:1: F1 bad\n" for n in range(1, 11))
+    return debt.record(
+        project, [ENV_LINT], {"./lint"}, {"./lint": lint_ten}, update=True
+    ), lint_ten
+
+
+def write_env_plan(
+    project: Path,
+    local_text: str = '{"sentry": {"dsn": null, "environment": "local"}}\n',
+    prod_text: str = '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}}\n',
+) -> None:
+    envs = project / "environments"
+    envs.mkdir(exist_ok=True)
+    (envs / "local.json").write_text(local_text)
+    (envs / "production.json").write_text(prod_text)
+    plan = project / "features/env-fix/PLAN.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("# Env fix\n\nStatus: Complete\n")
+
+
+def test_fix_steps_with_existing_debt_guides_env_json_and_step_passes(
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_debt_schedule import NEW, OLD, install, made_up_release, marked, updated
+
+    _, target, _ = feature
+    made_up_release(monkeypatch)
+    git(target, "switch", "-q", "main")
+    install(target, OLD)
+    (target / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    marked(target, "app/old.py", 10)
+    (target / "codemagic.yaml").write_text("workflows:\n  release: {}\n")
+    (target / debt.DEBT_FILE).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "schedules": [{"total": 10, "prs": 0}],
+                "gates": {},
+                "rules": {"HE-COMMENT-LINES": {"app/old.py:N holds a TODO marker": 10}},
+            }
+        )
+    )
+    main = commit(target, "base holds existing debt and deploy config")
+    git(target, "push", "-q", "--no-verify", "origin", "main")
+    git(target, "fetch", "-q", "origin")
+    steps = update_pr.fix_steps(target)
+    assert f"Fix its checks on branch {update_runner.UPDATE_BRANCH}" in steps
+    assert BASE_FIRST not in steps
+    assert "non-schema `environments/*.json`" in steps
+    assert "HE-ENV-CONFIG" in steps
+    assert "plan" in steps
+    assert "uncounted" in steps
+    assert "main first" in steps
+    git(target, "branch", update_runner.UPDATE_BRANCH, main)
+    work = target.parent / f"{target.name}-hard-eng-update"
+    git(target, "worktree", "add", "-q", str(work), update_runner.UPDATE_BRANCH)
+    updated(work, NEW)
+    commit(work, "Update Hard Eng")
+    write_env_plan(work)
+    commit(work, "Add clean environment configs and plan")
+    assert debt.record(work, [], set(), {}, update=True) == 0
+    git(work, "add", debt.DEBT_FILE)
+    pushed = commit(work, "Record existing-debt update")
+    saved = debt.load_record(work)
+    assert saved is not None and saved.schedules == [(10, 0)]
+    debt.require_shrink(work, main, full=True)
+    (work / "environments/production.json").write_text(
+        '{"sentry": {"dsn": "https://def456@o1.ingest.sentry.io/99", "environment": "production"}}\n'
+    )
+    commit(work, "Follow-up clean environment update")
+    assert debt_change.judged_update(work, pushed) is True
+    debt.require_shrink(work, debt_change.update_base_point(work, pushed), full=True)
+    assert debt_update.judge_update(work, pushed, ([], []), (set(), {})) == 0
+    (work / "lib").mkdir()
+    (work / "lib/extra.py").write_text("value = 1\n")
+    commit(work, "Follow-up non-env edit must count")
+    assert debt_change.judged_update(work, pushed) is False
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt.require_shrink(work, debt_change.update_base_point(work, pushed))
+
+
+def debt_json(
+    schedules_list: list[tuple[int, int]],
+    lint_count: int = 10,
+    extra_rules: dict[str, dict[str, int]] | None = None,
+    pending: str = "",
+    *,
+    include_marker: bool = True,
+) -> str:
+    rules: dict[str, dict[str, int]] = {
+        **(
+            {MARKER: {"app/blog/[slug]/pageN.py:N holds a TODO marker": 2}}
+            if include_marker
+            else {}
+        ),
+        **(extra_rules or {}),
+    }
+    payload: dict[str, object] = {
+        "version": 1,
+        **({"pending": pending} if pending else {}),
+        "schedules": [{"total": t, "prs": p} for t, p in schedules_list],
+        "gates": {"./lint": {"a.py:N:N: FN bad": lint_count}} if lint_count else {},
+        "rules": rules,
+    }
+    return json.dumps(payload)
+
+
+def setup_existing_debt_base(project: Path, *, with_base_env_debt: bool = False) -> str:
+    setup_deploy_predebt(project)
+    (project / ".hooks/tool_setup.py").write_text(
+        "TOOL_VERSIONS: dict[str, str] = {}\n"
+    )
+    if with_base_env_debt:
+        (project / ".gitignore").write_text("*.log\n")
+        (project / "appwrite.config.json").write_text(
+            json.dumps({"functions": [{"$id": "fn1"}]})
+        )
+    (project / debt.DEBT_FILE).write_text(debt_json([(12, 0)]))
+    return commit(project, "existing debt before HE-ENV-CONFIG")
+
+
+def test_existing_debt_update_pr_retry_refreshes_stale_env_debt_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_debt_schedule import updated
+
+    setup_existing_debt_base(project)
+    (project / ".gitignore").write_text("*.log\n")
+    repo_root = Path(__file__).resolve().parents[1]
+    for doc in ("PRODUCT.md", "DESIGN.md"):
+        shutil.copyfile(repo_root / doc, project / doc)
+    commit(project, "docs and base gitignore debt for candidate tip check")
+    add_origin(project)
+    git(project, "fetch", "-q", "origin")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    install_candidate_hooks(project)
+    gi_hit = (
+        ".gitignore:N does not ignore .env.local and .env.*.local (root and nested); "
+        "add `.env.local` and `.env.*.local` to .gitignore"
+    )
+    env_hit = "environments/production.json:N is missing; create non-secret config"
+    stale_text = debt_json(
+        [(12, 0), (2, 0)], extra_rules={"HE-ENV-CONFIG": {env_hit: 1, gi_hit: 1}}
+    )
+    refreshed_text = debt_json(
+        [(12, 0), (1, 0)], extra_rules={"HE-ENV-CONFIG": {gi_hit: 1}}
+    )
+    (project / debt.DEBT_FILE).write_text(stale_text)
+    commit(project, "Update Hard Eng")
+    write_env_plan(project)
+    commit(project, "Fix environment configs")
+    git(project, "switch", "-q", "main")
+    seen: list[Path] = []
+
+    def fake_scan(tree: Path, _branch: str, _timeout: float) -> bool:
+        seen.append(tree)
+        (tree / debt.DEBT_FILE).write_text(refreshed_text)
+        return True
+
+    monkeypatch.setattr(update_pr, "scan_update", fake_scan)
+    monkeypatch.setattr(update_pr, "replaceable_remote", Mock(return_value=("", False)))
+    assert update_pr.push_lease(project, "main", True) == ("", False)
+    assert len(seen) == 1
+    saved = json.loads(
+        git(project, "show", "refs/heads/hard-eng/update:hard-eng.debt.json")
+    )
+    assert saved["schedules"] == [{"total": 12, "prs": 0}, {"total": 1, "prs": 0}]
+    assert list(saved["rules"]["HE-ENV-CONFIG"]) == [gi_hit]
+    assert update_pr.push_lease(project, "main", True) == ("", False)
+    assert len(seen) == 1
+    git(project, "switch", "-qc", "hard-eng/other", "main")
+    updated(project)
+    (project / debt.DEBT_FILE).write_text(stale_text)
+    commit(project, "Update without touching environments")
+    git(project, "switch", "-q", "main")
+    (project / "environments").mkdir(exist_ok=True)
+    (project / "environments/staging.json").write_text(
+        '{"sentry": {"dsn": "https://def@o1.ingest.sentry.io/42", "environment": "staging"}}\n'
+    )
+    commit(project, "main adds staging config after fork")
+    git(project, "push", "-q", "--no-verify", "origin", "main")
+    git(project, "fetch", "-q", "origin")
+    parsed = debt.parse(json.loads(stale_text))
+    assert (
+        debt_update.stale_env_record(
+            project, project, "refs/heads/hard-eng/other", parsed, "main"
+        )
+        is False
+    )

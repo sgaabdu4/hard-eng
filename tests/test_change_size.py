@@ -266,7 +266,21 @@ def test_the_plan_rule_starts_no_more_processes_than_before_for_an_installed_pat
 
 
 def started(spy: Mock) -> list[str]:
-    return [call.args[0][1] for call in spy.call_args_list]
+    return [
+        call.args[0][1] if isinstance(call.args[0], list) else call.args[1]
+        for call in spy.mock_calls
+    ]
+
+
+def git_calls(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    import project_files
+
+    calls = Mock()
+    calls.attach_mock(Mock(side_effect=subprocess.check_output), "check_output")
+    calls.attach_mock(Mock(side_effect=project_files.git_stdout), "git_stdout")
+    monkeypatch.setattr(subprocess, "check_output", calls.check_output)
+    monkeypatch.setattr(project_files, "git_stdout", calls.git_stdout)
+    return calls
 
 
 def test_a_change_with_no_installed_path_starts_no_update_lookup(
@@ -278,8 +292,7 @@ def test_a_change_with_no_installed_path_starts_no_update_lookup(
     )
     sized_branch(repository)
     edit(repository, "a.py", 2)
-    spy = Mock(side_effect=subprocess.check_output)
-    monkeypatch.setattr(subprocess, "check_output", spy)
+    spy = git_calls(monkeypatch)
     assert change_size.size_verdict(repository) == (True, "1 file, 4 changed lines")
     assert not {"status", "show", "log"}.intersection(started(spy))
     spy.reset_mock()

@@ -33,8 +33,8 @@ def test_ready_refuses_a_pr_over_the_commit_cap(
         fixture,
         fake,
         monkeypatch,
-        "PR has 101 commits; HE-PR-COMMITS allows at most 100.*PR of their own.*join neighbour"
-        ".*`git diff <old head> <new head>` must then print nothing.*`--force-with-lease`",
+        "PR has 101 commits; HE-PR-COMMITS allows at most 100.*PR of their own.*"
+        "`python3 .hooks/hard-eng.py fold`.*keeps the tree.*`--force-with-lease`",
     )
 
 

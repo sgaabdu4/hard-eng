@@ -427,3 +427,23 @@ def load_base_envs(
             if data is not None:
                 parsed[stem] = flatten_json(data)
     return present, parsed
+
+
+SCHEMA_SUFFIX = ".schema.json"
+
+
+def is_schema_file(name: str) -> bool:
+    base = PurePosixPath(name).name.lower()
+    return base == "schema.json" or base.endswith(SCHEMA_SUFFIX)
+
+
+def env_json_files(names: list[str]) -> list[str]:
+    """Direct `environments/*.json` files (excluding schemas)."""
+    return sorted(
+        name
+        for name in names
+        if name.startswith(f"{ENV_DIR}/")
+        and name.count("/") == 1
+        and name.endswith(".json")
+        and not is_schema_file(name)
+    )

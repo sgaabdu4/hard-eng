@@ -141,9 +141,9 @@ def extract_tree(source: Path, commit: str, tree: Path) -> None:
         raise ValueError(f"the hook modules of {commit} do not compile")
 
 
-def installed_paths(tree: Path) -> set[str]:
+def installed_paths(tree: Path, folders: tuple[str, ...]) -> set[str]:
     found = set()
-    for folder in INSTALLED:
+    for folder in folders:
         for current, children, files in os.walk(tree / folder):
             children[:] = [name for name in children if name != "__pycache__"]
             links = [name for name in children if os.path.islink(f"{current}/{name}")]
@@ -167,21 +167,25 @@ def blocked(tree: Path, path: Path) -> bool:
 def prepare_trees(
     source: Path, commits: dict[str, str], scratch: Path, names: list[str]
 ) -> None:
-    """The hook code of each side as Git holds it, and, for the entries that keep the source file, a copy of each with equal installed paths."""
-    equal = any(ENTRIES[name].keeps_marker for name in names)
+    """The hook code of each side as Git holds it, and, for each padding the entries use, a copy of each with equal installed paths in the padded folders."""
+    pads = {padded_tree(ENTRIES[name]) for name in names}
     for side in ("base", "head"):
         extract_tree(source, commits[side], scratch / f"{side}-tree")
-        if equal:
+        for suffix, _ in pads:
             shutil.copytree(
-                scratch / f"{side}-tree", scratch / f"{side}-tree-equal", symlinks=True
+                scratch / f"{side}-tree",
+                scratch / f"{side}-tree{suffix}",
+                symlinks=True,
             )
-    if equal:
-        equal_installed_paths(scratch / "base-tree-equal", scratch / "head-tree-equal")
+    for suffix, folders in pads:
+        equal_installed_paths(
+            scratch / f"base-tree{suffix}", scratch / f"head-tree{suffix}", folders
+        )
 
 
-def equal_installed_paths(base: Path, head: Path) -> None:
-    """Each tree gets an empty file at each installed path that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
-    held = {tree: installed_paths(tree) for tree in (base, head)}
+def equal_installed_paths(base: Path, head: Path, folders: tuple[str, ...]) -> None:
+    """Each tree gets an empty file at each path in `folders` that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
+    held = {tree: installed_paths(tree, folders) for tree in (base, head)}
     for tree, other in ((base, head), (head, base)):
         for name in sorted(held[other] - held[tree]):
             path = tree / name
@@ -449,6 +453,11 @@ class Entry(NamedTuple):
     needs_session: bool
     idle: str
     keeps_marker: bool = True
+
+
+def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...]]:
+    """The tree suffix of an entry and the folders padded in it; the session lists the skill folders itself, so only its hook files are padded."""
+    return ("-equal", INSTALLED) if entry.keeps_marker else ("-hooks", (".hooks",))
 
 
 class Once(NamedTuple):
@@ -873,8 +882,8 @@ def prepare(
         path = paths.get(side, scratch / f"{name}-{side}-case")
         clone = Clone(entry, path, scratch, scratch / "counter")
         if side not in paths:
-            equal = "-equal" if entry.keeps_marker else ""
-            tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{equal}"
+            suffix = padded_tree(entry)[0]
+            tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{suffix}"
             session = clone.start_session if entry.needs_session else None
             build_clone(
                 case, tree, path, branch, base, head, session, entry.keeps_marker

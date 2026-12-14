@@ -19,6 +19,8 @@ TAKING_FILES = frozenset(
         ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",
         ".hooks/ui_requests.py",
+        ".hooks/ui_load_frames.py",
+        ".hooks/ui_shell.py",
         ".hooks/ui_rows.py",
         ".hooks/ui_fold.py",
         ".hooks/ui_shape.py",
@@ -169,7 +171,7 @@ def committed_plan_folders(root: Path, head: str) -> set[Path]:
             text=True,
             check=False,
         )
-        entries = done.stdout.split("\0") if done.returncode == 0 else []
+        entries: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
         PLAN_FOLDERS[key] = {
             Path(name).parent
             for mode_and_sha, _, name in (entry.partition("\t") for entry in entries)

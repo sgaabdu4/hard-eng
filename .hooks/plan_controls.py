@@ -5,10 +5,13 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 MOCKUP_OPEN = " — mockup !["
+_SKIP = object()
+_CHECK_GIT = object()
+SKIP_IGNORE: list[bool] = []
 
 
 def plain_word(text: str) -> bool:
-    return bool(text) and not any(c.isspace() or c == "`" for c in text)
+    return bool(text) and "`" not in text and "".join(text.split()) == text
 
 
 def reused_part(entry: str) -> str | None:
@@ -72,7 +75,220 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
-def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
+class WithoutIgnoreCheck:
+    """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
+
+    def __enter__(self) -> None:
+        SKIP_IGNORE.append(True)
+
+    def __exit__(self, *_: object) -> None:
+        SKIP_IGNORE.pop()
+
+
+def symlink_prefix(relative: Path, top: Path) -> str:
+    """Stop at the first symlink component under `top`, so Git never sees a path beyond a symlink."""
+    current = top
+    parts: list[str] = []
+    for part in relative.parts:
+        current = current / part
+        parts.append(part)
+        if current.is_symlink():
+            break
+    return "/".join(parts)
+
+
+def lexical_path(raw: Path, top: Path) -> Path | None:
+    """The path relative to `top`, resolving a checkout-alias prefix without expanding symlinks inside `top`."""
+    if raw.is_relative_to(top):
+        return raw.relative_to(top)
+    for parent in reversed(raw.parents):
+        resolved = parent.resolve()
+        if resolved.is_relative_to(top):
+            return resolved.relative_to(top) / raw.relative_to(parent)
+    return None
+
+
+def relative_paths(path: str, root: Path) -> set[str]:
+    """The lexical path (stopped at any symlink) and resolved target inside `root`, for Git ignore checks."""
+    top = root.resolve()
+    found: set[str] = set()
+    resolved = (top / path).resolve()
+    if resolved != top and resolved.is_relative_to(top):
+        found.add(resolved.relative_to(top).as_posix())
+    lexical = lexical_path(Path(os.path.normpath(top / path)), top)
+    if lexical is not None and lexical.parts:
+        found.add(symlink_prefix(lexical, top))
+    return found
+
+
+def clean_regular(held: str, name: str) -> bool:
+    """Whether `name` is an unmodified tracked regular file in `held`, so neither it nor any parent is a symlink."""
+    needle = f"\t{name}\0"
+    at = held.find(needle)
+    if at < 0:
+        return False
+    matched = False
+    while at >= 0:
+        start = held.rfind("\0", 0, at) + 1
+        meta = held[start:at]
+        if "\t" not in meta:
+            if not (
+                meta.startswith(("H 100644 ", "H 100755 ")) and meta.endswith(" 0")
+            ):
+                return False
+            matched = True
+        at = held.find(needle, at + 1)
+    return matched
+
+
+def in_listing(held: str, name: str, *, mode: str = "") -> bool:
+    """Whether `name` is in a `listed_with_blobs` string without parsing every other path."""
+    if not mode and (held.startswith(f"? {name}\0") or f"\0? {name}\0" in held):
+        return True
+    needle = f"\t{name}\0"
+    at = held.find(needle)
+    while at >= 0:
+        start = held.rfind("\0", 0, at) + 1
+        meta = held[start:at]
+        if "\t" not in meta and (not mode or f" {mode} " in meta):
+            return True
+        at = held.find(needle, at + 1)
+    return False
+
+
+def under_gitlink(held: str, name: str) -> bool:
+    parts = name.split("/")
+    return any(
+        in_listing(held, "/".join(parts[:index]), mode="160000")
+        for index in range(1, len(parts))
+    )
+
+
+def fast_name(path: str, root: Path) -> str | None:
+    """Repository-relative spelling of `path` using string normalization only, or None if it needs resolution."""
+    if ".." in path.split("/"):
+        return None
+    if path.startswith("/"):
+        norm = Path(os.path.normpath(path))
+        if not norm.is_relative_to(root):
+            return None
+        return norm.relative_to(root).as_posix()
+    return os.path.normpath(path)
+
+
+def on_disk_case(name: str, top: Path) -> str:
+    """The on-disk spelling of `name` under `top`, so a case-insensitive or Unicode-normalizing checkout matches Git's listing."""
+    current = top
+    parts: list[str] = []
+    for part in name.split("/"):
+        try:
+            entries = os.listdir(current)
+        except OSError:
+            return name
+        if part in entries:
+            exact = part
+        elif part.isascii():
+            folded = part.casefold()
+            exact = next(
+                (
+                    item
+                    for item in entries
+                    if item.isascii() and item.casefold() == folded
+                ),
+                part,
+            )
+        else:
+            import unicodedata
+
+            folded = unicodedata.normalize("NFC", part).casefold()
+            exact = next(
+                (
+                    item
+                    for item in entries
+                    if unicodedata.normalize("NFC", item).casefold() == folded
+                ),
+                part,
+            )
+        parts.append(exact)
+        current = current / exact
+    return "/".join(parts)
+
+
+def same_entry(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samestat(os.lstat(first), os.lstat(second))
+    except OSError:
+        return False
+
+
+def listed_or_gitlink(held: str, name: str, root: Path) -> bool:
+    if in_listing(held, name) or under_gitlink(held, name):
+        return True
+    top = root.resolve()
+    disk = on_disk_case(name, top)
+    variants = {disk}
+    if not disk.isascii():
+        import unicodedata
+
+        variants.add(unicodedata.normalize("NFC", disk))
+        variants.add(unicodedata.normalize("NFD", disk))
+    variants.discard(name)
+    return any(
+        same_entry(top / name, top / variant)
+        and (in_listing(held, variant) or under_gitlink(held, variant))
+        for variant in variants
+    )
+
+
+def ignore_state(root: Path) -> str | object:
+    """Resolve once per Controls pass: skip, raw held listing string, or fallback to Git."""
+    from generated_marks import (
+        ONE_COMMIT,
+        held_listing,
+        pre_push_snapshot,
+        repository_top,
+    )
+
+    if ONE_COMMIT in os.environ and pre_push_snapshot(repository_top(root)):
+        return _SKIP
+    held = held_listing(root)
+    return _CHECK_GIT if held is None else held
+
+
+def is_ignored(path: str, root: Path, state: str | object) -> bool:
+    """Whether Git ignores `path` or its resolved target inside `root`, reusing any held listing."""
+    if state is _SKIP:
+        return False
+    if isinstance(state, str):
+        fast = (
+            path
+            if not path.startswith(("/", ".")) and "//" not in path and "/." not in path
+            else fast_name(path, root)
+        )
+        if fast is not None and clean_regular(state, fast):
+            return False
+    names = relative_paths(path, root)
+    if not names:
+        return False
+    if isinstance(state, str):
+        return any(not listed_or_gitlink(state, name, root) for name in names)
+    import subprocess
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--", *sorted(names)],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return ignored.returncode == 0
+
+
+def mockup_problem(
+    entry: str,
+    mockup: str,
+    root: Path,
+    get_state: Callable[[Path], str | object],
+) -> str | None:
     image = root / mockup
     if (
         mockup.startswith(("http://", "https://"))
@@ -82,6 +298,8 @@ def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
         return f"Controls: the mockup in `{entry}` must be an image file in the repository, written as a path from the repository root, and `{mockup}` is not"
     import hashlib
 
+    if is_ignored(mockup, root, get_state(root)):
+        return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
     if hashlib.sha256(image.read_bytes()).hexdigest() not in looked_hashes(root):
@@ -101,7 +319,17 @@ def is_tracked(part: str, root: Path) -> bool:
     return listed.returncode == 0
 
 
-def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
+def has_symlink(part: str, root: Path) -> bool:
+    top = root.resolve()
+    return (top / part).resolve() != Path(os.path.normpath(top / part))
+
+
+def part_problem(
+    part: str,
+    root: Path,
+    tracked: bool,
+    get_state: Callable[[Path], str | object],
+) -> str | None:
     """The shared part must be a file under the project's `ui_paths` when it has any, and not a test file; the full gate also needs it tracked."""
     from plans import _is_test
 
@@ -113,6 +341,12 @@ def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
         )
     if tracked and not is_tracked(part, root):
         return f"Controls: the shared part `{part}` is not a tracked file"
+    if (
+        not SKIP_IGNORE
+        and (not tracked or has_symlink(part, root))
+        and is_ignored(part, root, get_state(root))
+    ):
+        return f"Controls: the shared part `{part}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     import fnmatch
     import json
 
@@ -126,15 +360,22 @@ def part_problem(part: str, root: Path, tracked: bool = False) -> str | None:
     return None
 
 
-def entry_problem(entry: str, root: Path | None, tracked: bool = False) -> str | None:
+def entry_problem(
+    entry: str,
+    root: Path | None,
+    tracked: bool,
+    get_state: Callable[[Path], str | object],
+) -> str | None:
     if reused := reused_part(entry):
-        return None if root is None else part_problem(reused, root, tracked)
+        return None if root is None else part_problem(reused, root, tracked, get_state)
+    if tracked:
+        return None
     is_new, mockup = new_part(entry)
     if not is_new:
         return f"Controls: `{entry}` needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup ![..](..)``"
     if mockup is None:
         return f"Controls: the new shared part in `{entry}` needs a mockup image"
-    return None if root is None else mockup_problem(entry, mockup, root)
+    return None if root is None else mockup_problem(entry, mockup, root, get_state)
 
 
 def controls_problem(
@@ -146,8 +387,17 @@ def controls_problem(
     line = found[0].strip()
     if line.startswith("None — ") and line[7:8].strip():
         return None
-    problems = (entry_problem(entry, root, tracked) for entry in line.split("; "))
-    return next((problem for problem in problems if problem), None)
+    cached: list[str | object] = []
+
+    def get_state(repo: Path) -> str | object:
+        if not cached:
+            cached.append(ignore_state(repo))
+        return cached[0]
+
+    for entry in line.split("; "):
+        if problem := entry_problem(entry, root, tracked, get_state):
+            return problem
+    return None
 
 
 def judged_controls(

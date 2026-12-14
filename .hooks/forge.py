@@ -523,14 +523,43 @@ def glab_api_items(
 
 
 def release_branch(root: Path) -> str:
-    """The remote's default branch as this clone last saw it, else as CI records it, since a CI checkout has no origin/HEAD; no network call."""
-    from plans import origin_default
-
-    if name := origin_default(root):
+    """The remote's default branch as this clone's origin/HEAD file records it, else as CI records it, since a CI checkout has no origin/HEAD, else as git reads it from a reftable clone, which keeps no such file; no network call."""
+    if name := seen_default(root):
         return name
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         name = event["repository"]["default_branch"]
     except (KeyError, OSError, TypeError, ValueError):
-        return os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else ""
+        if gitlab := os.environ.get("CI_DEFAULT_BRANCH", "") if is_gitlab_ci() else "":
+            return gitlab
+        if not reftable(root):
+            return ""
+        from plans import origin_default
+
+        return origin_default(root)
     return name if isinstance(name, str) else ""
+
+
+def reftable(root: Path) -> bool:
+    try:
+        return (common_folder(root) / "reftable").is_dir()
+    except (OSError, IndexError):
+        return False
+
+
+def common_folder(root: Path) -> Path:
+    from project_files import git_folder
+
+    folder = git_folder(root)
+    common = folder / "commondir"
+    return folder / common.read_text().strip() if common.is_file() else folder
+
+
+def seen_default(root: Path) -> str:
+    """The branch that the clone's `refs/remotes/origin/HEAD` file names, read with no process start; empty when the file is missing."""
+    mark = "ref: refs/remotes/origin/"
+    try:
+        head = (common_folder(root) / "refs/remotes/origin/HEAD").read_text().strip()
+    except (OSError, IndexError):
+        return ""
+    return head.removeprefix(mark) if head.startswith(mark) else ""

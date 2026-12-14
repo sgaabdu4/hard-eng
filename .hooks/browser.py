@@ -85,6 +85,7 @@ for (const toggle of document.querySelectorAll("[aria-expanded]")) {
 return out;
 };
 """
+FOLD_CHECK_JS = f"(() => {{\n{CANDIDATES_JS}return foldCandidates().length > 0;\n}})()"
 PAGE_SCRIPT = (
     "(async () => {\n"
     + HIDE_JS
@@ -532,22 +533,18 @@ def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, objec
 
 
 def measure_page(
-    tool: str, folder: Path, session: str, scale: dict[str, list[float]]
-) -> tuple[list[dict[str, object]], dict[str, object]]:
+    tool: str,
+    folder: Path,
+    session: str,
+    scale: dict[str, list[float]],
+    check_folds: bool = False,
+) -> tuple[list[dict[str, object]], dict[str, object], bool]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, same_element_script
 
-    reply = require(
-        run_tool(
-            tool,
-            folder,
-            session,
-            "eval",
-            "--stdin",
-            text=measure_script(session_actions(folder, session), scale),
-        )
-    )
+    script = measure_script(session_actions(folder, session), scale, check_folds)
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     page = json.loads(json.loads(reply))
     measured = cast(dict[str, object], page["measured"])
     if page.get("missing"):
@@ -567,11 +564,10 @@ def measure_page(
         )
         own = [item for item, flag in zip(own, same, strict=True) if not flag]
     others = [item for item in page["found"] if item["rule"] != "contrast"]
-    return [
-        *others,
-        *axe,
-        *({key: value for key, value in item.items() if key != "path"} for item in own),
-    ], measured
+    own_clean = [
+        {key: value for key, value in item.items() if key != "path"} for item in own
+    ]
+    return [*others, *axe, *own_clean], measured, bool(page.get("folds"))
 
 
 def shoot_page(
@@ -583,8 +579,10 @@ def shoot_page(
     width: int,
     settle_limit: bool = False,
     tap: bool = False,
+    loading: tuple[bool, list[dict[str, object]]] | None = None,
+    frames: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Measure the open page, hide personal data, draw rings and keep an image with its record."""
+    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
     from browser_notes import pointer_held, session_actions
     from ui_measure import write_record
 
@@ -594,7 +592,7 @@ def shoot_page(
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
     from ui_scale import design_scale
 
-    findings, measured = measure_page(tool, folder, session, design_scale(root))
+    findings, measured, _ = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
@@ -617,6 +615,11 @@ def shoot_page(
             from ui_fold import fold_findings
 
             findings += fold_findings(tool, folder, session)
+        if loading is not None:
+            from ui_load_frames import state_extra
+
+            findings += state_extra("loading", *loading, findings)
+        findings += frames or []
         steps = [
             verb
             for stamp, verb in session_actions(folder, session)
@@ -645,54 +648,48 @@ def shoot_page(
     return image
 
 
-def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) -> Path:
-    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+def capture_page(
+    tool: str,
+    root: Path,
+    args: argparse.Namespace,
+    width: int,
+    before: dict[str, object],
+) -> tuple[Path, str, str]:
+    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
+    import ui_load_frames as load
     from browser_notes import pointer_file
-    from browser_states import take_steps
-    from ui_requests import settle_script
+    from ui_shell import wait_for_app
 
     folder = output_folder(root)
-    if args.steps and width != WIDTHS[0]:
-        run_tool(tool, folder, args.session, "close")
-    fresh = width == WIDTHS[0] or args.steps
-    state = ["--state", args.state] if args.state and fresh else []
-    steps = [
-        (*state, "set", "viewport", str(width), "900"),
-        ("open", args.url),
-        ("wait", "--load", "load"),
-    ]
-    for step in steps:
-        require(run_tool(tool, folder, args.session, *step))
-    limited = False
-    rounds: list[list[list[str]]] = [[], *([args.steps] if args.steps else [])]
-    for taken in rounds:
-        take_steps(tool, folder, args.session, taken)
-        reply = require(
-            run_tool(
-                tool, folder, args.session, "eval", "--stdin", text=settle_script()
-            )
-        )
-        status, blank, landed, busy = json.loads(json.loads(reply))
-        limited = limited or busy
-        if status >= 400:
-            raise ValueError(
-                f"the page answered HTTP {status} at width {width}, so no image was kept"
-            )
-        if blank:
-            raise ValueError(
-                f"the page is blank at width {width}: it shows no text and draws nothing, "
-                "so no image was kept"
-            )
+    step, measure, _ = load.tool_steps(tool, root, args.session)
+    fresh = bool(args.steps)
+    blank, loading, held_found, held_text = load.held_page(
+        step, lambda: measure()[0], args.url, width, args.session, fresh, args.state
+    )
+    landed, limited = load.loaded_open(step, args.url, width, fresh, args.state)
+    if args.state:
+        refuse_sign_in_page(root, args, landed, width)
+    if limited:
+        wait_for_app(tool, folder, args.session, width, wait=False)
+    if args.steps:
+        from browser_states import take_steps
+
+        take_steps(tool, folder, args.session, args.steps)
+        landed, busy = load.check_settled(step, width)
         if args.state:
-            refuse_sign_in_page(root, args, str(landed), width)
+            refuse_sign_in_page(root, args, landed, width)
+        if busy:
+            wait_for_app(tool, folder, args.session, width, wait=False)
+        limited = limited or busy
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",
             file=sys.stderr,
         )
+    frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    return shoot_page(
+    image = shoot_page(
         tool,
         root,
         args.session,
@@ -701,7 +698,10 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
         width,
         settle_limit=limited,
         tap=True,
+        loading=(blank, held_found),
+        frames=frames,
     )
+    return image, landed, held_text
 
 
 def refuse_sign_in_page(
@@ -764,8 +764,32 @@ def refuse_dead_local_server(url: str) -> None:
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
+        if any(step[:1] == ["click"] for step in args.steps):
+            from browser_states import capture_stepped_page
+
+            for width in WIDTHS:
+                images.append(capture_stepped_page(tool, root, args, width))
+            return images
+        from ui_load_frames import (
+            add_states,
+            frames_before_code,
+            state_pages,
+            tool_steps,
+        )
+
+        step, measure, probe = tool_steps(tool, root, args.session, check_folds=True)
+        before = frames_before_code(
+            step, args.url, args.state, args.session, bool(args.steps)
+        )
+        places: dict[int, tuple[Path, str, str]] = {}
         for width in WIDTHS:
-            images.append(capture_page(tool, root, args, width))
+            image, landed, held = capture_page(tool, root, args, width, before[width])
+            images.append(image)
+            places[width] = (image.with_suffix(".json"), landed, held)
+        add_states(
+            state_pages(step, measure, args.url, places, probe, args.steps, args.state),
+            places,
+        )
     except BaseException:
         forget(images)
         raise
@@ -811,56 +835,15 @@ def measure(root: Path, argv: list[str]) -> int:
     width = int(
         json.loads(require(run_tool(tool, folder, args.session, "eval", "innerWidth")))
     )
+    from ui_shell import wait_for_app
+
+    wait_for_app(tool, folder, args.session, width)
     image = shoot_page(tool, root, args.session, args.ring, args.name, width)
     print(image)
     line, found = page_line(args.name, [image])
     if found:
         print(line, file=sys.stderr)
     return 0
-
-
-def drag(root: Path, argv: list[str]) -> int:
-    """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
-    from ui_drag_probe import READ_JS, drag_faults, log_script, path
-
-    parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
-    parser.add_argument("--session", required=True)
-    parser.add_argument("--name", required=True)
-    parser.add_argument("--item", required=True)
-    parser.add_argument("--to", required=True)
-    parser.add_argument("--handle")
-    args = parser.parse_args(argv)
-    tool, folder = ensure_tool(), output_folder(root)
-    limit_sessions(tool, folder, args.session)
-    session = args.session
-
-    def step(*arguments: str) -> str:
-        return require(run_tool(tool, folder, session, *arguments))
-
-    script = log_script(args.item, args.to, args.handle)
-    reply = json.loads(json.loads(step("eval", script)))
-    if "missing" in reply:
-        raise ValueError(f"no element on the open page matches {reply['missing']}")
-    if "offscreen" in reply:
-        raise ValueError(
-            f"{reply['offscreen']} is off screen or at its edge, where auto-scroll "
-            "moves the list; drag between items in the middle of the screen"
-        )
-    start = [str(round(value)) for value in reply["from"]]
-    step("mouse", "move", *start)
-    step("mouse", "down")
-    for x, y in path(reply["from"], reply["to"]):
-        step("mouse", "move", str(x), str(y))
-    step("mouse", "up")
-    step("wait", "800")
-    log = json.loads(json.loads(step("eval", READ_JS)))
-    faults = drag_faults(log)
-    record = folder / f"{args.name}-drag.json"
-    record.write_text(json.dumps({"faults": faults, "start": log["start"]}, indent=2))
-    print(record)
-    for fault in faults:
-        print(f"drag: {fault}", file=sys.stderr)
-    return 1 if faults else 0
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -934,6 +917,8 @@ def dispatch(root: Path, argv: list[str]) -> int:
     if argv[:1] == ["measure"]:
         return measure(root, argv[1:])
     if argv[:1] == ["drag"]:
+        from ui_drag_probe import drag
+
         return drag(root, argv[1:])
     if reason := refusal(argv):
         print(reason, file=sys.stderr)

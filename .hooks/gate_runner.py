@@ -1,4 +1,4 @@
-"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it."""
+"""Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it; `fold [--base <ref>] [--max <n>]` joins the branch's commits under the commit limit with the same tree."""
 
 import fcntl
 import os
@@ -14,45 +14,25 @@ from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
+import ci_jobs
 import gate_config
 import gate_times
 import swift_setup
+import untrusted_input
 from browser import add_browser_command
-from ci_jobs import (
-    NO_LANGUAGES,
-    LanguageFilter,
-    add_language_filters,
-    add_scope_options,
-    add_shard_option,
-    add_text_commands,
-    language_filter,
-    language_groups,
-    merging_in_workflow,
-    shard_scope,
-)
+from ci_jobs import NO_LANGUAGES, LanguageFilter
 from dart_boundaries import (
     leave_out_copies,
     validate_dart_boundaries,
     validate_dart_typing,
 )
-from debt import AFTER_RUN, OUTPUTS, judge_later, judged_update, remember, without_fixes
+from debt import AFTER_RUN, OUTPUTS, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
-from python_setup import (
-    leave_out_tests,
-    require_import_contract,
-    validate_pyrefly,
-)
+from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
-from untrusted_input import (
-    next_route_types,
-    project_command,
-    reject_jsdoc_casts,
-    typescript_projects,
-    validate_typescript,
-)
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -167,7 +147,7 @@ def prepare_command(
         if not files:
             return []
         if gate.get("role") == "typing-style":
-            reject_jsdoc_casts(ROOT / group["path"], files)
+            untrusted_input.reject_jsdoc_casts(ROOT / group["path"], files)
         command = [
             value
             for argument in command
@@ -209,9 +189,11 @@ def prepare_command(
                 ),
             ]
         elif language == "javascript":
-            next_route_types(directory, timeout)
+            untrusted_input.next_route_types(directory, timeout)
             expected = production_files(directory, group, groups=groups)
-            validate_typescript(ROOT, command, directory, expected, timeout)
+            untrusted_input.validate_typescript(
+                ROOT, command, directory, expected, timeout
+            )
     validate_dart_boundaries(command, ROOT / group["path"], timeout)
     require_import_contract(ROOT / group["path"], group, gate)
     return command
@@ -314,7 +296,7 @@ def run_projects(
 
     projects: list[list[str]] = [[]]
     if gate.get("role") == "types" and group.get("language") == "javascript":
-        projects = typescript_projects(ROOT, command, directory)
+        projects = untrusted_input.typescript_projects(ROOT, command, directory)
     space = None
     if gate.get("role") == "tests":
         from temp_budget import budget_bytes
@@ -323,7 +305,7 @@ def run_projects(
     results = [
         run_gate_command(
             gate.get("role"),
-            project_command(command, project),
+            untrusted_input.project_command(command, project),
             directory,
             timeout,
             stdout,
@@ -612,6 +594,7 @@ def proven_elsewhere(
     full: bool = False,
 ) -> bool:
     """A merged PR or verified upstream release already proved this change; with `judge` None, CI's impact step leaves an update's debt record to a later judge; else the judge takes the gates of those languages."""
+    from release_history import update_candidate
     from update import check_scaffold_update
 
     if base is None:
@@ -624,7 +607,11 @@ def proven_elsewhere(
     proven = check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
     if quick or (not proven and judge is None):
         return proven
-    judged = judged_update(ROOT, base)
+    if (candidate := update_candidate(ROOT, base)) is None:
+        return False if full else proven
+    from debt_change import judged_update
+
+    judged = judged_update(ROOT, base, candidate)
     if judge is None or not judged:
         return False if full and not judged else proven
     return not adopt(judged=base, chosen=judge) if proven else judge_later(ROOT, base)
@@ -635,12 +622,11 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     """Gate chains of separate packages overlap; None when dependency setup failed."""
     import gate_memory
     from compiler_twin import same_compiler
-    from gate_config import parse_config
     from gate_schedule import run_checks
 
     lock = threading.Lock()
     FAILED_GATES.clear()
-    config = parse_config((ROOT / "hard-eng.gates.json").read_text())
+    config = gate_config.parse_config((ROOT / "hard-eng.gates.json").read_text())
     all_groups = gate_config.config_groups(config)
 
     def note_reused_failure(group: Group, gate: Gate) -> None:
@@ -686,14 +672,14 @@ def check(
     import process_group
     from ci_setup import push_base, require_ci_base
     from debt import checked_rules, judged_late, judging_job, refused_at_end
-    from gate_config import load_groups, parse_config
-    from gate_times import gate_budget
     from reports import quick_groups
 
     try:
         require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
-        config = parse_config(gate_config.kept_text(ROOT / "hard-eng.gates.json"))
+        config = gate_config.parse_config(
+            gate_config.kept_text(ROOT / "hard-eng.gates.json")
+        )
         if shard == "merge":
             from shards import proven_shard
 
@@ -723,17 +709,17 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            every = load_groups(
+            every = gate_config.load_groups(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
-                workflow_checked=merging_in_workflow(shard),
+                workflow_checked=ci_jobs.merging_in_workflow(shard),
                 all_groups=gate is not None,
             )
             groups = process_group.select_gate(
                 quick_groups(
                     ROOT,
-                    language_groups(every, languages, config["packages"]),
+                    ci_jobs.language_groups(every, languages, config["packages"]),
                     quick,
                     installed,
                     static,
@@ -743,11 +729,11 @@ def check(
                 shard,
                 config["packages"],
             )
-            timeout = timeout or gate_budget(ROOT)
+            timeout = timeout or gate_times.gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
             )
-            part = shard_scope(shard) == "part"
+            part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
             if not part:
                 rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
@@ -859,13 +845,14 @@ def adopt(
 ) -> int:
     """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR. `judged`: CI derives an update PR's record again from that base."""
     from debt import record, settled_run
+    from debt_change import resolved_update_base
     from debt_update import judge_update, unrun, update_run
-    from gate_config import load_groups
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else check_lock(ROOT):
-        groups = load_groups(ROOT)
+        groups = gate_config.load_groups(ROOT)
+        judged = resolved_update_base(ROOT, judged) if judged else None
         update = update or judged is not None
         run = update_run(ROOT, groups, judged, chosen) if update else groups
         timeout = gate_times.gate_budget(ROOT)
@@ -887,7 +874,7 @@ def check_command(args: "Namespace") -> int:
     from process_group import drop_git_location, exit_when_stopped
     from tool_setup import ensure_python_runtime
 
-    if not merging_in_workflow(args.shard):
+    if not ci_jobs.merging_in_workflow(args.shard):
         ensure_python_runtime()
     exit_when_stopped()
     if args.commit_secrets:
@@ -901,7 +888,7 @@ def check_command(args: "Namespace") -> int:
         dependents=not args.without_dependents,
         related_tests=args.related_tests,
         quick=args.quick or args.static,
-        languages=language_filter(args),
+        languages=ci_jobs.language_filter(args),
         shard=args.shard,
         static=args.static,
         full=args.full,
@@ -909,13 +896,21 @@ def check_command(args: "Namespace") -> int:
     )
 
 
+def _direct(name: str, argv: list[str]) -> int:
+    if name == "problem":
+        from failures import problem_command
+
+        return problem_command(ROOT, argv)
+    from fold import fold_command
+
+    return fold_command(ROOT, argv)
+
+
 def main() -> int:
     import argparse
 
-    if sys.argv[1:2] == ["problem"]:
-        from failures import problem_command
-
-        return problem_command(ROOT, sys.argv[2:])
+    if sys.argv[1:2] in (["problem"], ["fold"]):
+        return _direct(sys.argv[1], sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",
         "--help",
@@ -924,28 +919,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    checks = add_shard_option(
-        add_language_filters(
-            commands.add_parser("check", help="Run applicable native checks")
-        )
-    )
+    checks = commands.add_parser("check", help="Run applicable native checks")
+    ci_jobs.add_shard_option(ci_jobs.add_language_filters(checks))
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
-    add_scope_options(checks)
+    ci_jobs.add_scope_options(checks)
     if sys.argv[1:2] != ["check"]:
-        impacts = add_shard_option(
-            add_language_filters(
-                commands.add_parser(
-                    "impact",
-                    help="Print docs_only, tools, runner and apple for the change, for CI jobs",
-                )
-            )
+        impacts = commands.add_parser(
+            "impact",
+            help="Print docs_only, tools, runner and apple for the change, for CI jobs",
         )
+        ci_jobs.add_shard_option(ci_jobs.add_language_filters(impacts))
         impacts.add_argument("--base", required=True)
         from deliver import add_deliver_commands
 
         add_deliver_commands(commands.add_parser)
-        add_text_commands(commands.add_parser)
+        ci_jobs.add_text_commands(commands.add_parser)
         add_browser_command(commands.add_parser)
         for event in ("session", "stop"):
             hook = commands.add_parser(event, help=f"Handle a native {event} hook")
@@ -954,7 +943,7 @@ def main() -> int:
     if args.command == "check":
         return check_command(args)
     if args.command == "impact":
-        return impact(args.base, language_filter(args), args.shard)
+        return impact(args.base, ci_jobs.language_filter(args), args.shard)
     if args.command == "mutation":
         from ship_actions import mutate
 

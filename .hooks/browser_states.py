@@ -261,3 +261,73 @@ def run_capture(root: Path, argv: list[str]) -> int:
     finally:
         run_tool(tool, folder, args.session, "close")
     return 1 if found else 0
+
+
+def capture_stepped_page(
+    tool: str, root: Path, args: argparse.Namespace, width: int
+) -> Path:
+    """Open a stepped page in a fresh session at each width, run its steps, and shoot it."""
+    from browser import (
+        WIDTHS,
+        output_folder,
+        refuse_sign_in_page,
+        require,
+        run_tool,
+        shoot_page,
+    )
+    from browser_notes import pointer_file
+    from ui_requests import settle_script
+
+    folder = output_folder(root)
+    if width != WIDTHS[0]:
+        run_tool(tool, folder, args.session, "close")
+    state = ["--state", args.state] if args.state else []
+    for step in (
+        (*state, "set", "viewport", str(width), "900"),
+        ("open", args.url),
+        ("wait", "--load", "load"),
+    ):
+        require(run_tool(tool, folder, args.session, *step))
+    limited = False
+    rounds: list[list[list[str]]] = [[], args.steps]
+    for taken in rounds:
+        take_steps(tool, folder, args.session, taken)
+        reply = require(
+            run_tool(
+                tool, folder, args.session, "eval", "--stdin", text=settle_script()
+            )
+        )
+        status, blank, landed, busy = json.loads(json.loads(reply))
+        limited = limited or busy
+        if status >= 400:
+            raise ValueError(
+                f"the page answered HTTP {status} at width {width}, so no image was kept"
+            )
+        if blank:
+            raise ValueError(
+                f"the page is blank at width {width}: it shows no text and draws nothing, "
+                "so no image was kept"
+            )
+        if args.state:
+            refuse_sign_in_page(root, args, str(landed), width)
+        if busy:
+            from ui_shell import wait_for_app
+
+            wait_for_app(tool, folder, args.session, width, wait=False)
+    if limited:
+        print(
+            f"browser: the page was still busy when the settle limit ended at width {width}; "
+            "its record marks it",
+            file=sys.stderr,
+        )
+    pointer_file(folder, args.session).unlink(missing_ok=True)
+    return shoot_page(
+        tool,
+        root,
+        args.session,
+        args.ring,
+        args.name,
+        width,
+        settle_limit=limited,
+        tap=True,
+    )

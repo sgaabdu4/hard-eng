@@ -79,6 +79,34 @@ FIXED_WAIT_HEADER = (
     "fake clock, and an outside service's retry window belongs in its fake. Replace "
     "it; never suppress it."
 )
+POSITIONAL_SELECTOR_HEADER = (
+    "Positional selectors in tests: A UI or E2E test locates elements by role and "
+    "accessible name, label or data attribute, not by DOM position, hashed CSS-module "
+    "class name or screen coordinates. Replace it; never suppress it."
+)
+SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
+XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //", ".//")
+XPATH_STRATEGY_MARKS = ("By.xpath", "document.evaluate")
+SELECTOR_CALL_HINTS = (
+    "locator",
+    "frameLocator",
+    "querySelector",
+    "query_selector",
+    "waitForSelector",
+    "wait_for_selector",
+    "find_element",
+    "findElement",
+    "By.css",
+    "By.xpath",
+    "By.className",
+    "cy",
+    "closest",
+    "matches",
+    ".find",
+    ".click",
+    ".hover",
+    "document.evaluate",
+)
 PLAYWRIGHT_TAIL = (
     "wait for the element, the network call or the state instead; for a set length, "
     "install a fake clock (`page.clock.install()`, then `page.clock.{}(ms)`)"
@@ -584,29 +612,73 @@ def shared_fixtures(texts: dict[str, str], name: str) -> dict[str, "Fixture"]:
     return found
 
 
+def _has_xpath_strategy(text: str) -> bool:
+    if "find_element" not in text and "findElement" not in text:
+        return False
+    pos = text.find("XPATH")
+    while pos >= 0:
+        before = pos - 1
+        while before >= 0 and text[before].isspace():
+            before -= 1
+        after = pos + 5
+        while after < len(text) and text[after].isspace():
+            after += 1
+        if before >= 0 and text[before] in "(.=" and text.startswith((",", ")"), after):
+            return True
+        pos = text.find("XPATH", pos + 5)
+    return False
+
+
+def positional_selector_hits(name: str, text: str) -> list[str]:
+    """Each line where a UI or E2E test uses a positional selector or coordinate click."""
+    kind = language(name)
+    has_click = (
+        ("tapAt" in text and "Offset" in text)
+        if kind == "dart"
+        else ("mouse" in text and "click" in text)
+    )
+    has_value = any(mark in text for mark in SELECTOR_DIRECT_MARKS) or (
+        "[" in text
+        and (
+            any(mark in text for mark in XPATH_OPEN_MARKS)
+            or any(mark in text for mark in XPATH_STRATEGY_MARKS)
+            or (kind == "python" and ('"xpath"' in text or "'xpath'" in text))
+            or _has_xpath_strategy(text)
+        )
+    )
+    has_selector = has_value and any(hint in text for hint in SELECTOR_CALL_HINTS)
+    if not has_click and not has_selector:
+        return []
+    from positional_selectors import positional_selector_hits as find_hits
+
+    return find_hits(name, text, kind, has_click, has_selector)
+
+
 def real_clock_kinds(
     texts: dict[str, str], sources: list[str]
 ) -> list[tuple[str, list[str]]]:
-    """The clock block for owned test files that read the real clock and the wait block for owned test or E2E files that wait a fixed time; each only when it has hits."""
+    """The clock, fixed-wait and positional-selector blocks for owned test or E2E files; each only when it has hits."""
     names = [
         (name, is_test_path(PurePosixPath(name)))
         for name in sorted(sources)
         if not name.startswith(UNOWNED) and PurePosixPath(name).suffix in CLOCK_SUFFIXES
     ]
-    clock = [
-        hit
-        for name, test in names
-        if test
-        for hit in clock_hits(name, texts[name], partial(shared_fixtures, texts, name))
-    ]
-    waits = [
-        hit
-        for name, test in names
-        if test or is_e2e_test(name)
-        for hit in wait_hits(name, texts[name])
-    ]
+    clock: list[str] = []
+    waits: list[str] = []
+    selectors: list[str] = []
+    for name, test in names:
+        text = texts[name]
+        if test:
+            clock.extend(clock_hits(name, text, partial(shared_fixtures, texts, name)))
+        if test or is_e2e_test(name):
+            waits.extend(wait_hits(name, text))
+            selectors.extend(positional_selector_hits(name, text))
     return [
         (header, hits)
-        for header, hits in ((REAL_CLOCK_HEADER, clock), (FIXED_WAIT_HEADER, waits))
+        for header, hits in (
+            (REAL_CLOCK_HEADER, clock),
+            (FIXED_WAIT_HEADER, waits),
+            (POSITIONAL_SELECTOR_HEADER, selectors),
+        )
         if hits
     ]

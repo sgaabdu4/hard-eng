@@ -258,7 +258,7 @@ def test_a_sync_that_brings_only_the_update_and_its_record_counts_it_once(
     assert counted_record(project) == ([(12, 1)], 10)
     commit(project, "adopt after merging main")
     debt.require_shrink(project, "integration")
-    assert debt.judged_update(project, "integration")
+    assert debt_change.judged_update(project, "integration")
     merge_checked(project, "sync", "integration")
 
 
@@ -452,7 +452,7 @@ def merge_checked(root: Path, branch: str, base: str, forge: str = "github") -> 
     try:
         with mock.patch.dict(os.environ, run):
             debt.require_shrink(root, base)
-            if debt.judged_update(root, base):
+            if debt_change.judged_update(root, base):
                 assert debt_update.judge_update(root, base, ([], []), (set(), {})) == 0
     finally:
         git(root, "switch", "-q", branch)
@@ -796,3 +796,200 @@ def test_a_branch_that_installed_the_same_release_with_no_finding_takes_main_s_r
     assert counted_record(project) == ([(13, 1)], 1)
     commit(project, "adopt after merging main")
     merge_checked(project, "sync", "integration")
+
+
+def _existing_debt_env_update(
+    project: Path, *, with_base_env_debt: bool = False
+) -> tuple[str, str, str, str, str]:
+    from test_update_pr_refusal import (
+        record_env_lint,
+        setup_existing_debt_base,
+        write_env_plan,
+    )
+
+    main = setup_existing_debt_base(project, with_base_env_debt=with_base_env_debt)
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    write_env_plan(project)
+    prod_text = (project / "environments/production.json").read_text()
+    env_tip = commit(project, "Add clean environment configs and plan")
+    code, lint_ten = record_env_lint(project)
+    assert code == 0
+    git(project, "add", debt.DEBT_FILE)
+    recorded_tip = commit(project, "Record existing-debt update with clean env configs")
+    return main, env_tip, recorded_tip, prod_text, lint_ten
+
+
+def _refuse_shrink(
+    project: Path,
+    main: str,
+    match: str = "HE-DEBT-SHRINK-ONLY",
+    fulls: tuple[bool, ...] = (True,),
+) -> None:
+    for full in fulls:
+        with pytest.raises(ValueError, match=match):
+            debt.require_shrink(project, main, full=full)
+
+
+def _refuse_judge(project: Path, main: str) -> None:
+    from test_update_pr_refusal import ENV_LINT as LINT
+
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt_update.judge_update(project, main, ([LINT], []), (set(), {}))
+
+
+def _assert_existing_debt_env_refusals(
+    project: Path,
+    main: str,
+    recorded_tip: str,
+    saved: str,
+    clean_prod: str,
+    lint_ten: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import debt_rules
+    import env_config
+    from test_update_pr_refusal import ENV_LINT as LINT
+    from test_update_pr_refusal import debt_json
+
+    prod_file, local_file = (
+        project / "environments/production.json",
+        project / "environments/local.json",
+    )
+    prod_file.write_text('{"sentry": {"dsn": "", "environment": "production"}}\n')
+    assert any(
+        debt_rules.never_recorded("HE-ENV-CONFIG", h)
+        for h in env_config.env_config_findings(project)
+    )
+    _refuse_shrink(project, main)
+    prod_file.write_text(
+        '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/42", "environment": "production"}, "flag": 1}\n'
+    )
+    local_file.write_text(
+        '{"sentry": {"dsn": null, "environment": "local"}, "flag": "yes"}\n'
+    )
+    assert any(
+        h.startswith("environments:") for h in env_config.env_config_findings(project)
+    )
+    assert (
+        debt.record(project, [LINT], {"./lint"}, {"./lint": lint_ten}, update=True) == 0
+    )
+    _refuse_shrink(project, main, fulls=(False, True))
+    _refuse_judge(project, main)
+    local_file.write_text('{"sentry": {"dsn": null, "environment": "local"}}\n')
+    prod_file.write_text(clean_prod)
+    fab = debt_json(
+        [(12, 0), (1, 0)], extra_rules={"HE-ENV-CONFIG": {".gitignore:N bad": 1}}
+    )
+    (project / debt.DEBT_FILE).write_text(fab)
+    _refuse_shrink(project, main)
+    _refuse_judge(project, main)
+    (project / debt.DEBT_FILE).write_text(debt_json([(12, 0), (1, 0)], lint_count=11))
+    _refuse_shrink(project, main, "did not change", (False, True))
+    for sched in ([(100, 1)], [(12, 0), (50, 0)], [(12, 1)]):
+        (project / debt.DEBT_FILE).write_text(debt_json(sched))
+        _refuse_shrink(project, main, fulls=(False, True))
+    prod_file.write_text(clean_prod.replace("42", "99"))
+    (project / debt.DEBT_FILE).write_text(debt_json([(100, 1)]))
+    commit(project, "Follow-up clean env edit with forged schedule")
+    resolved = debt_change.update_base_point(project, recorded_tip)
+    _refuse_shrink(project, resolved, fulls=(False, True))
+    git(project, "reset", "--hard", "-q", recorded_tip)
+    for raw in (
+        debt_json([(12, 0)], pending="main"),
+        debt_json([(12, 1)], 8, pending="main"),
+    ):
+        (project / debt.DEBT_FILE).write_text(raw)
+        _refuse_shrink(project, main, fulls=(False, True))
+    (project / debt.DEBT_FILE).write_text(debt_json([(12, 0)], pending="main"))
+    _refuse_judge(project, main)
+    (project / debt.DEBT_FILE).write_text(saved)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            env_config,
+            "companion_env_findings",
+            mock.Mock(side_effect=AssertionError("quick check ran companion env scan")),
+        )
+        assert debt.checked_rules(project, main, False, True, None)[1] == []
+
+
+def _assert_existing_debt_base_env_and_clear(project: Path) -> None:
+    import debt_rules
+    from test_update_pr_refusal import ENV_LINT as LINT
+    from test_update_pr_refusal import debt_json, write_env_plan
+
+    git(project, "switch", "-qf", "main")
+    git(project, "branch", "-D", "hard-eng/update")
+    main_base, _, _, _, _ = _existing_debt_env_update(project, with_base_env_debt=True)
+    record = debt.load_record(project)
+    assert record is not None and "HE-ENV-CONFIG" in record.rules
+    assert not any(
+        debt_rules.env_blocking_finding(hit) for hit in record.rules["HE-ENV-CONFIG"]
+    )
+    added_env = record.rules["HE-ENV-CONFIG"].total()
+    assert record.schedules == [(12, 0), (added_env, 0)]
+    for full in (False, True):
+        debt.require_shrink(project, main_base, full=full)
+    assert debt_change.judged_update(project, main_base) is True
+    assert debt_update.judge_update(project, main_base, ([LINT], []), (set(), {})) == 0
+    padded = json.loads((project / debt.DEBT_FILE).read_text())
+    padded["rules"]["HE-ENV-CONFIG"][next(iter(padded["rules"]["HE-ENV-CONFIG"]))] += 1
+    padded["schedules"] = [{"total": 12, "prs": 0}, {"total": added_env + 1, "prs": 0}]
+    (project / debt.DEBT_FILE).write_text(json.dumps(padded))
+    _refuse_shrink(project, main_base)
+    git(project, "switch", "-qf", "main")
+    git(project, "branch", "-D", "hard-eng/update")
+    (project / ".gitignore").write_text(".env\n.env.*\n!.env.example\n")
+    (project / "appwrite.config.json").unlink(missing_ok=True)
+    (project / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    env_hit = "environments/production.json:N is missing; create non-secret config"
+    sole = debt_json([(1, 0)], 0, {"HE-ENV-CONFIG": {env_hit: 1}}, include_marker=False)
+    (project / debt.DEBT_FILE).write_text(sole)
+    clear_base = commit(project, "base holding only one env-config debt line")
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    pushed_sole = commit(project, "Update Hard Eng before clearing last debt")
+    write_env_plan(project)
+    commit(project, "Fix sole env-config debt")
+    assert debt.record(project, [LINT], set(), {}, update=True) == 0
+    assert not (project / debt.DEBT_FILE).exists()
+    git(project, "add", "-A", debt.DEBT_FILE)
+    cleared_tip = commit(project, "Drop cleared debt file")
+    for ref in (clear_base, pushed_sole):
+        assert debt_change.judged_update(project, ref) is True
+        debt.require_shrink(project, ref, full=True)
+        assert debt_update.judge_update(project, ref, ([LINT], []), (set(), {})) == 0
+    (project / "environments/production.json").write_text(
+        '{"sentry": {"dsn": "https://abc123@o1.ingest.sentry.io/99", "environment": "production"}}\n'
+    )
+    commit(project, "Follow-up clean env edit after clearing debt")
+    assert debt_change.judged_update(project, cleared_tip) is True
+    assert (
+        debt_update.judge_update(project, cleared_tip, ([LINT], []), (set(), {})) == 0
+    )
+
+
+def test_existing_debt_update_allows_only_clean_env_json_fixes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_update_pr_refusal import ENV_LINT as LINT
+
+    main, env_tip, recorded_tip, clean_prod, lint_ten = _existing_debt_env_update(
+        project
+    )
+    assert schedules(project) == [(12, 0)]
+    assert debt_change.judged_update(project, main) is True
+    assert debt_change.first_record_kind(project, main) == "env"
+    assert debt_update.judge_update(project, main, ([LINT], []), (set(), {})) == 0
+    for full in (False, True):
+        debt.require_shrink(project, main, full=full)
+    assert debt.checked_rules(project, main, False, True, None)[1] == []
+    saved = (project / debt.DEBT_FILE).read_text()
+    _assert_existing_debt_env_refusals(
+        project, main, recorded_tip, saved, clean_prod, lint_ten, monkeypatch
+    )
+    from test_env_config import assert_existing_debt_non_env_refused
+
+    assert_existing_debt_non_env_refused(project, main, env_tip, recorded_tip)
+    _assert_existing_debt_base_env_and_clear(project)

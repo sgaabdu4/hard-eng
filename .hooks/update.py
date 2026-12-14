@@ -24,7 +24,13 @@ from local_edits import (
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
+from release_history import (
+    COMMIT_ID,
+    StaleRelease,
+    ordered,
+    reached_main,
+    recorded_revisions,
+)
 from submodules import update_submodules
 from update_gates import validate_gates
 from update_runner import (
@@ -802,30 +808,6 @@ def maybe_installed(name: str) -> bool:
             ".claude/output-styles/",
         )
     )
-
-
-def recorded_revisions(root: Path, base: str) -> tuple[str, str] | None:
-    """The installed revision and the revision at the base, when both are commit ids."""
-    try:
-        revision = json.loads((root / SOURCE_FILE).read_text()).get("revision")
-        previous = json.loads(
-            subprocess.check_output(
-                ["git", "show", f"{base}:{SOURCE_FILE}"],
-                cwd=root,
-                text=True,
-                stderr=subprocess.DEVNULL,
-            )
-        ).get("revision")
-    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
-        return None
-    if (
-        isinstance(revision, str)
-        and isinstance(previous, str)
-        and COMMIT_ID.fullmatch(revision)
-        and COMMIT_ID.fullmatch(previous)
-    ):
-        return revision, previous
-    return None
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:

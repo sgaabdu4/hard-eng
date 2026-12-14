@@ -10,13 +10,20 @@ from typing import cast
 from debt import (
     ADOPT,
     Record,
+    added_schedule,
     base_record,
-    git_file,
+    growth,
     parse,
     update_change,
 )
 from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, Gate, Group
+from project_files import git_file, keep
+from release_history import follow_up_point, update_candidate
 
+UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+UNCHANGED = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {{}}, which this Hard Eng update did not change; repair the new findings instead"
+WAITING_ENV = f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} cannot sit beside environment fixes; run {UPDATE_ADOPT}"
+CLEAN_ENV = f"HE-DEBT-SHRINK-ONLY: an update with environment fixes must carry only clean non-schema environments/*.json fixes and untouched-base HE-ENV-CONFIG debt; fix them, then run {UPDATE_ADOPT}"
 UPDATE_ALONE = f"HE-DEBT-SHRINK-ONLY: the first {DEBT_FILE} comes from a branch that holds the Hard Eng update alone, and this branch holds other work too; run {ADOPT} on a branch with only the update, merge it, then rebase this work onto it. If the update alone cannot pass its checks: {BASE_FIRST}"
 WAITS = f"{DEBT_FILE} waits for a PR into {{0}} to record the old findings, so this branch keeps it as it is and owes nothing; once that PR merges, merge {{0}} into this branch, run {ADOPT} and commit."
 KEPT = f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} waits for a PR into {{}} to record the old findings; a PR into another branch keeps the file as the base or the merged branch holds it"
@@ -46,8 +53,6 @@ def pr_head(root: Path) -> str:
 
 def received_record(root: Path, base: str) -> tuple[str, Record] | None:
     """The commit the newest merge brings into the change from another branch, with its record, found one time while `references` is kept: the merge in progress, else the newest merge on the PR head's own first-parent line whose other parent holds one. A merge of the base's own history, or of a branch that left the change's own line, brings none. `adopt` and the check both read it here."""
-    from project_files import keep
-
     return keep(
         "references", ("received_record", str(root), base), lambda: newest(root, base)
     )
@@ -143,8 +148,6 @@ def foreign(root: Path, base: str, record: Record | None) -> bool:
     """A waiting mark that names another branch than the base commit's shipping base: a merge brought it, and only a PR into that branch records it."""
     if record is None or not record.pending:
         return False
-    from project_files import keep
-
     named = keep(
         "references",
         ("base branch", str(root), base),
@@ -231,8 +234,6 @@ def join_source(root: Path, base: str | None) -> str | None:
     target = join_target(root, base)
     if target is None:
         return None
-    from project_files import keep
-
     return keep(
         "references",
         ("join_source", str(root), target),
@@ -456,19 +457,10 @@ def _shared_record(
     since: Record | None,
     schedules: list[tuple[int, int]],
 ) -> Record:
+    sg, sr = (None, None) if since is None else (since.gates, since.rules)
     return Record(
-        kept_lines(
-            before.gates,
-            received.gates,
-            side.gates,
-            None if since is None else since.gates,
-        ),
-        kept_lines(
-            before.rules,
-            received.rules,
-            side.rules,
-            None if since is None else since.rules,
-        ),
+        kept_lines(before.gates, received.gates, side.gates, sg),
+        kept_lines(before.rules, received.rules, side.rules, sr),
         schedules,
     )
 
@@ -526,8 +518,6 @@ def join_base(root: Path, base: str | None, before: Record | None) -> Record | N
 
 def join_problems(root: Path, base: str, current: Record) -> list[str] | None:
     """A pure join of the remote default branch keeps the joined schedules with zero debt growth and no fabricated waiting mark; None when this change is not a join."""
-    from debt import growth
-
     target = join_target(root, base) or base
     expected = join_base(root, target, own_record(root, target))
     if expected is None:
@@ -547,6 +537,52 @@ def join_problems(root: Path, base: str, current: Record) -> list[str] | None:
     return []
 
 
+def _env_update_first(
+    root: Path, base: str, current: Record, before: Record, updating: bool
+) -> bool:
+    check = (
+        current.pending
+        or "HE-ENV-CONFIG" in current.rules
+        or current.schedules != before.schedules
+    )
+    return updating and bool(check) and first_record_kind(root, base) == "env"
+
+
+def env_update_problems(
+    root: Path, base: str, current: Record, before: Record | None, check_disk: bool
+) -> list[str]:
+    if current.pending:
+        return [WAITING_ENV]
+    if before is not None and (
+        left := unchanged_growth(root, base, current, before, True)
+    ):
+        return [UNCHANGED.format(", ".join(left))]
+    clean = _clean_env_fix(root, base, current, check_disk=check_disk)
+    return [] if clean else [CLEAN_ENV]
+
+
+def update_record_problems(
+    root: Path, base: str, current: Record, before: Record, full: bool
+) -> list[str]:
+    """Enforce schedules, unchanged-gate growth, waiting marks, and companion env fixes on an existing-debt update branch."""
+    from debt import schedule_problems
+
+    added = sum(growth(current, before).values())
+    kind = first_record_kind(root, base)
+    if kind == "env":
+        if found := env_update_problems(root, base, current, before, full):
+            return found
+    elif kind != "sole":
+        if left := unchanged_growth(root, base, current, before):
+            return [UNCHANGED.format(", ".join(left))]
+        return schedule_problems(current, before, True, added, base) if full else []
+    if current.schedules == added_schedule(current, before):
+        return []
+    return [
+        f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
+    ]
+
+
 def record_problems(
     root: Path,
     base: str | None,
@@ -556,12 +592,7 @@ def record_problems(
     full: bool,
 ) -> list[str]:
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
-    from debt import (
-        growth,
-        no_change,
-        schedule_problems,
-        update_problems,
-    )
+    from debt import no_change, schedule_problems
 
     if before is None or base is None:
         if (
@@ -572,6 +603,8 @@ def record_problems(
         return new_file_problems(root, base, current, full)
     if full and (joined := join_problems(root, base, current)) is not None:
         return joined
+    if _env_update_first(root, base, current, before, updating):
+        return update_record_problems(root, base, current, before, full)
     grown = growth(current, before)
     if not grown and (
         not (full and schedule_problems(current, before, base=base))
@@ -582,7 +615,7 @@ def record_problems(
     if not full and (joined := join_problems(root, base, current)) is not None:
         return joined
     if updating:
-        return update_problems(root, base, current, before, full)
+        return update_record_problems(root, base, current, before, full)
     if grown:
         return [
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
@@ -598,10 +631,13 @@ def keeps_schedules(root: Path, base: str) -> bool:
 
 def keeps_fixed_rules(root: Path, base: str | None) -> bool:
     """An update PR or a verified CI direct default-branch join does not fail on recorded rule lines that are already fixed."""
-    target = join_target(root, base)
-    return target is not None and (
-        update_change(root, target) or direct_join(root, target)
-    )
+    if base is None:
+        return False
+    try:
+        target = resolved_update_base(root, base)
+    except ValueError:
+        return False
+    return update_change(root, target) or direct_join(root, target)
 
 
 def recording_base(
@@ -656,7 +692,6 @@ def refuse_mark(
 
 def committed_names(root: Path, base: str) -> set[str]:
     from plans import _git_output
-    from project_files import keep
 
     def read() -> set[str]:
         diff = _git_output(
@@ -686,7 +721,7 @@ def classify_first_record(
         return "sole", proven, set()
     if found[0] == found[1]:
         return "other", None, set()
-    from env_config import env_json_files
+    from env_config_values import env_json_files
     from plans import is_plan_path
 
     env_files = set(env_json_files(sorted(names)))
@@ -701,7 +736,6 @@ def classify_first_record(
 
 def first_record_kind(root: Path, base: str) -> str:
     """Classify a branch's committed paths (excluding the debt file): 'sole' for a verified update alone, 'env' for a verified first-record update plus `environments/<name>.json` fixes (and their plan), or 'other'."""
-    from project_files import keep
 
     def classify() -> str:
         return classify_first_record(root, base, committed_names(root, base))[0]
@@ -719,17 +753,36 @@ def _clean_env_fix(
     return clean_env_fix(root, base, record, check_disk=check_disk)
 
 
-def first_record_update(root: Path, base: str) -> bool:
-    """True for a sole Hard Eng update, or a first-record update carrying only `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
-    kind = first_record_kind(root, base)
-    return kind == "sole" or (kind == "env" and own_record(root, base) is None)
+def update_base_point(root: Path, base: str, point: str | None = None) -> str:
+    """Judge a follow-up push on a sole or companion-env update branch from its shipping branch point."""
+    target = follow_up_point(root, base) if point is None else point
+    if target and ancestor(root, base, "HEAD") and ancestor(root, target, base):
+        return target if first_record_kind(root, target) in {"sole", "env"} else base
+    return base
+
+
+def resolved_update_base(root: Path, base: str) -> str:
+    """Resolve `base` through `join_target` and follow-up update-branch promotion."""
+    return update_base_point(root, join_target(root, base) or base)
+
+
+def judged_update(
+    root: Path, base: str, candidate: tuple[str, bool] | None = None
+) -> bool:
+    """The change holds only a Hard Eng update, or an update with non-schema `environments/<name>.json` fixes (and their plan), so CI derives its debt record again."""
+    if (found := candidate or update_candidate(root, base)) is None:
+        return False
+    target, follow_up = found
+    return (
+        update_base_point(root, base, target) != base
+        if follow_up
+        else first_record_kind(root, target) in {"sole", "env"}
+    )
 
 
 def _parse_record(raw: str | None) -> Record | None:
-    if not raw:
-        return None
     try:
-        return parse(json.loads(raw))
+        return parse(json.loads(raw)) if raw else None
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -741,11 +794,10 @@ def _integration_tip(root: Path, base: str, current: Record) -> str | None:
     if (
         ancestor(root, ref, base)
         or (held := _parse_record(git_file(root, ref, DEBT_FILE))) is None
+        or held.pending
+        or growth(current, held)
+        or current.schedules != held.schedules
     ):
-        return None
-    from debt import growth
-
-    if held.pending or growth(current, held) or current.schedules != held.schedules:
         return None
     return ref
 
@@ -829,14 +881,13 @@ def dependency_bump(root: Path, base: str) -> bool:
 
 
 def unchanged_growth(
-    root: Path, base: str, current: Record, before: Record
+    root: Path, base: str, current: Record, before: Record, check_waiting: bool = False
 ) -> list[str]:
-    """The gates that grew in a change holding a Hard Eng update beside other work, though the release did not change them: those new lines are the project's own findings. A base that waits for its record holds none to compare; with no gate grown, git is not asked."""
-    from debt import growth
-    from debt_update import changed_gate_keys
+    """The gates that grew in a change holding a Hard Eng update beside other work, though the release did not change them: those new lines are the project's own findings."""
+    from update_gates import changed_gate_keys
 
     grown = [key for key in growth(current, before) if key[:5] != "rule "]
-    if before.pending or not grown:
+    if (before.pending and not check_waiting) or not grown:
         return []
     changed = changed_gate_keys(root, base, release_written(root, base))
     return [key for key in sorted(grown) if key not in changed]
@@ -855,22 +906,21 @@ def release_written(root: Path, base: str) -> set[str]:
 def release_lines_only(
     root: Path, base: str, new: Record, before: Record, left_out: Counter[str]
 ) -> None:
-    """In a change that holds a Hard Eng update, a gate the release did not change keeps only the base's lines it still finds, so the project's own edits, committed or not, add none."""
+    """In a change that holds a Hard Eng update, a gate the release did not change keeps only the base's lines it still finds."""
     from debt import still_found
 
-    for key in unchanged_growth(root, base, new, before):
+    waiting = bool(before.pending) and first_record_kind(root, base) == "env"
+    for key in unchanged_growth(root, base, new, before, waiting):
         kept = still_found(before.gates.get(key, Counter()), new.gates[key])
         left_out[key] += (new.gates[key] - kept).total()
-        if kept:
-            new.gates[key] = kept
-        else:
+        new.gates[key] = kept
+        if not kept:
             del new.gates[key]
 
 
 def _verified_update(
     root: Path, base: str, names: set[str], found: tuple[str, str]
 ) -> tuple[str, str, set[str]] | None:
-    from project_files import keep
     from update import UNPROVEN
     from update_drops import verified_update_files
 
@@ -882,18 +932,6 @@ def _verified_update(
 
     key = ("verified_update", str(root), base, *found, *sorted(names))
     return keep("references", key, prove)
-
-
-def update_alone(root: Path, base: str, names: set[str]) -> bool:
-    """Whether these committed names are exactly what the verified update wrote, asked one time while `references` is kept; an install, which no earlier release can prove, by the paths setup may write. A proof that cannot finish stops the run, so no record rests on a guess."""
-    from local_edits import setup_may_write
-    from update import maybe_installed, update_since
-
-    if (found := update_since(root, base)) is None:
-        if git_file(root, base, SOURCE_FILE) is not None:
-            return False
-        return all(maybe_installed(name) or setup_may_write(name) for name in names)
-    return _verified_update(root, base, names, found) is not None
 
 
 def local_base_branch(root: Path) -> str:

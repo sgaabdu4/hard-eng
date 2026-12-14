@@ -385,6 +385,69 @@ def test_a_busy_marker_from_before_the_click_does_not_hide_a_later_loading_state
     ]
 
 
+BONES = '<div style="height:20px;margin:8px 0;background:#e5e5e5"></div>' * 4
+
+
+@pytest.mark.parametrize(
+    ("name", "script", "presses", "expected"),
+    [
+        (
+            "bones",
+            (
+                "const home = app.innerHTML; document.getElementById('go').onclick = () => { "
+                f"app.innerHTML = '<h1>Board</h1>{BONES}'; "
+                "setTimeout(() => { app.innerHTML = home; window.done = 1; }, 300); };"
+            ),
+            ("go",),
+            [("page-loading", "/bones.html")],
+        ),
+        (
+            "emptied",
+            (
+                "document.getElementById('go').onclick = () => { "
+                "app.innerHTML = '<h1>Board</h1><p>No units match</p>'; window.done = 1; };"
+            ),
+            ("go",),
+            [],
+        ),
+        (
+            "filtered-back",
+            (
+                "const home = app.innerHTML; let n = 0; document.getElementById('go').onclick = () => { n++; "
+                "app.innerHTML = n === 1 ? '<h1>Board</h1><p>Unit 0B rent paid on time</p>' : home; "
+                "window.done = n; };"
+            ),
+            ("go", "go"),
+            [],
+        ),
+        (
+            "filter-then-refresh",
+            (
+                "const few = '<h1>Board</h1><p>Unit 0B rent paid on time</p><p>Unit 1B rent paid on time</p>'; "
+                "let n = 0; document.getElementById('go').onclick = () => { n++; "
+                "if (n === 1) { app.innerHTML = few; window.done = 1; } "
+                f"else {{ app.innerHTML = '<h1>Board</h1>{BONES}'; "
+                "setTimeout(() => { app.innerHTML = few; window.done = 2; }, 300); } };"
+            ),
+            ("go", "go"),
+            [("page-loading", "/filter-then-refresh.html")],
+        ),
+    ],
+    ids=["drop-and-recovery", "drop-alone", "action-between", "filter-then-refresh"],
+)
+def test_unmarked_placeholder_counts_by_text_drop_and_recovery(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    script: str,
+    presses: tuple[str, ...],
+    expected: list[tuple[str, str]],
+) -> None:
+    spa(tmp_path, name, script)
+    assert flashes(tmp_path, site, browser, name, *presses) == expected
+
+
 def test_no_finding_or_record_field_holds_an_address_from_a_bar_a_path_or_a_control(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:

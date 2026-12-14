@@ -123,7 +123,7 @@ HOSTED = (
         "## Repository context",
         "Staging and production on Cloudflare Workers.\n\n## Repository context",
     )
-    + "\nDelivery target: Deploy\n"
+    + "\nRelease: develop\nDelivery target: Deploy\n"
 )
 SKETCH = "# Online\n\nStaging and production on Cloudflare Workers.\n\nDelivery target: Deploy\n"
 
@@ -139,6 +139,8 @@ SKETCH = "# Online\n\nStaging and production on Cloudflare Workers.\n\nDelivery 
             "never names cloudflare workers",
         ),
         (HOSTED.replace("Deploy\n", "Merge\n"), "Delivery target: Deploy"),
+        (HOSTED.replace("Release: develop", "Release: dev"), "never names the release"),
+        (HOSTED.replace("Release: develop", "Release flow"), None),
         (HOSTED, None),
         (HOSTED.replace("Deploy\n", "Deploy; Delivery: Pending\n"), None),
     ],

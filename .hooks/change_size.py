@@ -951,8 +951,8 @@ def plan_skips(root: Path, base: str | None, groups: list[Group], since: float) 
 MAX_PR_COMMITS = 100
 WARN_PR_COMMITS = 80
 JOIN_COMMITS = (
-    "Or join neighbour commits on the same base commit: `git diff <old head> <new head>` "
-    "must then print nothing; push with `--force-with-lease` and never pull the old "
+    "Or run `python3 .hooks/hard-eng.py fold`, which joins commits and keeps the tree; "
+    "push with `--force-with-lease` and never pull the old "
     "commits back in."
 )
 
@@ -985,7 +985,7 @@ def count_note(count: int | None) -> str:
         "Move the oldest finished commits to a PR of their own and merge it first. "
         + JOIN_COMMITS
         if count > MAX_PR_COMMITS
-        else "Ship this work soon, then continue on a new branch."
+        else "Ship this work soon, or run `python3 .hooks/hard-eng.py fold`, then continue on a new branch."
     )
     return (
         f"Hard Eng warning: this branch has {count} commits; ship refuses a PR "

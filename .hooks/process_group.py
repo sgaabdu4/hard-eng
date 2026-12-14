@@ -524,6 +524,10 @@ def finish_check(
     save_installed(lock, installed, root, allow_new=not gate)
     if verify_plan and not late:
         failed |= change_size.plan_skips(root, base, groups, int(started))
+        if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
+            from regression_red import check_regressions as _red
+
+            failed |= _red(root, base, groups, failed_gates, shard, started)
     failed |= not quick and ci_duties(root, base)
     if failed:
         ci_repro_note(root, base, shard, failed_gates, [*late, *rules])

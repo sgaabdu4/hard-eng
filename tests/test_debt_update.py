@@ -15,6 +15,7 @@ import gate_schedule
 import gate_times
 import pytest
 import update
+import update_gates
 import update_pr
 from conftest import SOURCE, commit, git
 from debt import Record, conflicted
@@ -205,7 +206,7 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
     base = commit(repository, "gates")
     gate_setup(repository, "0.2.0", "rules: [one]\n", ["pytest", "-q"], "1.1.0")
     commit(repository, "release")
-    assert debt_update.changed_gate_keys(repository, base) == {
+    assert update_gates.changed_gate_keys(repository, base) == {
         "./actions",
         "./security",
         "app/lint",
@@ -229,7 +230,7 @@ def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_securi
     base = commit(repository, "gates")
     rules.write_text("rules: [one]\n")
     commit(repository, "release")
-    assert debt_update.changed_gate_keys(repository, base) == {"./security"}
+    assert update_gates.changed_gate_keys(repository, base) == {"./security"}
 
 
 def recorded_update(
@@ -941,7 +942,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "plugins:\n  flutter_skill_lints: ^2.0.0\n"
     )
     base2 = commit(repository, "bump root analysis options")
-    assert debt_update.changed_gate_keys(repository, base) == {
+    assert update_gates.changed_gate_keys(repository, base) == {
         "./analyze-lib",
         "./analyze-it",
         "./flutter-analyze",
@@ -957,7 +958,7 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "plugins:\n  flutter_skill_lints: ^2.0.0\n"
     )
     base3 = commit(repository, "bump package a analysis options")
-    assert debt_update.changed_gate_keys(repository, base2) == {
+    assert update_gates.changed_gate_keys(repository, base2) == {
         "packages/a/analyze/lib",
         "packages/a/custom-lint",
         "packages/a/sub/analyze",
@@ -966,13 +967,13 @@ def test_changed_analysis_options_matches_only_in_scope_dart_analyze_gates(
         "plugins:\n  flutter_skill_lints: ^2.0.0\n"
     )
     commit(repository, "bump nested path matching gate name prefix")
-    assert debt_update.changed_gate_keys(repository, base3) == set()
+    assert update_gates.changed_gate_keys(repository, base3) == set()
     from unittest import mock
 
     with mock.patch.object(
-        debt_update, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
+        update_gates, "_dart_analyze", side_effect=AssertionError("parsed shell gate")
     ):
-        assert not debt_update.changed(
+        assert not update_gates.changed(
             {"name": "sh", "role": "lint", "command": ["sh", "-c", "dart analyze ."]},
             set(),
             {"README.md"},

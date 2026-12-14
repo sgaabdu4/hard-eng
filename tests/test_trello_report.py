@@ -213,3 +213,66 @@ def test_thanks_after_a_late_comment_on_an_old_done_card_clears_it(
         comment("t1", 1, "m-sam", "Thanks, works!", 1),
     ]
     assert project.report()["requests"] == []
+
+
+@pytest.mark.parametrize(
+    "competing_first", [True, False], ids=["competing-first", "competing-last"]
+)
+def test_configured_lists_with_brackets_match_in_probe_check_and_move(
+    project: Project, tmp_path: Path, competing_first: bool
+) -> None:
+    bracketed = {
+        "todo": "To do",
+        "doing": "Doing [Dev]",
+        "testing": "Testing (Staging)",
+        "done": "Done",
+    }
+    configured: list[dict[str, object]] = [
+        {"id": f"l-{role}", "name": name} for role, name in bracketed.items()
+    ]
+    competing: list[dict[str, object]] = [
+        {"id": "l-doing-qa", "name": "Doing [QA]"},
+        {"id": "l-testing-prod", "name": "Testing (Prod)"},
+    ]
+    project.fake.lists = (
+        [*competing, *configured] if competing_first else [*configured, *competing]
+    )
+    project.configure(lists=bracketed)
+    probed = project.run("probe")
+    assert probed.code == 0, probed.text
+    rows = probed.payload["lists"]
+    assert isinstance(rows, list)
+    assert {str(row["role"]): (str(row["id"]), str(row["name"])) for row in rows} == {
+        role: (f"l-{role}", name) for role, name in bracketed.items()
+    }
+    project.fake.cards = [
+        make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(50)),
+        make_card(
+            2, "#2 Card", "l-testing", idLabels=["lb-sam"], dateLastActivity=ago(10)
+        ),
+        make_card(3, "#3 Card", "l-todo"),
+        make_card(4, "#4 QA", "l-doing-qa", dateLastActivity=ago(50)),
+        make_card(
+            5,
+            "#5 Prod",
+            "l-testing-prod",
+            idLabels=["lb-sam"],
+            dateLastActivity=ago(10),
+        ),
+    ]
+    ours(project, ("a2", 2, "@sam please check it", 30))
+    ours(project, ("a5", 5, "@sam please check prod", 30))
+    report = project.report()
+    assert refs(report["idle"]) == {"1"}
+    assert "Doing [Dev]" in report["idle"][0]["excerpt"]
+    assert refs(report["testQueue"]) == {"2"}
+    assert project.write("move", "3", "doing").code == 0
+    assert project.fake.writes[-1].form["idList"] == "l-doing"
+    note = tmp_path / "testing.txt"
+    note.write_text("**Ready to try.**\n\n@sam please check it.")
+    moved = project.write(
+        "move", "1", "testing", "--comment", str(note), "--check", "Tap Export."
+    )
+    assert moved.code == 0, moved.text
+    put = next(call for call in project.fake.writes if call.path == "/cards/card1")
+    assert put.form["idList"] == "l-testing"

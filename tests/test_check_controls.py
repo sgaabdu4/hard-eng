@@ -91,13 +91,21 @@ def test_full_check_skips_passed_branch_shortcut_and_proven_elsewhere(
         assert runner.check(base=head, verify_plan=False, full=True) == 0
         assert "ran-pkg" in capsys.readouterr().out
 
+    import debt_change
+    import release_history
+
     def forbid_judged(*_args: object) -> bool:
         raise AssertionError("quick check must not call judged_update")
 
-    monkeypatch.setattr(runner, "judged_update", forbid_judged)
+    monkeypatch.setattr(release_history, "update_candidate", forbid_judged)
+    monkeypatch.setattr(debt_change, "judged_update", forbid_judged)
     assert runner.proven_elsewhere(head, quick=True) is True
 
-    monkeypatch.setattr(runner, "judged_update", _always_true)
+    def direct_candidate(_root: Path, ref: str) -> tuple[str, bool]:
+        return ref, False
+
+    monkeypatch.setattr(release_history, "update_candidate", direct_candidate)
+    monkeypatch.setattr(debt_change, "judged_update", _always_true)
     audited: list[str | None] = []
 
     def fake_adopt(*, judged: str | None = None, **_kwargs: object) -> int:

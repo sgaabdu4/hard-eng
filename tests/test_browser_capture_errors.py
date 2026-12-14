@@ -14,9 +14,20 @@ from test_browser import session
 def stub_capture(
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    page: Callable[[str, Path, object, int], Path],
+    page: Callable[[str, Path, object, int, object], tuple[Path, str, str]],
 ) -> None:
     """Replace the tool and its page steps, so a capture runs with no browser."""
+    import browser_states
+    import ui_load_frames
+
+    def no_frames(*_: object) -> dict[int, object]:
+        return dict.fromkeys(browser.WIDTHS)
+
+    def no_states(*_: object) -> None:
+        return None
+
+    def stepped(tool_name: str, root: Path, args: object, width: int) -> Path:
+        return page(tool_name, root, args, width, None)[0]
 
     def tool() -> str:
         return "x"
@@ -30,7 +41,11 @@ def stub_capture(
     monkeypatch.setattr(browser, "ensure_tool", tool)
     monkeypatch.setattr(browser, "limit_sessions", no_limit)
     monkeypatch.setattr(browser, "run_tool", no_run)
+    monkeypatch.setattr(ui_load_frames, "frames_before_code", no_frames)
     monkeypatch.setattr(browser, "capture_page", page)
+    monkeypatch.setattr(browser_states, "capture_stepped_page", stepped)
+    monkeypatch.setattr(ui_load_frames, "state_pages", no_states)
+    monkeypatch.setattr(ui_load_frames, "add_states", no_states)
 
 
 def unused_port() -> int:
@@ -39,7 +54,9 @@ def unused_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def failing(_tool: str, _root: Path, _args: object, _width: int) -> Path:
+def failing(
+    _tool: str, _root: Path, _args: object, _width: int, _before: object
+) -> tuple[Path, str, str]:
     raise ValueError("the page did not load")
 
 
@@ -56,8 +73,10 @@ def clean_image(folder: Path, width: int) -> Path:
     return image
 
 
-def one_image(_tool: str, root: Path, _args: object, width: int) -> Path:
-    return clean_image(root, width)
+def one_image(
+    _tool: str, root: Path, _args: object, width: int, _before: object
+) -> tuple[Path, str, str]:
+    return clean_image(root, width), "", ""
 
 
 def capture_code(browser: ModuleType, folder: Path, url: str, name: str) -> int:

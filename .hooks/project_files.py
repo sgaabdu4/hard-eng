@@ -456,7 +456,12 @@ def replace_file(
 def git_stdout(root: Path, *args: str) -> str | None:
     """Run git in root and return stdout when exit code is 0, else None."""
     done = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
     )
     return done.stdout if done.returncode == 0 else None
 
@@ -617,3 +622,12 @@ def problem_note(root: Path | str) -> str:
     from failures import problem_notice
 
     return problem_notice(Path(root))
+
+
+def git_file(root: Path, base: str, name: str) -> str | None:
+    """Read a committed file from `base`, cached while `references` is kept."""
+    return keep(
+        "references",
+        ("git_file", str(root), base, name),
+        lambda: git_stdout(root, "show", f"{base}:{name}"),
+    )

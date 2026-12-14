@@ -1,12 +1,10 @@
 """The debt record a Hard Eng update carries: which gates the release changed, and whether the update PR holds exactly what a fresh scan finds."""
 
-import ast
 import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from ci_jobs import NO_LANGUAGES, LanguageFilter, language_groups
-from command_words import tool_name
 from debt import (
     ADOPT,
     AFTER_RUN,
@@ -14,7 +12,6 @@ from debt import (
     added_schedule,
     base_record,
     conflicted,
-    git_file,
     growth,
     load_record,
 )
@@ -22,165 +19,11 @@ from gate_config import (
     DEBT_FILE,
     SOURCE_FILE,
     WAITING_HEAD,
-    Gate,
     Group,
-    config_groups,
-    parse_config,
 )
+from project_files import git_file
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
-
-
-def pins(text: str | None) -> dict[str, str]:
-    """The tool pins of a `tool_setup.py` text, read without running it."""
-    for node in ast.parse(text or "").body:
-        if (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "TOOL_VERSIONS"
-            and node.value is not None
-        ):
-            return ast.literal_eval(node.value)
-    return {}
-
-
-def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
-    if not text:
-        return {}
-    groups = config_groups(parse_config(text, require_impact_review=False))
-    return {
-        f"{group['path']}/{gate['name']}": (group["path"], gate)
-        for group in groups
-        for gate in group["checks"]
-    }
-
-
-DART_ANALYZERS = (
-    ("dart", "analyze"),
-    ("flutter", "analyze"),
-    ("dart", "run", "custom_lint"),
-    ("flutter", "pub", "run", "custom_lint"),
-)
-SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
-WRAPPERS = frozenset({"env", "exec", "command", "fvm", "time"})
-
-
-def _matches_analyzer(words: list[str]) -> bool:
-    at = 0
-    while at < len(words):
-        word = words[at]
-        if "=" in word and not word.startswith("-"):
-            at += 1
-            continue
-        if tool_name(word) in WRAPPERS:
-            at += 1
-            while at < len(words) and words[at].startswith("-"):
-                at += 1
-            continue
-        break
-    if at >= len(words):
-        return False
-    exe = tool_name(words[at])
-    if exe not in {"dart", "flutter"}:
-        return False
-    sub = [exe, *(w for w in words[at + 1 :] if not w.startswith("-"))]
-    return any(tuple(sub[: len(pair)]) == pair for pair in DART_ANALYZERS)
-
-
-def _shell_script(words: list[str]) -> str | None:
-    at = 0
-    while at < len(words) and (
-        ("=" in words[at] and not words[at].startswith("-"))
-        or tool_name(words[at]) in WRAPPERS
-    ):
-        at += 1
-    if at >= len(words) or tool_name(words[at]) not in SHELLS:
-        return None
-    for idx in range(at + 1, len(words) - 1):
-        flag = words[idx]
-        if flag == "--":
-            return None
-        if flag.startswith("-") and not flag.startswith("--") and "c" in flag[1:]:
-            return words[idx + 1]
-    return None
-
-
-def _dart_analyze(gate: Gate) -> bool:
-    words = gate["command"]
-    if _matches_analyzer(words):
-        return True
-    if (script := _shell_script(words)) is None:
-        return False
-    from contextlib import suppress
-
-    from command_guard import shell_segments
-    from workflow_shell import logical_shell_lines
-
-    for _, line, _ in logical_shell_lines(script):
-        with suppress(ValueError):
-            if any(_matches_analyzer(part) for part in shell_segments(line)):
-                return True
-    return False
-
-
-def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
-    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds, and a Dart or Flutter analysis gate reads `analysis_options.yaml` at its package or any ancestor folder."""
-    from hot_paths import SEMGREP_FOLDER
-
-    if {tool_name(word) for word in gate["command"]} & moved:
-        return True
-    pkg = PurePosixPath(package)
-    options = {
-        (folder / "analysis_options.yaml").as_posix() for folder in (pkg, *pkg.parents)
-    }
-    if options & files and _dart_analyze(gate):
-        return True
-    named = {part for word in gate["command"] for part in word.split("=")}
-    if gate.get("role") == "security":
-        named.add(SEMGREP_FOLDER)
-    return any(
-        name in named
-        or any(f"{name}/".startswith(f"{word}/") for word in named - {"."})
-        for name in files
-    )
-
-
-def changed_gate_keys(
-    root: Path,
-    base: str,
-    written: set[str] | None = None,
-    *,
-    current_table: dict[str, tuple[str, Gate]] | None = None,
-) -> set[str]:
-    """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update. Given `written`, the names the release wrote in a change that also holds the project's own work, only those names count."""
-    entries = written is None or "hard-eng.gates.json" in written
-    tools = written is None or ".hooks/tool_setup.py" in written
-    old = gate_table(git_file(root, base, "hard-eng.gates.json"))
-    new = (
-        gate_table((root / "hard-eng.gates.json").read_text())
-        if current_table is None
-        else current_table
-    )
-    before = pins(git_file(root, base, ".hooks/tool_setup.py") if tools else None)
-    after = pins((root / ".hooks/tool_setup.py").read_text() if tools else None)
-    moved = {
-        tool
-        for tool in before.keys() | after.keys()
-        if before.get(tool) != after.get(tool)
-    }
-    files = written
-    if files is None:
-        files = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", base, "--"], cwd=root, text=True
-            ).splitlines()
-        )
-    return {
-        key
-        for key, (package, gate) in new.items()
-        if (entries and (old.get(key) or (None, None))[1] != gate)
-        or changed(gate, moved, files, package)
-    }
 
 
 def marked_update(root: Path, base: str) -> str | None:
@@ -223,15 +66,16 @@ def update_run(
     languages: LanguageFilter = NO_LANGUAGES,
 ) -> list[Group]:
     """The changed gates and the gates that feed them, with the dependency install and codegen of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
+    from debt_change import resolved_update_base
     from dependency_graph import reachable
     from gate_schedule import feeds
     from plans import default_branch_point
     from process_group import INSTALL_ROLES, _package_prereq
-    from update_gates import without_freshness_for_update
+    from update_gates import changed_gate_keys, without_freshness_for_update
 
     current = None if conflicted(root) else load_record(root)
     waiting = current is not None and current.pending
-    base = judged or default_branch_point(root)
+    base = resolved_update_base(root, judged) if judged else default_branch_point(root)
     if base is None or (judged and waiting):
         return []
     changed = changed_gate_keys(
@@ -496,6 +340,33 @@ def _judge_join_or_merged(
     return None
 
 
+def _pending_judge_problems(
+    root: Path, base: str, current: Record, start: Record, kind: str
+) -> list[str]:
+    if (current.gates, current.rules, current.schedules) != (
+        start.gates,
+        start.rules,
+        start.schedules,
+    ):
+        return [
+            f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
+        ]
+    from project_files import is_ci_env
+    from update_gates import changed_gate_keys
+
+    if is_ci_env() and (changed := sorted(changed_gate_keys(root, base))):
+        from update_runner import UPDATE_BRANCH
+
+        return [
+            f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; set any edits aside with `git stash`, run `git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`, so the update commit's own Hard Eng runs; it rebuilds the update when the base moved, records them into the update commit and replaces the branch"
+        ]
+    if kind != "env":
+        return []
+    from debt_change import env_update_problems
+
+    return env_update_problems(root, base, current, None, False)
+
+
 def judge_update(
     root: Path,
     base: str,
@@ -505,9 +376,13 @@ def judge_update(
 ) -> int:
     """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree, or at a base with no record the record a merge brought, counted once; a job limited to some languages takes the other languages' changed gates, and with `only` the rule lines, from the record, since their own job judges them."""
     from debt import RAN, gate_keys
-    from debt_change import join_target
+    from debt_change import (
+        env_update_problems,
+        first_record_kind,
+        resolved_update_base,
+    )
 
-    base = join_target(root, base) or base
+    base = resolved_update_base(root, base)
     failed = found[0] | (
         {key for key, bad in RAN.items() if bad} if AFTER_RUN else set()
     )
@@ -520,26 +395,11 @@ def judge_update(
         )
     ) is not None:
         return done
-    start = base_record(root, base) or Record({}, {}, [])
-    problems = []
+    before = base_record(root, base)
+    start = before or Record({}, {}, [])
+    kind = first_record_kind(root, base)
     if current.pending:
-        if (current.gates, current.rules, current.schedules) != (
-            start.gates,
-            start.rules,
-            start.schedules,
-        ):
-            problems.append(
-                f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
-            )
-        else:
-            from project_files import is_ci_env
-
-            if is_ci_env() and (changed := sorted(changed_gate_keys(root, base))):
-                from update_runner import UPDATE_BRANCH
-
-                problems.append(
-                    f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; set any edits aside with `git stash`, run `git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`, so the update commit's own Hard Eng runs; it rebuilds the update when the base moved, records them into the update commit and replaces the branch"
-                )
+        problems = _pending_judge_problems(root, base, current, start, kind)
     else:
         hop = marked_update(root, base)
         held = start
@@ -552,6 +412,8 @@ def judge_update(
         only = bool(languages.only)
         fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
         mine = gate_keys(language_groups(run[0], languages))
+        from update_gates import changed_gate_keys
+
         trusted = changed_gate_keys(root, hop or base) - mine
         kept = {key: lines for key, lines in fresh.gates.items() if key not in trusted}
         fresh.gates = kept | {
@@ -565,10 +427,14 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif not kept_and_started(current, fresh, start, hop):
+        elif not (actual is None and kind == "env") and not kept_and_started(
+            current, fresh, start, None if kind == "env" else hop
+        ):
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT} on this branch"
             )
+        if kind == "env":
+            problems += env_update_problems(root, base, current, before, not only)
     if problems:
         raise ValueError("\n".join(problems))
     return 0
@@ -619,36 +485,20 @@ def load_tip(
 def stale_env_record(
     tree: Path, root: Path, branch: str, record: Record, base: str
 ) -> bool:
-    """True when a pre-debt update branch's recorded HE-ENV-CONFIG lines differ from live non-blocking findings or still hold a blocking entry beside committed `environments/<name>.json` fixes."""
-    from env_config import env_json_files
+    """True when an update branch's recorded HE-ENV-CONFIG lines differ from live non-blocking findings or still hold a blocking entry beside committed `environments/<name>.json` fixes."""
+    from env_config_values import env_json_files
     from plans import _git_output
 
+    args = ("diff", "--name-only", "--no-renames", f"origin/{base}...{branch}", "--")
     try:
-        diff = _git_output(
-            root,
-            "diff",
-            "--name-only",
-            "--no-renames",
-            f"origin/{base}..{branch}",
-            "--",
-        )
+        diff = _git_output(root, *args)
     except subprocess.CalledProcessError:
         return False
     if not env_json_files(diff.splitlines()):
         return False
-    from debt_rules import env_blocking_finding, old_count, rule_form
-    from env_config import env_config_findings
+    from debt_rules import env_record_stale
 
-    recorded = record.rules.get("HE-ENV-CONFIG", Counter())
-    if any(env_blocking_finding(hit) for hit in recorded):
-        return True
-    live: Counter[str] = Counter()
-    for hit in env_config_findings(tree):
-        if not env_blocking_finding(hit):
-            line, count, _ = old_count(hit, {})
-            live[rule_form(line)] += count
-    saved = Counter(rule_form(line) for line in recorded.elements())
-    return saved != live
+    return env_record_stale(tree, record)
 
 
 def _debt_not_deleted(root: Path, point: str, commit: str) -> bool:

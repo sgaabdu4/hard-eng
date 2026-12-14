@@ -541,7 +541,7 @@ def test_direct_main_to_develop_pr_passes_with_lines_already_fixed_on_develop(
             assert rule_blocks(project, base) == []
             if not same_rev and not extra_file:
                 if push or ci_forge == "github":
-                    assert debt.judged_update(project, base)
+                    assert debt_change.judged_update(project, base)
                 assert (
                     debt_update.judge_update(
                         project,

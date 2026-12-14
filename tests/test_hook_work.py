@@ -805,7 +805,7 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
             (tree / name).write_text("VALUE = 1\n")
     (head / ".hooks/__pycache__").mkdir()
     (head / ".hooks/__pycache__/kept.cpython.pyc").write_bytes(b"")
-    hook_work.equal_installed_paths(base, head)
+    hook_work.equal_installed_paths(base, head, hook_work.INSTALLED)
     assert (base / ".hooks/added.py").read_text() == ""
     assert Path(
         importlib.util.cache_from_source(str(base / ".hooks/added.py"))
@@ -814,7 +814,27 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
     assert (head / ".hooks/kept.py").read_text() == "VALUE = 1\n"
     assert not (base / ".agents/models.json").exists()
     assert not (base / ".hooks/__pycache__/kept.cpython.pyc").exists()
-    assert hook_work.installed_paths(base) == hook_work.installed_paths(head)
+    installed = hook_work.INSTALLED
+    assert hook_work.installed_paths(base, installed) == hook_work.installed_paths(
+        head, installed
+    )
+
+
+def test_the_session_tree_gets_empty_hook_files_but_no_new_skill_folder(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "hooks-repository"
+    init(root)
+    base = write_hooks(root, "base")
+    (root / ".hooks/added.py").write_text("VALUE = 1\n")
+    (root / ".agents/skills/new").mkdir(parents=True)
+    (root / ".agents/skills/new/SKILL.md").write_text("# new\n")
+    head = commit(root, "head")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    hook_work.prepare_trees(root, {"base": base, "head": head}, scratch, ["session"])
+    assert (scratch / "base-tree-hooks/.hooks/added.py").read_text() == ""
+    assert not (scratch / "base-tree-hooks/.agents/skills/new").exists()
 
 
 def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) -> None:
@@ -823,7 +843,7 @@ def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) ->
     (base / ".agents/skills/x/SKILL.md").write_text("# x\n")
     (head / ".agents/skills").mkdir(parents=True)
     (head / ".agents/skills/x").symlink_to("../skill-sources/x")
-    hook_work.equal_installed_paths(base, head)
+    hook_work.equal_installed_paths(base, head, hook_work.INSTALLED)
     assert (head / ".agents/skills/x").is_symlink()
     assert not (head / ".agents/skill-sources").exists()
     assert (base / ".agents/skills/x/SKILL.md").read_text() == "# x\n"

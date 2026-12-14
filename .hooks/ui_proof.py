@@ -237,10 +237,8 @@ def finding_rules(record: Mapping[str, object]) -> str:
 
 
 def _finding_key(item: Mapping[str, object]) -> str:
-    """An axe finding is its rule, check and frames, since its selector names classes that a class swap changes; a measure finding is its rule, element and frames."""
-    return (
-        f"{item.get('rule')} {item.get('check') or item.get('at')} {item.get('frames')}"
-    )
+    """An axe finding is its rule, check, frames and page state, since its selector names classes that a class swap changes; a measure finding is its rule, element, frames and page state."""
+    return f"{item.get('rule')} {item.get('check') or item.get('at')} {item.get('frames')} {item.get('state')}"
 
 
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:

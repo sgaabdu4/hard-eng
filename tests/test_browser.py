@@ -842,7 +842,9 @@ def test_capture_fails_with_no_image_when_a_frame_slips_past(
 
 EVAL_REPLIES = (
     ("data-he-ring", '{"missing": [], "boxes": []}'),
+    ("const NAMES", '{"blank": false, "parts": {}, "ran": false}'),
     ("page.responseStatus", '[200, false, "http://x/", false]'),
+    ("__heMode", "hold"),
 )
 
 
@@ -878,7 +880,11 @@ def test_capture_keeps_no_image_when_the_frame_check_fails(
         if arguments[:1] == ("eval",):
             reply = json.dumps(
                 next(
-                    (answer for mark, answer in EVAL_REPLIES if mark in (text or "")),
+                    (
+                        answer
+                        for mark, answer in EVAL_REPLIES
+                        if mark in (text or arguments[-1])
+                    ),
                     '{"found": [], "measured": {}}',
                 )
             )

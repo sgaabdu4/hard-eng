@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from gate_config import SOURCE_FILE, changed_files
 from plans import (
@@ -46,6 +47,14 @@ REGRESSION_FORM = (
     "`<test path>::<test>` and each file that the fix changes"
 )
 Regression = tuple[tuple[str, str], frozenset[str]]
+
+
+class RegressionCandidate(NamedTuple):
+    path: str
+    leaf: str
+    node: str
+    files: frozenset[str]
+    fix_sha: str
 
 
 @dataclass
@@ -233,16 +242,12 @@ def _test_line(name: str) -> Callable[[Touch], bool]:
     return adds
 
 
-def plan_first(
+def _plan_first_problems(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
+    added: dict[str, int],
     skip: set[str] | None = None,
 ) -> list[str]:
-    """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
-    added: dict[str, int] = {}
-    for path, name in {ref for refs in plans.values() for ref in refs}:
-        if (index := first(branch.commits, path, _test_line(name))) is not None:
-            added[f"{path}::{name}"] = index
     naming = {
         plan: sorted(
             (added[ref], ref)
@@ -285,6 +290,19 @@ def plan_first(
             f"cover: {REWRITE}"
         )
     return problems
+
+
+def plan_first(
+    branch: Branch,
+    plans: dict[str, list[tuple[str, str]]],
+    skip: set[str] | None = None,
+) -> list[str]:
+    """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
+    added: dict[str, int] = {}
+    for path, name in {ref for refs in plans.values() for ref in refs}:
+        if (index := first(branch.commits, path, _test_line(name))) is not None:
+            added[f"{path}::{name}"] = index
+    return _plan_first_problems(branch, plans, added, skip)
 
 
 def _mocked(lines: list[str]) -> bool:
@@ -755,6 +773,11 @@ def _order_problems(
 def order_problem(root: Path, point: str | None) -> None:
     """Raise when the branch's history shows code or screen code before the plan that covers it."""
     if point is None or point == "HEAD":
+        return
+    if not os.environ.get("HARD_ENG_PUSH_REF"):
+        from plan_order_full import full_order_problem
+
+        full_order_problem(root, point)
         return
     changed = changed_files(root, point) or set()
     plans, fixes, hotfixes = _judged(root, changed)

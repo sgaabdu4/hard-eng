@@ -370,10 +370,26 @@ def shared_only(shared: Group, names: set[str]) -> Group:
     return {**shared, "checks": checks}
 
 
+def started_tool(command: list[str]) -> str:
+    """The tool a command starts: the first word of an `sh -c` or `bash -c` script, read as the shell reads it, and `bun` for `bunx`."""
+    name = Path(command[0]).name
+    if name in {"sh", "bash"} and command[1:2] == ["-c"] and command[2:3]:
+        import shlex
+
+        script = command[2].replace("\\\r\n", "").replace("\\\n", "")
+        lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+        try:
+            first = next(iter(lexer), name)
+        except ValueError:
+            first = name
+        name = Path(first).name
+    return "bun" if name == "bunx" else name
+
+
 def shared_for(
     root: Path, groups: list[Group], names: set[str], base: str
 ) -> list[Group]:
-    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose first word names a tool that a shared check starts directly, so a shared `uv run` finds what `uv sync` installs; a shell start matches nothing."""
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check, after each package install whose first word names a tool that a shared check starts, directly or through `sh -c`, `bash -c`, `bunx` or `bun x`, so a shared `uv run` finds what `uv sync` installs; an install that starts through a shell matches nothing."""
     from debt import shared_names
     from plans import is_documentation, is_plan_capture, plan_folders
 
@@ -386,7 +402,7 @@ def shared_for(
     ):
         return [shared_only(groups[-1], names)]
     print("No package reads this change; running the shared checks.")
-    tools = {Path(gate["command"][0]).name for gate in groups[-1]["checks"]}
+    tools = {started_tool(gate["command"]) for gate in groups[-1]["checks"]}
     tools -= {"sh", "bash"}
     installs: list[Group] = [
         {**group, "checks": setup}

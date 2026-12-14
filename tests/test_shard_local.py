@@ -152,7 +152,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
         static=False,
         full=False,
     )
-    monkeypatch.setattr(runner, "language_filter", no_filter)
+    monkeypatch.setattr(runner.ci_jobs, "language_filter", no_filter)
     assert runner.check_command(arguments) == 0
     assert bool(started) is provided
 

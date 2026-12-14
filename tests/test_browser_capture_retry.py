@@ -24,12 +24,14 @@ def stubbed(
     """Replace the page steps: each call takes the next reply, an error text or an empty text for an image."""
     widths: list[int] = []
 
-    def page(tool: str, root: Path, args: object, width: int) -> Path:
+    def page(
+        tool: str, root: Path, args: object, width: int, _before: object
+    ) -> tuple[Path, str, str]:
         widths.append(width)
         reply = replies.pop(0)
         if reply:
             raise ValueError(reply)
-        return clean_image(tmp_path, width)
+        return clean_image(tmp_path, width), "", ""
 
     stub_capture(browser, monkeypatch, page)
     return widths

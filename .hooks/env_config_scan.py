@@ -579,6 +579,28 @@ def evaluate_source_facts(
     return findings, hardcoded
 
 
+def shifted_hardcoded_hits(
+    scan: SourceScan, texts: dict[str, str], base_parsed: dict[str, FlatEnv]
+) -> list[str]:
+    """Hard-coded matches live under edited `environments/*.json` that were absent on the base."""
+    from collections import Counter
+
+    base_targets = extract_hardcoded_targets(base_parsed)
+    if base_targets == scan.targets:
+        return []
+    _, base_hardcoded = evaluate_source_facts(scan.facts, texts, base_targets)
+    by_file: dict[str, list[tuple[int, str, str, str]]] = {}
+    for name, line_no, env, label, val in Counter(scan.hardcoded) - Counter(
+        base_hardcoded
+    ):
+        by_file.setdefault(name, []).append((line_no, env, label, val))
+    return [
+        msg
+        for name in sorted(by_file)
+        for _, msg in format_hardcoded_hits(name, sorted(by_file[name]))
+    ]
+
+
 def scan_source_findings(
     root: Path,
     all_names: list[str],

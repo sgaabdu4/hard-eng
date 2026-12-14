@@ -47,6 +47,10 @@ if TYPE_CHECKING:
     from gate_config import GateConfig
 
 NATIVE_SUFFIXES = (".dart", ".swift")
+COPIED_FOLDERS = frozenset(
+    {"public", "dist", "build", "out", ".output", "node_modules"}
+)
+JS_TYPES = frozenset({"", "text/javascript", "application/javascript", "module"})
 NAMED_DART_COLOUR = re.compile(r"Colors\.\w+")
 DART_RAW = re.compile(DART_COLOUR.pattern + r"|\bColor(?:\.new)?\(\s*0[xX]")
 SYSTEM_COLOURS = "red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white"
@@ -432,6 +436,160 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     )
 
 
+def _tag_boundary(low: str, pos: int) -> bool:
+    return pos == len(low) or low[pos] in " \t\r\n/>"
+
+
+def _tag_end(text: str, pos: int) -> int:
+    quote = ""
+    while pos < len(text):
+        char = text[pos]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == ">":
+            return pos
+        pos += 1
+    return -1
+
+
+def _attr_value(tag: str, pos: int) -> tuple[str, int]:
+    while pos < len(tag) and tag[pos] in " \t\r\n":
+        pos += 1
+    if pos < len(tag) and tag[pos] in ("'", '"'):
+        end = tag.find(tag[pos], pos + 1)
+        return (
+            (tag[pos + 1 :], len(tag)) if end == -1 else (tag[pos + 1 : end], end + 1)
+        )
+    start = pos
+    while pos < len(tag) and tag[pos] not in " \t\r\n>":
+        pos += 1
+    return tag[start:pos], pos
+
+
+def _is_loader_attrs(values: dict[str, str]) -> bool:
+    """Whether a script tag's attributes load a JS module or Flutter web app."""
+    kind = values.get("type", "").strip().lower().partition(";")[0].strip()
+    if kind == "module":
+        return True
+    if kind not in JS_TYPES:
+        return False
+    src = values.get("src", "").partition("?")[0].rsplit("/", 1)[-1].lower()
+    return src in ("flutter.js", "flutter_bootstrap.js")
+
+
+def _is_loader_tag(tag: str) -> bool:
+    values: dict[str, str] = {}
+    pos, size = 0, len(tag)
+    while pos < size:
+        while pos < size and tag[pos] in " \t\r\n/":
+            pos += 1
+        start = pos
+        while pos < size and tag[pos] not in " \t\r\n=/":
+            pos += 1
+        name = tag[start:pos]
+        while pos < size and tag[pos] in " \t\r\n":
+            pos += 1
+        value = ""
+        if pos < size and tag[pos] == "=":
+            value, pos = _attr_value(tag, pos + 1)
+        if name:
+            values[name] = value
+    return _is_loader_attrs(values)
+
+
+def _skip_other_tag(low: str, start: int) -> int:
+    if start + 1 >= len(low):
+        return start + 1
+    nxt = low[start + 1]
+    if nxt in "!?":
+        end = _tag_end(low, start + 2)
+        return start + 1 if end == -1 else end + 1
+    pos = start + 2 if nxt == "/" else start + 1
+    if pos >= len(low) or not ("a" <= low[pos] <= "z"):
+        return start + 1
+    while pos < len(low) and (
+        "a" <= low[pos] <= "z" or "0" <= low[pos] <= "9" or low[pos] in ":-"
+    ):
+        pos += 1
+    if not _tag_boundary(low, pos):
+        return start + 1
+    end = _tag_end(low, pos)
+    return start + 1 if end == -1 else end + 1
+
+
+def _find_raw_close(low: str, pos: int, tag: str) -> int:
+    marker = f"</{tag}"
+    while (close := low.find(marker, pos)) != -1:
+        after = close + len(marker)
+        if _tag_boundary(low, after):
+            end = _tag_end(low, after)
+            return len(low) if end == -1 else end + 1
+        pos = after
+    return len(low)
+
+
+def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
+    if low.startswith("<!--", start):
+        end = low.find("-->", start + 4)
+        return (len(low), templates) if end == -1 else (end + 3, templates)
+    if low.startswith("<template", start) and _tag_boundary(low, start + 9):
+        end = _tag_end(low, start + 9)
+        return (len(low), templates) if end == -1 else (end + 1, templates + 1)
+    if low.startswith("</template", start) and _tag_boundary(low, start + 10):
+        end = _tag_end(low, start + 10)
+        return (
+            (len(low), max(0, templates - 1))
+            if end == -1
+            else (end + 1, max(0, templates - 1))
+        )
+    if low.startswith("<style", start) and _tag_boundary(low, start + 6):
+        end = _tag_end(low, start + 6)
+        return (
+            (len(low), templates)
+            if end == -1
+            else (_find_raw_close(low, end + 1, "style"), templates)
+        )
+    return _skip_other_tag(low, start), templates
+
+
+def _has_app_script(text: str) -> bool:
+    low, pos, templates = text.lower(), 0, 0
+    while (start := low.find("<", pos)) != -1:
+        if low.startswith("<script", start) and _tag_boundary(low, start + 7):
+            end = _tag_end(low, start + 7)
+            if end == -1:
+                return False
+            if not templates and _is_loader_tag(low[start + 7 : end]):
+                return True
+            pos = _find_raw_close(low, end + 1, "script")
+        else:
+            pos, templates = _advance_html_tag(low, start, templates)
+    return False
+
+
+def html_entry(name: str, text: str) -> bool:
+    """An HTML file that can be a client-rendered app entry: not in a copied folder, and holding an active module or Flutter loader script tag."""
+    path = PurePosixPath(name)
+    return (
+        path.suffix == ".html"
+        and not COPIED_FOLDERS & set(path.parts[:-1])
+        and _has_app_script(text)
+    )
+
+
+def shell_entry_findings(owned: dict[str, str]) -> list[str]:
+    """`ui_shell.shell_findings`, loaded only when a project holds a candidate app HTML entry, so projects without one compile none of its patterns."""
+    entries = [name for name, text in owned.items() if html_entry(name, text)]
+    if not entries:
+        return []
+    from ui_shell import shell_findings
+
+    return shell_findings(owned, entries)
+
+
 def ui_findings_whole(
     root: Path, texts: dict[str, str], ui_paths: list[str], library: list[str]
 ) -> list[str]:
@@ -468,6 +626,7 @@ def ui_findings_whole(
         near_copy_findings,
         screen_style_findings,
     )
+    from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
@@ -503,6 +662,8 @@ def ui_findings_whole(
             [name for name in native_judged if not exemption(name, texts[name])],
             library,
         )
+        + loading_findings(texts, judged, ui_paths)
+        + shell_entry_findings(owned)
     )
 
 
