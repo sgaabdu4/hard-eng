@@ -12,7 +12,6 @@ from typing import cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
-from ship_record import SETTING_NAMES
 from shipping import (
     _THREADS_QUERY,
     Delivery,
@@ -65,6 +64,8 @@ def _stale_rebase_report(root: Path, repository: str, base: str, head: str) -> b
 
 def rebase_problem(root: Path, repository: str, base: str, head: str) -> str | None:
     """Why a PR GitHub cannot rebase is refused; None when the repository allows another method."""
+    from ship_record import SETTING_NAMES
+
     try:
         allowed = merge_settings(root, repository, SETTING_NAMES)
     except ShippingError:

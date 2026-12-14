@@ -36,9 +36,12 @@ def hotfix_route(
 
 
 def fix_plan(regression: bool) -> str:
-    text = plan_document().replace(
-        "Same cause: N/A — fixture command, not a fix.",
-        "Same cause: x stayed 0; no other place sets it.",
+    text = (
+        plan_document().replace(
+            "Same cause: N/A — fixture command, not a fix.",
+            "Same cause: x stayed 0; no other place sets it.",
+        )
+        + "Delivery target: Merge\n"
     )
     row = f"- [x] Regression: x stays 0; `{FIXED}` → `{TEST}::test_x`"
     return text.replace(ROW, f"{ROW}\n{row}" if regression else ROW)
