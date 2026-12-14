@@ -301,6 +301,10 @@ def test_paths_and_versions_count_as_one_word() -> None:
         (f"> A quote.\n### Proof\n{_LONG}", True),
         (f"1. Run the local check.\n\n  {_LONG}", True),
         (f"### Proof\n1.\t{_words(21)}\n", False),
+        (f"- Run the local check.\n  ### Expected output\n  {_LONG}", False),
+        (f"- Run the local check.\n  ***\n  {_LONG}", False),
+        (f"<pre>\n# Migration output\necho {_words(25)}\n\n{_LONG}</pre>\n", False),
+        (f"1.\tRun the local check.\n\n   {_LONG}", True),
         (f"- item\n\n  {_words(30)}\n", False),
         (
             (
@@ -343,6 +347,10 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "heading under a quote",
         "paragraph outside a numbered list",
         "tab after a list number",
+        "heading inside a list item",
+        "break inside a list item",
+        "lines inside pre",
+        "paragraph outside a tab list item",
         "list item paragraph",
         "picture lines",
         "issue number lead",
