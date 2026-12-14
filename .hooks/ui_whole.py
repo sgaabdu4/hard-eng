@@ -469,7 +469,7 @@ def _attr_value(tag: str, pos: int) -> tuple[str, int]:
     return tag[start:pos], pos
 
 
-def is_loader_attrs(values: dict[str, str]) -> bool:
+def _is_loader_attrs(values: dict[str, str]) -> bool:
     """Whether a script tag's attributes load a JS module or Flutter web app."""
     kind = values.get("type", "").strip().lower().partition(";")[0].strip()
     if kind == "module":
@@ -497,7 +497,27 @@ def _is_loader_tag(tag: str) -> bool:
             value, pos = _attr_value(tag, pos + 1)
         if name:
             values[name] = value
-    return is_loader_attrs(values)
+    return _is_loader_attrs(values)
+
+
+def _skip_other_tag(low: str, start: int) -> int:
+    if start + 1 >= len(low):
+        return start + 1
+    nxt = low[start + 1]
+    if nxt in "!?":
+        end = _tag_end(low, start + 2)
+        return start + 1 if end == -1 else end + 1
+    pos = start + 2 if nxt == "/" else start + 1
+    if pos >= len(low) or not ("a" <= low[pos] <= "z"):
+        return start + 1
+    while pos < len(low) and (
+        "a" <= low[pos] <= "z" or "0" <= low[pos] <= "9" or low[pos] in ":-"
+    ):
+        pos += 1
+    if not _tag_boundary(low, pos):
+        return start + 1
+    end = _tag_end(low, pos)
+    return start + 1 if end == -1 else end + 1
 
 
 def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
@@ -508,11 +528,18 @@ def _advance_html_tag(low: str, start: int, templates: int) -> tuple[int, int]:
         end = _tag_end(low, start + 9)
         return (len(low), templates) if end == -1 else (end + 1, templates + 1)
     if low.startswith("</template", start) and _tag_boundary(low, start + 10):
-        return start + 10, max(0, templates - 1)
+        end = _tag_end(low, start + 10)
+        return (
+            (len(low), max(0, templates - 1))
+            if end == -1
+            else (end + 1, max(0, templates - 1))
+        )
     if low.startswith("<style", start) and _tag_boundary(low, start + 6):
-        close = low.find("</style", start + 6)
-        return (len(low), templates) if close == -1 else (close + 7, templates)
-    return start + 1, templates
+        end = _tag_end(low, start + 6)
+        close = -1 if end == -1 else low.find("</style", end + 1)
+        close_end = -1 if close == -1 else _tag_end(low, close + 7)
+        return (len(low), templates) if close_end == -1 else (close_end + 1, templates)
+    return _skip_other_tag(low, start), templates
 
 
 def _has_app_script(text: str) -> bool:
@@ -525,7 +552,8 @@ def _has_app_script(text: str) -> bool:
             if not templates and _is_loader_tag(low[start + 7 : end]):
                 return True
             close = low.find("</script", end + 1)
-            pos = len(low) if close == -1 else close + 8
+            close_end = -1 if close == -1 else _tag_end(low, close + 8)
+            pos = len(low) if close_end == -1 else close_end + 1
         else:
             pos, templates = _advance_html_tag(low, start, templates)
     return False

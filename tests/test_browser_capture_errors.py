@@ -17,6 +17,7 @@ def stub_capture(
     page: Callable[[str, Path, object, int, object], tuple[Path, str, str]],
 ) -> None:
     """Replace the tool and its page steps, so a capture runs with no browser."""
+    import browser_states
     import ui_load_frames
 
     def no_frames(*_: object) -> dict[int, object]:
@@ -24,6 +25,9 @@ def stub_capture(
 
     def no_states(*_: object) -> None:
         return None
+
+    def stepped(tool_name: str, root: Path, args: object, width: int) -> Path:
+        return page(tool_name, root, args, width, None)[0]
 
     def tool() -> str:
         return "x"
@@ -39,6 +43,7 @@ def stub_capture(
     monkeypatch.setattr(browser, "run_tool", no_run)
     monkeypatch.setattr(ui_load_frames, "frames_before_code", no_frames)
     monkeypatch.setattr(browser, "capture_page", page)
+    monkeypatch.setattr(browser_states, "capture_stepped_page", stepped)
     monkeypatch.setattr(ui_load_frames, "state_pages", no_states)
     monkeypatch.setattr(ui_load_frames, "add_states", no_states)
 

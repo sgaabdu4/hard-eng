@@ -103,23 +103,16 @@ def attributes(text: str) -> dict[str, str]:
     }
 
 
-def entry_facts(text: str) -> tuple[bool, bool, int]:
-    """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; whether a script loads an app; and the line of its body tag."""
-    from ui_whole import is_loader_attrs
-
-    app = shown = False
+def entry_facts(text: str) -> tuple[bool, int]:
+    """What a page shows before its code runs: text or a drawn element outside the head, scripts, styles, templates and hidden markup, or a server outlet comment; and the line of its body tag."""
+    shown = False
     body_line = 1
     open_tags: list[tuple[str, bool]] = []
     for token in TOKEN.finditer(text):
         quiet = any(hidden for _, hidden in open_tags)
-        if (raw := token["raw"]) is not None:
-            values = attributes(token["raw_attrs"])
-            app |= (
-                raw.lower() == "script"
-                and not any(name == "template" for name, _ in open_tags)
-                and is_loader_attrs(values)
-            )
-        elif token["comment"] is not None:
+        if token["raw"] is not None:
+            continue
+        if token["comment"] is not None:
             shown |= bool(SERVER_OUTLET.fullmatch(token["comment"])) and not quiet
         elif token["text"] is not None:
             shown |= bool(unescape(token["text"]).strip()) and not quiet
@@ -142,7 +135,7 @@ def entry_facts(text: str) -> tuple[bool, bool, int]:
             shown |= tag in DRAWN and not hidden and not quiet
             if tag not in VOID and not attrs.rstrip().endswith("/"):
                 open_tags.append((tag, hidden))
-    return app, shown, body_line
+    return shown, body_line
 
 
 def shell_findings(texts: dict[str, str], entries: list[str]) -> list[str]:
@@ -150,8 +143,8 @@ def shell_findings(texts: dict[str, str], entries: list[str]) -> list[str]:
     found: list[str] = []
     for name in entries:
         path = PurePosixPath(name)
-        app, shown, body_line = entry_facts(texts[name])
-        if app and not shown and not prerendered(texts, path.parent):
+        shown, body_line = entry_facts(texts[name])
+        if not shown and not prerendered(texts, path.parent):
             found.append(f"{name}:{body_line}: {BLANK_ENTRY}")
     return found
 

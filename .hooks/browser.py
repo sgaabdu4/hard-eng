@@ -658,10 +658,6 @@ def capture_page(
     before: dict[str, object],
 ) -> tuple[Path, str, str]:
     """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
-    if getattr(args, "steps", None):
-        from browser_states import capture_stepped_page
-
-        return capture_stepped_page(tool, root, args, width), "", ""
     import ui_load_frames as load
     from browser_notes import pointer_file
     from ui_shell import wait_for_app
@@ -677,6 +673,17 @@ def capture_page(
         refuse_sign_in_page(root, args, landed, width)
     if limited:
         wait_for_app(tool, folder, args.session, width, wait=False)
+    if wait_steps := getattr(args, "steps", ()):
+        from browser_states import take_steps
+
+        take_steps(tool, folder, args.session, wait_steps)
+        landed, busy = load.check_settled(step, width)
+        if args.state:
+            refuse_sign_in_page(root, args, landed, width)
+        if busy:
+            wait_for_app(tool, folder, args.session, width, wait=False)
+        limited = limited or busy
+    if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
             "its record marks it",
@@ -784,9 +791,11 @@ def refuse_dead_local_server(url: str) -> None:
 def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
     images: list[Path] = []
     try:
-        if getattr(args, "steps", None):
+        if any(step[:1] == ["click"] for step in getattr(args, "steps", ())):
+            from browser_states import capture_stepped_page
+
             for width in WIDTHS:
-                images.append(capture_page(tool, root, args, width, {})[0])
+                images.append(capture_stepped_page(tool, root, args, width))
             return images
         from ui_load_frames import add_states, frames_before_code, state_pages
 
