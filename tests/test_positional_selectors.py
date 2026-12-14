@@ -324,6 +324,19 @@ def test_nth_selectors_fail_in_ui_tests_and_pass_in_css_blocks_or_unit_tests() -
     assert _hits("tests/e2e/clean_xpath_attr.spec.ts", clean_xpath_attr) == []
     assert "positional_selectors" not in sys.modules
 
+    sys.modules.pop("positional_selector_js", None)
+    locator_only = (
+        'import { test } from "@playwright/test";\n'
+        'test("row", async ({ page }) => {\n'
+        '  await page.locator("tr:nth-child(2)").click();\n'
+        "});\n"
+    )
+    assert [
+        hit.split(" ")[0]
+        for hit in _hits("tests/e2e/locator_only.spec.ts", locator_only)
+    ] == ["tests/e2e/locator_only.spec.ts:3"]
+    assert "positional_selector_js" not in sys.modules
+
 
 def test_indexed_xpath_fails_and_urls_or_unindexed_xpath_pass() -> None:
     ui_py = (

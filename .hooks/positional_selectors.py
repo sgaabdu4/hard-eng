@@ -6,6 +6,7 @@ import tokenize
 from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
 from real_clock import (
     CLOSERS,
@@ -17,6 +18,9 @@ from real_clock import (
     ui_test,
 )
 from source_scan import blank_spans, line_starts, newline_offsets, scan
+
+if TYPE_CHECKING:
+    from positional_selector_js import JsBindings
 
 POSITIONAL_TAIL = "use a role and accessible name, a label or a data attribute"
 SELECTOR_KEYWORDS = frozenset({"selector"})
@@ -65,38 +69,7 @@ QUOTED_VALUE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 CY_CALL = re.compile(r"\bcy\s*\.")
 MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
 TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
-IMPORT_FROM = re.compile(
-    r"(?<!\.)\bimport\b(?!\s+type\b)\s+([\w$*,\s{}]+?)\s*\bfrom\s*(['\"])"
-)
-FUNC_DOLLAR = re.compile(
-    r"(?<!\.)\bfunction\s*\*?\s*(\$\$?)(?![\w$])\s*(?:<[^<>()\n]+>)?\s*\("
-)
-FUNC_DOLLAR_PARAM = re.compile(
-    r"(?<!\.)\bfunction\s*\*?\s*[\w$]*\s*(?:<[^<>()\n]+>)?\s*\(([^()]*\$\$?[^()]*)\)"
-    r"(?:\s*:\s*[^={;\n]+)?\s*\{"
-)
-ARROW_DOLLAR_PARAM = re.compile(r"\(([^()]*\$\$?[^()]*)\)(?:\s*:\s*[^={;\n]+)?\s*=>")
-ARROW_SINGLE_DOLLAR = re.compile(r"(?<![\w.$])(\$\$?)\s*=>")
-VAR_DECL = re.compile(r"(?<!\.)\b(?:const|let|var)\b")
-DECLARE_BEFORE = re.compile(r"\bdeclare\s+(?:async\s+)?$")
-DECLARE_OR_AS_BEFORE = re.compile(r"(?:\bdeclare|\bas)\s+$")
-ENUM_AFTER = re.compile(r"\s+enum\b")
-IDENT_AT = re.compile(r"[A-Za-z_$][\w$]*")
-UI_DOLLAR_MODULES = re.compile(
-    r"^(?:@wdio/|webdriverio(?:/|$)|@playwright/|playwright(?:/|$)"
-    r"|puppeteer(?:/|$)|cypress(?:/|$))"
-)
-UI_DOLLAR_RHS = re.compile(
-    r"^(?:await\s+)?(?:browser|page|frame|driver)(?![\w$])"
-    r"(?:\s*(?:[;,\n)}\]]|$|\.\s*\$\$?(?![\w$])))"
-)
-REQUIRE_CALL = re.compile(r"^require\s*\(\s*['\"]")
-OPTIONS_NAME = re.compile(
-    r"^(?:options?|opts?|config|cfg)$|(?:Options|Opts|Config)$|_(?:options?|opts?|config)$"
-)
-OPTIONS_TYPE = re.compile(r"\{|\b(?:Options|Loggable|Timeoutable)\b")
-CONT_BEFORE = frozenset("=,+?*:&|.-/>")
-CONT_AFTER = frozenset(".,?:&|")
+MEMBER_EXPR = re.compile(r"[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*")
 SELECTOR_CALL = re.compile(
     r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css|xpath|className)"
     r"|\b(?P<cy>cy)\s*\.\s*(?P<cy_method>get|contains)"
@@ -120,13 +93,19 @@ class CallArg:
     string: tuple[int, str, bool] | None
 
 
-@dataclass(frozen=True)
-class JsContext:
-    text: str
-    masked: str
-    comment_blanked: str
-    dollars: dict[str, list[tuple[int, int, bool]]]
-    values: dict[str, list[tuple[int, int, str]]]
+class _SlashContext:
+    def __init__(self, text: str, masked: str, comment_blanked: str) -> None:
+        self.text = text
+        self.masked = masked
+        self.comment_blanked = comment_blanked
+        self._js: JsBindings | None = None
+
+    def js(self) -> "JsBindings":
+        if self._js is None:
+            from positional_selector_js import JsBindings
+
+            self._js = JsBindings(self.text, self.masked, self.comment_blanked)
+        return self._js
 
 
 def _line_offsets_in(text: str, start: int, end: int) -> list[int]:
@@ -473,302 +452,8 @@ def _first_arg_strings(
     return [(*args[0].string, mode)] if args[0].string and not args[0].keyword else []
 
 
-def _skip_ws(text: str, pos: int, step: int = 1) -> int:
-    while 0 <= pos < len(text) and text[pos].isspace():
-        pos += step
-    return pos
-
-
-def _split_top(body: str, sep: str = ",") -> list[str]:
-    parts: list[str] = []
-    depth = start = 0
-    for index, ch in enumerate(body):
-        depth += (ch in OPENERS) - (ch in CLOSERS)
-        if ch == sep and depth == 0:
-            parts.append(body[start:index])
-            start = index + 1
-    return [*parts, body[start:]]
-
-
-def _pattern_names(pattern: str, is_param: bool = False) -> list[str]:
-    clean = pattern.strip()
-    if not clean:
-        return []
-    if is_param or (clean[0] in "{[" and clean[-1] in "}]"):
-        inner = clean if is_param else clean[1:-1]
-        is_obj = not is_param and clean[0] == "{"
-        names: list[str] = []
-        for raw in _split_top(inner):
-            item = _split_top(raw, "=")[0].strip().removeprefix("...").strip()
-            if not item:
-                continue
-            if is_param:
-                item = _split_top(item, ":")[0].strip().rstrip("?").strip()
-            elif is_obj:
-                item = _split_top(item, ":")[-1].strip()
-            names.extend(_pattern_names(item))
-        return names
-    return [clean] if IDENT_AT.fullmatch(clean) else []
-
-
-def _import_names(clause: str) -> list[str]:
-    found: list[str] = []
-    for raw in clause.replace("{", ",").replace("}", ",").split(","):
-        item = " ".join(raw.split())
-        if item and not item.startswith("type "):
-            cand = item.rpartition(" as ")[2].strip() if " as " in item else item
-            if IDENT_AT.fullmatch(cand):
-                found.append(cand)
-    return found
-
-
-def _read_quoted(text: str, quote_pos: int) -> str:
-    if quote_pos >= len(text) or text[quote_pos] not in "'\"":
-        return ""
-    end = text.find(text[quote_pos], quote_pos + 1)
-    return text[quote_pos + 1 : end] if end > quote_pos else ""
-
-
-def _brace_scopes(masked: str) -> list[tuple[int, int]]:
-    stack: list[int] = []
-    scopes = [(0, len(masked))]
-    for index, ch in enumerate(masked):
-        if ch == "{":
-            stack.append(index)
-        elif ch == "}" and stack:
-            scopes.append((stack.pop(), index + 1))
-    return scopes
-
-
-def _enclosing_scope(scopes: list[tuple[int, int]], at: int) -> tuple[int, int]:
-    return min(
-        (s for s in scopes if s[0] <= at < s[1]),
-        key=lambda s: s[1] - s[0],
-        default=scopes[0],
-    )
-
-
-def _advance_type_annot(masked: str, pos: int) -> tuple[str, int]:
-    depth = angle = 0
-    start = pos = pos + 1
-    while pos < len(masked):
-        ch = masked[pos]
-        if ch == "=" and masked[pos : pos + 2] == "=>":
-            pos += 2
-            continue
-        depth += (ch in OPENERS) - (ch in CLOSERS)
-        angle += (ch == "<") - (ch == ">" and angle > 0)
-        if depth < 0 or (depth == 0 and angle == 0 and ch in "=,;"):
-            break
-        if depth == 0 and angle == 0 and ch == "\n":
-            nxt = _skip_ws(masked, pos + 1)
-            if masked[start:pos].strip() and masked[nxt : nxt + 1] not in "=|&":
-                break
-        pos += 1
-    return masked[start:pos].strip(), pos
-
-
-def _skip_rhs(masked: str, pos: int) -> int:
-    depth, prev = 0, ""
-    while pos < len(masked):
-        ch = masked[pos]
-        depth += (ch in OPENERS) - (ch in CLOSERS)
-        if depth < 0 or (depth == 0 and ch in ",;"):
-            return pos
-        if depth == 0 and ch == "\n":
-            nxt = _skip_ws(masked, pos + 1)
-            if prev not in CONT_BEFORE and masked[nxt : nxt + 1] not in CONT_AFTER:
-                return pos
-        prev = prev if ch.isspace() else ch
-        pos += 1
-    return pos
-
-
-def _iter_js_var_decls(masked: str) -> list[tuple[int, list[str], bool, str, int]]:
-    decls: list[tuple[int, list[str], bool, str, int]] = []
-    for match in VAR_DECL.finditer(masked):
-        if DECLARE_OR_AS_BEFORE.search(
-            masked, max(0, match.start() - 16), match.start()
-        ) or ENUM_AFTER.match(masked, match.end()):
-            continue
-        pos = match.end()
-        while (pos := _skip_ws(masked, pos)) < len(masked):
-            destructured = masked[pos] in "{["
-            if destructured:
-                close = closing(masked, pos)
-                names, pos = _pattern_names(masked[pos : close + 1]), close + 1
-            elif ident := IDENT_AT.match(masked, pos):
-                names, pos = [ident[0]], ident.end()
-            else:
-                break
-            pos = _skip_ws(masked, pos)
-            if masked[pos : pos + 1] == "!":
-                pos = _skip_ws(masked, pos + 1)
-            type_annot = ""
-            if masked[pos : pos + 1] == ":":
-                type_annot, pos = _advance_type_annot(masked, pos)
-                pos = _skip_ws(masked, pos)
-            rhs_start = -1
-            if masked[pos : pos + 1] == "=" and masked[pos : pos + 2] not in (
-                "==",
-                "=>",
-            ):
-                rhs_start = _skip_ws(masked, pos + 1)
-                pos = _skip_rhs(masked, rhs_start)
-            decls.append((match.start(), names, destructured, type_annot, rhs_start))
-            if masked[pos : pos + 1] != ",":
-                break
-            pos += 1
-    return decls
-
-
-def _is_ui_dollar_rhs(text: str, comment_blanked: str, rhs_start: int) -> bool:
-    if rhs_start < 0:
-        return False
-    head = comment_blanked[rhs_start : rhs_start + 120]
-    if UI_DOLLAR_RHS.match(head):
-        return True
-    if req := REQUIRE_CALL.match(head):
-        return bool(
-            UI_DOLLAR_MODULES.match(_read_quoted(text, rhs_start + req.end() - 1))
-        )
-    return False
-
-
-def _classify_contains_rhs(
-    comment_blanked: str, name: str, type_annot: str, rhs_start: int
-) -> str:
-    if rhs_start >= 0:
-        head = comment_blanked[rhs_start : rhs_start + 80].lstrip()
-        if head.lstrip("(").startswith("{") or head.startswith("Object.assign("):
-            return "options"
-        if (
-            head[:1] in ("'", '"', "`", "/")
-            or head.lstrip("+-")[:1].isdigit()
-            or head.startswith(("new RegExp", "String(", "Number("))
-        ):
-            return "content"
-    return (
-        "options"
-        if OPTIONS_TYPE.search(type_annot) or OPTIONS_NAME.search(name)
-        else "content"
-    )
-
-
-def _add_dollar_param_bindings(
-    masked: str, dollars: dict[str, list[tuple[int, int, bool]]]
-) -> None:
-    for pattern, is_func, parse in (
-        (FUNC_DOLLAR_PARAM, True, True),
-        (ARROW_DOLLAR_PARAM, False, True),
-        (ARROW_SINGLE_DOLLAR, False, False),
-    ):
-        for match in pattern.finditer(masked):
-            start = match.end() - 1 if is_func else _skip_ws(masked, match.end())
-            end = (
-                closing(masked, start) + 1
-                if masked[start : start + 1] == "{"
-                else _skip_rhs(masked, start)
-            )
-            names = _pattern_names(match[1], is_param=True) if parse else [match[1]]
-            for name in names:
-                if name in ("$", "$$"):
-                    dollars.setdefault(name, []).append((start, end, False))
-
-
-def _js_context(text: str, masked: str, comment_blanked: str) -> JsContext:
-    scopes = _brace_scopes(masked)
-    dollars: dict[str, list[tuple[int, int, bool]]] = {}
-    values: dict[str, list[tuple[int, int, str]]] = {}
-    full = (0, len(text))
-    if "$" in masked:
-        for match in IMPORT_FROM.finditer(masked):
-            is_ui = bool(UI_DOLLAR_MODULES.match(_read_quoted(text, match.end() - 1)))
-            for name in _import_names(match[1]):
-                if name in ("$", "$$"):
-                    dollars.setdefault(name, []).append((*full, is_ui))
-        for match in FUNC_DOLLAR.finditer(masked):
-            if not DECLARE_BEFORE.search(
-                masked, max(0, match.start() - 24), match.start()
-            ):
-                dollars.setdefault(match[1], []).append(
-                    (*_enclosing_scope(scopes, match.start()), False)
-                )
-        _add_dollar_param_bindings(masked, dollars)
-    for decl_start, names, destructured, type_annot, rhs_start in _iter_js_var_decls(
-        masked
-    ):
-        span = _enclosing_scope(scopes, decl_start)
-        for name in names:
-            if name in ("$", "$$"):
-                dollars.setdefault(name, []).append(
-                    (*span, _is_ui_dollar_rhs(text, comment_blanked, rhs_start))
-                )
-            else:
-                kind = _classify_contains_rhs(
-                    comment_blanked,
-                    name,
-                    type_annot,
-                    -1 if destructured else rhs_start,
-                )
-                values.setdefault(name, []).append((*span, kind))
-    return JsContext(text, masked, comment_blanked, dollars, values)
-
-
-def _lookup_binding[T](
-    bindings: dict[str, list[tuple[int, int, T]]], name: str, at: int
-) -> T | None:
-    hits = [b for b in bindings.get(name, ()) if b[0] <= at < b[1]]
-    return min(hits, key=lambda b: (b[1] - b[0], -b[0]))[2] if hits else None
-
-
-def _matching_open(masked: str, close_pos: int) -> int:
-    closer = masked[close_pos]
-    opener = {")": "(", ">": "<"}.get(closer, "")
-    depth = 0
-    for pos in range(close_pos, -1, -1):
-        depth += (masked[pos] == closer) - (masked[pos] == opener)
-        if depth == 0:
-            return pos
-    return -1
-
-
-def _ident_before(masked: str, end: int) -> tuple[str, int]:
-    pos = _skip_ws(masked, end - 1, -1)
-    if pos >= 0 and masked[pos] == ">":
-        open_angle = _matching_open(masked, pos)
-        if open_angle >= 0:
-            pos = _skip_ws(masked, open_angle - 1, -1)
-    end = start = pos + 1
-    while start > 0 and (masked[start - 1].isalnum() or masked[start - 1] in "_$"):
-        start -= 1
-    return masked[start:end], start
-
-
-def _chain_root_ui(
-    masked: str, dot_pos: int, dollars: dict[str, list[tuple[int, int, bool]]]
-) -> bool:
-    cursor = _skip_ws(masked, dot_pos - 1, -1)
-    while cursor >= 0 and masked[cursor] == ")":
-        open_paren = _matching_open(masked, cursor)
-        if open_paren < 0:
-            return True
-        callee, start = _ident_before(masked, open_paren)
-        before = _skip_ws(masked, start - 1, -1)
-        if before >= 0 and masked[before] == ".":
-            cursor = _skip_ws(masked, before - 1, -1)
-            if cursor >= 0 and masked[cursor] == ")":
-                continue
-            callee, start = _ident_before(masked, cursor + 1)
-        return (
-            callee not in ("$", "$$")
-            or _lookup_binding(dollars, callee, start) is not False
-        )
-    return True
-
-
 def _contains_strings(
-    args: list[CallArg], context: JsContext
+    args: list[CallArg], context: _SlashContext
 ) -> list[tuple[int, str, bool, str]]:
     if len(args) < 2 or not args[0].string:
         return []
@@ -776,22 +461,19 @@ def _contains_strings(
     if len(args) >= 3 or second.string is not None:
         return [(*args[0].string, "default")]
     raw = context.comment_blanked[second.start : second.end].strip()
-    if (
-        not raw
-        or raw in ("null", "undefined")
-        or raw.lstrip("(").startswith("{")
-        or raw.startswith("Object.assign(")
+    if raw.lstrip("+-")[:1].isdigit() or raw.startswith(
+        ("/", "new RegExp", "String(", "Number(", "String.raw")
     ):
-        return []
-    if IDENT_AT.fullmatch(raw):
-        bound = _lookup_binding(context.values, raw, second.start)
-        if bound == "options" or (bound is None and OPTIONS_NAME.search(raw)):
-            return []
-    return [(*args[0].string, "default")]
+        return [(*args[0].string, "default")]
+    if MEMBER_EXPR.fullmatch(raw) and context.js().resolves_to_content(
+        raw, second.start
+    ):
+        return [(*args[0].string, "default")]
+    return []
 
 
 def _selected_strings(
-    call_name: str, args: list[CallArg], context: JsContext | None = None
+    call_name: str, args: list[CallArg], context: _SlashContext | None = None
 ) -> list[tuple[int, str, bool, str]]:
     if not args:
         return []
@@ -871,7 +553,7 @@ def _literal_selector_hits(
 
 
 def _slash_call_name(
-    kind: str, call: re.Match[str], is_ui: bool, context: JsContext
+    kind: str, call: re.Match[str], is_ui: bool, context: _SlashContext
 ) -> str | None:
     if call["by"] or call["doc"]:
         return call["by_method"] or call["doc_method"]
@@ -885,15 +567,11 @@ def _slash_call_name(
     if call["cy"] or call["dmethod"]:
         return call["cy_method"] or call["dmethod"]
     if call["cmethod"]:
-        return (
-            call["cmethod"]
-            if _chain_root_ui(context.masked, call.start(), context.dollars)
-            else None
-        )
+        return call["cmethod"] if context.js().chain_root_is_ui(call.start()) else None
     if call["bare"]:
         return (
             call["bare"]
-            if _lookup_binding(context.dollars, call["bare"], call.start()) is not False
+            if context.js().dollar_is_ui(call["bare"], call.start())
             else None
         )
     method = call["method"]
@@ -907,7 +585,7 @@ def _slash_call_name(
 def _slash_click_hits(
     kind: str,
     suffix: str,
-    context: JsContext,
+    context: _SlashContext,
     spans: list[tuple[int, int, bool]],
 ) -> list[tuple[int, str]]:
     pattern, label = (
@@ -945,11 +623,7 @@ def positional_selector_hits(
         comment_blanked = blank_spans(
             text, ((start, close) for start, close, is_comment in spans if is_comment)
         )
-        context = (
-            _js_context(text, masked, comment_blanked)
-            if kind == "javascript" and has_selector
-            else JsContext(text, masked, comment_blanked, {}, {})
-        )
+        context = _SlashContext(text, masked, comment_blanked)
         suffix = PurePosixPath(name).suffix
         hits = _slash_click_hits(kind, suffix, context, spans) if has_click else []
         if has_selector:
