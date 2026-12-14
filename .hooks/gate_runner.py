@@ -649,7 +649,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
         FAILED_GATES.append(gate_times.gate_key(group, gate, related))
         emit_rerun(lock, group, gate, all_groups)
 
-    previous = list(CONFIGURED)
     CONFIGURED[:] = config["packages"]
     try:
         result = run_checks(
@@ -661,7 +660,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
             note_reused_failure,
         )
     finally:
-        CONFIGURED[:] = previous
+        CONFIGURED.clear()
     gate_memory.report_peaks(ROOT, related)
     return result
 
