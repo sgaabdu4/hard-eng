@@ -595,3 +595,375 @@ def test_round6_scrubbing_ipv6_base_path_outage_partial_and_revert_fix(
         text=True,
     )
     assert plans.validate_plans(root, bad_sha, "Ready") == "Ready"
+
+
+def _assert_round7_workflow_mutations(root: Path, cfg: object, wf: str) -> None:
+    from nightly_e2e import NightlyConfig
+    from nightly_e2e_workflow import validate_nightly_workflow
+
+    typed = cast(NightlyConfig, cfg)
+    cases = (
+        (
+            wf.replace("        with:\n          persist-credentials: false\n", ""),
+            "checkout",
+        ),
+        (
+            wf.replace(
+                "    runs-on: ubuntu-latest\n",
+                "    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        browser: [chromium, webkit]\n",
+            ),
+            "strategy",
+        ),
+        (
+            wf.replace(
+                "      - name: File deduplicated nightly E2E issues\n",
+                "      - name: File deduplicated nightly E2E issues\n        working-directory: web\n",
+            ),
+            "file-issues",
+        ),
+        (
+            wf.replace(
+                "    runs-on: ubuntu-latest\n",
+                "    runs-on: ubuntu-latest\n    defaults:\n      run:\n        working-directory: web\n",
+            ),
+            "working-directory",
+        ),
+        (
+            wf.replace(
+                "      - name: File deduplicated nightly E2E issues\n",
+                "      - name: Debug raw report\n        timeout-minutes: 1\n        run: cat .hard-eng/nightly-suite-findings.json\n"
+                "      - name: File deduplicated nightly E2E issues\n",
+            ),
+            "report",
+        ),
+    )
+    for mutated, needle in cases:
+        assert any(
+            needle in p.lower() for p in validate_nightly_workflow(root, typed, mutated)
+        )
+
+
+def _assert_round7_zero_work_and_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    import gate_config
+    import nightly_e2e_workflow as nwf
+    import project_files
+    import shipping
+    from whole_project import validate_whole_project
+
+    unconf = _setup_repo(tmp_path, "r7-unconf")
+    pr_cors = unconf / ".github/workflows/pr-cors.yml"
+    pr_cors.parent.mkdir(parents=True, exist_ok=True)
+    pr_cors.write_text(
+        "name: PR CORS\non: pull_request\njobs:\n  c:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: python3 .hooks/hard-eng.py nightly-e2e cors-check --responses r.json --origin https://app.example.test\n"
+    )
+    commit(unconf, "Add PR offline CORS check without nightly_e2e")
+    gate_config.load_groups(unconf, starting=True)
+    sys.modules.pop("nightly_e2e_workflow", None)
+    validate_whole_project(unconf)
+    assert "nightly_e2e_workflow" not in sys.modules
+
+    own_dis = _setup_repo(
+        tmp_path, "r7-own-dis", extra_gates={"nightly_e2e": {"enabled": False}}
+    )
+    own_wf = own_dis / ".github/workflows/nightly-e2e.yml"
+    own_wf.parent.mkdir(parents=True, exist_ok=True)
+    own_wf.write_text(
+        "name: Custom\non:\n  schedule:\n    - cron: '0 4 * * *'\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run e2e\n"
+    )
+    with pytest.raises(ValueError, match="not enabled"):
+        nwf.run_nightly_command(
+            own_dis, Namespace(action="validate-workflow", write=False)
+        )
+
+    ship_dis = _setup_repo(
+        tmp_path,
+        "r7-ship-dis",
+        extra_gates={
+            "shipping": {
+                "base": "develop",
+                "checks": ["hard-eng"],
+                "ui_paths": [],
+                "ci_seconds": 600,
+                "pre_push_seconds": 1800,
+                "pre_push_checks": "ci",
+                "pre_push_mutation_seconds": 0,
+                "delivery": [],
+            },
+            "nightly_e2e": {"enabled": False},
+        },
+    )
+    reg_calls = 0
+    orig_reg = project_files.register_nightly
+
+    def count_reg(r: Path, raw: object, *, once: bool = False) -> object:
+        nonlocal reg_calls
+        reg_calls += 1
+        return orig_reg(r, raw)
+
+    monkeypatch.setattr(project_files, "register_nightly", count_reg)
+    project_files.NIGHTLY_CONFIGS.clear()
+    project_files.NIGHTLY_UNCONFIGURED[0] = None
+    gate_config.load_groups(ship_dis, starting=True)
+    assert shipping.load_policy(ship_dis) is not None
+    assert reg_calls == 1
+
+
+def test_round7_workflow_guards_pr_validate_zero_work_and_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import nightly_e2e
+    import nightly_e2e_workflow as nwf
+
+    assert not hasattr(nightly_e2e, "nightly_e2e_command")
+    assert not hasattr(nwf, "_revert_prefix_depth")
+    assert not hasattr(nwf, "_is_suite_step")
+
+    origin = "https://app.example.test"
+    root = _setup_repo(
+        tmp_path,
+        "r7-wf",
+        extra_gates={
+            "nightly_e2e": {
+                "url": "https://staging.example.test",
+                "command": ["bash", "scripts/nightly.sh"],
+                "cors_error_endpoints": [{"path": "/api/missing", "origin": origin}],
+                "environment": "staging",
+            }
+        },
+    )
+    cfg = nightly_e2e.load_nightly_config(root)
+    assert cfg is not None
+    wf = nwf.render_nightly_workflow(cfg)
+    _assert_round7_workflow_mutations(root, cfg, wf)
+
+    wf_path = root / ".github/workflows/nightly-e2e.yml"
+    wf_path.parent.mkdir(parents=True, exist_ok=True)
+    wf_path.write_text(wf)
+    pr_val_wf = (
+        "name: PR Validate\non: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: python3 .hooks/hard-eng.py nightly-e2e validate-workflow\n"
+    )
+    (root / ".github/workflows/pr-val.yml").write_text(pr_val_wf)
+    assert (
+        nwf.nightly_workflow_hits(root, {".github/workflows/pr-val.yml": pr_val_wf})
+        == []
+    )
+    assert nwf.validate_nightly_workflow(root, cfg) == []
+
+    for k, v in (
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_WORKSPACE", str(root)),
+        ("GITHUB_REPOSITORY", "org/app"),
+        ("GITHUB_SHA", "0" * 40),
+    ):
+        monkeypatch.setenv(k, v)
+    assert (
+        nwf.run_nightly_command(
+            root, Namespace(action="validate-workflow", write=False)
+        )
+        == 0
+    )
+    for k in (
+        "GITHUB_ACTIONS",
+        "GITHUB_EVENT_NAME",
+        "GITHUB_WORKSPACE",
+        "GITHUB_REPOSITORY",
+        "GITHUB_SHA",
+    ):
+        monkeypatch.delenv(k, raising=False)
+
+    _assert_round7_zero_work_and_disabled(tmp_path, monkeypatch)
+
+    ok_file = tmp_path / "r7-empty.json"
+    ok_file.write_text(json.dumps({"findings": []}))
+    assert (
+        nwf.run_nightly_command(
+            root, Namespace(action="file-issues", findings=[str(ok_file)])
+        )
+        == 0
+    )
+
+
+def _assert_round7_scrubbing_and_filing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import nightly_e2e as ne
+    import nightly_e2e_workflow as nwf
+    from test_nightly_e2e import _write_stub_forge
+
+    with pytest.raises(ValueError, match="credential|secret|token|unauthenticated"):
+        ne.validate_nightly_config(
+            {
+                "url": "https://staging.example.test",
+                "cors_error_endpoints": [
+                    {
+                        "path": "/reset-password/opaqueResetTok99",
+                        "origin": "https://app.example.test",
+                    }
+                ],
+            }
+        )
+
+    hdr_arr = json.dumps(
+        [
+            {"name": "set-cookie", "value": "sid=opaqueHdrArr1; HttpOnly"},
+            {"value": "Bearer opaqueHdrArr2", "name": "Authorization"},
+            {"name": "content-type", "value": "application/json"},
+        ]
+    )
+    cleaned_hdr = ne.scrub_text(hdr_arr)
+    assert "opaqueHdrArr1" not in cleaned_hdr and "opaqueHdrArr2" not in cleaned_hdr
+    assert (
+        "application/json" in cleaned_hdr and ne.scrub_text(cleaned_hdr) == cleaned_hdr
+    )
+
+    assert ne.normalize_route("/auth/callback/google-oauth2") != ne.normalize_route(
+        "/auth/callback/azure-ad-v2"
+    )
+    assert ne.failure_fingerprint(
+        "/auth/callback/google-oauth2", "cors-missing-on-error"
+    ) != ne.failure_fingerprint("/auth/callback/azure-ad-v2", "cors-missing-on-error")
+
+    huge = ne.Finding(
+        "/api/big",
+        "console-error",
+        "https://staging.example.test/api/big",
+        "X" * 50000,
+        network_summary="N" * 50000,
+    )
+    assert len(ne.format_issue_body(huge)) < 12000
+
+    root = _setup_repo(
+        tmp_path,
+        "r7-file",
+        extra_gates={
+            "nightly_e2e": {
+                "url": "https://staging.example.test",
+                "max_issues_per_run": 1,
+            }
+        },
+    )
+    bin_dir = tmp_path / "r7-gh"
+    gh_log = _write_stub_forge(
+        bin_dir,
+        "gh",
+        [
+            {
+                "number": 10,
+                "body": f"Fingerprint: {ne.failure_fingerprint('/api/dup', 'console-error')}\n",
+                "created_at": "TODAY",
+            }
+        ],
+    )
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    dup_f = tmp_path / "r7-dup.json"
+    dup_f.write_text(
+        json.dumps(
+            {
+                "findings": [
+                    {
+                        "route": "/api/dup",
+                        "kind": "console-error",
+                        "url": "https://staging.example.test/api/dup",
+                        "detail": "Boom",
+                        "confirmed": True,
+                    }
+                ]
+            }
+        )
+    )
+    assert (
+        nwf.run_nightly_command(
+            root, Namespace(action="file-issues", findings=[str(dup_f)])
+        )
+        == 1
+    )
+    calls = [json.loads(ln) for ln in gh_log.read_text().splitlines()]
+    assert not any(c[:2] == ["issue", "create"] for c in calls)
+
+
+def test_round7_scrubbing_filing_outage_partial_and_revert_subject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plans
+    import project_files
+    from conftest import plan_document, ready_plan
+    from test_nightly_e2e import _write_stub_forge
+
+    _assert_round7_scrubbing_and_filing(tmp_path, monkeypatch)
+
+    root = _setup_repo(
+        tmp_path,
+        "r7-rf",
+        extra_gates={"nightly_e2e": {"url": "https://staging.example.test"}},
+    )
+    (root / "bad.txt").write_text("bad\n")
+    commit(root, "Bad staging deploy")
+    bad_sha = git(root, "rev-parse", "HEAD").strip()
+
+    fail_bin = tmp_path / "r7-fail"
+    _write_stub_forge(fail_bin, "gh", [], fail=True)
+    monkeypatch.setenv("PATH", f"{fail_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+    project_files.NIGHTLY_CONFIGS.clear()
+    project_files.NIGHTLY_UNCONFIGURED[0] = None
+    (root / "PLAN.md").write_text(
+        ready_plan(plan_document())
+        + '\nNightly E2E: N/A — user, this session: release status: "preview freeze"\n'
+    )
+    with pytest.raises(ValueError, match="could not check open"):
+        plans.validate_plans(root, bad_sha, "Ready")
+
+    open_bin = tmp_path / "r7-open"
+    _stub_issues(open_bin, (42,))
+    monkeypatch.setenv("PATH", f"{open_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+    (root / "PLAN.md").write_text(ready_plan(plan_document()))
+    (root / "a.py").write_text("A = 1\n")
+    commit(root, "Fix #42 (not complete)")
+    with pytest.raises(ValueError, match="#42"):
+        plans.validate_plans(root, bad_sha, "Ready")
+
+    (root / "b.py").write_text("B = 1\n")
+    commit(root, "Revert staging timeout change (Closes #42)")
+    assert plans.validate_plans(root, bad_sha, "Ready") == "Ready"
+
+    rev_root = _setup_repo(
+        tmp_path,
+        "r7-rev-subj",
+        extra_gates={"nightly_e2e": {"url": "https://staging.example.test"}},
+    )
+    (rev_root / "bad.txt").write_text("bad\n")
+    commit(rev_root, "Bad deploy")
+    rev_bad = git(rev_root, "rev-parse", "HEAD").strip()
+    (rev_root / "PLAN.md").write_text(ready_plan(plan_document()))
+    subprocess.run(
+        ["git", "revert", "--no-commit", rev_bad],
+        cwd=rev_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "commit",
+            "-m",
+            'Revert "Bad deploy" (Closes #42)',
+            "-m",
+            f"This reverts commit {rev_bad}.",
+        ],
+        cwd=rev_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert plans.validate_plans(rev_root, rev_bad, "Ready") == "Ready"
