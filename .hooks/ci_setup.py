@@ -113,11 +113,7 @@ def bun_specification(root: Path, package: Group, groups: list[Group]) -> str:
 
 
 def impact_tools(
-    root: Path,
-    groups: list[Group],
-    every: list[Group] | None = None,
-    *,
-    base: str | None = None,
+    root: Path, groups: list[Group], every: list[Group] | None = None
 ) -> list[str]:
     """Read selected SDK requirements before third-party Python packages exist."""
     tools = list(BOOTSTRAP_TOOLS)
@@ -146,7 +142,7 @@ def impact_tools(
             from shards import shard_needs_dart
 
             if any(
-                shard_needs_dart(root, group, gate, every or groups, base=base)
+                shard_needs_dart(root, group, gate, every or groups)
                 for gate in group["checks"]
             ):
                 tools.append("dart@latest")

@@ -10,11 +10,18 @@ import process_group
 import pytest
 import regression_commands
 import regression_red
+import regression_reports
 import regression_swift
 from conftest import commit, git
 from gate_config import Gate, Group
 from test_plan_order import PLAN, write
-from test_regression_red import RAN_ROOT, _fix_plan, _python_group, _stub_finish_check
+from test_regression_red import (
+    RAN_ROOT,
+    _fix_plan,
+    _ordered_red,
+    _python_group,
+    _stub_finish_check,
+)
 
 
 def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
@@ -50,12 +57,7 @@ def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
         "def test_h(want: int) -> None:\n    assert helper() == want\n",
     )
     commit(repository, "parametrize inline test with new import")
-    assert (
-        regression_red.regression_red_problems(
-            repository, base, [_python_group()], ran=RAN_ROOT
-        )
-        == []
-    )
+    assert _ordered_red(repository, base, [_python_group()], ran=RAN_ROOT) == []
     write(
         repository,
         "tests/mod.py",
@@ -64,9 +66,7 @@ def test_inline_module_splice_with_branch_imports_and_worktree_remove_error(
         "def test_h(want: int) -> None:\n    assert helper() >= want\n",
     )
     commit(repository, "accidentally weaken inline test")
-    assert regression_red.regression_red_problems(
-        repository, base, [_python_group()], ran=RAN_ROOT
-    ) == [
+    assert _ordered_red(repository, base, [_python_group()], ran=RAN_ROOT) == [
         f"`tests/mod.py::test_h` passes on the code before the fix at `{pre_fix[:12]}`; it does not reproduce the bug."
     ]
 
@@ -173,14 +173,14 @@ def test_ci_ownership_shared_dir_languages_and_per_shard_assignment(
     s1_dir = shards.shard_folder(repository, "1", sub_py_shard1)
     s1_dir.mkdir(parents=True, exist_ok=True)
     (s1_dir / "shard-files.txt").write_text("tests/test_z.py\n")
-    shard1 = regression_red.regression_red_problems(
+    shard1 = _ordered_red(
         repository,
         sub_base,
         [sub_py_shard1],
         shard="1",
         ran={"sub/tests@shard": False},
     )
-    shard2 = regression_red.regression_red_problems(
+    shard2 = _ordered_red(
         repository,
         sub_base,
         [sub_py_shard2],
@@ -361,21 +361,15 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
     )
     assert define_built is not None and "--dart-define=MODE=strict" in define_built[0]
 
-    dart_target = regression_red.Target(
-        "app/test/plain_web_test.dart",
-        "tax",
-        "tax",
-        frozenset(),
-        "deadbeef1234",
-        dart_group,
-        chrome_gate,
-    )
     array_pass = (
         '[{"type":"testStart","test":{"id":2,"name":"tax"}},'
         '{"type":"testDone","testID":2,"result":"success","hidden":false,"skipped":false}]\n'
     )
     assert "passes on the code before the fix" in (
-        regression_red._judge_outcome("dart", 0, array_pass, dart_target) or ""
+        regression_reports.judge_outcome(
+            "dart", 0, array_pass, "app/test/plain_web_test.dart", "tax", "deadbeef1234"
+        )
+        or ""
     )
 
     ios_group = cast(Group, {"path": "ios", "language": "swift", "checks": []})
@@ -404,21 +398,20 @@ def test_dart_platform_flags_and_xcode_swift_testing_verdicts(tmp_path: Path) ->
     assert "reports/custom.xcresult" not in ios_built[0][2]
     assert ios_built[0][2].count("-resultBundlePath") == 1
 
-    spm_target = regression_red.Target(
-        "ios/RunnerTests/CartTests.swift",
-        "testTax",
-        "testTax",
-        frozenset(),
-        "deadbeef1234",
-        ios_group,
-        custom_xcode,
-    )
     swift_testing_pass = (
         "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 seconds\n"
         "✔ Test testTax() passed after 0.001 seconds.\n"
     )
     assert "passes on the code before the fix" in (
-        regression_red._judge_outcome("swift", 0, swift_testing_pass, spm_target) or ""
+        regression_reports.judge_outcome(
+            "swift",
+            0,
+            swift_testing_pass,
+            "ios/RunnerTests/CartTests.swift",
+            "testTax",
+            "deadbeef1234",
+        )
+        or ""
     )
 
 
@@ -495,17 +488,14 @@ def test_round4_inline_class_setup_and_shard_first_only(
     write(
         repository, "hard-eng.gates.json", json.dumps({"packages": [g1], "shared": []})
     )
-    assert shards.shard_needs_dart(repository, g1, py_gate1, [g1], base=base) is True
     s1_dir = shards.shard_folder(repository, "1", g1)
     s1_dir.mkdir(parents=True, exist_ok=True)
     (s1_dir / "shard-files.txt").write_text("tests/test_b.py\n")
     assert (
-        regression_red.regression_red_problems(
-            repository, base, [g2], shard="2", ran={"./tests@shard": False}
-        )
+        _ordered_red(repository, base, [g2], shard="2", ran={"./tests@shard": False})
         == []
     )
-    shard1 = regression_red.regression_red_problems(
+    shard1 = _ordered_red(
         repository, base, [g1], shard="1", ran={"./tests@shard": False}
     )
     assert len(shard1) == 1 and "passes on the code before the fix" in shard1[0]
@@ -656,21 +646,20 @@ def test_round4_swift_dart_commands_and_loading_title(tmp_path: Path) -> None:
         fl_built is not None and "--platform" in fl_built[0] and "chrome" in fl_built[0]
     )
 
-    dart_target = regression_red.Target(
-        "test/a_test.dart",
-        "loading spinner is visible",
-        "loading spinner is visible",
-        frozenset(),
-        "deadbeef1234",
-        dart_group,
-        flutter_chrome,
-    )
     visible_loading = (
         '{"type":"testStart","test":{"id":3,"name":"loading spinner is visible","groupIDs":[2],"line":12}}\n'
         '{"type":"testDone","testID":3,"result":"failure","hidden":false,"skipped":false}\n'
     )
     assert (
-        regression_red._judge_outcome("dart", 1, visible_loading, dart_target) is None
+        regression_reports.judge_outcome(
+            "dart",
+            1,
+            visible_loading,
+            "test/a_test.dart",
+            "loading spinner is visible",
+            "deadbeef1234",
+        )
+        is None
     )
 
     unbuildable = regression_red.Target(
@@ -973,9 +962,7 @@ def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
         "hard-eng.gates.json",
         json.dumps({"packages": [qq_group], "shared": []}),
     )
-    probs = regression_red.regression_red_problems(
-        repository, base, [qq_group], ran={"./tests": False}
-    )
+    probs = _ordered_red(repository, base, [qq_group], ran={"./tests": False})
     assert probs == [
         f"`tests/test_a.py::test_weak` passes on the code before the fix at `{pre_sha[:12]}`; it does not reproduce the bug."
     ]

@@ -12,7 +12,7 @@ import regression_red
 import test_boundaries
 from conftest import commit
 from gate_config import Gate, Group
-from test_plan_order import PLAN, write
+from test_plan_order import PLAN, ROW, plan, write
 from test_regression_red import _fix_plan, _stub_finish_check
 
 
@@ -117,7 +117,7 @@ def test_r9_multi_bun_owner_mixed_pytest_no_probe_and_language_scope(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(repository, "web/src/calc.ts", "export const x = 1;\n")
-    write(repository, "web/tests/integration/a.test.ts", 'it("works", () => {});\n')
+    write(repository, "web/tests/integration/a.test.ts", 'it("other", () => {});\n')
     base = commit(repository, "r9 bun base")
     write(
         repository,
@@ -186,15 +186,28 @@ def test_r9_multi_bun_owner_mixed_pytest_no_probe_and_language_scope(
 
     assert not hasattr(regression_commands, "pytest_selects_test")
 
+    import io
+
+    import process_group
+
     called: list[str] = []
-    monkeypatch.setattr(
-        regression_red,
-        "check_regressions",
-        lambda *_a, **_kw: bool(called.append("ran")),
-    )
+
+    def _rec(*_a: object, **_kw: object) -> bool:
+        called.append("ran")
+        return True
+
+    monkeypatch.setattr(regression_red, "check_regressions", _rec)
+    _stub_finish_check(monkeypatch)
     for flag in ("--only-language", "--skip-language"):
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", flag, "python"])
-        _stub_finish_check(repository, base, monkeypatch, [w_grp])
+        process_group.finish_check(
+            io.StringIO(),
+            repository,
+            base,
+            (None, frozenset(), 0.0, True),
+            (False, "Complete", [], [], []),
+            (False, False, None, None, [w_grp]),
+        )
     assert called == []
 
 
@@ -229,10 +242,12 @@ def test_r9_interp_object_prop_fixture_params_moved_class_and_module_data(
     write(
         repository,
         PLAN,
-        "# Plan\n\nStatus: Ready\n\n## Acceptance + steps\n\n"
-        "- [ ] Pin: cash; `web/prices.ts` → `web/prices.test.ts::applies cash`\n"
-        "- [ ] Pin: zero; `web/prices.ts` → `tests/test_fx.py::test_total[0]`\n"
-        "- [ ] Pin: moved; `web/prices.ts` → `tests/test_move.py::TestWholesale::test_tax`\n",
+        plan().replace(
+            ROW,
+            "- [ ] Pin: cash; `web/prices.ts` → `web/prices.test.ts::applies cash`\n"
+            "- [ ] Pin: zero; `web/prices.ts` → `tests/test_fx.py::test_total[0]`\n"
+            "- [ ] Pin: moved; `web/prices.ts` → `tests/test_move.py::TestWholesale::test_tax`",
+        ),
     )
     commit(repository, "plan pins")
     write(repository, "web/prices.ts", "export const p = 2;\n")

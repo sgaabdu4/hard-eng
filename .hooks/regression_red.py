@@ -1,6 +1,5 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
-import json
 import shutil
 import subprocess
 import tempfile
@@ -9,44 +8,40 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
-from dart_test_report import dart_event_lines
-from gate_config import (
-    TEST_FOLDERS,
-    Gate,
-    Group,
-    changed_files,
-    config_groups,
-    parse_config,
-)
+from gate_config import TEST_FOLDERS, Gate, Group
 from gate_times import gate_budget, gate_key
-from plan_order import (
-    Branch,
-    RegressionCandidate,
-    judged,
-    ordered_paths,
-    read_history,
-    regression_first,
-)
+from plan_order import RegressionCandidate
 from process_group import INSTALLS, install_key, run_in_group
 from project_files import KEPT
 from py_test_boundaries import splice_python_tests
 from regression_commands import (
     PY_JUNIT_FILE,
-    _expand_shell_value,
     _python_shell_contexts,
-    _rel_to,
+    _uv_exec_dir,
     build_run,
     git_env,
-    pytest_selects_test,
     pytest_split_args,
     setup_overlay_paths,
     supported_runner,
     test_env,
 )
 from regression_js_dart import bun_parts
-from regression_swift import XCODE_RESULT_BUNDLE, sync_xcode_test_sources
-from reports import junit_root
-from shards import shard_folder
+from regression_reports import (
+    head_test_proven as _head_test_proven,
+)
+from regression_reports import (
+    judge_junit,
+    judge_outcome,
+    judge_xcode_summary,
+)
+from regression_shell import expand_shell_value as _expand_shell_value
+from regression_shell import shell_segments
+from regression_swift import (
+    XCODE_RESULT_BUNDLE,
+    prepare_swiftpm,
+    swift_package_rel,
+    sync_xcode_test_sources,
+)
 from tool_setup import managed_command
 
 SUPPORTED_LANGUAGES = frozenset({"python", "javascript", "dart", "swift"})
@@ -65,19 +60,12 @@ class Target:
 
 
 def regression_candidates(root: Path, point: str) -> list[RegressionCandidate]:
-    """Return eligible Regression candidates, reusing the history read from `order_problem` when cached."""
+    """Return cached Regression candidates populated by `order_problem` or `branch_cache.load_full`."""
     cache = KEPT.get("references", {})
     cached = cache.get(("regression_targets", str(root), point))
     if isinstance(cached, list):
         return [item for item in cached if isinstance(item, RegressionCandidate)]
-    changed = changed_files(root, point) or set()
-    fixes = judged(root, changed, read_pins=False).fixes
-    valid = {plan: entry for plan, entry in fixes.items() if entry[0] and not entry[1]}
-    if not valid:
-        return []
-    branch = Branch(root, point, read_history(root, point, ordered_paths(valid)))
-    _, candidates = regression_first(branch, valid)
-    return candidates
+    return []
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -119,13 +107,10 @@ def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
     ]
 
 
-def _full_groups(root: Path, groups: list[Group]) -> list[Group]:
+def _full_groups(groups: list[Group]) -> list[Group]:
     import gate_runner
 
-    if gate_runner.CONFIGURED:
-        return gate_runner.every_group(groups)
-    text = (root / "hard-eng.gates.json").read_text()
-    return config_groups(parse_config(text, require_impact_review=False))
+    return gate_runner.every_group(groups) if gate_runner.CONFIGURED else groups
 
 
 def _gate_positional_paths(
@@ -137,17 +122,18 @@ def _gate_positional_paths(
     pkg = PurePosixPath(group["path"])
     root_res = root.resolve() if root is not None else None
     paths: list[PurePosixPath] = []
-    for shell_env, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
-        gate["command"], pkg_dir
+    for shell_env, _, exec_cwd, tokens, idx, _, _ in _python_shell_contexts(
+        gate["command"], pkg_dir, repo_root=root
     ):
-        raw_paths = pytest_split_args(tokens[idx + 1 :], exec_cwd)[1]
+        eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_env, root)
+        raw_paths = pytest_split_args(tokens[idx + 1 :], eff_cwd)[1]
         if not raw_paths:
             return []
         for raw in raw_paths:
-            exp = _expand_shell_value(raw, exec_cwd, shell_env)
+            exp = _expand_shell_value(raw, eff_cwd, shell_env, root)
             if root_res is not None:
                 cand = (
-                    Path(exp) if Path(exp).is_absolute() else exec_cwd / exp
+                    Path(exp) if Path(exp).is_absolute() else eff_cwd / exp
                 ).resolve()
                 if cand.is_relative_to(root_res):
                     paths.append(PurePosixPath(cand.relative_to(root_res).as_posix()))
@@ -190,26 +176,9 @@ def _gate_path_score(
     return best
 
 
-def _break_python_tie(
-    tied: list[tuple[Group, Gate]], root: Path, test_path: str, node: str
-) -> tuple[Group, Gate]:
-    fallback: tuple[Group, Gate] | None = None
-    for group, gate in tied:
-        selected = pytest_selects_test(root, group, gate, test_path, node)
-        if selected is True:
-            return group, gate
-        if selected is None and fallback is None:
-            fallback = (group, gate)
-    return fallback if fallback is not None else tied[0]
-
-
-def _owner_for(
-    test_path: str,
-    test_groups: list[tuple[Group, Gate]],
-    root: Path | None = None,
-    node: str = "",
-    eligible_ids: set[tuple[str, str | None, str]] | None = None,
-) -> tuple[Group, Gate] | None:
+def _top_owners(
+    test_path: str, test_groups: list[tuple[Group, Gate]], root: Path | None = None
+) -> list[tuple[Group, Gate]]:
     rel = PurePosixPath(test_path)
     wanted_lang = _test_language(test_path)
     best_score: tuple[int, int] | None = None
@@ -229,23 +198,16 @@ def _owner_for(
             best_score, tied = score, [(group, gate)]
         elif score == best_score:
             tied.append((group, gate))
-    if not tied:
-        return None
-    if (
-        len(tied) > 1
-        and root is not None
-        and node
-        and tied[0][0].get("language") == "python"
-        and (
-            eligible_ids is None
-            or any(
-                (g["path"], g.get("language"), gt["name"]) in eligible_ids
-                for g, gt in tied
-            )
-        )
-    ):
-        return _break_python_tie(tied, root, test_path, node)
-    return tied[0]
+    return tied
+
+
+def _owner_for(
+    test_path: str,
+    test_groups: list[tuple[Group, Gate]],
+    root: Path | None = None,
+) -> tuple[Group, Gate] | None:
+    tied = _top_owners(test_path, test_groups, root)
+    return tied[0] if tied else None
 
 
 def _gate_eligible(
@@ -262,67 +224,14 @@ def _gate_eligible(
     part = gate.get("part")
     if shard == "rest" and part:
         return False
-    if shard is not None and shard != "rest":
-        if part:
-            if part != shard:
-                return False
-        elif shard != "1":
-            return False
+    if shard is not None and shard != "rest" and part != shard:
+        return False
     if installs is not None and installs.get(install_key(group)) is False:
         return False
     key = gate_key(group, gate, None)
     if key in failed or ran.get(key) is not False:
         return False
     return supported_runner(root / group["path"], group, gate)
-
-
-def _head_test_proven(
-    root: Path, group: Group, gate: Gate, test_path: str, node: str
-) -> bool:
-    part = gate.get("part")
-    rel = _rel_to(test_path, group["path"])
-    if isinstance(part, str) and part.isdecimal():
-        shard_file = shard_folder(root, part, group) / "shard-files.txt"
-        if not shard_file.is_file():
-            return False
-        assigned = {
-            ln.strip()
-            for ln in shard_file.read_text(errors="replace").splitlines()
-            if ln.strip()
-        }
-        if rel not in assigned:
-            return False
-    report = gate.get("report")
-    tests_rel = report.get("tests") if isinstance(report, dict) else None
-    if not isinstance(tests_rel, str) or not tests_rel:
-        return True
-    candidates = [root / group["path"] / tests_rel]
-    if isinstance(part, str) and part.isdecimal():
-        candidates.insert(0, shard_folder(root, part, group) / tests_rel)
-    xml_path = next((p for p in candidates if p.is_file()), None)
-    if xml_path is None:
-        return True
-    try:
-        xml_root = junit_root(xml_path)
-    except (OSError, ValueError):
-        return True
-    leaf = node.rsplit("::", 1)[-1]
-    base_leaf = leaf.split("[", 1)[0]
-    matched = [
-        c
-        for c in xml_root.findall(".//testcase")
-        if (nm := c.get("name") or "") == leaf
-        or nm == base_leaf
-        or nm.startswith(f"{base_leaf}[")
-    ]
-    if not matched:
-        return False
-    return any(
-        c.find("failure") is None
-        and c.find("error") is None
-        and c.find("skipped") is None
-        for c in matched
-    )
 
 
 def _targets(
@@ -333,6 +242,10 @@ def _targets(
     shard: str | None,
     ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None,
+    *,
+    all_groups: list[Group] | None = None,
+    candidates: Sequence[RegressionCandidate] | None = None,
+    since: float | None = None,
 ) -> list[Target]:
     executed = _all_test_groups(groups)
     if not executed:
@@ -345,27 +258,37 @@ def _targets(
     }
     if not eligible:
         return []
-    candidates = regression_candidates(root, point)
-    if not candidates:
+    cands = (
+        list(candidates)
+        if candidates is not None
+        else regression_candidates(root, point)
+    )
+    if not cands:
         return []
-    full_tests = _all_test_groups(_full_groups(root, groups))
-    eligible_ids = set(eligible)
+    full_tests = _all_test_groups(
+        all_groups if all_groups is not None else _full_groups(groups)
+    )
     seen: set[tuple[str, str, str, str, str]] = set()
     found: list[Target] = []
-    for path, leaf, node, files, fix_sha in candidates:
-        owner = _owner_for(path, full_tests, root, node, eligible_ids)
-        if owner is None:
+    for path, leaf, node, files, fix_sha in cands:
+        owners = _top_owners(path, full_tests, root)
+        if not owners:
             continue
-        if owner[0].get("language") == "swift" and any(
-            PurePosixPath(f).name == "Podfile.lock" for f in files
+        if owners[0][0].get("language") == "swift" and any(
+            PurePosixPath(f).name in {"Podfile.lock", "Package.resolved"} for f in files
         ):
             continue
-        active = eligible.get(
-            (owner[0]["path"], owner[0].get("language"), owner[1]["name"])
+        active = next(
+            (
+                cand
+                for og, ogt in owners
+                if (cand := eligible.get((og["path"], og.get("language"), ogt["name"])))
+                is not None
+                and _head_test_proven(root, cand[0], cand[1], path, node, since=since)
+            ),
+            None,
         )
-        if active is None or not _head_test_proven(
-            root, active[0], active[1], path, node
-        ):
+        if active is None:
             continue
         pre_fix = _parent_commit(root, fix_sha)
         if pre_fix is None:
@@ -578,9 +501,12 @@ def prepare_deps(
             )
     elif lang == "dart":
         _copy_dart_package_config(root, tree, root_pkg)
-    elif lang == "swift" and "xcodebuild" in " ".join(gate["command"]):
-        _prepare_cocoapods(root_pkg, work_pkg)
-        _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
+    elif lang == "swift":
+        if "xcodebuild" in " ".join(gate["command"]):
+            _prepare_cocoapods(root_pkg, work_pkg)
+            _prepare_flutter_ios(root, tree, root_pkg, work_pkg, timeout)
+        else:
+            prepare_swiftpm(root_pkg, work_pkg, swift_package_rel(gate, shell_segments))
 
 
 def _apply_diff_entry(
@@ -641,138 +567,6 @@ def _remove_worktree(root: Path, tree: Path) -> None:
         raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
 
 
-def _dart_json_verdict(output: str) -> str | None:
-    loader_ids: set[int] = set()
-    passed = failed = 0
-    for event in dart_event_lines(output):
-        kind = event.get("type")
-        if kind == "testStart" and isinstance(t := event.get("test"), dict):
-            if (
-                isinstance(tid := t.get("id"), int)
-                and t.get("line") is None
-                and t.get("root_line") is None
-                and not t.get("groupIDs")
-                and str(t.get("name") or "").startswith("loading ")
-            ):
-                loader_ids.add(tid)
-        elif kind == "testDone":
-            tid = event.get("testID")
-            if (
-                event.get("hidden")
-                or event.get("skipped")
-                or (isinstance(tid, int) and tid in loader_ids)
-            ):
-                continue
-            result = event.get("result")
-            passed += int(result == "success")
-            failed += int(result in {"failure", "error"})
-    return "fail" if failed > 0 else ("pass" if passed > 0 else None)
-
-
-def _judge_xcode_summary(summary_text: str, item: Target) -> str | None:
-    short = item.pre_fix[:12]
-    try:
-        summary = json.loads(summary_text)
-    except json.JSONDecodeError:
-        summary = None
-    if isinstance(summary, dict):
-        passed, failed = summary.get("passedTests"), summary.get("failedTests")
-        if type(failed) is int and failed > 0:
-            return None
-        if type(passed) is int and passed > 0 and failed == 0:
-            return (
-                f"`{item.path}::{item.name}` passes on the code before the fix at "
-                f"`{short}`; it does not reproduce the bug."
-            )
-    return (
-        f"`{item.path}::{item.name}` did not run and fail on the pre-fix tree at "
-        f"`{short}`: no completed test verdict in Xcode result bundle"
-    )
-
-
-def _passed_output(lang: str | None, output: str) -> bool:
-    padded = output + "\n"
-    low = output.lower()
-    if lang == "javascript":
-        return " pass\n" in padded and " 0 pass\n" not in padded
-    if lang == "swift":
-        return "✔ test " in low or ("test case " in low and " passed" in low)
-    return False
-
-
-def _failed_output(lang: str | None, output: str) -> bool:
-    padded = output + "\n"
-    low = output.lower()
-    if lang == "javascript":
-        return "(fail) " in output or (
-            " fail\n" in padded and " 0 fail\n" not in padded
-        )
-    if lang == "swift":
-        return "✘ test " in low or ("test case " in low and " failed" in low)
-    return False
-
-
-def _judge_outcome(
-    lang: str | None, returncode: int, output: str, item: Target
-) -> str | None:
-    """Return None when the test ran and failed; else the refusal explaining pass or incomplete run."""
-    short = item.pre_fix[:12]
-    if lang == "dart":
-        verdict = _dart_json_verdict(output)
-        if verdict == "fail":
-            return None
-        if verdict == "pass":
-            return (
-                f"`{item.path}::{item.name}` passes on the code before the fix at "
-                f"`{short}`; it does not reproduce the bug."
-            )
-    elif returncode == 0 and _passed_output(lang, output):
-        return (
-            f"`{item.path}::{item.name}` passes on the code before the fix at "
-            f"`{short}`; it does not reproduce the bug."
-        )
-    elif returncode != 0 and _failed_output(lang, output):
-        return None
-    tail = " ".join(output.strip().splitlines()[-3:])[:200]
-    return (
-        f"`{item.path}::{item.name}` did not run and fail on the pre-fix tree at "
-        f"`{short}` (exit {returncode}): {tail}"
-    )
-
-
-def _judge_junit(
-    junit_path: Path, returncode: int, output: str, item: Target
-) -> str | None:
-    short = item.pre_fix[:12]
-    try:
-        xml_root = junit_root(junit_path)
-    except (OSError, ValueError):
-        xml_root = None
-    if xml_root is not None:
-        cases = xml_root.findall(".//testcase")
-        failed = sum(1 for case in cases if case.find("failure") is not None)
-        errored = sum(1 for case in cases if case.find("error") is not None)
-        skipped = sum(1 for case in cases if case.find("skipped") is not None)
-        if failed > 0 and returncode == 1:
-            return None
-        if (
-            len(cases) > 0
-            and failed == 0
-            and errored == 0
-            and skipped == 0
-            and returncode == 0
-        ):
-            return (
-                f"`{item.path}::{item.name}` passes on the code before the fix at "
-                f"`{short}`; it does not reproduce the bug."
-            )
-    tail = " ".join(output.strip().splitlines()[-3:])[:200]
-    return (
-        f"`{item.path}::{item.name}` did not run and fail on the pre-fix tree at "
-        f"`{short}` (exit {returncode}): {tail}"
-    )
-
-
 def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
     built = build_run(
         root, tree, item.group, item.gate, item.path, item.name, item.node
@@ -808,7 +602,7 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
         )
     if is_xcode:
         if not bundle.exists():
-            return _judge_xcode_summary("", item)
+            return judge_xcode_summary("", item.path, item.name, item.pre_fix)
         summary = run_in_group(
             [
                 "xcrun",
@@ -826,10 +620,41 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             timeout=timeout,
             errors="replace",
         )
-        return _judge_xcode_summary(summary.stdout or "", item)
+        return judge_xcode_summary(
+            summary.stdout or "", item.path, item.name, item.pre_fix
+        )
     if lang == "python":
-        return _judge_junit(junit_path, ran.returncode, ran.stdout or "", item)
-    return _judge_outcome(lang, ran.returncode, ran.stdout or "", item)
+        return judge_junit(
+            junit_path,
+            ran.returncode,
+            ran.stdout or "",
+            item.path,
+            item.name,
+            item.pre_fix,
+        )
+    return judge_outcome(
+        lang, ran.returncode, ran.stdout or "", item.path, item.name, item.pre_fix
+    )
+
+
+def _prep_key(root: Path, group: Group, gate: Gate) -> tuple[str, str | None, str]:
+    lang = group.get("language")
+    pkg = group["path"]
+    if lang == "javascript":
+        _, _, resolved_dir, _ = bun_parts(gate["command"], root / pkg)
+        return (pkg, lang, str(resolved_dir.resolve()))
+    if lang == "swift" and "xcodebuild" not in " ".join(gate["command"]):
+        return (pkg, lang, swift_package_rel(gate, shell_segments) or "")
+    return (pkg, lang, "")
+
+
+def _lockfile_failed(groups: list[Group], failed: set[str]) -> bool:
+    return any(
+        gate_key(g, gt, None) in failed
+        for g in groups
+        for gt in g["checks"]
+        if gt.get("role") == "lockfiles"
+    )
 
 
 def _run_group(
@@ -865,9 +690,9 @@ def _run_group(
 
                 reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
-            prepared: set[tuple[str, str | None]] = set()
+            prepared: set[tuple[str, str | None, str]] = set()
             for item in items:
-                dep_key = (item.group["path"], item.group.get("language"))
+                dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
                     prepare_deps(root, tree, item.group, item.gate, timeout)
                     prepared.add(dep_key)
@@ -891,13 +716,27 @@ def regression_red_problems(
     shard: str | None = None,
     ran: Mapping[str, bool],
     installs: Mapping[str, bool] | None = None,
+    all_groups: list[Group] | None = None,
+    candidates: Sequence[RegressionCandidate] | None = None,
+    since: float | None = None,
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
     if point is None or point == "HEAD":
         return []
     by_env: dict[tuple[str, frozenset[str]], list[Target]] = {}
-    for target in _targets(root, point, groups, failed_gates, shard, ran, installs):
+    for target in _targets(
+        root,
+        point,
+        groups,
+        failed_gates,
+        shard,
+        ran,
+        installs,
+        all_groups=all_groups,
+        candidates=candidates,
+        since=since,
+    ):
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
         return []
@@ -914,20 +753,29 @@ def check_regressions(
     groups: list[Group],
     failed_gates: Sequence[str],
     shard: str | None,
+    since: float | None = None,
 ) -> bool:
     """Full-check/CI entry point called from `process_group.finish_check` after scope gating."""
     if shard == "merge":
         return False
-    from gate_schedule import PASSED_TESTS
-
-    passed_set = {(g["path"], g.get("language"), gt["name"]) for g, gt in PASSED_TESTS}
+    failed_set = set(failed_gates)
+    if _lockfile_failed(groups, failed_set):
+        return False
     ran = {
         gate_key(g, gt, None): False
         for g, gt in _all_test_groups(groups)
-        if (g["path"], g.get("language"), gt["name"]) in passed_set
+        if gate_key(g, gt, None) not in failed_set
     }
     return bool(
         regression_red_problems(
-            root, base, groups, failed_gates, shard=shard, ran=ran, installs=INSTALLS
+            root,
+            base,
+            groups,
+            failed_gates,
+            shard=shard,
+            ran=ran,
+            installs=INSTALLS,
+            all_groups=_full_groups(groups),
+            since=since,
         )
     )

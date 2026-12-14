@@ -268,37 +268,8 @@ def _code_uses_dart(path: Path) -> bool:
     return bool(DART_TEST_USAGE.search("".join(out)))
 
 
-def _regression_uses_dart(root: Path, group: Group, base: str | None = None) -> bool:
-    from change_size import judged_point
-    from gate_config import changed_files
-    from plan_order import judged
-
-    point = base or judged_point(root)
-    if point is None or point == "HEAD":
-        return False
-    changed = changed_files(root, point) or set()
-    pkg = PurePosixPath(group["path"])
-    for rows, bad in judged(root, changed, read_pins=False).fixes.values():
-        if bad:
-            continue
-        for path, _, _, _ in rows:
-            rel = PurePosixPath(path)
-            if (
-                path.endswith(".py")
-                and (pkg == PurePosixPath(".") or rel.is_relative_to(pkg))
-                and _code_uses_dart(root / path)
-            ):
-                return True
-    return False
-
-
 def shard_needs_dart(
-    root: Path,
-    group: Group,
-    gate: Gate,
-    every: list[Group] | None = None,
-    *,
-    base: str | None = None,
+    root: Path, group: Group, gate: Gate, every: list[Group] | None = None
 ) -> bool:
     """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`."""
     if (
@@ -307,7 +278,7 @@ def shard_needs_dart(
         or not (root / ".hooks/dart_declarations.pubspec.lock").is_file()
     ):
         return False
-    base_dir, sizes, ambiguous = discover_files(root, group, every)
+    base, sizes, ambiguous = discover_files(root, group, every)
     if not sizes:
         return False
     part = gate.get("part")
@@ -318,12 +289,10 @@ def shard_needs_dart(
         and part.isdecimal()
         and isinstance(count, int)
     ):
-        names = split(shard_weights(root, group, base_dir, sizes), count)[int(part) - 1]
+        names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
     else:
         names = sorted(sizes)
-    if any(_code_uses_dart(base_dir / name) for name in names):
-        return True
-    return part == "1" and _regression_uses_dart(root, group, base)
+    return any(_code_uses_dart(base / name) for name in names)
 
 
 def require_pytest(groups: list[Group]) -> None:

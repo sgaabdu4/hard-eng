@@ -295,19 +295,84 @@ def _template_scope_text(
     return expr
 
 
+INTERP_EXPR = re.compile(r"\$\{([^}]+)\}")
+PROP_ACCESS = re.compile(
+    r"""(?:\.([A-Za-z_$][\w$]*)|\[['"]([A-Za-z_$][\w$]*)['"]\])$"""
+)
+
+
+def _object_blocks(scope: str) -> list[str]:
+    blocks: list[str] = []
+    i, n = 0, len(scope)
+    while i < n:
+        ch = scope[i]
+        if ch in "\"'`":
+            i = _scan_quoted_end(scope, i, ch)
+            continue
+        if ch == "{":
+            start, depth, i = i, 1, i + 1
+            while i < n and depth > 0:
+                c = scope[i]
+                if c in "\"'`":
+                    i = _scan_quoted_end(scope, i, c)
+                    continue
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                i += 1
+            blocks.append(scope[start:i])
+            continue
+        i += 1
+    return blocks
+
+
+def _prop_cap_matches(text: str, prop: str, cap: str) -> bool:
+    ep, ec = re.escape(prop), re.escape(cap)
+    pat = (
+        rf"""(?:["']{ep}["']|\b{ep})\s*:\s*(?:["'`]{ec}["'`]|(?<![\w$]){ec}(?![\w$]))"""
+    )
+    return bool(re.search(pat, text))
+
+
+def _prop_pairs_present(scope: str, prop_pairs: list[tuple[str, str]]) -> bool:
+    blocks = _object_blocks(scope)
+    if blocks:
+        return any(
+            all(_prop_cap_matches(blk, prop, cap) for prop, cap in prop_pairs)
+            for blk in blocks
+        )
+    return all(_prop_cap_matches(scope, prop, cap) for prop, cap in prop_pairs)
+
+
 def _caps_present(
-    text: str, span: tuple[int, int], table_arg: str | None, caps: list[str]
+    text: str,
+    span: tuple[int, int],
+    table_arg: str | None,
+    exprs: list[str],
+    caps: list[str],
 ) -> bool:
     scope = _template_scope_text(text, span, table_arg)
     if scope is None:
         return False
-    for cap in caps:
+    prop_pairs: list[tuple[str, str]] = []
+    plain_caps: list[str] = []
+    for expr, cap in zip(exprs, caps, strict=False):
         if not cap:
             continue
-        esc = re.escape(cap)
-        if not re.search(rf"""(?:["'`]{esc}["'`]|(?<![\w$]){esc}(?![\w$]))""", scope):
-            return False
-    return True
+        if (m := PROP_ACCESS.search(expr.strip())) is not None:
+            prop_pairs.append((m.group(1) or m.group(2), cap))
+        else:
+            plain_caps.append(cap)
+    if prop_pairs and not _prop_pairs_present(scope, prop_pairs):
+        return False
+    return all(
+        re.search(
+            rf"""(?:["'`]{re.escape(cap)}["'`]|(?<![\w$]){re.escape(cap)}(?![\w$]))""",
+            scope,
+        )
+        for cap in plain_caps
+    )
 
 
 def _title_matches(
@@ -328,9 +393,12 @@ def _title_matches(
     if len(parts) <= 1 or not "".join(parts).strip():
         return False
     caps = _parts_match(parts, wanted)
-    return caps is not None and (
-        not require_caps or _caps_present(text, span, table_arg, caps)
-    )
+    if caps is None:
+        return False
+    if not require_caps:
+        return True
+    exprs = INTERP_EXPR.findall(raw_title)
+    return _caps_present(text, span, table_arg, exprs, caps)
 
 
 def match_test_title(
@@ -451,10 +519,7 @@ def first_test_commit(
     import plan_order
 
     if path.endswith(".py") and ("::" in raw_node or "[" in raw_node):
-        token = None if "[" in raw_node else raw_node.rsplit("::", 1)[-1]
-        return _first_blob_match(
-            branch, path, token, lambda s: has_py_test(s, raw_node)
-        )
+        return _first_blob_match(branch, path, None, lambda s: has_py_test(s, raw_node))
     suffix = PurePosixPath(path).suffix.lower()
     if suffix in TEMPLATE_SUFFIXES:
         is_dart = suffix == ".dart"
@@ -488,6 +553,37 @@ def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
         return None
     norm = PurePosixPath(raw).as_posix()
     return norm if (norm in changed or (root / norm).is_file()) else None
+
+
+def full_ordered_rows(
+    sections: dict[str, str],
+    label: str,
+    keep_file: Callable[[str], str | None] | None = None,
+) -> tuple[list[tuple[str, str, str, frozenset[str]]], bool]:
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized paths."""
+    import plan_order
+
+    found: list[tuple[str, str, str, frozenset[str]]] = []
+    bad = False
+    keep = keep_file or (
+        lambda w: plan_order._norm_path(w) if w and not w.isspace() else None
+    )
+    for rest in plan_order.CHECKBOX_REST.findall(
+        sections.get("Acceptance + steps", "")
+    ):
+        if not rest.strip().startswith(label):
+            continue
+        tests = row_references(rest)
+        files = frozenset(
+            norm
+            for word in rest.split("`")[1::2]
+            if "::" not in word and (norm := keep(word)) is not None
+        )
+        if not tests or not files:
+            bad = True
+            continue
+        found += [(path, leaf, node, files) for path, leaf, node in tests]
+    return found, bad
 
 
 def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows | None:

@@ -424,6 +424,50 @@ def _swift_package_path(seg: list[str]) -> str | None:
     return None
 
 
+def prepare_swiftpm(root_pkg: Path, work_pkg: Path, pkg_arg: str | None) -> None:
+    """Reuse provisioned SwiftPM checkouts and workspace state offline in `work_pkg`."""
+    import shutil
+
+    src = root_pkg / pkg_arg if pkg_arg else root_pkg
+    dst = work_pkg / pkg_arg if pkg_arg else work_pkg
+    src_build = src / ".build"
+    dst_build = dst / ".build"
+    if (src_build / "checkouts").is_dir():
+        dst_build.mkdir(parents=True, exist_ok=True)
+        for sub in ("checkouts", "repositories"):
+            s_dir, d_dir = src_build / sub, dst_build / sub
+            if s_dir.is_dir() and not d_dir.exists():
+                shutil.copytree(s_dir, d_dir, symlinks=True)
+        ws = src_build / "workspace-state.json"
+        if ws.is_file():
+            text = ws.read_text(errors="replace")
+            src_res, dst_res = str(src.resolve()), str(dst.resolve())
+            text = text.replace(src_res, dst_res).replace(str(src), str(dst))
+            (dst_build / "workspace-state.json").write_text(text)
+    src_res_file, dst_res_file = src / "Package.resolved", dst / "Package.resolved"
+    if (
+        src_res_file.is_file()
+        and dst_res_file.is_file()
+        and src_res_file.read_bytes() != dst_res_file.read_bytes()
+    ):
+        shutil.copy2(src_res_file, dst_res_file)
+
+
+def swift_package_rel(
+    gate: Gate, segments: Callable[[list[str]], list[list[str]]]
+) -> str | None:
+    """Return `--package-path` for a SwiftPM gate command, if any."""
+    swift_seg = next(
+        (
+            seg
+            for seg in segments(gate["command"])
+            if seg and Path(seg[0]).name == "swift"
+        ),
+        None,
+    )
+    return _swift_package_path(swift_seg) if swift_seg is not None else None
+
+
 def swift_command(
     root_pkg: Path,
     work_pkg: Path,
@@ -474,4 +518,23 @@ def swift_command(
             if cls is not None
             else rf"(^|\.|/){re.escape(test_name)}(\(\))?$"
         )
-    return [*managed_command(["swift"], root_pkg), "test", *pkg_flags, "--filter", flt]
+    offline: list[str] = []
+    if "--skip-update" not in swift_seg:
+        offline.append("--skip-update")
+    if not (
+        {
+            "--disable-automatic-resolution",
+            "--only-use-versions-from-resolved-file",
+            "--force-resolved-versions",
+        }
+        & set(swift_seg)
+    ):
+        offline.append("--disable-automatic-resolution")
+    return [
+        *managed_command(["swift"], root_pkg),
+        "test",
+        *pkg_flags,
+        *offline,
+        "--filter",
+        flt,
+    ]
