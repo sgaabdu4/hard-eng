@@ -589,6 +589,10 @@ def test_a_setup_rerun_refuses_to_replace_a_local_file_git_does_not_track(
     assert (target / ".mcp.json").read_text() == PRIVATE_MCP
     for name in written:
         assert "private" not in (target / name).read_text()
+    git(target, "add", *written)
+    git(target, "commit", "-qm", "review the setup files")
+    update_runner.locked_update(target, repair=True)
+    assert "ready on" in (target / update_runner.RESULT_FILE).read_text()
 
 
 def test_a_failing_project_commit_hook_leaves_the_checkout_and_worktrees_unchanged(
