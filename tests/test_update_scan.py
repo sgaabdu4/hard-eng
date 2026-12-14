@@ -3,17 +3,31 @@
 import json
 import os
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import IO
 
+import debt
+import gate_times
+import process_group
 import pytest
 import update_pr
 from conftest import commit, git
-from gate_config import DEBT_FILE
+from debt import Record
+from gate_config import DEBT_FILE, Gate, Group
 from test_debt_schedule import made_up_release
-from test_debt_update import BRANCH, RECORDED, RECORDS, marked_tip, update_branch
-from test_gate_cache import Semgrep, hook_change
+from test_debt_time_limit import check, one_second
+from test_debt_update import (
+    BRANCH,
+    RECORDED,
+    RECORDS,
+    gate_update,
+    marked_tip,
+    update_branch,
+)
+from test_gate_cache import SECURITY, Semgrep, hook_change
 
 
 def test_a_scan_longer_than_any_fixed_total_records_and_reaches_the_push(
@@ -107,3 +121,99 @@ def test_a_recording_after_a_new_release_rules_or_tool_runs_the_gate_again(
     assert len(semgrep.scans) == 2
     kept = ["--exclude=/b.py", "--exclude=/c.py"] if change == "release" else []
     assert semgrep.excluded() == kept
+
+
+@pytest.mark.parametrize("form", ["conflict marks", "waiting mark"])
+def test_a_recording_over_a_conflicted_or_waiting_debt_file_still_scans(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    semgrep = stand_in(runner, monkeypatch)
+    record = Record({}, {}, [], "main").text()
+    if form == "conflict marks":
+        record = f"<<<<<<< ours\n{record}=======\n{{}}\n>>>>>>> theirs\n"
+    (runner.ROOT / DEBT_FILE).write_text(record)
+    assert not recorded(runner, semgrep)
+    assert not recorded(runner, semgrep)
+    assert len(semgrep.scans) == (2 if form == "conflict marks" else 1)
+
+
+def one_gate(root: Path, *checks: Gate) -> None:
+    gates: dict[str, list[Gate]] = {
+        "packages": [],
+        "shared": list(checks) or [check("lint", "pass")],
+    }
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+
+
+def test_an_update_recording_stops_waiting_for_a_held_lock_and_names_it(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one_gate(runner.ROOT)
+    monkeypatch.setattr(gate_times, "gate_budget", one_second)
+    stopped: list[BaseException] = []
+
+    def scan() -> None:
+        try:
+            runner.adopt(update=True)
+        except TimeoutError as error:
+            stopped.append(error)
+
+    with process_group.check_lock_file(runner.ROOT):
+        worker = threading.Thread(target=scan, daemon=True)
+        worker.start()
+        worker.join(20)
+        waiting = worker.is_alive()
+    assert not waiting
+    assert "hard-eng-check.lock" in str(stopped[0])
+
+
+@pytest.mark.parametrize("judged", [False, True], ids=["plain", "judged"])
+def test_a_plain_or_judged_adopt_keeps_its_lock_waits_unbounded(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, judged: bool
+) -> None:
+    base = gate_update(runner, runner.ROOT, monkeypatch, "print('clean')", None)
+    made_up_release(monkeypatch)
+    monkeypatch.setattr(gate_times, "gate_budget", one_second)
+    worker = threading.Thread(
+        target=runner.adopt, kwargs={"judged": base if judged else None}, daemon=True
+    )
+    with process_group.check_lock_file(runner.ROOT):
+        worker.start()
+        worker.join(3)
+        waiting = worker.is_alive()
+    worker.join(60)
+    assert waiting
+    assert not worker.is_alive()
+
+
+def test_a_rerun_after_a_stopped_record_skips_the_finished_security_gate(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    semgrep = stand_in(runner, monkeypatch)
+    gate_update(runner, runner.ROOT, monkeypatch, "print('clean')", None)
+    one_gate(runner.ROOT, SECURITY, check("lint", "pass"))
+    git(runner.ROOT, "commit", "-qam", "Update Hard Eng", "--amend")
+    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+
+    def stops(
+        group: Group,
+        gate: Gate,
+        command: list[str],
+        directory: Path,
+        timeout: float,
+        stdout: object,
+        log: IO[str],
+    ) -> object:
+        if gate["name"] == "security":
+            return semgrep.scan(group, gate, command, directory, timeout, stdout, log)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(runner, "run_projects", stops)
+    monkeypatch.setattr(gate_times, "STOPPED_AT_LIMIT", set())
+    for _ in range(2):
+        debt.OUTPUTS.clear()
+        assert runner.adopt(update=True) == 1
+        assert "fix them first: ./lint" in capsys.readouterr().out
+    assert len(semgrep.scans) == 1
