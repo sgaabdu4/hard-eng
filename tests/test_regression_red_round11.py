@@ -370,9 +370,7 @@ def test_r11_leaf_class_param_exact_js_literals_each_fmt_and_inline_pin_helper(
     assert "test_inline" not in msg
 
 
-def test_r11_splice_helpers_order_old_prod_rate_uv_multiline_bun_dart_swift(
-    tmp_path: Path,
-) -> None:
+def test_r11_splice_helpers_order_and_old_prod_rate() -> None:
     pre_h = (
         "RATE = 1\n"
         "def total(p):\n    return p * RATE\n"
@@ -403,6 +401,11 @@ def test_r11_splice_helpers_order_old_prod_rate_uv_multiline_bun_dart_swift(
     assert "def make_cart(price, qty=1):" in spliced
     assert spliced.index("def make_cases():") < spliced.index("CASES = make_cases()")
     assert spliced.index("CASES = make_cases()") < spliced.index("def test_r(p):")
+
+
+def test_r11_uv_offline_multiline_bun_cd_path_dart_defaults_and_swift(
+    tmp_path: Path,
+) -> None:
 
     root, work = tmp_path / "r11_cmd", tmp_path / "w11_cmd"
     for d in (root, work):
