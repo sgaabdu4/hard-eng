@@ -255,10 +255,11 @@ def command_uv_env(
 ) -> dict[str, str] | None:
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
-    if command[:1] == ["uv"]:
-        environment = os.environ if base is None else base
-        if cache := environment.get(SANDBOX_UV_CACHE):
-            return {**environment, "XDG_CACHE_HOME": cache}
+    environment = os.environ if base is None else base
+    if command[:1] == ["uv"] and (cache := environment.get(SANDBOX_UV_CACHE)):
+        from sandbox_uv_cache import project_uv_environment
+
+        return project_uv_environment(environment, cache)
     return None if base is None else dict(base)
 
 
@@ -431,7 +432,6 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
 
 
 def shared_tool_folder() -> Path:
-    """The tool folder that every checkout on this machine shares."""
     runner_temp = os.environ.get("RUNNER_TEMP")
     return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 

@@ -1,9 +1,11 @@
 import os
 import subprocess
+from collections.abc import Mapping
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 
-from project_files import SANDBOX_UV_CACHE
+from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_SOURCE
 from regression_shell import shell_segments, split_env_prefix
 from tool_setup import command_uv_env, scanner_uv_cache
 
@@ -72,6 +74,57 @@ def seed_uv_cache(source: Path, cache: Path) -> None:
                     )
 
 
+def seed_yaml_cache(source: Path, cache: Path) -> None:
+    for bucket in source.glob("*"):
+        if bucket.name.startswith("files-"):
+            link_uv_cache(bucket, cache / bucket.name, descend=False)
+        elif bucket.name.startswith("flat-index-"):
+            link_uv_cache(bucket, cache / bucket.name, descend=True)
+        elif bucket.name.startswith(("simple-", "wheels-", "sdists-")):
+            for pattern in ("*/pyyaml*", "*/*/pyyaml*"):
+                for entry in bucket.glob(pattern):
+                    if entry.name.partition(".")[0] != "pyyaml":
+                        continue
+                    target = cache / entry.relative_to(source)
+                    if entry.is_dir():
+                        link_uv_cache(entry, target, descend=True, source_tree=True)
+                        link_yaml_archives(entry, source, cache)
+                    else:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            target.symlink_to(entry)
+                        except FileExistsError:
+                            pass
+
+
+def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
+    for link in package.rglob("*"):
+        if not link.is_symlink() or not (entry := link.resolve()).is_relative_to(source):
+            continue
+        stored = entry.relative_to(source)
+        if not stored.parts or not stored.parts[0].startswith("archive-"):
+            continue
+        target = cache / stored
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.symlink_to(entry)
+        except FileExistsError:
+            pass
+
+
+@cache
+def seed_project_uv_cache(source: str, home: str) -> None:
+    seed_uv_cache(Path(source), Path(home) / "uv")
+
+
+def project_uv_environment(
+    environment: Mapping[str, str], cache_home: str
+) -> dict[str, str]:
+    if source := environment.get(SANDBOX_UV_SOURCE):
+        seed_project_uv_cache(source, cache_home)
+    return {**environment, "XDG_CACHE_HOME": cache_home}
+
+
 def prepare_sandbox_uv_cache(workspace: Path) -> tuple[str, ...]:
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") != "1" or "CI" in os.environ:
         return ()
@@ -93,8 +146,9 @@ def prepare_sandbox_uv_cache(workspace: Path) -> tuple[str, ...]:
     cache = (workspace / ".hard-eng" / "sandbox-uv-cache" / key / "uv").resolve()
     if not cache.is_relative_to(workspace):
         return offline
-    seed_uv_cache(source, cache)
+    seed_yaml_cache(source, cache)
     os.environ[SANDBOX_UV_CACHE] = str(cache.parent)
+    os.environ[SANDBOX_UV_SOURCE] = str(source)
     return (*offline, "--cache-dir", str(cache))
 
 
@@ -119,6 +173,7 @@ def sandbox_uv_command(
     cache = environment.get(SANDBOX_UV_CACHE)
     if not cache or not uses_project_uv(command):
         return command, command_uv_env(command, environment) or environment
+    uv_env = project_uv_environment(environment, cache)
     for index, token in enumerate(command):
         launcher = command[index + 1 : index + 3]
         if Path(token).name.partition("@")[0] == "poetry" and launcher == ["run", "uv"]:
@@ -126,7 +181,7 @@ def sandbox_uv_command(
             command = [*command[:at], "env", f"XDG_CACHE_HOME={cache}", *command[at:]]
             break
     else:
-        return command, {**environment, "XDG_CACHE_HOME": cache}
+        return command, uv_env
     routed = environment.copy()
     if command[:1] == ["uvx"]:
         command = ["uvx", "--cache-dir", str(scanner_uv_cache()), *command[1:]]

@@ -133,6 +133,9 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     artifact = "yaml/__init__.py"
     (archive / artifact).parent.mkdir(parents=True)
     (archive / artifact).write_text("cached package")
+    package = normal / "wheels-v8" / "pypi" / "pyyaml"
+    package.mkdir(parents=True)
+    (package / "pyyaml-wheel").symlink_to(archive, target_is_directory=True)
     git_head = normal / "git-v2" / "db" / "repo" / ".git" / "HEAD"
     git_head.parent.mkdir(parents=True)
     git_head.write_text("cached commit")
@@ -178,6 +181,9 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         cached = cache / archive.relative_to(normal)
         assert cached.is_symlink()
         assert (cached / artifact).read_text() == "cached package"
+        assert not (cache / git_head.relative_to(normal)).exists()
+        gate_env = tool_setup.command_uv_env(["uv", "run"])
+        assert gate_env is not None and gate_env["XDG_CACHE_HOME"] == selected
         assert (cache / git_head.relative_to(normal)).read_text() == "cached commit"
         assert launched[launched.index("--cache-dir") + 1] == str(cache)
         assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
