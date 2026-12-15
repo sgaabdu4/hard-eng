@@ -859,13 +859,13 @@ def regression_red_problems(
     if not by_env:
         return []
     timeout = gate_budget(root)
-    known = set(_recorded(root))
     python = left and any(
         item.group.get("language") == "python"
         for items in by_env.values()
         for item in items
     )
     state = _red_state(root) if python else []
+    known = set(_recorded(root)) if state else set()
     problems: list[str] = []
     proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
