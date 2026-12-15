@@ -27,6 +27,7 @@ from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
 
+GATES_FILE = "hard-eng.gates.json"
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
 BUN_X_MISE_LAUNCHER = re.compile(r"bun x \S+ mise")
 BASE_ARGUMENT = re.compile(r"--base(?:\s|=)\S+")
@@ -961,13 +962,12 @@ def push_base(root: Path, base: str | None) -> str | None:
     """A force push names a base outside the new history; compare with HEAD's parent."""
     if forge.is_gitlab_only():
         return gitlab_ci.gitlab_push_base(root, base)
-    github = os.environ.get("GITHUB_ACTIONS") == "true"
-    if github and os.environ.get("GITHUB_EVENT_NAME") == "push":
-        return gitlab_ci.resolve_push_base(root, base)
-    return base
-
-
-GATES_FILE = "hard-eng.gates.json"
+    if (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or os.environ.get("GITHUB_EVENT_NAME") != "push"
+    ):
+        return base
+    return gitlab_ci.resolve_push_base(root, base)
 
 
 def configure_github_ci(
