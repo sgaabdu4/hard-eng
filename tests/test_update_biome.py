@@ -12,7 +12,7 @@ import debt
 import pytest
 import update
 import update_pr
-from conftest import commit, git
+from conftest import commit, git, seed_repo
 from debt import Record
 from debt_change import first_record_kind
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
@@ -22,7 +22,12 @@ from test_debt import adoptable
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
 from test_updates import select_release
-from update_gates import biome_installs, migrate_biome_configs
+from update_gates import (
+    PIN_FILE,
+    biome_installs,
+    migrate_biome_configs,
+    plan_formatter_update,
+)
 from update_runner import UPDATE_BRANCH
 
 
@@ -213,16 +218,36 @@ def fake_update_biome(
     return binary
 
 
-def test_biome_debt_through_a_package_script_matches_ci(tmp_path: Path) -> None:
-    gate: Gate = {"name": "lint", "command": ["bun", "run", "lint"]}
+@pytest.mark.parametrize(
+    "command", [["bun", "run", "lint"], ["sh", "-c", "biome ci --reporter default ."]]
+)
+def test_biome_debt_through_launchers_matches_ci(
+    tmp_path: Path, command: list[str]
+) -> None:
+    gate: Gate = {"name": "lint", "command": command}
     group: Group = {"path": ".", "checks": [gate]}
     (tmp_path / "package.json").write_text(
-        json.dumps({"scripts": {"lint": "biome ci ."}})
+        json.dumps({"scripts": {"lint": "env biome ci --reporter default ."}})
     )
     local = "✖ A finding\nChecked 3 files in 1561µs. No fixes applied.\n"
     ci = "::error title=lint::A finding\n× A finding\nChecked 3 files in 5ms. No fixes applied.\n"
     assert debt.fingerprints(tmp_path, group, gate, local) == {"✖ A finding": 1}
     assert debt.fingerprints(tmp_path, group, gate, ci) == {"✖ A finding": 1}
+
+
+def test_old_biome_timing_does_not_become_a_fixed_finding(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group: Group = {"path": ".", "checks": []}
+    gate: Gate = {"name": "format-lint", "command": ["biome", "ci", "."]}
+    before = {
+        "./format-lint": Counter(
+            {"✖ A finding": 1, "Checked N files in Nms. No fixes applied.": 1}
+        )
+    }
+    monkeypatch.setattr(debt, "load", Mock(return_value=before))
+    monkeypatch.setattr("debt_change.fixed_line_problem", Mock(return_value=True))
+    assert not debt.judge(runner.ROOT, group, gate, True, "✖ A finding\n")
 
 
 def test_biome_update_refuses_config_extending_an_external_link(tmp_path: Path) -> None:
@@ -234,6 +259,41 @@ def test_biome_update_refuses_config_extending_an_external_link(tmp_path: Path) 
     (root / "biome.json").write_text('{"extends":["./shared.json"]}\n')
     with pytest.raises(ValueError, match="biome.json.*shared.json"):
         biome_installs(root, {"biome.json"}, {"biome.json"})
+
+
+def test_biome_update_refuses_a_linked_default_config(tmp_path: Path) -> None:
+    from tool_setup import TOOL_VERSIONS
+
+    new = TOOL_VERSIONS["biome"]
+    major, minor, patch = new.split(".")
+    old = f"{major}.{minor}.{int(patch) - 1}"
+    pins = f'TOOL_VERSIONS: dict[str, str] = {{"biome": "{old}"}}\n'
+    external = tmp_path / "external.json"
+    external.write_text("{}\n")
+    target = seed_repo(tmp_path, {PIN_FILE: pins, "main.js": "const x = 1;\n"})
+    (target / "biome.json").symlink_to(external)
+    commit(target, "tracked configuration link")
+    group: Group = {
+        "path": ".",
+        "checks": [{"name": "format", "command": ["biome", "ci", "."]}],
+    }
+    with pytest.raises(ValueError, match="regular file.*biome.json"):
+        plan_formatter_update(
+            target,
+            target,
+            {PIN_FILE: pins.replace(old, new)},
+            {"packages": [group], "shared": []},
+        )
+    assert external.read_text() == "{}\n"
+
+
+def test_biome_config_override_cannot_be_set_by_a_gate() -> None:
+    from gitleaks_scan import validate_config_variables
+
+    with pytest.raises(ValueError, match="BIOME_CONFIG_PATH"):
+        validate_config_variables(
+            ["env", "BIOME_CONFIG_PATH=other.json", "biome", "ci", "."]
+        )
 
 
 def test_biome_migrates_a_config_without_an_editor_schema(
@@ -266,7 +326,14 @@ def test_biome_formats_default_and_explicit_gate_targets(
         {"name": "source", "command": ["biome", "ci", "src"]},
         {
             "name": "docs",
-            "command": ["biome", "format", "--config-path=style.jsonc", "docs"],
+            "command": [
+                "biome",
+                "format",
+                "--config-path=style.jsonc",
+                "--indent-style",
+                "space",
+                "docs",
+            ],
         },
         {
             "name": "lint",
@@ -285,7 +352,35 @@ def test_biome_formats_default_and_explicit_gate_targets(
     ]
     assert len(formatted) == 2
     assert {paths for _, paths in formatted} == {"./src/app.ts\0", "./docs/page.ts\0"}
-    assert any("--config-path=style.jsonc" in command for command, _ in formatted)
+    assert any(
+        "--config-path=style.jsonc" in command and "--indent-style=space" in command
+        for command, _ in formatted
+    )
+
+
+def test_biome_lint_in_a_deno_package_does_not_take_over_formatting(
+    tmp_path: Path,
+) -> None:
+    from update_gates import biome_scopes
+
+    (tmp_path / "biome.json").write_text("{}\n")
+    group: Group = {
+        "path": ".",
+        "language": "deno",
+        "checks": [
+            {
+                "name": "typing",
+                "role": "typing-style",
+                "command": ["biome", "lint", "."],
+            },
+            {"name": "format", "role": "format", "command": ["deno", "fmt", "--check"]},
+        ],
+    }
+    scopes, configs = biome_scopes(
+        tmp_path, {"shared": [], "packages": [group]}, {"biome.json", "app.ts"}
+    )
+    assert configs == {"biome.json"}
+    assert not scopes
 
 
 @pytest.mark.parametrize("standalone", [False, True])
