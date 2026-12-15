@@ -103,6 +103,37 @@ def test_sandbox_uv_gate_preserves_the_launcher(
         assert wrapped[:3] == ["uvx", "--cache-dir", str(tool_setup.scanner_uv_cache())]
 
 
+def test_wrapped_poetry_uses_distinct_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox_uv_cache import sandbox_uv_command
+
+    env = {
+        SANDBOX_UV_CACHE: str(tmp_path / "project-cache"),
+        "UV_TOOL_DIR": str(tmp_path / "tools"),
+    }
+    scanner = tmp_path / "scanner"
+
+    def scanner_path() -> Path:
+        return scanner
+
+    monkeypatch.setattr("sandbox_uv_cache.scanner_uv_cache", scanner_path)
+    command = [
+        "sh",
+        "-c",
+        'cd "$APP" && env FLAG=1 uvx --offline poetry@2.5.3 run uv run pytest',
+    ]
+    rewritten, actual = sandbox_uv_command(command, env)
+
+    assert 'cd "$APP" && env FLAG=1 uvx --cache-dir ' in rewritten[2]
+    assert (
+        f"poetry@2.5.3 run /usr/bin/env XDG_CACHE_HOME={env[SANDBOX_UV_CACHE]} uv run pytest"
+        in rewritten[2]
+    )
+    assert str(scanner) in rewritten[2]
+    assert actual == env
+
+
 def test_a_sandboxed_shell_gate_runs_with_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,7 +214,12 @@ def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
     def collect(
         command: list[str], *, env: dict[str, str] | None, **_options: object
     ) -> subprocess.CompletedProcess[str]:
-        assert command[:4] == ["poetry", "run", "env", f"XDG_CACHE_HOME={cache}"]
+        assert command[:4] == [
+            "poetry",
+            "run",
+            "/usr/bin/env",
+            f"XDG_CACHE_HOME={cache}",
+        ]
         assert command[4:6] == ["uv", "run"]
         assert env is not None
         assert env.get("XDG_CACHE_HOME") == os.environ.get("XDG_CACHE_HOME")
@@ -209,8 +245,11 @@ def test_codex_selects_the_gate_cache_after_uv_is_provisioned(
     monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE):
+    for name in ("CI", "UV_CACHE_DIR"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(
+        SANDBOX_UV_CACHE, str(tmp_path.parent / "another-checkout/cache")
+    )
     ready = False
 
     def provision(_root: Path, _groups: list[Group], _timeout: float) -> None:

@@ -32,12 +32,13 @@ Review declined: .hooks/tool_setup.py:184 Force offline mode for all uv gates ::
 Review declined: .hooks/sandbox_uv_cache.py:40 Remove the cold-cache redirect :: The real Codex sandbox passed locked sync, no-sync run and offline run with an empty ordinary cache and an installed Python environment. uv needed a writable cache to start those gates.
 Review declined: .hooks/tool_setup.py:433 Restore the extra temporary path conversion :: The direct comparison saved five calls for the same path. The measured Stop count fell by fifteen calls after removing the conversion.
 Review declined: .hooks/sandbox_uv_cache.py:186 .hooks/sandbox_uv_cache.py:193 tests/test_tool_environment.py:70 Remove the Poetry launcher support :: The generated gate starts with Poetry, which `managed_command` converts to `uvx poetry@<pin>` before launch. The real offline fixture requires the scanner cache for the outer command and the package cache for the inner uv.
+Review declined: .hooks/python_setup.py:27 .hooks/gate_runner.py:755 tests/test_tool_environment.py:232 Inline the provisioning wrapper :: Putting the sandbox branch in `check` makes Ruff report complexity 11 against the limit of 10. The wrapper runs ordinary provisioning before selecting the sandbox cache.
 
 ## Acceptance + steps
 
 - [x] Run the installed check and its gates with PyYAML cached only in the normal uv cache and the fixture's Git folder writable. N/A — the real Codex sandbox runs before and after the fix are recorded under Verification.
 - [x] Logic: Keep the caller's explicit uv cache and the existing CI cache settings. Prove the selection in `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex`.
-- [x] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the cache fix in `.hooks/tool_setup.py`, `.hooks/sandbox_uv_cache.py`, `.hooks/gate_runner.py`, `.hooks/gitleaks_scan.py`, and `.hooks/regression_commands.py`.
+- [x] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the bootstrap cache fix in `.hooks/tool_setup.py` and `.hooks/sandbox_uv_cache.py`. The installed check, the gate launchers, and the regression replay have their own proof under Verification.
 
 ## Baseline + execution
 
