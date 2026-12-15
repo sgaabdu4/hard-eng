@@ -142,16 +142,19 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
         skip_poll = bool(payload.get("parentConversationId")) or (
             args.get("IsDaemon") is True
         )
-        cwd = str(payload.get("cwd") or args.get("Cwd") or ".")
-        return command, True, skip_poll, cwd
-    tool_input = payload.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if payload.get("tool_name") != "Bash" or not isinstance(command, str):
-        return None
-    skip_poll = bool(payload.get("agent_id")) or (
-        isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
-    )
-    return command, False, skip_poll, str(payload.get("cwd") or ".")
+        agy, cwd = True, str(payload.get("cwd") or args.get("Cwd") or ".")
+    else:
+        tool_input = payload.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if payload.get("tool_name") != "Bash" or not isinstance(command, str):
+            return None
+        skip_poll = bool(payload.get("agent_id")) or (
+            isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
+        )
+        agy, cwd = False, str(payload.get("cwd") or ".")
+    if cwd + OWN_FILE != __file__ or command[:3] == "cd ":
+        ELSEWHERE[0] = (payload, command, cwd, agy)
+    return command, agy, skip_poll, cwd
 
 
 def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
@@ -567,8 +570,6 @@ def decision(payload: object) -> dict[str, object] | None:
     if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
-    if cwd + OWN_FILE != __file__ or command[:3] == "cd ":
-        ELSEWHERE[0] = (payload, command, cwd, agy)
     bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
     if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
         return refusal
