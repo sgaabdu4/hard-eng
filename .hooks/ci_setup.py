@@ -930,30 +930,28 @@ def add_workflow_checks(config: GateConfig) -> None:
         )
 
 
-def require_ci_base(base: str | None, root: Path) -> bool:
+def require_ci_base(base: str | None, root: Path) -> None:
     if forge.is_gitlab_only():
-        gitlab_ci.require_gitlab_ci_base(base, root)
-        return True
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return False
-    gitlab_ci.require_ci_checkout(
-        root,
-        "GITHUB_SHA",
-        "GITHUB_WORKSPACE",
-        "GITHUB_REPOSITORY",
-        "remove `ref:` from the checkout step and any step that moves HEAD before the check",
-    )
-    if os.environ.get("GITHUB_EVENT_NAME") in {
-        "push",
-        "pull_request",
-        "pull_request_target",
-    } and (base is None or not base.strip()):
+        return gitlab_ci.require_gitlab_ci_base(base, root)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        gitlab_ci.require_ci_checkout(
+            root,
+            "GITHUB_SHA",
+            "GITHUB_WORKSPACE",
+            "GITHUB_REPOSITORY",
+            "remove `ref:` from the checkout step and any step that moves HEAD before the check",
+        )
+    if (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("GITHUB_EVENT_NAME")
+        in {"push", "pull_request", "pull_request_target"}
+        and (base is None or not base.strip())
+    ):
         raise ValueError(
             "GitHub push/PR checks require --base with the comparison commit; "
             "pass github.event.pull_request.base.sha || github.event.before. "
             "Manual full checks may omit --base."
         )
-    return True
 
 
 def push_base(root: Path, base: str | None) -> str | None:

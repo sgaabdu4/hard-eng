@@ -5,7 +5,7 @@ Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
 
-HE-SEND-LIMIT stays guidance. The proposed direct Appwrite email check in JavaScript and TypeScript scheduler and queue handlers added 790,985 calls to pre-push against 111 calls of control noise. The existing guidance remains review-only, including whether code runs unattended in production and which requests a provider bills.
+HE-SEND-LIMIT stays guidance. Loading the proposed Appwrite email rule in the ordinary security scan added 790,985 pre-push calls against 111 calls of control noise. The CI-only placement still added 52 Stop calls against four calls of noise. The guidance remains review-only, including whether code runs unattended in production and which requests a provider bills.
 Journeys: N/A — the evaluation scanned source files and delivered no messages.
 
 ## Sources + coverage
@@ -41,19 +41,20 @@ For a future check, [scaffold_files](../../../.hooks/update.py) would ship the p
 ## Decisions + authorization
 
 Blockers: None. The coordinator decided to close the slice with measured evidence and owns the parent update.
-Authority: The coordinator authorized a combined-rule timing trial, then local closure with the detector discarded. The agreed decision required head counts at or below base and CPU within the control band and the run spread.
+Authority: The coordinator authorized trials of the combined rule and the CI-only placement. Shipping required acceptable hook counts and CPU, plus acceptable CI timing for the CI-only placement. The failed Stop count settles the decision.
 
 ## Acceptance + steps
 
 - [x] Logic: Compare the direct Appwrite email candidate with base through the existing Semgrep invocation in the standard pre-push case that reaches security. Record the counts and CPU. Apply the agreed call limit and retain send-limit guidance when the candidate exceeds it. → N/A — measured by the native `hook_work.py` comparison below.
 - [x] Logic: Record two forced cold scans per side on Hard Eng and three installed trees. Keep the four target sets, timing spread, and findings comparable. → N/A — matched full-tree security scans below.
+- [x] Logic: Measure the CI-only placement through every hook entry and two forced security-gate runs per side in CI mode. Read each raw hook ending and account for scanner retries when interpreting the timing. → N/A — hook comparison and CI samples below.
 - [x] Logic: Record the installed-tree finding counts and the forms left to review. List the protections covered by the retired red tests. Close with the step plan alone in the branch delta. → N/A — the ticket, original failing assertions, and final Git delta provide the proof.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: The scoped Draft check at the rebased parent passed both file and commit secret scans. The parent delta since develop contained documentation only, so no package check applied. The earlier full Draft check timed out at 1,800 s with pytest at 88%. Secrets-history flagged a fixture key on a ref outside that branch point's history. Its security gate passed in 13.595 s using the warm slice 7 cache, with 890 saved passes and seven scanned targets. Seven performance tests and four focused starting cases passed. The full check remained incomplete.
-Execution: The coordinator authorized scratch timing before hook work. The earlier extra-config trial breached the scan spread. The combined rule was then measured through the existing invocation with only its rules file changed. The call limit ended the evaluation. The slice dropped its red tests and fixtures.
+Execution: The coordinator authorized scratch timing before hook work. The earlier extra-config trial breached the scan spread. The combined rule then failed the pre-push call limit. The CI-only trial used the same scanner invocation and kept the pack out of local checks. Its Stop count still exceeded the limit. Both candidates and their tests were removed from the final delta.
 
 ## Risks + recovery
 
@@ -72,7 +73,7 @@ Evidence: The pinned Semgrep 1.187.0 scratch candidate found the exact 25 expect
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
-Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation and require native hook counts before wiring a rule. The combined candidate breached the call limit with zero installed hits → keep guidance and retain the counts for future attempts.
+Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation and require native hook counts before wiring a rule. The combined and CI-only candidates breached hook call limits → keep guidance and retain the counts. The session summary missed the refused gate configuration → read the raw endings when judging the comparison.
 Delivery target: PR
 Delivery: Local evidence for the coordinator's parent update. A standalone implementation PR is unnecessary.
 
@@ -108,9 +109,44 @@ The merged `hook_work.py` compared rules-only base and head in its standard loca
 
 The tool's CPU verdict was inside the control band. Head added 790,985 calls against 111 calls of noise, so the count verdict failed.
 
+### CI-only follow-up
+
+The candidate ran in the existing Semgrep pass in CI with the literal `createEmail` required for every match. The GitHub and GitLab tests proved the rule stayed out of local full checks and pre-push snapshots, and that the CI path skipped the pack on a Python-only tree. The focused test run passed 42 cases. The first placement added 130 Stop calls against eight calls of noise. Passing the CI mode through the runner reduced the measured increase to 52 calls against four calls of noise.
+
+All raw end lines were inspected. Stop and pre-push reached their gates and every process exited 0. The raw SessionStart output reported runnable gates on base and control and a file-length refusal on head. That invalidates its apparent pass. The pre-push driver withheld a verdict because base and control disagreed on the strict file-open count, 3,618 versus 3,619.
+
+| Hook entry | Calls base / head / control | Call noise | Count verdict | CPU verdict |
+| --- | --- | ---: | --- | --- |
+| Stop | 941,494 / 941,546 / 941,494 | 4 | Failed | Inside control band |
+| Pre-push | 34,300,656 / 34,301,129 / 34,301,039 | 387 | No verdict | No timed samples |
+| SessionStart | 196,035 / 71,749 / 196,007 | 28 | Incomparable outcomes | Incomparable outcomes |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | Passed | Inside control band |
+| Guard sibling | 8,529 / 8,529 / 8,529 | 0 | Passed | Inside control band |
+
+| Hook entry | Run 1 CPU base / head / control (ms) | Run 2 CPU base / head / control (ms) |
+| --- | --- | --- |
+| Stop | 5,482.5 / 4,841.7 / 5,084.6 | 4,583.2 / 4,685.4 / 4,888.3 |
+| SessionStart, incomparable | 235.8 / 229.0 / 252.0 | 265.4 / 223.8 / 272.3 |
+| Guard | 32.7 / 31.6 / 30.1 | 29.5 / 31.7 / 32.2 |
+| Guard sibling | 34.7 / 31.3 / 31.5 | 32.2 / 30.9 / 31.1 |
+
+The whole-check entry refused the prototype because `.hooks/gate_runner.py` reached 1,019 lines against the 1,000-line limit. The timing used the native security gate runner with CI checkout validation. Both sides used the same committed sources and a fresh gate store for every sample. They scanned the same 896 targets, with zero findings and zero errors in the settled reports. The head report held exactly one additional rule.
+
+| Security-gate sample | Gate wall (s) | Runner CPU (s) | Scanner retries |
+| --- | ---: | ---: | ---: |
+| Base 1 | 46.921 | 206.461 | 0 |
+| Head 1 | 48.455 | 210.271 | 0 |
+| Head 2 | 46.596 | 206.645 | 0 |
+| Base 2 | 186.065 | 427.181 | 2 |
+| Base replacement | 209.161 | 416.832 | 1 |
+
+The first pair of runs per side gave a raw wall-time difference of −68.968 s against a 139.144 s spread. The baseline retries make that difference unsuitable for estimating the rule's cost. Against the sole clean baseline, the head mean was +0.605 s within its own 1.859 s spread. The two clean baseline samples needed for the agreed comparison were unavailable. The Stop count failure independently rules out this placement.
+
 ### Retired red tests
 
 The six tests in the slice's proposed `tests/test_send_limits.py` failed at their intended assertions in 149.91 s. The detector, those tests, and their fixtures have no role in the guidance-only outcome.
+
+The retired CI-only selection test protected the local exclusion, pre-push exclusion, and JavaScript or TypeScript requirement on both CI services.
 
 | Retired test | Assertion line | Protection it provided |
 | --- | ---: | --- |
