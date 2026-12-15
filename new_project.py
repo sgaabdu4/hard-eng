@@ -150,7 +150,9 @@ def bun_launcher(root: Path) -> tuple[str, str]:
     path = os.pathsep.join(str(directory / part) for part in os.get_exec_path())
     launcher = shutil.which("bun", path=path)
     if launcher is None:
-        raise FileNotFoundError("bun")
+        raise FileNotFoundError(
+            "Bun was not found on PATH. Web setup needs Bun 1.3.0 or later."
+        )
     version = subprocess.check_output(
         [launcher, "--version"], cwd=root, text=True
     ).strip()
