@@ -21,19 +21,19 @@ def link_uv_cache(source: Path, target: Path, *, descend: bool) -> None:
             continue
 
 
-def prepare_sandbox_uv_cache() -> None:
+def prepare_sandbox_uv_cache() -> tuple[str, ...]:
     if "UV_CACHE_DIR" in os.environ or "CI" in os.environ:
-        return
+        return ()
     try:
         default = subprocess.check_output(
             ["uv", "cache", "dir"], text=True, stderr=subprocess.DEVNULL, timeout=10
         )
     except (OSError, subprocess.SubprocessError):
-        return
+        return ()
     source = Path(default.strip()).resolve()
     parent = next(path for path in (source, *source.parents) if path.exists())
     if os.access(parent, os.W_OK):
-        return
+        return ()
 
     key = sha256(os.fsencode(source)).hexdigest()[:16]
     cache = shared_tool_folder() / "sandbox-uv-cache" / key
@@ -46,3 +46,5 @@ def prepare_sandbox_uv_cache() -> None:
             ):
                 link_uv_cache(bucket, cache / bucket.name, descend=True)
     os.environ["UV_CACHE_DIR"] = os.environ[SANDBOX_UV_CACHE] = str(cache)
+    offline = os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1"
+    return ("--offline",) if offline else ()
