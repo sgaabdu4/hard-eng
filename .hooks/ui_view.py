@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,[onclick][tabindex],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
+const VIEW_CONTROLS = CONTROLS + ",summary,label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
 const rootOverflow = getComputedStyle(document.documentElement);
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || !bodyOverflowPropagates(rootOverflow));
@@ -96,8 +96,18 @@ const previousFlexBox = (el, parent) => {
 const columnGap = (el, gap) => {
   if (gap.endsWith("px")) return parseFloat(gap);
   if (!gap.endsWith("%")) return 0;
-  const height = el.computedStyleMap().get("height");
-  return height?.unit === "px" ? height.value * parseFloat(gap) / 100 : 0;
+  for (let n = el; n; n = n.parentElement) {
+    const height = n.computedStyleMap().get("height");
+    if (height?.unit === "px" || (n === document.documentElement && height?.unit === "percent")) return parseFloat(getComputedStyle(el).height) * parseFloat(gap) / 100;
+    if (height?.unit !== "percent") return 0;
+  }
+  return 0;
+};
+const matrixShift = (transform) => {
+  const matrix = new DOMMatrix(transform === "none" ? undefined : transform);
+  const shift = { x: matrix.m41, y: matrix.m42 };
+  matrix.m41 = matrix.m42 = matrix.m43 = 0;
+  return matrix.isIdentity ? shift : null;
 };
 const stickyTravel = memo((bar) => {
   let holder = bar.parentElement;
@@ -109,19 +119,17 @@ const stickyTravel = memo((bar) => {
   if (!previous) return 0;
   const siblingStyle = getComputedStyle(previous);
   const shiftY = siblingStyle.translate.split(" ")[1] ?? "0px";
-  const matrix = new DOMMatrix(siblingStyle.transform === "none" ? undefined : siblingStyle.transform);
-  const matrixY = matrix.m42;
-  matrix.m41 = matrix.m42 = matrix.m43 = 0;
+  const matrix = matrixShift(siblingStyle.transform);
   if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
     || siblingStyle.position === "sticky"
     || (siblingStyle.position === "relative" && (siblingStyle.top !== "auto" || siblingStyle.bottom !== "auto"))
     || !shiftY.endsWith("px")
     || siblingStyle.rotate !== "none" || siblingStyle.scale !== "none"
-    || !matrix.isIdentity) return 0;
+    || !matrix) return 0;
   const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(getComputedStyle(bar).marginTop) || 0;
   const margins = column ? before + after : Math.max(0, before, after) + Math.min(0, before, after);
   const gap = column ? columnGap(holder, parent.rowGap) : 0;
-  return Math.max(0, previous.getBoundingClientRect().bottom - matrixY - parseFloat(shiftY) + margins + gap - bar.getBoundingClientRect().top);
+  return Math.max(0, previous.getBoundingClientRect().bottom - matrix.y - parseFloat(shiftY) + margins + gap - bar.getBoundingClientRect().top);
 });
 const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
   const beforeRelease = mark.bottom - edge <= travel;
@@ -138,16 +146,17 @@ const generatedParts = (el) => ["::before", "::after"].map((part) => getComputed
 const generatedText = (el) => generatedParts(el).filter((s) => /^(["']).+\1$/.test(s.content));
 const positionedPart = (part) => part.position === "absolute" || part.position === "fixed";
 const partBounds = (el, box, part) => {
+  const matrix = matrixShift(part.transform);
   if (part.position !== "absolute" || !part.top.endsWith("px") || !part.height.endsWith("px")
-    || part.transform !== "none" || getComputedStyle(el).position === "static") return null;
+    || !matrix || getComputedStyle(el).position === "static") return null;
   const extra = part.boxSizing === "border-box" ? 0 : [part.paddingTop, part.paddingBottom, part.borderTopWidth, part.borderBottomWidth]
     .reduce((sum, length) => sum + parseFloat(length), 0);
   const height = parseFloat(part.height) + extra;
   const offset = part.translate.split(" ")[1] ?? "0px";
   if (!/^[-.\d]+(px|%)$/.test(offset)) return null;
   const dy = offset.endsWith("%") ? parseFloat(offset) * height / 100 : parseFloat(offset);
-  const top = box.top + el.clientTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy;
-  return { top, bottom: top + height };
+  const top = box.top + el.clientTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy + matrix.y;
+  return { top, bottom: top + height, shiftX: matrix.x };
 };
 const generatedBottom = (el, box, generated) => {
   const s = getComputedStyle(el);
@@ -159,23 +168,35 @@ const generatedBottom = (el, box, generated) => {
 };
 const clipBounds = (box, parent, el) => {
   let { left = -Infinity, right = Infinity, top, bottom } = box;
-  for (let n = parent; el.contains(n); n = n.parentElement) {
+  for (let n = parent; el.contains(n);) {
     const style = getComputedStyle(n);
-    if (style.display === "contents" || style.display === "inline" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
     const rect = n.getBoundingClientRect(), clipTop = rect.top + n.clientTop, clipLeft = rect.left + n.clientLeft;
+    const width = n.clientWidth, height = n.clientHeight;
+    n = /^(absolute|fixed)$/.test(style.position) ? n.offsetParent : n.parentElement;
+    if (style.display === "contents" || style.display === "inline" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
     const margin = parseFloat(style.overflowClipMargin) || 0;
     if (style.overflowY !== "visible") {
       const extra = style.overflowY === "clip" ? margin : 0;
       top = Math.max(top, clipTop - extra);
-      bottom = Math.min(bottom, clipTop + n.clientHeight + extra);
+      bottom = Math.min(bottom, clipTop + height + extra);
     }
     if (style.overflowX !== "visible") {
       const extra = style.overflowX === "clip" ? margin : 0;
       left = Math.max(left, clipLeft - extra);
-      right = Math.min(right, clipLeft + n.clientWidth + extra);
+      right = Math.min(right, clipLeft + width + extra);
     }
   }
   return { left, right, top, bottom };
+};
+const insetPaint = (box, clip) => {
+  const inset = /^inset\(([^)]+)\)$/.exec(clip)?.[1].split(" round ")[0].split(/\s+/);
+  if (!inset?.length || inset.length > 4 || !inset.every((part) => /^[-.\d]+(px|%)?$/.test(part))) return box;
+  const [top, right = top, bottom = top, left = right] = inset;
+  const size = (edge, axis) => parseFloat(edge) * (edge.endsWith("%") ? axis / 100 : 1);
+  return {
+    top: box.top + size(top, box.height), bottom: box.bottom - size(bottom, box.height),
+    left: box.left + size(left, box.width), right: box.right - size(right, box.width),
+  };
 };
 const textBounds = (el, fallback) => {
   const generated = generatedText(el);
@@ -226,13 +247,13 @@ const raisedBarPaint = memo((bar) => {
     const filled = n.matches("img,video,canvas,svg") || style.backgroundImage !== "none" || rgb(style.backgroundColor)[3] >= 0.99;
     if (box.top < top && box.bottom >= top - 1 && filled) {
       const parent = style.position === "absolute" ? n.offsetParent : n.parentElement;
-      if (parent) add(box, parent);
+      if (parent) add(insetPaint(box, style.clipPath), parent);
     }
     for (const part of generatedParts(n)) {
       if (part.backgroundImage === "none" && rgb(part.backgroundColor)[3] < 0.99) continue;
       const bound = partBounds(n, box, part);
       if (!bound || !part.left.endsWith("px") || !part.right.endsWith("px")) continue;
-      const left = box.left + n.clientLeft;
+      const left = box.left + n.clientLeft + bound.shiftX;
       add({ ...bound, left: left + parseFloat(part.left), right: left + n.clientWidth - parseFloat(part.right) }, n);
     }
   }
@@ -256,7 +277,7 @@ const bottomBarAt = (hit, el, mark, x, y) => {
       && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
     const edge = raisedBarPaint(n).reduce((top, box) => x >= box.left && x <= box.right ? Math.min(top, box.top) : top, r.top);
     const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
-    if (!onBar && !(barAction && pointIn(action.getBoundingClientRect(), x, y))) continue;
+    if (!onBar) continue;
     const travel = fixed ? Infinity : stickyTravel(n);
     return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel), raised: onBar && y < r.top };
   }
@@ -285,7 +306,7 @@ for (const el of document.body.querySelectorAll("*")) {
   const cut = edges.findIndex(Boolean);
   const mark = (getComputedStyle(el).display.startsWith("inline") && el.getClientRects()[0]) || b;
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
-  const barText = textKinds.has(el) && !el.matches("[onclick]") && !el.closest(VIEW_CONTROLS);
+  const barText = textKinds.has(el) && !el.closest(VIEW_CONTROLS);
   let cover = null, versionedCover = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     let hit = document.elementFromPoint(x, y);

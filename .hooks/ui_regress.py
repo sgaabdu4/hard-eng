@@ -236,14 +236,10 @@ def _mock_set(
         ]
         digest = hashlib.sha256(found[0].read_bytes()).hexdigest() if found else ""
         name = PurePosixPath(image).name
-        approved = next(
-            (
-                r
-                for _, r in items
-                if digest and r.get("image") == name and r.get("sha256") == digest
-            ),
-            None,
-        )
+        matches = [r for _, r in items if digest and r.get("sha256") == digest]
+        approved = next((r for r in matches if r.get("image") == name), None)
+        if approved is None and len(matches) == 1:
+            approved = matches[0]
         if approved is None:
             return image, []
         stem = _stem(approved)
