@@ -279,3 +279,33 @@ def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     regression_red.regression_red_problems(repository, base, groups)
     regression_red.regression_red_problems(repository, base, groups)
     assert [item.node for item in replayed] == ["test_tax", "test_tax"]
+
+
+def test_a_proof_names_the_fixed_files_and_the_config_but_not_the_fix_commit_name(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    key = regression_red._red_key(repository, item)
+    renamed = dataclasses.replace(item, fix_sha="0" * 40)
+    assert regression_red._red_key(repository, renamed) == key
+    fixed = dataclasses.replace(item, files=item.files | {"src/other.py"})
+    assert regression_red._red_key(repository, fixed) != key
+    write(repository, "pytest.ini", "[pytest]\naddopts = --strict-markers\n")
+    commit(repository, "the pytest config changes")
+    assert regression_red._red_key(repository, item) != key
+
+
+def test_a_test_input_directory_link_that_moves_gives_a_new_proof(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    write(repository, "tests/data_a/x.txt", "1")
+    write(repository, "tests/data_b/x.txt", "0")
+    os.symlink("data_a", repository / "tests" / "fixtures")
+    commit(repository, "a fixture directory is linked")
+    key = regression_red._red_key(repository, item)
+    assert key
+    (repository / "tests" / "fixtures").unlink()
+    os.symlink("data_b", repository / "tests" / "fixtures")
+    commit(repository, "the link moves")
+    assert regression_red._red_key(repository, item) != key
