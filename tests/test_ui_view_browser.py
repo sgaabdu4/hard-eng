@@ -259,6 +259,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
         ("fixed", "html{scroll-snap-type:x mandatory;flex-direction:column-reverse}"),
         ("sticky", "body{display:flex;flex-direction:column}main,.bar{flex:none}"),
+        ("sticky", "main{transform:translateZ(0)}"),
     ],
     ids=[
         "inner-pane",
@@ -271,6 +272,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "translated-bar",
         "horizontal-snap",
         "flex-column",
+        "identity-transform",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -403,7 +405,8 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     page = bar_page(
-        856, style=".bar{background:none}.bar button{width:100%;height:60px}"
+        856,
+        style=".bar{background:none;box-shadow:0 -1px 8px #333}.bar button{width:100%;height:60px}",
     )
     page = page.replace(
         "<nav class=bar><span>Menu</span></nav>",
@@ -494,3 +497,24 @@ def test_a_hidden_sibling_does_not_limit_sticky_bar_travel(
     )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
+
+
+def test_a_focusable_scroll_pane_can_clear_covered_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style="html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
+    ).replace("<main>", "<main tabindex=0>")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_visible_generated_text_in_the_last_band_stays_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        844, height=930, style='p::after{content:"More activity";display:block}'
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
