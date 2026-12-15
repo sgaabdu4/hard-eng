@@ -259,9 +259,22 @@ def pack_rules(body: bytes) -> str:
 
 
 def environment_identity(site: Path, python: str) -> str | None:
-    """A hash over the name and version of each installed package, not its file hashes: uv builds a package that has no wheel again from the same source with other bytes; None when the folder has none."""
-    packages = sorted(path.name for path in site.glob("*.dist-info"))
-    return digest(python, *packages) if packages else None
+    """A hash over the RECORD file of each installed package, which lists the hash of each of its files; a package that uv built here from source (`uv_build.json`) counts by name and version only, as each build gives other bytes; None when the folder has none."""
+    packages = sorted(site.glob("*.dist-info"))
+    if not packages:
+        return None
+    try:
+        return digest(
+            python,
+            *(
+                path.name
+                if (path / "uv_build.json").is_file()
+                else (path.name, file_digest(path / "RECORD"))
+                for path in packages
+            ),
+        )
+    except OSError:
+        return None
 
 
 def semgrep_tool(launcher: list[str], directory: Path) -> str | None:
