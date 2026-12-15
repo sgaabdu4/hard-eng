@@ -88,7 +88,7 @@ def test_a_send_limit_finding_can_be_recorded_as_gate_debt(
 ) -> None:
     failed = {"./security"} if scan(runner, "near-misses.ts") else set()
     assert debt.record(runner.ROOT, [ROOT_GROUP], failed, {}) == 0
-    recorded = debt.load(runner.ROOT).get("./security", {})
+    recorded = debt.load(runner.ROOT).get("./security", dict[str, int]())
     assert sum(count for line, count in recorded.items() if RULE in line) == 1
 
 
