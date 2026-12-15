@@ -117,6 +117,37 @@ def expect_merge_conflict(root: Path, tip: str) -> None:
     assert stopped.value.returncode == 1
 
 
+def test_a_rename_after_a_join_keeps_review_for_its_disputed_edit(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    context = "".join(f"other_{n} = {n}\n" for n in range(30))
+    app.write_text("value = 1\n" + context)
+    develop = commit(root, "seed app")
+    git(root, "branch", "develop")
+    app.write_text("value = 2\n" + context)
+    main = commit(root, "change app on main")
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    app.write_text("value = 3\n" + context)
+    original = commit(root, "choose a third value in the join")
+    git(root, "switch", "-q", "develop")
+    git(root, "mv", "app.py", "service.py")
+    (root / "service.py").write_text("value = 3\n" + context)
+    develop = commit(root, "rename the app and choose the same value")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    head = git(root, "rev-parse", "HEAD")
+    assert (
+        git(root, "diff", "-M", "--name-status", original, head)
+        == "R100\tapp.py\tservice.py"
+    )
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+
 @pytest.mark.parametrize("noprefix", [False, True])
 def test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan(
     tmp_path: Path, completed_plan: str, noprefix: bool
