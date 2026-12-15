@@ -91,6 +91,25 @@ def conflict_paths(cover: str | None) -> tuple[str, ...]:
     return ()
 
 
+def conflicted_join(cover: str | None) -> bool:
+    return bool(cover and cover.startswith(JOIN_CONFLICT))
+
+
+def join_verdict(
+    root: Path,
+    revision: str,
+    cover: str | None,
+    diff: tuple[list[str], list[str]] | None = None,
+) -> tuple[bool, str] | None:
+    if conflicted_join(cover):
+        return False, "the join needs a review of its merge resolutions"
+    if tree := review_tree(cover):
+        from change_size import size_verdict
+
+        return size_verdict(root, revision=revision, tree=tree, diff=diff)
+    return None
+
+
 def related_join_review(
     root: Path, head: str, current: str, reviewed: str, previous: str
 ) -> bool:
@@ -139,6 +158,8 @@ def equal_tree_review(
     asked = trees_of(root, [commit for commit, record in found if "tree" not in record])
     for commit, record in found:
         if (record.get("tree") or asked.get(commit)) == wanted:
-            clean = record.get("outcome") == "clean" and not record.get("once")
+            clean = record.get("outcome") == "clean" and (
+                not record.get("once") or conflicted_join(point)
+            )
             return (commit, record) if clean else ("", {})
     return "", {}
