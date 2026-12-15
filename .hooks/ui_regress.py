@@ -238,7 +238,11 @@ def _mock_set(
         name = PurePosixPath(image).name
         matches = [r for _, r in items if digest and r.get("sha256") == digest]
         approved = next((r for r in matches if r.get("image") == name), None)
-        if approved is None and len(matches) == 1:
+        if (
+            approved is None
+            and len(matches) == 1
+            and not any(r.get("image") == name for _, r in items)
+        ):
             approved = matches[0]
         if approved is None:
             return image, []
