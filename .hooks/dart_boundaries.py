@@ -21,7 +21,21 @@ from generated_marks import (
 from project_files import GIT_LISTING
 
 if TYPE_CHECKING:
-    from gate_config import Group, JsonObject
+    from gate_config import Gate, Group, JsonObject
+
+BOUNDARY_SCAN = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
+
+
+def boundary_gate(name: str) -> "Gate":
+    """The generated boundary gate, recorded from Dart Decimate's own report (#1332)."""
+    path = f"coverage/dart-decimate-{name.replace(':', '-')}.json"
+    return {
+        "name": name,
+        "role": "boundaries",
+        "command": [*BOUNDARY_SCAN, "--format", "json"],
+        "report": {"type": "dart-decimate", "path": path, "stdout": True},
+    }
+
 
 DartAnalyzer = TypedDict(
     "DartAnalyzer",

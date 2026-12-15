@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import IO
 
 from bun_reach import bun_node, link_bun_outside_mise
-from fallow_report import native_scanner_command
+from fallow_report import native_scanner_command, partial_required_scan
 from gate_config import Gate, Group, JsonObject
 from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
 from project_setup import package_script_invocation
@@ -201,11 +201,9 @@ def require_role_tool(language: str, gate: Gate, command: list[str]) -> None:
             f"{gate['name']}: the {gate['role']} check must run `{' '.join(tool)}`; "
             f"this command does not name it: {' '.join(gate['command'])}"
         )
-    if (language, role) == ("javascript", "dead-code-duplicates") and "audit" in words:
-        raise ValueError(
-            f"{gate['name']}: the {role} check must run the combined scan, not `fallow audit`, "
-            "which finds its own base and judges only the changed files"
-        )
+    required = (language, role) == ("javascript", "dead-code-duplicates")
+    if required and (problem := partial_required_scan(command, words)):
+        raise ValueError(f"{gate['name']}: the {role} check must run {problem}")
 
 
 def package_spec(name: str) -> str:

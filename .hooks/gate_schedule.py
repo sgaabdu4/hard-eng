@@ -272,8 +272,8 @@ COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
 
 
 def reads_coverage(gate: Gate) -> bool:
-    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes."""
-    return gate.get("report", {}).get("type") in COVERAGE_READERS
+    kind = (gate.get("report", {}).get("type"), gate.get("role"))
+    return kind[0] in COVERAGE_READERS and kind != ("dart-decimate", "boundaries")
 
 
 def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
