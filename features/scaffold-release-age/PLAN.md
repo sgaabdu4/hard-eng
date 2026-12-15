@@ -61,5 +61,5 @@ Real service: Passed — npm and GitHub: OpenNext setup fetched its template and
 AI calls: N/A — the scaffold change does not call AI services.
 Retro: The scaffold tests cover the missed release-age checks, inherited settings, project-local launch and ignored config. The tests require the Bun launcher for web commands and reject Bun versions without release-age support. The all-gates local attempt reached the 30-minute test limit at 50%. The repository's existing policy assigns the full suite to sharded CI.
 
-Delivery target: PR
-Delivery: Pending — GitHub checks must run on the published branch.
+Delivery target: Merge
+Delivery: Pending — CI on the PR into `develop`, then its rebase merge, per the coordinator's ruling of 15 Dec 2026.
