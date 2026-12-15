@@ -749,6 +749,7 @@ def test_a_modify_delete_resolution_keeps_its_review(tmp_path: Path) -> None:
     develop = commit(root, "edit on develop")
     git(root, "switch", "-q", "main")
     app.unlink()
+    (root / "hotfix.py").write_text("carried_hotfix = 1\n")
     main = commit(root, "delete on main")
     set_join_tips(root, develop, main)
     git(root, "switch", "-qc", "join/main", develop)
@@ -760,9 +761,12 @@ def test_a_modify_delete_resolution_keeps_its_review(tmp_path: Path) -> None:
     )
     assert merge.returncode == 1
     head = commit(root, "resolve by keeping the edit")
-    assert git(root, "diff", "--name-only", develop, head) == ""
+    assert git(root, "diff", "--name-only", develop, head) == "hotfix.py"
     with pytest.raises(ValueError, match="has no independent review"):
         challenge.checked_review(root, head, point=develop)
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "app.py" in prompt and "value = 2" in prompt
+    assert "carried_hotfix" not in prompt
 
 
 def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> None:

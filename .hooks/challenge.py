@@ -493,6 +493,7 @@ def closing_prompt(
     span: tuple[str, str],
     last: tuple[str, str, str],
     declined: list[str],
+    conflicts: tuple[str, ...] = (),
 ) -> str:
     """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
     from challenge_bundle import (
@@ -521,7 +522,13 @@ def closing_prompt(
         CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES, max(0, PROMPT_LIMIT_BYTES - used)
     )
     if bundle := closing_bundle(
-        root, span[0], commit, span[1], _cited_places(root, points), budget=room
+        root,
+        span[0],
+        commit,
+        span[1],
+        _cited_places(root, points),
+        budget=room,
+        conflicts=conflicts,
     ):
         parts.append(bundle)
     nonce = os.urandom(8).hex()
@@ -566,12 +573,19 @@ def prompt_for(
         open_bundle,
         open_head,
     )
-    from challenge_tree import JOIN_CONFLICT, inherited_tips, review_cover, review_tree
+    from challenge_tree import (
+        JOIN_CONFLICT,
+        conflict_paths,
+        inherited_tips,
+        review_cover,
+        review_tree,
+    )
 
     if branch is None:
         branch = review_cover(root, revision, point)
         point = review_tree(branch) or point
     tree = review_tree(branch)
+    conflicts = conflict_paths(branch)
     inherited = inherited_tips(branch) if tree else None
     reviews = earlier_reviews(
         root, revision, common, join=branch if tree and branch else ""
@@ -579,7 +593,7 @@ def prompt_for(
     texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_scope(root, reviews, revision):
-        return closing_prompt(root, (point, revision), reviews[0], declined)
+        return closing_prompt(root, (point, revision), reviews[0], declined, conflicts)
     prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
     if branch and branch.startswith(JOIN_CONFLICT):
         prompt += (
@@ -595,7 +609,9 @@ def prompt_for(
         )
         if reviews and whole and (not tree or point == tree):
             last = bundle_start(root, point, open_head(root, reviews, common), revision)
-        bundle = open_bundle(root, last, revision, texts, inherited=inherited)
+        bundle = open_bundle(
+            root, last, revision, texts, inherited=inherited, conflicts=conflicts
+        )
         full_block = f"{block}\n\n{bundle}" if bundle else block
         prompt += HISTORY.format(
             nonce=nonce,
@@ -608,7 +624,9 @@ def prompt_for(
     else:
         kept = decided = 0
         whole = True
-        if bundle := open_bundle(root, point, revision, texts, inherited=inherited):
+        if bundle := open_bundle(
+            root, point, revision, texts, inherited=inherited, conflicts=conflicts
+        ):
             prompt += BUNDLE_INTRO.format(nonce=nonce, fence=fence, block=bundle)
     print(
         f"Earlier reviews passed: {kept}; plan decisions passed: {decided}; "
@@ -919,12 +937,12 @@ def checked_review(
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
     from challenge_carry import carried
-    from challenge_tree import review_cover, review_tree
+    from challenge_tree import JOIN_CONFLICT, review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
     covers = review_cover(root, revision, branch_start)
     tree = review_tree(covers)
-    if tree and tree == branch_start:
+    if covers and covers.startswith(JOIN_CONFLICT):
         verdict = False, "the join needs a review of its merge resolutions"
     elif tree:
         verdict = size_verdict(root, revision=revision, tree=tree)
