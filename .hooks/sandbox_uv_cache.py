@@ -208,6 +208,25 @@ def cache_failure_note(
     return "\n" + fill_note(directory, environment, tool=tool)
 
 
+def probe_output(
+    command: list[str], directory: Path, environment: dict[str, str], timeout: float
+) -> str:
+    try:
+        return subprocess.check_output(
+            command,
+            cwd=directory,
+            env=environment,
+            text=True,
+            timeout=timeout,
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.CalledProcessError as error:
+        if not error.stderr:
+            raise
+        note = cache_failure_note(command, directory, environment, error.stderr)
+        raise ValueError(error.stderr.strip() + note) from error
+
+
 def fill_note(
     directory: Path, environment: Mapping[str, str], *, tool: str | None = None
 ) -> str:
