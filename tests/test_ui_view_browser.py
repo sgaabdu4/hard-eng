@@ -258,6 +258,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("fixed", ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}"),
         ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
         ("fixed", "html{scroll-snap-type:x mandatory;flex-direction:column-reverse}"),
+        ("sticky", "body{display:flex;flex-direction:column}main,.bar{flex:none}"),
     ],
     ids=[
         "inner-pane",
@@ -269,6 +270,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "transparent-wrapper",
         "translated-bar",
         "horizontal-snap",
+        "flex-column",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -405,7 +407,7 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     )
     page = page.replace(
         "<nav class=bar><span>Menu</span></nav>",
-        "<div class=bar><div><button>Checkout</button></div></div>",
+        "<div class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></div>",
     )
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
@@ -415,8 +417,8 @@ def test_scrolling_can_clear_text_past_a_raised_bar_action(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     page = bar_page(
-        856,
-        style=".bar button{position:absolute;top:-4px;height:64px;width:80px;background:#fff}",
+        820,
+        style=".bar button{position:absolute;top:-24px;height:84px;width:80px;background:#fff}",
     ).replace(
         "<span>Menu</span>",
         "<button aria-label=Menu><svg width=60 height=64></svg></button>",
@@ -447,14 +449,27 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
 
-def test_a_covered_disclosure_still_counts_for_comparison(
-    tmp_path: Path, site: str, browser: ModuleType
+@pytest.mark.parametrize(
+    "control",
+    [
+        "<details><summary>Filters</summary></details>",
+        "<div role=tab tabindex=0>Filters</div>",
+    ],
+    ids=["disclosure", "tab"],
+)
+def test_a_covered_control_still_counts_for_comparison(
+    tmp_path: Path, site: str, browser: ModuleType, control: str
 ) -> None:
     before, after = (
-        bar_page(y).replace(
-            "<p>Recent activity</p>", "<details><summary>Filters</summary></details>"
-        )
-        for y in (800, 856)
+        bar_page(y).replace("<p>Recent activity</p>", control) for y in (800, 856)
     )
     lines, _ = worse(tmp_path, site, browser, before, after)
     assert keys(lines) == {"Filters"}
+
+
+def test_the_bar_can_clear_text_without_clearing_empty_padding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(844, height=930, style="p{padding-bottom:16px}")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
