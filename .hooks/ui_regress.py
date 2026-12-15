@@ -55,7 +55,7 @@ def _finding_key(
     scope = _finding_scope(item)
     path = item.get("element_path")
     if scope in positioned and isinstance(path, str) and path:
-        return scope, "position", path
+        return scope, "position", f"{item.get('above_path', '')}\n{path}"
     return scope, "label", str(item.get("check") or item.get("at"))
 
 
