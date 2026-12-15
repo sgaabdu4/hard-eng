@@ -6,24 +6,12 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from challenge import store
+from ship_record import tree_of
 
 EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
 JOIN_CONFLICT = JOIN_COVER + "conflict:"
-TREE = "^{tree}"
 CHUNK = 2000
-
-
-def tree_of(root: Path, commit: str) -> str:
-    """The tree id of a commit; empty when git does not know the commit."""
-    done = subprocess.run(
-        ["git", "rev-parse", "--verify", "-q", commit + TREE],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
