@@ -29,14 +29,7 @@ from challenge import (
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from challenge_tree import inherited_tips, review_tree
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import (
-    REVIEW_DIFF_CONFIG,
-    REVIEW_DIFF_FLAGS,
-    MergePatch,
-    diff_sections,
-    join_history,
-    merge_patches,
-)
+from ship_record import MergePatch, diff_sections, join_history, merge_patches
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -421,30 +414,9 @@ def open_join_patches(
         )
         before, _, after = parents.strip().partition("\n")
         if before and before == after:
-            return inherited, _amended_patches(root, amended, revision)
+            return inherited, None
     changed = _amended_paths(root, amended, revision) if amended else None
     return inherited, join_patches(root, revision, inherited, changed)
-
-
-def _amended_patches(root: Path, reviewed: str, revision: str) -> list[MergePatch]:
-    diff = subprocess.run(
-        [
-            "git",
-            *REVIEW_DIFF_CONFIG,
-            "diff",
-            "--patch",
-            *REVIEW_DIFF_FLAGS,
-            reviewed,
-            revision,
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=True,
-    ).stdout
-    _, patches = diff_sections(diff.replace("\0", "\\0"))
-    return [MergePatch(revision, path, patch) for path, patch in patches]
 
 
 def _chosen_diff(root: Path, revision: str, paths: tuple[str, ...], mode: str) -> str:
