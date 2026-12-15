@@ -184,7 +184,8 @@ def _opened(raw: str, line: str, code: bool) -> tuple[str, int, str]:
     if kind == "list":
         wide = raw.expandtabs(4)
         start = _columns(wide) + len(line.split(None, 1)[0])
-        return kind, start + max(_columns(wide[start:]), 1), ""
+        pad = _columns(wide[start:])
+        return kind, start + (pad if 0 < pad <= CODE_INDENT else 1), ""
     name = line[1:].lower().split(">", 1)[0].split(None, 1)[:1] if kind == "tag" else []
     if name and name[0] in RAW_TAGS:
         end = f"</{name[0]}>"
