@@ -165,6 +165,15 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install)
 
 
+@pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
+def test_new_web_project_keeps_the_release_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
+) -> None:
+    created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack])
+    config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
+    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
+
+
 def test_opennext_upgrades_next_like_every_other_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
