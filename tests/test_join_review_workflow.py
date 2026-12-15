@@ -15,10 +15,12 @@ from test_push_check import project
 from test_ship_routes import refresh_edited_join, request_join_review, set_join_tips
 
 
+@pytest.mark.parametrize("incoming", ["develop", "older develop", "main"])
 def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
-    tmp_path: Path, completed_plan: str
+    tmp_path: Path, completed_plan: str, incoming: str
 ) -> None:
     root = project(tmp_path, base="develop")
+    fork = git(root, "rev-parse", "HEAD")
     git(root, "branch", "develop")
     (root / "hotfix.py").write_text("value = 1\n")
     main = commit(root, "work on main")
@@ -30,9 +32,23 @@ def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
     develop = commit(root, "advance develop")
     set_join_tips(root, develop, main)
     git(root, "switch", "-q", "feature")
-    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    git(
+        root,
+        "merge",
+        "-q",
+        "--no-ff",
+        "--no-edit",
+        main if incoming == "main" else develop,
+    )
     head = git(root, "rev-parse", "HEAD")
-    record_challenge(root, head, develop)
+    point = fork if incoming == "main" else develop
+    if incoming == "older develop":
+        git(root, "switch", "-q", "develop")
+        (root / "dev.py").write_text("value = 3\n")
+        develop = commit(root, "develop moves again")
+        git(root, "update-ref", "refs/remotes/origin/develop", develop)
+        git(root, "switch", "-q", "feature")
+    record_challenge(root, head, point)
     policy = default_policy()
     policy["base"] = "develop"
     with counted_git() as starts:
