@@ -223,7 +223,12 @@ def _same_position_state(
     base: Mapping[str, object], head: Mapping[str, object]
 ) -> bool:
     state = _state_key(head)
-    if state[0] == "measured" or state != _state_key(base):
+    if (
+        state[0] == "measured"
+        or state != _state_key(base)
+        or head.get("pointer_held")
+        or base.get("pointer_held")
+    ):
         return False
     before, after = _replay_route(base), _replay_route(head)
     if (isinstance(base.get("replay"), dict) and before is None) or (
@@ -255,13 +260,19 @@ def position_replay_recovery(
         if capture is None:
             continue
         state = _state_key(capture)
-        if state[0] != "measured" and (
-            not isinstance(capture.get("replay"), dict)
-            or _replay_route(capture) is not None
+        if (
+            not capture.get("pointer_held")
+            and state[0] != "measured"
+            and (
+                not isinstance(capture.get("replay"), dict)
+                or _replay_route(capture) is not None
+            )
         ):
             continue
         steps = cast(list[str], capture.get("steps") or [])
-        if any(verb not in ("click", "find click", "wait") for verb in steps):
+        if capture.get("pointer_held") or any(
+            verb not in ("click", "find click", "wait") for verb in steps
+        ):
             return (
                 "A states file can replay clicks and waits. If the base has the same structural findings, "
                 "capture both revisions from a matching URL that opens this state or reaches it with clicks and waits. "
@@ -270,20 +281,34 @@ def position_replay_recovery(
         return (
             "If the base has the same structural findings, recapture both revisions with "
             "`python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` using the same starting route and steps. "
-            "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
+            "Use the same signed-in role and a starting URL and click selectors that the replay record can retain. Otherwise, fix the screen and capture it again."
         )
     return ""
 
 
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
+    return (
+        _same_location(base, head)
+        and base.get("steps") == head.get("steps")
+        and _state_key(base) == _state_key(head)
+    )
+
+
+def _same_location(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
     return all(
         base.get(name) == head.get(name)
-        for name in ("route", "width", "viewport_height", "steps")
-    ) and _state_key(base) == _state_key(head)
+        for name in ("route", "width", "viewport_height")
+    )
+
+
+def _same_positional_screen(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    return _same_location(base, head) and _same_position_state(base, head)
 
 
 def same_finding_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
-    return _same_screen(base, head) or not _has_position(
+    return _same_positional_screen(base, head) or not _has_position(
         cast(list[dict[str, object]], head.get("findings") or [])
     )
 
@@ -325,27 +350,30 @@ def _mock_set(
 
 
 def _base_record(
-    root: Path, base: str, stem: str, head: Mapping[str, object], items: Records
+    root: Path,
+    base: str,
+    stem: str,
+    head: Mapping[str, object],
+    items: Records,
+    *,
+    positional: bool = False,
 ) -> dict[str, object] | None:
-    """The base capture of the head's screen, ordered by cover and position compatibility, capture name, then recency."""
+    """The matching base capture, ordered by cover rule, capture name, then recency."""
     from capture_fresh import capture_current
     from ui_proof import _stem
 
-    positioned = _has_position(
-        cast(list[dict[str, object]], head.get("findings") or [])
-    )
+    same_screen = _same_positional_screen if positional else _same_screen
     found = [
         (
             same_cover_rule(record, head),
-            not positioned or _same_position_state(record, head),
             _stem(record) == f"{stem}-base",
             path.stat().st_mtime_ns,
             record,
         )
         for path, record in items
-        if _same_screen(record, head) and capture_current(root, record, base)
+        if same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:4])[4] if found else None
+    return max(found, key=lambda item: item[:3])[3] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
@@ -387,23 +415,28 @@ def old_finder(
             lambda: clean_commits(root, base, [r for _, r in items]),
         )
         stem = _stem(record)
-        found = _base_record(
-            root,
-            base,
-            stem,
-            record,
-            [
-                (path, r)
-                for path, r in items
-                if r.get("commit") in held and r.get("image") != record.get("image")
-            ],
-        )
-        if found is None:
-            return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
-        missing = findings_not_in_base(record, found)
-        if recovery := cover_rule_recovery(found, record, missing):
-            return f"The base capture uses a different cover rule. {recovery}"
-        return fix if missing else None
+        candidates = [
+            (path, r)
+            for path, r in items
+            if r.get("commit") in held and r.get("image") != record.get("image")
+        ]
+        groups: dict[bool, list[dict[str, object]]] = {False: [], True: []}
+        for item in cast(list[dict[str, object]], record.get("findings") or []):
+            groups[bool(item.get("element_path"))].append(item)
+        changed = False
+        for positional, findings in groups.items():
+            if not findings:
+                continue
+            found = _base_record(
+                root, base, stem, record, candidates, positional=positional
+            )
+            if found is None:
+                return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
+            missing = findings_not_in_base({**record, "findings": findings}, found)
+            if recovery := cover_rule_recovery(found, record, missing):
+                return f"The base capture uses a different cover rule. {recovery}"
+            changed = changed or bool(missing)
+        return fix if changed else None
 
     return new_findings
 
@@ -412,7 +445,7 @@ def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
     """How to take the base capture of this head capture."""
     import shlex
 
-    route, name = head.get("route"), shlex.quote(f"{stem}-base")
+    route, name = _replay_route(head) or head.get("route"), shlex.quote(f"{stem}-base")
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         take = (
@@ -432,7 +465,7 @@ def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
             "with `--state <file>` when the page needs a sign-in"
         )
     return (
-        f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data, "
+        f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data and signed-in role, "
         f"{take}, then switch back to the branch and serve it again. If the base's Hard Eng is older than the branch's, "
         "rebase the branch on the base branch first"
     )

@@ -142,6 +142,10 @@ def test_positional_findings_keep_the_replay_route_after_the_page_strips_its_fil
     nested = [item for item in head["findings"] if item["rule"] == "nested-card"]
     assert {item["at"] for item in nested} == {"current"}
     assert unrecorded(head, base) == nested
+    if not click:
+        from ui_regress import _base_steps
+
+        assert "?filter=current" in _base_steps("base", "current", head)
 
 
 @pytest.mark.parametrize(
@@ -346,7 +350,7 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
 
 
 def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
-    from ui_proof import unrecorded
+    from ui_proof import _unchanged_findings_problem, unrecorded
 
     finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
     base, head = (
@@ -359,6 +363,8 @@ def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
         for url in ("http://localhost:3000", "http://localhost:3000/")
     )
     assert unrecorded(head, base) == []
+    head.pop("steps")
+    assert _unchanged_findings_problem(base, head, 390) is None
 
 
 def test_withheld_start_route_cannot_prove_a_positional_finding() -> None:

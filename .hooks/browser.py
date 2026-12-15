@@ -626,8 +626,6 @@ def shoot_page(
             for stamp, verb in session_actions(folder, session)
             if stamp > loaded_at
         ]
-        if held_pointer:
-            steps.append("hover")
         write_record(
             root,
             image,
@@ -640,6 +638,7 @@ def shoot_page(
             viewport_height=int(viewport_height),
             steps=steps[-MAX_NOTED_STEPS:],
             settle_limit=settle_limit,
+            pointer_held=held_pointer,
         )
     except ValueError:
         forget([image])

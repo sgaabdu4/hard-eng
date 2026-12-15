@@ -352,6 +352,7 @@ def test_manual_click_verbs_do_not_match_findings_between_tabs(
     tmp_path: Path, site: str, browser: ModuleType, action: str, same_label: bool
 ) -> None:
     from ui_proof import unrecorded
+    from ui_regress import _same_screen
 
     before_at, after_at = (
         ("Details", "Details") if same_label else ("Archived plans", "Current plans")
@@ -367,7 +368,16 @@ def test_manual_click_verbs_do_not_match_findings_between_tabs(
         measure_html(tmp_path, site, browser, body, css, steps=[(action, tab)])
         for tab in ("#archive", "#current")
     )
-    assert base["route"] == head["route"] and base["steps"] == head["steps"] == [action]
+    assert base["route"] == head["route"]
+    if action == "hover":
+        assert not base.get("steps") and not head.get("steps")
+        for capture in (base, head):
+            assert capture.get("pointer_held") is True
+        assert _same_screen(
+            base, {key: value for key, value in head.items() if key != "pointer_held"}
+        )
+    else:
+        assert base["steps"] == head["steps"] == ["click"]
     assert [item["at"] for item in found(base, "nested-card")] == [before_at]
     assert [item["at"] for item in found(head, "nested-card")] == [after_at]
     assert [
