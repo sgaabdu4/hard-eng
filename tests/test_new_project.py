@@ -14,7 +14,13 @@ from tool_setup import RELEASE_AGE_SECONDS
 
 import new_project
 
-UPGRADE = ["bun", "update", "--latest", "--exact", "--minimum-release-age=172800"]
+UPGRADE = [
+    "bun",
+    "update",
+    "--latest",
+    "--exact",
+    f"--minimum-release-age={RELEASE_AGE_SECONDS}",
+]
 WEB_SCAFFOLD_FILES = {
     "vite": {"package.json": "{}", ".oxlintrc.json": ""},
     "nextjs": {"package.json": "{}"},

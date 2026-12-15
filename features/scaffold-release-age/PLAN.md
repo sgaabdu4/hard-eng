@@ -1,6 +1,6 @@
 # Apply the Bun release age to new web projects
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,9 +31,9 @@ Authority: Autonomous implementation, test-first commits and a PR to `develop` f
 
 ## Acceptance + steps
 
-- [ ] Regression: Each web scaffold starts with Bun's minimum release age in effect. → `tests/test_new_project.py::test_web_scaffold_reads_the_release_age_before_installing` checks what `new_project.py` passes to each scaffold.
-- [ ] Each new web project keeps the minimum release age in `bunfig.toml`. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` reads the generated config after project creation.
-- [ ] OpenNext completes setup with the release-age config. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` covers config persistence, and OpenNext completes `setup.sh --new opennext` from the local source. Check npm first and record whether the original Babel gap still exists.
+- [x] Regression: Each web scaffold starts with Bun's minimum release age in effect. → `tests/test_new_project.py::test_web_scaffold_reads_the_release_age_before_installing` checks what `new_project.py` passes to each scaffold.
+- [x] Each new web project keeps the minimum release age in `bunfig.toml`. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` reads the generated config after project creation.
+- [x] OpenNext completes setup with the release-age config. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` covers config persistence, and OpenNext completes `setup.sh --new opennext` from the local source. Check npm first and record whether the original Babel gap still exists.
 
 ## Baseline + execution
 
@@ -51,12 +51,12 @@ N/A — dependency resolution has no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Run focused tests, compare Bun's resolution with and without the setting, and run `hook_work.py` for all four entries.
-E2E: Required — run OpenNext setup from the checkout and inspect its generated config.
-Real service: Required — npm and GitHub: fetch the OpenNext template and resolve its dependencies during OpenNext setup.
+Result: Passed
+Evidence: Both new tests failed before the fix on all three web stacks. The focused suite passed 32 tests after the fix. In a local registry fixture Bun reproduced the missing dependency without the age, and locked the older version with either config location. Both config locations matched the documented behavior. Ruff format, Ruff lint and `hot-paths new_project.py` passed.
+E2E: Passed — Local OpenNext setup exited successfully. Git tracked `bunfig.toml` with the configured age of 172800 seconds. The temporary project was removed.
+Real service: Passed — npm and GitHub: OpenNext setup fetched its template and resolved dependencies. npm already served `@babel/helpers` 7.29.20, so the missing-release case was checked with the local registry fixture.
 AI calls: N/A — the scaffold change does not call AI services.
-Retro: Pending.
+Retro: The scaffold tests cover the missed release-age checks. The plan declarations and Python test environment were corrected before Complete. The all-gates local attempt reached the 30-minute test limit at 50%. The repository's existing policy assigns the full suite to sharded CI.
 
 Delivery target: PR
 Delivery: Pending — GitHub checks must run on the published branch.
