@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, UNOWNED
 from ui_css_imports import (
     BUILD_FOLDERS,
     CSS_COMMENT,
@@ -18,7 +18,6 @@ from ui_css_imports import (
     package_dir,
 )
 
-UNOWNED = (".hooks/", ".agents/", ".claude/")
 THEME_WORDS = frozenset(
     ("theme", "token", "color", "colour", "palette")
     + ("themes", "tokens", "colors", "colours", "palettes")

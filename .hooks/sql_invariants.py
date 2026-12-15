@@ -7,12 +7,12 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from project_files import UNOWNED
 from source_scan import code_without_comments
 from supabase_rls import replay_sql_files, sql_project_scope, sql_without_comments
 from supabase_setup import is_supabase_config
 from supabase_sql_ddl import SchemaState, TableInfo, TableKey
 
-UNOWNED = (".hooks/", ".agents/", ".claude/")
 DEFAULT_EXPOSED_SCHEMAS = frozenset({"public"})
 SQL_INVARIANT_HEADER = (
     "SQL schema invariant violation: fix each missing PRIMARY KEY, missing "

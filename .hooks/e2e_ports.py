@@ -7,7 +7,7 @@ import re
 import tokenize
 from pathlib import PurePosixPath
 
-from comments import UNOWNED
+from project_files import UNOWNED
 
 E2E_PORT_HEADER = "E2E-PORTS: Local E2E configs and scripts must take a server port from the environment or a free-port helper, and stop only the process they started:"
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"})

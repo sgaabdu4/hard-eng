@@ -5,9 +5,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from comments import UNOWNED
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from project_files import UNOWNED
 from python_package_layout import (
     PyLayout,
     build_py_layout,

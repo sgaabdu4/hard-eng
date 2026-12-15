@@ -13,7 +13,7 @@ from typing import NamedTuple
 from comments import is_test_path
 from flutter_screens import screen_files
 from generated_marks import generated_sources
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, UNOWNED
 from text_readers import Block, FileBlocks, read
 
 SLOT = ""
@@ -223,7 +223,6 @@ def reader_query(
 
 PLAIN_WORD = re.compile(r"[A-Za-z]+(?:'[a-z]+)?")
 SCREEN_SUFFIXES = (".tsx", ".jsx")
-UNOWNED_FOLDERS = (".hooks/", ".agents/", ".claude/")
 USER_LITERAL = "UserContent holds literal text. Pass the text as an expression, for example {item.text}"
 STORED_TEXT = (
     "Stored text `{field}` shows in full. Render it inside UserContent, or clamp it "
@@ -331,7 +330,7 @@ def judged(name: str, blocks: list[Block], caps: Caps) -> list[Finding]:
 def in_scope(name: str, caps: Caps, flutter: set[str]) -> bool:
     return (
         (name.endswith(SCREEN_SUFFIXES) or name in flutter)
-        and not name.startswith(UNOWNED_FOLDERS)
+        and not name.startswith(UNOWNED)
         and ".stories." not in name
         and not is_test_path(PurePosixPath(name))
         and (not caps.paths or any(fnmatchcase(name, glob) for glob in caps.paths))
