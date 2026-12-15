@@ -243,25 +243,31 @@ def test_a_row_that_failed_the_red_check_is_replayed_every_time(
     assert [item.node for item in replayed] == ["test_tax", "test_tax"]
 
 
+def key_of(repository: Path, item: regression_red.Target) -> str:
+    return regression_red._red_key(
+        repository, item, regression_red._red_state(repository)
+    )
+
+
 def test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    key = regression_red._red_key(repository, item)
+    key = key_of(repository, item)
     assert key
     other = dataclasses.replace(item, node="test_tax[zero]")
-    assert regression_red._red_key(repository, other) != key
+    assert key_of(repository, other) != key
     (repository / item.path).chmod(0o755)
-    assert regression_red._red_key(repository, item) != key
+    assert key_of(repository, item) != key
 
 
 def test_a_file_that_is_not_yet_in_git_changes_the_proof(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    key = regression_red._red_key(repository, item)
+    key = key_of(repository, item)
     (repository / "pytest.ini").write_text("[pytest]\naddopts = --strict-markers\n")
-    assert regression_red._red_key(repository, item) != key
+    assert key_of(repository, item) != key
 
 
 def test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof(
@@ -277,7 +283,7 @@ def test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof(
         return real(path)
 
     monkeypatch.setattr(os, "lstat", lstat)
-    assert regression_red._red_key(repository, item) == ""
+    assert key_of(repository, item) == ""
 
 
 def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
@@ -299,11 +305,41 @@ def test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    key = regression_red._red_key(repository, item)
-    assert regression_red._red_key(repository, item) == key
+    key = key_of(repository, item)
+    assert key_of(repository, item) == key
     write(repository, "docs/note.txt", "x")
     commit(repository, "a file that no test names changes")
-    committed = regression_red._red_key(repository, item)
+    committed = key_of(repository, item)
     assert committed != key
     (repository / "docs/note.txt").write_text("y")
-    assert regression_red._red_key(repository, item) != committed
+    assert key_of(repository, item) != committed
+
+
+def test_the_checkout_is_read_once_for_all_the_rows_of_a_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    rows = [item, dataclasses.replace(item, node="test_other")]
+    group = _python_group()
+
+    def both_rows(*_args: object, **_kw: object) -> list[regression_red.Target]:
+        return rows
+
+    def nothing_fails(*_args: object, **_kw: object) -> list[str]:
+        return []
+
+    reads: list[tuple[str, ...]] = []
+    real = regression_red._git
+
+    def counting(root: Path, *args: str) -> object:
+        reads.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(regression_red, "_targets", both_rows)
+    monkeypatch.setattr(regression_red, "_run_group", nothing_fails)
+    monkeypatch.setattr(regression_red, "_git", counting)
+    left = [(group, group["checks"][0])]
+    regression_red.regression_red_problems(repository, base, [group], left=left)
+    assert [args for args in reads if "--binary" in args] == [
+        ("diff", "--binary", "HEAD")
+    ]
