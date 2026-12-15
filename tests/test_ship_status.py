@@ -83,8 +83,8 @@ def test_a_finished_challenge_records_how_long_it_took(
 ) -> None:
     import challenge
 
-    def review(*_: object) -> tuple[str, str]:
-        return "clean", "VERDICT: clean"
+    def review(*_: object) -> tuple[str, str, list[str]]:
+        return "clean", "VERDICT: clean", []
 
     big(branch)
     monkeypatch.setattr(challenge, "review", review)

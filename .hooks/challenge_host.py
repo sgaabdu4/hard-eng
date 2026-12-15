@@ -479,7 +479,7 @@ def answer(root: Path, token: str, text: str) -> int:
 
     covers = asked["covers"] if isinstance(asked["covers"], str) else None
     reviewed = (str(asked["revision"]), covers)
-    outcome = checked_verdict(
+    outcome, closing = checked_verdict(
         root, "the review", reviewed, asked.get("cut") is True, text
     )
     if outcome.endswith("no exact VERDICT line"):
@@ -504,6 +504,7 @@ def answer(root: Path, token: str, text: str) -> int:
         (outcome, text),
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
+        closing=closing,
     )
     if isinstance(taken := asked.get("taken"), float):
         from ship_status import record_step
