@@ -41,6 +41,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Compare base and head only with matching cover rules. Use `tests/test_ui_regress.py::test_a_base_capture_with_an_older_cover_rule_is_refused` and `tests/test_ui_regress.py::test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding`.
 - [x] Report a cover if a line stays beneath the bar. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts`.
 - [x] Treat legacy covered-text findings as incompatible across screen evidence checks. Use `tests/test_ui_regress.py::test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence`.
+- [x] Allow text that scrolls exactly to the bar edge and preserve the view cover of a labelled control. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_the_text_exactly_to_the_bar_edge` and `tests/test_ui_view_browser.py::test_the_view_still_reports_a_covered_button_with_a_text_label`.
 
 ## Baseline + execution
 
@@ -50,10 +51,12 @@ Execution: One builder. Reproduce with the existing browser test runner before e
 
 ## Risks + recovery
 
-The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Scroll snap, reverse flow, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance.
+The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar and any raised action covering the point. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Vertical scroll snap, reverse flow along the scroll axis, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance.
 
 Review declined: .hooks/ui_view.py:61 The edge check excludes an inset bottom bar :: The issue specifies a bar at the window edge. An inset overlay leaves a visible gap and is outside the edge rule.
 Review declined: .hooks/ui_view.py:81 A full-width standalone checkout button keeps its cover :: The exception is for bars. A standalone control remains a control at any width.
+Review declined: .hooks/ui_view.py:51 A separate notice could cover text at a different scroll offset :: The issue concerns a cover hit in the measured view. Finding separate overlays at a later scroll position would need a scan of additional scroll states.
+Review declined: .hooks/look_skipped.py:40 .hooks/look_records.py:761 The generic look verdict omits the target update instructions :: The capture comparison refuses the incompatible evidence. The unchanged-pair and regression checks give the upgrade and recapture steps. This issue leaves the generic look summary in its existing format.
 
 ## ux_reference
 
@@ -62,7 +65,7 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The closing set passed all 17 cases, including the new permanent-cover and shared finding cases. The 42 affected files passed 1,266 tests. Static checks passed.
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The 42 affected files passed 1,266 tests before the exact-clearance and control corrections. After those corrections, the two directly affected suites passed 72 tests, including five browser cases that failed before the corrections.
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.

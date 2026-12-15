@@ -46,11 +46,16 @@ const scrollerTop = (scroller) => scroller === pageScroller ? 0 : scroller.getBo
 const scrollCanClear = (el, scroller, mark, edge) => {
   const style = getComputedStyle(scroller);
   const scrollable = scroller === pageScroller ? pageScrolls() : scrollsY(scroller, style);
-  if (!scrollable || style.flexDirection === "column-reverse" || style.scrollSnapType !== "none") return false;
+  if (!scrollable) return false;
+  const verticalWriting = style.writingMode !== "horizontal-tb";
+  const reverse = (style.display === "flex" || style.display === "inline-flex")
+    && style.flexDirection === (verticalWriting ? "row-reverse" : "column-reverse");
+  const snap = style.scrollSnapType.split(" ", 1)[0];
+  if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
   if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
   const distance = mark.bottom - edge, top = scrollerTop(scroller);
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (edge - Math.max(0, top) <= mark.height || remaining <= distance) return false;
+  if (edge - Math.max(0, top) < mark.height || remaining < distance) return false;
   for (let n = el; n !== scroller; n = n.parentElement) {
     const s = getComputedStyle(n);
     if (s.position === "fixed" && !n.offsetParent) return false;
@@ -63,7 +68,7 @@ const scrollCanClear = (el, scroller, mark, edge) => {
       }
       if (s.top !== "auto") {
         const pin = top + parseFloat(s.top) + parseFloat(s.marginTop);
-        if (!s.top.endsWith("px") || box.top <= pin + distance) return false;
+        if (!s.top.endsWith("px") || box.top < pin + distance) return false;
       }
     }
   }
@@ -78,12 +83,15 @@ const scrollCanClearBar = (el, mark, bar, fixed, anchor, edge) => {
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
-const coverExtendsAboveBar = (hit, bar, edge, x, y) => {
+const coverEdgeOfBar = (hit, bar, top, x, y) => {
+  let edge = top;
   for (let n = hit; n !== bar; n = n.parentElement) {
     const r = n.getBoundingClientRect();
-    if (r.top < edge - 1 && pointIn(r, x, y) && coveringPaint(n, getComputedStyle(n))) return true;
+    if (r.top >= top - 1 || !pointIn(r, x, y) || !coveringPaint(n, getComputedStyle(n))) continue;
+    if (!n.matches(CONTROLS)) return null;
+    edge = Math.min(edge, r.top);
   }
-  return false;
+  return edge;
 };
 const bottomBarClearableByScroll = (hit, el, mark, x, y) => {
   for (let n = hit; n && !n.contains(el); n = n.parentElement) {
@@ -97,8 +105,10 @@ const bottomBarClearableByScroll = (hit, el, mark, x, y) => {
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1 || !pointIn(r, x, y)) continue;
-    if (coverExtendsAboveBar(hit, n, r.top, x, y)) return null;
-    if (scrollCanClearBar(el, mark, n, fixed, scroller, r.top)) return n;
+    if (!landmark && n.children.length === 1 && n.firstElementChild.matches(CONTROLS) && !coveringPaint(n, s)) continue;
+    const edge = coverEdgeOfBar(hit, n, r.top, x, y);
+    if (edge === null) return null;
+    if (scrollCanClearBar(el, mark, n, fixed, scroller, edge)) return n;
   }
   return null;
 };
@@ -127,9 +137,10 @@ for (const el of document.body.querySelectorAll("*")) {
   const cut = edges.findIndex(Boolean);
   const mark = (getComputedStyle(el).display.startsWith("inline") && el.getClientRects()[0]) || b;
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
+  const barText = textKinds.has(el) && !el.closest(CONTROLS);
   let cover = null;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
-    const hit = textKinds.has(el) ? viewHit(el, b, x, y) : document.elementFromPoint(x, y);
+    const hit = barText ? viewHit(el, b, x, y) : document.elementFromPoint(x, y);
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     let layer = false;
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
@@ -138,7 +149,7 @@ for (const el of document.body.querySelectorAll("*")) {
     }
     if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") found.push({ rule: "covered-text", at: key, by: cover });
   }
-  viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover]);
+  viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover, barText]);
 }
 const view = { window: [innerWidth, innerHeight], items: viewItems, coverRule: 1 };
 const pinned = (el) => { for (let n = el; n && !pageBox(n); n = n.parentElement) if (getComputedStyle(n).position === "fixed") return true; return false; };
