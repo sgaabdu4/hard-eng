@@ -66,6 +66,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Retain covers from detached paint and footer dividers. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts`. Use scaled panel bounds for fixed controls in `tests/test_ui_view_browser.py::test_a_fixed_button_inside_a_moved_clipping_panel_fails`.
 - [x] Preserve covers from a visible tray, a detached toast inside a transparent footer, and text fragments anchored outside the scrolling pane. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts`.
 - [x] Keep a permanent cover behind an invisible hit, and let visible text clear a toolbar divider even when the toolbar has one button. A fragment already above the paint can stay still. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts` and `tests/test_ui_view_browser.py::test_generated_content_without_visible_extension_does_not_keep_a_cover`.
+- [x] Measure translucent fills and calculated paint translations. Text fixed to the scrolling pane's own containing block can move with the pane. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts` and the generated content cases.
 
 ## Baseline + execution
 

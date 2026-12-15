@@ -809,7 +809,7 @@ def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
     assert "Recent activity" not in labels
 
 
-@pytest.mark.parametrize("control", ["button", "label", "spinner"])
+@pytest.mark.parametrize("control", ["button", "label", "spinner", "tint"])
 def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
     tmp_path: Path, site: str, browser: ModuleType, control: str
 ) -> None:
@@ -828,7 +828,8 @@ def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
         rows='<form><input id="file" type="file" hidden></form>'
         if control == "label"
         else "",
-        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar :is(button,label){width:100%;height:60px;background:#fff}.badge.spinner{inset:50% auto auto 50%;translate:-50% -50%;width:24px;height:24px;background:#333}",
+        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar :is(button,label){width:100%;height:60px;background:#fff}.badge.spinner{inset:50% auto auto 50%;translate:-50% -50%;width:24px;height:24px;background:#333}"
+        + (".bar{background:rgba(0,0,0,.05)}" if control == "tint" else ""),
     ).replace("<span>Menu</span>", badge + action)
     assert "Recent activity" in {
         item["at"]
