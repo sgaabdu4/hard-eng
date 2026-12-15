@@ -233,9 +233,11 @@ def full_regression_first(
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
-    for plan, (rows, bad) in fixes.items():
-        if bad or not rows:
-            if not plan_order._older_than_rule(branch, plan):
+    missing = {plan for plan, (rows, bad) in fixes.items() if bad or not rows}
+    exempt = plan_order.old_fix_plans(branch, missing)
+    for plan, (rows, _) in fixes.items():
+        if plan in missing:
+            if plan not in exempt:
                 problems.append(
                     f"{plan}: the Same cause line names a fix, so it needs an "
                     f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
