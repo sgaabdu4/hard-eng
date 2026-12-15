@@ -345,6 +345,31 @@ def test_swapping_labels_does_not_hide_a_new_structural_finding(
     assert new_card_findings(tmp_path, site, browser, before, after) == ["Video"]
 
 
+def test_manual_click_verbs_do_not_match_findings_between_tabs(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+
+    body = (
+        "<button id=\"archive\" onclick=\"document.querySelector('h3').textContent='Archived plans'\">Archive</button>"
+        "<button id=\"current\" onclick=\"document.querySelector('h3').textContent='Current plans'\">Current</button>"
+        "<section class=card><h2>Plans</h2><div class=card><h3 id=title>Plans</h3></div></section>"
+    )
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    base, head = (
+        measure_html(tmp_path, site, browser, body, css, steps=[("click", tab)])
+        for tab in ("#archive", "#current")
+    )
+    assert base["route"] == head["route"] and base["steps"] == head["steps"] == [
+        "click"
+    ]
+    assert [item["at"] for item in found(base, "nested-card")] == ["Archived plans"]
+    assert [item["at"] for item in found(head, "nested-card")] == ["Current plans"]
+    assert [
+        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
+    ] == ["Current plans"]
+
+
 IMAGES = {
     "a-failed-load": ("<img alt=Chart src='/missing.png' width=120 height=80>", 1),
     "an-empty-source": ("<img alt=Chart src='' width=120 height=80>", 1),

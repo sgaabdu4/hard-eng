@@ -66,9 +66,13 @@ def findings_not_in_base(
     after = cast(list[dict[str, object]], record.get("findings") or [])
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
     if positioned:
-        positioned.intersection_update(
-            _finding_scope(item) for item in after if item.get("element_path")
-        )
+        state = _state_key(record)
+        if state == ("measured",) or state != _state_key(base):
+            positioned.clear()
+        else:
+            positioned.intersection_update(
+                _finding_scope(item) for item in after if item.get("element_path")
+            )
     held = Counter(_finding_key(item, positioned) for item in before)
     new = []
     for item in after:
