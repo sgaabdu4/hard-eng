@@ -41,6 +41,8 @@ CONFIG_SECTION_REMOVALS = frozenset(
     ("--remove-section", "remove-section", "--rename-section", "rename-section")
 )
 PRODUCTION_HINTS = ("prod", "npm", "yarn", "bun")
+OWN_FILE = "/.hooks/command_guard.py"
+ELSEWHERE: list[tuple[dict[str, object], str, str, bool] | None] = [None]
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -565,6 +567,8 @@ def decision(payload: object) -> dict[str, object] | None:
     if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
+    if cwd + OWN_FILE != __file__ or command[:3] == "cd ":
+        ELSEWHERE[0] = (payload, command, cwd, agy)
     bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
     if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
         return refusal
@@ -601,6 +605,10 @@ def respond(decide: Callable[[object], dict[str, object] | None]) -> int:
         output = decide(json.load(sys.stdin))
     except ValueError:
         return 0
+    if output is None and (elsewhere := ELSEWHERE[0]) is not None:
+        from worktree_guard import judge
+
+        output = judge(*elsewhere)
     if output is not None:
         print(json.dumps(output))
     return 0
