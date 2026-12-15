@@ -326,15 +326,14 @@ def bundle_comparison(
     tree: str,
     inherited: tuple[str, ...] | None,
 ) -> tuple[str, tuple[str, ...] | None]:
-    point, revision = span
-    focus = last
-    if inherited and last != point:
-        focus = join_focus_tree(root, revision, inherited, last)
-        if not focus:
-            last = focus = point
-    if inherited and last != tree:
-        inherited = (*inherited, last)
-    return focus, inherited
+    _, revision = span
+    if not inherited or last == tree:
+        return last, inherited
+    if bundle_start(root, tree, last, revision) != last:
+        return last, (*inherited, last)
+    if focus := join_focus_tree(root, revision, inherited, last):
+        return focus, (*inherited, last)
+    return tree, inherited
 
 
 def _resolution_sections(
