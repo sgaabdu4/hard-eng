@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
-from project_files import GIT_LISTING, UNOWNED
+from project_files import GIT_LISTING, installed_paths
 from source_scan import (
     NOT_LINE_BREAK,
     blank_spans,
@@ -188,9 +188,7 @@ def registry_entries(
 
 
 def project_pathspec(root: Path) -> tuple[str, ...]:
-    if (root / SOURCE_FILE).is_file():
-        return tuple(f":(exclude,top){prefix}" for prefix in UNOWNED)
-    return ()
+    return tuple(f":(exclude,top,literal){prefix}" for prefix in installed_paths(root))
 
 
 def requirement_references(root: Path) -> list[tuple[str, int, str]]:
