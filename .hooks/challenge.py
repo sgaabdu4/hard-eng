@@ -28,7 +28,7 @@ from process_group import run_in_group
 TIMEOUT_SECONDS = 1800
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
 TASK = (
-    "Adversarially review the change on this branch: `git diff {point} {revision}`. "
+    "Adversarially review {target}. "
     "`pr-text` and `ship` check the PR text, and `plans.py` and `comments.py` check plan format, "
     "sections, fields, checkboxes, decline/decision syntax, evidence links, comments/docstrings "
     "and switch-off rules; review the diff against the plan's Outcome and Acceptance "
@@ -81,6 +81,7 @@ HUNT = (
 )
 VERDICT = "Finish with one last line, exactly `VERDICT: clean` or `VERDICT: findings`."
 PROMPT = TASK + KINDS + HUNT + VERDICT
+JOIN_TARGET = "the join edits and resolved paths in the prepared bundle"
 CLOSING = (
     "This is a closing round. The last review of this branch ended with the points "
     "that sit between two lines that each hold the token {nonce}, with the decisions "
@@ -549,7 +550,12 @@ def prompt_for(
             patches=patches,
             inherited=inherited,
         )
-    prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
+    target = (
+        JOIN_TARGET
+        if tree
+        else f"the change on this branch: `git diff {point} {revision}`"
+    )
+    prompt = PROMPT.format(target=target) + not_extra(root, texts)
     if branch and branch.startswith(JOIN_CONFLICT):
         prompt += (
             " Inspect the join's merge commits and their parents for hand resolutions."
@@ -575,11 +581,15 @@ def prompt_for(
     )
     if reviews or declined:
         full_block = f"{block}\n\n{bundle}" if bundle else block
+        focus = (
+            JOIN_TARGET
+            if tree
+            else f"`git diff {last} {revision}` for the files that `git diff --name-only {point} {revision}` lists"
+        )
         prompt += HISTORY.format(
             nonce=nonce,
-            last=last,
+            focus=focus,
             revision=revision,
-            point=tree or point,
             fence=fence,
             block=full_block,
         )
