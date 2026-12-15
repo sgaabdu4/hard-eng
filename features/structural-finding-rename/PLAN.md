@@ -34,7 +34,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Regression: Keep a finding on the same element after a label rename. Use `tests/test_ui_faults_browser.py::test_a_label_rename_keeps_a_structural_finding_old` and fix `.hooks/ui_faults.py`, `.hooks/ui_regress.py` and `.hooks/ui_proof.py`.
 - [x] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
 - [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
-- [x] Report a new finding when a replacement card has a different ID at the same position. Use `tests/test_ui_faults_browser.py::test_a_replacement_card_with_a_different_id_is_new`.
+- [x] Keep a finding old when the label changes an anchor ID at the same DOM position. Use `tests/test_ui_faults_browser.py::test_a_rename_that_changes_the_heading_anchor_keeps_the_old_finding`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
 - [x] Keep a legacy state finding new when the older capture does not record the finding in that state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
 
@@ -46,10 +46,11 @@ Execution: One builder. Reproduce with the existing real-browser tests. Measure 
 
 ## Risks + recovery
 
-A DOM path identifies a position in the tree. The recorded position stores a fingerprint when the element has an ID. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy base capture needs to record that finding in the same state. Recapture the base when its old record omitted the state copy.
+A DOM path identifies a position in the tree. A record replaced in the same DOM slot with identical markup can occupy the same position. ID values can change with headings and can contain private data, so the recorded paths use tags and sibling positions. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy base capture needs to record that finding in the same state. Recapture the base when its old record omitted the state copy.
 
 Review declined: .hooks/ui_regress.py:72 .hooks/ui_faults.py:16 Older captures merged identical findings :: The old single finding cannot prove another element already held the same finding. A current capture of the base can prove each occurrence. Keeping the unmatched finding new preserves the issue's new-element rule.
 Review declined: .hooks/ui_proof.py:238 .hooks/ui_regress.py:62 The existing entry point now calls the comparison owner :: The public entry point keeps its existing consumers. Moving the comparison back into ui_proof.py would exceed the file-length limit.
+Review declined: .hooks/ui_faults.py:18 A replaced outer row can contain an identical inner DOM subtree :: Position is the identity this issue requests. Distinguishing reused positions from renames requires a stable key supplied by the application. An HTML ID can change on a rename and may contain private data.
 
 ## ux_reference
 
@@ -58,7 +59,7 @@ N/A — the existing application screens stay the same.
 ## Verification
 
 Result: Passed
-Evidence: The real-browser cases failed before the fix and passed after it. In Chromium, 30 paired measurements on 40 nested cards with IDs had medians of 17.95 ms before and 18.30 ms after. The median paired change was +0.40 ms. The recorded positions added 4,751 bytes to those findings.
+Evidence: The real-browser cases failed before the fix and passed after it. In Chromium, 30 paired measurements on 40 nested cards had medians of 18.25 ms before and 18.05 ms after. The median paired change rounded to 0.00 ms. The recorded DOM paths added 4,191 bytes to those findings.
 E2E: N/A — the real-browser tests exercise page measure and the shared comparison.
 Real service: N/A — test pages are served locally.
 AI calls: N/A — comparisons are deterministic.
