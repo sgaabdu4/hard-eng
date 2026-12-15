@@ -44,7 +44,7 @@ BONES = (
     "(() => { const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
     " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
     " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
-    " return seen.filter((el) => el.getRootNode() === document && !el.children.length && !el.textContent.trim() && drawn(el)"
+    " return seen.filter((el) => el.getRootNode() === document && !el.shadowRoot && !el.children.length && !el.textContent.trim() && drawn(el)"
     " && painted(getComputedStyle(el))).map(name); })()"
 )
 HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}]")
