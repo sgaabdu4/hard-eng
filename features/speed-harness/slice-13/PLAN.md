@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Complete
+Status: Ready
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -50,11 +50,11 @@ Authority: The coordinator authorized fixing registry and SessionStart overhead 
 - [x] Logic: Compare the rejected shared placement with base through the existing Semgrep invocation in the standard pre-push case. Record counts and CPU. → N/A — measured by the native `hook_work.py` comparison below.
 - [x] Logic: Record two forced cold scans per side on Hard Eng and three installed trees. Keep the four target sets, timing spread, and findings comparable. → N/A — matched full-tree security scans below.
 - [x] Logic: Record the installed-tree finding counts and the forms left to review. → N/A — the installed-tree ticket and recorded counts give the review evidence.
-- [x] Logic: Limit installed proof analysis to project requirements and keep validating every referenced ID. → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`.
+- [x] Regression: Limit installed proof analysis to project requirements and keep validating every referenced ID in `.hooks/requirement_registry.py`. → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`.
 - [x] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
 - [x] Logic: Register HE-SEND-LIMIT with its check proof, select it in the existing CI security scan, and leave ordinary local checks and hooks free of the rule. → `tests/test_send_limits.py::test_send_limit_is_a_registered_check` and `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan`.
 - [x] Logic: Record existing findings through `adopt --update`. In CI, `judge_update` accepts the exact record, refuses a new finding, and verifies a smaller record after a fix. Local scans preserve unobserved send-limit debt. → `tests/test_send_limits.py::test_update_records_send_limit_debt_and_ci_verifies_exact_findings` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
-- [x] Logic: Filter irrelevant startup inputs before opening, building paths or checking file types. Keep source length, exact exception and config validation. → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`.
+- [x] Regression: Filter irrelevant startup inputs in `.hooks/project_files.py` and `.hooks/gate_config.py` before building paths or checking file types. Keep source length, exact exception and config validation. → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`.
 - [x] Logic: Measure every hook entry after the registry and SessionStart repairs. Run two clean forced security scans per side in CI mode and record any retries. → `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before`, native hook and CI timing evidence.
 
 The seeded controls cover an unrelated SDK with the same method and a stable message ID. They also cover an interactive worker, a fetch listener, an unregistered handler, config-linked code, indirect sends, and the declined push and generic messaging calls. Guard cases cover an awaited predicate that returns, throws, continues a loop or wraps the send. A bare read, a post-send read and an in-memory lookup still leave a finding.
@@ -77,8 +77,8 @@ N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Passed
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. Stop, pre-push, and the sibling guard passed the default native benchmark. The two focused SessionStart runs and the guard repeat passed their count and CPU limits.
+Result: Pending
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. Stop, pre-push, and the sibling guard passed the default native benchmark. The two focused SessionStart runs and the guard repeat passed their count and CPU limits. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. The final local check is pending.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
