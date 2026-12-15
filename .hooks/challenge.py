@@ -442,7 +442,7 @@ def earlier_reviews(
     root: Path, revision: str, common: Path | None = None, *, join: str = ""
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
-    from challenge_tree import JOIN_COVER
+    from challenge_tree import JOIN_COVER, related_join_review
 
     common = common or common_dir(root)
     found: dict[str, tuple[str, str]] = {}
@@ -465,7 +465,11 @@ def earlier_reviews(
                 and text.is_file()
                 and record["output"] not in seen
                 and not record.get("once")
-                and (covered == join if join else not covered.startswith(JOIN_COVER))
+                and (
+                    related_join_review(root, revision, join, commit, covered)
+                    if join
+                    else not covered.startswith(JOIN_COVER)
+                )
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
@@ -504,6 +508,7 @@ def prompt_for(
     from challenge_bundle import (
         BUNDLE_INTRO,
         HISTORY,
+        bundle_comparison,
         bundle_start,
         closing_prompt,
         closing_scope,
@@ -541,6 +546,9 @@ def prompt_for(
     last = point
     nonce = os.urandom(8).hex()
     fence = f"FENCE {nonce}"
+    block = ""
+    kept = decided = 0
+    whole = True
     if reviews or declined:
         block, kept, decided = history_block(reviews, declined)
         whole = not reviews or (
@@ -548,25 +556,22 @@ def prompt_for(
         )
         if reviews and whole and (not tree or point == tree):
             last = bundle_start(root, point, open_head(root, reviews, common), revision)
-        bundle = open_bundle(
-            root, last, revision, texts, inherited=inherited, conflicts=conflicts
-        )
+    focus, inherited = bundle_comparison(root, (point, revision), last, tree, inherited)
+    bundle = open_bundle(
+        root, focus, revision, texts, inherited=inherited, conflicts=conflicts
+    )
+    if reviews or declined:
         full_block = f"{block}\n\n{bundle}" if bundle else block
         prompt += HISTORY.format(
             nonce=nonce,
-            last=last,
+            last=focus,
             revision=revision,
             point=tree or point,
             fence=fence,
             block=full_block,
         )
-    else:
-        kept = decided = 0
-        whole = True
-        if bundle := open_bundle(
-            root, point, revision, texts, inherited=inherited, conflicts=conflicts
-        ):
-            prompt += BUNDLE_INTRO.format(nonce=nonce, fence=fence, block=bundle)
+    elif bundle:
+        prompt += BUNDLE_INTRO.format(nonce=nonce, fence=fence, block=bundle)
     print(
         f"Earlier reviews passed: {kept}; plan decisions passed: {decided}; "
         f"focus starts at {last[:12]}"

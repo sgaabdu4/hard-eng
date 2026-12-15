@@ -596,25 +596,33 @@ def test_a_join_review_uses_an_explicit_reviewed_base(
     assert "diff --git a/app.py b/app.py" not in prompt
 
 
+def refresh_edited_join(root: Path) -> str:
+    git(root, "switch", "-q", "develop")
+    (root / "develop.txt").write_text("newly carried develop work\n")
+    develop = commit(root, "advance develop")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
+    (root / "extra.py").write_text("extra = 1\n")
+    return commit(root, "refresh the join and add an edit")
+
+
 def test_an_open_join_review_keeps_the_previous_round_focus(
     edited_join: tuple[Path, str],
 ) -> None:
     root, old = edited_join
-    start, scope = challenge.covered_point(root, None, old)
+    _, scope = challenge.covered_point(root, None, old)
     challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"))
-    (root / "extra.py").write_text("extra = 1\n")
-    git(root, "add", "extra.py")
-    tree = git(root, "write-tree")
-    develop = git(root, "rev-parse", "origin/develop")
-    head = git(
-        root, "commit-tree", tree, "-p", old, "-p", develop, "-m", "edit on a merge"
-    )
-    git(root, "update-ref", "HEAD", head)
-    assert challenge.covered_point(root, None, head) == (start, scope)
+    head = refresh_edited_join(root)
+    start, refreshed_scope = challenge.covered_point(root, None, head)
+    assert refreshed_scope != scope
     assert start is not None
-    prompt = challenge.prompt_for(root, start, head, branch=scope)
+    prompt = challenge.prompt_for(root, start, head, branch=refreshed_scope)
     assert "diff --git a/extra.py b/extra.py" in prompt
     assert "diff --git a/app.py b/app.py" not in prompt
+    assert "newly carried develop work" not in prompt
+    assert "refresh the join and add an edit" in prompt
+    assert "join with an app edit" not in prompt
 
 
 def test_a_join_review_includes_its_own_merge_message(
@@ -629,17 +637,24 @@ def test_a_join_review_includes_its_own_merge_message(
 
 
 @pytest.mark.parametrize("via", ["", "host session"])
+@pytest.mark.parametrize("refreshed", [False, True])
 def test_a_second_join_review_with_findings_prints_the_round_guidance(
-    edited_join: tuple[Path, str], capsys: pytest.CaptureFixture[str], via: str
+    edited_join: tuple[Path, str],
+    capsys: pytest.CaptureFixture[str],
+    via: str,
+    refreshed: bool,
 ) -> None:
     root, old = edited_join
     _, covers = challenge.covered_point(root, None, old)
     first = ("findings", "app.py:2 handle an empty list\nVERDICT: findings")
     challenge.save(root, (old, covers), "codex", first, via=via)
-    (root / "extra.py").write_text("extra = 1\n")
-    git(root, "add", "extra.py")
-    git(root, "commit", "-q", "--amend", "--no-edit")
-    head = git(root, "rev-parse", "HEAD")
+    if refreshed:
+        head = refresh_edited_join(root)
+    else:
+        (root / "extra.py").write_text("extra = 1\n")
+        git(root, "add", "extra.py")
+        git(root, "commit", "-q", "--amend", "--no-edit")
+        head = git(root, "rev-parse", "HEAD")
     _, covers = challenge.covered_point(root, None, head)
     capsys.readouterr()
     second = ("findings", "extra.py:1 use the correct value\nVERDICT: findings")

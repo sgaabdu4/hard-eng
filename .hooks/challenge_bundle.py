@@ -26,7 +26,7 @@ from challenge import (
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import join_history
+from ship_record import join_focus_tree, join_history
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -317,6 +317,24 @@ def bundle_start(root: Path, point: str, last: str, revision: str) -> str:
         == 0
     )
     return last if ok else point
+
+
+def bundle_comparison(
+    root: Path,
+    span: tuple[str, str],
+    last: str,
+    tree: str,
+    inherited: tuple[str, ...] | None,
+) -> tuple[str, tuple[str, ...] | None]:
+    point, revision = span
+    focus = last
+    if inherited and last != point:
+        focus = join_focus_tree(root, revision, inherited, last)
+        if not focus:
+            last = focus = point
+    if inherited and last != tree:
+        inherited = (*inherited, last)
+    return focus, inherited
 
 
 def _resolution_sections(
