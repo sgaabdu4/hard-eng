@@ -1,6 +1,6 @@
 # check-static-fail.out
 
-Raw output; ANSI color codes removed.
+Raw output; ANSI color codes removed. The machine's temp folder is shown as `<temp>`; the byte counts in the baseline are from the output before that change.
 
 ```text
 Secret history scan covers commits since 4fd4182.
@@ -41,8 +41,8 @@ OUTPUT ./security
   js               68       4                                                                                           
   <multilang>       1       1                                                                                           
                                                                                                                         
-FAIL security: Command '['uvx', 'semgrep@1.187.0', 'scan', '--timeout', '0', '--config', '.agents/skills/he/semgrep/performance.yaml', '--config', '$TMPDIR/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/a86ade6b8eb7b995.yaml', '--config', '.agents/skills/he/semgrep/python.yaml', '--config', '$TMPDIR/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/b89a93e7668d3f77.yaml', '--jobs', '6', '--error', '--time', '--json', '--output', 'coverage/semgrep.json', 'setup.py', 'new_project.py', 'release_canary.py', 'official_skills.py', 'hook_work.py', 'project_compare.py', '.hooks', 'tests', '.agents/skills']' timed out after 600 seconds; elapsed 603.815s; limit 600s per command @ .
-Hard Eng: security stopped at its limit; recent passes took 196.5s, 182.2s; run it alone: `uvx semgrep@1.187.0 scan --timeout 0 --config .agents/skills/he/semgrep/performance.yaml --config $TMPDIR/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/a86ade6b8eb7b995.yaml --config .agents/skills/he/semgrep/python.yaml --config $TMPDIR/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/b89a93e7668d3f77.yaml --jobs 6 --error --time --json --output coverage/semgrep.json setup.py new_project.py release_canary.py official_skills.py hook_work.py project_compare.py .hooks tests .agents/skills` in .
+FAIL security: Command '['uvx', 'semgrep@1.187.0', 'scan', '--timeout', '0', '--config', '.agents/skills/he/semgrep/performance.yaml', '--config', '<temp>/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/a86ade6b8eb7b995.yaml', '--config', '.agents/skills/he/semgrep/python.yaml', '--config', '<temp>/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/b89a93e7668d3f77.yaml', '--jobs', '6', '--error', '--time', '--json', '--output', 'coverage/semgrep.json', 'setup.py', 'new_project.py', 'release_canary.py', 'official_skills.py', 'hook_work.py', 'project_compare.py', '.hooks', 'tests', '.agents/skills']' timed out after 600 seconds; elapsed 603.815s; limit 600s per command @ .
+Hard Eng: security stopped at its limit; recent passes took 196.5s, 182.2s; run it alone: `uvx semgrep@1.187.0 scan --timeout 0 --config .agents/skills/he/semgrep/performance.yaml --config <temp>/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/a86ade6b8eb7b995.yaml --config .agents/skills/he/semgrep/python.yaml --config <temp>/hard-eng-packs/8eb1ac1eaf0926a8b0434a68552f74edcda40db4/b89a93e7668d3f77.yaml --jobs 6 --error --time --json --output coverage/semgrep.json setup.py new_project.py release_canary.py official_skills.py hook_work.py project_compare.py .hooks tests .agents/skills` in .
 Rerun: python3 .hooks/hard-eng.py check --gate ./security --base origin/develop
 Hard Eng: repository changes need an applicable PLAN.md; use the HE Plan template
 Hard Eng: verification failed in ./security; the next stage is blocked.
