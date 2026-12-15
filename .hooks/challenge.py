@@ -632,7 +632,7 @@ def review(
         if reviewer == "agy"
         else nullcontext(str(root))
     )
-    from challenge_bundle import CUT_MARK, verdict_of
+    from challenge_bundle import CUT_MARK, checked_verdict
     from challenge_quiet import WATCH_SECONDS, QuietQuota
 
     quiet, started = QuietQuota(), time.monotonic()
@@ -665,7 +665,9 @@ def review(
         last = result.stderr.strip().rpartition("\n")[2]
         reason = quiet.reason() or last or "no error output"
         return f"not done: {reviewer} exited {result.returncode}: {reason}", ""
-    return verdict_of(reviewer, CUT_MARK in prompt, result.stdout), result.stdout
+    return checked_verdict(
+        root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout
+    ), result.stdout
 
 
 def covered_point(
@@ -771,17 +773,14 @@ def save(
     via: str = "",
     common: Path | None = None,
 ) -> int:
-    from challenge_bundle import closing_scope
-    from challenge_tree import join_verdict, review_cover, review_tree, tree_field
+    from challenge_bundle import review_closing
+    from challenge_tree import join_verdict, review_cover, tree_field
 
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
     common = common or common_dir(root)
-    tree = review_tree(covers)
-    join = (covers or "") if tree else ""
-    reviews = earlier_reviews(root, revision, common, join=join) if done else []
-    closing, _ = closing_scope(root, reviews, revision, covers)
+    closing = review_closing(root, reviewed, common) if done else []
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
