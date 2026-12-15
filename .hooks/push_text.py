@@ -268,8 +268,6 @@ def enforce_push_challenge(
     ):
         return
     verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
-    if verdict[0]:
-        return
     checked_review(root, revision, point=point, verdict=verdict)
 
 

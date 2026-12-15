@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Sequence
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
@@ -218,10 +218,7 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     return tip
 
 
-def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
-    if point is None or (tip := join_tip(root, head, point)) is None:
-        return False
+def _join_merges(root: Path, head: str, point: str, tip: str) -> list[list[str]] | None:
     span = point + ".." + head
     merges = subprocess.run(
         ["git", "rev-list", "--merges", "--parents", span, "--not", tip],
@@ -230,22 +227,37 @@ def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
         text=True,
         check=False,
     )
-    return merges.returncode == 0 and all(
-        _unedited(root, *line.split()) for line in merges.stdout.splitlines()
+    return (
+        [line.split() for line in merges.stdout.splitlines()]
+        if merges.returncode == 0
+        else None
     )
 
 
-def join_refusal(root: Path, head: str, point: str | None) -> "Callable[[str], None]":
-    """A refusal that raises its message unless `head` joins the default branch cleanly, so the join test runs only where a review would be asked for."""
-
-    def refuse(message: str) -> None:
-        if not joins_cleanly(root, head, point):
-            raise ValueError(message)
-
-    return refuse
+def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
+    """`head` joins the default branch into the base at `point` and each added merge holds Git's automatic merge."""
+    if point is None or (tip := join_tip(root, head, point)) is None:
+        return False
+    merges = _join_merges(root, head, point, tip)
+    return merges is not None and all(_unedited(root, *merge) for merge in merges)
 
 
-def _unedited(root: Path, merge: str, *parents: str) -> bool:
+def join_review_tree(root: Path, head: str, point: str | None) -> str | None:
+    if point is None or (tip := join_tip(root, head, point)) is None:
+        return None
+    merges = _join_merges(root, head, point, tip)
+    if merges is None:
+        return None
+    if len(merges) == 1 and len(merges[0]) == 3:
+        return _merge_tree(root, merges[0][1:], conflicts=True)
+    if not merges or joins_cleanly(root, head, point):
+        return head
+    return _merge_tree(root, (point, tip), conflicts=True)
+
+
+def _merge_tree(
+    root: Path, parents: "Sequence[str]", *, conflicts: bool = False
+) -> str | None:
     joined = subprocess.run(
         ["git", "merge-tree", "--write-tree", *parents],
         cwd=root,
@@ -253,6 +265,14 @@ def _unedited(root: Path, merge: str, *parents: str) -> bool:
         text=True,
         check=False,
     )
+    status = joined.returncode
+    tree = joined.stdout.partition("\n")[0]
+    return tree if tree and (status == 0 or (conflicts and status == 1)) else None
+
+
+def _unedited(root: Path, merge: str, *parents: str) -> bool:
+    if len(parents) != 2 or (joined := _merge_tree(root, parents)) is None:
+        return False
     ref = merge + "^{tree}"
     tree = subprocess.run(
         ["git", "rev-parse", ref],
@@ -261,11 +281,7 @@ def _unedited(root: Path, merge: str, *parents: str) -> bool:
         text=True,
         check=False,
     ).stdout.strip()
-    return (
-        len(parents) == 2
-        and joined.returncode == 0
-        and joined.stdout.split()[:1] == [tree]
-    )
+    return joined == tree
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:
