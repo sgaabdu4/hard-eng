@@ -83,8 +83,9 @@ def expect_merge_conflict(root: Path, tip: str) -> None:
     assert stopped.value.returncode == 1
 
 
+@pytest.mark.parametrize("noprefix", [False, True])
 def test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan(
-    tmp_path: Path, completed_plan: str
+    tmp_path: Path, completed_plan: str, noprefix: bool
 ) -> None:
     root, develop = conflict_join(
         tmp_path,
@@ -92,6 +93,8 @@ def test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan(
         completed_plan.encode(),
         (completed_plan + "\nNew evidence from main.\n").encode(),
     )
+    if noprefix:
+        git(root, "config", "diff.noprefix", "true")
     (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
     head = commit(root, "keep the plan and edit the integration")
     policy = default_policy()

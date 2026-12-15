@@ -664,6 +664,17 @@ def test_a_join_review_includes_its_own_merge_message(
     assert "develop work" not in prompt
 
 
+def test_join_review_lists_both_paths_of_a_rename(review_join: tuple[Path, str]) -> None:
+    root, develop = review_join
+    git(root, "config", "diff.renames", "true")
+    git(root, "mv", "app.py", "moved.py")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "diff --git a/moved.py b/moved.py" in prompt
+
+
 @pytest.mark.parametrize("via", ["", "host session"])
 @pytest.mark.parametrize("refreshed", [False, True])
 def test_a_second_join_review_with_findings_prints_the_round_guidance(
