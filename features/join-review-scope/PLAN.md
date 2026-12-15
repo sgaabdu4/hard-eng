@@ -51,15 +51,20 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: A focused join review omits reviewed merge messages → `tests/test_ship_routes.py::test_an_open_join_review_keeps_the_previous_round_focus`
 - [x] Logic: A cached ordinary review keeps the existing Git-start budget → `tests/test_ship_routes.py::test_small_complete_push_uses_no_extra_git_starts`
 - [x] Logic: An equal-tree rewrite carries a clean review within the same join scope → `tests/test_ship_routes.py::test_an_equal_tree_join_rewrite_keeps_the_clean_review`
-- [x] Logic: The shipping review gate alone decides whether a join needs review → `tests/test_ship_routes.py::test_shipping_reviews_join_resolutions`
-- [ ] Logic: A cached review on a refreshed feature keeps its Git-start budget → `tests/test_join_review_workflow.py::test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start`
-- [ ] Logic: Pre-push checks a Complete plan kept through a conflict → `tests/test_join_review_workflow.py::test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan`
-- [ ] Logic: A required conflict review stays reusable and keeps the round count → `tests/test_join_review_workflow.py::test_a_required_conflict_review_is_reusable`
-- [ ] Logic: An explicit base can focus a refreshed join → `tests/test_join_review_workflow.py::test_explicit_base_follows_a_refreshed_join`
-- [ ] Logic: Closing a join review excludes changes carried in a refresh → `tests/test_join_review_workflow.py::test_a_closing_join_round_omits_carried_changes`
-- [ ] Logic: A closing review includes the revised merge message → `tests/test_join_review_workflow.py::test_a_closing_join_round_includes_the_revised_merge_message`
-- [ ] Logic: The local reviewer receives a binary resolution without raw file bytes → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
-- [ ] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
+- [x] Logic: The shipping gate decides whether a join needs review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review` and `tests/test_ship_routes.py::test_a_modify_delete_resolution_keeps_its_review`
+- [x] Logic: A cached review on a refreshed feature keeps its Git-start budget → `tests/test_join_review_workflow.py::test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start`
+- [x] Logic: Pre-push checks a Complete plan kept through a conflict → `tests/test_join_review_workflow.py::test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan`
+- [x] Logic: A required conflict review stays reusable and keeps the round count → `tests/test_join_review_workflow.py::test_a_required_conflict_review_is_reusable`
+- [x] Logic: An explicit base can focus a refreshed join → `tests/test_join_review_workflow.py::test_explicit_base_follows_a_refreshed_join`
+- [x] Logic: Closing a join review excludes changes carried in a refresh → `tests/test_join_review_workflow.py::test_a_closing_join_round_omits_carried_changes`
+- [x] Logic: A closing review includes the revised merge message → `tests/test_join_review_workflow.py::test_a_closing_join_round_includes_the_revised_merge_message`
+- [x] Logic: The local reviewer receives a binary resolution without raw file bytes → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
+- [x] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
+- [ ] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
+- [ ] Logic: A clean refresh can absorb an earlier edit → `tests/test_ship_routes.py::test_a_clean_refresh_absorbs_an_earlier_join_edit`
+- [ ] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
+- [ ] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
+- [ ] Logic: The saved verdict requires acknowledgment when a cut round closes clean → `tests/test_join_review_workflow.py::test_cut_conflict_findings_cannot_become_clean_without_acknowledgment`
 
 ## Baseline + execution
 
@@ -82,7 +87,7 @@ Evidence: The previous revision passed 490 focused tests, all four hook benchmar
 E2E: N/A — local Git and review logic proved with disposable Git repositories.
 Real service: N/A — the comparison uses local Git.
 AI calls: N/A — the existing reviewer receives the join comparison and its own merge messages.
-Retro: The listed tests catch the review scope faults at the tests gate. The plan-order check caught the late plan commit. The rebuilt history puts the plan first. The file-length check caught the test file that grew on develop. The counted regression now sits with the shipping tests. The full-suite retry's relative Python import path affected the update fixture. Focused and develop runs used the normal test environment. Session startup was outside the first CPU control range. A trace showed no calls to changed files, and a rerun with the same sample counts passed.
+Retro: The listed tests catch the review scope faults at the tests gate. The plan-order check caught the late plan commit. The rebuilt history puts the plan first. The file-length check caught the test file that grew on develop. The counted regression now sits with the shipping tests. The full-suite retry's relative Python import path affected the update fixture. Focused and develop runs used the normal test environment. Session startup was outside the first CPU control range. A trace showed no calls to changed files, and a rerun with the same sample counts passed. The deleted symbol test checked that the old review helpers had been removed. Shipping-gate tests replace it by asserting that clean joins pass and edited or conflicted joins require a review.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.

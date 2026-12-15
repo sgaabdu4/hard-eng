@@ -28,7 +28,7 @@ def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
         if len(parts) != 3 or not parts[2].isdigit():
             continue
         size = int(parts[2])
-        if parts[1] == (b"blob" if ":" in spec else b"commit"):
+        if parts[1] == b"blob":
             texts[spec] = out[pos : pos + size].decode(errors="replace")
         pos += size + 1
     return texts
