@@ -459,10 +459,14 @@ def collected(
         "--verbosity=-2",
         *(["-n", "0"] if parallel else []),
     ]
-    from tool_setup import command_uv_env
-
     directory = root / group["path"]
-    environment = command_uv_env(listing, directory=directory)
+    from project_files import SANDBOX_UV_TOOLS
+
+    environment = None
+    if SANDBOX_UV_TOOLS in os.environ:
+        from tool_setup import command_uv_env
+
+        environment = command_uv_env(listing, directory=directory)
     result = run_in_group(
         listing,
         cwd=directory,

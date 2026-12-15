@@ -245,6 +245,21 @@ def test_uv_workspace_member_keeps_the_root_cache(
     assert environment is not None and "UV_CACHE_DIR" not in environment
 
 
+def test_native_uv_project_option_keeps_the_selected_packages_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    package = tmp_path / "docs"
+    package.mkdir()
+    (package / "uv.toml").write_text('cache-dir = "chosen"\n')
+
+    env = tool_setup.command_uv_env(
+        ["uv", "run", "--project", "docs", "mkdocs"], directory=tmp_path
+    )
+
+    assert env is not None and "UV_CACHE_DIR" not in env
+
+
 def test_an_ordinary_gate_failure_has_no_uv_cache_advice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -261,28 +276,6 @@ def test_an_ordinary_gate_failure_has_no_uv_cache_advice(
         log.seek(0)
         assert result.returncode == 1
         assert log.read() == "assertion failed\n"
-
-
-def test_current_file_scan_gets_the_same_cache_as_other_gates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repository(tmp_path)
-    cache = sandbox_gate_cache(tmp_path, monkeypatch)
-    command = [
-        "sh",
-        "-c",
-        'printf "%s" "$UV_CACHE_DIR"',
-        "scan",
-        "--report-path",
-        "report.sarif",
-    ]
-    with tempfile.TemporaryFile(mode="w+") as log:
-        result = gitleaks_scan.run_gate_command(
-            "secrets-files", command, tmp_path, 30, log, log
-        )
-        log.seek(0)
-        assert result.returncode == 0
-        assert log.read() == cache
 
 
 @pytest.mark.parametrize("probe_name", ["printed", "shown"])
@@ -360,6 +353,36 @@ def test_gate_cache_miss_names_the_pinned_scanner(
     assert "uvx ruff@0.17.7 --version" in output
 
 
+def test_online_uv_gate_cache_miss_warms_gate_only_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+
+    def miss(
+        command: list[str], *, stderr: IO[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        stderr.write(
+            "error: Failed to download deptry\n  cause: error sending request\n"
+        )
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(gitleaks_scan, "run_in_group", miss)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "imports",
+            ["uv", "run", "--no-sync", "--with", "deptry", "deptry", "."],
+            tmp_path,
+            30,
+            log,
+            log,
+        )
+        log.seek(0)
+        output = log.read()
+
+    assert result.returncode == 1
+    assert "uv run --no-sync --with deptry" in output
+
+
 def test_sandbox_gate_probes_use_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -435,13 +458,52 @@ def test_sandbox_tool_warmup_uses_the_gate_cache(
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(tool_setup.subprocess, "run", version)
+    from sandbox_uv_cache import warm_gate_tools
+
+    group: Group = {
+        "path": ".",
+        "checks": [{"name": "poetry", "command": ["poetry", "run", "pytest"]}],
+    }
     if available:
-        tool_setup.warm_scanner_cache(["poetry"], 30)
+        warm_gate_tools(tmp_path, [group], 30)
         assert (Path(cache) / "hard-eng-warmed" / f"poetry@{pin}").is_file()
     else:
         with pytest.raises(ValueError, match=f"uvx poetry@{pin} --version"):
-            tool_setup.warm_scanner_cache(["poetry"], 30)
+            warm_gate_tools(tmp_path, [group], 30)
     assert calls == [["uvx", "--offline", f"poetry@{pin}", "--version"]]
+
+
+def test_sandbox_tool_warmup_uses_the_selected_gate_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    home, package = tmp_path / "caller", tmp_path / "package"
+    home.mkdir()
+    package.mkdir()
+    (home / "uv.toml").write_text('cache-dir = "chosen"\n')
+    monkeypatch.chdir(home)
+
+    def provision(_batch: list[str], _timeout: float, **_options: object) -> None:
+        pass
+
+    def version(
+        command: list[str],
+        *,
+        env: dict[str, str],
+        cwd: Path | None = None,
+        **_options: object,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cwd == package
+        assert env["UV_CACHE_DIR"] == cache
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(tool_setup, "provision_batch", provision)
+    monkeypatch.setattr(tool_setup.subprocess, "run", version)
+    group: Group = {
+        "path": "package",
+        "checks": [{"name": "poetry", "command": ["poetry", "run", "pytest"]}],
+    }
+    tool_setup.provision_tools(tmp_path, [group], 30, offline=True)
 
 
 def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
@@ -494,9 +556,11 @@ def test_the_pre_fix_regression_uses_the_workspace_cache(
     assert run is not None
     command, environment, _ = run
     assert "--offline" in command
-    assert environment.get("UV_CACHE_DIR") == (
-        cache if cache_in_checkout == "live" else None
-    )
+    expected = cache if cache_in_checkout == "live" else str(root / "chosen")
+    actual = subprocess.check_output(
+        ["uv", "cache", "dir"], cwd=before, env=environment, text=True
+    ).strip()
+    assert actual == expected
 
 
 def test_unset_directories_use_the_runner_temp_paths(tmp_path: Path) -> None:

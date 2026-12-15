@@ -274,6 +274,35 @@ def test_cache_writability_checks_file_creation(
     assert not writable_parent(tmp_path / "uv")
 
 
+def test_yaml_bootstrap_uses_ordinary_cache_when_project_cache_is_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox_uv_cache import prepare_sandbox_uv_cache
+
+    normal, configured = tmp_path / "normal", tmp_path / "configured"
+    artifact, _ = _populate_package_cache(normal)
+    configured.mkdir()
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+        monkeypatch.delenv(name, raising=False)
+
+    def cache_dir(command: list[str], **_options: object) -> str:
+        return str(normal if "--no-config" in command else configured)
+
+    def writable(path: Path) -> bool:
+        return path == configured
+
+    monkeypatch.setattr(subprocess, "check_output", cache_dir)
+    monkeypatch.setattr("sandbox_uv_cache.writable_parent", writable)
+
+    options = prepare_sandbox_uv_cache(tmp_path)
+
+    assert "--cache-dir" in options
+    selected = Path(options[options.index("--cache-dir") + 1])
+    assert (selected / artifact.relative_to(normal)).read_text() == "cached package"
+
+
 def test_yaml_bootstrap_keeps_cached_source_writable_for_a_new_interpreter(
     tmp_path: Path,
 ) -> None:

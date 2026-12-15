@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
+from gate_config import Group
 from project_files import (
     SANDBOX_UV_CACHE,
     SANDBOX_UV_FOLDER,
@@ -113,7 +114,7 @@ def project_uv_settings(directory: Path) -> Mapping[str, object] | None:
     return None
 
 
-def project_sets_cache(directory: Path, workspace: Path) -> bool:
+def project_cache_setting(directory: Path, workspace: Path) -> str | None:
     parents = (directory, *directory.parents)
     if not directory.is_relative_to(workspace):
         workspace = next(
@@ -133,16 +134,40 @@ def project_sets_cache(directory: Path, workspace: Path) -> bool:
                 workspace_members(parent, "python"),
             )
         ):
-            return "cache-dir" in (settings or {})
+            return cache_setting(settings)
         if member is None and (parent / "pyproject.toml").is_file():
             member = parent
         if parent == workspace:
             break
-    return "cache-dir" in (nearest or {})
+    return cache_setting(nearest)
+
+
+def cache_setting(settings: Mapping[str, object] | None) -> str | None:
+    value = (settings or {}).get("cache-dir")
+    return value if isinstance(value, str) else None
+
+
+def uv_directories(
+    command: list[str], directory: Path, environment: Mapping[str, str]
+) -> tuple[Path, Path]:
+    if not command or Path(command[0]).name != "uv":
+        return directory, directory
+    from shards import option_value
+
+    options = uv_options(command)
+    change = option_value(options, "--directory") or environment.get("UV_WORKING_DIR")
+    if change:
+        directory = (directory / change).resolve()
+    project = option_value(options, "--project") or environment.get("UV_PROJECT")
+    return directory, (directory / project).resolve() if project else directory
 
 
 def cache_environment(
-    command: list[str], directory: Path, environment: Mapping[str, str]
+    command: list[str],
+    directory: Path,
+    environment: Mapping[str, str],
+    *,
+    replay: tuple[Path, Path] | None = None,
 ) -> dict[str, str]:
     resolved = dict(environment)
     tools = environment[SANDBOX_UV_TOOLS]
@@ -155,10 +180,17 @@ def cache_environment(
         return resolved
     if shared := scanner_cache_for(command):
         resolved["UV_CACHE_DIR"] = shared
-    elif (cache := environment.get(SANDBOX_UV_CACHE)) and not project_sets_cache(
-        directory.resolve(), Path(tools).parents[2]
-    ):
-        resolved["UV_CACHE_DIR"] = cache
+    elif (cache := environment.get(SANDBOX_UV_CACHE)) or replay:
+        cwd, project = uv_directories(command, directory.resolve(), environment)
+        workspace = replay[1] if replay else Path(tools).parents[2]
+        configured = project_cache_setting(project, workspace)
+        if configured is None and cache:
+            resolved["UV_CACHE_DIR"] = cache
+        elif configured and replay and cwd.is_relative_to(replay[1]):
+            cache_path = Path(configured)
+            if not cache_path.is_absolute():
+                live_cwd = replay[0] / cwd.relative_to(replay[1])
+                resolved["UV_CACHE_DIR"] = str(live_cwd / cache_path)
     return resolved
 
 
@@ -186,13 +218,59 @@ def uvx_request(command: list[str]) -> tuple[str | None, str | None]:
     return None, cache
 
 
+def warm_gate_tools(root: Path, groups: list[Group], timeout: float) -> None:
+    from project_files import parallel_map
+    from tool_setup import TOOL_VERSIONS, UVX_TOOLS, _group_executables
+
+    warmups: dict[tuple[str, str | None, str], tuple[str, Path, dict[str, str]]] = {}
+    for group in groups:
+        first, _ = _group_executables(root, [group])
+        directory = root / group["path"]
+        for name in sorted(first & UVX_TOOLS):
+            tool = f"{name}@{TOOL_VERSIONS[name]}"
+            env = cache_environment(["uvx", tool], directory, os.environ)
+            key = (tool, env.get("UV_CACHE_DIR"), env["UV_TOOL_DIR"])
+            warmups.setdefault(key, (tool, directory, env))
+
+    def warm(item: tuple[str, Path, dict[str, str]]) -> None:
+        tool, directory, env = item
+        cache = env.get("UV_CACHE_DIR")
+        stamp = Path(directory, cache, "hard-eng-warmed", tool) if cache else None
+        if stamp is not None and stamp.is_file():
+            return
+        try:
+            subprocess.run(
+                ["uvx", "--offline", tool, "--version"],
+                cwd=directory,
+                env=env,
+                capture_output=True,
+                check=True,
+                timeout=timeout,
+            )
+        except (subprocess.SubprocessError, OSError) as error:
+            raise ValueError(fill_note(directory, env, tool=tool)) from error
+        if stamp is not None:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+
+    parallel_map(warm, list(warmups.values()))
+
+
 def cache_failure_note(
     command: list[str], directory: Path, environment: Mapping[str, str], output: str
 ) -> str:
     if SANDBOX_UV_TOOLS not in environment:
         return ""
     message = output.lower()
-    if not any(
+    uv_download = (
+        bool(command)
+        and Path(command[0]).name in {"uv", "uvx"}
+        and any(
+            reason in message
+            for reason in ("failed to download", "error sending request")
+        )
+    )
+    if not uv_download and not any(
         phrase in message
         for phrase in (
             "was not found in the cache",
@@ -205,7 +283,37 @@ def cache_failure_note(
     tool, explicit = uvx_request(command)
     if explicit:
         environment = {**environment, "UV_CACHE_DIR": explicit}
-    return "\n" + fill_note(directory, environment, tool=tool)
+    return "\n" + fill_note(
+        directory, environment, tool=tool, project_fill=uv_project_fill(command)
+    )
+
+
+def uv_project_fill(command: list[str]) -> str:
+    if not command or Path(command[0]).name != "uv":
+        return "uv sync --locked"
+    from regression_shell import keep_flags
+
+    options = uv_options(command)
+    location = keep_flags(
+        options, frozenset({"--directory", "--project", "--python", "-p"})
+    )
+    extra = keep_flags(
+        options, frozenset({"--with", "--with-editable", "--with-requirements"})
+    )
+    if extra:
+        return shlex.join(
+            ["uv", "run", "--no-sync", *location, *extra, "python", "-c", "pass"]
+        )
+    return shlex.join(["uv", "sync", "--locked", *location])
+
+
+def uv_options(command: list[str]) -> list[str]:
+    from doc_checks import UV_VALUE_FLAGS, _skip_flags
+
+    subcommand = _skip_flags(command, 1, UV_VALUE_FLAGS)
+    if command[subcommand : subcommand + 1] == ["run"]:
+        return command[1 : _skip_flags(command, subcommand + 1, UV_VALUE_FLAGS)]
+    return command[1:]
 
 
 def probe_output(
@@ -228,7 +336,11 @@ def probe_output(
 
 
 def fill_note(
-    directory: Path, environment: Mapping[str, str], *, tool: str | None = None
+    directory: Path,
+    environment: Mapping[str, str],
+    *,
+    tool: str | None = None,
+    project_fill: str = "uv sync --locked",
 ) -> str:
     from tool_setup import TOOL_VERSIONS
 
@@ -253,7 +365,7 @@ def fill_note(
         )
     return (
         "If uv needs a cached package, run outside the sandbox:\n"
-        f"  {fill}uv sync --locked\n"
+        f"  {fill}{project_fill}\n"
         f"For a missing Poetry tool, run:\n"
         f"  {command}{poetry}\n{config_help}"
         "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
@@ -261,10 +373,10 @@ def fill_note(
     )
 
 
-def uv_cache_directory(bootstrap: bool) -> Path | None:
+def uv_cache_directory() -> Path | None:
     try:
         location = subprocess.check_output(
-            ["uv", "cache", "dir", *([] if bootstrap else ["--no-config"])],
+            ["uv", "cache", "dir", "--no-config"],
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=10,
@@ -285,9 +397,7 @@ def writable_parent(path: Path) -> bool:
         return False
 
 
-def prepare_sandbox_uv_cache(
-    workspace: Path, *, bootstrap: bool = True
-) -> tuple[str, ...]:
+def clear_inherited_uv_cache() -> None:
     for marker, setting in (
         (SANDBOX_UV_CACHE, "UV_CACHE_DIR"),
         (SANDBOX_UV_TOOLS, "UV_TOOL_DIR"),
@@ -295,6 +405,12 @@ def prepare_sandbox_uv_cache(
         previous = os.environ.pop(marker, None)
         if previous and os.environ.get(setting) == previous:
             os.environ.pop(setting)
+
+
+def prepare_sandbox_uv_cache(
+    workspace: Path, *, bootstrap: bool = True
+) -> tuple[str, ...]:
+    clear_inherited_uv_cache()
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") != "1" or "CI" in os.environ:
         return ()
     offline = ("--offline",)
@@ -306,9 +422,11 @@ def prepare_sandbox_uv_cache(
         os.environ[SANDBOX_UV_TOOLS] = str(tools)
     if "UV_CACHE_DIR" in os.environ:
         return offline
-    source = uv_cache_directory(bootstrap)
-    if source is None or writable_parent(source):
+    source = uv_cache_directory()
+    if source is None:
         return offline
+    if writable_parent(source):
+        return (*offline, "--cache-dir", str(source)) if bootstrap else offline
 
     cache = (home / ("bootstrap" if bootstrap else "uv")).resolve()
     if not cache.is_relative_to(workspace):
