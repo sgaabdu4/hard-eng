@@ -1,5 +1,6 @@
 import threading
 from pathlib import Path
+from typing import override
 from unittest.mock import Mock
 
 import change_size
@@ -90,10 +91,12 @@ def test_pre_push_worker_shares_cached_records_until_join(
     read_text = Path.read_text
 
     class Worker(threading.Thread):
+        @override
         def start(self) -> None:
             seen.append(scopes & project_files.KEPT.keys())
             super().start()
 
+        @override
         def join(self, timeout: float | None = None) -> None:
             seen.append(scopes & project_files.KEPT.keys())
             worker_can_read.set()
