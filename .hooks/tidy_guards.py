@@ -571,15 +571,14 @@ def copies_folder(root: Path, environment: dict[str, str]) -> Path:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     gone = [copy for copy in folder.iterdir() if ended(copy)]
     for copy in gone:
-        shutil.rmtree(copy, ignore_errors=True)
-    if gone:
         subprocess.run(
-            ["git", "worktree", "prune"],
+            ["git", "worktree", "remove", "--force", str(copy / "project")],
             cwd=root,
             env=environment,
             capture_output=True,
             check=False,
         )
+        shutil.rmtree(copy, ignore_errors=True)
     return folder
 
 

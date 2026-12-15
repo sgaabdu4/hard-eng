@@ -147,6 +147,8 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
+UPDATE_BRANCH = "hard-eng/update"
+UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
@@ -702,6 +704,12 @@ def git_stdout(root: Path, *args: str) -> str | None:
         check=False,
     )
     return done.stdout if done.returncode == 0 else None
+
+
+def update_branch_tip(root: Path) -> str:
+    return (
+        git_stdout(root, "rev-parse", "--verify", "--quiet", UPDATE_REF) or ""
+    ).strip()
 
 
 def dependency_free(directory: Path) -> bool:

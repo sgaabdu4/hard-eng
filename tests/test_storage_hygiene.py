@@ -236,6 +236,32 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
     assert "hard-eng-push-start0001" in listing
 
 
+def test_push_copy_cleanup_preserves_a_moved_update_index(
+    tmp_path: Path, own_temporary: Path
+) -> None:
+    root, revision, scratch = _push_project(tmp_path, own_temporary)
+    folder = tidy_guards.push_copies(scratch)
+    copy = _push_copy(root, folder, "hard-eng-push-ended001", revision)
+    (copy / "owner.lock").touch()
+    update = tmp_path / "update"
+    git(root, "worktree", "add", "-qb", "hard-eng/update", str(update), revision)
+    (update / "notes.txt").write_text("Staged version\n")
+    git(update, "add", "notes.txt")
+    (update / "notes.txt").write_text("Unstaged version\n")
+    moved = update.with_name("moved update")
+    update.rename(moved)
+
+    tidy_guards.copies_folder(root, os.environ.copy())
+
+    assert not copy.exists()
+    listed = git(root, "worktree", "list", "--porcelain")
+    assert "hard-eng-push-ended001" not in listed
+    assert "branch refs/heads/hard-eng/update" in listed
+    git(root, "worktree", "repair", str(moved))
+    assert git(moved, "show", ":notes.txt") == "Staged version"
+    assert (moved / "notes.txt").read_text() == "Unstaged version\n"
+
+
 def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

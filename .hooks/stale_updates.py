@@ -14,6 +14,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from project_files import UPDATE_REF
 from tidy_guards import (
     ITEM_ERRORS,
     TidyStop,
@@ -122,21 +123,21 @@ def remove_stale_candidates(root: Path) -> None:
     """Remove candidates whose update has exited; the caller holds the lock."""
     from ship_actions import worktrees
 
+    preserve_registration = False
     for fields in worktrees(root):
         path = Path(fields.get("worktree", ""))
+        if fields.get("branch") == UPDATE_REF and "locked" not in fields:
+            preserve_registration |= "prunable" in fields or not path.is_dir()
         owner = OWNER.fullmatch(fields.get("locked", ""))
-        if not WORKTREE.fullmatch(f"{path.parent.name}/{path.name}"):
+        if "branch" in fields or not WORKTREE.fullmatch(
+            f"{path.parent.name}/{path.name}"
+        ):
             if path.is_dir() and not same_place(path.resolve(), root.resolve()):
                 stop_idle_watcher(path)
             continue
         if not abandoned(path, owner):
             continue
-        if not path.exists():
-            if "locked" in fields:
-                subprocess.run(
-                    ["git", "worktree", "unlock", str(path)], cwd=root, check=True
-                )
-        elif not subprocess.run(
+        if not subprocess.run(
             ["git", "worktree", "remove", "--force", "--force", str(path)],
             cwd=root,
             check=False,
@@ -144,7 +145,8 @@ def remove_stale_candidates(root: Path) -> None:
         ).returncode:
             shutil.rmtree(path.parent, ignore_errors=True)
     sweep_temporary()
-    subprocess.run(["git", "worktree", "prune"], cwd=root, check=True, timeout=60)
+    if not preserve_registration:
+        subprocess.run(["git", "worktree", "prune"], cwd=root, check=True, timeout=60)
 
 
 STASH_SUBJECT = re.compile(r"(?:WIP on|On) ([^:]+):")
