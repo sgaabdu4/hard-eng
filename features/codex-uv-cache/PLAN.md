@@ -18,7 +18,7 @@ Deliverables: None.
 
 ## Repository context
 
-Owners: `.hooks/tool_setup.py` starts the YAML runtime. `.hooks/sandbox_uv_cache.py` selects and prepares the Codex cache. `tests/test_storage_hygiene.py` tests cache selection.
+Owners: `.hooks/tool_setup.py` starts the YAML runtime. `.hooks/sandbox_uv_cache.py` selects and prepares the Codex cache. `tests/test_storage_hygiene.py` tests selection. `tests/test_tool_environment.py` tests gate launchers, setup probes, and regression replay.
 Same cause: Searched the YAML runtime, native gate, and regression command launchers. Managed uvx scanners already use a writable tool cache.
 Single source: The sandbox cache module sets the project uv cache for subprocesses. `scanner_uv_env` owns the scanner cache.
 
@@ -56,7 +56,7 @@ N/A — command-line startup change.
 ## Verification
 
 Result: Passed
-Evidence: The cache selection test failed by assertion before the fix. All 41 storage, tool environment, and Poetry gate tests passed with distinct test storage under the system temp directory. Real uv agreed on four inputs across versions 0.12.19 and 0.13.15, covering cached PyYAML and an offline cache miss for each version. Sandbox cache prune and clean left the ordinary cache unchanged. The Codex `offline-journeys` case loaded PyYAML and reached a missing JavaScript gate group. The judge failed because the agent added neither the required `REQ-OFFLINE` entry nor an end-to-end test.
+Evidence: The cache selection test failed by assertion before the fix. All 73 storage, tool environment, Poetry, and gate entry tests passed with Codex markers set. Real uv agreed on eight inputs across versions 0.12.19 and 0.13.15, covering a cache hit, a cache miss, and two cache path inputs per version. Cache prune and clean left the ordinary cache unchanged. The Codex `offline-journeys` case loaded PyYAML and reached a missing JavaScript gate group. The judge failed because the agent added neither the required `REQ-OFFLINE` entry nor an end-to-end test.
 E2E: Passed — The installed fixtures passed locked sync, no-sync run and offline run under real Codex Seatbelt with only the fixture Git directory added to writable roots. Cached PyYAML started after its index entry expired. A cached Git dependency built after its source disappeared, both from the ordinary cache and from a package's own configured cache. The stock sandbox still stops at the check lock until issue #1356 lands.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI call changes.
