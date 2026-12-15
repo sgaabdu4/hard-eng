@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import os
 import sys
 from pathlib import Path
 from typing import cast
@@ -261,6 +262,22 @@ def test_a_file_that_is_not_yet_in_git_changes_the_proof(
     key = regression_red._red_key(repository, item)
     (repository / "pytest.ini").write_text("[pytest]\naddopts = --strict-markers\n")
     assert regression_red._red_key(repository, item) != key
+
+
+def test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    (repository / "gone.txt").write_text("x")
+    real = os.lstat
+
+    def lstat(path: str | Path) -> os.stat_result:
+        if Path(path).name == "gone.txt":
+            raise FileNotFoundError(path)
+        return real(path)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert regression_red._red_key(repository, item) == ""
 
 
 def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
