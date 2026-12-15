@@ -247,11 +247,27 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
             "fixed",
             "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
         ),
+        (
+            "sticky",
+            "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
+        ),
         ("sticky", "html{overflow:hidden}body{height:900px;overflow:auto}"),
         ("fixed", "p{position:sticky;top:64px}"),
         ("fixed", ".bar{width:240px;margin-inline:auto}"),
+        ("fixed", "p{position:sticky;bottom:0}"),
+        ("fixed", ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}"),
+        ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
     ],
-    ids=["inner-pane", "scrolling-body", "sticky-heading", "compact-nav"],
+    ids=[
+        "inner-pane",
+        "sticky-over-pane",
+        "scrolling-body",
+        "sticky-heading",
+        "compact-nav",
+        "bottom-sticky-label",
+        "transparent-wrapper",
+        "translated-bar",
+    ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
     tmp_path: Path, site: str, browser: ModuleType, position: str, style: str
@@ -308,3 +324,50 @@ def test_the_cover_of_an_image_still_counts_for_comparison(
     )
     lines, _ = worse(tmp_path, site, browser, before, after)
     assert keys(lines) == {"Chart"}
+
+
+@pytest.mark.parametrize(
+    "kind", ["last-line", "snapped", "reverse", "scaled", "dialog"]
+)
+def test_permanent_bottom_covers_in_other_layouts(
+    tmp_path: Path, site: str, browser: ModuleType, kind: str
+) -> None:
+    if kind == "last-line":
+        page = bar_page(840, height=930).replace(
+            "Recent activity", "Recent<br>activity"
+        )
+    elif kind == "snapped":
+        page = bar_page(
+            856,
+            height=900,
+            style="html{scroll-snap-type:y mandatory}main,section{scroll-snap-align:start}section{height:900px}",
+        ).replace("</main>", "</main><section></section>")
+    elif kind == "reverse":
+        page = bar_page(
+            1400,
+            style="main{display:flex;flex-direction:column-reverse;height:900px;overflow:auto}main>*{flex:none}",
+        ).replace(
+            "<div style='height:1400px'></div><p>Recent activity</p>",
+            "<p>Recent activity</p><div style='height:1400px'></div>",
+        )
+    elif kind == "scaled":
+        page = bar_page(
+            108,
+            style="html{overflow:hidden}main{margin-top:800px;height:200px;overflow:auto;scale:1 .5;transform-origin:top left}",
+        ).replace("</main>", "<div style='height:98px'></div></main>")
+    else:
+        page = bar_page(856).replace(
+            "<span>Menu</span>", "<div role=dialog>Filters</div>"
+        )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert len(found(record, "covered-text")) == 1
+
+
+def test_scrolling_can_clear_fixed_text_anchored_in_a_moving_panel(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856, style="main{translate:0 0}p{position:fixed;top:856px;inset-inline:0}"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []

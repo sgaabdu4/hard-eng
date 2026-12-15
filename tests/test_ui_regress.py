@@ -130,7 +130,9 @@ def test_a_base_capture_with_an_older_cover_rule_is_refused(
 ) -> None:
     clear_ci(monkeypatch)
     root = screen(tmp_path, every({**WHOLE, "coverRule": 1}), every(WHOLE))
-    assert "different cover rule" in problem(root)
+    message = problem(root)
+    assert "different cover rule" in message
+    assert "Update Hard Eng on the target branch" in message
 
 
 def test_a_new_screen_needs_no_base_capture(
@@ -443,10 +445,17 @@ def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
     captures(root, "after-base", every(WHOLE), commit=base, findings=findings)
     captures(root, "after", every({**WHOLE, "coverRule": 1}), findings=findings)
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
-    assert (
-        old_finder(root, root, lambda: base)(record)
-        == "fix the screen and capture it again"
-    )
+    message = old_finder(root, root, lambda: base)(record)
+    assert message and "Update Hard Eng on the target branch" in message
+
+
+def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "covered-text", "at": "Save"}
+    legacy: dict[str, object] = {"findings": [finding], "measured": {"view": WHOLE}}
+    current = {**legacy, "measured": {"view": {**WHOLE, "coverRule": 1}}}
+    assert unrecorded(current, legacy) == [finding]
 
 
 def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(
