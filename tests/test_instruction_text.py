@@ -1,11 +1,12 @@
 """HE-LEAN-RULE-FILES: an added line of an instruction file holds no form that current models over-apply."""
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import rule_files
-from comments import validate_suppressions
+from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, commit, git, init
 from project_files import instruction_name
 
@@ -142,6 +143,20 @@ def test_the_file_set(tmp_path: Path) -> None:
     assert sorted(name for name in added if instruction_name(tmp_path, name)) == sorted(
         IN
     )
+
+
+def test_an_official_copy_that_the_sync_rebuilds_is_not_an_instruction_file(
+    tmp_path: Path,
+) -> None:
+    guide = ".agents/skills/e2e/references/official/demo/css/grid.md"
+    for name in (".agents/skills/e2e/SKILL.md", guide):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("text\n")
+    assert instruction_name(tmp_path, guide)
+    (tmp_path / ".agents/skills/e2e/references/official/demo/SOURCE.json").write_text(
+        "{}\n"
+    )
+    assert not instruction_name(tmp_path, guide)
 
 
 def instruction_repo(
@@ -296,3 +311,199 @@ def test_a_document_moved_into_a_skill_or_marked_generated_keeps_the_size_and_a_
     assert ".agents/skills/s/templates/big.md has" in str(refused.value)
     assert ".agents/skills/s/templates/made.md has" in str(refused.value)
     assert ".agents/skills/README.md" not in str(refused.value)
+
+
+def test_a_new_long_rule_line_in_a_skill_reference_fails_while_old_long_lines_pass(
+    tmp_path: Path,
+) -> None:
+    """HE-LEAN-RULE-FILES: full check refuses growth in prose lines over 600 chars in changed non-installed skill references."""
+    old_long = "word " * 130
+    new_long = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".agents/skills/s/SKILL.md": (
+                "---\nname: s\ndescription: S skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/s/references/guide.md": f"# Guide\n\n{old_long}\n",
+        },
+    )
+    base = git(root, "rev-parse", "HEAD")
+    guide = root / ".agents/skills/s/references/guide.md"
+
+    guide.write_text(f"# Guide\n\n{old_long}\n{new_long}\n")
+    validate_rules(root, base, full=False)
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:4:" in str(refused.value)
+    assert "600" in str(refused.value)
+
+    guide.write_text(f"# Guide\n\n{new_long}\n")
+    validate_rules(root, base, full=True)
+
+    guide.write_text("# Guide\n\n" + ("short " * 40) + "\n" + ("short " * 40) + "\n")
+    validate_rules(root, base, full=True)
+
+    guide.write_text(f"# Guide\n\n{old_long}\n{FENCE}text\n{new_long}\n{FENCE}\n")
+    validate_rules(root, base, full=True)
+
+    (root / ".hooks").mkdir(parents=True, exist_ok=True)
+    (root / ".hooks/hard-eng-source.json").write_text('{"skills": ["installed"]}\n')
+    installed_ref = root / ".agents/skills/installed/references/rules.md"
+    installed_ref.parent.mkdir(parents=True, exist_ok=True)
+    (root / ".agents/skills/installed/SKILL.md").write_text(
+        "---\nname: installed\ndescription: Installed.\n---\n\nSee [rules](references/rules.md).\n"
+    )
+    installed_ref.write_text(f"# Rules\n\n{new_long}\n")
+    validate_rules(root, base, full=True)
+
+
+def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LEAN-RULE-FILES: removed fenced lines do not offset newly added prose lines over 600 chars."""
+    old_fenced = "code " * 130
+    new_prose = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".agents/skills/s/SKILL.md": (
+                "---\nname: s\ndescription: S skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/s/references/guide.md": (
+                f"# Guide\n\n{FENCE}text\n{old_fenced}\n{FENCE}\n"
+            ),
+        },
+    )
+    base = git(root, "rev-parse", "HEAD")
+    guide = root / ".agents/skills/s/references/guide.md"
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(refused.value)
+    assert "600" in str(refused.value)
+
+    guide.write_text(f"# Guide\n\n{old_fenced}\n")
+    with pytest.raises(ValueError) as unfenced:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(unfenced.value)
+
+    (root / ".gitattributes").write_text(
+        ".agents/skills/s/references/guide.md linguist-generated\n"
+    )
+    with pytest.raises(ValueError) as marked:
+        validate_rules(root, base, full=True)
+    assert ".agents/skills/s/references/guide.md:3:" in str(marked.value)
+    (root / ".gitattributes").unlink()
+
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    commit(root, "prose baseline")
+    prose_base = git(root, "rev-parse", "HEAD")
+    guide.write_text(f"# Guide\n\n{FENCE}text\n{new_prose}\n{FENCE}\n{old_fenced}\n")
+    validate_rules(root, prose_base, full=True)
+
+    guide.write_text(f"# Guide\n\n{new_prose}\n")
+    renamed = root / ".agents/skills/s/references/référence.md"
+    git(root, "mv", str(guide.relative_to(root)), str(renamed.relative_to(root)))
+    (root / ".agents/skills/s/SKILL.md").write_text(
+        "---\nname: s\ndescription: S skill.\n---\n\nSee [moved](references/r%C3%A9f%C3%A9rence.md).\n"
+    )
+    renamed.write_text(f"# Guide\n\n{new_prose.replace('rule ', 'edited ', 1)}\n")
+    git_calls: list[list[str]] = []
+    real_run: Callable[..., object] = subprocess.run
+
+    def spy_run(cmd: object, *args: object, **kwargs: object) -> object:
+        if isinstance(cmd, list) and cmd and str(cmd[0]) == "git":
+            git_calls.append([str(part) for part in cmd])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy_run)
+    validate_rules(root, prose_base, full=True)
+    assert not any("show" in cmd for cmd in git_calls), git_calls
+
+    import project_files
+
+    def no_disk_install_read(_root: Path) -> list[str]:
+        raise AssertionError("long_reference_hits must read install record from texts")
+
+    monkeypatch.setattr(project_files, "installed_paths", no_disk_install_read)
+    ref = ".agents/skills/s/references/référence.md"
+    assert (
+        rule_files.long_reference_hits(
+            {
+                ".agents/skills/s/SKILL.md": "# S\n",
+                ref: renamed.read_text(),
+            },
+            {ref},
+            {ref: [(3, renamed.read_text().splitlines()[2])]},
+            {ref: [(3, new_prose)]},
+            [".agents/skills/s/SKILL.md", ref],
+            set(),
+        )
+        == []
+    )
+
+
+def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_record_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LEAN-RULE-FILES: a project skill whose SKILL.md is a symlink is still checked and whole_kinds parses the install record at most once."""
+    import doc_checks
+
+    new_prose = "rule " * 130
+    root = instruction_repo(
+        tmp_path,
+        "# Rules\n",
+        {
+            ".hooks/hard-eng-source.json": '{"skills": ["installed"]}\n',
+            ".agents/skills/shared/SKILL.md": (
+                "---\nname: shared\ndescription: Shared skill.\n---\n\nSee [guide](references/guide.md).\n"
+            ),
+            ".agents/skills/shared/references/guide.md": "# Guide\n\nShort.\n",
+            ".claude/skills/shared/references/guide.md": "# Guide\n\nShort.\n",
+        },
+    )
+    (root / ".claude/skills/shared/SKILL.md").symlink_to(
+        "../../../.agents/skills/shared/SKILL.md"
+    )
+    commit(root, "symlinked skill")
+    base = git(root, "rev-parse", "HEAD")
+
+    (root / ".claude/skills/shared/references/guide.md").write_text(
+        f"# Guide\n\n{new_prose}\n"
+    )
+    parses = 0
+    real_installed = doc_checks.installed_skills
+
+    def count_installed(texts: dict[str, str]) -> set[str]:
+        nonlocal parses
+        parses += 1
+        return real_installed(texts)
+
+    monkeypatch.setattr(doc_checks, "installed_skills", count_installed)
+    with pytest.raises(ValueError) as refused:
+        validate_rules(root, base, full=True)
+    assert ".claude/skills/shared/references/guide.md:3:" in str(refused.value)
+    assert parses == 1, parses
+
+
+def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> None:
+    official = ".agents/skills/e2e/references/official/guide/topic.md"
+    own = ".agents/skills/e2e/references/own.md"
+    long_line = "word " * 130
+    texts = {
+        ".agents/skills/e2e/SKILL.md": "# E2E\n",
+        official: f"# Topic\n\n{long_line}\n",
+        own: f"# Own\n\n{long_line}\n",
+    }
+    hits = rule_files.long_reference_hits(
+        texts,
+        {official, own},
+        {official: [(3, long_line)], own: [(3, long_line)]},
+        {},
+        [*texts, ".agents/skills/e2e/references/official/guide/SOURCE.json"],
+        set(),
+    )
+    assert [hit.partition(":")[0] for hit in hits] == [own], hits

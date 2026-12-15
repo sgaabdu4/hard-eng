@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from gate_config import Group
+    from nightly_e2e import NightlyConfig
 
 INSTALL_LOCKS = {
     "uv": "uv.lock",
@@ -41,6 +42,17 @@ MCP_FILES = (
     ".codex/config.toml",
     ".agents/mcp_config.json",
 )
+
+
+def is_plugin_mcp_path(name: str) -> bool:
+    return (
+        name[-16:] == "/mcp_config.json"
+        and name[:16] == ".agents/plugins/"
+        and len(name) > 32
+        and name.count("/") == 3
+    )
+
+
 SKILL_SUBMODULES = ".agents/skill-sources/"
 PIN_TABLE = ".hooks/tool_setup.py"
 DEPENDENCY_LOCKS = frozenset(
@@ -134,6 +146,69 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
+NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
+NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
+
+
+def register_nightly(
+    root: Path, raw: object, *, once: bool = False
+) -> "NightlyConfig | None":
+    if once and (NIGHTLY_UNCONFIGURED[0] is root or root in NIGHTLY_CONFIGS):
+        return None if NIGHTLY_UNCONFIGURED[0] is root else NIGHTLY_CONFIGS[root]
+    if isinstance(raw, dict) and raw.get("enabled") is False:
+        NIGHTLY_UNCONFIGURED[0] = root
+        if NIGHTLY_CONFIGS:
+            NIGHTLY_CONFIGS[root] = None
+        return None
+    from nightly_e2e import sync_nightly
+
+    return sync_nightly(root, raw)
+
+
+def nightly_config_for(root: Path) -> "NightlyConfig | None":
+    if NIGHTLY_UNCONFIGURED[0] == root:
+        return None
+    if root in NIGHTLY_CONFIGS:
+        return NIGHTLY_CONFIGS[root]
+    path = root / "hard-eng.gates.json"
+    if not path.is_file():
+        NIGHTLY_UNCONFIGURED[0] = root
+        return None
+    raw_text = path.read_text(encoding="utf-8")
+    if '"nightly_e2e"' not in raw_text:
+        NIGHTLY_UNCONFIGURED[0] = root
+        return None
+    data = json.loads(raw_text)
+    if not isinstance(data, dict) or "nightly_e2e" not in data:
+        NIGHTLY_UNCONFIGURED[0] = root
+        return None
+    return register_nightly(root, data["nightly_e2e"])
+
+
+def nightly_status(root: Path) -> str:
+    try:
+        cfg = nightly_config_for(root)
+    except (OSError, ValueError, TypeError) as error:
+        return f"\nNightly E2E: invalid config ({error})."
+    if cfg is None:
+        return ""
+    from nightly_e2e import session_nightly_notice
+
+    note = session_nightly_notice(root, cfg)
+    return f"\n{note}" if note else ""
+
+
+def check_nightly_plan(
+    root: Path,
+    applicable: Sequence[Path],
+    base: str,
+    stage: str,
+    changed: Sequence[str] | set[str] = (),
+) -> None:
+    if (cfg := nightly_config_for(root)) is not None:
+        from nightly_e2e_repair import check_nightly_repair
+
+        check_nightly_repair(root, cfg, applicable, base, stage, changed)
 
 
 def installed_paths(root: Path) -> list[str]:
@@ -163,6 +238,32 @@ def project_names(root: Path, names: list[str]) -> list[str]:
     if not installed:
         return names
     return [name for name in names if not name.startswith(installed)]
+
+
+def unofficial_names(root: Path, names: list[str]) -> list[str]:
+    kept: list[str] = []
+    start = 0
+    end = len(names)
+    for record in [
+        name
+        for name in names
+        if name[-12:] == "/SOURCE.json"
+        and name[:15] == ".agents/skills/"
+        and "/references/official/" in name[:-12]
+    ]:
+        skill, _, copy = record[15:-12].partition("/references/official/")
+        if "/" in skill or "/" in copy or not os.path.isfile(f"{root}/{record}"):
+            continue
+        folder = record[:-11]
+        size = len(folder)
+        low = high = names.index(record, start)
+        while low > start and names[low - 1][:size] == folder:
+            low -= 1
+        while high < end and names[high][:size] == folder:
+            high += 1
+        kept += names[start:low]
+        start = high
+    return kept + names[start:]
 
 
 def is_gitlab_ci() -> bool:
@@ -330,12 +431,30 @@ def syntax_error(name: str, error: Exception) -> ValueError:
 
 
 def parse_project_text[T](
-    text: str, name: str, parse: Callable[[str], T] = json.loads
+    text: str,
+    name: str,
+    parse: Callable[[str], T] = json.loads,
+    *,
+    root: Path | None = None,
 ) -> T:
     try:
-        return parse(text)
+        parsed = parse(text)
     except syntax_errors() as error:
         raise syntax_error(name, error) from error
+    if root is not None:
+        if '"nightly_e2e"' not in text or not (
+            isinstance(parsed, dict) and "nightly_e2e" in parsed
+        ):
+            NIGHTLY_UNCONFIGURED[0] = root
+            if NIGHTLY_CONFIGS:
+                NIGHTLY_CONFIGS[root] = None
+        elif not (
+            NIGHTLY_UNCONFIGURED[0] is root
+            and isinstance(raw := parsed["nightly_e2e"], dict)
+            and raw.get("enabled") is False
+        ):
+            register_nightly(root, parsed["nightly_e2e"])
+    return parsed
 
 
 def repository_name(path: Path, root: Path | None) -> str:
@@ -585,7 +704,7 @@ CLAUDE_TEXT = (
 
 
 def instruction_name(root: Path, name: str) -> bool:
-    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`."""
+    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`; an official copy beside its `SOURCE.json` is upstream text that `official_skills.py` rebuilds, so no edit here can change it."""
     if not name.endswith(".md"):
         return False
     base = name.rpartition("/")[2]
@@ -593,8 +712,14 @@ def instruction_name(root: Path, name: str) -> bool:
         return True
     if name.startswith(CLAUDE_TEXT):
         return True
-    skill, found, _ = f"/{name}".partition("/references/")
-    return bool(found) and (root / skill[1:] / "SKILL.md").is_file()
+    skill, found, rest = f"/{name}".partition("/references/")
+    if not found:
+        return False
+    if rest.startswith("official/") and os.path.isfile(
+        f"{root}{skill}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
+    ):
+        return False
+    return (root / skill[1:] / "SKILL.md").is_file()
 
 
 def instruction_lint(

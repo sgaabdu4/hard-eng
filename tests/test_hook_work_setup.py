@@ -16,6 +16,7 @@ from test_hook_work import (
 )
 
 import hook_work
+import hook_work_case
 
 
 def test_a_folder_of_an_ended_run_is_removed_when_the_next_run_starts(
@@ -42,7 +43,7 @@ def test_a_clone_remote_borrows_the_clone_objects_and_holds_no_pack(
     case = case_repository(tmp_path)
     tree, clone = tmp_path / "tree", tmp_path / "clone"
     hook_work.extract_tree(source, base, tree)
-    hook_work.build_clone(
+    hook_work_case.build_clone(
         case,
         tree,
         clone,

@@ -177,8 +177,18 @@ def _dart_analyze(gate: Gate) -> bool:
     return False
 
 
+def semgrep_verdict_files() -> set[str]:
+    """The hook modules that `reports` names to judge a Semgrep report, its log and its findings."""
+    import reports
+
+    return {
+        f".hooks/{table['semgrep'].__module__}.py"
+        for table in (reports.SCANNERS, reports.FINDING_READERS, reports.SCANNER_LOGS)
+    }
+
+
 def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") -> bool:
-    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds, and a Dart or Flutter analysis gate reads `analysis_options.yaml` at its package or any ancestor folder."""
+    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed; a security gate also reads the folder of the Semgrep rules that `hot_paths.semgrep_options` adds and the hook modules that judge its report, and a Dart or Flutter analysis gate reads `analysis_options.yaml` at its package or any ancestor folder."""
     from command_words import tool_name
     from hot_paths import SEMGREP_FOLDER
 
@@ -193,6 +203,8 @@ def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") ->
     named = {part for word in gate["command"] for part in word.split("=")}
     if gate.get("role") == "security":
         named.add(SEMGREP_FOLDER)
+        if any(name.startswith(".hooks/") for name in files):
+            named |= semgrep_verdict_files()
     return any(
         name in named
         or any(f"{name}/".startswith(f"{word}/") for word in named - {"."})

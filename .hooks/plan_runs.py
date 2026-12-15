@@ -82,7 +82,9 @@ REAL = "Real service"
 REAL_HELP = (
     "write one line under Verification: `Real service: Required — <service>: <the "
     "calls that will run>`, `Real service: Passed — <service>: <what ran and what "
-    "the service returned>` or `Real service: N/A — <reason that the change calls "
+    "the service returned>` (first run the calls through `python3 .hooks/hard-eng.py "
+    "real-service --plan <plan> --target <test project> -- <command>`, which records "
+    "the run), or `Real service: N/A — <reason that the change calls "
     "no outside service>`. With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
@@ -534,6 +536,30 @@ def ready_gaps(path: Path, status: str, stage: str) -> str:
     sections, errors = plans._parse_sections(content)
     errors += active_plan_errors(path, content, sections, "Ready", changed=True)
     return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
+
+
+def refuse_stage(
+    root: Path,
+    path: Path,
+    status: str,
+    statuses: dict[Path, str],
+    stage: str,
+    *,
+    reached: bool,
+    typed: bool,
+    explicit_stage: bool,
+    asks_size: bool,
+) -> None:
+    from plan_parent import may_ride_along
+
+    # A Draft plan claims no implementation, and a Ready parent holds the open steps; both may ride along with finished work.
+    if reached and may_ride_along(root, path, status, statuses, stage):
+        return
+    steps = {"Draft": plans.DRAFT_STEP, "Ready": f". {plans.BUILD_STEP}" * typed}
+    step = steps[status] if stage == "Complete" and not explicit_stage else ""
+    raise ValueError(
+        f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{plans.OTHER_PLAN * asks_size}"
+    )
 
 
 def cited_run_errors(path: Path, verification: str) -> list[str]:

@@ -1,7 +1,6 @@
 """Configure repository MCP servers without guessing service targets."""
 
 import json
-import math
 import os
 import re
 import subprocess
@@ -498,12 +497,6 @@ def retired_settings(settings: Path) -> str | None:
     )
 
 
-def codex_table(server: str, settings: JsonObject) -> str:
-    return f'\n[mcp_servers."{server}"]\n' + "".join(
-        f"{key} = {json.dumps(value)}\n" for key, value in settings.items()
-    )
-
-
 def retire_codex_servers(config: str, removed: set[str]) -> str:
     expected = tomllib.loads(config)
     for name in removed:
@@ -546,7 +539,13 @@ def approve_claude_servers(
         raise TypeError(
             f"Conflicting setting enabledMcpjsonServers in {name}; expected a list"
         )
-    missing = [server for server in servers if server not in approved]
+    denied = settings.get("disabledMcpjsonServers", [])
+    denied_set = set(denied) if isinstance(denied, list) else set()
+    missing = [
+        server
+        for server in servers
+        if server not in approved and server not in denied_set
+    ]
     if missing:
         approved.extend(missing)
         changes[name] = json_file(root, settings)
@@ -648,13 +647,24 @@ def configure_mcp(
     }
     for name in removed:
         del existing[name]
-    for plugin in sorted(detected.keys() - existing.keys()):
-        settings = detected[plugin]
-        existing[plugin] = (
-            {"type": "http", **settings} if "url" in settings else settings
-        )
+    from agy_plugins import is_git_ignored, is_symlink_destination
+
+    claude_ignored = is_git_ignored(root, ".mcp.json")
+    claude_writable = not claude_ignored and not is_symlink_destination(
+        root, ".mcp.json"
+    )
+    codex_ignored = is_git_ignored(root, ".codex/config.toml")
+    codex_writable = not codex_ignored and not is_symlink_destination(
+        root, ".codex/config.toml"
+    )
+    if claude_writable:
+        for plugin in sorted(detected.keys() - existing.keys()):
+            settings = detected[plugin]
+            existing[plugin] = (
+                {"type": "http", **settings} if "url" in settings else settings
+            )
     retired = retired_integration_files(root)
-    if json.dumps(current) != before:
+    if claude_writable and json.dumps(current) != before:
         if current == {"mcpServers": {}}:
             if target.exists():
                 retired.append(".mcp.json")
@@ -668,183 +678,54 @@ def configure_mcp(
     retire_claude_integrations(settings, removed)
     if settings != json.loads(text):
         changes[settings_name] = json_file(root, settings)
-    approve_claude_servers(root, changes, sorted(detected.keys() & existing.keys()))
-    codex_retired, codex_config = configure_codex_mcp(root, changes, detected)
+    codex_retired, codex_config = configure_codex_mcp(
+        root, changes, detected, codex_writable
+    )
     agy_retired = configure_agy_mcp(
-        root, changes, detected, existing, codex_config, pending
+        root,
+        changes,
+        detected,
+        existing,
+        codex_config,
+        pending,
+        claude_ignored,
+        codex_ignored,
     )
-    retired += (
-        codex_retired + agy_retired + retire_copilot_mcp(root, existing, codex_config)
+    from mcp_sync import mirror_peer_mcp_configs
+
+    parsed_codex: object = (
+        tomllib.loads(codex_config).get("mcp_servers") if codex_config else None
     )
+    codex_config, mirrored_claude = mirror_peer_mcp_configs(
+        root,
+        changes,
+        detected.keys() | pending,
+        dict(existing),
+        parsed_codex if isinstance(parsed_codex, dict) else {},
+        current,
+        existing,
+        codex_config,
+        (claude_ignored, claude_writable),
+        (codex_ignored, codex_writable),
+    )
+    approve_claude_servers(
+        root, changes, sorted((detected.keys() | mirrored_claude) & existing.keys())
+    )
+    retired = [
+        name
+        for name in (
+            *retired,
+            *codex_retired,
+            *agy_retired,
+            *retire_copilot_mcp(root, existing, codex_config),
+        )
+        if name not in changes
+    ]
     if any(not contained(root, root / name) for name in retired):
         raise ValueError(
             "Retired files are reached through a linked directory; preserve the shared targets before setup"
         )
     return retired
-
-
-def _nonempty_str(value: JsonValue) -> str | None:
-    return value if isinstance(value, str) and value.strip() else None
-
-
-def _string_list(value: JsonValue) -> list[JsonValue] | None:
-    if (
-        isinstance(value, list)
-        and value
-        and all(isinstance(item, str) for item in value)
-    ):
-        return list(value)
-    return None
-
-
-def _string_dict(value: JsonValue) -> JsonObject | None:
-    if (
-        isinstance(value, dict)
-        and value
-        and all(isinstance(item, str) for item in value.values())
-    ):
-        return dict(value)
-    return None
-
-
-def _timeout_seconds(value: JsonValue) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if not math.isfinite(value) or value <= 0:
-        return None
-    return value if isinstance(value, int) else math.ceil(value)
-
-
-def _copy_stdio_fields(source: JsonObject, target: JsonObject) -> None:
-    if (args := _string_list(source.get("args"))) is not None:
-        target["args"] = args
-    if (env := _string_dict(source.get("env"))) is not None:
-        target["env"] = env
-    if (cwd := _nonempty_str(source.get("cwd"))) is not None:
-        target["cwd"] = cwd
-
-
-def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
-    if isinstance(disabled := source.get("disabled"), bool):
-        target["disabled"] = disabled
-    for key in ("disabledTools", "enabledTools"):
-        if (items := _string_list(source.get(key))) is not None:
-            target[key] = items
-    if (timeout := _timeout_seconds(source.get("timeoutSeconds"))) is not None:
-        target["timeoutSeconds"] = timeout
-    if isinstance(tools := source.get("tools"), dict) and tools:
-        target["tools"] = dict(tools)
-
-
-def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
-    mirrored: JsonObject = {"command": command}
-    _copy_stdio_fields(settings, mirrored)
-    _copy_agy_common_fields(settings, mirrored)
-    return mirrored
-
-
-def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
-    if settings.get("headersHelper"):
-        return None
-    mirrored: JsonObject = {"url": url}
-    if (headers := _string_dict(settings.get("headers"))) is not None:
-        mirrored["headers"] = headers
-    _copy_agy_common_fields(settings, mirrored)
-    if (auth := _nonempty_str(settings.get("authProviderType"))) is not None:
-        mirrored["authProviderType"] = auth
-    if isinstance(oauth := settings.get("oauth"), dict) and oauth:
-        mirrored["oauth"] = dict(oauth)
-    return mirrored
-
-
-def _agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
-    if not isinstance(settings, dict) or settings.get("enabledTools") == []:
-        return None
-    transport = settings.get("type")
-    if transport not in (None, "stdio", "http"):
-        return None
-    command = _nonempty_str(settings.get("command"))
-    url = _nonempty_str(settings.get("url")) or _nonempty_str(settings.get("serverUrl"))
-    if transport is None and command and url:
-        return None
-    if command and transport in (None, "stdio"):
-        return _agy_stdio_from_claude(settings, command)
-    if url and transport in (None, "http"):
-        return _agy_http_from_claude(settings, url)
-    return None
-
-
-def _merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
-    if not isinstance(codex, dict):
-        return
-    if "enabledTools" not in target and codex.get("enabled_tools") == []:
-        target["disabled"] = True
-    for codex_key, agy_key in (
-        ("disabled_tools", "disabledTools"),
-        ("enabled_tools", "enabledTools"),
-    ):
-        if (
-            agy_key not in target
-            and (items := _string_list(codex.get(codex_key))) is not None
-        ):
-            target[agy_key] = items
-
-
-CODEX_DEFAULT_STARTUP_TIMEOUT = 10
-CODEX_DEFAULT_TOOL_TIMEOUT = 60
-
-
-def _codex_timeout(settings: JsonObject) -> int | None:
-    tool = _timeout_seconds(settings.get("tool_timeout_sec"))
-    startup = _timeout_seconds(settings.get("startup_timeout_sec"))
-    if tool is None and startup is None:
-        return None
-    return max(
-        tool if tool is not None else CODEX_DEFAULT_TOOL_TIMEOUT,
-        startup if startup is not None else CODEX_DEFAULT_STARTUP_TIMEOUT,
-    )
-
-
-def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
-    if (
-        settings.get("bearer_token_env_var")
-        or settings.get("env_http_headers")
-        or settings.get("http_headers_helper")
-    ):
-        return None
-    mirrored: JsonObject = {"url": url}
-    if (headers := _string_dict(settings.get("http_headers"))) is not None:
-        mirrored["headers"] = headers
-    return mirrored
-
-
-def _agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
-    if (
-        not isinstance(settings, dict)
-        or settings.get("enabled_tools") == []
-        or settings.get("environment_id") not in (None, "", "local")
-    ):
-        return None
-    command = _nonempty_str(settings.get("command"))
-    url = _nonempty_str(settings.get("url"))
-    if command and url:
-        return None
-    if command:
-        stdio: JsonObject = {"command": command}
-        _copy_stdio_fields(settings, stdio)
-        mirrored: JsonObject | None = stdio
-    elif url:
-        mirrored = _agy_http_from_codex(settings, url)
-    else:
-        return None
-    if mirrored is None:
-        return None
-    if settings.get("enabled") is False:
-        mirrored["disabled"] = True
-    _merge_codex_tool_filters(mirrored, settings)
-    if (timeout := _codex_timeout(settings)) is not None:
-        mirrored["timeoutSeconds"] = timeout
-    return mirrored
 
 
 def _mirror_agy_servers(
@@ -853,6 +734,12 @@ def _mirror_agy_servers(
     claude_servers: JsonObject,
     codex_servers: JsonObject,
 ) -> None:
+    from agy_plugins import (
+        agy_server_from_claude,
+        agy_server_from_codex,
+        merge_codex_tool_filters,
+    )
+    from mcp_sync import entries_disagree
     from supabase_setup import reject_unsafe_supabase_mcp as check_sb
 
     sb = "supabase" in covered
@@ -862,12 +749,17 @@ def _mirror_agy_servers(
         settings = claude_servers[server]
         if retired_server(server, settings):
             continue
-        mirrored = _agy_server_from_claude(settings)
+        mirrored = agy_server_from_claude(settings)
         if mirrored is None:
             continue
         codex_entry = codex_servers.get(server)
         if codex_entry is not None and not retired_server(server, codex_entry):
-            _merge_codex_tool_filters(mirrored, codex_entry)
+            if (
+                entries_disagree(settings, codex_entry)
+                and agy_server_from_codex(codex_entry) is not None
+            ):
+                continue
+            merge_codex_tool_filters(mirrored, codex_entry)
         existing[server] = mirrored
     for server in sorted(
         codex_servers.keys() - existing.keys() - covered - claude_servers.keys()
@@ -875,7 +767,7 @@ def _mirror_agy_servers(
         settings = codex_servers[server]
         if retired_server(server, settings):
             continue
-        mirrored = _agy_server_from_codex(settings)
+        mirrored = agy_server_from_codex(settings)
         if mirrored is not None:
             existing[server] = mirrored
 
@@ -886,7 +778,9 @@ def configure_agy_mcp(
     detected: dict[str, JsonObject],
     claude_servers: JsonObject,
     codex_config: str,
-    pending: set[str] | None = None,
+    pending: set[str] | None,
+    claude_ignored: bool,
+    codex_ignored: bool,
 ) -> list[str]:
     name = ".agents/mcp_config.json"
     target = root / name
@@ -899,23 +793,26 @@ def configure_agy_mcp(
         key for key, settings in existing.items() if retired_server(key, settings)
     }:
         del existing[server]
-    from agy_plugins import is_git_ignored, sync_agy_plugins
+    from agy_plugins import is_git_ignored, is_symlink_destination, sync_agy_plugins
 
-    parsed_codex = (
-        tomllib.loads(codex_config).get("mcp_servers", {}) if codex_config else {}
+    parsed_codex: object = (
+        tomllib.loads(codex_config).get("mcp_servers") if codex_config else None
     )
     codex_servers: JsonObject = parsed_codex if isinstance(parsed_codex, dict) else {}
-    mirrored_claude = (
-        {} if claude_servers and is_git_ignored(root, ".mcp.json") else claude_servers
-    )
-    mirrored_codex = (
-        {}
-        if codex_servers and is_git_ignored(root, ".codex/config.toml")
-        else codex_servers
-    )
+    mirrored_claude = {} if claude_ignored else claude_servers
+    mirrored_codex = {} if codex_ignored else codex_servers
+    agy_ignored = is_git_ignored(root, name)
     plugin_retired, plugin_covered = sync_agy_plugins(
-        root, changes, detected, mirrored_claude, mirrored_codex
+        root,
+        changes,
+        detected,
+        mirrored_claude,
+        mirrored_codex,
+        pending or set(),
+        set() if agy_ignored else set(existing),
     )
+    if agy_ignored or is_symlink_destination(root, name):
+        return plugin_retired
     for plugin in sorted(detected.keys() - existing.keys() - plugin_covered):
         existing[plugin] = detected[plugin]
     _mirror_agy_servers(
@@ -933,8 +830,13 @@ def configure_agy_mcp(
 
 
 def configure_codex_mcp(
-    root: Path, changes: dict[str, str], detected: dict[str, JsonObject]
+    root: Path,
+    changes: dict[str, str],
+    detected: dict[str, JsonObject],
+    codex_writable: bool,
 ) -> tuple[list[str], str]:
+    from mcp_sync import append_codex_table
+
     retired: list[str] = []
     target = root / ".codex/config.toml"
     original = target.read_text() if target.exists() else ""
@@ -945,10 +847,11 @@ def configure_codex_mcp(
         name for name, settings in configured.items() if retired_server(name, settings)
     }
     codex_config = retire_codex_servers(original, removed)
-    for plugin, settings in detected.items():
-        if plugin not in configured:
-            codex_config += codex_table(plugin, settings)
-    if codex_config != original:
+    if codex_writable:
+        for plugin, settings in detected.items():
+            if plugin not in configured:
+                codex_config = append_codex_table(codex_config, plugin, settings)
+    if codex_writable and codex_config != original:
         if not codex_config.strip():
             retired.append(".codex/config.toml")
         else:

@@ -67,6 +67,94 @@ def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> N
     )
 
 
+@pytest.mark.parametrize(
+    "guide",
+    [
+        "ui-behaviors/drag.md",
+        "ui-behaviors/sortable-table.md",
+        "ui-behaviors/drag-and-drop.md",
+        "visual-design/apply-webgl-shaders.md",
+        "built-in-ai/summarizer.md",
+    ],
+)
+def test_reading_one_embedded_guide_records_only_that_guide(guide: str) -> None:
+    rel = f".agents/skills/e2e/references/official/modern-web-guidance/{guide}"
+    text = (SOURCE / rel).read_text()
+    assert rule_files_read(returned(rel, text), SOURCE) == [rel]
+
+
+def test_context_lines_and_identical_twin_guides_attribute_only_their_source() -> None:
+    drag = (
+        ".agents/skills/e2e/references/official/modern-web-guidance"
+        "/ui-behaviors/drag-and-drop.md"
+    )
+    drag_lines = (SOURCE / drag).read_text().splitlines()
+    start = next(
+        i for i, line in enumerate(drag_lines) if line.startswith("## Support keyboard")
+    )
+    rg_context = "\n".join(
+        f"{start + 1 + offset}{':' if offset == 0 else '-'}{line}"
+        for offset, line in enumerate(drag_lines[start : start + 21])
+    )
+    assert rule_files_read(
+        [
+            Action(
+                "command",
+                f"rg -n -A 20 '^## Support keyboard' {drag}",
+                True,
+                "",
+                rg_context,
+            )
+        ],
+        SOURCE,
+    ) == [drag]
+
+    lm = (
+        ".agents/skills/e2e/references/official/modern-web-guidance"
+        "/built-in-ai/language-model.md"
+    )
+    lm_text = (SOURCE / lm).read_text()
+    assert rule_files_read(
+        [Action("reference", str(SOURCE / lm), True, "", lm_text)], SOURCE
+    ) == [lm]
+    twin = lm.replace("language-model", "prompt-api")
+    for read in (
+        "cat language-m*.md",
+        f"cat {lm}",
+        f"sed -n '1,400p' {SOURCE / lm} {twin}",
+        f"wc -l {twin}; cat {lm}",
+        f"rg -n -A 10 '^## |\\.md' {lm}",
+        "rg -n --no-filename -g '!prompt-api.md' Gemini .",
+    ):
+        assert (
+            rule_files_read([Action("command", read, True, "", lm_text)], SOURCE) == []
+        )
+    prefixed = "\n".join(
+        f"built-in-ai/language-model.md-{n}-{line}"
+        for n, line in enumerate(lm_text.splitlines()[:25], 1)
+    )
+    for read in (
+        "rg -n -g '!prompt-api.md' -A 20 Gemini .",
+        f"wc -l {twin}; rg -n -H -A 10 Gemini {lm}",
+    ):
+        assert rule_files_read(
+            [Action("command", read, True, "", prefixed)], SOURCE
+        ) == [lm]
+    other = lm.replace("language-model", "language-detection")
+    assert rule_files_read(
+        [
+            Action(
+                "command",
+                f"sed -n '1,400p' {lm}; sed -n '1,400p' {other}",
+                True,
+                "",
+                lm_text + (SOURCE / other).read_text(),
+            )
+        ],
+        SOURCE,
+    ) == [other]
+
+
 @pytest.mark.parametrize("returns", ["nothing", "a cut sentence", "the sentence"])
 def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     tmp_path: Path, returns: str

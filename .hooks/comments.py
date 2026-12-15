@@ -23,6 +23,7 @@ from source_scan import (
     SLASH,
     comment_spans,
     literal_free_lines,
+    shell_code,
     string_end,
 )
 from workflow_blocking import hard_eng_workflow, workflow_hits
@@ -149,29 +150,12 @@ def slash_comment_lines(
     return found
 
 
-def shell_code(line: str, quote: str | None) -> tuple[str, set[int], str | None]:
-    """The line before any comment, its quoted positions and the quote still open."""
-    code, quoted, escaped = "", set(), False
-    for character in line:
-        if quote is None and character == "#" and (not code or code[-1].isspace()):
-            break
-        if escaped:
-            escaped = False
-        elif character == "\\" and quote != "'":
-            escaped = True
-        elif character in "\"'" and quote in {None, character}:
-            quote = None if quote else character
-        if quote is not None:
-            quoted.add(len(code))
-        code += character
-    return code, quoted, quote
-
-
 def hash_comment_lines(lines: list[str], trailing: bool = False) -> dict[int, str]:
     """Full-line `#` comments outside shell strings and heredocs; trailing adds comments after a command."""
     found: dict[int, str] = {}
     heredocs: list[tuple[str, bool]] = []
     quote: str | None = None
+    subshells: list[str | None] = []
     for number, line in enumerate(lines, 1):
         if heredocs:
             delimiter, tabs = heredocs[0]
@@ -181,7 +165,7 @@ def hash_comment_lines(lines: list[str], trailing: bool = False) -> dict[int, st
         if quote is None and line.lstrip().startswith("#"):
             found[number] = line
             continue
-        code, quoted, quote = shell_code(line, quote)
+        code, quoted, quote = shell_code(line, quote, subshells)
         if trailing and len(code) < len(line):
             found[number] = line[len(code) :]
         quoted |= {i for m in ARITHMETIC.finditer(code) for i in range(*m.span())}
@@ -916,6 +900,7 @@ def validate_suppressions(
     gone: dict[str, str] = {}
     try:
         point, empty = diff_base(root, base or default_branch_point(root) or "HEAD")
+        diff_point = point
         added, removed = diff_lines(root, point, joins, files, gone)
     except subprocess.CalledProcessError as error:
         raise ValueError(
@@ -955,7 +940,8 @@ def validate_suppressions(
     if full:
         from whole_project import whole_blocks
 
-        refusals += whole_blocks(root, changed, added, point)
+        renames = {new: old for old, new in gone.items() if new}
+        refusals += whole_blocks(root, changed, added, diff_point, removed, renames)
     if refusals and not full:
         from debt import RuleFindings
 

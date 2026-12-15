@@ -3,14 +3,16 @@
 import os
 import shutil
 import sys
+from functools import partial
 from pathlib import Path
+from types import ModuleType
 
 import backend_queries
 import env_config
 import generated_marks
 import pytest
-from conftest import commit, git, init
-from gate_config import listed_names, regular_files, validate_file_sizes
+from conftest import commit, copy_product_docs, count_hook_calls, git, init
+from gate_config import listed_names, load_groups, regular_files, validate_file_sizes
 from generated_marks import ONE_COMMIT
 
 OPENED: list[str] = []
@@ -85,6 +87,15 @@ def opened_sources(root: Path) -> list[str]:
 
 def store_of(root: Path) -> Path:
     return root / ".git/hard-eng/line-counts"
+
+
+@pytest.mark.parametrize("odd", ["plain.py", "with\ttab.py"])
+def test_the_listing_keeps_each_path_and_clean_blob(odd: str) -> None:
+    sha = "a" * 40
+    listed = f"H 100644 {sha} 0\t{odd}\0M 100644 {sha} 0\tedited.py\0? new.txt\0"
+
+    assert generated_marks.listed_paths(listed) == {odd, "edited.py", "new.txt"}
+    assert generated_marks.clean_blobs(listed) == {odd: sha}
 
 
 def test_an_unchanged_tree_opens_no_sized_source_on_the_second_run(
@@ -309,3 +320,61 @@ def test_an_install_lists_no_hooks_or_installed_skill_file(
     every = set(listed_names(root))
     assert set(regular_files(root)[1]) == (own if installed else every)
     assert set(regular_files(root, listed_names(root))[1]) == every
+
+
+def unrecorded_project(
+    installer: ModuleType, root: Path, long_file: str | None = None
+) -> Path:
+    init(root)
+    (root / "calc.py").write_text("value = 1\n")
+    if long_file:
+        (root / long_file).parent.mkdir(parents=True)
+        (root / long_file).write_text("value = 1\n" * 1001)
+    commit(root, "Add the code")
+    installer.install(root)
+    (root / ".hooks/hard-eng-source.json").unlink()
+    copy_product_docs(root)
+    commit(root, "Add the product documents")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("code", "record"),
+    [
+        ("docs/references/official/big.py", ""),
+        (".agents/skills/deploy/references/official/tools/big.py", ""),
+        (".agents/skills/deploy/references/official/big.py", "kept"),
+        (".agents/skills/deploy/references/official/tools/big.py", "deleted"),
+    ],
+)
+def test_a_project_file_in_a_folder_named_official_keeps_its_checks(
+    installer: ModuleType, tmp_path: Path, code: str, record: str
+) -> None:
+    root = unrecorded_project(installer, tmp_path / "project", code)
+    if record:
+        source = (root / code).parent / "SOURCE.json"
+        source.write_text("{}\n")
+        commit(root, "Add a source record")
+        if record == "deleted":
+            source.unlink()
+
+    with pytest.raises(ValueError, match="HE-FILE-LENGTH") as refused:
+        load_groups(root, starting=True)
+    assert f"{code}: 1001 lines" in str(refused.value)
+
+
+def test_a_config_load_with_no_install_record_walks_no_official_copy(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    root = unrecorded_project(installer, tmp_path / "project")
+    load = partial(load_groups, root, starting=True)
+    copy = root / ".agents/skills/e2e/references/official/demo"
+    copy.mkdir(parents=True)
+    (copy / "SOURCE.json").write_text("{}\n")
+    (copy / "guide-0.md").write_text("# Guide 0\n")
+    commit(root, "Add an official copy")
+    before = count_hook_calls(load)
+    for number in range(1, 50):
+        (copy / f"guide-{number}.md").write_text(f"# Guide {number}\n")
+    commit(root, "Add more official guides")
+    assert count_hook_calls(load) == before

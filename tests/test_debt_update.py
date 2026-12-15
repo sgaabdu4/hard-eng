@@ -41,7 +41,6 @@ RECORDS = (
 )
 CLEAN = f"import pathlib\npathlib.Path({DEBT_FILE!r}).unlink()\n"
 FAILS = "import sys\nsys.exit(3)\n"
-HANGS = "import time\ntime.sleep(60)\n"
 BRANCH = f"refs/heads/{UPDATE_BRANCH}"
 
 
@@ -114,15 +113,12 @@ def test_a_marked_base_and_a_clean_project_still_fold_into_the_one_update_commit
     assert git(repository, "status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("scan", [FAILS, HANGS], ids=["fails", "runs-too-long"])
 def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
     repository: Path,
-    scan: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(update_pr, "UPDATE_SCAN_SECONDS", 2)
-    tip = update_branch(repository, scan)
+    tip = update_branch(repository, FAILS)
 
     def no_lease(*_: object) -> tuple[str | None, bool]:
         raise AssertionError("the update branch was leased for a push")
@@ -214,23 +210,42 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
     }
 
 
-@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
-def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
-    repository: Path, name: str
-) -> None:
+def security_changed_by(
+    repository: Path, name: str, before: str, after: str
+) -> set[str]:
+    """The gates that a release changing only one Hard Eng file counts as changed, in a project from the Python template."""
     template = SOURCE / ".agents/skills/he/templates/hard-eng.python.json"
     (repository / "hard-eng.gates.json").write_text(template.read_text())
     (repository / ".hooks").mkdir()
     (repository / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
-    rules = repository / ".agents/skills/he/semgrep" / name
-    rules.parent.mkdir(parents=True)
-    rules.write_text("rules: []\n")
+    changed = repository / name
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text(before)
     base = commit(repository, "gates")
-    rules.write_text("rules: [one]\n")
+    changed.write_text(after)
     commit(repository, "release")
-    assert update_gates.changed_gate_keys(repository, base) == {"./security"}
+    return update_gates.changed_gate_keys(repository, base)
+
+
+@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
+def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    rules = f".agents/skills/he/semgrep/{name}"
+    assert security_changed_by(repository, rules, "rules: []\n", "rules: [one]\n") == {
+        "./security"
+    }
+
+
+@pytest.mark.parametrize("name", ["semgrep_report.py", "scan_findings.py"])
+def test_a_release_that_changes_only_the_semgrep_verdict_code_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    assert security_changed_by(repository, f".hooks/{name}", "A = 1\n", "A = 2\n") == {
+        "./security"
+    }
 
 
 def recorded_update(

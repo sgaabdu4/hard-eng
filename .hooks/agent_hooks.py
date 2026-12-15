@@ -14,7 +14,13 @@ from pathlib import Path
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from hook_launchers import project_hook
-from project_files import GIT_LISTING, PROBLEMS_HEADER, keeping, problem_note
+from project_files import (
+    GIT_LISTING,
+    NIGHTLY_UNCONFIGURED,
+    PROBLEMS_HEADER,
+    keeping,
+    problem_note,
+)
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
 CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
@@ -458,6 +464,7 @@ def gate_status(root: Path) -> str:
     """Say whether `check` can start, so an install never looks active while broken."""
     from gate_config import SOURCE_FILE, load_groups
 
+    failures = (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
     try:
         load_groups(root, starting=True)
         status = "Gates: ok."
@@ -465,16 +472,14 @@ def gate_status(root: Path) -> str:
         if error.name != "yaml":
             raise
         status = "Gates: not checked at session start — this python3 has no PyYAML; `check` installs it and runs them."
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        subprocess.SubprocessError,
-    ) as error:
+    except failures as error:
         first, _, rest = str(error).strip().partition("\n")
         more = " (`python3 .hooks/hard-eng.py check` prints the rest)" if rest else ""
         status = "Gates: not runnable — " + " ".join(first.split()) + more
+    if NIGHTLY_UNCONFIGURED[0] is not root and "not runnable" not in status:
+        from project_files import nightly_status
+
+        status += nightly_status(root)
     try:
         pending: list[str] = [
             line[3:]

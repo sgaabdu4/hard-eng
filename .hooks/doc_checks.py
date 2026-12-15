@@ -7,7 +7,7 @@ import re
 import subprocess
 from bisect import bisect_left
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from gate_config import SOURCE_FILE
@@ -22,10 +22,10 @@ from rule_files import (
 )
 
 DOC_HEADER = (
-    "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
-    "removed, names only package scripts and make targets that exist and keeps no starter "
-    "README text: fix the doc at the cause, so repair the link, name, command or text, or "
-    "delete the line; never suppress it."
+    "HE-LIVING-DOCS: A core doc links only files that exist, names no file, symbol, flag "
+    "or config key that this branch removed, names only package scripts, make targets and "
+    "Hard Eng commands that exist and keeps no starter README text: fix the doc at the "
+    "cause, so repair the link, name, command or text, or delete the line; never suppress it."
 )
 CORE_NAMES = frozenset(
     {
@@ -54,6 +54,29 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 # `yarn run` and `bun run` also start a package program, whose name no tracked file holds.
 RUNNERS = frozenset({"npm", "pnpm"})
+DIRECT_HARD_ENG_COMMANDS = frozenset(
+    {"check", "fold", "impact", "look", "mistakes", "problem", "session", "stop"}
+)
+UV_VALUE_FLAGS = frozenset(
+    {
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--python",
+        "-p",
+        "--directory",
+        "--project",
+        "--package",
+        "--group",
+        "--extra",
+        "--env-file",
+        "--cache-dir",
+        "--index-url",
+        "--upgrade-package",
+        "--refresh-package",
+    }
+)
+PYTHON_VALUE_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
 MAKEFILES = frozenset({"Makefile", "makefile", "GNUmakefile"})
 INCLUDES = (["include"], ["-include"], ["sinclude"])
 BUILT_IN = frozenset({("npm run", "env")})
@@ -236,6 +259,11 @@ def shown_text(text: str) -> str:
     return HTML_COMMENT.sub(lambda hidden: "\n" * hidden.group().count("\n"), text)
 
 
+def doc_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Every visible line of a core doc, including fenced examples, with HTML comments hidden and line numbers kept."""
+    yield from enumerate(shown_text(text).splitlines(), 1)
+
+
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
@@ -399,13 +427,24 @@ def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> li
 
 
 def doc_hits(
-    root: Path, names: list[str], texts: dict[str, str], changed: set[str] | None
+    root: Path,
+    names: list[str],
+    texts: dict[str, str],
+    changed: set[str] | None,
+    removed: dict[str, list[tuple[int, str]]] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
+    symbol_hits: list[str] = []
+    if removed and docs:
+        from doc_symbols import removed_symbol_hits
+
+        symbol_hits = removed_symbol_hits(texts, docs, removed, renames)
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
+        *symbol_hits,
         *starter_hits(names, texts, docs),
         *script_hits(texts, docs),
     ]
@@ -442,14 +481,55 @@ def _before_comment(span: str) -> str:
     return span
 
 
+def hard_eng_commands() -> frozenset[str]:
+    """Every valid subcommand of `.hooks/hard-eng.py`, derived from the parser builders plus early-dispatch entries."""
+    import argparse
+
+    from browser import add_browser_command
+    from ci_jobs import add_text_commands
+    from deliver import DELIVER_COMMANDS, add_deliver_commands
+
+    subparsers = argparse.ArgumentParser().add_subparsers(dest="command")
+    add_deliver_commands(subparsers.add_parser)
+    add_text_commands(subparsers.add_parser)
+    add_browser_command(subparsers.add_parser)
+    return DIRECT_HARD_ENG_COMMANDS | DELIVER_COMMANDS | frozenset(subparsers.choices)
+
+
+def _skip_flags(words: list[str], index: int, value_flags: frozenset[str]) -> int:
+    while index < len(words) and words[index].startswith("-"):
+        flag = words[index]
+        index += 1
+        if flag == "--":
+            break
+        if flag in value_flags and "=" not in flag and index < len(words):
+            index += 1
+    return index
+
+
+def _hard_eng_arg(words: list[str]) -> list[str]:
+    if not words:
+        return []
+    index = _skip_flags(words, 2, UV_VALUE_FLAGS) if words[:2] == ["uv", "run"] else 0
+    if index < len(words) and PurePosixPath(words[index]).name.startswith("python"):
+        index = _skip_flags(words, index + 1, PYTHON_VALUE_FLAGS)
+    if index < len(words) and (
+        words[index] == "hard-eng.py" or words[index].endswith("/hard-eng.py")
+    ):
+        return words[index + 1 : index + 2]
+    return []
+
+
 def named_commands(span: str) -> list[tuple[str, str]]:
-    """The package scripts and make targets that one code span runs: `<tool> run <name>` and `make <target>`; a flag, a variable, a placeholder or a file path is left out."""
+    """The package scripts, make targets and Hard Eng commands that one code span runs; a flag, a variable, a placeholder or a file path is left out."""
     found: list[tuple[str, str]] = []
     for words in _commands(span):
         if words[:1] and words[0] in RUNNERS and words[1:2] == ["run"]:
             name, command = words[2:3], f"{words[0]} run"
         elif words[:1] == ["make"]:
             name, command = words[1:2], "make"
+        elif arg := _hard_eng_arg(words):
+            name, command = arg, "hard-eng.py"
         else:
             continue
         plain = name and set(name[0]) <= NAME_LETTERS and name[0][0] not in "-."
@@ -484,8 +564,19 @@ def _make_targets(text: str) -> set[str] | None:
     return targets
 
 
+def _hard_eng_hit(
+    doc: str, number: int, name: str, commands: frozenset[str]
+) -> str | None:
+    if name in commands:
+        return None
+    return (
+        f"{doc}:{number} names `hard-eng.py {name}`; "
+        f".hooks/hard-eng.py has no `{name}` command"
+    )
+
+
 def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
-    """The package scripts and make targets that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
+    """The package scripts, make targets and Hard Eng commands that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
     named = [
         (doc, number, command, name)
         for doc in docs
@@ -501,8 +592,20 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
         for name in texts
         if posixpath.basename(name) in MAKEFILES or name.endswith("package.json")
     ]
+    he_commands = (
+        hard_eng_commands()
+        if ".hooks/hard-eng.py" in texts
+        and any(command == "hard-eng.py" for _, _, command, _ in named)
+        else None
+    )
     hits = []
     for doc, number, command, name in named:
+        if command == "hard-eng.py":
+            if he_commands is not None and (
+                hit := _hard_eng_hit(doc, number, name, he_commands)
+            ):
+                hits.append(hit)
+            continue
         folder = posixpath.dirname(doc)
         files = MAKEFILES if command == "make" else frozenset({"package.json"})
         near = _reached(manifests, files, folder)
@@ -714,16 +817,28 @@ def installed_skills(texts: dict[str, str]) -> set[str]:
     )
 
 
-def skill_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
-    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+def skill_state(names: list[str], texts: dict[str, str]) -> tuple[set[str], set[str]]:
+    """The listed skill folders and, when both folders and the source record exist, the installed skill names."""
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
         if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
     }
     if not folders or SOURCE_FILE not in texts:
+        return folders, set()
+    return folders, installed_skills(texts)
+
+
+def skill_hits(
+    root: Path,
+    names: list[str],
+    texts: dict[str, str],
+    folders: set[str],
+    installed: set[str],
+) -> list[str]:
+    """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
+    if not folders or SOURCE_FILE not in texts:
         return []
-    installed = installed_skills(texts)
     own = sorted(
         name
         for name in folders

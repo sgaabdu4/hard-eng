@@ -1,7 +1,8 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
+import sys
 import time
-from argparse import ArgumentParser, Namespace
+from argparse import REMAINDER, ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,6 +19,7 @@ DELIVER_COMMANDS = frozenset(
         "ci-usage",
         "hot-paths",
         "live-change",
+        "real-service",
         "tool-pins",
         "shard-times",
         "pr-text",
@@ -25,8 +27,37 @@ DELIVER_COMMANDS = frozenset(
         "ui-library",
         "e2e-cleanup",
         "e2e-tag",
+        "nightly-e2e",
     }
 )
+
+
+def add_nightly_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    nightly = add_parser(
+        "nightly-e2e",
+        help="Render or validate the opt-in nightly E2E workflow, check CORS on error responses, or file deduplicated issues",
+    )
+    nightly.add_argument(
+        "action",
+        choices=("render-workflow", "validate-workflow", "cors-check", "file-issues"),
+    )
+    nightly.add_argument(
+        "--write", action="store_true", help="Write the rendered workflow file"
+    )
+    nightly.add_argument(
+        "--findings",
+        nargs="+",
+        type=Path,
+        help="Findings JSON file(s) to filter and file",
+    )
+    nightly.add_argument(
+        "--responses",
+        type=Path,
+        help="Recorded HTTP responses JSON for offline CORS error checks",
+    )
+    nightly.add_argument("--url", help="Target URL for cors-check")
+    nightly.add_argument("--origin", help="Request Origin header for cors-check")
+    nightly.add_argument("--out", type=Path, help="Write JSON findings report here")
 
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
@@ -128,9 +159,27 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     )
     changing.add_argument("--key", help="Row ID field; defaults to $id, else id")
     changing.add_argument("--yes", action="store_true", help="Apply after the dry run")
+    # Built only when named, so the hook and CI paths that build these parsers do no added work.
+    if sys.argv[1:2] in (["real-service"], ["-h"], ["--help"]):
+        service = add_parser(
+            "real-service",
+            help="Run the changed calls one time against a test project; a run that exits 0 is recorded for the plan's Real service: Passed line",
+        )
+        service.add_argument(
+            "--plan", required=True, help="The plan that the run proves"
+        )
+        service.add_argument(
+            "--target",
+            required=True,
+            help="A test project file in environments/, without .json; with none, the approved test account",
+        )
+        service.add_argument(
+            "words", nargs=REMAINDER, help="After --: the command to run"
+        )
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
+    add_nightly_command(add_parser)
     shipping = add_parser(
         "ship", help="Verify PR delivery or perform guarded shipping actions"
     )
@@ -197,10 +246,18 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from live_change import live_change_command
 
         return live_change_command(args)
+    if args.command == "real-service":
+        from real_service import command
+
+        return command(args)
     if args.command == "local-stack":
         from local_stack_setup import local_stack_command
 
         return local_stack_command(root, args.action, args.base, args.supabase_status)
+    if args.command == "nightly-e2e":
+        from nightly_e2e_workflow import run_nightly_command
+
+        return run_nightly_command(root, args)
     return None
 
 

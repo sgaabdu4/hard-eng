@@ -5,7 +5,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from typing import NotRequired, TypedDict, cast
+from typing import NotRequired, TypedDict
 
 from dependency_graph import (
     cycle_members,
@@ -32,6 +32,7 @@ from project_files import (
     read_project_file,
     refuse_ignored_locks,
     sized_source,
+    unofficial_names,
 )
 
 type JsonValue = (
@@ -749,9 +750,9 @@ def validate_manifest_groups(
 
 
 def has_workflows(root: Path, files: list[Path]) -> bool:
-    return any(
-        path.parent == root / ".github/workflows" and path.suffix in {".yml", ".yaml"}
-        for path in files
+    folder = root / ".github/workflows"
+    return folder.is_dir() and any(
+        path.parent == folder and path.suffix in {".yml", ".yaml"} for path in files
     )
 
 
@@ -895,8 +896,10 @@ def validate_package_services(
         require_roles(group["path"], required, roles)
 
 
-def parse_config(content: str, *, require_impact_review: bool = True) -> GateConfig:
-    config = cast(GateConfig, parse_project_text(content, "hard-eng.gates.json"))
+def parse_config(
+    content: str, *, require_impact_review: bool = True, root: Path | None = None
+) -> GateConfig:
+    config: GateConfig = parse_project_text(content, "hard-eng.gates.json", root=root)
     if (
         not isinstance(config, dict)
         or not isinstance(config.get("packages"), list)
@@ -924,12 +927,10 @@ def load_groups(
     from plans import validate_documents
 
     validate_documents(root)
-    config = parse_config(kept_text(root / "hard-eng.gates.json"))
+    config = parse_config(kept_text(root / "hard-eng.gates.json"), root=root)
     if config.get("scan_git_history", True) is not True:
         raise ValueError(
-            "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "
-            "from hard-eng.gates.json. Move each history finding to an exact line in the root "
-            ".gitleaksignore (the full check judges each line), or fix it at its cause; never suppress."
+            "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history from hard-eng.gates.json. Move each history finding to an exact line in the root .gitleaksignore (the full check judges each line), or fix it at its cause; never suppress."
         )
     if "browser" in config:
         from browser import browser_roles
@@ -942,7 +943,7 @@ def load_groups(
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
-    listed, names = regular_files(root, raw)
+    listed, names = regular_files(root, unofficial_names(root, raw))
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(

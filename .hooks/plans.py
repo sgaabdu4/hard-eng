@@ -7,8 +7,8 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
 from generated_marks import listed_with_blobs
-from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
-from project_files import GIT_LISTING, KEPT, keep
+from plan_parent import carried_by_steps, design_notice, scope_problem
+from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
@@ -775,36 +775,47 @@ def validate_plans(
         str(path.relative_to(root)) in changed for path in paths
     )
     if asks_size and plan_not_needed(root):
-        return stage
-    if not applicable and explicit_stage and not changed:
-        applicable = paths
-    if (
-        (changed != set() or explicit_stage)
-        and not applicable
-        and (asks_size or not plan_not_needed(root))
-    ):
-        raise ValueError(
-            "repository changes need an applicable PLAN.md; use the HE Plan template"
-        )
-    statuses = plan_stages(root, applicable, (changed, base or "HEAD"), asks_size)
-    reached = any(
-        STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
-    )
-    effective_stage = "Complete"
-    for path, status in statuses.items():
-        if STAGES.index(status) < STAGES.index(stage):
-            # A Draft plan claims no implementation, and a Ready parent holds the open steps; both may ride along with finished work.
-            if reached and may_ride_along(root, path, status, statuses, stage):
-                continue
-            steps = {"Draft": DRAFT_STEP, "Ready": f". {BUILD_STEP}" * typed}
-            step = steps[status] if stage == "Complete" and not explicit_stage else ""
-            from plan_runs import ready_gaps
-
+        final_stage = stage
+        del applicable[:]
+    else:
+        if not applicable and explicit_stage and not changed:
+            applicable = paths
+        if (
+            (changed != set() or explicit_stage)
+            and not applicable
+            and (asks_size or not plan_not_needed(root))
+        ):
             raise ValueError(
-                f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{OTHER_PLAN * asks_size}"
+                "repository changes need an applicable PLAN.md; use the HE Plan template"
             )
-        effective_stage = min(effective_stage, status, key=STAGES.index)
-    return stage if explicit_stage or not applicable else effective_stage
+        statuses = plan_stages(root, applicable, (changed, base or "HEAD"), asks_size)
+        reached = any(
+            STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
+        )
+        effective_stage = "Complete"
+        for path, status in statuses.items():
+            if STAGES.index(status) < STAGES.index(stage):
+                from plan_runs import refuse_stage
+
+                refuse_stage(
+                    root,
+                    path,
+                    status,
+                    statuses,
+                    stage,
+                    reached=reached,
+                    typed=typed,
+                    explicit_stage=explicit_stage,
+                    asks_size=asks_size,
+                )
+                continue
+            effective_stage = min(effective_stage, status, key=STAGES.index)
+        final_stage = stage if explicit_stage or not applicable else effective_stage
+    if NIGHTLY_UNCONFIGURED[0] is not root and (applicable or changed):
+        from project_files import check_nightly_plan
+
+        check_nightly_plan(root, applicable, base or "HEAD", final_stage, changed)
+    return final_stage
 
 
 ADR_NAME = re.compile(r"docs/adr/\d{4}-[^/]+\.md")

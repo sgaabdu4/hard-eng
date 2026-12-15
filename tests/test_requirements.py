@@ -21,7 +21,11 @@ COVERAGE = (
     "Proof: check\n"
 )
 NO_CHECK = "No check because: a check cannot tell a plain word from a hard one."
-STYLE = f"## {STYLE_ID} — Plain output\n\nReplies use plain words.\n\n{NO_CHECK}\n\nProof: guidance\n"
+EXAMPLE = "Example: a reply uses dense jargon instead of plain words."
+STYLE = (
+    f"## {STYLE_ID} — Plain output\n\nReplies use plain words.\n\n"
+    f"{NO_CHECK}\n\n{EXAMPLE}\n\nProof: guidance\n"
+)
 ENFORCER = f'raise ValueError("Coverage is too low ({COVERAGE_ID})")\n'
 PYTHON_TEST = f'def test_low_coverage_fails() -> None:\n    """{COVERAGE_ID}: low coverage fails."""\n'
 
@@ -163,7 +167,7 @@ def test_requirement_tests_name_each_covering_test(tmp_path: Path) -> None:
 
 
 def test_one_part_he_ids_are_checked(tmp_path: Path) -> None:
-    solo = f"## {HE}-SOLO — Solo\n\nOne word rule.\n\n{NO_CHECK}\n\nProof: guidance\n"
+    solo = f"## {HE}-SOLO — Solo\n\nOne word rule.\n\n{NO_CHECK}\n\n{EXAMPLE}\n\nProof: guidance\n"
     root = proven(
         tmp_path,
         registry=COVERAGE + STYLE + solo,
@@ -233,3 +237,56 @@ def test_a_guidance_rule_with_an_empty_no_check_line_fails_the_registry(
     root = proven(tmp_path, registry=COVERAGE + empty)
     with pytest.raises(ValueError, match=f"{STYLE_ID} needs a `No check because:"):
         validate_requirements(root)
+
+
+def test_a_guidance_rule_without_an_example_line_fails_the_registry(
+    tmp_path: Path,
+) -> None:
+    missing = STYLE.replace(f"{EXAMPLE}\n\n", "")
+    root = proven(tmp_path, registry=COVERAGE + missing)
+    with pytest.raises(ValueError, match=f"{STYLE_ID} needs an `Example:"):
+        validate_requirements(root)
+    empty = STYLE.replace(EXAMPLE, "Example:")
+    (root / REGISTRY).write_text(COVERAGE + empty)
+    with pytest.raises(ValueError, match=f"{STYLE_ID} needs an `Example:"):
+        validate_requirements(root)
+
+
+def test_a_rule_file_line_that_restates_a_checked_rule_fails(tmp_path: Path) -> None:
+    from rule_files import rule_file_hits
+    from whole_project import listed_names
+
+    bad = (
+        "# Rules\n\n"
+        f"- {COVERAGE_ID}: tests must cover at least seventy percent.\n"
+        f"- {COVERAGE_ID} = seventy percent coverage.\n"
+        f"- Never let package line coverage drop below seventy percent per {COVERAGE_ID}.\n"
+        f"[{COVERAGE_ID}]: Tests must cover at least seventy percent.\n"
+        f'[{COVERAGE_ID}]: .agents/skills/he/references/requirements.md#he-coverage-min "Tests must cover at least seventy percent."\n'
+        f"- {COVERAGE_ID}\n"
+        f"- Coverage → {COVERAGE_ID}.\n"
+        f"- Old findings only per {COVERAGE_ID}. Other text stays.\n"
+        f"- {STYLE_ID}: write short plain sentences with common words.\n"
+    )
+    root = proven(tmp_path, **{"AGENTS.md": bad})
+    hits = rule_file_hits(root, listed_names(root))
+    assert hits == [
+        f"AGENTS.md:3: {COVERAGE_ID} is enforced by a check; cite the ID only",
+        f"AGENTS.md:4: {COVERAGE_ID} is enforced by a check; cite the ID only",
+        f"AGENTS.md:5: {COVERAGE_ID} is enforced by a check; cite the ID only",
+        f"AGENTS.md:6: {COVERAGE_ID} is enforced by a check; cite the ID only",
+        f"AGENTS.md:7: {COVERAGE_ID} is enforced by a check; cite the ID only",
+    ]
+    managed = (
+        "<!-- hard-eng:start -->\n"
+        f"- {COVERAGE_ID}: restated inside managed block.\n"
+        "<!-- hard-eng:end -->\n\n"
+        f"- Coverage → {COVERAGE_ID}.\n"
+        f"- Coverage → [{COVERAGE_ID}][coverage].\n"
+        f"- Coverage → [{COVERAGE_ID}].\n\n"
+        "[coverage]: .agents/skills/he/references/requirements.md#he-coverage-min\n"
+        f"[{COVERAGE_ID}]: .agents/skills/he/references/requirements.md#he-coverage-min\n"
+    )
+    (root / "AGENTS.md").write_text(managed)
+    assert rule_file_hits(root, listed_names(root)) == []
+    assert rule_file_hits(SOURCE, listed_names(SOURCE)) == []

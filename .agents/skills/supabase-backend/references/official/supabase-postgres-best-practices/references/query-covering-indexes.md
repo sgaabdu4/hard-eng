@@ -39,3 +39,5 @@ select status, customer_id, total from orders where status = 'shipped';
 ```
 
 Reference: [Index-Only Scans](https://www.postgresql.org/docs/current/indexes-index-only-scans.html)
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

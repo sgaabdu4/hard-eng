@@ -1,12 +1,17 @@
 """Validate and sync Antigravity plugin MCP bundles (.agents/plugins/<name>/)."""
 
 import json
+import math
 import subprocess
 import tomllib
 from pathlib import Path
 
-from gate_config import JsonObject, json_file
+from gate_config import JsonObject, JsonValue, json_file
 from project_files import read_project_file
+
+AGY_AUTH_PROVIDER = "google_credentials"
+CODEX_DEFAULT_STARTUP_TIMEOUT = 10
+CODEX_DEFAULT_TOOL_TIMEOUT = 60
 
 AGY_PLUGIN_HEADER = (
     "Antigravity plugin MCP: Each `.agents/plugins/<name>/` bundle with "
@@ -32,7 +37,37 @@ SECRET_ENV_PARTS = (
 SECRET_HEADERS = frozenset(
     {"authorization", "x-api-key", "apikey", "x-auth-token", "cookie"}
 )
+SECRET_ENV_FINDING = "embeds secret env `"
+SECRET_HEADER_FINDING = "embeds sensitive header `"
+PLUGIN_SECRET_FINDINGS = (SECRET_ENV_FINDING, SECRET_HEADER_FINDING)
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
+
+
+def _contains_plugin_var(value: JsonValue) -> bool:
+    if isinstance(value, str):
+        return any(var in value for var in UNEXPANDED_COMMAND_VARS)
+    if isinstance(value, list):
+        return any(_contains_plugin_var(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_plugin_var(item) for item in value.values())
+    return False
+
+
+def uses_plugin_vars(settings: JsonObject) -> bool:
+    return any(
+        _contains_plugin_var(settings[key])
+        for key in (
+            "command",
+            "args",
+            "env",
+            "cwd",
+            "url",
+            "serverUrl",
+            "headers",
+            "http_headers",
+        )
+        if key in settings
+    )
 
 
 def plugin_dirs(root: Path) -> list[Path]:
@@ -97,6 +132,34 @@ def _manifest_errors(root: Path, folder: Path, has_mcp: bool) -> list[str]:
     return []
 
 
+def _is_env_ref(token: str) -> bool:
+    if not (token.startswith("${") and token.endswith("}")):
+        return False
+    inner = token[2:-1]
+    return (
+        bool(inner)
+        and inner.isascii()
+        and (inner[0].isalpha() or inner[0] == "_")
+        and all(ch.isalnum() or ch == "_" for ch in inner)
+    )
+
+
+def _is_proxy_placeholder(value: str) -> bool:
+    parts = value.strip().split()
+    if not parts or len(parts) > 2 or (len(parts) == 2 and not parts[0].isalpha()):
+        return False
+    return _is_env_ref(parts[-1])
+
+
+def _is_secret_header(key: str, value: JsonValue) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    lower = key.lower()
+    return lower in SECRET_HEADERS or (
+        lower == "proxy-authorization" and not _is_proxy_placeholder(value)
+    )
+
+
 def _secret_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
     hits: list[str] = []
     env = entry.get("env")
@@ -109,19 +172,15 @@ def _secret_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
                 and any(part in upper for part in SECRET_ENV_PARTS)
             ):
                 hits.append(
-                    f"{rel_cfg} server `{server}` embeds secret env `{key}`; load "
+                    f"{rel_cfg} server `{server}` {SECRET_ENV_FINDING}{key}`; load "
                     "secrets from a gitignored env file inside a repository launcher"
                 )
     headers = entry.get("headers")
     if isinstance(headers, dict):
         for key, value in sorted(headers.items()):
-            if (
-                key.lower() in SECRET_HEADERS
-                and isinstance(value, str)
-                and value.strip()
-            ):
+            if _is_secret_header(key, value):
                 hits.append(
-                    f"{rel_cfg} server `{server}` embeds sensitive header `{key}`; "
+                    f"{rel_cfg} server `{server}` {SECRET_HEADER_FINDING}{key}`; "
                     "never commit credentials in tracked MCP config"
                 )
     return hits
@@ -163,6 +222,36 @@ def _command_errors(
     return hits
 
 
+def valid_oauth_client_id(oauth: JsonObject) -> bool:
+    if "clientId" not in oauth:
+        return True
+    client_id = oauth["clientId"]
+    return isinstance(client_id, str) and bool(client_id.strip())
+
+
+def valid_agy_oauth(value: JsonValue) -> JsonObject | None:
+    if not isinstance(value, dict) or not value or not valid_oauth_client_id(value):
+        return None
+    return dict(value)
+
+
+def _agy_oauth_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
+    hits: list[str] = []
+    if "authProviderType" in entry and entry["authProviderType"] != AGY_AUTH_PROVIDER:
+        hits.append(
+            f'{rel_cfg} server `{server}` sets invalid "authProviderType"; '
+            f'Antigravity only accepts "{AGY_AUTH_PROVIDER}"'
+        )
+    if "oauth" in entry:
+        oauth = entry["oauth"]
+        if not isinstance(oauth, dict) or not valid_oauth_client_id(oauth):
+            hits.append(
+                f'{rel_cfg} server `{server}` sets invalid "oauth.clientId"; '
+                "Antigravity requires a non-empty string"
+            )
+    return hits
+
+
 def _server_errors(
     root: Path,
     rel_cfg: str,
@@ -191,12 +280,13 @@ def _server_errors(
                 f'{rel_cfg} server `{server}` sets unknown field "type"; Antigravity '
                 'infers transport from "command" or "url"'
             )
+        hits.extend(_agy_oauth_errors(rel_cfg, server, entry))
         hits.extend(_secret_errors(rel_cfg, server, entry))
         hits.extend(_command_errors(root, rel_cfg, server, entry, peer_launchers))
     return hits
 
 
-def _peer_launchers_from_disk(root: Path) -> dict[str, str]:
+def _peer_launchers_from_texts(root: Path, texts: dict[str, str]) -> dict[str, str]:
     from mcp_setup import repository_launcher
 
     launchers: dict[str, str] = {}
@@ -204,16 +294,17 @@ def _peer_launchers_from_disk(root: Path) -> dict[str, str]:
         (".mcp.json", "mcpServers"),
         (".codex/config.toml", "mcp_servers"),
     ):
-        path = root / name
-        if not path.is_file() or path.is_symlink():
+        if name not in texts:
             continue
         try:
-            parsed = read_project_file(
-                path, root, tomllib.loads if name.endswith(".toml") else json.loads
+            parsed = (
+                tomllib.loads(texts[name])
+                if name.endswith(".toml")
+                else json.loads(texts[name])
             )
-        except (OSError, TypeError, ValueError):
+        except ValueError:
             continue
-        servers = parsed.get(section, {})
+        servers: object = parsed.get(section) if isinstance(parsed, dict) else None
         if not isinstance(servers, dict):
             continue
         for server, entry in servers.items():
@@ -258,11 +349,13 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     """Validate every tracked/present Antigravity plugin bundle under `.agents/plugins/`."""
     if not any(name.startswith(f"{PLUGINS_ROOT}/") for name in texts):
         return []
-    peer_launchers = _peer_launchers_from_disk(root)
+    peer_launchers = _peer_launchers_from_texts(root, texts)
     hits: list[str] = []
     for folder in plugin_dirs(root):
         cfg = folder / "mcp_config.json"
         has_mcp = cfg.is_file() and not cfg.is_symlink()
+        if has_mcp and cfg.relative_to(root).as_posix() not in texts:
+            continue
         hits.extend(_manifest_errors(root, folder, has_mcp))
         if not has_mcp:
             continue
@@ -279,18 +372,250 @@ def agy_plugin_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return hits
 
 
+def nonempty_str(value: JsonValue) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def string_list(value: JsonValue) -> list[JsonValue] | None:
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) for item in value)
+    ):
+        return list(value)
+    return None
+
+
+def string_dict(value: JsonValue) -> JsonObject | None:
+    if (
+        isinstance(value, dict)
+        and value
+        and all(isinstance(item, str) for item in value.values())
+    ):
+        return dict(value)
+    return None
+
+
+def timeout_seconds(value: JsonValue) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value if isinstance(value, int) else math.ceil(value)
+
+
+def is_disabled_entry(settings: JsonObject) -> bool:
+    return (
+        settings.get("disabled") is True
+        or settings.get("enabled") is False
+        or settings.get("enabledTools") == []
+        or settings.get("enabled_tools") == []
+    )
+
+
+def copy_stdio_fields(source: JsonObject, target: JsonObject) -> None:
+    if (args := string_list(source.get("args"))) is not None:
+        target["args"] = args
+    if (env := string_dict(source.get("env"))) is not None:
+        target["env"] = env
+    if (cwd := nonempty_str(source.get("cwd"))) is not None:
+        target["cwd"] = cwd
+
+
+def peer_transport_target(settings: JsonObject) -> tuple[str, str] | None:
+    transport = settings.get("type")
+    if transport not in (None, "stdio", "http"):
+        return None
+    command = nonempty_str(settings.get("command"))
+    url = nonempty_str(settings.get("url")) or nonempty_str(settings.get("serverUrl"))
+    if transport is None and command and url:
+        return None
+    if command and transport in (None, "stdio"):
+        return ("stdio", command)
+    if url and transport in (None, "http"):
+        return ("http", url)
+    return None
+
+
+def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:
+    if isinstance(disabled := source.get("disabled"), bool):
+        target["disabled"] = disabled
+    for key in ("disabledTools", "enabledTools"):
+        if (items := string_list(source.get(key))) is not None:
+            target[key] = items
+    if (timeout := timeout_seconds(source.get("timeoutSeconds"))) is not None:
+        target["timeoutSeconds"] = timeout
+    if isinstance(tools := source.get("tools"), dict) and tools:
+        target["tools"] = dict(tools)
+
+
+def _agy_stdio_from_claude(settings: JsonObject, command: str) -> JsonObject:
+    mirrored: JsonObject = {"command": command}
+    copy_stdio_fields(settings, mirrored)
+    _copy_agy_common_fields(settings, mirrored)
+    return mirrored
+
+
+def _agy_http_from_claude(settings: JsonObject, url: str) -> JsonObject | None:
+    if settings.get("headersHelper"):
+        return None
+    mirrored: JsonObject = {"url": url}
+    if (headers := string_dict(settings.get("headers"))) is not None:
+        mirrored["headers"] = headers
+    _copy_agy_common_fields(settings, mirrored)
+    if settings.get("authProviderType") == AGY_AUTH_PROVIDER:
+        mirrored["authProviderType"] = AGY_AUTH_PROVIDER
+    if (oauth := valid_agy_oauth(settings.get("oauth"))) is not None:
+        mirrored["oauth"] = oauth
+    return mirrored
+
+
+def agy_server_from_claude(settings: JsonValue) -> JsonObject | None:
+    if not isinstance(settings, dict) or settings.get("enabledTools") == []:
+        return None
+    resolved = peer_transport_target(settings)
+    if resolved is None:
+        return None
+    kind, target = resolved
+    return (
+        _agy_stdio_from_claude(settings, target)
+        if kind == "stdio"
+        else _agy_http_from_claude(settings, target)
+    )
+
+
+def merge_codex_tool_filters(target: JsonObject, codex: JsonValue) -> None:
+    if not isinstance(codex, dict):
+        return
+    if "enabledTools" not in target and codex.get("enabled_tools") == []:
+        target["disabled"] = True
+    for codex_key, agy_key in (
+        ("disabled_tools", "disabledTools"),
+        ("enabled_tools", "enabledTools"),
+    ):
+        if (
+            agy_key not in target
+            and (items := string_list(codex.get(codex_key))) is not None
+        ):
+            target[agy_key] = items
+
+
+def _codex_timeout(settings: JsonObject) -> int | None:
+    tool = timeout_seconds(settings.get("tool_timeout_sec"))
+    startup = timeout_seconds(settings.get("startup_timeout_sec"))
+    if tool is None and startup is None:
+        return None
+    return max(
+        tool if tool is not None else CODEX_DEFAULT_TOOL_TIMEOUT,
+        startup if startup is not None else CODEX_DEFAULT_STARTUP_TIMEOUT,
+    )
+
+
+def _agy_http_from_codex(settings: JsonObject, url: str) -> JsonObject | None:
+    if (
+        settings.get("bearer_token_env_var")
+        or settings.get("env_http_headers")
+        or settings.get("http_headers_helper")
+    ):
+        return None
+    mirrored: JsonObject = {"url": url}
+    if (headers := string_dict(settings.get("http_headers"))) is not None:
+        mirrored["headers"] = headers
+    return mirrored
+
+
+def agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
+    if (
+        not isinstance(settings, dict)
+        or settings.get("enabled_tools") == []
+        or settings.get("environment_id") not in (None, "", "local")
+    ):
+        return None
+    command = nonempty_str(settings.get("command"))
+    url = nonempty_str(settings.get("url"))
+    if command and url:
+        return None
+    if command:
+        stdio: JsonObject = {"command": command}
+        copy_stdio_fields(settings, stdio)
+        mirrored: JsonObject | None = stdio
+    elif url:
+        mirrored = _agy_http_from_codex(settings, url)
+    else:
+        return None
+    if mirrored is None:
+        return None
+    if settings.get("enabled") is False:
+        mirrored["disabled"] = True
+    merge_codex_tool_filters(mirrored, settings)
+    if (timeout := _codex_timeout(settings)) is not None:
+        mirrored["timeoutSeconds"] = timeout
+    return mirrored
+
+
+def _mirrored_for_plugin(
+    service: str, claude_servers: JsonObject, codex_servers: JsonObject
+) -> JsonObject | None:
+    from mcp_setup import retired_server
+    from mcp_sync import entries_disagree
+
+    claude_entry = claude_servers.get(service)
+    if claude_entry is not None and not retired_server(service, claude_entry):
+        mirrored = agy_server_from_claude(claude_entry)
+        if mirrored is None:
+            return None
+        codex_entry = codex_servers.get(service)
+        if codex_entry is not None and not retired_server(service, codex_entry):
+            if (
+                entries_disagree(claude_entry, codex_entry)
+                and agy_server_from_codex(codex_entry) is not None
+            ):
+                return None
+            merge_codex_tool_filters(mirrored, codex_entry)
+        return mirrored
+    codex_entry = codex_servers.get(service)
+    if codex_entry is not None and not retired_server(service, codex_entry):
+        return agy_server_from_codex(codex_entry)
+    return None
+
+
+def _plugin_fill_candidate(
+    service: str,
+    existing: JsonObject,
+    detected: dict[str, JsonObject],
+    peer_launchers: dict[str, str],
+    claude_servers: JsonObject,
+    codex_servers: JsonObject,
+    pending: set[str],
+    agy_defined: set[str],
+) -> JsonObject | None:
+    if service in existing:
+        return None
+    if service in detected:
+        return detected[service]
+    if service in agy_defined:
+        return None
+    if service in pending and service not in peer_launchers:
+        return None
+    return _mirrored_for_plugin(service, claude_servers, codex_servers)
+
+
 def _sync_one_plugin(
     root: Path,
     folder: Path,
     changes: dict[str, str],
     detected: dict[str, JsonObject],
     peer_launchers: dict[str, str],
+    claude_servers: JsonObject,
+    codex_servers: JsonObject,
+    pending: set[str],
+    agy_defined: set[str],
 ) -> tuple[list[str], set[str]]:
     from mcp_setup import retired_server
 
     cfg = folder / "mcp_config.json"
     rel_cfg = cfg.relative_to(root).as_posix()
-    has_mcp = cfg.is_file() and not cfg.is_symlink()
+    has_mcp = cfg.is_file()
     if manifest_errs := _manifest_errors(root, folder, has_mcp):
         raise ValueError("; ".join(manifest_errs))
     current: JsonObject = read_project_file(cfg, root) if has_mcp else {}
@@ -303,15 +628,39 @@ def _sync_one_plugin(
     if errors := _server_errors(root, rel_cfg, existing, peer_launchers):
         raise ValueError("; ".join(errors))
     service = folder.name.lower()
-    if service not in existing and service in detected:
-        existing[service] = detected[service]
-    elif service not in existing and service in peer_launchers:
-        existing[service] = {"command": peer_launchers[service]}
+    candidate = _plugin_fill_candidate(
+        service,
+        existing,
+        detected,
+        peer_launchers,
+        claude_servers,
+        codex_servers,
+        pending,
+        agy_defined,
+    )
+    if candidate is not None and not _server_errors(
+        root, rel_cfg, {service: candidate}, peer_launchers
+    ):
+        existing[service] = candidate
     if json.dumps(current) != before:
         if current == {"mcpServers": {}}:
             return ([rel_cfg] if has_mcp else []), set()
         changes[rel_cfg] = json_file(root, current)
     return [], set(existing.keys())
+
+
+def _existing_bundle_servers(root: Path, folders: list[Path]) -> set[str]:
+    from mcp_setup import retired_server
+
+    found: set[str] = set()
+    for folder in folders:
+        cfg = folder / "mcp_config.json"
+        if not cfg.is_file():
+            continue
+        servers, _ = _parse_mcp_config(root, cfg)
+        if servers is not None:
+            found.update(k for k, v in servers.items() if not retired_server(k, v))
+    return found
 
 
 def sync_agy_plugins(
@@ -320,21 +669,39 @@ def sync_agy_plugins(
     detected: dict[str, JsonObject],
     claude_servers: JsonObject,
     codex_servers: JsonObject,
+    pending: set[str],
+    agy_existing: set[str],
 ) -> tuple[list[str], set[str]]:
     """Validate, retire and sync Antigravity plugin MCP bundles during setup."""
-    folders = plugin_dirs(root)
-    if not folders:
+    eligible = [
+        folder
+        for folder in plugin_dirs(root)
+        if not is_git_ignored(root, f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json")
+        and not is_symlink_destination(
+            root, f"{PLUGINS_ROOT}/{folder.name}/mcp_config.json"
+        )
+    ]
+    if not eligible:
         return [], set()
     peer_launchers = _peer_launchers_from_maps(
         root, detected, claude_servers, codex_servers
     )
+    all_bundle_servers = _existing_bundle_servers(root, eligible)
     retired: list[str] = []
     covered: set[str] = set()
-    for folder in folders:
+    for folder in eligible:
         if _find_manifest(folder) is None and not (folder / "mcp_config.json").exists():
             continue
         plugin_retired, plugin_servers = _sync_one_plugin(
-            root, folder, changes, detected, peer_launchers
+            root,
+            folder,
+            changes,
+            detected,
+            peer_launchers,
+            claude_servers,
+            codex_servers,
+            pending,
+            agy_existing | all_bundle_servers | covered,
         )
         retired.extend(plugin_retired)
         covered.update(plugin_servers)
@@ -342,30 +709,26 @@ def sync_agy_plugins(
 
 
 def _git_tracked(root: Path, relative: str) -> bool:
-    spec = ":(literal)" + relative
-    return (
-        subprocess.run(
-            ["git", "ls-files", "--error-unmatch", "--", spec],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        == 0
+    done = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "--", ":(literal)" + relative],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
     )
+    return done.returncode == 0
 
 
 def is_git_ignored(root: Path, name: str) -> bool:
     path = root / name
-    if not path.exists() and not path.is_symlink():
-        return False
-    resolved = path.resolve()
-    root_resolved = root.resolve()
-    if not resolved.is_relative_to(root_resolved):
-        return True
-    target = resolved.relative_to(root_resolved).as_posix()
-    if target != name:
-        return not (_git_tracked(root, name) and _git_tracked(root, target))
+    if path.exists() or path.is_symlink():
+        resolved = path.resolve()
+        root_resolved = root.resolve()
+        if not resolved.is_relative_to(root_resolved):
+            return True
+        target = resolved.relative_to(root_resolved).as_posix()
+        if target != name:
+            return not (_git_tracked(root, name) and _git_tracked(root, target))
     ignored = subprocess.run(
         ["git", "check-ignore", "-q", "--", name],
         cwd=root,
@@ -378,3 +741,28 @@ def is_git_ignored(root: Path, name: str) -> bool:
     if ignored.returncode != 0:
         return (root / ".git").exists()
     return not _git_tracked(root, name)
+
+
+def is_symlink_destination(root: Path, name: str) -> bool:
+    path = root / name
+    while path != root:
+        if path.is_symlink():
+            return True
+        path = path.parent
+    return False
+
+
+def read_agy_server_maps(root: Path) -> list[JsonObject]:
+    maps: list[JsonObject] = []
+    for name in (".agents/mcp_config.json", *plugin_mcp_files(root)):
+        if is_git_ignored(root, name):
+            continue
+        path = root / name
+        if not path.is_file():
+            continue
+        parsed = read_project_file(path, root)
+        if isinstance(parsed, dict) and isinstance(
+            found := parsed.get("mcpServers"), dict
+        ):
+            maps.append(found)
+    return maps

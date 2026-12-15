@@ -6,6 +6,7 @@ import os
 import subprocess
 import threading
 import time
+import typing
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -192,17 +193,7 @@ def lock_gate_times(root: Path) -> Generator[bool]:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         handle = lock_path.open("w")
     with handle as lock:
-        deadline = time.monotonic() + LOCK_WAIT_SECONDS
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    yield False
-                    return
-                time.sleep(0.05)
-        yield True
+        yield timed_flock(lock, LOCK_WAIT_SECONDS, 0.05)
 
 
 def update_gate_record(
@@ -271,3 +262,29 @@ def gate_budget(root: Path) -> float:
     if policy is None:
         return 600
     return policy["ci_seconds" if os.environ.get("CI") else "pre_push_seconds"]
+
+
+def lock_limit(root: Path) -> float:
+    """How long an update recording waits for a held check lock: the gate budget for each configured gate, as a stopped holder never frees it. The count comes from the config alone, so package folders are checked only under the lock."""
+    from gate_config import config_groups, parse_config
+    from project_files import kept_text
+
+    config = parse_config(
+        kept_text(root / "hard-eng.gates.json"), require_impact_review=False
+    )
+    return gate_budget(root) * sum(
+        len(group["checks"]) for group in config_groups(config)
+    )
+
+
+def timed_flock(handle: typing.IO[str], seconds: float, step: float) -> bool:
+    """Take an exclusive `flock`, trying again every `step` seconds; False when it is still held after `seconds`."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(step)

@@ -2,10 +2,19 @@
 
 import argparse
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from challenge import common_dir, delayed_reviewers
 from models import role_config, trusted_base_ref
+
+
+def other_client(name: str) -> str:
+    """The cross-client partner used for judging or quota fallback."""
+    partner = {"codex": "claude", "claude": "codex"}.get(name)
+    if partner is None:
+        raise ValueError(f"Unknown client: {name}")
+    return partner
 
 
 def quota_blocker(root: Path, client: str) -> str | None:
@@ -38,17 +47,18 @@ def run_key(
             "requested_effort": options.effort,
             "isolation": client[1],
             "judge": options.judge,
+            "judge_client": other_client(options.client) if options.judge else None,
         },
     }
 
 
-def same_runs(
-    results: Path, key: dict[str, object], cases: list[str]
+def matching_runs(
+    results: Path,
+    matcher: Callable[[dict[str, object]], bool],
+    cases: list[str],
 ) -> dict[str, dict[str, object]]:
-    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked run, and a run of another revision, whose cases and judges still come from the checkout, are never reused."""
+    """For each case, the newest originally executed graded standalone or candidate run matching `matcher`."""
     found: dict[str, dict[str, object]] = {}
-    if key["uncommitted_changes"] or key["source"] != "checkout":
-        return found
     for path in sorted(
         results.glob("*/results.json"), key=lambda p: p.stat().st_mtime, reverse=True
     ):
@@ -56,15 +66,32 @@ def same_runs(
             earlier = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if not isinstance(earlier, dict) or any(
-            earlier.get(name) != value for name, value in key.items()
-        ):
+        if not isinstance(earlier, dict) or not matcher(earlier):
             continue
         for row in reversed(earlier.get("runs", [])):
             name = row.get("case")
-            if name in cases and name not in found and row.get("status") != "blocked":
+            if (
+                name in cases
+                and name not in found
+                and "same_run" not in row
+                and row.get("arm") in (None, "candidate")
+                and row.get("status") in {"pass", "fail"}
+            ):
                 found[name] = row
     return found
+
+
+def same_runs(
+    results: Path, key: dict[str, object], cases: list[str]
+) -> dict[str, dict[str, object]]:
+    """For each case, the newest earlier graded run with this key on a clean checkout; a blocked, pruned, baseline, reused or other-revision run is never reused."""
+    if key["uncommitted_changes"] or key["source"] != "checkout":
+        return {}
+
+    def exact(earlier: dict[str, object]) -> bool:
+        return all(earlier.get(name) == value for name, value in key.items())
+
+    return matching_runs(results, exact, cases)
 
 
 def report(

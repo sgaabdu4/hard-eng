@@ -290,6 +290,13 @@ def test_native_tools_install_before_reading_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     use_installed_mise(tmp_path, monkeypatch)
+    installed = tmp_path / "other-run"
+    for name in ("gitleaks", "dart-decimate"):
+        tool, _, version = tool_setup.package_spec(name).rpartition("@")
+        slug = tool.replace(":", "-").replace("/", "-").replace("@", "")
+        (installed / "installs" / slug / version).mkdir(parents=True)
+    monkeypatch.setenv("MISE_DATA_DIR", str(installed))
+    monkeypatch.setenv("HARD_ENG_NATIVE_DATA_DIR", str(tmp_path / "mise-data"))
     calls: list[list[str]] = []
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

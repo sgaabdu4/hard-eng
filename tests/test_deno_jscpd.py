@@ -755,7 +755,7 @@ def test_advisor_review_fixes_m1_to_m6_and_minors(
         }
     }
     changes: dict[str, str] = {}
-    mcp_setup.configure_agy_mcp(plain, changes, {}, legacy, "")
+    mcp_setup.configure_agy_mcp(plain, changes, {}, legacy, "", None, False, False)
 
     sb = _seed(tmp_path / "sb-mcp", {"supabase/config.toml": 'project_id = "demo"\n'})
     (sb / ".mcp.json").write_text(

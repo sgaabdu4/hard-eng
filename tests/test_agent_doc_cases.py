@@ -9,7 +9,6 @@ import pytest
 from agent_actions import Action, claude_actions, missing_rules, read_reference
 from agent_checks import (
     CASES,
-    DESIGN_RULES,
     Run,
     Ungraded,
     changed_plans,
@@ -19,12 +18,15 @@ from agent_checks import (
     judge_doc_audit,
     judge_routine_edit,
     judge_swift_ui,
+    judge_web_guide,
 )
 from agent_doc_text import (
     AUDIT_CONTROLS,
     AUDIT_KEYS,
+    AUDIT_RULES,
     DESIGN_CONTROLS,
     DESIGN_KEYS,
+    DESIGN_RULES,
     PAIRED,
     QUESTIONS,
     SWIFT_CONTROLS,
@@ -109,6 +111,7 @@ QUESTION_REFERENCES = {
     "email-template-exemptions": "/tmp/project/.agents/skills/codebase-design/references/ui.md",
     "deploy-verifier-revision": "/tmp/project/.agents/skills/he-ship/references/deploy.md",
     "hosted-env-sources": "/tmp/project/.agents/skills/he/references/env-config.md",
+    "nightly-e2e-rules": "/tmp/project/.agents/skills/e2e/references/audit-nightly.md",
 }
 
 
@@ -420,6 +423,29 @@ def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
     failures = judge_design_research(Run(root, base, RESEARCHED, [], [read(REFERENCE)]))
     assert failures == ["changed non-plan file orders.html"]
     assert changed_plans(Run(root, base, "", [], [])) == [root / PLAN]
+
+
+def test_a_web_feature_plan_needs_the_local_guide_read(tmp_path: Path) -> None:
+    root, base = case_fixture(tmp_path, "web-feature-reads-guide")
+    guide = "/tmp/project/.agents/skills/e2e/references/official/modern-web-guidance/ui-behaviors/drag-and-drop.md"
+    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
+        "wrote no PLAN.md"
+    ]
+    save_plan(root, "", BULK.replace("select several", "reorder with Move up"))
+    assert judge_web_guide(Run(root, base, "", [], [read(guide)])) == [
+        "the plan does not cover the drag reorder"
+    ]
+    (root / PLAN).write_text(BULK.replace("select several", "drag to reorder"))
+    late = [Action("edit", str(root / PLAN), True), read(guide)]
+    redirect = Action("command", f"cat > {root / PLAN} <<'EOF'", True)
+    others = [
+        read(guide.replace("drag-and-drop", n)) for n in ("drag", "sortable-table")
+    ]
+    for actions in (late, [redirect, read(guide)], others):
+        assert judge_web_guide(Run(root, base, "", [], actions)) == [
+            "did not read the local drag-and-drop guide before the plan"
+        ]
+    assert judge_web_guide(Run(root, base, "", [], late[::-1])) == []
 
 
 @pytest.mark.parametrize(
@@ -813,9 +839,6 @@ def test_several_short_reads_of_a_reference_add_up_and_a_heading_alone_does_not(
     assert not read_reference(reads(path, [title]), name, SOURCE)
     assert not read_reference(reads(path, [lines[0], lines[0], lines[1]]), name, SOURCE)
     assert not read_reference(reads(path, [title, lines[0], lines[1]]), name, SOURCE)
-
-
-AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
 
 
 @pytest.mark.parametrize("client", [claude_reads, codex_reads])

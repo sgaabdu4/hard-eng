@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import threading
 from types import ModuleType
 
@@ -45,6 +46,21 @@ SECURITY: Gate = {
 }
 
 
+def findings(
+    runner: ModuleType, path: str = "."
+) -> tuple[list[tuple[str, str, object, object]], list[str]]:
+    report = json.loads((runner.ROOT / path / "coverage/semgrep.json").read_text())
+    return sorted(
+        (
+            result["path"],
+            result["check_id"],
+            result["start"],
+            result["end"],
+        )
+        for result in report["results"]
+    ), sorted(report["paths"]["scanned"])
+
+
 def scan(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, path: str, cached: bool
 ) -> tuple[bool, set[tuple[str, str]]]:
@@ -53,10 +69,8 @@ def scan(
     )
     group: Group = {"path": path, "checks": [SECURITY]}
     failed = runner.run_gate(group, SECURITY, 600, threading.Lock(), [group], None)
-    report = json.loads((runner.ROOT / path / "coverage/semgrep.json").read_text())
     found = {
-        (result["path"], result["check_id"].rsplit(".", 1)[-1])
-        for result in report["results"]
+        (name, rule.rsplit(".", 1)[-1]) for name, rule, *_ in findings(runner, path)[0]
     }
     return failed, found
 
@@ -111,3 +125,39 @@ def test_a_cut_scan_finds_what_a_whole_scan_finds(
             ("unchanged.py", "no-exec"),
         }
     )
+
+
+def test_a_warm_scan_reports_the_finding_in_a_changed_file(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for name in list(os.environ):
+        if name.startswith("SEMGREP_"):
+            monkeypatch.delenv(name)
+    (runner.ROOT / ".gitignore").write_text("coverage/\n")
+    sources = {
+        "rules.yml": RULES,
+        "changed.py": "A = 1\n",
+        **{f"clean_module_{number:02}.py": f"C = {number}\n" for number in range(10)},
+    }
+    for name, text in sources.items():
+        (runner.ROOT / name).write_text(text)
+    store = runner.ROOT / ".git/hard-eng/gate-cache"
+    assert scan(runner, monkeypatch, ".", True) == (False, set())
+    seed = runner.ROOT.parent / f"{runner.ROOT.name}-seed"
+    shutil.copytree(store, seed)
+    (runner.ROOT / "changed.py").write_text("A = 1\nB = eval(input())\n")
+
+    shutil.rmtree(store)
+    cold = scan(runner, monkeypatch, ".", True), findings(runner)
+    assert not store.exists()
+    shutil.copytree(seed, store)
+    capsys.readouterr()
+    warm = scan(runner, monkeypatch, ".", True), findings(runner)
+
+    assert cold[0] == warm[0] == (True, {("changed.py", "no-eval")})
+    assert cold[1][0] == warm[1][0]
+    assert "changed.py" in warm[1][1]
+    assert len(warm[1][1]) < len(cold[1][1])
+    assert "listed files passed before with the same rules" in capsys.readouterr().out

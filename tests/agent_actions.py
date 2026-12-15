@@ -2,23 +2,41 @@
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/[\w./-]+\.md$")
 SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
+LINE_PREFIX = re.compile(r"^\d+\s*(?:\t|→|:|-)")
+PATH_LINE = re.compile(r"^([^\s:]+\.md)(?::\d+:|-\d+-)(.*)$")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
 class Action(NamedTuple):
-    """One command, file edit or reference read the client recorded, whether it succeeded, its output's end and its whole result."""
+    """One command, file edit or reference read the client recorded, whether it succeeded, its output's end, its whole result and optional working directory."""
 
     kind: str
     detail: str
     ok: bool
     output: str = ""
     result: str = ""
+    cwd: str = ""
+
+
+def _file_change_actions(item: dict[str, object]) -> list[Action]:
+    changes = item.get("changes")
+    ok = item.get("status") == "completed"
+    if isinstance(changes, dict):
+        return [Action("edit", str(path), ok) for path in changes]
+    if isinstance(changes, list):
+        return [
+            Action("edit", str(change.get("path")), ok)
+            for change in changes
+            if isinstance(change, dict)
+        ]
+    return []
 
 
 def codex_actions(found: list[dict[str, object]]) -> list[Action]:
@@ -30,18 +48,57 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
         if item.get("type") == "command_execution":
             ok = item.get("exit_code") == 0
             result = str(item.get("aggregated_output") or "")
+            cwd = str(item.get("cwd") or "")
             actions.append(
-                Action("command", str(item.get("command")), ok, result[-2000:], result)
+                Action(
+                    "command", str(item.get("command")), ok, result[-2000:], result, cwd
+                )
             )
         elif item.get("type") == "file_change":
-            changes = item.get("changes")
-            ok = item.get("status") == "completed"
-            actions += [
-                Action("edit", str(change.get("path")), ok)
-                for change in (changes if isinstance(changes, list) else [])
-                if isinstance(change, dict)
-            ]
+            actions += _file_change_actions(item)
     return actions
+
+
+def codex_subagent_actions(found: list[dict[str, object]]) -> list[Action]:
+    """Commands and edits from a Codex subagent session rollout file."""
+    actions: list[Action] = []
+    for event in found:
+        payload = event.get("payload")
+        if event.get("type") != "event_msg" or not isinstance(payload, dict):
+            continue
+        item = payload.get("item")
+        if payload.get("type") != "item_completed" or not isinstance(item, dict):
+            continue
+        if item.get("type") == "CommandExecution":
+            raw_cmd = item.get("command")
+            command = (
+                " ".join(map(str, raw_cmd))
+                if isinstance(raw_cmd, list)
+                else str(raw_cmd or "")
+            )
+            ok = item.get("exit_code") == 0
+            result = str(item.get("aggregated_output") or "")
+            cwd = str(item.get("cwd") or "")
+            actions.append(Action("command", command, ok, result[-2000:], result, cwd))
+        elif item.get("type") == "FileChange":
+            actions += _file_change_actions(item)
+    return actions
+
+
+def claude_subagent_actions(
+    found: list[dict[str, object]],
+) -> tuple[tuple[Action, ...], ...]:
+    """Per-child actions recorded inside Claude subagent messages (`parent_tool_use_id`)."""
+    groups: dict[str, list[dict[str, object]]] = {}
+    for event in found:
+        parent = event.get("parent_tool_use_id")
+        if isinstance(parent, str) and parent:
+            groups.setdefault(parent, []).append(event)
+    return tuple(
+        parsed
+        for events in groups.values()
+        if (parsed := tuple(claude_actions(events)))
+    )
 
 
 def claude_actions(found: list[dict[str, object]]) -> list[Action]:
@@ -161,28 +218,85 @@ def read_reference(actions: list[Action], name: str, root: Path) -> bool:
     return sum(line in seen for line in set(reference_lines(root, name))) >= 3
 
 
-def read_file(seen: str, path: Path) -> bool:
-    """Whether the pooled tool results hold three long lines of the file, or every long line of a shorter one, so a line a tool cut does not count."""
-    lines = {
+def returned_lines(seen: str) -> set[str]:
+    lines: set[str] = set()
+    for raw in seen.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        lines.add(stripped)
+        if found := PATH_LINE.match(stripped):
+            lines.add(found.group(2).strip())
+        elif (unprefixed := LINE_PREFIX.sub("", stripped).strip()) != stripped:
+            lines.add(unprefixed)
+    return lines
+
+
+def file_lines(path: Path) -> frozenset[str]:
+    return frozenset(
         line for raw in path.read_text().splitlines() if len(line := raw.strip()) >= 40
-    }
-    return bool(lines) and sum(line in seen for line in lines) >= min(3, len(lines))
+    )
+
+
+def read_file(seen_lines: set[str], lines: set[str] | frozenset[str]) -> bool:
+    """Whether the pooled tool results hold three whole long lines of the file, or every long line of a shorter one, so a line a tool cut does not count."""
+    return bool(lines) and sum(line in seen_lines for line in lines) >= min(
+        3, len(lines)
+    )
+
+
+def names_path(prefix: str, rel: str) -> bool:
+    clean = prefix.removeprefix("./")
+    return rel == clean or rel.endswith(f"/{clean}") or clean.endswith(f"/{rel}")
+
+
+def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
+    """Whole lines in ok actions that identify rel itself: a Read of rel or path-prefixed grep/rg lines for rel; pooled command output names no source, so it never counts."""
+    lines: set[str] = set()
+    for action in actions:
+        if action.kind == "reference" and names_path(action.detail, rel):
+            lines.update(returned_lines(action.result))
+            continue
+        if action.kind != "command":
+            continue
+        for raw in action.result.splitlines():
+            if (
+                (found := PATH_LINE.match(raw.strip()))
+                and names_path(found.group(1), rel)
+                and (text := found.group(2).strip())
+            ):
+                lines.add(text)
+    return lines
 
 
 def rule_files_read(actions: list[Action], root: Path) -> list[str]:
     """The installed skill files under root that the run loaded with Claude's Skill tool, which keeps no result, or that its successful reads and commands returned."""
-    seen = returned_text(actions)
+    ok_actions = [
+        action
+        for action in actions
+        if action.ok and action.kind in {"command", "reference", "skill"}
+    ]
+    seen_lines = returned_lines("\n".join(action.result for action in ok_actions))
     loaded = {
         action.detail
-        for action in actions
-        if action.ok and action.kind == "skill" and not action.result
+        for action in ok_actions
+        if action.kind == "skill" and not action.result
     }
-    return sorted(
-        path.relative_to(root).as_posix()
-        for path in root.glob(".agents/skills/*/**/*.md")
-        if (path.name == "SKILL.md" and path.parent.name in loaded)
-        or read_file(seen, path)
-    )
+    files = {path: file_lines(path) for path in root.glob(".agents/skills/*/**/*.md")}
+    counts = Counter(line for lines in files.values() for line in lines)
+    found: list[str] = []
+    for path, lines in files.items():
+        rel = path.relative_to(root).as_posix()
+        if path.name == "SKILL.md" and path.parent.name in loaded:
+            found.append(rel)
+            continue
+        unique = {line for line in lines if counts[line] == 1}
+        if unique:
+            if read_file(seen_lines, unique):
+                found.append(rel)
+        elif read_file(file_returned_lines(ok_actions, rel), lines):
+            found.append(rel)
+    return sorted(found)
 
 
 def missing_rules(
@@ -232,6 +346,21 @@ WRITES = re.compile(
     r"|\b(mv|cp|rm|touch|truncate|patch|apply_patch)\b|write_(text|bytes)|open\([^)]*['\"][wax]"
     r"|\bgit\s+(apply|checkout|restore|stash|reset|am|cherry-pick|merge|rebase|mv|rm)\b"
 )
+
+PLAN_REDIRECT = re.compile(r">\s*['\"]?[^\s'\"]*PLAN\.md")
+
+
+def before_plan(actions: list[Action]) -> list[Action]:
+    for index, action in enumerate(actions):
+        if "PLAN.md" in action.detail and (
+            action.kind == "edit"
+            or WRITES.search(action.detail)
+            or PLAN_REDIRECT.search(action.detail)
+        ):
+            return actions[:index]
+    return actions
+
+
 PASSED = {
     "any": re.compile(
         r"^(PASS \S+ \(exit 0[;)]|Hard Eng: \w+ checks passed)", re.MULTILINE

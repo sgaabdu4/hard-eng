@@ -41,6 +41,8 @@ CONFIG_SECTION_REMOVALS = frozenset(
     ("--remove-section", "remove-section", "--rename-section", "rename-section")
 )
 PRODUCTION_HINTS = ("prod", "npm", "yarn", "bun")
+OWN_FILE = "/.hooks/command_guard.py"
+ELSEWHERE: list[tuple[dict[str, object], str, str, bool] | None] = [None]
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -140,16 +142,19 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
         skip_poll = bool(payload.get("parentConversationId")) or (
             args.get("IsDaemon") is True
         )
-        cwd = str(payload.get("cwd") or args.get("Cwd") or ".")
-        return command, True, skip_poll, cwd
-    tool_input = payload.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if payload.get("tool_name") != "Bash" or not isinstance(command, str):
-        return None
-    skip_poll = bool(payload.get("agent_id")) or (
-        isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
-    )
-    return command, False, skip_poll, str(payload.get("cwd") or ".")
+        agy, cwd = True, str(payload.get("cwd") or args.get("Cwd") or ".")
+    else:
+        tool_input = payload.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if payload.get("tool_name") != "Bash" or not isinstance(command, str):
+            return None
+        skip_poll = bool(payload.get("agent_id")) or (
+            isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
+        )
+        agy, cwd = False, str(payload.get("cwd") or ".")
+    if cwd + OWN_FILE != __file__ or command[:3] == "cd ":
+        ELSEWHERE[0] = (payload, command, cwd, agy)
+    return command, agy, skip_poll, cwd
 
 
 def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
@@ -601,6 +606,10 @@ def respond(decide: Callable[[object], dict[str, object] | None]) -> int:
         output = decide(json.load(sys.stdin))
     except ValueError:
         return 0
+    if output is None and (elsewhere := ELSEWHERE[0]) is not None:
+        from worktree_guard import judge
+
+        output = judge(*elsewhere)
     if output is not None:
         print(json.dumps(output))
     return 0

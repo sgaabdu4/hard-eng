@@ -31,6 +31,7 @@ OS-owned dialogs → platform control beyond the app tree. Browser exploration �
 - Every `browser` call needs `--session NAME`. Use one name for all the plain steps of one agent, and a separate name for each `capture` or `signin`. Never `close --all`. Close each session that you opened with plain steps. Idle sessions close after 5 minutes, and one checkout holds at most 4.
 - Before the first call, read [the browser command](references/browser.md): capture limits, sign-in roles, and Codex and Linux setup.
 - Web apps and PWAs → also apply [web resilience](references/web-resilience.md).
+- Full-app audit on explicit user request, or opt-in nightly staging E2E → [audit + nightly](references/audit-nightly.md).
 
 ## Prove the journey
 
@@ -39,6 +40,7 @@ OS-owned dialogs → platform control beyond the app tree. Browser exploration �
 - Locally run only two kinds of case: the cases you write or fix, each red then green, and the downstream cases they affect. Never run the whole suite by hand to prove a change: the CI run of the same commit proves it, cited in the plan's `E2E:` line ([cited CI run](../he/references/plan-checks.md#cited-ci-run)).
 - Keep cases isolated and repeatable using existing fixtures and cleanup; hosted runs follow [hosted data](references/hosted-data.md). Do not substitute a mock, direct API mutation or test-only shortcut for the interaction being proved. In a UI journey, never replace a step the person performs in the UI with a direct database or API call (setup fixtures for preconditions, external webhooks that have no UI, and source-of-truth readback stay allowed).
 - Assert the visible result and relevant durable effects. For cross-channel journeys, assert every expected in-app message on screen and inspect each external channel's fake or capture (email, SMS, chat, push) to assert what the person actually receives—not only that a job ran or a row recorded it as sent. A completed click, successful request, clean log or zero exit alone is insufficient. Investigate unexpected app/native/network errors and retries that only pass intermittently.
+- Changed writes, inputs or auth and transactional email → [journey checks](references/audit-nightly.md#journey-checks).
 - On failure, preserve the reproduction and useful evidence; distinguish product, fixture, runner and capture defects. With fix authorization, correct the owner, rerun the original case and affected downstream cases, and retain a meaningful regression in the existing suite. Completion requires the corrected journey + affected checks to pass; otherwise report the exact blocker and remaining proof. Retries or weaker assertions do not resolve a defect.
 - A user-reported defect reopens the affected journey's verification. Reproduce it, strengthen the assertion or review that missed it, and repeat the fix/retest loop; previous passing evidence cannot close the new report.
 

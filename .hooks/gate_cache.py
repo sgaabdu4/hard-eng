@@ -167,7 +167,7 @@ def cached_command(
     unshared: bool,
     started: float,
 ) -> list[str] | None:
-    """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run, a shard or a recording is never cached."""
+    """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run or a shard is never cached; a recording reuses and keeps passes too, so a rerun of an update scan skips them."""
     group, gate = check
     directory, report = paths
     DECISION.hit, DECISION.record, DECISION.reuse = False, None, None
@@ -259,13 +259,19 @@ def pack_rules(body: bytes) -> str:
 
 
 def environment_identity(site: Path, python: str) -> str | None:
-    """A hash over the RECORD file of each installed package, which lists the hash of each of its files; None when the folder has none."""
+    """A hash over the RECORD file of each installed package, which lists the hash of each of its files; a package that uv built here from source (`uv_build.json`) counts by name and version only, as each build gives other bytes; None when the folder has none."""
+    packages = sorted(site.glob("*.dist-info"))
+    if not packages:
+        return None
     try:
-        records = sorted(site.glob("*.dist-info/RECORD"))
-        if not records:
-            return None
         return digest(
-            python, *((path.parent.name, file_digest(path)) for path in records)
+            python,
+            *(
+                path.name
+                if (path / "uv_build.json").is_file()
+                else (path.name, file_digest(path / "RECORD"))
+                for path in packages
+            ),
         )
     except OSError:
         return None

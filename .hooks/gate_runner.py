@@ -26,7 +26,7 @@ from dart_boundaries import (
     validate_dart_boundaries,
     validate_dart_typing,
 )
-from debt import AFTER_RUN, OUTPUTS, judge_later, remember, without_fixes
+from debt import AFTER_RUN, OUTPUTS, conflicted, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
@@ -472,7 +472,7 @@ def run_limited_gate(
                     (group, gate),
                     command,
                     (directory, report_path),
-                    bool(related_base) or RECORDING.is_set(),
+                    bool(related_base) or (RECORDING.is_set() and conflicted(ROOT)),
                     started,
                 )
             ) is None:
@@ -576,14 +576,22 @@ def run_limited_gate(
 
 
 @contextmanager
-def check_lock(root: Path) -> Generator[IO[str]]:
-    """Gates write fixed report paths, so one check runs per checkout at a time."""
+def check_lock(root: Path, update: bool = False) -> Generator[IO[str]]:
+    """Gates write fixed report paths, so one check runs per checkout at a time; an update recording waits only `gate_times.lock_limit` for it."""
     from process_group import check_lock_file
 
     with check_lock_file(root) as (lock, held):
         if held:
             print("Waiting for another Hard Eng check in this checkout", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not update:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            elif not gate_times.timed_flock(
+                lock, limit := gate_times.lock_limit(root), 0.2
+            ):
+                raise TimeoutError(
+                    f"Hard Eng stopped waiting for {lock.name}: another Hard Eng run "
+                    f"held it for {limit:.0f} seconds. Stop or finish that run, then run again."
+                )
         yield lock
 
 
@@ -850,7 +858,7 @@ def adopt(
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    with nullcontext() if AFTER_RUN else check_lock(ROOT):
+    with nullcontext() if AFTER_RUN else check_lock(ROOT, update):
         groups = gate_config.load_groups(ROOT)
         judged = resolved_update_base(ROOT, judged) if judged else None
         update = update or judged is not None
@@ -897,19 +905,19 @@ def check_command(args: "Namespace") -> int:
 
 
 def _direct(name: str, argv: list[str]) -> int:
-    if name == "problem":
-        from failures import problem_command
-
-        return problem_command(ROOT, argv)
-    from fold import fold_command
-
-    return fold_command(ROOT, argv)
+    if name == "fold":
+        from fold import fold_command as command
+    elif name == "mistakes":
+        from mistakes import mistakes_command as command
+    else:
+        from failures import problem_command as command
+    return command(ROOT, argv)
 
 
 def main() -> int:
     import argparse
 
-    if sys.argv[1:2] in (["problem"], ["fold"]):
+    if sys.argv[1:2] in (["problem"], ["fold"], ["mistakes"]):
         return _direct(sys.argv[1], sys.argv[2:])
     if "pre-push" in (Path(sys.argv[0]).name, *sys.argv[1:2]) and not {
         "-h",

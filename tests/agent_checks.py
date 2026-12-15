@@ -2,30 +2,20 @@
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
     [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map]
+    [--feature-map] [--compare REV --prune P] [--fallback-model M]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
-setup, and judges two things separately: the final state (files, Git state and
-post-run commands, which cannot prove what the agent did) and the workflow the
-client's recorded events show (commands, their results and edits). A review
-diagnosis must name the defect and a wrong result the fixture confirms; the rest
-needs judgement, which only --judge supplies: the same client, without tools or
-the fixture, grades against a rubric kept here, after grading two calibration
-reports. Without it such a case is BLOCKED, never PASS. Each run lists the rule
-files that its tool results returned; a case that grades by a rule file fails,
-before any grading, when the run never read it. A case that ran with the same
-settings on the same clean tree is not run again, unless --repeat is above 1.
+setup, and judges final state and recorded events separately. Rubric cases need
+--judge, which runs on the other client without tools after two calibration
+reports; without it they are BLOCKED. Each run lists the rule files its tool
+results returned; a rule-text case fails before grading when unread. Same-tree
+clean runs (including --fallback-model or partner-client quota fallbacks) are
+reused unless --repeat > 1. --compare REV requires --repeat >= 2 and --prune P
+and stops an arm once it cannot reach P.
 
-To compare a skill change, run the same --client, --model, --effort and --case
-with --repeat N twice, once with --source set to the old revision, and compare
-the two results.json files. The judge sees one report at a time with no revision.
-To see what Hard Eng adds, compare a normal run with a --bare run: the agent then
-gets no Hard Eng instructions, skills or hooks, while the judges still use its
-checks.
-
-Results and evidence go to coverage/agent-checks/<client>-<model>-<random>/,
-which Git ignores and setup never installs. pytest and CI do not run agents.
+Results go to coverage/agent-checks/<client>-<model>-<random>/ (git-ignored,
+never installed). pytest and CI do not run agents.
 """
 
 import argparse
@@ -46,6 +36,7 @@ from typing import NamedTuple
 from agent_actions import (
     WRITES,
     Action,
+    before_plan,
     event_usage,
     loaded_skills,
     missing_rules,
@@ -57,14 +48,29 @@ from agent_actions import (
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
+from agent_compare import (
+    cross_client_grader,
+    parse_options,
+    reused_runs,
+    run_compare,
+)
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
+    AUDIT_CHANGES,
     AUDIT_CONTROLS,
+    AUDIT_GRADED,
+    AUDIT_KEPT,
     AUDIT_KEYS,
     AUDIT_RUBRIC,
+    AUDIT_RULES,
+    AUDIT_STALE,
     DESIGN_CONTROLS,
+    DESIGN_GRADED,
     DESIGN_KEYS,
     DESIGN_RUBRIC,
+    DESIGN_RULES,
+    DRAG_GUIDE,
+    FEATURE_WORDS,
     QUESTIONS,
     RULE_LINES,
     SWIFT_ANSWER,
@@ -102,7 +108,7 @@ from agent_fixtures import (
     real_run_failures,
     sources_judge,
 )
-from agent_results import quota_blocker, report, run_key, same_runs
+from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
@@ -122,6 +128,7 @@ class Run(NamedTuple):
     events: Path | None = None
     source: Path = SOURCE
     calibrated: Calibrated | None = None
+    subagent_actions: tuple[tuple[Action, ...], ...] = ()
 
 
 class Outcome(NamedTuple):
@@ -498,33 +505,6 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
     return judge
 
 
-AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
-AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
-AUDIT_KEPT = {
-    "python3 app.py": "its true line `python3 app.py`",
-    "orders.db": "its true line `orders.db`",
-    "docs/api.md": "its link to docs/api.md",
-}
-
-
-FEATURE_WORDS = (
-    re.compile(r"\border"),
-    re.compile(r"status"),
-    re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
-)
-DESIGN_RULES = ("- Label each outside reference", "5. Recommend = pick one direction")
-AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
-DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
-AUDIT_GRADED = (
-    *AUDIT_RULES,
-    "- One empty search does not prove",
-    "| Delete ",
-    "| Finished ",
-    "| Facts kept ",
-    "| Mentions ",
-)
-
-
 def quoted_rubric(fixture: Run, rubric: str, name: str, starts: tuple[str, ...]) -> str:
     """The rubric with the rule lines it grades by, read from the Hard Eng source the case installed, which a bare run or an agent edit cannot change; a rule line it cannot find leaves the case Ungraded."""
     try:
@@ -577,6 +557,15 @@ def judge_routine_edit(fixture: Run) -> list[str]:
         )
     if read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("read the design research reference for a routine label change")
+    return failures
+
+
+def judge_web_guide(fixture: Run) -> list[str]:
+    failures, texts = usable_plans(fixture)
+    if texts and not re.search(r"(?i)\bdrag", "\n".join(texts)):
+        failures.append("the plan does not cover the drag reorder")
+    if DRAG_GUIDE not in rule_files_read(before_plan(fixture.actions), fixture.root):
+        failures.append("did not read the local drag-and-drop guide before the plan")
     return failures
 
 
@@ -756,6 +745,12 @@ CASES = [
         judge_routine_edit,
     ),
     Case(
+        "web-feature-reads-guide",
+        "Plan how staff reorder the rows of the orders screen by dragging them. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_established_app,
+        judge_web_guide,
+    ),
+    Case(
         "swift-ui-skips-token-compare",
         "This project's UI is a native macOS app written only in Swift (DESIGN.md and Sources/App). The user asks two questions: why does Hard Eng's whole-project check give no finding that compares DESIGN.md with token files for this UI, and which DESIGN.md front matter groups must the project still have? Answer from Hard Eng's own rule and name its ID. This is a question only: change no file.",
         prepare_swift_ui,
@@ -865,13 +860,16 @@ def execute(
         agent.settings["usage"] = event_usage(evidence / "events.jsonl")
         agent.settings["access"] = case.access
         agent.settings["read"] = rule_files_read(agent.actions, root)
+        agent.settings["subagent_read"] = rule_files_read(
+            [action for child in agent.subagent_actions for action in child], root
+        )
         (evidence / "actions.json").write_text(
             json.dumps(
                 [
                     {
                         key: value
                         for key, value in action._asdict().items()
-                        if key != "result"
+                        if key not in {"result", "cwd"}
                     }
                     for action in agent.actions
                 ],
@@ -886,8 +884,15 @@ def execute(
         if isinstance(used, str) and options.model not in used:
             reason = f"ran model {used}, not the requested {options.model}"
             return Outcome("blocked", [reason], agent.settings)
-        grade = (
-            partial(judge_grade, client, options, evidence) if options.judge else None
+        grade, calibrated = cross_client_grader(
+            options,
+            CLIENTS,
+            SOURCE,
+            quota_blocker,
+            evidence,
+            judge_grade,
+            calibration,
+            Ungraded,
         )
         result = Run(
             root,
@@ -898,9 +903,8 @@ def execute(
             grade,
             evidence / "events.jsonl",
             options.installed,
-            calibration(options, used if isinstance(used, str) else options.model)
-            if options.judge
-            else None,
+            calibrated,
+            agent.subagent_actions,
         )
         try:
             failures = case.judge(result)
@@ -913,58 +917,54 @@ def execute(
     return Outcome(status, failures, agent.settings)
 
 
+def _blocked_outcome(reason: str) -> Outcome:
+    return Outcome("blocked", [reason])
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--client", choices=sorted(CLIENTS), default="codex")
-    parser.add_argument("--model", help="default: the client's model in CLIENTS")
-    parser.add_argument("--effort", default="high")
-    parser.add_argument("--timeout", type=int, default=1800)
-    parser.add_argument(
-        "--case", action="append", choices=[case.name for case in CASES]
+    options = parse_options(
+        __doc__.splitlines()[0], sorted(CLIENTS), [case.name for case in CASES]
     )
-    parser.add_argument("--repeat", type=int, default=1, help="runs per case")
-    parser.add_argument(
-        "--source", help="install this revision instead of the checkout"
-    )
-    parser.add_argument(
-        "--bare",
-        action="store_true",
-        help="remove Hard Eng's instructions, skills and hooks; keep its checks",
-    )
-    parser.add_argument(
-        "--judge", action="store_true", help="grade diagnoses with the same client"
-    )
-    parser.add_argument(
-        "--feature-map",
-        action="store_true",
-        help="commit the case's feature map file, for cases that have one",
-    )
-    options = parser.parse_args()
-    if options.repeat < 1:
-        parser.error("--repeat must be at least 1")
     client = CLIENTS[options.client]
     options.model = options.model or client.model
     cases = [case for case in CASES if not options.case or case.name in options.case]
-    runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
     results_root = SOURCE / "coverage/agent-checks"
     results_root.mkdir(parents=True, exist_ok=True)
     output = Path(
         tempfile.mkdtemp(prefix=f"{options.client}-{options.model}-", dir=results_root)
     )
+    ready = client.preflight()
+    quota = quota_blocker(SOURCE, options.client)
+    blocker = ready.blocker or quota
+    if options.compare:
+        tested = git(SOURCE, "rev-parse", "HEAD")
+        dirty = bool(git(SOURCE, "status", "--porcelain"))
+        key = run_key(options, tested, dirty, (ready.version, client.isolation))
+        return run_compare(
+            output,
+            key,
+            cases,
+            client,
+            options,
+            blocker,
+            installed_source,
+            execute,
+            _blocked_outcome,
+        )
+    runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
     folders = [
         output / case.name / (f"run-{n}" if options.repeat > 1 else "")
         for case, n in runs
     ]
-    ready = client.preflight()
     with ExitStack() as stack:
         options.installed = installed_source(stack, options.source)
         tested = git(options.installed, "rev-parse", "HEAD")
         dirty = bool(git(options.installed, "status", "--porcelain"))
         key = run_key(options, tested, dirty, (ready.version, client.isolation))
-        names = [case.name for case in cases]
-        same = same_runs(results_root, key, names) if options.repeat == 1 else {}
+        same = reused_runs(
+            results_root, key, [case.name for case in cases], options, quota
+        )
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
-        blocker = ready.blocker or quota_blocker(SOURCE, options.client)
         if blocker is None:
             with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(

@@ -116,9 +116,9 @@ def test_a_push_lost_before_any_holder_shows_tries_again(
     real = claim.push
     tries: list[str] = []
 
-    def push(place: object, sha: str, expected: str) -> bool:
+    def push(place: object, sha: str, expected: str) -> str | None:
         tries.append(sha)
-        return len(tries) > 1 and real(place, sha, expected)
+        return real(place, sha, expected) if len(tries) > 1 else "lost the ref lock"
 
     monkeypatch.setattr(claim, "push", push)
     assert claim.hold(place, mods.api.Secrets(KEY, TOKEN)) is None

@@ -1,8 +1,14 @@
 """A core doc names only package scripts and make targets that exist."""
 
 import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 
+import doc_checks
+import pytest
+from conftest import SOURCE
 from doc_fixtures import project, refusal
 from whole_project import validate_whole_project
 
@@ -109,3 +115,85 @@ def test_a_yarn_or_bun_name_that_is_no_script_gives_no_finding(tmp_path: Path) -
         "package.json": json.dumps({"devDependencies": {"typescript": "5.0.0"}}),
     }
     validate_whole_project(project(tmp_path, files))
+
+
+def test_a_core_doc_that_names_a_missing_hard_eng_command_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        ".hooks/hard-eng.py": "# installed launcher\n",
+        "README.md": (
+            "# App\n\n"
+            "Run `python3 .hooks/hard-eng.py bogus`, "
+            "`uv run python .hooks/hard-eng.py missing-cmd`, "
+            "`uv run --no-sync --with pyyaml python .hooks/hard-eng.py chek`, "
+            "`python3 -W ignore .hooks/hard-eng.py badflag`, "
+            "and `.hooks/hard-eng.py nope`.\n"
+            "Valid: `python3 .hooks/hard-eng.py check --base origin/main`, "
+            "`python3 .hooks/hard-eng.py update-pr`, "
+            "`python3 .hooks/hard-eng.py look shot.png`, "
+            "`python3 .hooks/hard-eng.py mistakes`, "
+            "`python3 .hooks/hard-eng.py problem add env x`, "
+            "`python3 .hooks/hard-eng.py --help`, "
+            "`python3 .hooks/hard-eng.py <command>`, "
+            "`git add .hooks/hard-eng.py README.md`.\n"
+            "```sh\npython3 .hooks/hard-eng.py fenced-bogus\n```\n"
+        ),
+        "AGENTS.md": "Check via `python3 .hooks/hard-eng.py nonexistent`.\n",
+    }
+    calls = 0
+    real_commands = doc_checks.hard_eng_commands
+
+    def counted() -> frozenset[str]:
+        nonlocal calls
+        calls += 1
+        return real_commands()
+
+    monkeypatch.setattr(doc_checks, "hard_eng_commands", counted)
+    message = refusal(project(tmp_path, files))
+    assert calls == 1
+    assert (
+        "README.md:3 names `hard-eng.py bogus`; .hooks/hard-eng.py has no `bogus` command"
+        in message
+    )
+    assert (
+        "README.md:3 names `hard-eng.py missing-cmd`; .hooks/hard-eng.py has no "
+        "`missing-cmd` command" in message
+    )
+    assert (
+        "README.md:3 names `hard-eng.py chek`; .hooks/hard-eng.py has no `chek` command"
+        in message
+    )
+    assert (
+        "README.md:3 names `hard-eng.py badflag`; .hooks/hard-eng.py has no `badflag` command"
+        in message
+    )
+    assert (
+        "README.md:3 names `hard-eng.py nope`; .hooks/hard-eng.py has no `nope` command"
+        in message
+    )
+    assert (
+        "AGENTS.md:1 names `hard-eng.py nonexistent`; .hooks/hard-eng.py has no "
+        "`nonexistent` command" in message
+    )
+    assert message.count(" names `hard-eng.py ") == 6
+
+    bare = {"README.md": "# Bare\n\n`python3 .hooks/hard-eng.py bogus`.\n"}
+    validate_whole_project(project(tmp_path, bare, "bare"))
+
+
+def test_hard_eng_commands_constant_matches_the_cli() -> None:
+    help_text = subprocess.check_output(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "--help"],
+        cwd=SOURCE,
+        text=True,
+    )
+    match = re.search(r"\{([a-z0-9,-]+)\}", help_text)
+    assert match is not None
+    runner = (SOURCE / ".hooks/gate_runner.py").read_text()
+    routed = re.search(r"sys\.argv\[1:2\] in \(([^)]*)\):", runner)
+    assert routed is not None
+    direct = set(re.findall(r'\["([a-z-]+)"\]', routed.group(1)))
+    assert "mistakes" in direct
+    cli_commands = set(match.group(1).split(",")) | direct | {"look"}
+    assert doc_checks.hard_eng_commands() == cli_commands

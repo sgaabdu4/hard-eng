@@ -66,22 +66,25 @@ def new_debt_file(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 
 def comment_block(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    text = "# first line of a block\n# second line of a block\nx = 1\n"
-    (tmp_path / "a.py").write_text(text)
-    return ("a.py", tmp_path / "a.py", text)
+    root = project(tmp_path, {"README.md": "# App\n"})
+    base = git(root, "rev-parse", "HEAD")
+    (root / "a.py").write_text(
+        "# first line of a block\n# second line of a block\nx = 1\n"
+    )
+    return (root, base)
 
 
 def rust_lint_allowed(_: Path, __: pytest.MonkeyPatch) -> Arguments:
     return ([["cargo", "clippy", "--", "-A", "clippy::all"]],)
 
 
-def unnamed_markdown(_: Path, __: pytest.MonkeyPatch) -> Arguments:
-    return ({"docs/lost.md": "# Lost\n", "README.md": "# App\n"},)
+def unnamed_markdown(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    return (project(tmp_path, {"docs/lost.md": "# Lost\n", "README.md": "# App\n"}),)
 
 
-def missing_script(_: Path, __: pytest.MonkeyPatch) -> Arguments:
-    texts = {"README.md": "Run `npm run seed`.\n", "package.json": "{}\n"}
-    return (texts, ["README.md"])
+def missing_script(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    files = {"README.md": "Run `npm run seed`.\n", "package.json": "{}\n"}
+    return (project(tmp_path, files),)
 
 
 def transition_all(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
@@ -170,7 +173,7 @@ def undeclared_environment(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
 
 
 def dead_rule_link(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
-    return (tmp_path, "AGENTS.md", "Read [the guide](docs/missing.md).\n", set[str]())
+    return (project(tmp_path, {"AGENTS.md": "Read [the guide](docs/missing.md).\n"}),)
 
 
 FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
@@ -202,29 +205,59 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
 }
 
 
-EXPECTED = {
-    "registry_without_test": "has no test naming it",
-    "low_coverage": "Line coverage is below 70%",
-    "long_file": "big.py: 1001 lines",
-    "no_performance_suite": "Missing mandatory performance suite",
-    "new_debt_file": "can add hard-eng.debt.json",
-    "comment_block": "a.py:1 holds a 2-line comment block",
-    "rust_lint_allowed": "must not allow lints",
-    "unnamed_markdown": "docs/lost.md:1 is named by no other tracked file",
-    "missing_script": "package.json has no `seed` script",
-    "transition_all": "a transition on every property",
-    "text_wall": "lib/l10n/app_en.arb",
-    "untyped_json": "tsconfig.json omits",
-    "decision_without_scope": "needs an 'Applies to:' line",
-    "foreground_sleep": "waits in the foreground with sleep",
-    "artifact_page": "do not publish a hand-made mock",
-    "hidden_timer": "zero-delay or next-frame call",
-    "too_many_commits": "PR has 101 commits",
-    "unread_source": "is not read in full",
-    "no_real_service_line": "found 0",
-    "full_temp_folder": "Largest: left",
-    "undeclared_environment": "src/app.ts:1 reads",
-    "dead_rule_link": "links docs/missing.md, which is no file",
+EXPECTED: dict[str, tuple[str, str]] = {
+    "registry_without_test": ("has no test naming it", "add a test"),
+    "low_coverage": ("Line coverage is below 70%", "Add tests"),
+    "long_file": ("big.py: 1001 lines", "Split the file"),
+    "no_performance_suite": (
+        "Missing mandatory performance suite",
+        "configure a workload",
+    ),
+    "new_debt_file": ("can add hard-eng.debt.json", "repair the findings"),
+    "comment_block": (
+        "a.py:1 holds a 2-line comment block",
+        "fix each block below at its cause",
+    ),
+    "rust_lint_allowed": ("must not allow lints", "fix each finding at its cause"),
+    "unnamed_markdown": (
+        "docs/lost.md:1 is named by no other tracked file",
+        "name it where a reader opens it or delete it",
+    ),
+    "missing_script": ("package.json has no `seed` script", "fix the doc at the cause"),
+    "transition_all": (
+        "a transition on every property",
+        "List the properties that change",
+    ),
+    "text_wall": ("lib/l10n/app_en.arb", "Split it into blocks"),
+    "untyped_json": (
+        "tsconfig.json omits",
+        'add ".hooks/untrusted-input.d.ts" to its files list',
+    ),
+    "decision_without_scope": (
+        "needs an 'Applies to:' line",
+        "listing path prefixes in backticks",
+    ),
+    "foreground_sleep": (
+        "waits in the foreground with sleep",
+        "Start the long job once with run_in_background",
+    ),
+    "artifact_page": (
+        "do not publish a hand-made mock",
+        "Build the change in the real app",
+    ),
+    "hidden_timer": ("zero-delay or next-frame call", "fix the call at its cause"),
+    "too_many_commits": ("PR has 101 commits", "Move the oldest finished commits"),
+    "unread_source": ("is not read in full", "read the parts that you have not read"),
+    "no_real_service_line": ("found 0", "write one line under Verification"),
+    "full_temp_folder": ("Largest: left", "Set up a tool install"),
+    "undeclared_environment": (
+        "src/app.ts:1 reads",
+        "move reads into the package config",
+    ),
+    "dead_rule_link": (
+        "links docs/missing.md, which is no file",
+        "move its detail to the file that the route links",
+    ),
 }
 
 
@@ -240,7 +273,9 @@ def finding(check: str, arguments: Arguments) -> str:
 
 
 def unproven(rule: str, check: str, fixture: str, arguments: Arguments) -> str | None:
-    if EXPECTED[fixture.partition("::")[2]] in finding(check, arguments):
+    shown = finding(check, arguments)
+    case_text, fix_text = EXPECTED[fixture.partition("::")[2]]
+    if case_text in shown and fix_text in shown:
         return None
     return (
         f"{rule}: {fixture} passes {check}; the check does not stop the case it names"

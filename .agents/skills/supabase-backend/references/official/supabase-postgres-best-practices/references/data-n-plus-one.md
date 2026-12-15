@@ -52,3 +52,5 @@ select * from orders where user_id = any($1::bigint[]);
 ```
 
 Reference: [N+1 Query Problem](https://supabase.com/docs/guides/database/query-optimization)
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

@@ -53,3 +53,5 @@ revoke all on all tables in schema public from public;
 ```
 
 Reference: [Roles and Privileges](https://supabase.com/blog/postgres-roles-and-privileges)
+
+Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits.

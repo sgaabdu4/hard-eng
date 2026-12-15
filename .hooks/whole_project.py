@@ -30,7 +30,12 @@ from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING
+from project_files import (
+    GIT_LISTING,
+    NIGHTLY_CONFIGS,
+    NIGHTLY_UNCONFIGURED,
+    is_plugin_mcp_path,
+)
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
@@ -69,6 +74,17 @@ DISABLED_LINE = re.compile(r"\s*disabledRules\s*=")
 MARKER_HEADER = (
     "HE-COMMENT-LINES: A TODO, FIXME, HACK or XXX marker excuses unfinished work: "
     "fix the cause now and delete the comment; never suppress it."
+)
+CONSTRAINT_PHRASES = (
+    "do not remove",
+    "do not change",
+    "keep in sync",
+    "must match",
+    "must stay",
+)
+CONSTRAINT_HEADER = (
+    "HE-COMMENT-LINES: this comment states a constraint; "
+    "prove it with a type, test or lint, then delete it."
 )
 MARKDOWN_HEADER = (
     "HE-NAMED-MARKDOWN: A markdown file that no other tracked file names has no reader: "
@@ -324,6 +340,60 @@ def excuse_markers(root: Path, texts: dict[str, str], names: list[str]) -> list[
     ]
 
 
+def _word_boundary_phrase(text: str, phrase: str) -> bool:
+    lowered = text.lower()
+    start = lowered.find(phrase)
+    while start != -1:
+        end = start + len(phrase)
+        left = start == 0 or not (
+            lowered[start - 1].isalnum() or lowered[start - 1] == "_"
+        )
+        right = end == len(lowered) or not (
+            lowered[end].isalnum() or lowered[end] == "_"
+        )
+        if left and right:
+            return True
+        start = lowered.find(phrase, start + 1)
+    return False
+
+
+def _matching_constraint(comment: str) -> str | None:
+    for phrase in CONSTRAINT_PHRASES:
+        if _word_boundary_phrase(comment, phrase):
+            return phrase
+    return None
+
+
+def constraint_comments(
+    root: Path,
+    texts: dict[str, str],
+    sources: list[str],
+    added: dict[str, list[tuple[int, str]]] | None,
+) -> list[str]:
+    """Added one-line comments holding a prose constraint phrase; `comment_map` runs only after a substring hit."""
+    if not added:
+        return []
+    hits: list[str] = []
+    for name in sources:
+        lines = added.get(name)
+        if not lines:
+            continue
+        touched = {
+            number
+            for number, text in lines
+            if any(phrase in text.lower() for phrase in CONSTRAINT_PHRASES)
+        }
+        if not touched:
+            continue
+        comments = comment_map(root / name, texts[name], True)
+        for number in sorted(touched):
+            if (comment := comments.get(number)) and (
+                phrase := _matching_constraint(comment)
+            ):
+                hits.append(f"{name}:{number} holds `{phrase}`")
+    return hits
+
+
 def may_hold_block(name: str, text: str) -> bool:
     slash = Path(name).suffix in SLASH
     if slash and "/*" in text:
@@ -452,44 +522,42 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
-def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
-    workflows = [
+def workflow_mise_token_hits(workflows: dict[str, str], skipped: set[str]) -> list[str]:
+    names = [
         name
-        for name in texts
-        if is_workflow(name)
-        and name not in skipped
-        and not name.startswith(UNOWNED)
-        and "mise" in texts[name]
+        for name, text in workflows.items()
+        if name not in skipped and not name.startswith(UNOWNED) and "mise" in text
     ]
-    if not workflows:
+    if not names:
         return []
     from ci_cache import mise_token_hits
 
     return [
-        hit for name in sorted(workflows) for hit in mise_token_hits(name, texts[name])
+        hit for name in sorted(names) for hit in mise_token_hits(name, workflows[name])
     ]
 
 
-def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
-    pipelines = [
+def workflow_secret_upload_hits(
+    pipelines: dict[str, str], skipped: set[str]
+) -> list[str]:
+    names = [
         name
-        for name in texts
-        if (is_workflow(name) or name == ".gitlab-ci.yml")
-        and name not in skipped
+        for name, text in pipelines.items()
+        if name not in skipped
         and not name.startswith(UNOWNED)
         and (
-            ("upload-artifact" in texts[name] and "secrets" in texts[name].lower())
-            or (name == ".gitlab-ci.yml" and "artifacts" in texts[name])
+            ("upload-artifact" in text and "secrets" in text.lower())
+            or (name == ".gitlab-ci.yml" and "artifacts" in text)
         )
     ]
-    if not pipelines:
+    if not names:
         return []
     from ci_secret_upload import secret_upload_hits
 
     return [
         hit
-        for name in sorted(pipelines)
-        for hit in secret_upload_hits(name, texts[name])
+        for name in sorted(names)
+        for hit in secret_upload_hits(name, pipelines[name])
     ]
 
 
@@ -545,12 +613,22 @@ def workflow_kinds(
     root: Path, texts: dict[str, str], skipped: set[str]
 ) -> list[tuple[str, list[str]]]:
     """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
+    workflows = {
+        name: text
+        for name, text in texts.items()
+        if name.startswith(".github/workflows/") and is_workflow(name)
+    }
     kinds: list[tuple[str, list[str]]] = []
-    if mise_hits := workflow_mise_token_hits(texts, skipped):
+    if mise_hits := workflow_mise_token_hits(workflows, skipped):
         from ci_cache import MISE_TOKEN_HEADER
 
         kinds.append((MISE_TOKEN_HEADER, mise_hits))
-    if upload_hits := workflow_secret_upload_hits(texts, skipped):
+    pipelines = (
+        {**workflows, ".gitlab-ci.yml": texts[".gitlab-ci.yml"]}
+        if ".gitlab-ci.yml" in texts
+        else workflows
+    )
+    if upload_hits := workflow_secret_upload_hits(pipelines, skipped):
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
@@ -565,6 +643,29 @@ def workflow_kinds(
 
         gates = texts.get("hard-eng.gates.json", "")
         kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))
+    has_nightly = NIGHTLY_UNCONFIGURED[0] is not root
+    for text in workflows.values():
+        if (
+            not has_nightly
+            and "schedule" in text
+            and "hard-eng.py" in text
+            and "nightly-e2e" in text
+            and (
+                "file-issues" in text
+                or (
+                    "cors-check" in text
+                    and "--responses" not in text
+                    and "--url" not in text
+                )
+            )
+        ):
+            has_nightly = True
+    if has_nightly and (workflows or (NIGHTLY_CONFIGS and root in NIGHTLY_CONFIGS)):
+        from e2e_cleanup import E2E_CLEANUP_HEADER
+        from nightly_e2e_workflow import nightly_workflow_hits
+
+        if nightly_hits := nightly_workflow_hits(root, workflows):
+            kinds.append((E2E_CLEANUP_HEADER, nightly_hits))
     return kinds
 
 
@@ -574,20 +675,54 @@ def whole_scan(changed: set[str] | None) -> bool:
     return changed is None or is_ci_env() or bool(os.environ.get("CI"))
 
 
+def _mcp_drift_needed(
+    texts: dict[str, str],
+    changed: set[str] | None,
+    scan_all: bool,
+    has_plugins: bool,
+) -> bool:
+    mcp_scan = scan_all or (
+        changed is not None
+        and (
+            ".mcp.json" in changed
+            or ".codex/config.toml" in changed
+            or ".agents/mcp_config.json" in changed
+            or any(is_plugin_mcp_path(name) for name in changed)
+        )
+    )
+    return mcp_scan and (
+        ".mcp.json" in texts
+        or ".codex/config.toml" in texts
+        or ".agents/mcp_config.json" in texts
+        or (has_plugins and any(is_plugin_mcp_path(name) for name in texts))
+    )
+
+
 def whole_kinds(
-    root: Path, changed: set[str] | None = None
+    root: Path,
+    changed: set[str] | None = None,
+    added: dict[str, list[tuple[int, str]]] | None = None,
+    removed: dict[str, list[tuple[int, str]]] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
-    from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
+    from doc_checks import (
+        DOC_HEADER,
+        SKILL_HEADER,
+        doc_hits,
+        skill_hits,
+        skill_state,
+    )
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
-    from rule_files import RULE_FILES_HEADER, rule_file_hits
+    from rule_files import RULE_FILES_HEADER, long_reference_hits, rule_file_hits
     from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
     texts = text_files(root, names)
+    folders, installed = skill_state(names, texts)
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
@@ -603,6 +738,7 @@ def whole_kinds(
         ),
         (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
         (MARKER_HEADER, excuse_markers(root, texts, sources)),
+        (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
         (
             COMMENT_HEADER,
             [
@@ -613,9 +749,15 @@ def whole_kinds(
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (RULE_FILES_HEADER, rule_file_hits(root, names)),
-        (DOC_HEADER, doc_hits(root, names, texts, changed)),
-        (SKILL_HEADER, skill_hits(root, names, texts)),
+        (
+            RULE_FILES_HEADER,
+            [
+                *rule_file_hits(root, names),
+                *long_reference_hits(texts, changed, added, removed, names, installed),
+            ],
+        ),
+        (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
+        (SKILL_HEADER, skill_hits(root, names, texts, folders, installed)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
@@ -641,9 +783,10 @@ def whole_kinds(
             kinds.append((AI_RETRY_HEADER, retry_hits))
     from source_scan import reply_candidates
 
+    scan_all = changed is None or whole_scan(changed)
     scanned = (
         sources
-        if changed is None or whole_scan(changed)
+        if scan_all
         else [name for name in sorted(changed) if name not in skipped]
     )
     if own := reply_candidates(root, scanned, UNOWNED, texts):
@@ -657,11 +800,17 @@ def whole_kinds(
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
-    if any(name.startswith(".agents/plugins/") for name in texts):
+    has_plugins = any(name[:16] == ".agents/plugins/" for name in texts)
+    if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
         if plugin_hits := agy_plugin_hits(root, texts):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
+    if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
+        from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
+
+        if drift_hits := mcp_drift_hits(texts):
+            kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
         kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
@@ -673,9 +822,11 @@ def whole_blocks(
     changed: set[str] | None = None,
     added: dict[str, list[tuple[int, str]]] | None = None,
     base: str | None = None,
+    removed: dict[str, list[tuple[int, str]]] | None = None,
+    renames: dict[str, str] | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed)
+    kinds = whole_kinds(root, changed, added, removed, renames)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

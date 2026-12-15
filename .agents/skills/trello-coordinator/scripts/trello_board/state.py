@@ -10,6 +10,10 @@ from pathlib import Path
 
 from .shapes import Obj, obj, parse_time, stamp, text
 
+STATE_FILE = "state.json"
+POSTED_FILE = "posted.log"
+MEMORY_FILES = ("handover.md", POSTED_FILE, STATE_FILE)
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -31,25 +35,25 @@ def write_atomic(path: Path, content: str) -> None:
 
 def load_state(directory: Path) -> Obj:
     try:
-        return obj(json.loads((directory / "state.json").read_text()))
+        return obj(json.loads((directory / STATE_FILE).read_text()))
     except (OSError, ValueError):
         return {}
 
 
 def save_state(directory: Path, state: Obj) -> None:
-    write_atomic(directory / "state.json", json.dumps(state, indent=2))
+    write_atomic(directory / STATE_FILE, json.dumps(state, indent=2))
 
 
 def posted_ids(directory: Path) -> set[str]:
     try:
-        return set((directory / "posted.log").read_text().split())
+        return set((directory / POSTED_FILE).read_text().split())
     except OSError:
         return set()
 
 
 def log_posted(directory: Path, action_id: str) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    with (directory / "posted.log").open("a") as log:
+    with (directory / POSTED_FILE).open("a") as log:
         log.write(action_id + "\n")
 
 

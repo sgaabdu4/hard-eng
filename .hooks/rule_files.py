@@ -21,6 +21,7 @@ CODEX_BYTES = 32768
 SKILL_BYTES = 8000
 # Codex 0.166 cuts the middle from one tool output near 40,000 bytes; line numbers add to a read.
 REFERENCE_BYTES = 36000
+REFERENCE_LINE_CHARS = 600
 INSTALLED = re.compile(
     rb"<!-- hard-eng:start -->\r?\n.*?\r?\n<!-- hard-eng:end -->(?:\r?\n|\Z)", re.DOTALL
 )
@@ -102,6 +103,14 @@ def destination(line: str, start: int) -> tuple[str, int] | None:
     return line[start:end], end
 
 
+def _definition_span(line: str) -> tuple[int, str, int] | None:
+    definition = DEFINITION.match(line)
+    target = destination(line, definition.end()) if definition else None
+    if definition and target and DEFINITION_END.fullmatch(line, target[1]):
+        return definition.end(), target[0], target[1]
+    return None
+
+
 def link_targets(line: str) -> list[str]:
     """The destinations of the links of a line outside its code spans, also of an image in a label, and of a reference definition; a link title may follow a destination. A reference definition is read from the whole line, since its label may hold a code span, and it ends with its destination or a title, so a `[Note]: ...` sentence is none."""
     shown = CODE_SPAN.sub("", line)
@@ -114,10 +123,8 @@ def link_targets(line: str) -> list[str]:
         for target, end in filter(None, found)
         if target and LINK_END.match(shown, end)
     ]
-    definition = DEFINITION.match(line)
-    target = destination(line, definition.end()) if definition else None
-    if target and DEFINITION_END.fullmatch(line, target[1]):
-        targets.append(target[0])
+    if defined := _definition_span(line):
+        targets.append(defined[1])
     return [target for target in targets if target]
 
 
@@ -240,7 +247,108 @@ def rule_file_hits(root: Path, names: list[str]) -> list[str]:
     for name, rule in rules.items():
         hits += size_hits(name, rule, sizes)
         hits += dead_links(root, name, rule.text, listed)
+    hits += restated_checked_rules(root, rules)
     return hits
+
+
+POINTER_HEAD_WORDS = 5
+CLAUSE_EDGE = ".,;:!?()[]{}<>\"'`*_—–-→/+="
+JOIN_WORDS = frozenset({"and", "or"})
+
+
+def _plain_links(line: str) -> str:
+    """Replace inline `[label](dest)` and reference `[label][ref]` links with `label` so link syntax does not count as prose."""
+    out: list[str] = []
+    pos = 0
+    while pos < len(line):
+        if line[pos] == "[":
+            if start := LINK_START.match(line, pos):
+                dest = destination(line, start.end())
+                if dest and (end := LINK_END.match(line, dest[1])):
+                    out.append(line[pos + 1 : start.end() - 2].rstrip())
+                    pos = end.end()
+                    continue
+            close = line.find("]", pos + 1)
+            if close != -1 and line[close + 1 : close + 2] == "[":
+                ref_end = line.find("]", close + 2)
+                if ref_end != -1:
+                    out.append(line[pos + 1 : close].rstrip())
+                    pos = ref_end + 1
+                    continue
+        out.append(line[pos])
+        pos += 1
+    return "".join(out)
+
+
+def _clause_words(text: str) -> list[str]:
+    words = []
+    for raw in text.split():
+        cleaned = raw.strip(CLAUSE_EDGE)
+        if any(char.isalnum() for char in cleaned):
+            words.append(cleaned)
+    return words
+
+
+def _clauses(line: str) -> list[str]:
+    out: list[str] = []
+    for semi in _plain_links(line).split("; "):
+        out.extend(semi.split(". "))
+    return out
+
+
+def _is_pointer_clause(clause: str, start: int, end: int, all_ids: set[str]) -> bool:
+    before = [word for word in _clause_words(clause[:start]) if word not in all_ids]
+    after = [
+        word
+        for word in _clause_words(clause[end:])
+        if word not in all_ids and word.lower() not in JOIN_WORDS
+    ]
+    return not after and len(before) <= POINTER_HEAD_WORDS
+
+
+def _line_restatements(
+    name: str, number: int, line: str, checked: set[str], all_ids: set[str]
+) -> list[str]:
+    if found := _definition_span(line):
+        line = line[: found[0]] + line[found[2] :]
+    flagged: set[str] = set()
+    hits: list[str] = []
+    from requirement_registry import REQUIREMENT_ID
+
+    for clause in _clauses(line):
+        for match in REQUIREMENT_ID.finditer(clause):
+            req = match[0]
+            if (
+                req in checked
+                and req not in flagged
+                and not _is_pointer_clause(clause, match.start(), match.end(), all_ids)
+            ):
+                flagged.add(req)
+                hits.append(
+                    f"{name}:{number}: {req} is enforced by a check; cite the ID only"
+                )
+    return hits
+
+
+def restated_checked_rules(root: Path, rules: dict[str, Rule]) -> list[str]:
+    """Rule-file lines that name a `Proof: check` ID and restate it beyond a pointer."""
+    if not any("HE-" in rule.text or "REQ-" in rule.text for rule in rules.values()):
+        return []
+    from requirement_registry import registry_entries
+
+    entries, _ = registry_entries(root)
+    checked = {req for req, (proof, _) in entries.items() if proof == "check"}
+    if not checked:
+        return []
+    all_ids = set(entries)
+    return [
+        hit
+        for name, rule in rules.items()
+        if "HE-" in rule.text or "REQ-" in rule.text
+        for number, line in prose_lines(rule.text)
+        if "HE-" in line or "REQ-" in line
+        for hit in _line_restatements(name, number, line, checked, all_ids)
+    ]
 
 
 INSTRUCTION_HEADER = (
@@ -376,3 +484,85 @@ def skill_size(root: Path, name: str, size: int) -> list[str]:
         f"Hard Eng: {name}: {limit - size} bytes left of the {limit} that Codex reads"
     )
     return []
+
+
+def _is_skill_reference(known: set[str], name: str) -> bool:
+    if not name.endswith(".md") or name.startswith(".agents/skill-sources/"):
+        return False
+    skill, found, rest = f"/{name}".partition("/references/")
+    if rest.startswith("official/") and (
+        f"{skill[1:]}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
+        in known
+    ):
+        return False
+    return bool(found) and f"{skill[1:]}/SKILL.md" in known
+
+
+def _reconstruct_old_text(
+    new_text: str,
+    added_lines: list[tuple[int, str]],
+    removed_lines: list[tuple[int, str]],
+) -> str:
+    added_nums = {num for num, _ in added_lines}
+    unchanged = [
+        line
+        for num, line in enumerate(new_text.splitlines(), 1)
+        if num not in added_nums
+    ]
+    removed_map = dict(removed_lines)
+    if not unchanged and not removed_map:
+        return ""
+    kept = iter(unchanged)
+    total = len(unchanged) + len(removed_map)
+    return "\n".join(
+        removed_map[num] if num in removed_map else next(kept, "")
+        for num in range(1, total + 1)
+    )
+
+
+def long_reference_hits(
+    texts: dict[str, str],
+    changed: set[str] | None,
+    added: dict[str, list[tuple[int, str]]] | None,
+    removed: dict[str, list[tuple[int, str]]] | None,
+    names: list[str],
+    installed_names: set[str],
+) -> list[str]:
+    """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
+    if not changed or added is None:
+        return []
+    known = set(names)
+    candidates = [
+        name
+        for name in sorted(changed)
+        if name in texts and _is_skill_reference(known, name)
+    ]
+    if not candidates:
+        return []
+    installed = tuple(
+        f".agents/skills/{skill}/" for skill in installed_names if "/" not in skill
+    )
+    hits: list[str] = []
+    for name in candidates:
+        if name.startswith(installed):
+            continue
+        new_long = [
+            (number, line)
+            for number, line in prose_lines(texts[name])
+            if len(line) > REFERENCE_LINE_CHARS
+        ]
+        if not new_long:
+            continue
+        old_text = _reconstruct_old_text(
+            texts[name], added.get(name, []), (removed or {}).get(name, [])
+        )
+        old_count = sum(
+            1 for _, line in prose_lines(old_text) if len(line) > REFERENCE_LINE_CHARS
+        )
+        if len(new_long) > old_count:
+            hits += [
+                f"{name}:{number}: prose line has {len(line)} characters "
+                f"(limit {REFERENCE_LINE_CHARS}); split it so search tools do not cut it"
+                for number, line in new_long
+            ]
+    return hits
