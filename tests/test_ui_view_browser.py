@@ -271,6 +271,15 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("sticky", "main{transform:translateY(8px)}"),
         ("sticky", "main{height:854px;margin-bottom:48px}"),
         ("fixed", "html{overflow-x:clip}body{height:900px;overflow-y:auto}"),
+        ("sticky", ".footer-layout{display:contents;overflow:auto}"),
+        (
+            "sticky",
+            "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}",
+        ),
+        (
+            "sticky",
+            "body{display:flex;flex-direction:column;height:1200px;gap:4%}main{height:854px}main,.bar{flex:none}",
+        ),
     ],
     ids=[
         "inner-pane",
@@ -292,6 +301,9 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "vertical-transform",
         "positive-margin",
         "body-scroll-with-clipped-root-x",
+        "boxless-overflow",
+        "ordered-flex-footer",
+        "percentage-flex-gap",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -509,8 +521,17 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "<div role=textbox contenteditable>Filters</div>",
         "<div role=menuitem tabindex=0>Filters</div>",
         "<div role=option tabindex=0>Filters</div>",
+        "<div role=spinbutton tabindex=0>Filters</div>",
     ],
-    ids=["disclosure", "tab", "switch", "editable", "menu-item", "listbox-option"],
+    ids=[
+        "disclosure",
+        "tab",
+        "switch",
+        "editable",
+        "menu-item",
+        "listbox-option",
+        "spinbutton",
+    ],
 )
 def test_a_covered_control_still_counts_for_comparison(
     tmp_path: Path, site: str, browser: ModuleType, control: str
@@ -563,13 +584,41 @@ def test_the_bar_can_clear_text_with_a_clipped_descendant(
     assert found(record, "covered-text") == []
 
 
+def test_the_bar_can_clear_text_inside_a_clipping_wrapper(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        844,
+        height=970,
+        style=".excerpt{height:60px;overflow:hidden}p{line-height:24px}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=excerpt><p>Recent<br>activity<br>older<br>activity</p></div>",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_text_can_scroll_inside_its_own_box(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        800,
+        style="html{overflow:hidden}.pane{height:100px;overflow:auto}.pane::after{content:'';display:block;height:320px}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=pane><div style='height:56px'></div>Recent activity</div>",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
 @pytest.mark.parametrize(
     "style",
     [
         'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     ],
-    ids=["positioned-note", "raised-bar-paint"],
+    ids=["positioned-note", "raised-bar-paint", "raised-child-paint"],
 )
 def test_generated_content_can_keep_text_covered(
     tmp_path: Path, site: str, browser: ModuleType, style: str
@@ -633,6 +682,17 @@ def test_hidden_raised_child_paint_does_not_prevent_clearance(
     record = measure_page_text(tmp_path, site, browser, page)
     labels = {item["at"] for item in found(record, "covered-text")}
     assert "Recent activity" not in labels
+
+
+def test_a_horizontally_clipped_strip_does_not_keep_centred_text_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style=".wrap{position:absolute;left:0;top:-24px;width:120px;height:84px;overflow:hidden}.strip{width:1280px;height:84px;background:#fff}",
+    ).replace("<span>Menu", "<div class=wrap><div class=strip></div></div><span>Menu")
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
 def test_scrolling_can_clear_a_painted_strip_that_meets_the_footer(
