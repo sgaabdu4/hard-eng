@@ -74,9 +74,16 @@ def test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it(
     assert thread is not None
     assert sampling.wait(5)
     SAMPLER.unwatch(os.getpid())
-    later = threading.Timer(0.2, release.set)
-    later.start()
-    with suppress(StopIteration):
-        run.send(None)
-    assert not thread.is_alive()
-    later.join()
+    real_join = thread.join
+
+    def join(timeout: float | None = None) -> None:
+        release.set()
+        real_join(timeout)
+
+    monkeypatch.setattr(thread, "join", join)
+    try:
+        with suppress(StopIteration):
+            run.send(None)
+        assert not thread.is_alive()
+    finally:
+        release.set()

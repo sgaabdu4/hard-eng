@@ -301,9 +301,9 @@ def test_the_sampler_thread_ends_at_once_after_the_last_gate_whatever_its_interv
 
 
 def test_the_sampler_thread_ends_at_once_when_the_last_gate_unwatches_during_a_sample(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sampler = gate_memory.Sampler(fake_proc(tmp_path, [(100, 100, 10, "a")]), 30)
+    sampler = gate_memory.Sampler(interval=30)
     sampling, release = threading.Event(), threading.Event()
 
     def sample(_watched: dict[int, str]) -> None:
