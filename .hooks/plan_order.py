@@ -664,9 +664,12 @@ def _regression_history(
     rule = None
     causes: dict[str, tuple[Commit, str]] = {}
     for change in history:
-        if rule is None and (hook := change.files.get(RULE_FILE)) is not None:
-            if any(REGRESSION_ROW in line for line in hook.added):
-                rule = datetime.fromisoformat(change.date.split()[1])
+        if (
+            rule is None
+            and (hook := change.files.get(RULE_FILE)) is not None
+            and any(REGRESSION_ROW in line for line in hook.added)
+        ):
+            rule = datetime.fromisoformat(change.date.split()[1])
         for plan in change.files.keys() & plans:
             if (cause := changed_cause(change.files[plan])) is not None:
                 causes[plan] = (change, cause)
