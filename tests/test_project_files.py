@@ -234,6 +234,34 @@ def test_two_threads_asking_for_one_kept_listing_make_it_one_time() -> None:
     assert made == ["listing"]
 
 
+def test_two_threads_read_one_kept_text_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "record"
+    path.write_text("shared")
+    read_text = Path.read_text
+    ready = threading.Barrier(2)
+    repeated = threading.Event()
+    reads: list[Path] = []
+
+    def read(file: Path) -> str:
+        reads.append(file)
+        if len(reads) == 2:
+            repeated.set()
+        repeated.wait(0.25)
+        return read_text(file)
+
+    def load(_: int) -> str:
+        ready.wait(timeout=5)
+        return project_files.kept_text(path)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    with project_files.keeping("records"):
+        answers = project_files.parallel_map(load, [1, 2])
+    assert answers == ["shared", "shared"]
+    assert reads == [path]
+
+
 def test_refuse_ignored_locks_batches_git_check_ignore_into_one_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
