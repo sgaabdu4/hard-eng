@@ -270,7 +270,11 @@ def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base, replayed, item = prove_a_row_once(repository, monkeypatch)
-    monkeypatch.setattr(regression_red, "_targets", lambda *_args, **_kw: [item])
+
+    def only_item(*_args: object, **_kw: object) -> list[regression_red.Target]:
+        return [item]
+
+    monkeypatch.setattr(regression_red, "_targets", only_item)
     groups = [_python_group()]
     regression_red.regression_red_problems(repository, base, groups)
     regression_red.regression_red_problems(repository, base, groups)
