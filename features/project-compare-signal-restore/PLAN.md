@@ -59,6 +59,8 @@ Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipp
 - [x] A proof is named by the node and the path, mode and blob of each test input, so a sibling case or a lost execute bit is replayed → `tests/test_regression_red_local.py::test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input`
 - [x] A test input that links out of the checkout gets no proof → `tests/test_regression_red_local.py::test_a_test_input_that_links_out_of_the_checkout_gets_no_proof`
 - [x] A check that leaves no tests gate to CI never trusts the record → `tests/test_regression_red_local.py::test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record`
+- [x] A proof names the fixed files and the pytest config, and ignores the name of the fix commit → `tests/test_regression_red_local.py::test_a_proof_names_the_fixed_files_and_the_config_but_not_the_fix_commit_name`
+- [x] A test input directory link that moves gives a new proof → `tests/test_regression_red_local.py::test_a_test_input_directory_link_that_moves_gives_a_new_proof`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
