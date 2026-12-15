@@ -307,21 +307,36 @@ def test_a_new_conflict_opens_a_refreshed_join_review(tmp_path: Path) -> None:
     assert "git diff --name-only" not in prompt
 
 
+@pytest.mark.parametrize("plan_lines", [0, 300, 2400])
 def test_open_join_bundle_uses_summaries_for_changed_plans(
-    closing_join: tuple[Path, Path], completed_plan: str
+    closing_join: tuple[Path, Path], completed_plan: str, plan_lines: int
 ) -> None:
     root, _ = closing_join
     (root / "extra.py").write_text("extra = 1\n")
-    (root / "PLAN.md").write_text(completed_plan)
+    (root / "PLAN.md").write_text(
+        completed_plan.replace(
+            "## Outcome + scope\n",
+            "## Outcome + scope\n"
+            + "A condition the reviewer needs to see.\n" * plan_lines,
+        )
+    )
     git(root, "add", "extra.py", "PLAN.md")
     git(root, "commit", "-q", "--amend", "--no-edit")
     head = git(root, "rev-parse", "HEAD")
     develop = git(root, "rev-parse", "origin/develop")
     prompt = challenge.prompt_for(root, develop, head)
     assert "This is a closing round" not in prompt
-    assert "Changed plans (Outcome + Acceptance):\n### PLAN.md" in prompt
-    assert "diff --git a/extra.py b/extra.py" in prompt
-    assert "diff --git a/PLAN.md b/PLAN.md" not in prompt
+    summary = "Changed plans (Outcome + Acceptance):\n### PLAN.md" in prompt
+    plan_patch = "diff --git a/PLAN.md b/PLAN.md" in prompt
+    assert summary is (plan_lines == 0)
+    assert plan_patch is (plan_lines > 0)
+    if plan_lines == 2400:
+        cut = next(
+            line for line in prompt.splitlines() if line.startswith("[diff cut at ")
+        )
+        assert "PLAN.md" in cut
+    else:
+        assert "diff --git a/extra.py b/extra.py" in prompt
 
 
 @pytest.mark.parametrize("same_file", [False, True])
