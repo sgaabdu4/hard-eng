@@ -173,11 +173,11 @@ def ensure_python_runtime(*, sandbox_root: Path | None = None) -> None:
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
-    elif sandbox_root is not None:
-        from sandbox_uv_cache import prepare_sandbox_uv_cache
-
-        options = prepare_sandbox_uv_cache(sandbox_root)
     if importlib.util.find_spec("yaml") is None:
+        if sandbox_root is not None:
+            from sandbox_uv_cache import prepare_sandbox_uv_cache
+
+            options = prepare_sandbox_uv_cache(sandbox_root)
         os.environ[RESTARTED] = "1"
         try:
             os.execvp("uv", yaml_python(*sys.argv, options=options))

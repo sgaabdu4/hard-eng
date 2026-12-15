@@ -459,13 +459,20 @@ def collected(
         "--verbosity=-2",
         *(["-n", "0"] if parallel else []),
     ]
+    from project_files import SANDBOX_UV_CACHE
     from tool_setup import command_uv_env
 
+    if SANDBOX_UV_CACHE in os.environ:
+        from sandbox_uv_cache import sandbox_uv_command
+
+        listing, environment = sandbox_uv_command(listing, dict(os.environ))
+    else:
+        environment = command_uv_env(listing)
     result = run_in_group(
         listing,
         cwd=root / group["path"],
         timeout=timeout,
-        env=command_uv_env(listing),
+        env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )

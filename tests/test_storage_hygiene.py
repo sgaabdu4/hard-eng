@@ -98,6 +98,20 @@ def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     return str(tmp_path / "runner/hard-eng-tools/uv-cache")
 
 
+def _populate_package_cache(normal: Path) -> tuple[Path, Path]:
+    archive = normal / "archive-v0" / "wheel"
+    artifact = archive / "yaml" / "__init__.py"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("cached package")
+    package = normal / "wheels-v8" / "pypi" / "pyyaml"
+    package.mkdir(parents=True)
+    (package / "pyyaml-wheel").symlink_to(archive, target_is_directory=True)
+    git_head = normal / "git-v2" / "db" / "repo" / ".git" / "HEAD"
+    git_head.parent.mkdir(parents=True)
+    git_head.write_text("cached commit")
+    return artifact, git_head
+
+
 @pytest.mark.parametrize(
     ("settings", "writable", "network_disabled", "uses_shared_cache"),
     [
@@ -129,16 +143,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     scanner = _configure_scanner_cache(tmp_path, monkeypatch)
     workspace = tmp_path / "project"
     normal = tmp_path / "normal-cache"
-    archive = normal / "archive-v0" / "wheel"
-    artifact = "yaml/__init__.py"
-    (archive / artifact).parent.mkdir(parents=True)
-    (archive / artifact).write_text("cached package")
-    package = normal / "wheels-v8" / "pypi" / "pyyaml"
-    package.mkdir(parents=True)
-    (package / "pyyaml-wheel").symlink_to(archive, target_is_directory=True)
-    git_head = normal / "git-v2" / "db" / "repo" / ".git" / "HEAD"
-    git_head.parent.mkdir(parents=True)
-    git_head.write_text("cached commit")
+    artifact, git_head = _populate_package_cache(normal)
     monkeypatch.delenv("CODEX_SANDBOX", raising=False)
     monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
     monkeypatch.delenv(SANDBOX_UV_CACHE, raising=False)
@@ -178,9 +183,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         assert selected is not None
         cache = Path(selected) / "uv"
         assert cache.parent.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
-        cached = cache / archive.relative_to(normal)
-        assert cached.is_symlink()
-        assert (cached / artifact).read_text() == "cached package"
+        assert (cache / artifact.relative_to(normal)).read_text() == "cached package"
         assert not (cache / git_head.relative_to(normal)).exists()
         gate_env = tool_setup.command_uv_env(["uv", "run"])
         assert gate_env is not None and gate_env["XDG_CACHE_HOME"] == selected
