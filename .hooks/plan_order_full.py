@@ -165,6 +165,20 @@ def first_change(
     return None
 
 
+def row_first_change(
+    branch: Branch,
+    path: str,
+    files: frozenset[str],
+    tests: dict[tuple[str, str], int | None],
+) -> int | None:
+    by_commit: dict[int, set[str]] = {}
+    if path in files:
+        for (where, item), idx in tests.items():
+            if where == path and idx is not None:
+                by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
+    return first_change(branch, path, files, by_commit)
+
+
 def _late_ordered(
     branch: Branch,
     plan: str,
@@ -174,12 +188,7 @@ def _late_ordered(
 ) -> tuple[str | None, int | None]:
     path, name, node, files = row
     added = tests[(path, node)]
-    by_commit: dict[int, set[str]] = {}
-    if path in files:
-        for (where, item), idx in tests.items():
-            if where == path and idx is not None:
-                by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
-    changed_at = first_change(branch, path, files, by_commit)
+    changed_at = row_first_change(branch, path, files, tests)
     if changed_at is None:
         return None, None
     if added is None:
