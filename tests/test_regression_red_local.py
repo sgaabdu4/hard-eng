@@ -362,4 +362,12 @@ def test_a_check_with_no_python_row_reads_nothing_for_the_record(
     bun = dataclasses.replace(
         item, group=cast(Group, {**item.group, "language": "javascript"})
     )
+    opened: list[Path] = []
+
+    def recorded(root: Path) -> list[str]:
+        opened.append(root)
+        return []
+
+    monkeypatch.setattr(regression_red, "_recorded", recorded)
     assert git_reads_of_a_check(repository, monkeypatch, base, [bun]) == []
+    assert opened == []
