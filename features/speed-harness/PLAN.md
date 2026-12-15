@@ -67,9 +67,9 @@ Single source: Shard weights stay in `hard-eng.shard-times.json`; per-file resul
 
 ## Decisions + authorization
 
-Blockers: Starting failures to repair first. Owner: builder `dabb3e8d`, assigned in the coordinator review of 14 Dec 2026. (1) `tool-pins` exits 1 on develop `94476739e`: biome, fallow, mise, skylos and uv trail their newest stable release; Part A moves them in a version-only PR into develop (in its test runs). Repaired: PR #1317 merged into develop as `3e177e4` on 14 Dec 2026; on its head `tool-pins` passed with 31 tools checked, and only the dated Semgrep hold remains. (2) Slice 7 repair step: on develop `774782127` with 4 seeded Python faults, the local `security` gate took 1,088 s at load 79 to 130 and scanned all 834 targets; the gate store had no entry for the rules key (83 keys, several new each day), so nothing was reused. The repair plan is [semgrep-reuse-repair](../semgrep-reuse-repair/PLAN.md). The plan stays Draft until Part A merges and the slice 7 repair lands.
+Blockers: Starting failures to repair first. Owner: builder `dabb3e8d`, assigned in the coordinator review of 14 Dec 2026. (1) `tool-pins` exits 1 on develop `94476739e`: biome, fallow, mise, skylos and uv trail their newest stable release; Part A moves them in a version-only PR into develop (in its test runs). Repaired: PR #1317 merged into develop as `3e177e4` on 14 Dec 2026; on its head `tool-pins` passed with 31 tools checked, and only the dated Semgrep hold remains. (2) Slice 7 repair step: on develop `774782127` with 4 seeded Python faults, the local `security` gate took 1,088 s at load 79 to 130 and scanned all 834 targets; the gate store had no entry for the rules key (83 keys, several new each day), so nothing was reused. The repair plan is [semgrep-reuse-repair](../semgrep-reuse-repair/PLAN.md). Part A has merged; the plan stays Draft until the slice 7 repair lands.
 Handoff: Clarification
-Authority: Pending — plan only, from the coordinator's brief of 14 Dec 2026; no build, no PR, no push.
+Authority: The owner's goal of 14 Dec 2026 asks for the build of steps 3 to 7, one PR per slice into develop, releases to main, and an update-pr or adopt dry run on a sealed consuming-repo copy. Build starts when the plan is Ready. Production deploys stay in CI.
 
 ## Acceptance + steps
 
