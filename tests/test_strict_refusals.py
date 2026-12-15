@@ -462,15 +462,25 @@ OLD_BLOCK = "# written long ago\n# across two lines\nx = 1\n"
 def test_whole_project_scans_scope_installed_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
 ) -> None:
-    prefixes = (".hooks", ".agents", ".claude")
-    code = {f"{prefix}/old.py": OLD_BLOCK for prefix in prefixes}
-    mentions = {
-        f"{prefix}/notes.md": f"See {prefix[1:]}-notes.md.\n" for prefix in prefixes
+    owned = {
+        ".hooks/old.py": OLD_BLOCK,
+        ".hooks/notes.md": "See hook-notes.md.\n",
+        ".agents/skills/bundled/notes.md": "See bundled-notes.md.\n",
     }
-    documents = {f"{prefix[1:]}-notes.md": "Project document.\n" for prefix in prefixes}
-    marker = {".hooks/hard-eng-source.json": "{}\n"} if installed else {}
+    local = {
+        ".claude/hooks/own.sh": OLD_BLOCK.replace("x = 1", "echo ready"),
+        ".agents/skills/local/notes.md": "See local-notes.md.\n",
+    }
+    documents = dict.fromkeys(
+        ("hook-notes.md", "bundled-notes.md", "local-notes.md"), "Project document.\n"
+    )
+    marker = (
+        {".hooks/hard-eng-source.json": '{"skills": ["bundled"]}\n'}
+        if installed
+        else {}
+    )
     root = project(
-        tmp_path, {**code, **mentions, **documents, **marker, "setup.py": OLD_BLOCK}
+        tmp_path, {**owned, **local, **documents, **marker, "setup.py": OLD_BLOCK}
     )
     opened: set[str] = set()
     binary = whole_project.binary
@@ -482,17 +492,15 @@ def test_whole_project_scans_scope_installed_files(
     monkeypatch.setattr(whole_project, "binary", observe)
     message = refusal(root)
     assert "setup.py:1 holds a 2-line comment block" in message
-    assert opened & (code.keys() | mentions.keys()) == (
-        set() if installed else code.keys() | mentions.keys()
-    )
+    assert ".claude/hooks/own.sh:1 holds a 2-line comment block" in message
+    expected = local.keys() if installed else owned.keys() | local.keys()
+    assert opened & (owned.keys() | local.keys()) == expected
     assert {path.relative_to(root).as_posix() for path in repository_files(root)} & (
-        code.keys() | mentions.keys()
-    ) == (set() if installed else code.keys() | mentions.keys())
-    for prefix in (".hooks", ".claude"):
-        assert (
-            f"{prefix}/old.py:1 holds a 2-line comment block" in message
-        ) != installed
-    for document in documents:
+        owned.keys() | local.keys()
+    ) == expected
+    assert (".hooks/old.py:1 holds a 2-line comment block" in message) != installed
+    assert "local-notes.md:1 is named by no other tracked file" not in message
+    for document in ("hook-notes.md", "bundled-notes.md"):
         assert (
             f"{document}:1 is named by no other tracked file" in message
         ) == installed
