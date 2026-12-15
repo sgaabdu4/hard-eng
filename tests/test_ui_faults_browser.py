@@ -327,12 +327,14 @@ def test_a_new_nested_card_with_the_same_label_is_new(
     assert new_card_findings(tmp_path, site, browser, card, card + card) == ["Video"]
 
 
+@pytest.mark.parametrize(
+    "ids", [("video", "audio"), ("card-123456789", "card-987654321")]
+)
 def test_a_replacement_card_with_a_different_id_is_new(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, ids: tuple[str, str]
 ) -> None:
     first, last = (
-        fault_card("Media").replace("class=card", f"class=card id={key}")
-        for key in ("video", "audio")
+        fault_card("Media").replace("class=card", f"class=card id={key}") for key in ids
     )
     assert new_card_findings(tmp_path, site, browser, first, last) == ["Media"]
 
