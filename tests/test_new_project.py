@@ -138,6 +138,8 @@ def created(
     inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
     *,
     profile: Path | None = None,
+    before_install: Callable[[Path, list[str], Mapping[str, str] | None], None]
+    | None = None,
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -151,6 +153,8 @@ def created(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
+        if before_install is not None and command[1:2] == ["install"]:
+            before_install(target, command, env)
         scaffold = new_project.SCAFFOLDS[stack]
         name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
         direct = Path(command[0]).name == name
@@ -180,6 +184,15 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     fake_bun.chmod(0o755)
     monkeypatch.setenv("PATH", str(profile), prepend=":")
 
+    def bootstrap(target: Path, command: list[str], env: Mapping[str, str] | None) -> None:
+        assert target == tmp_path
+        assert env is None
+        workspace = Path(command[2].removeprefix("--cwd="))
+        assert workspace != tmp_path and workspace.is_absolute()
+        assert command[3] == f"--config={workspace / 'bunfig.toml'}"
+        config = tomllib.loads((workspace / "bunfig.toml").read_text())
+        assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
+
     def install(workspace: Path, env: Mapping[str, str] | None) -> None:
         assert not (tmp_path / "bunfig.toml").exists()
         assert env is not None
@@ -205,8 +218,9 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         WEB_SCAFFOLD_FILES[stack],
         inside=install,
         profile=profile,
+        before_install=bootstrap,
     )
-    assert ran[0] == [str(fake_bun), "install"]
+    assert ran[0][:2] == [str(fake_bun), "install"]
     assert ran[1][1] == "."
 
 
@@ -219,18 +233,14 @@ def test_new_web_project_keeps_the_release_age(
     assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
 
 
-@pytest.mark.parametrize(
-    ("setting", "expected"),
-    [(86400, RELEASE_AGE_SECONDS), (604800, 604800), ("7 days", 604800)],
-)
-def test_web_project_keeps_stricter_bun_release_age(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str | int, expected: int
+def test_web_project_keeps_the_hard_eng_age_with_a_global_bun_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     profile = tmp_path.parent / f"{tmp_path.name}-profile"
     profile.mkdir()
-    (profile / ".bunfig.toml").write_text(
-        f"[install]\nminimumReleaseAge = {json.dumps(setting)}\n"
-    )
+    global_config = profile / ".bunfig.toml"
+    original = "[install]\nminimumReleaseAge = 604800\n"
+    global_config.write_text(original)
     created(
         tmp_path,
         monkeypatch,
@@ -239,7 +249,8 @@ def test_web_project_keeps_stricter_bun_release_age(
         profile=profile,
     )
     config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
-    assert config["install"]["minimumReleaseAge"] == expected
+    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
+    assert global_config.read_text() == original
 
 
 def test_opennext_upgrades_next_like_every_other_package(
