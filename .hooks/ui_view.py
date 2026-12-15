@@ -90,7 +90,7 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
   if (visibleEdge - Math.max(0, port.top) < mark.height || Math.min(remaining, travel) < distance) return false;
   return movesWithScroller(el, scroller, style, top, distance)
-    && mark.fixedOwners.every((owner) => movesWithScroller(owner, scroller, style, top, distance));
+    && mark.positionedOwners.every((owner) => movesWithScroller(owner, scroller, style, top, distance));
 };
 const inFlowBox = (el) => {
   const s = getComputedStyle(el);
@@ -111,7 +111,9 @@ const flexOrder = (parent) => flowChildren(parent).filter(inFlowBox)
 const adjoiningMargin = (previous, following) => {
   let positive = Math.max(0, following), negative = Math.min(0, following);
   for (let n = previous; n;) {
-    const s = getComputedStyle(n), margin = parseFloat(s.marginBottom) || 0;
+    const s = getComputedStyle(n);
+    if (n !== previous && s.display.startsWith("inline")) break;
+    const margin = parseFloat(s.marginBottom) || 0;
     positive = Math.max(positive, margin);
     negative = Math.min(negative, margin);
     if (s.display !== "block" || !/^(visible|clip)$/.test(s.overflowY) || parseFloat(s.paddingBottom)
@@ -143,7 +145,7 @@ const columnGap = (el) => {
     const alignment = style.alignSelf === "auto" ? parent?.alignItems : style.alignSelf;
     const flexSized = height?.value === "auto" && parent && /^(inline-)?flex$/.test(parent.display)
       && parent.writingMode === "horizontal-tb" && (parent.flexDirection.startsWith("column")
-        ? +style.flexGrow > 0 : parent.flexWrap === "nowrap" && /^(normal|stretch)$/.test(alignment));
+        ? +style.flexGrow > 0 || /(?:px|%)$/.test(style.flexBasis) : parent.flexWrap === "nowrap" && /^(normal|stretch)$/.test(alignment));
     if (n === document.documentElement || (height?.unit !== "percent" && !flexSized)) return gapLength(gap, 0);
   }
 };
@@ -346,7 +348,7 @@ const svgRects = (svg, clip) => {
 const textBounds = (el, fallback, moving) => {
   const range = document.createRange();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  const fixedOwners = [];
+  const positionedOwners = [];
   let top = Infinity, bottom = -Infinity;
   const add = (start, end) => { top = Math.min(top, start); bottom = Math.max(bottom, end); };
   for (let node = el; node; node = walker.nextNode()) {
@@ -363,13 +365,12 @@ const textBounds = (el, fallback, moving) => {
       }
       for (const part of parts.filter(positionedPart)) {
         const box = partBounds(node, part);
-        if (!box) return { bottom: Infinity, height: Infinity, fixedOwners };
+        if (!box) return { bottom: Infinity, height: Infinity, positionedOwners };
         const clipped = clipBounds(clippedPart(box, part), node, document.body, box.owner, moving);
         if (clipped.top >= clipped.bottom || clipped.left >= clipped.right) continue;
-        if (part.position === "fixed") {
-          if (!box.owner || box.owner === moving || !moving.contains(box.owner)) return { bottom: Infinity, height: Infinity, fixedOwners };
-          fixedOwners.push(box.owner);
-        }
+        if (!moving.contains(box.owner) || (part.position === "fixed" && box.owner === moving))
+          return { bottom: Infinity, height: Infinity, positionedOwners };
+        positionedOwners.push(box.owner);
         add(clipped.top, clipped.bottom);
       }
       continue;
@@ -387,7 +388,7 @@ const textBounds = (el, fallback, moving) => {
       if (clipped.top < clipped.bottom && clipped.left < clipped.right) add(clipped.contentTop, clipped.contentBottom);
     }
   }
-  return bottom > top ? { bottom, height: bottom - top, fixedOwners } : { bottom: fallback.bottom, height: fallback.height, fixedOwners };
+  return bottom > top ? { bottom, height: bottom - top, positionedOwners } : { bottom: fallback.bottom, height: fallback.height, positionedOwners };
 };
 const barPaint = memo((bar) => {
   const rect = bar.getBoundingClientRect(), { bottom, left, right } = rect;
@@ -433,38 +434,38 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const r = n.getBoundingClientRect();
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
-    const control = controlOf(hit), action = associatedControl(control);
-    if (control?.contains(n)) continue;
-    const barAction = control && n.contains(control);
+    if (controlOf(hit)?.contains(n)) continue;
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     const { surface, paint } = barPaint(n);
-    const backdrop = (box) => associatedControl(controlOf(box.element)) !== action && box.left <= r.left + 1 && box.right >= r.right - 1
-      && box.top <= r.top + 1 && box.bottom >= r.bottom - 1;
-    if (barAction && s.backgroundImage === "none" && s.backdropFilter === "none" && rgb(s.backgroundColor)[3] === 0
-      && !paint.some(backdrop)
-      && new Set([...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).map(associatedControl)).size === 1) continue;
-    let edge = surface.top, raised = false;
+    if (s.backgroundImage === "none" && s.backdropFilter === "none" && rgb(s.backgroundColor)[3] === 0) {
+      const controls = new Set([...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).map(associatedControl));
+      const backdrop = (box) => !controls.has(associatedControl(controlOf(box.element)))
+        && box.left <= r.left + 1 && box.right >= r.right - 1 && box.top <= r.top + 1 && box.bottom >= r.bottom - 1;
+      if (controls.size === 1 && !paint.some(backdrop)) continue;
+    }
+    const onSurface = pointIn(surface, x, y);
+    let edge = surface.top, paintsHit = onSurface && s.backdropFilter !== "none";
     for (const box of paint.filter((box) => x >= box.left && x <= box.right).sort((a, b) => b.bottom - a.bottom)) {
       if (box.bottom < edge - 1) break;
       edge = Math.min(edge, box.top);
-      raised ||= pointIn(box, x, y);
+      paintsHit ||= pointIn(box, x, y);
     }
-    if (!pointIn(surface, x, y) && !raised) continue;
+    if (!onSurface && !paintsHit) continue;
     const travel = fixed ? Infinity : stickyTravel(n);
-    return { bar: n, clears: scrollCanClearBar(el, mark, scroller, edge, travel), raised };
+    return { bar: n, clears: scrollCanClearBar(el, mark, scroller, edge, travel), paintsHit };
   }
   return null;
 };
 const textCoverAt = (hit, el, mark, x, y) => {
   let bottom = bottomBarAt(hit, el, mark, x, y);
-  if (!bottom?.clears) return { hit, raised: bottom?.raised };
+  if (!bottom?.clears) return { hit, paintsHit: bottom?.paintsHit };
   const under = document.elementsFromPoint(x, y).find((under) => {
     if (bottom.bar.contains(under)) return false;
     if (el.contains(under)) { bottom = null; return true; }
     bottom = bottomBarAt(under, el, mark, x, y);
     return !bottom?.clears;
   });
-  return { hit: under, raised: bottom?.raised };
+  return { hit: under, paintsHit: bottom?.paintsHit };
 };
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
 const viewCounts = new Map(), textKinds = new Set(texts);
@@ -486,7 +487,7 @@ for (const el of document.body.querySelectorAll("*")) {
     if (barText && hit && !el.contains(hit) && !hit.contains(el)) {
       const result = textCoverAt(hit, el, b, x, y);
       hit = result.hit;
-      layer = !!result.raised;
+      layer = !!result.paintsHit;
     }
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {

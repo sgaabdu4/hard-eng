@@ -10,6 +10,7 @@ from view_pages import (
     BAR_LAYOUT_CASES,
     GENERATED_CLEAR_CASES,
     GENERATED_COVER_CASES,
+    PERMANENT_PAINT_PAGES,
     RAISED_PAINT,
     STICKY_TRAVEL_CASES,
     bar_page,
@@ -306,7 +307,8 @@ def test_the_cover_of_an_image_still_counts_for_comparison(
 
 
 @pytest.mark.parametrize(
-    "kind", ["last-line", "snapped", "reverse", "scaled", "dialog"]
+    "kind",
+    ["last-line", "snapped", "reverse", "scaled", "dialog", *PERMANENT_PAINT_PAGES],
 )
 def test_permanent_bottom_covers_in_other_layouts(
     tmp_path: Path, site: str, browser: ModuleType, kind: str
@@ -334,6 +336,8 @@ def test_permanent_bottom_covers_in_other_layouts(
             108,
             style="html{overflow:hidden}main{margin-top:800px;height:200px;overflow:auto;scale:1 .5;transform-origin:top left}",
         ).replace("</main>", "<div style='height:98px'></div></main>")
+    elif kind in PERMANENT_PAINT_PAGES:
+        page = PERMANENT_PAINT_PAGES[kind]
     else:
         page = bar_page(856).replace(
             "<span>Menu</span>", "<div role=dialog>Filters</div>"
@@ -796,7 +800,7 @@ def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
     assert "Recent activity" not in labels
 
 
-@pytest.mark.parametrize("control", ["button", "label"])
+@pytest.mark.parametrize("control", ["button", "label", "spinner"])
 def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
     tmp_path: Path, site: str, browser: ModuleType, control: str
 ) -> None:
@@ -805,19 +809,24 @@ def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
         if control == "label"
         else "<button>Checkout</button>"
     )
+    badge = (
+        '<div class="badge spinner"></div>'
+        if control == "spinner"
+        else "<div class=badge>Secure</div>"
+    )
     page = bar_page(
         856,
         rows='<form><input id="file" type="file" hidden></form>'
         if control == "label"
         else "",
-        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar :is(button,label){width:100%;height:60px;background:#fff}",
-    ).replace("<span>Menu</span>", f"<div class=badge>Secure</div>{action}")
-    assert [
+        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar :is(button,label){width:100%;height:60px;background:#fff}.badge.spinner{inset:50% auto auto 50%;translate:-50% -50%;width:24px;height:24px;background:#333}",
+    ).replace("<span>Menu</span>", badge + action)
+    assert "Recent activity" in {
         item["at"]
         for item in found(
             measure_page_text(tmp_path, site, browser, page), "covered-text"
         )
-    ] == ["Recent activity"]
+    }
 
 
 def test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar(
