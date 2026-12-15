@@ -387,45 +387,45 @@ def provision_tools(
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
-    if selected:
-        if offline is None:
-            provision_batch(selected, timeout)
+    if selected and offline is not None:
+        provision_batch(selected, timeout, offline=offline)
+    elif selected:
+        provision_batch(selected, timeout)
+    quick = quick_mode() if offline is None else offline
+    if quick and (names := sorted(first & UVX_TOOLS)):
+        if SANDBOX_UV_TOOLS in os.environ:
+            from sandbox_uv_cache import warm_gate_tools
+
+            warm_gate_tools(root, groups, timeout)
         else:
-            provision_batch(selected, timeout, offline=offline)
-    if quick_mode() if offline is None else offline:
-        warm_scanner_cache(sorted(first & UVX_TOOLS), timeout)
+            warm_scanner_cache(names, timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
-    shared = scanner_uv_env()
-    cwd = Path.cwd() if SANDBOX_UV_TOOLS in shared else None
+    environment = scanner_uv_env()
+    stamps = (
+        Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
+    )
 
     def warm(name: str) -> None:
         tool = f"{name}@{TOOL_VERSIONS[name]}"
-        env = command_uv_env(["uvx", tool], directory=cwd) if cwd else shared
-        cache = (env or shared).get("UV_CACHE_DIR")
-        home = Path(cache) if cache is not None else scanner_uv_cache()
-        stamp = home / "hard-eng-warmed" / tool
+        stamp = stamps / tool
         if stamp.exists():
             return
-        for flags in (("--offline",),) if cwd else (("--offline",), ()):
+        for flags in (("--offline",), ()):
             try:
                 subprocess.run(
                     ["uvx", *flags, tool, "--version"],
                     capture_output=True,
                     timeout=timeout,
                     check=True,
-                    env=env,
+                    env=environment,
                 )
             except (subprocess.SubprocessError, OSError):
                 continue
-            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamps.mkdir(parents=True, exist_ok=True)
             stamp.touch()
             return
-        if cwd:
-            from sandbox_uv_cache import fill_note
-
-            raise ValueError(fill_note(cwd, env or shared, tool=tool))
         raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
     parallel_map(warm, names)
