@@ -87,6 +87,10 @@ BAR_LAYOUT_CASES = {
         "sticky",
         "body{height:100vh;overflow:auto;contain:layout}",
     ),
+    "contained-body-absolute": (
+        "sticky",
+        "body{height:100vh;overflow:auto;contain:layout}p{position:absolute;top:856px;inset-inline:0}",
+    ),
     "positive-margin": ("sticky", "main{height:854px;margin-bottom:48px}"),
     "body-scroll-with-clipped-root-x": (
         "fixed",
@@ -125,6 +129,8 @@ GENERATED_COVER_CASES = {
     "paint-on-translated-child": '.bar span{width:100%;height:60px;translate:0 -24px}.bar span::before{content:"";position:absolute;top:0;inset-inline:0;height:24px;background:#fff}',
     "translated-paint": '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
     "transformed-paint": '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
+    "scaled-paint": 'body{min-height:970px}.bar::before{content:"";position:absolute;top:-24px;scale:1 2;transform-origin:bottom;inset-inline:0;height:24px;background:#fff}',
+    "fixed-child": ".bar{overflow:hidden}.bar span{position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}",
 }
 
 

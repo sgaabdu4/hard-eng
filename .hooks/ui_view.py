@@ -73,7 +73,7 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
     if (s.position === "fixed" && !n.offsetParent) return false;
     if ((s.position === "absolute" || s.position === "fixed") && scroller !== pageScroller && !scroller.contains(n.offsetParent ?? null)) return false;
     if (s.position === "absolute" && scroller === document.body && scroller !== pageScroller
-      && n.offsetParent === scroller && style.position === "static") return false;
+      && n.offsetParent === scroller && style.position === "static" && !holdsFixed(style)) return false;
     if (s.position === "sticky" && stickyScroller(n) === scroller) {
       const box = n.getBoundingClientRect();
       if (s.bottom !== "auto") {
@@ -211,18 +211,23 @@ const partBounds = (el, part) => {
   const extra = part.boxSizing === "border-box" ? 0 : [part.paddingTop, part.paddingBottom, part.borderTopWidth, part.borderBottomWidth]
     .reduce((sum, length) => sum + parseFloat(length), 0);
   const height = parseFloat(part.height) + extra;
+  const [scaleX, scaleY = scaleX] = (part.scale === "none" ? "1" : part.scale).split(" ").map(Number);
+  if (!(scaleX > 0 && scaleY > 0) || part.rotate !== "none") return null;
+  const [originX, originY] = part.transformOrigin.split(" ");
+  const origin = (value, axis) => parseFloat(value) * (value.endsWith("%") ? axis / 100 : 1);
   const offset = part.translate.split(" ")[1] ?? "0px";
   if (!/^[-.\d]+(px|%)$/.test(offset)) return null;
   const dy = offset.endsWith("%") ? parseFloat(offset) * height / 100 : parseFloat(offset);
-  const top = box.top + owner.clientTop - owner.scrollTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy + matrix.y;
-  if (!part.left.endsWith("px") || !part.width.endsWith("px")) return { top, bottom: top + height, height, owner };
+  const top = box.top + owner.clientTop - owner.scrollTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy + scaleY * matrix.y + (1 - scaleY) * origin(originY, height);
+  const vertical = { top, bottom: top + height * scaleY, height: height * scaleY, scaleY, owner };
+  if (!part.left.endsWith("px") || !part.width.endsWith("px")) return vertical;
   const width = parseFloat(part.width) + (part.boxSizing === "border-box" ? 0 : [part.paddingLeft, part.paddingRight, part.borderLeftWidth, part.borderRightWidth]
     .reduce((sum, length) => sum + parseFloat(length), 0));
   const offsetX = part.translate === "none" ? "0px" : part.translate.split(" ")[0];
-  if (!/^[-.\d]+(px|%)$/.test(offsetX)) return { top, bottom: top + height, height, owner };
+  if (!/^[-.\d]+(px|%)$/.test(offsetX)) return vertical;
   const dx = offsetX.endsWith("%") ? parseFloat(offsetX) * width / 100 : parseFloat(offsetX);
-  const left = box.left + owner.clientLeft - owner.scrollLeft + parseFloat(part.left) + (parseFloat(part.marginLeft) || 0) + matrix.x + dx;
-  return { left, right: left + width, top, bottom: top + height, width, height, owner };
+  const left = box.left + owner.clientLeft - owner.scrollLeft + parseFloat(part.left) + (parseFloat(part.marginLeft) || 0) + scaleX * matrix.x + dx + (1 - scaleX) * origin(originX, width);
+  return { ...vertical, left, right: left + width * scaleX, width: width * scaleX, scaleX };
 };
 const generatedBottom = (el, box, generated) => {
   const s = getComputedStyle(el);
@@ -271,10 +276,10 @@ const insetPaint = (box, clip) => {
   if (!inset?.length || inset.length > 4 || !inset.every((part) => /^[-.\d]+(px|%)?$/.test(part)))
     return { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
   const [top, right = top, bottom = top, left = right] = inset;
-  const size = (edge, axis) => Math.max(0, parseFloat(edge) * (edge.endsWith("%") ? axis / 100 : 1));
+  const size = (edge, axis, scale) => Math.max(0, parseFloat(edge) * (edge.endsWith("%") ? axis / 100 : scale ?? 1));
   return {
-    top: box.top + size(top, box.height), bottom: box.bottom - size(bottom, box.height),
-    left: box.left + size(left, box.width), right: box.right - size(right, box.width),
+    top: box.top + size(top, box.height, box.scaleY), bottom: box.bottom - size(bottom, box.height, box.scaleY),
+    left: box.left + size(left, box.width, box.scaleX), right: box.right - size(right, box.width, box.scaleX),
   };
 };
 const clippedPart = (bounds, part) => {
@@ -337,9 +342,9 @@ const barPaint = memo((bar) => {
     if (!alive(n) || framed.has(n)) continue;
     const box = n.getBoundingClientRect(), style = getComputedStyle(n);
     if (n !== bar && visibleFill(n, style)) {
-      const parent = style.position === "absolute" ? n.offsetParent ?? holderOf(n, style) : n.parentElement;
+      const parent = /^(absolute|fixed)$/.test(style.position) ? n.offsetParent ?? holderOf(n, style) : n.parentElement;
       const bound = style.clipPath === "none" ? box : insetPaint(box, style.clipPath);
-      if (parent) add(Number.isFinite(bound.top) ? bound : box, n.parentElement, parent, n);
+      add(Number.isFinite(bound.top) ? bound : box, n.parentElement, parent, n);
     }
     for (const part of generatedParts(n)) {
       if (!visibleFill(n, part)) continue;
