@@ -551,9 +551,8 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
-def regressions(sections: dict[str, str]) -> list[Regression] | None:
-    """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
-    cause = next(
+def same_cause(sections: dict[str, str]) -> str:
+    return next(
         (
             line.removeprefix("Same cause:").strip()
             for line in sections.get("Repository context", "").splitlines()
@@ -561,7 +560,11 @@ def regressions(sections: dict[str, str]) -> list[Regression] | None:
         ),
         "N/A",
     )
-    if cause.startswith("N/A"):
+
+
+def regressions(sections: dict[str, str]) -> list[Regression] | None:
+    """Each `Regression:` row's test and fixed files; None when the Same cause line says `N/A`, as the plan fixes no bug."""
+    if same_cause(sections).startswith("N/A"):
         return None
     found: list[Regression] = []
     for rest in CHECKBOX_REST.findall(sections.get("Acceptance + steps", "")):
@@ -646,12 +649,55 @@ def _rule_date(root: Path) -> datetime | None:
     return datetime.fromisoformat(dates[-1]) if dates else None
 
 
+def _same_cause_unchanged(branch: Branch, plan: str, reference: str) -> bool:
+    from change_size import held_text
+
+    before = held_text(branch.root, reference, plan)
+    if before is None:
+        return False
+    after = (branch.root / plan).read_text()
+    try:
+        return same_cause(plan_sections(before, allow_placeholders=True)) == same_cause(
+            plan_sections(after, allow_placeholders=True)
+        )
+    except (ValueError, KeyError):
+        return False
+
+
 def _older_than_rule(branch: Branch, plan: str) -> bool:
-    written = next((c.date for c in branch.commits if plan in c.files), None)
-    if written and not branch.rule:
+    first = next((c for c in branch.commits if plan in c.files), None)
+    if first is None:
+        return False
+    if not branch.rule:
         branch.rule.append(_rule_date(branch.root))
-    rule = branch.rule[0] if written else None
-    return rule is not None and datetime.fromisoformat(written or "") < rule
+    if (rule := branch.rule[0]) is None:
+        return False
+    written, reference = first.date, first.sha
+    if first.files[plan].status != "A":
+        reference = branch.point
+        dated = subprocess.run(
+            [
+                "git",
+                "log",
+                "--reverse",
+                "--no-renames",
+                "--diff-filter=A",
+                "--format=%aI",
+                reference,
+                "--",
+                f":(literal){plan}",
+            ],
+            cwd=branch.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        written = next(iter(dated.stdout.splitlines()), "")
+    return (
+        bool(written)
+        and datetime.fromisoformat(written) < rule
+        and _same_cause_unchanged(branch, plan, reference)
+    )
 
 
 def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
