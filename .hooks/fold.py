@@ -1,15 +1,24 @@
 """`fold`: join a branch's commits under the commit limit, with the same tree and the same history rule results at the end."""
 
+from __future__ import annotations
+
 import os
 import subprocess
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from plan_order_full import OrderedRow
 
 
 @dataclass
 class Change:
+    sha: str
+    subject: str
     author: tuple[str, str, str]
     message: str
     entries: list[str]
@@ -19,13 +28,17 @@ class Change:
 @dataclass
 class Group:
     changes: list[Change]
-    files: set[str]
+    plan_only: bool
+    alone: bool
 
 
 @dataclass
 class Rules:
     plan: Callable[[str], bool]
-    fixed: set[str]
+    barriers: set[str]
+
+
+type Replay = tuple[str, str, str, frozenset[str], str]
 
 
 def _git(root: Path, *words: str, env: dict[str, str] | None = None) -> str:
@@ -46,12 +59,12 @@ def _changes(root: Path, point: str) -> list[Change]:
         "--raw",
         "--no-renames",
         "--no-abbrev",
-        "--format=%x1e%an%x1f%ae%x1f%aI%x1f%B%x1f",
+        "--format=%x1e%H%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%B%x1f",
         f"{point}..HEAD",
     )
     found = []
     for record in text.split("\x1e")[1:]:
-        name, email, date, message, raw = record.split("\x1f")
+        sha, subject, name, email, date, message, raw = record.split("\x1f")
         entries: list[str] = []
         files: set[str] = set()
         for line in raw.splitlines():
@@ -60,64 +73,72 @@ def _changes(root: Path, point: str) -> list[Change]:
                 words = fields.split()
                 entries.append(f"{words[1]} {words[3]}\t{path}")
                 files.add(path)
-        found.append(Change((name, email, date), message.strip(), entries, files))
+        found.append(
+            Change(sha, subject, (name, email, date), message.strip(), entries, files)
+        )
     return found
 
 
-def _rules(root: Path) -> Rules:
-    """What a plan file is, and each file that a Regression row of any plan names, its test file too."""
-    from plan_order import _judged
+def _row_barriers(root: Path, point: str, plans: list[list[OrderedRow]]) -> set[str]:
+    from plan_order import Branch, read_history
+    from plan_order_full import row_first_change
+    from test_boundaries import first_test_commit
+
+    paths = {
+        name for rows in plans for path, _, _, files in rows for name in (path, *files)
+    }
+    if not paths:
+        return set()
+    branch = Branch(root, point, read_history(root, point, paths))
+    barriers: set[str] = set()
+    for rows in plans:
+        tests = {
+            (path, node): first_test_commit(branch, path, name, node)
+            for path, name, node, _ in rows
+        }
+        barriers.update(branch.commits[i].sha for i in tests.values() if i is not None)
+        for path, _, _, files in rows:
+            if (index := row_first_change(branch, path, files, tests)) is not None:
+                barriers.add(branch.commits[index].sha)
+    return barriers
+
+
+def _rules(root: Path, point: str) -> Rules:
+    from plan_order_full import _full_judged
     from plans import is_plan_capture, is_plan_path, plan_files, plan_folders
     from project_files import keeping
 
     with keeping("listings"):
         folders = plan_folders(root)
         plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
-        _, fixes, _ = _judged(root, plans)
-    fixed = {
-        name
-        for rows in fixes.values()
-        for (path, _), files in rows
-        for name in (path, *files)
-    }
+        judged = _full_judged(root, plans)
+    rows = [rows for group in (judged.fixes, judged.pins) for rows, _ in group.values()]
     return Rules(
-        lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders), fixed
+        lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders),
+        _row_barriers(root, point, rows),
     )
 
 
-def _place(groups: list[Group], change: Change, rules: Rules) -> bool:
-    """Join `change` into an earlier group; False when it must start its own. A commit of a Regression-row file never joins and is never passed; a commit moves back only over commits that share no file with it and change no plan or test file."""
-    from plans import _is_test
-
-    if change.files & rules.fixed:
-        return False
-    if any(rules.plan(name) for name in change.files):
-        last = groups[-1] if groups else None
-        if last and all(rules.plan(name) for name in last.files | change.files):
-            last.changes.append(change)
-            last.files |= change.files
-            return True
-        return False
-    for group in reversed(groups):
-        if group.files & rules.fixed or any(rules.plan(name) for name in group.files):
-            return False
-        if change.files <= group.files:
-            group.changes.append(change)
-            return True
-        if change.files & group.files or any(
-            _is_test(PurePosixPath(name)) for name in group.files
-        ):
-            return False
-    return False
-
-
 def _join(changes: list[Change], limit: int, rules: Rules) -> list[Group]:
+    from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
+
     groups: list[Group] = []
     for index, change in enumerate(changes):
-        if len(groups) + len(changes) - index <= limit or not _place(
-            groups, change, rules
+        plans = sum(rules.plan(name) for name in change.files)
+        plan_only = 0 < plans == len(change.files)
+        alone = change.sha in rules.barriers or 0 < plans < len(change.files)
+        if (
+            groups
+            and len(groups) + len(changes) - index > limit
+            and not alone
+            and not groups[-1].alone
+            and groups[-1].plan_only == plan_only
+            and change.subject != REPAIR_SUBJECT
+            and not change.subject.startswith(UPDATE_SUBJECT)
         ):
-            groups.append(Group([change], set(change.files)))
+            groups[-1].changes.append(change)
+        else:
+            groups.append(Group([change], plan_only, alone))
     return groups
 
 
@@ -169,6 +190,26 @@ def _broken(root: Path, point: str) -> dict[int, str]:
     return failed
 
 
+def _history_state(root: Path, point: str) -> tuple[set[str], set[Replay]]:
+    from plan_order_full import full_order_problem
+    from project_files import keeping
+    from regression_red import regression_candidates
+
+    with keeping("references"):
+        problems = set(_broken(root, point).values())
+        if os.environ.get("HARD_ENG_PUSH_REF"):
+            with suppress(ValueError):
+                full_order_problem(root, point)
+        candidates = regression_candidates(root, point)
+    trees = {
+        sha: _git(root, "rev-parse", f"{sha}^{{tree}}", f"{sha}^^{{tree}}")
+        for sha in {candidate.fix_sha for candidate in candidates}
+    }
+    return problems, {
+        (c.path, c.leaf, c.node, c.files, trees[c.fix_sha]) for c in candidates
+    }
+
+
 def fold_command(root: Path, words: list[str]) -> int:
     from argparse import ArgumentParser
 
@@ -202,16 +243,16 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
     if len(changes) <= limit:
         print(f"Hard Eng: the branch has {len(changes)} commits; nothing to fold.")
         return 0
-    groups = _join(changes, limit, _rules(root))
+    groups = _join(changes, limit, _rules(root, point))
     if len(groups) > limit:
         print(
             f"Hard Eng: fold can bring the {len(changes)} commits only to {len(groups)}, "
-            f"more than --max {limit}: the others change plan or test files, or share "
-            "files in an order a join would break. Move the oldest finished commits to a "
+            f"more than --max {limit}: plan order, regression and pin rows, or update subjects "
+            "keep the remaining commits apart. Move the oldest finished commits to a "
             "PR of their own. The branch did not move."
         )
         return 1
-    before = _broken(root, point)
+    before, replay_before = _history_state(root, point)
     new = _build(root, point, groups)
     if _git(root, "rev-parse", f"{new}^{{tree}}") != _git(
         root, "rev-parse", f"{old}^{{tree}}"
@@ -228,22 +269,23 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
         new,
         old,
     )
-    if broken := [
-        text for index, text in _broken(root, point).items() if index not in before
-    ]:
+    try:
+        after, replay_after = _history_state(root, point)
+        if broken := sorted(after - before):
+            raise ValueError("fold added a history problem: " + "; ".join(broken))
+        if replay_before != replay_after:
+            raise ValueError("fold changed a Regression replay tree")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         _git(
             root,
             "update-ref",
             "-m",
-            "fold: undone, a history rule broke",
+            "fold: undone, history verification failed",
             branch,
             old,
             new,
         )
-        raise ValueError(
-            f"fold broke a history rule that passed, so the branch is back at {old}: "
-            + "; ".join(broken)
-        )
+        raise ValueError(f"{error}. The branch is back at {old}.") from error
     print(
         f"Hard Eng: folded {len(changes)} commits into {len(groups)}; the tree is the same. "
         f"Old head {old}, new head {new}. Push with `--force-with-lease`."
