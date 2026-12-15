@@ -432,7 +432,8 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
 
 def shared_tool_folder() -> Path:
     """The tool folder that every checkout on this machine shares."""
-    return Path(os.environ.get("RUNNER_TEMP") or temporary_root()) / "hard-eng-tools"
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 
 
 def persistent_tool_folder() -> Path:
