@@ -21,7 +21,7 @@ class View(NamedTuple):
     window: list[int]
     items: dict[tuple[str, int], tuple[Box, str, str | None]]
     counts: Counter[str]
-    bottom_bar_covers: set[tuple[str, int]]
+    versioned_covers: set[tuple[str, int]]
 
 
 def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
@@ -190,7 +190,7 @@ def worse_lines(
                 and (
                     kind != "covered"
                     or same_mock_rule
-                    or key not in new.bottom_bar_covers
+                    or key not in new.versioned_covers
                 )
             )
         ]
@@ -372,9 +372,10 @@ def _screen_problem(
         if mock_set is None:
             mock_set = mock()
         image, records = mock_set
-        shown = next(
+        shown = max(
             (r for r in records if r.get("width") == width and r.get("route") == route),
-            None,
+            key=lambda record: same_cover_rule(record, head),
+            default=None,
         )
         found_lines = worse_lines(found, head, shown)
         if found_lines and image and shown is None:

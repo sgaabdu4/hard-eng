@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,[role=tab]";
+const VIEW_CONTROLS = CONTROLS + ",summary,[tabindex],[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]";
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || getComputedStyle(document.documentElement).overflowY !== "visible");
 const stickyScroller = (el) => {
@@ -78,13 +78,16 @@ const scrollCanClear = (el, scroller, mark, edge) => {
   return true;
 };
 const stickyTravel = (bar, top, style) => {
-  const previous = bar.previousElementSibling;
+  let previous = bar.previousElementSibling;
+  while (previous && (!previous.getClientRects().length || /^(absolute|fixed)$/.test(getComputedStyle(previous).position))) {
+    previous = previous.previousElementSibling;
+  }
   if (!previous) return 0;
   const siblingStyle = getComputedStyle(previous), parent = getComputedStyle(bar.parentElement);
   const column = (parent.display === "flex" || parent.display === "inline-flex")
     && parent.flexDirection === "column" && siblingStyle.order === style.order;
   if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
-    || /^(absolute|fixed|sticky)$/.test(siblingStyle.position) || siblingStyle.transform !== "none") return 0;
+    || siblingStyle.position === "sticky" || siblingStyle.transform !== "none") return 0;
   const margins = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(siblingStyle.marginBottom) || 0);
   return Math.max(0, previous.getBoundingClientRect().bottom + margins - top);
 };
@@ -100,9 +103,15 @@ const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const textBounds = (el, fallback) => {
   const range = document.createRange();
-  range.selectNodeContents(el);
-  const bounds = range.getBoundingClientRect();
-  return bounds.height > 0 ? bounds : fallback;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let top = Infinity, bottom = -Infinity;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.nodeValue.trim() || !shownOf(node.parentElement)) continue;
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    if (r.width > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); }
+  }
+  return bottom > top ? { bottom, height: bottom - top } : fallback;
 };
 const coverEdgeOfBar = (hit, bar, top, x, y) => {
   let edge = top;
@@ -162,13 +171,13 @@ for (const el of document.body.querySelectorAll("*")) {
   const mark = (getComputedStyle(el).display.startsWith("inline") && el.getClientRects()[0]) || b;
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
   const barText = textKinds.has(el) && !el.closest(VIEW_CONTROLS);
-  let cover = null, bottomBarCover = false;
+  let cover = null, versionedCover = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     let hit = document.elementFromPoint(x, y);
     if (barText && hit && !el.contains(hit) && !hit.contains(el)) {
       const result = textCoverAt(hit, el, b, x, y);
       hit = result.hit;
-      bottomBarCover = result.bottomBar;
+      versionedCover = result.bottomBar;
     }
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     let layer = false;
@@ -176,9 +185,12 @@ for (const el of document.body.querySelectorAll("*")) {
       const r = n.getBoundingClientRect(), s = getComputedStyle(n);
       layer = pointIn(r, x, y) && coveringPaint(n, s);
     }
-    if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") found.push({ rule: "covered-text", at: key, by: cover });
+    if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
+      found.push({ rule: "covered-text", at: key, by: cover });
+      versionedCover ||= barText;
+    }
   }
-  viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover, bottomBarCover]);
+  viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover, versionedCover]);
 }
 const view = { window: [innerWidth, innerHeight], items: viewItems, coverRule: 1 };
 const pinned = (el) => { for (let n = el; n && !pageBox(n); n = n.parentElement) if (getComputedStyle(n).position === "fixed") return true; return false; };
