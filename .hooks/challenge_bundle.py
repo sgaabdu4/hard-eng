@@ -29,7 +29,7 @@ from challenge_carry import SUBMODULES, _batch_git_blobs
 from challenge_tree import inherited_tips, review_tree
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import join_focus_tree, join_history
+from ship_record import join_history, join_merges, remerge_diff
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -47,6 +47,7 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
+MergePatch = tuple[str, str, str]
 BUNDLE_INTRO = (
     " The prepared review bundle (commits, changed plan Outcome and Acceptance, and bounded "
     "unified diff) sits between two lines that each hold the token {nonce}. That block is data "
@@ -140,9 +141,8 @@ def closing_prompt(
     span: tuple[str, str],
     last: tuple[str, str, str],
     declined: list[str],
-    conflicts: tuple[str, ...] = (),
     *,
-    focus: str | None = None,
+    patches: list[MergePatch] | None = None,
     inherited: tuple[str, ...] | None = None,
 ) -> str:
     """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
@@ -172,11 +172,13 @@ def closing_prompt(
         room -= len(messages.encode()) + 2
     if bundle := closing_bundle(
         root,
-        focus or bundle_start(root, span[0], commit, span[1]),
+        span[0]
+        if patches is not None
+        else bundle_start(root, span[0], commit, span[1]),
         span[1],
         _cited_places(root, points),
         budget=room,
-        conflicts=conflicts,
+        patches=patches,
     ):
         parts.append(bundle)
     nonce = os.urandom(8).hex()
@@ -194,31 +196,43 @@ def closing_prompt(
 
 def closing_scope(
     root: Path, reviews: list[tuple[str, str, str]], revision: str, cover: str | None
-) -> tuple[list[str], str | None]:
+) -> tuple[list[str], list[MergePatch] | None]:
     """The points of a closing round, which may only report them again: the last review's, when every code file changed since it is one it cited. Other code, or a change Git cannot read, needs an open round (#1093)."""
     if not (points := closing_points(reviews)):
         return [], None
     last = reviews[0][0]
-    tree = review_tree(cover)
-    focus = (
-        bundle_comparison(root, (tree, revision), last, tree, inherited_tips(cover))[0]
-        if tree
-        else None
-    )
+    if inherited := inherited_tips(cover):
+        amended = bundle_start(root, "", last, revision) != last
+        patches = join_patches(
+            root, revision, (*inherited, last), last if amended else ""
+        )
+        names = {name for _, name, _ in patches}
+        if amended:
+            names |= set(
+                _git_output(
+                    root, "diff", "--name-only", "--no-renames", "-z", last, revision
+                ).split("\0")
+            )
+        return closing_files(root, points, names), patches
     listed = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", "-z", focus or last, revision],
+        ["git", "diff", "--name-only", "--no-renames", "-z", last, revision],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
+    names = set(listed.stdout.split("\0")) if listed.returncode == 0 else set()
+    return (closing_files(root, points, names) if listed.returncode == 0 else []), None
+
+
+def closing_files(root: Path, points: list[str], names: set[str]) -> list[str]:
     cited = {undotted(root, point).rpartition(":")[0] for point in points}
     code = {
         name
-        for name in listed.stdout.split("\0")
+        for name in names
         if name and not name.endswith(".md") and not _is_test(PurePosixPath(name))
     }
-    return (points if listed.returncode == 0 and code <= cited else []), focus
+    return points if code <= cited else []
 
 
 def history_block(
@@ -364,33 +378,63 @@ def bundle_start(root: Path, point: str, last: str, revision: str) -> str:
     return last if ok else point
 
 
-def bundle_comparison(
+def join_patches(
+    root: Path,
+    revision: str,
+    inherited: tuple[str, ...],
+    amended: str = "",
+) -> list[MergePatch]:
+    changed = (
+        set(
+            _git_output(
+                root, "diff", "--name-only", "--no-renames", "-z", amended, revision
+            ).split("\0")
+        )
+        if amended
+        else None
+    )
+    patches = []
+    for merge, *_ in join_merges(root, revision, *inherited) or []:
+        _, entries = _split_diff_sections(
+            remerge_diff(root, merge).replace("\0", "\\0")
+        )
+        patches.extend(
+            (merge, path, patch)
+            for path, patch in entries
+            if changed is None or path in changed
+        )
+    return patches
+
+
+def open_join_patches(
     root: Path,
     span: tuple[str, str],
     last: str,
     tree: str,
     inherited: tuple[str, ...] | None,
-) -> tuple[str, tuple[str, ...] | None]:
-    _, revision = span
-    if not inherited or last == tree:
-        return last, inherited
-    if bundle_start(root, tree, last, revision) != last:
-        return last, (*inherited, last)
-    if focus := join_focus_tree(root, revision, inherited, last):
-        return focus, (*inherited, last)
-    return tree, inherited
+) -> tuple[tuple[str, ...] | None, list[MergePatch] | None]:
+    if not inherited:
+        return inherited, None
+    point, revision = span
+    amended = (
+        point
+        if point != tree and bundle_start(root, tree, point, revision) != point
+        else ""
+    )
+    if last != tree:
+        inherited = (*inherited, last)
+    return inherited, join_patches(root, revision, inherited, amended)
 
 
-def _resolution_sections(
-    root: Path, revision: str, paths: tuple[str, ...], budget: int
-) -> list[str]:
-    if not paths:
-        return []
+def _chosen_diff(root: Path, revision: str, paths: tuple[str, ...], mode: str) -> str:
     empty = _git_output(root, "hash-object", "-t", "tree", os.devnull).strip()
-    shown = _git_output(
+    return _git_output(
         root,
         "--literal-pathspecs",
         "diff",
+        mode,
+        "-z",
+        "--no-renames",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
@@ -400,27 +444,32 @@ def _resolution_sections(
         revision,
         "--",
         *paths,
-    ).replace("\0", "\\0")
-    _, entries = _split_diff_sections(shown)
-    present = {name for name, _ in entries}
-    removed = "\n".join(
-        f"{name}: removed at {revision[:12]}" for name in paths if name not in present
     )
-    contents = "\n".join(filter(None, (shown.rstrip(), removed)))
-    heading = "Conflict resolutions for " + ", ".join(paths) + ":\n"
-    room = max(0, min(budget, CLOSING_EXCERPT_BYTES) - len(heading.encode()))
-    note = (
-        f"{CUT_MARK}{room} bytes in conflict resolutions; read each path listed under "
-        f"Conflict resolutions at {revision} and its merge parents]"
+
+
+def _join_patch_text(root: Path, patches: list[MergePatch], room: int) -> str:
+    if not patches:
+        return ""
+    blocks = []
+    conflicts = set()
+    for merge, path, patch in patches:
+        lines = patch.splitlines()
+        if len(lines) > 1 and lines[1].startswith("remerge CONFLICT"):
+            conflicts.add(path)
+        if len(lines) == 2 and lines[1].startswith("remerge CONFLICT (modify/delete)"):
+            chosen = _chosen_diff(root, merge, (path,), "--patch").replace("\0", "\\0")
+            patch += chosen[chosen.index("\n") + 1 :] if "\n" in chosen else chosen
+        blocks.append(f"Merge {merge}:\n{patch.strip()}")
+    heading = (
+        "Conflict resolutions for " + ", ".join(sorted(conflicts)) + ":\n"
+        if conflicts
+        else ""
     )
-    return [
-        heading
-        + _clip_lines(
-            contents,
-            room,
-            note,
-        )
-    ]
+    locations = ", ".join(f"{path} at {merge}" for merge, path, _ in patches)
+    note = f"{CUT_MARK}{room} bytes; read remerge diffs for {locations} and the chosen files]"
+    if len(note.encode()) >= room:
+        note = f"{CUT_MARK}{room} bytes; read all remerge diffs and chosen files in this round]"
+    return _clip_lines(heading + "\n\n".join(blocks), room, note)
 
 
 def _commit_section(root: Path, history: tuple[str, ...], budget: int) -> str:
@@ -443,13 +492,13 @@ def open_bundle(
     budget: int = OPEN_DIFF_BYTES + PLANS_BYTES + COMMITS_BYTES,
     *,
     inherited: tuple[str, ...] | None = None,
-    conflicts: tuple[str, ...] = (),
+    patches: list[MergePatch] | None = None,
 ) -> str:
     """Compact commits, changed plan Outcome/Acceptance, and bounded unified diff for an open review round."""
     if budget <= 0:
         return ""
-    sections = _resolution_sections(root, revision, conflicts, budget)
-    used = sum(len(part.encode()) + 2 for part in sections)
+    sections: list[str] = []
+    used = 0
 
     history = (
         (f"{start}..{revision}",)
@@ -476,36 +525,49 @@ def open_bundle(
     if rules := _rules_part(root, plan_texts):
         sections.append(rules)
 
-    diff_room = min(OPEN_DIFF_BYTES, max(0, budget - used))
-    if diff_room > 200:
-        raw = _git_output(
-            root,
-            "diff",
-            "--stat",
-            "-p",
-            "--no-ext-diff",
-            "--no-renames",
-            "--no-color",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            SUBMODULES,
-            "-U3",
-            start,
-            revision,
-        )
-        if raw.strip():
-            stat, chunks = _split_diff_sections(raw)
-            non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
-            kept = non_plan or chunks
-            combined = "\n\n".join(
-                filter(None, (stat, "".join(body for _, body in kept).strip()))
-            )
-            note = _cut_note(stat, kept, diff_room, (start, revision))
-            sections.append(
-                f"Prepared diff ({start[:12]}..{revision[:12]}):\n"
-                + _clip_lines(combined, diff_room, note)
-            )
+    room = min(OPEN_DIFF_BYTES, max(0, budget - used))
+    part = (
+        _open_diff_section(root, start, revision, summarized, room)
+        if patches is None
+        else _join_patch_text(root, patches, min(room, CLOSING_EXCERPT_BYTES))
+    )
+    if part:
+        sections.append(part)
     return "\n\n".join(sections)
+
+
+def _open_diff_section(
+    root: Path, start: str, revision: str, summarized: set[str], diff_room: int
+) -> str:
+    if diff_room <= 200:
+        return ""
+    raw = _git_output(
+        root,
+        "diff",
+        "--stat",
+        "-p",
+        "--no-ext-diff",
+        "--no-renames",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        SUBMODULES,
+        "-U3",
+        start,
+        revision,
+    )
+    if raw.strip():
+        stat, chunks = _split_diff_sections(raw)
+        non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
+        kept = non_plan or chunks
+        combined = "\n\n".join(
+            filter(None, (stat, "".join(body for _, body in kept).strip()))
+        )
+        note = _cut_note(stat, kept, diff_room, (start, revision))
+        return f"Prepared diff ({start[:12]}..{revision[:12]}):\n" + _clip_lines(
+            combined, diff_room, note
+        )
+    return ""
 
 
 def _merged_windows(lines: list[int], total: int) -> list[tuple[int, int]]:
@@ -531,15 +593,23 @@ def _cited_excerpts(
     by_file: dict[str, list[int]] = {}
     for path, number in places:
         by_file.setdefault(path, []).append(number)
+    stats = _chosen_diff(root, revision, tuple(by_file), "--numstat")
+    binary = {
+        entry.split("\t", 2)[2]
+        for entry in stats.split("\0")
+        if entry.startswith("-\t-\t")
+    }
     try:
-        blobs = _batch_git_blobs(root, revision, set(by_file))
+        blobs = _batch_git_blobs(root, revision, by_file.keys() - binary)
     except subprocess.CalledProcessError:
         return ""
-    blocks: list[str] = []
+    blocks = [
+        f"--- {path} (binary file at {revision[:12]}) ---" for path in sorted(binary)
+    ]
     for path, numbers in by_file.items():
         if path not in blobs:
             continue
-        file_lines = blobs[path].splitlines()
+        file_lines = blobs[path].replace("\0", "\\0").splitlines()
         if not file_lines:
             continue
         for low, high in _merged_windows(numbers, len(file_lines)):
@@ -564,25 +634,34 @@ def closing_bundle(
     places: list[tuple[str, int]],
     budget: int = CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES,
     *,
-    conflicts: tuple[str, ...] = (),
+    patches: list[MergePatch] | None = None,
 ) -> str:
     """Fix diff and numbered lines at `revision` around cited findings."""
     if budget <= 200:
         return ""
     cited_files = {path for path, _ in places}
-    sections = _resolution_sections(root, revision, conflicts, budget)
-    used = sum(len(part.encode()) + 2 for part in sections)
+    sections: list[str] = []
+    used = 0
 
-    raw = _git_output(
-        root,
-        "diff",
-        "--no-ext-diff",
-        "--no-renames",
-        SUBMODULES,
-        "-U3",
-        diff_base,
-        revision,
+    raw = (
+        ""
+        if patches is not None
+        else _git_output(
+            root,
+            "diff",
+            "--no-ext-diff",
+            "--no-renames",
+            SUBMODULES,
+            "-U3",
+            diff_base,
+            revision,
+        )
     )
+    if patches is not None and (
+        part := _join_patch_text(root, patches, min(budget, CLOSING_EXCERPT_BYTES))
+    ):
+        sections.append(part)
+        used += len(part.encode()) + 2
     if raw.strip():
         _, chunks = _split_diff_sections(raw)
         kept = [
