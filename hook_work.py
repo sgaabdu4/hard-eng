@@ -19,17 +19,28 @@ from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
 
-OWNED = (".hooks", ".agents")
+from hook_work_case import (
+    GITLINK,
+    OWNED,
+    SOURCE_MARKER,
+    build_clone,
+    case_branch,
+    copy_tree,
+    git,
+    resolve,
+    standard_case,
+)
+
 INSTALLED = (".hooks", ".agents/skills")
-GITLINK = "160000"
-SOURCE_MARKER = ".hooks/hard-eng-source.json"
 UPDATE_NOT_MEASURED = (
     f"  the background update start was not measured: the copy has no {SOURCE_MARKER}, "
     "and with it the session would call api.github.com and clone from GitHub, "
     "which makes the count slow and different on each run"
 )
 CRASH = "Traceback (most recent call last):"
-IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
+FAILED_GATE = re.compile(r"^Failed gates: (.+)$", re.MULTILINE)
+FOOTER = re.compile(r"^(Pre-push verification: )\d+(?:\.\d+)?s$")
+GATE_RESULT = re.compile(r"^(?:PASS|FAIL) ([^\s:(]+)(?:.* @ (\S+))?$", re.MULTILINE)
 PROXIES = (
     "HTTPS_PROXY",
     "HTTP_PROXY",
@@ -39,57 +50,6 @@ PROXIES = (
     "all_proxy",
 )
 DEAD_PORT = "http://127.0.0.1:9"
-
-
-def git(root: Path, *words: str, data: bytes | None = None) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(root), *words],
-        input=data,
-        capture_output=True,
-        check=False,
-        env={
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith("GIT_")
-        },
-    )
-    if done.returncode:
-        raise ValueError(
-            f"git {words[0]} failed in {root.name}: {done.stderr.decode(errors='replace').strip()}"
-        )
-    return done.stdout.decode(errors="replace").strip()
-
-
-def resolve(root: Path, ref: str) -> str:
-    try:
-        return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    except ValueError as error:
-        raise ValueError(f"{root.name} has no commit named {ref}") from error
-
-
-def case_branch(case: Path, named: str | None) -> str:
-    """The branch a clone's stop and pre-push read as the default branch: the one asked for, else the first that the case holds."""
-    names = [named] if named else ["develop", "main", "master"]
-    for name in names:
-        if (
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(case),
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    f"refs/heads/{name}",
-                ],
-                check=False,
-            ).returncode
-            == 0
-        ):
-            return name
-    raise ValueError(
-        f"{case.name} has no branch {' or '.join(names)}; name one with --case-base"
-    )
 
 
 def unpack(repository: Path, commit: str, paths: list[str], target: Path) -> None:
@@ -172,11 +132,7 @@ def prepare_trees(
     for side in ("base", "head"):
         extract_tree(source, commits[side], scratch / f"{side}-tree")
         for suffix, _ in pads:
-            shutil.copytree(
-                scratch / f"{side}-tree",
-                scratch / f"{side}-tree{suffix}",
-                symlinks=True,
-            )
+            copy_tree(scratch / f"{side}-tree", scratch / f"{side}-tree{suffix}")
     for suffix, folders in pads:
         equal_installed_paths(
             scratch / f"base-tree{suffix}", scratch / f"head-tree{suffix}", folders
@@ -197,151 +153,6 @@ def equal_installed_paths(base: Path, head: Path, folders: tuple[str, ...]) -> N
                 compileall.compile_file(path, quiet=2, force=True)
 
 
-def link_submodules(case: Path, clone: Path) -> None:
-    """Start each submodule from the case's own copy, so a clone needs no network."""
-    if not (clone / ".gitmodules").is_file():
-        return
-    listing = git(
-        clone,
-        "config",
-        "--file",
-        ".gitmodules",
-        "--get-regexp",
-        r"^submodule\..*\.path$",
-    )
-    for line in listing.splitlines():
-        key, path = line.split(" ", 1)
-        if (case / path / ".git").exists():
-            name = key.removeprefix("submodule.").removesuffix(".path")
-            git(clone, "config", f"submodule.{name}.url", str(case / path))
-            git(
-                clone,
-                "-c",
-                "protocol.file.allow=always",
-                "submodule",
-                "update",
-                "--init",
-                "--",
-                path,
-            )
-
-
-def remove_owned_files(clone: Path) -> None:
-    """Delete the tracked files of the install folders, and leave a submodule folder as it is."""
-    shutil.rmtree(clone / ".hooks", ignore_errors=True)
-    listing = git(clone, "ls-files", "-s", "-z", "--", ".agents")
-    for entry in filter(None, listing.split("\0")):
-        facts, _, path = entry.partition("\t")
-        if facts.split(" ")[0] != GITLINK:
-            (clone / path).unlink(missing_ok=True)
-
-
-def keep_named_skills(clone: Path, marker: bytes) -> None:
-    """Setup installs only the skills its source file names; an older file names none, and its install kept them all."""
-    try:
-        named = json.loads(marker).get("skills")
-    except (ValueError, AttributeError):
-        return
-    folder = clone / ".agents/skills"
-    if not isinstance(named, list) or not folder.is_dir():
-        return
-    for skill in folder.iterdir():
-        if skill.name in named:
-            continue
-        if skill.is_symlink():
-            skill.unlink()
-        elif skill.is_dir():
-            shutil.rmtree(skill)
-
-
-def install(clone: Path, tree: Path, keep_marker: bool = False) -> None:
-    """Replace the install folders with the tree; with `keep_marker`, the case's source marker stays, as a real install holds one."""
-    marker = clone / SOURCE_MARKER
-    kept = marker.read_bytes() if keep_marker and marker.is_file() else None
-    remove_owned_files(clone)
-    for name in OWNED:
-        if (tree / name).is_dir():
-            shutil.copytree(
-                tree / name, clone / name, symlinks=True, dirs_exist_ok=True
-            )
-    if kept is not None:
-        marker.parent.mkdir(exist_ok=True)
-        marker.write_bytes(kept)
-        keep_named_skills(clone, kept)
-    git(clone, "add", "-A")
-    git(
-        clone,
-        *IDENTITY,
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "install the hooks under test",
-    )
-
-
-def changes(case: Path, base: str, head: str) -> bytes:
-    """What the case changes outside the install folders, as a patch."""
-    done = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(case),
-            "diff",
-            "--binary",
-            base,
-            head,
-            "--",
-            ".",
-            *(f":(exclude){name}" for name in OWNED),
-        ],
-        capture_output=True,
-        check=True,
-    )
-    return done.stdout
-
-
-def build_clone(
-    case: Path,
-    tree: Path,
-    clone: Path,
-    branch: str,
-    base: str,
-    head: str,
-    before_change: Callable[[], None] | None,
-    keep_marker: bool = False,
-) -> None:
-    """A clone whose `branch` holds the case's base with the hooks under test installed, and whose checked out branch holds the case's own change on top; `before_change` runs between the two."""
-    done = subprocess.run(
-        ["git", "clone", "--shared", "-q", str(case), str(clone)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
-        raise ValueError(f"cloning {case.name} failed: {done.stderr.strip()}")
-    with (clone / ".git/info/exclude").open("a") as exclude:
-        exclude.write("__pycache__/\n.hard-eng/\ncoverage/\n")
-    link_submodules(case, clone)
-    git(clone, "checkout", "-q", "--detach", base)
-    install(clone, tree, keep_marker)
-    git(clone, "branch", "-f", branch, "HEAD")
-    remote = clone.parent / f"{clone.name}-remote.git"
-    git(clone.parent, "init", "-q", "--bare", "--template=", "-b", branch, str(remote))
-    (remote / "objects/info/alternates").write_text(f"{clone / '.git/objects'}\n")
-    git(remote, "update-ref", f"refs/heads/{branch}", git(clone, "rev-parse", "HEAD"))
-    git(clone, "remote", "set-url", "origin", str(remote))
-    git(clone, "fetch", "-q", "origin")
-    git(clone, "remote", "set-head", "origin", branch)
-    git(clone, "switch", "-q", "-c", "hook-work")
-    if before_change:
-        before_change()
-    patch = changes(case, base, head)
-    if patch:
-        git(clone, "apply", "--index", "--whitespace=nowarn", data=patch)
-        git(clone, *IDENTITY, "commit", "-q", "-m", "the change under test")
-
-
 COUNTS = (
     "calls",
     "imports",
@@ -349,12 +160,13 @@ COUNTS = (
     "process starts",
     "git starts",
     "regex compiles",
+    "gate runs",
 )
 SESSION_ID = "hook-work"
 COUNTER = """import sys
 
 _names = set()
-_state = {"calls": 0, "opens": 0, "starts": 0, "git": 0, "regex": 0}
+_state = {"calls": 0, "opens": 0, "starts": 0, "git": 0, "regex": 0, "gates": 0}
 _live = [True]
 
 
@@ -409,6 +221,8 @@ def _profile(frame, event, argument):
     _state["calls"] += 1
     if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
         _state["regex"] += 1
+    elif event == "call" and code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
+        _state["gates"] += 1
 
 
 def _reset():
@@ -422,8 +236,8 @@ def _flush(last=True):
     _live[0] = False
     posix = sys.modules["posix"]
     path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
-    line = "%d %d %d %d %d %d\\n" % (
-        _state["calls"], len(_names), _state["opens"], _state["starts"], _state["git"], _state["regex"],
+    line = "%d %d %d %d %d %d %d\\n" % (
+        _state["calls"], len(_names), _state["opens"], _state["starts"], _state["git"], _state["regex"], _state["gates"],
     )
     with open(path, "a") as out:
         out.write(line)
@@ -446,12 +260,12 @@ if b"HOOK_WORK_OUT" in _posix.environ:
 
 
 class Entry(NamedTuple):
-    """The command line a hook setting runs, relative to the project folder, what the hook reads on standard input, and the output that says it found nothing to check."""
+    """The command line a hook setting runs, relative to the project folder, what the hook reads on standard input, and whether its work is the check's gates, so each run must reach them."""
 
     words: tuple[str, ...]
     stdin: Callable[[Path], str]
     needs_session: bool
-    idle: str
+    gates: bool
     keeps_marker: bool = True
 
 
@@ -464,9 +278,10 @@ class Once(NamedTuple):
     code: int
     outcome: str
     last_line: str
-    idle: bool
     work: dict[str, int]
     cpu: float
+    failed: str
+    ending: str
 
 
 def session_payload(clone: Path) -> str:
@@ -503,34 +318,22 @@ def sibling_payload(clone: Path) -> str:
 
 
 def push_lines(clone: Path) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(clone), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return (
-        f"refs/heads/hook-work {done.stdout.strip()} refs/heads/hook-work {'0' * 40}\n"
-    )
+    head = git(clone, "rev-parse", "HEAD")
+    return f"refs/heads/hook-work {head} refs/heads/hook-work {'0' * 40}\n"
 
 
 ENTRIES = {
-    "stop": Entry(
-        (".hooks/hard-eng.py", "stop", "claude"),
-        stop_payload,
-        True,
-        "No changes since session base",
-    ),
-    "pre-push": Entry((".hooks/hard-eng.py", "pre-push"), push_lines, False, ""),
+    "stop": Entry((".hooks/hard-eng.py", "stop", "claude"), stop_payload, True, True),
+    "pre-push": Entry((".hooks/hard-eng.py", "pre-push"), push_lines, False, True),
     "session": Entry(
         (".hooks/hard-eng.py", "session", "claude"),
         session_payload,
         False,
-        "",
+        False,
         keeps_marker=False,
     ),
-    "guard": Entry((".hooks/polling.py",), guard_payload, False, ""),
-    "guard-sibling": Entry((".hooks/polling.py",), sibling_payload, False, ""),
+    "guard": Entry((".hooks/polling.py",), guard_payload, False, False),
+    "guard-sibling": Entry((".hooks/polling.py",), sibling_payload, False, False),
 }
 
 
@@ -544,14 +347,27 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
         env[name] = DEAD_PORT
     for name in ("NO_PROXY", "no_proxy"):
         env.pop(name, None)
+    env["UV_OFFLINE"] = "1"
     temporary = clone.parent / f"{clone.name}-temp"
     temporary.mkdir(exist_ok=True)
     env["TMPDIR"] = str(temporary)
+    share_tool_store(temporary)
     if counter is not None:
         path = [str(counter), *filter(None, [env.get("PYTHONPATH")])]
         env["PYTHONPATH"] = os.pathsep.join(path)
         env["HOOK_WORK_OUT"] = str(counts)
     return env
+
+
+def share_tool_store(temporary: Path) -> None:
+    """A clone's own temp folder links to the tool folder that a real run on this machine uses, so the hook finds its installed tools."""
+    from tool_setup import shared_tool_folder
+
+    store = shared_tool_folder()
+    link = temporary / store.name
+    if not link.is_symlink():
+        store.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(store, target_is_directory=True)
 
 
 def alive(process: int) -> bool:
@@ -613,6 +429,30 @@ def outcome_of(code: int, stdout: str, stderr: str) -> str:
     if CRASH in stderr or CRASH in stdout:
         return f"{code} crash"
     return f"{code} block" if blocked else f"{code} deny" if denied else str(code)
+
+
+def ending_of(code: int, stdout: str, stderr: str) -> str:
+    """What every run of a side must share: its exit and block, its last line with only the pre-push run time masked, and the gates that printed a result."""
+    ending = FOOTER.sub(r"\g<1>Ns", last_line(stdout, stderr))
+    gates = ",".join(
+        sorted({f"{path or '.'}/{name}" for name, path in GATE_RESULT.findall(stdout)})
+    )
+    return f"{outcome_of(code, stdout, stderr)} | {ending} | gates {gates or 'none'}"
+
+
+def failed_gates(stdout: str) -> str:
+    """The gates that a check named as failed, in a pre-push's output or a Stop's block reason."""
+    try:
+        said = json.loads(stdout)
+    except ValueError:
+        said = None
+    from failed_gates import DEBT_FAILED, FAILED_COMMAND_LINE
+
+    text = str(said.get("reason", "")) if isinstance(said, dict) else stdout
+    found = [n for m in FAILED_GATE.finditer(text) for n in m[1].split(", ")] or [
+        m[1] for m in (*FAILED_COMMAND_LINE.finditer(text), *DEBT_FAILED.finditer(text))
+    ]
+    return ", ".join(dict.fromkeys(found))
 
 
 class Clone(NamedTuple):
@@ -678,9 +518,10 @@ class Clone(NamedTuple):
             done.returncode,
             outcome_of(done.returncode, done.stdout, done.stderr),
             last_line(done.stdout, done.stderr),
-            bool(self.entry.idle) and self.entry.idle in done.stdout,
             work,
             cpu * 1000,
+            failed_gates(done.stdout),
+            ending_of(done.returncode, done.stdout, done.stderr),
         )
 
 
@@ -697,6 +538,7 @@ class Measured(NamedTuple):
     counted: Counted
     bests: Bests
     last_lines: dict[str, str]
+    timed: str | None = None
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -736,16 +578,23 @@ def outcomes(counted: Counted, side: str) -> str:
     return "/".join(sorted({str(run["outcome"]) for run in counted[side]}))
 
 
-def blocker(counted: Counted) -> str | None:
-    """Why the counts cannot judge head, or None."""
+def blocker(counted: Counted, gates: bool) -> str | None:
+    """Why the counts cannot judge head, or None; an entry whose work is the gates needs a gate run in every run."""
     labels = {side: outcomes(counted, side) for side in SIDES}
+    failed = {str(run["failed gates"]) for side in SIDES for run in counted[side]}
+    named = "; ".join(sorted(failed - {""}))
     if len(set(labels.values())) != 1 or "/" in labels["base"]:
         return (
             "the outcomes differ (base exit "
             f"{labels['base']}, head exit {labels['head']}, control exit {labels['control']})"
-        )
-    if any(run.get("idle") for side in SIDES for run in counted[side]):
-        return "the hook found nothing to check, so its work was not measured"
+        ) + (f"; failed gates: {named}" if named else "")
+    if gates and 0 in (low := lows(counted, "gate runs")).values():
+        return f"the runs did not reach the gates (gate runs base {low['base']}, head {low['head']}, control {low['control']}); use a case that the real hook accepts: a valid gates file and a change that passes the size and plan steps"
+    if gates and labels["base"] != "0":
+        named = named or "none named, see the last lines"
+        return f"the hook did not pass (exit {labels['base']}), so its runs took a failure path that a passing run does not; failed gates: {named}"
+    if labels["base"] != "0":
+        return f"the hook did not end normally (exit {labels['base']}); a refusal on every side is not the work of a normal run"
     for name in STRICT:
         low = lows(counted, name)
         if low["base"] != low["control"]:
@@ -753,8 +602,8 @@ def blocker(counted: Counted) -> str | None:
     return None
 
 
-def verdict(name: str, counted: Counted, bests: Bests) -> str:
-    if reason := blocker(counted):
+def verdict(name: str, counted: Counted, bests: Bests, timed: str | None) -> str:
+    if reason := timed or blocker(counted, ENTRIES[name].gates):
         return f"{name}: no verdict, {reason}"
     low = lows(counted, "calls")
     fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
@@ -769,11 +618,10 @@ def verdict(name: str, counted: Counted, bests: Bests) -> str:
     return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
 
 
-def measure(
-    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
-) -> Measured:
-    for side in SIDES:
-        clones[side].once(count=False)
+def counted_runs(
+    clones: dict[str, Clone], count_runs: int
+) -> tuple[Counted, dict[str, str]]:
+    """The counted runs of each side in turns, and the last line of each side whose run did not end as a real run of its entry does."""
     counted: Counted = {side: [] for side in SIDES}
     last_lines: dict[str, str] = {}
     for round_number in range(count_runs):
@@ -784,19 +632,53 @@ def measure(
                     **done.work,
                     "exit": done.code,
                     "outcome": done.outcome,
-                    "idle": done.idle,
+                    "last line": done.last_line,
+                    "failed gates": done.failed,
+                    "ending": done.ending,
                 }
             )
-            if done.code or " " in done.outcome:
+            reached = done.work["gate runs"] or not clones[side].entry.gates
+            if done.code or " " in done.outcome or not reached:
                 last_lines[side] = done.last_line
-    if blocker(counted):
+    return counted, last_lines
+
+
+def unlike_ends(counted: Counted) -> tuple[str, str] | None:
+    """A side whose counted runs did not all end alike, and why."""
+    for side in SIDES:
+        if len(endings := {str(run["ending"]) for run in counted[side]}) > 1:
+            return (
+                side,
+                f"the counted runs of {side} did not all end alike: {'; '.join(sorted(endings))}",
+            )
+    return None
+
+
+def measure(
+    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
+) -> Measured:
+    for side in SIDES:
+        clones[side].once(count=False)
+    counted, last_lines = counted_runs(clones, count_runs)
+    if blocker(counted, clones["base"].entry.gates):
         return Measured(counted, [], last_lines)
+    if unlike := unlike_ends(counted):
+        side, why = unlike
+        last_lines[side] = str(counted[side][-1]["last line"])
+        return Measured(counted, [], last_lines, why)
     bests: Bests = []
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
         for sample in range(samples):
             for side in turn(sample):
-                best[side] = min(best[side], clones[side].once(count=False).cpu)
+                done = clones[side].once(count=False)
+                held = counted[side][0]
+                if done.ending != held["ending"]:
+                    last_lines[side] = done.last_line
+                    why = f'a timed run of {side} ended as "{done.ending}", its counted runs as "{held["ending"]}"'
+                    why += f"; failed gates: {done.failed}" if done.failed else ""
+                    return Measured(counted, [], last_lines, why)
+                best[side] = min(best[side], done.cpu)
         bests.append(best)
     return Measured(counted, bests, last_lines)
 
@@ -810,7 +692,7 @@ def count_lines(name: str, measured: Measured) -> list[str]:
     lines = [
         f"{name}: exit codes base {codes['base']} head {codes['head']} control {codes['control']}",
         *(
-            f"  {side} output ends: {line}"
+            f"  {side} output ends: {line or '(nothing on standard output or standard error)'}"
             for side, line in measured.last_lines.items()
         ),
         f"  {'count':<16}{'base':>12}{'head':>12}{'control':>12}{'noise':>10}",
@@ -850,7 +732,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument(
         "--case",
         type=Path,
-        help="Repository the entries run on: its HEAD, over its --case-base branch (default: --source)",
+        help="Repository the entries run on: its HEAD, over its --case-base branch (default: a small project that this checkout's setup installs, with a one-line change that a real Stop and pre-push accept)",
     )
     command.add_argument(
         "--case-base",
@@ -863,13 +745,22 @@ def parser() -> argparse.ArgumentParser:
         help="Entry to run; repeat for more (default: all)",
     )
     command.add_argument(
-        "--samples", type=int, default=40, help="Timed runs for each side in one pass"
+        "--samples",
+        type=int,
+        help="Timed runs for each side in one pass (default: 3 for stop and pre-push, 40 for the others)",
     )
     command.add_argument("--runs", type=int, default=2, help="Passes of timed runs")
     command.add_argument(
         "--count-runs", type=int, default=5, help="Counted runs for each side"
     )
     return command
+
+
+def timed_samples(chosen: int | None, name: str) -> int:
+    """Each Stop and pre-push run runs real gates for seconds, so these entries take fewer timed runs than the ones that end in milliseconds."""
+    if chosen is not None:
+        return chosen
+    return 3 if ENTRIES[name].gates else 40
 
 
 def changed_files(clone: Path, branch: str) -> list[str]:
@@ -941,18 +832,24 @@ def main(argv: list[str]) -> int:
     for name in ("SIGTERM", "SIGHUP", "SIGALRM"):
         signal.signal(getattr(signal, name), stop_with_cleanup)
     source = args.source.resolve()
-    case = (args.case or args.source).resolve()
     names = args.entry or list(ENTRIES)
     try:
         commits = {
             "base": resolve(source, args.base),
             "head": resolve(source, args.head),
         }
-        branch = case_branch(case, args.case_base)
-        case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}
         unmeasured: set[str] = set()
         with scratch_folder() as scratch:
+            case = (
+                args.case.resolve()
+                if args.case
+                else standard_case(
+                    scratch, environment(scratch / "case", None, scratch)
+                )
+            )
+            branch = case_branch(case, args.case_base)
+            case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
@@ -967,13 +864,16 @@ def main(argv: list[str]) -> int:
                 ):
                     unmeasured.add(name)
                 measured[name] = measure(
-                    clones, args.samples, args.runs, args.count_runs
+                    clones,
+                    timed_samples(args.samples, name),
+                    args.runs,
+                    args.count_runs,
                 )
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
     print(
-        f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {args.samples} in {args.runs} runs, sides in turns"
+        f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {', '.join(f'{timed_samples(args.samples, name)} for {name}' for name in names)} in {args.runs} runs, sides in turns"
     )
     for name in names:
         print("\n".join(count_lines(name, measured[name])))
@@ -986,7 +886,7 @@ def main(argv: list[str]) -> int:
         print("\n".join(cpu_lines(name, measured[name].bests)))
     print()
     for name in names:
-        print(verdict(name, measured[name].counted, measured[name].bests))
+        print(verdict(name, *measured[name][:2], measured[name].timed))
     return 0
 
 
