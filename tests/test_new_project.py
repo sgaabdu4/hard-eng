@@ -65,7 +65,6 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".git"))
     scaffold = {
         "scripts": {"build": "tsc -b && vite build", "lint": "oxlint"},
         "devDependencies": {"oxlint": "^1.81.0", "vite": "^8.3.0"},
@@ -77,7 +76,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if Path(command[0]).name == "create-vite":
+        if any(Path(word).name == "create-vite" for word in command[:2]):
             (tmp_path / "package.json").write_text(json.dumps(scaffold))
             (tmp_path / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
@@ -143,7 +142,8 @@ def created(
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile or root / ".git"))
+    if profile is not None:
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
@@ -157,10 +157,13 @@ def created(
             before_install(target, command, env)
         scaffold = new_project.SCAFFOLDS[stack]
         name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
-        direct = Path(command[0]).name == name
-        if command == scaffold or direct:
+        entry = next(
+            (Path(word) for word in command[:2] if name and Path(word).name == name),
+            None,
+        )
+        if command == scaffold or entry is not None:
             assert target == root
-            workspace = Path(command[0]).parents[2] if direct else target
+            workspace = entry.parents[2] if entry is not None else target
             if inside is not None:
                 inside(workspace, env)
             for name, text in files.items():
@@ -223,7 +226,24 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         before_install=bootstrap,
     )
     assert ran[0][:2] == [str(fake_bun), "install"]
-    assert ran[1][1] == "."
+    assert ran[1][0] == str(fake_bun)
+    assert ran[1][2] == "."
+
+
+def test_web_scaffold_rejects_bun_without_release_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = tmp_path / "bun"
+    launcher.write_text('#!/bin/sh\nprintf "1.2.23\\n"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    def forbid_install(_root: Path, command: list[str]) -> None:
+        pytest.fail(f"Started {command[1]} with Bun 1.2")
+
+    monkeypatch.setattr(new_project, "run", forbid_install)
+    with pytest.raises(ValueError, match=r"Bun 1\.3\.0 or later"):
+        new_project.scaffold_web(tmp_path, new_project.SCAFFOLDS["nextjs"])
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
