@@ -336,6 +336,42 @@ def merge_patches(
     return patches
 
 
+def _renamed_conflicts(
+    root: Path, head: str, disputed: set[str], patches: list[MergePatch]
+) -> set[str]:
+    if not disputed:
+        return set()
+    edits: dict[str, set[str]] = {}
+    for patch in patches:
+        if patch.merge != head:
+            edits.setdefault(patch.merge, set()).add(patch.path)
+    matched = set()
+    for merge, paths in edits.items():
+        names = subprocess.run(
+            [
+                "git",
+                "diff",
+                "-M",
+                "--diff-filter=R",
+                "--name-status",
+                "-z",
+                merge,
+                head,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+        ).stdout.split("\0")
+        matched.update(
+            new
+            for old, new in zip(names[1::3], names[2::3], strict=True)
+            if old in paths and new in disputed
+        )
+    return matched
+
+
 def join_review_scope(
     root: Path, head: str, point: str | None
 ) -> JoinComparison | None:
@@ -351,6 +387,7 @@ def join_review_scope(
     conflicts = {
         patch.path for patch in patches if patch.conflicted or patch.path in disputed
     }
+    conflicts |= _renamed_conflicts(root, head, disputed - conflicts, patches)
     return JoinComparison(
         merged.tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
     )
