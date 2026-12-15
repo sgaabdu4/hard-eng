@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 from typing import IO
@@ -13,7 +14,7 @@ import update_pr
 from conftest import commit, git
 from debt import Record
 from debt_change import first_record_kind
-from gate_config import DEBT_FILE, SOURCE_FILE, Gate, Group
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
 from test_debt_schedule import made_up_release
@@ -52,6 +53,21 @@ def configure_biome_scan(
     )
 
 
+def assert_complete_update_proof(root: Path, base: str) -> None:
+    original = git(root, "rev-parse", "HEAD")
+    assert first_record_kind(root, base) == "sole"
+    for path, mode in [("café.ts", "100644"), ("sample.ts", "100644")]:
+        if path == "café.ts":
+            git(root, "restore", f"--source={base}", "--staged", "--worktree", path)
+        else:
+            (root / path).chmod(0o644)
+            git(root, "update-index", "--chmod=-x", path)
+        assert git(root, "ls-files", "--stage", path).startswith(mode)
+        git(root, "commit", "--amend", "--no-edit", "--no-verify")
+        assert first_record_kind(root, base) == "other"
+        git(root, "reset", "--hard", original)
+
+
 @pytest.mark.parametrize("stops", ["", "migrate", "format"])
 def test_an_update_migrates_and_formats_before_recording_biome_debt(
     release: tuple[Path, Path, str],
@@ -79,6 +95,10 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
     monkeypatch.setenv("BIOME_CONFIG_PATH", str(outside_config))
     (target / "biome.json").write_text(json.dumps(config, indent=2) + "\n")
     (target / "sample.ts").write_text("export const value={answer:42};\n")
+    (target / "sample.ts").chmod(0o755)
+    (target / "café.ts").write_bytes(b"export const value = { answer: 42 };\r\n")
+    old_debt = Record({"./format-lint": Counter({"old format finding": 1})}, {})
+    (target / DEBT_FILE).write_text(old_debt.text())
     with (target / ".gitignore").open("a") as ignored:
         ignored.write("\ndraft.ts\n")
     base = commit(target, "project uses the old formatter")
@@ -93,14 +113,16 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
         monkeypatch.setenv("FIXTURE_BIOME_STOPS", stops)
         with pytest.raises(
             ValueError,
-            match=rf"Run `[^\n]*biome {stops} --write[^\n]*` from the project root",
+            match=rf"`biome {stops} --write[^`]*` failed:.*Retry with `python3 .hooks/hard-eng.py update-pr`",
         ):
             update.update(target)
         assert git(target, "rev-parse", "HEAD") == base
-        assert not (target / DEBT_FILE).exists()
+        assert not (target / DEBT_FILE).read_text().startswith(WAITING_HEAD)
         return
     update.update(target)
 
+    assert (target / DEBT_FILE).read_text().startswith(WAITING_HEAD)
+    assert (target / "café.ts").read_bytes().endswith(b";\n")
     assert json.loads(git(target, "show", "HEAD:biome.json"))[
         "$schema"
     ] == schema.replace(old, new)
@@ -120,9 +142,10 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
     monkeypatch.setattr(update_pr, "scan_update", scan_update)
     assert update_pr.record_waiting(target)
     assert git(target, "rev-list", "--count", f"{base}..HEAD") == "1"
-    assert not (target / DEBT_FILE).exists()
-    assert first_record_kind(target, base) == "sole"
+    recorded = debt.load_record(target)
+    assert recorded is None or (not recorded.gates and not recorded.pending)
     assert runner.adopt(judged=base) == 0
+    assert_complete_update_proof(target, base)
 
 
 def fake_update_biome(
@@ -165,6 +188,10 @@ def fake_update_biome(
         "    assert 'BIOME_CONFIG_PATH' not in os.environ\n"
         f"    assert {new!r} in config.read_text()\n"
         "    source.write_text(source.read_text().replace(before, after))\n"
+        "    Path('café.ts').write_text(Path('café.ts').read_text())\n"
+        "    if Path('hard-eng.debt.json') in map(Path, files):\n"
+        "        debt = Path('hard-eng.debt.json')\n"
+        "        debt.write_text(debt.read_text().replace('  ', '\\t', 1))\n"
         "elif operation == 'ci':\n"
         f"    if {new!r} not in config.read_text() or source.read_text() != after:\n"
         "        sys.exit('sample.ts format differs')\n"
@@ -175,14 +202,28 @@ def fake_update_biome(
     return binary
 
 
-@pytest.mark.parametrize("first", [".", "app"])
+@pytest.mark.parametrize(
+    ("first", "pin_move", "wrapped"),
+    [
+        (".", True, False),
+        ("app", True, False),
+        ("both", False, False),
+        ("app", False, False),
+        ("app", False, True),
+    ],
+)
 def test_ci_records_the_same_biome_debt_when_its_scan_is_split(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, first: str
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+    pin_move: bool,
+    wrapped: bool,
 ) -> None:
     import gate_config
+    import update_drops
 
     root = runner.ROOT
-    base = biome_scope_update(root)
+    base = biome_scope_update(root, pin_move, wrapped)
     groups = gate_config.config_groups(
         gate_config.parse_config((root / "hard-eng.gates.json").read_text())
     )
@@ -190,25 +231,32 @@ def test_ci_records_the_same_biome_debt_when_its_scan_is_split(
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     monkeypatch.setattr(runner, "run_projects", biome_scan)
     monkeypatch.setattr(update, "verified_revision", answers(True))
+    if not pin_move:
+        monkeypatch.setattr(update_drops, "verified_update_files", verified_fixture)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     assert runner.adopt(update=True) == 0
     recorded = debt.load_record(root)
     assert recorded is not None
-    assert set(recorded.gates) == {"app/format-lint"}
+    assert set(recorded.gates) == {
+        f"{'app' if pin_move and not wrapped else '.'}/format-lint"
+    }
     git(root, "add", DEBT_FILE)
     git(root, "commit", "-q", "--amend", "--no-edit")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     debt.judge_later(root, base)
-    assert (
-        runner.run_gates(
-            [group for group in groups[:2] if group["path"] == first], 10, None
-        )
-        is False
+    runner.run_gates(
+        [group for group in groups[:2] if first in {"both", group["path"]}], 10, None
     )
     assert not debt.judged_late(runner.adopt, runner.FAILED_GATES, None, root, base)
 
 
-def biome_scope_update(root: Path) -> str:
+def verified_fixture(
+    _root: Path, _base: str, names: set[str], found: tuple[str, str]
+) -> tuple[str, str, set[str]]:
+    return *found, names
+
+
+def biome_scope_update(root: Path, pin_move: bool, wrapped: bool) -> str:
     adoptable(root, "print('clean')", installed=True)
     gate: Gate = {
         "name": "format-lint",
@@ -216,7 +264,14 @@ def biome_scope_update(root: Path) -> str:
         "command": ["biome", "ci", ".", "--error-on-warnings"],
     }
     packages: list[Group] = [
-        {"path": ".", "language": "javascript", "checks": [gate], "depends_on": []},
+        {
+            "path": ".",
+            "language": "javascript",
+            "checks": [
+                gate if pin_move else {**gate, "command": ["biome", "ci", "root.ts"]}
+            ],
+            "depends_on": [],
+        },
         {
             "path": "app",
             "language": "javascript",
@@ -237,7 +292,14 @@ def biome_scope_update(root: Path) -> str:
     git(root, "branch", "-M", "main")
     git(root, "switch", "-qc", UPDATE_BRANCH)
     (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
-    pins.write_text(pins.read_text().replace("2.6.10", "2.6.11"))
+    if pin_move:
+        pins.write_text(pins.read_text().replace("2.6.10", "2.6.11"))
+    else:
+        command = ["env", "biome", "ci", "app/child.ts"] if wrapped else gate["command"]
+        packages[0]["checks"] = [{**gate, "command": command}]
+        (root / "hard-eng.gates.json").write_text(
+            json.dumps({"packages": packages, "shared": []})
+        )
     (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
     commit(root, "Update Hard Eng")
     return base
