@@ -91,6 +91,24 @@ def conflict_paths(cover: str | None) -> tuple[str, ...]:
     return ()
 
 
+def related_join_review(
+    root: Path, head: str, current: str, reviewed: str, previous: str
+) -> bool:
+    from ship_record import _is_ancestor
+
+    if previous == current:
+        return True
+    old, new = inherited_tips(previous), inherited_tips(current)
+    return (
+        len(old) == len(new) == 2
+        and _is_ancestor(root, reviewed, head)
+        and all(
+            before == after or _is_ancestor(root, before, after)
+            for before, after in zip(old, new, strict=True)
+        )
+    )
+
+
 def equal_tree_review(
     root: Path, revision: str, point: str
 ) -> tuple[str, dict[str, str]]:

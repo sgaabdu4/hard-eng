@@ -228,14 +228,14 @@ def join_history(head: str, *inherited: str) -> tuple[str, ...]:
     return "--merges", head, "--not", *inherited
 
 
-def _join_merges(root: Path, head: str, point: str, tip: str) -> list[list[str]] | None:
+def _join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | None:
     merges = subprocess.run(
         [
             "git",
             "rev-list",
             "--topo-order",
             "--parents",
-            *join_history(head, point, tip),
+            *join_history(head, *inherited),
         ],
         cwd=root,
         capture_output=True,
@@ -264,6 +264,12 @@ def join_review_scope(
         return None
     merges = _join_merges(root, head, point, tip)
     return _replay_join(root, head, merges), tip
+
+
+def join_focus_tree(
+    root: Path, head: str, inherited: tuple[str, ...], reviewed: str
+) -> str:
+    return _replay_join(root, head, _join_merges(root, head, *inherited, reviewed)).tree
 
 
 def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> MergeTree:
