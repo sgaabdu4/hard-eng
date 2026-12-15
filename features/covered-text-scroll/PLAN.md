@@ -36,6 +36,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Report a bottom-bar cover that scrolling cannot clear. Use `tests/test_ui_view_browser.py::test_bottom_bar_still_covers_text_in_the_last_band`.
 - [x] Report a fixed top bar covering the first text. Use `tests/test_ui_view_browser.py::test_top_bar_still_covers_the_first_text`.
 - [x] Regression: Pass when extra rows move visible text beneath a bottom bar that scrolling clears. Use `tests/test_ui_view_browser.py::test_rows_moved_under_a_scroll_clearable_bottom_bar_pass` and fix `.hooks/ui_view.py`.
+- [x] Report a cover when an inner scroll box cannot move the text. Use `tests/test_ui_view_browser.py::test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box`.
 
 ## Baseline + execution
 
@@ -45,7 +46,7 @@ Execution: One builder. Reproduce with the existing browser test runner before e
 
 ## Risks + recovery
 
-The check examines covers hit in the measured view. A sticky bar can use the same inner scroll box as the text. Fixed bars with a local containing block keep the existing result, as do sticky bars whose scroll box does not contain the text.
+The check examines covers hit in the measured view. An inner sticky bar uses the scroll box if it moves the text. Fixed bars with a local containing block keep the existing result.
 
 ## ux_reference
 
@@ -54,11 +55,11 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The five affected test files passed 195 tests, including the existing cover cases. The static Ready check and hot-path check passed.
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. A further case failed before the inner-box fix and passed after it. The five affected test files passed 196 tests, including the existing cover cases. The static Ready check and hot-path check passed.
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.
-Retro: The original browser cases missed transient covers. `tests/test_ui_view_browser.py` now checks fixed, sticky and nested sticky bars and compares captures with an added row. The plan and format checks caught field and test formatting, including the required delivery target.
+Retro: The original browser cases missed transient covers. `tests/test_ui_view_browser.py` now checks fixed, sticky and nested sticky bars and compares captures with an added row. Its inner-box case checks that scrolling moves the text. The plan and format checks caught field and test formatting, including the required delivery target.
 
 Delivery target: PR
 Delivery: Pending — push and CI proof belong to the PR handoff.
