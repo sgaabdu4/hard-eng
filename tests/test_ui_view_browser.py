@@ -670,7 +670,8 @@ def test_a_host_can_clip_footer_paint(
 
 
 @pytest.mark.parametrize(
-    "paint", ["behind-label", "outside-bar", "click-through", "svg", "svg-sides"]
+    "paint",
+    ["behind-label", "outside-bar", "click-through", "svg", "svg-sides", "svg-left"],
 )
 def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
     tmp_path: Path, site: str, browser: ModuleType, paint: str
@@ -690,7 +691,8 @@ def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
         page = bar_page(
             856,
             height=940,
-            style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}",
+            style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}"
+            + ("p{text-align:center}" if paint == "svg-sides" else ""),
         ).replace(
             "<span>Menu",
             f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
@@ -737,7 +739,7 @@ def test_a_horizontally_clipped_strip_does_not_keep_centred_text_covered(
     page = bar_page(
         856,
         height=940,
-        style=".wrap{position:absolute;left:0;top:-24px;width:120px;height:84px;overflow:hidden}.strip{width:1280px;height:84px;background:#fff}",
+        style="p{text-align:center}.wrap{position:absolute;left:0;top:-24px;width:120px;height:84px;overflow:hidden}.strip{width:1280px;height:84px;background:#fff}",
     ).replace("<span>Menu", "<div class=wrap><div class=strip></div></div><span>Menu")
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 

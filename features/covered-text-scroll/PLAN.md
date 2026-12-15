@@ -61,6 +61,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Prefer a compatible base recapture and require a compatible mock for a text cover. Use `tests/test_ui_regress.py::test_a_compatible_base_recapture_takes_priority_over_the_named_base` and `tests/test_ui_view_browser.py::test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar`.
 - [x] Use the visible footer paint under ancestor clips and calculate sticky travel with collapsed margins and bounded flex gaps. Use `tests/test_ui_view_browser.py::test_a_host_can_clip_footer_paint` and `tests/test_ui_view_browser.py::test_sticky_bar_travel_uses_the_flex_content_box`.
 - [x] Retain permanent covers from text anchored outside the moving pane, a sole control beneath a spinner and a blurred bar. Use `tests/test_ui_view_browser.py::test_permanent_bottom_covers_in_other_layouts` and `tests/test_ui_view_browser.py::test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar`.
+- [x] Calculate clearance against visible paint in the text's rendered columns. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column` and `tests/test_ui_view_browser.py::test_generated_content_without_visible_extension_does_not_keep_a_cover`.
 
 ## Baseline + execution
 
