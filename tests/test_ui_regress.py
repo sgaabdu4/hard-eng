@@ -523,7 +523,7 @@ def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> Non
 
 @pytest.mark.parametrize("proof", ["look", "unchanged-pair"])
 def test_an_identical_image_cannot_carry_findings_between_routes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proof: str
+    tmp_path: Path, proof: str
 ) -> None:
     from look_ends import untouched
 
@@ -543,6 +543,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
     }
     head: dict[str, object] = {
         **base,
+        "commit": "head",
         "image": "after-390.png",
         "route": "/second",
         "findings": [{**finding, "at": "Another report"}],
@@ -550,12 +551,8 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
     if proof == "look":
         assert not untouched("same image", [base], {"base"}, head)
     else:
-        import capture_fresh
         from ui_proof import _unchanged_width_problem
 
-        monkeypatch.setattr(
-            capture_fresh, "capture_current", lambda *args, **kwargs: True
-        )
         records: dict[str, tuple[Path, dict[str, object]]] = {
             str(item["image"]): (tmp_path / str(item["image"]), item)
             for item in (base, head)
