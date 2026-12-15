@@ -938,16 +938,21 @@ def stop_with_cleanup(number: int, _frame: FrameType | None) -> None:
 
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
-    for name in ("SIGTERM", "SIGHUP", "SIGALRM"):
-        signal.signal(getattr(signal, name), stop_with_cleanup)
+    stops = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGALRM")]
+    held = {number: signal.signal(number, stop_with_cleanup) for number in stops}
+    try:
+        return measure_all(args)
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
+
+
+def measure_all(args: argparse.Namespace) -> int:
     source = args.source.resolve()
     case = (args.case or args.source).resolve()
     names = args.entry or list(ENTRIES)
     try:
-        commits = {
-            "base": resolve(source, args.base),
-            "head": resolve(source, args.head),
-        }
+        commits = {s: resolve(source, getattr(args, s)) for s in ("base", "head")}
         branch = case_branch(case, args.case_base)
         case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}

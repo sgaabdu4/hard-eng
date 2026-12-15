@@ -570,7 +570,8 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     saved = json.loads(res_path.read_text())
     assert saved["row"] == expected_row
     if name == "not-run-missing-bun":
-        assert saved["complete"] is False and not (out / "done.json").exists()
+        assert saved["complete"] is False, saved["sides"]
+        assert not (out / "done.json").exists()
         monkeypatch.setenv("FAKE_BUN_OK", "1")
         assert project_compare.main(args, source=repo, timeout=limit) == 0
         recovered = json.loads(res_path.read_text())

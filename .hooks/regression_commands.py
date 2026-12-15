@@ -1,5 +1,6 @@
 """Build single-test commands and prepare stack dependencies for pre-fix Regression red checks (#1106)."""
 
+import ast
 import json
 import os
 import re
@@ -950,3 +951,35 @@ def build_run(
                 sw_env[var] = tree_str
         return sw_cmd, sw_env, sw_cwd
     return None
+
+
+def plan_node(root: Path, group: Group, path: str, node: str) -> str | None:
+    """The node that the report gives CI, read from the test file: a method of a test class takes its class. None when the file does not say which."""
+    if group.get("language") != "python" or "::" in node:
+        return node
+    try:
+        body = ast.parse((root / path).read_text()).body
+    except (OSError, SyntaxError, ValueError):
+        return node
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
+    name = node.partition("[")[0]
+    classes = [c for c in body if isinstance(c, ast.ClassDef)]
+    declaring = [
+        c
+        for c in classes
+        if any(isinstance(f, kinds) and f.name == name for f in c.body)
+    ]
+    collected = [
+        c.name
+        for c in declaring
+        if c.name.startswith("Test")
+        or any(ast.unparse(base).endswith("TestCase") for base in c.bases)
+    ]
+    plain = any(isinstance(item, kinds) and item.name == name for item in body)
+    parents = {ast.unparse(base) for c in classes for base in c.bases}
+    if not declaring:
+        return node
+    if plain and not collected:
+        return node
+    one = len(declaring) == 1 and collected and not plain
+    return f"{collected[0]}::{node}" if one and collected[0] not in parents else None

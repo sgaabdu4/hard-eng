@@ -283,6 +283,44 @@ def test_the_sampler_keeps_the_largest_sum_of_a_gate_and_stops_when_nothing_is_w
     assert sampler.peak("site/tests") is None
 
 
+def test_the_sampler_thread_ends_at_once_after_the_last_gate_whatever_its_interval(
+    tmp_path: Path,
+) -> None:
+    proc = fake_proc(tmp_path, [(100, 100, 10, "a")])
+    sampler = gate_memory.Sampler(proc, 30)
+    sampler.watch(100, "site/tests")
+    thread = sampler.thread
+    assert thread is not None
+    deadline = time.monotonic() + 5
+    while sampler.peak("site/tests") is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sampler.peak("site/tests") is not None
+    sampler.unwatch(100)
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+def test_the_sampler_thread_ends_at_once_when_the_last_gate_unwatches_during_a_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sampler = gate_memory.Sampler(interval=30)
+    sampling, release = threading.Event(), threading.Event()
+
+    def sample(_watched: dict[int, str]) -> None:
+        sampling.set()
+        release.wait(5)
+
+    monkeypatch.setattr(sampler, "sample", sample)
+    sampler.watch(100, "site/tests")
+    thread = sampler.thread
+    assert thread is not None
+    assert sampling.wait(5)
+    sampler.unwatch(100)
+    release.set()
+    thread.join(5)
+    assert not thread.is_alive()
+
+
 def test_a_command_run_while_a_gate_is_tracked_is_watched_from_start_to_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

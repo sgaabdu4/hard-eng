@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import FrameType, ModuleType
@@ -37,6 +36,7 @@ from test_ui_quality import (
     ready,
     write_look,
 )
+from thread_leaks import threads_left_by
 from tool_setup import TOOL_OWNER
 from ui_capture import shared_session
 
@@ -475,13 +475,6 @@ def tool_setup_reached_names() -> set[str]:
     return used
 
 
-def capture_threads() -> int:
-    """Threads other than the page server's handlers, which the shared browser's open connections keep alive."""
-    return sum(
-        "process_request_thread" not in thread.name for thread in threading.enumerate()
-    )
-
-
 def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -492,15 +485,18 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     root = tmp_path / "work"
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
-    threads = capture_threads()
 
     def capture_with_a_query() -> None:
         with shared_session(browser) as shared:
             arguments = ["capture", f"{site}/shot.html?ref=1", "--session", shared]
             assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
 
-    reached = reached_hook_files(capture_with_a_query)
-    assert capture_threads() == threads
+    found: list[set[str]] = []
+    left = threads_left_by(
+        lambda: found.append(reached_hook_files(capture_with_a_query))
+    )
+    assert not left, f"the capture left threads running: {left}"
+    reached = found[0]
     extras = IMAGE_NEUTRAL_HOOK_FILES | ENGINE_PIN_HOOK_FILES
     expected = set(capture_fresh.TAKING_FILES) | extras | {".hooks/capture_fresh.py"}
     assert reached == expected

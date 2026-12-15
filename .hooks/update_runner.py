@@ -502,11 +502,9 @@ def update_base(root: Path) -> str:
 
 def fetch_base(root: Path, base: str) -> str:
     """The base tip on origin, read from the base's own tracking ref: another fetch in this checkout can rewrite FETCH_HEAD with its current branch first."""
-    tracking = f"refs/remotes/origin/{base}"
-    refspec = f"refs/heads/{base}:{tracking}"
-    tip = f"{tracking}^{{commit}}"
-    fetch = ["git", "fetch", "--quiet", "--no-tags", "--force", "origin", refspec]
-    subprocess.run(fetch, cwd=root, check=True, timeout=120)
+    from shipping import _fetch_remote_base
+
+    tip = f"{_fetch_remote_base(root, base, 'origin')}^{{commit}}"
     return subprocess.check_output(
         ["git", "rev-parse", tip], cwd=root, text=True
     ).strip()

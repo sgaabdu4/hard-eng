@@ -106,6 +106,7 @@ _PR_URL = re.compile(
 _GH_TIMEOUT = 30.0
 _GIT_TIMEOUT = 30.0
 FETCH_TIMEOUT = 120.0
+TRACKED = "--format=%(objectname)%09refs/heads/%(refname:lstrip=3)"
 _THREADS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){"
     "repository(owner:$owner,name:$name){pullRequest(number:$number){"
@@ -789,8 +790,15 @@ def remote_ref(name: str) -> str:
 
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
-    specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
-    git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    specs = [f"+refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
+    try:
+        git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    except ShippingError:
+        for name in (base, *others):
+            held = git(root, "for-each-ref", TRACKED, remote_ref(name))
+            tip = git(root, "ls-remote", "--heads", remote_url, f"refs/heads/{name}")
+            if tip.strip() not in held.splitlines():
+                raise
     return remote_ref(base)
 
 

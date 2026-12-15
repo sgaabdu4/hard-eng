@@ -118,7 +118,6 @@ TASK = (
     "scope: list them, do not fix them."
 )
 
-
 DOCUMENTS = {
     "PRODUCT.md": "# Canary\n\nA throwaway project for a Hard Eng release trial.\n\n## Users\n\nThe Hard Eng maintainer.\n\n## Problem\n\nA release must install and pass in a real project.\n\n## Product Purpose\n\nGive the release a project to install into.\n\n## Boundaries\n\nNo users, data or deployment.\n",
     "DESIGN.md": "# Canary\n\n## Overview\n\nNo visual design.\n\n## Components\n\nNone.\n\n## Do's and Don'ts\n\nKeep it minimal.\n",
@@ -129,8 +128,7 @@ HOSTED_FILES = {
 }
 
 
-class Failed(Exception):
-    pass
+class Failed(Exception): ...
 
 
 def needs_canary(names: list[str]) -> bool:
@@ -759,13 +757,15 @@ def lookups_too_long(_signal: int, _frame: object) -> None:
 
 @contextmanager
 def time_limit(seconds: float) -> Generator[None]:
-    """One total time limit for the lookups inside, below the limit of their CI job."""
-    signal.signal(signal.SIGALRM, lookups_too_long)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
+    held = signal.signal(signal.SIGALRM, lookups_too_long)
+    outer, again = signal.setitimer(signal.ITIMER_REAL, seconds)
+    began = time.monotonic()
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        left = outer - (time.monotonic() - began)
+        signal.setitimer(signal.ITIMER_REAL, max(left, 0.001) if outer else 0, again)
+        signal.signal(signal.SIGALRM, held)
 
 
 def push_outputs(names: list[str], revision: str) -> str:

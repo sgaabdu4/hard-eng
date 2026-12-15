@@ -101,14 +101,12 @@ def _populate_submodules(tree, donor, env):
         if not (donor / sub_path / ".git").exists(): continue
         gd = _git(donor / sub_path, env, "rev-parse", "--absolute-git-dir", check=False)
         if gd.returncode != 0 or not gd.stdout.strip(): continue
-        name = key.removeprefix("submodule.").removesuffix(".path")
-        _git(tree, env, "config", f"submodule.{name}.url", Path(gd.stdout.strip()).as_uri())
+        _git(tree, env, "config", f"submodule.{key.removeprefix('submodule.').removesuffix('.path')}.url", Path(gd.stdout.strip()).as_uri())
         _git(tree, env, "-c", "protocol.file.allow=always", "submodule", "update", "--quiet", "--init", "--depth=1", "--", sub_path)
 def _make_fetch(module, mirror):
     def fetch_sources(temporary, revision, previous):
         source, old = temporary / "source", temporary / "previous"
-        env = {k: v for k, v in os.environ.items() if k not in _STRIP_GIT and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
-        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env = {k: v for k, v in os.environ.items() if k not in _STRIP_GIT and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))} | {"GIT_CONFIG_NOSYSTEM": "1"}
         _git(None, env, "-c", "init.templateDir=", "clone", "--quiet", "--shared", "--no-checkout", str(mirror), str(source))
         _git(source, env, "checkout", "--quiet", "--detach", revision, timeout=60)
         if callable(ordered := getattr(module, "ordered", None)): ordered(source, revision, previous)
@@ -126,23 +124,17 @@ class _Patch(importlib.abc.MetaPathFinder):
             orig(module)
             if name == "update" and _MIRROR:
                 mirror = Path(_MIRROR).resolve()
-                module.verified_revision = lambda revision: True
-                module.REPOSITORY = mirror.as_uri()
-                if hasattr(module, "fetch_sources") and (mirror / ".git").exists():
-                    module.fetch_sources = _make_fetch(module, mirror)
+                module.verified_revision, module.REPOSITORY = (lambda revision: True), mirror.as_uri()
+                if hasattr(module, "fetch_sources") and (mirror / ".git").exists(): module.fetch_sources = _make_fetch(module, mirror)
             elif name == "forge" and _HOST and hasattr(module, "remote_origin_url"):
-                orig_url = module.remote_origin_url
-                module.remote_origin_url = lambda root: orig_url(root) or f"https://{_HOST}/a/b.git"
+                module.remote_origin_url = lambda root, *, o=module.remote_origin_url: o(root) or f"https://{_HOST}/a/b.git"
             elif name == "tool_setup":
-                if _SDK_UV and hasattr(module, "_uv_from_mise"):
-                    module._uv_from_mise = lambda: True
+                if _SDK_UV and hasattr(module, "_uv_from_mise"): module._uv_from_mise = lambda: True
                 if hasattr(module, "provision_latest") and hasattr(module, "use_installed_tools"):
-                    prev = module.provision_latest
-                    module.provision_latest = lambda b, s, e, t: None if module.use_installed_tools(b, s, e, t) else prev(b, s, e, t)
+                    module.provision_latest = lambda b, s, e, t, *, p=module.provision_latest: None if module.use_installed_tools(b, s, e, t) else p(b, s, e, t)
                 if _SC_UV:
                     if hasattr(module, "scanner_uv_env"):
-                        orig_uv = module.scanner_uv_env
-                        module.scanner_uv_env = lambda base=None: {**orig_uv(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
+                        module.scanner_uv_env = lambda base=None, *, o=module.scanner_uv_env: {**o(base), "UV_CACHE_DIR": _SC_UV, "UV_OFFLINE": "1"}
                     elif hasattr(module, "managed_command"):
                         orig_mc = module.managed_command
                         def _mc(command, directory=None):
@@ -934,8 +926,16 @@ def main(
     argv: list[str], *, source: Path = SOURCE, timeout: float = DEFAULT_TIMEOUT
 ) -> int:
     args = parser().parse_args(argv)
-    for sig_name in ("SIGTERM", "SIGHUP", "SIGALRM"):
-        signal.signal(getattr(signal, sig_name), lambda n, _f: sys.exit(128 + n))
+    stops = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGALRM")]
+    held = {n: signal.signal(n, lambda sig, _f: sys.exit(128 + sig)) for n in stops}
+    try:
+        return compare_all(args, source, timeout)
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
+
+
+def compare_all(args: argparse.Namespace, source: Path, timeout: float) -> int:
     repo = source.resolve()
     try:
         if timeout <= 0:

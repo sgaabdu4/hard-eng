@@ -1,5 +1,6 @@
 """Verify that each `Regression:` test fails on the code before the first fix commit (#1106)."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -12,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
 from gate_config import TEST_FOLDERS, Gate, Group
-from gate_times import gate_budget, gate_key
+from gate_times import gate_budget, gate_key, gate_store
 from plan_order import RegressionCandidate
 from process_group import INSTALLS, STOPPED, install_key, run_in_group
 from project_files import KEPT, is_ci_env
@@ -23,6 +24,7 @@ from regression_commands import (
     _uv_exec_dir,
     build_run,
     git_env,
+    plan_node,
     pytest_split_args,
     setup_overlay_paths,
     supported_runner,
@@ -55,6 +57,10 @@ NARROW_FLAGS = (
     "--only-language",
     "--skip-language",
 )
+
+
+RECORD = "regression-red.json"
+RECORD_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -223,8 +229,16 @@ def _pick_owner(
     path: str,
     node: str,
     since: float | None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> tuple[Group, Gate, str] | None:
     for og, ogt in owners:
+        if any(ogt is gate for _, gate in left):
+            rivals = sum(group["path"] == og["path"] for group, _ in owners)
+            return (
+                (og, ogt, resolved)
+                if rivals == 1 and (resolved := plan_node(root, og, path, node))
+                else None
+            )
         resolved = resolve_head_node(root, og, ogt, path, node, since=since)
         if resolved is not None:
             return og, ogt, resolved
@@ -241,6 +255,7 @@ def _targets(
     *,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> list[Target]:
     cands = (
         list(candidates)
@@ -249,7 +264,7 @@ def _targets(
     )
     if not cands:
         return []
-    executed = _all_test_groups(groups)
+    executed = [*_all_test_groups(groups), *left]
     if not executed:
         return []
     failed = set(failed_gates)
@@ -272,7 +287,7 @@ def _targets(
             )
         ):
             continue
-        chosen = _pick_owner(root, owners, path, node, since)
+        chosen = _pick_owner(root, owners, path, node, since, left)
         if chosen is None or (pre_fix := _parent_commit(root, fix_sha)) is None:
             continue
         dedup = (
@@ -755,6 +770,63 @@ def _run_group(
     return problems
 
 
+def _red_state(root: Path) -> list[str]:
+    """What the replay reads from the checkout: the head tree, its uncommitted changes and the new files; empty when git cannot say."""
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
+    drift = _git(root, "diff", "--binary", "HEAD")
+    loose = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    if tree.returncode or drift.returncode or loose.returncode:
+        return []
+    names = [name for name in loose.stdout.split("\0") if name]
+    try:
+        stats = [os.lstat(root / name) for name in names]
+    except OSError:
+        return []
+    return [
+        tree.stdout.strip(),
+        hashlib.sha256(drift.stdout.encode()).hexdigest(),
+        *(
+            f"{n}:{st.st_mode}:{st.st_size}:{st.st_mtime_ns}"
+            for n, st in zip(names, stats, strict=True)
+        ),
+    ]
+
+
+def _red_key(root: Path, item: Target, state: list[str]) -> str:
+    """Names one red result of a python test: the pre-fix tree, the fix, the test and the state of the checkout; empty when git cannot say."""
+    if item.group.get("language") != "python" or not state:
+        return ""
+    pre_fix = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
+    if pre_fix.returncode:
+        return ""
+    parts = [
+        pre_fix.stdout.strip(),
+        item.fix_sha,
+        f"{item.path}::{item.node}",
+        item.group["path"],
+        " ".join(item.gate["command"]),
+        *state,
+    ]
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def _recorded(root: Path) -> list[str]:
+    try:
+        raw = json.loads((gate_store(root) / RECORD).read_text())
+    except (OSError, ValueError):
+        return []
+    return [key for key in raw if isinstance(key, str)] if isinstance(raw, list) else []
+
+
+def _record(root: Path, keys: list[str]) -> None:
+    path = gate_store(root) / RECORD
+    kept = [*dict.fromkeys([*_recorded(root), *keys])][-RECORD_LIMIT:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_suffix(f".{os.getpid()}.tmp")
+    scratch.write_text(json.dumps(kept) + "\n")
+    os.replace(scratch, path)
+
+
 def regression_red_problems(
     root: Path,
     base: str | None,
@@ -765,6 +837,7 @@ def regression_red_problems(
     installs: Mapping[str, bool] | None = None,
     candidates: Sequence[RegressionCandidate] | None = None,
     since: float | None = None,
+    left: Sequence[tuple[Group, Gate]] = (),
 ) -> list[str]:
     """Run each eligible `Regression:` test on its pre-fix tree and return failures for any that pass or fail to run."""
     point = base or judged_point(root)
@@ -780,14 +853,35 @@ def regression_red_problems(
         installs,
         candidates=candidates,
         since=since,
+        left=left,
     ):
         by_env.setdefault((target.pre_fix, target.files), []).append(target)
     if not by_env:
         return []
     timeout = gate_budget(root)
+    python = left and any(
+        item.group.get("language") == "python"
+        for items in by_env.values()
+        for item in items
+    )
+    state = _red_state(root) if python else []
+    known = set(_recorded(root)) if state else set()
     problems: list[str] = []
+    proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
-        problems += _run_group(root, pre_fix, items, timeout)
+        keyed = [(i, _red_key(root, i, state)) for i in items]
+        pending = [(i, k) for i, k in keyed if not k or k not in known]
+        if not pending:
+            continue
+        found = _run_group(root, pre_fix, [i for i, _ in pending], timeout)
+        problems += found
+        proved += [
+            k
+            for i, k in pending
+            if k and not any(p.startswith(f"`{i.path}::{i.name}`") for p in found)
+        ]
+    if proved:
+        _record(root, proved)
     return problems
 
 
@@ -848,6 +942,14 @@ def _full_order_candidates(
     return [], None
 
 
+def left_tests() -> list[tuple[Group, Gate]]:
+    """The tests gates that a full local check left to CI: their Regression rows have no report of this run, so the plan row names the test."""
+    from gate_schedule import CI_LEAVES
+    from reports import LEFT_TESTS
+
+    return [*LEFT_TESTS] if CI_LEAVES.is_set() else []
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -880,5 +982,6 @@ def check_regressions(
             installs=INSTALLS,
             candidates=cands,
             since=since,
+            left=left_tests(),
         )
     )

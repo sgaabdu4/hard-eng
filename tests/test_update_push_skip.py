@@ -78,8 +78,10 @@ def test_a_stale_fetch_never_skips_the_update_push(
     git(other, "push", "-q", "--no-verify", "origin", BRANCH)
 
     def failing_branch_fetch(command: list[str], *_: object, **__: object) -> object:
-        if command[:2] == ["git", "fetch"] and command[-1].startswith("+refs/heads/"):
-            return subprocess.CompletedProcess(command, 1)
+        if command[:2] == ["git", "fetch"] and command[-1].startswith(
+            f"+refs/heads/{BRANCH}:"
+        ):
+            return subprocess.CompletedProcess(command, 1, "", "")
         return mock.DEFAULT
 
     monkeypatch.setattr(
