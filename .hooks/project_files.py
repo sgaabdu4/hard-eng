@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Container, Generator, Iterable, Sequence
+from collections.abc import Callable, Container, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -274,19 +274,99 @@ def project_names(
     ]
 
 
+def official_file_hashes(folder: Path) -> dict[str, str]:
+    from hashlib import sha256
+
+    files: dict[str, str] = {}
+    pending = [folder]
+    source = folder / "SOURCE.json"
+    while pending:
+        for path in pending.pop().iterdir():
+            if path == source:
+                continue
+            if path.is_symlink():
+                raise ValueError(f"{path} must be a regular file or directory")
+            if path.is_dir():
+                pending.append(path)
+            elif path.is_file():
+                data = path.read_bytes()
+                if path.suffix == ".md" or path.name == "LICENSE":
+                    data = data.replace(b"\r\n", b"\n")
+                digest = sha256(data).hexdigest()
+                files[path.relative_to(folder).as_posix()] = f"sha256:{digest}"
+            else:
+                raise ValueError(f"{path} must be a regular file or directory")
+    return dict(sorted(files.items()))
+
+
+def official_inventory_pin(source: Mapping[str, object]) -> str:
+    from hashlib import sha256
+
+    pin = [
+        source.get("repo"),
+        source.get("path"),
+        source.get("commit"),
+        source.get("drop", []),
+    ]
+    return "sha256:" + sha256(json.dumps(pin).encode()).hexdigest()
+
+
+def official_copy_matches(root: Path, copy: str) -> bool:
+    folder = root / copy
+    record = folder / "SOURCE.json"
+    try:
+        if record.is_symlink() or folder.resolve() != root.resolve() / copy:
+            return False
+        source = json.loads(record.read_text())
+        if not isinstance(source, dict) or source.get(
+            "inventory_pin"
+        ) != official_inventory_pin(source):
+            return False
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (source.get("repo"), source.get("path"), source.get("commit"))
+        ):
+            return False
+        return bool(source.get("files")) and source["files"] == official_file_hashes(
+            folder
+        )
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def official_copy(name: str) -> str | None:
+    if name[:15] != ".agents/skills/":
+        return None
+    skill, marker, rest = name[15:].partition("/references/official/")
+    copy, under, _ = rest.partition("/")
+    if not under or not copy or not skill or "/" in skill:
+        return None
+    return f".agents/skills/{skill}{marker}{copy}"
+
+
+def matches_official_copy(
+    root: Path, name: str, checked: dict[str, bool] | None = None
+) -> bool:
+    if (copy := official_copy(name)) is None:
+        return False
+    if checked is None:
+        return official_copy_matches(root, copy)
+    if copy not in checked:
+        checked[copy] = official_copy_matches(root, copy)
+    return checked[copy]
+
+
 def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
     kept: list[str] = []
     start = 0
     end = len(names)
-    for record in [
-        name
-        for name in names
-        if name[-12:] == "/SOURCE.json"
-        and name[:15] == ".agents/skills/"
-        and "/references/official/" in name[:-12]
-    ]:
-        skill, _, copy = record[15:-12].partition("/references/official/")
-        if "/" in skill or "/" in copy or not os.path.isfile(f"{root}/{record}"):
+    for record in [name for name in names if name[-12:] == "/SOURCE.json"]:
+        copy = official_copy(record)
+        if (
+            copy is None
+            or record != f"{copy}/SOURCE.json"
+            or not os.path.isfile(f"{root}/{record}")
+        ):
             continue
         folder = record[:-11]
         size = len(folder)
@@ -295,7 +375,16 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
             low -= 1
         while high < end and names[high][:size] == folder:
             high += 1
+        if not starting and not official_copy_matches(root, copy):
+            continue
         kept += names[start:low]
+        if starting:
+            # Session preflight leaves guide prose and licenses to verification.
+            kept.extend(
+                name
+                for name in names[low:high]
+                if name != record and name[-3:] != ".md" and name[-8:] != "/LICENSE"
+            )
         start = high
     kept += names[start:]
     if not starting:
@@ -754,8 +843,9 @@ CLAUDE_TEXT = (
 )
 
 
-def instruction_name(root: Path, name: str) -> bool:
-    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`; an official copy beside its `SOURCE.json` is upstream text that `official_skills.py` rebuilds, so no edit here can change it."""
+def instruction_name(
+    root: Path, name: str, checked: dict[str, bool] | None = None
+) -> bool:
     if not name.endswith(".md"):
         return False
     base = name.rpartition("/")[2]
@@ -766,9 +856,7 @@ def instruction_name(root: Path, name: str) -> bool:
     skill, found, rest = f"/{name}".partition("/references/")
     if not found:
         return False
-    if rest.startswith("official/") and os.path.isfile(
-        f"{root}{skill}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
-    ):
+    if rest.startswith("official/") and matches_official_copy(root, name, checked):
         return False
     return (root / skill[1:] / "SKILL.md").is_file()
 
@@ -776,8 +864,11 @@ def instruction_name(root: Path, name: str) -> bool:
 def instruction_lint(
     root: Path, added: dict[str, list[tuple[int, str]]], changed: set[str]
 ) -> None:
+    checked: dict[str, bool] = {}
     lint = {
-        name: lines for name, lines in added.items() if instruction_name(root, name)
+        name: lines
+        for name, lines in added.items()
+        if instruction_name(root, name, checked)
     }
     skills = [
         name

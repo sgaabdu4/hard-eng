@@ -1,5 +1,12 @@
 {
   "repo": "supabase/agent-skills",
   "path": "skills/supabase",
-  "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7"
+  "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+  "files": {
+    "LICENSE": "sha256:b65e575eb4f04a13c187d64e958321298e2ab84d67aa8428819f362056ba292c",
+    "assets/feedback-issue-template.md": "sha256:b10f5885671b84a4bd7f9b937235c4418d9e2f75dceae03655e52e6023e44841",
+    "guide.md": "sha256:907c0a2c3764f7707403a8f6df2491621b036e9bbda6966db0a3b74a183f53dd",
+    "references/skill-feedback.md": "sha256:2dfd3785ef41d2177233db04356c3c3bd3f0bda8a3710eb7a1faf9b6e97a986b"
+  },
+  "inventory_pin": "sha256:27d22edc4aeb9b0ee7812bed70917f4008d1e47b4fd6df34689262ea43397dd4"
 }
