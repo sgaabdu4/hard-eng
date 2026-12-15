@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 import gitleaks_scan
+import poetry_freshness
 import project_setup
 import pytest
 import regression_commands
@@ -243,10 +244,11 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
     ) -> subprocess.CompletedProcess[str]:
         assert env is not None
         assert env["UV_CACHE_DIR"] == cache
+        assert env["UV_TOOL_DIR"] == str(Path(cache).with_name("tools"))
         calls.append(command)
-        output = (
-            str(tmp_path / "test_fixture.py") if "--show-files" in command else "ok"
-        )
+        output = str(tmp_path) if "--path" in command else "ok"
+        if "--show-files" in command:
+            output = str(tmp_path / "test_fixture.py")
         return subprocess.CompletedProcess(command, 0, output, "")
 
     def collect(
@@ -275,7 +277,40 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
         {"test_fixture.py": 0},
     )
     assert project_setup.python_interpreter(tmp_path, 30) == "ok"
-    assert len(calls) == 5
+    assert regression_commands.poetry_venv(tmp_path) == tmp_path
+    assert poetry_freshness.solver_versions(tmp_path, ["update", "--dry-run"]) == {}
+    assert len(calls) == 7
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_sandbox_tool_warmup_uses_the_gate_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, available: bool
+) -> None:
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    pin = tool_setup.TOOL_VERSIONS["poetry"]
+    calls: list[list[str]] = []
+
+    def version(
+        command: list[str], *, env: dict[str, str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert env["UV_CACHE_DIR"] == cache
+        assert env["UV_TOOL_DIR"] == str(Path(cache).with_name("tools"))
+        assert command[:2] == ["uvx", "--offline"]
+        calls.append(command)
+        if not available:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(tool_setup.subprocess, "run", version)
+    if available:
+        tool_setup.warm_scanner_cache(["poetry"], 30)
+        assert (Path(cache) / "hard-eng-warmed" / f"poetry@{pin}").is_file()
+    else:
+        with pytest.raises(ValueError, match=f"uvx poetry@{pin} --version"):
+            tool_setup.warm_scanner_cache(["poetry"], 30)
+    assert calls == [["uvx", "--offline", f"poetry@{pin}", "--version"]]
 
 
 def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(

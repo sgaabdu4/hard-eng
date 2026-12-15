@@ -388,42 +388,43 @@ def provision_tools(
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
     if selected:
-        if offline is None:
-            provision_batch(selected, timeout)
-        else:
-            provision_batch(selected, timeout, offline=offline)
+        provision_batch(selected, timeout, offline=offline)
     if quick_mode() if offline is None else offline:
         warm_scanner_cache(sorted(first & UVX_TOOLS), timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
-    """A quick check runs scanners offline, so each new pin gets one online install first."""
     from project_files import parallel_map
 
-    environment = scanner_uv_env()
-    stamps = (
-        Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
-    )
+    shared = scanner_uv_env()
+    cwd = Path.cwd() if SANDBOX_UV_TOOLS in shared else None
 
     def warm(name: str) -> None:
         tool = f"{name}@{TOOL_VERSIONS[name]}"
-        stamp = stamps / tool
+        env = command_uv_env(["uvx", tool], directory=cwd) if cwd else shared
+        cache = (env or shared).get("UV_CACHE_DIR")
+        home = Path(cache) if cache is not None else scanner_uv_cache()
+        stamp = home / "hard-eng-warmed" / tool
         if stamp.exists():
             return
-        for flags in (("--offline",), ()):
+        for flags in (("--offline",),) if cwd else (("--offline",), ()):
             try:
                 subprocess.run(
                     ["uvx", *flags, tool, "--version"],
                     capture_output=True,
                     timeout=timeout,
                     check=True,
-                    env=environment,
+                    env=env,
                 )
             except (subprocess.SubprocessError, OSError):
                 continue
-            stamps.mkdir(parents=True, exist_ok=True)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
             return
+        if cwd:
+            from sandbox_uv_cache import fill_note
+
+            raise ValueError(fill_note(cwd, env or shared, tool=tool))
         raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
     parallel_map(warm, names)
