@@ -207,13 +207,9 @@ Unattended code that can send has a limit: a maximum number of sends for each pe
 
 Test data and staging data cause no real send through an account that a production app uses. They never reach a real person whom the user or the project's rules did not name as a test recipient. Use the capture mode or the sandbox mode of the provider, or an account that no production app shares. A message to a made-up address still counts against the limit of the account that sends it.
 
-When you send messages yourself, obey project and provider limits. Send to more than one person only through the project's send path, never through desktop or personal message apps. A live row is a deployed row that real people use. Records your own test run created in a test project are outside that definition. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, using the [live-row steps](integrations.md#live-rows). Never script screen clicks to change live rows.
+An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, in the [steps](integrations.md#live-rows). Never change live rows with a script that clicks through a screen.
 
-Only CI runs this check in the Semgrep `security` gate. Local `check` skips it. It covers only Appwrite `createEmail` with fresh IDs from `ID.unique()` in JS/TS `Deno.cron` callbacks, `addEventListener("scheduled")` or `addEventListener("queue")` callbacks, Worker exports or async `WorkerEntrypoint` methods named `scheduled` or `queue`, and their same-file `waitUntil` helpers. It skips `appwrite.json` schedules.
-
-An `if (await x(...))` guard returns, throws or continues before the send, or wraps it. A stored event ID check also counts. Recorded send debt can pass CI until fixed under HE-DEBT-SHRINK-ONLY.
-
-The deploy and provider decide what runs unattended and which call reaches a person. Review `createPush`, `createSms`, other email SDKs, Python, Appwrite schedules, webhooks, retries and alarms. Verify the stored limit and that caller IDs stay stable per event. Trace other indirect sends for a cap per period or one send per event.
+The [CI-only send-limit scan](send-limit.md) covers a narrow shape of Appwrite email sends.
 
 Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
 
