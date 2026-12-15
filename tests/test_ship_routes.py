@@ -556,3 +556,20 @@ def test_a_join_that_only_amends_debt_needs_no_review(
     git(root, "commit", "-qa", "--amend", "--no-edit")
     head = git(root, "rev-parse", "HEAD")
     assert challenge.checked_review(root, head, point=develop) is None
+
+
+def test_a_join_review_covers_only_the_hand_edit(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+    prompt = challenge.prompt_for(root, develop, head)
+    assert [line for line in prompt.splitlines() if line.startswith("diff --git ")] == [
+        "diff --git a/app.py b/app.py"
+    ]
+    assert "update installed files" not in prompt
