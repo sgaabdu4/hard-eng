@@ -603,4 +603,9 @@ rules:
           ...
 
           <... $MSG.createEmail(...) ...>;"
-      - pattern-not-inside: if (!(await $GUARD(...))) { ... }
+      - pattern-not-inside:
+          patterns:
+            - pattern-either:
+                - pattern: if (!(await $GUARD(...))) { $...THEN }
+                - pattern: if (await $GUARD(...)) { $...THEN }
+            - focus-metavariable: $...THEN
