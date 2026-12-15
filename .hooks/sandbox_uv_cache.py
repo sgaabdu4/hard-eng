@@ -9,7 +9,12 @@ from tool_setup import command_uv_env, scanner_uv_cache
 
 
 def link_uv_cache(
-    source: Path, target: Path, *, descend: bool, git_entries: bool = False
+    source: Path,
+    target: Path,
+    *,
+    descend: bool,
+    git_entries: bool = False,
+    source_tree: bool = False,
 ) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
@@ -20,8 +25,25 @@ def link_uv_cache(
             merge = (
                 git_entries and not destination.is_symlink() and destination.is_dir()
             )
-            if (descend or merge) and not entry.is_symlink() and entry.is_dir():
-                link_uv_cache(entry, destination, descend=True, git_entries=git_entries)
+            unpacked = (
+                source_tree
+                and entry.name == "src"
+                and (source.parent / "revision.http").is_file()
+                and next(source.glob("*.whl"), None) is not None
+            )
+            if (
+                (descend or merge)
+                and not unpacked
+                and not entry.is_symlink()
+                and entry.is_dir()
+            ):
+                link_uv_cache(
+                    entry,
+                    destination,
+                    descend=True,
+                    git_entries=git_entries,
+                    source_tree=source_tree,
+                )
             else:
                 destination.symlink_to(entry)
         except (FileExistsError, FileNotFoundError):
@@ -34,7 +56,9 @@ def seed_uv_cache(source: Path, cache: Path) -> None:
     for bucket in source.iterdir():
         if bucket.name.startswith(("archive-", "files-")):
             link_uv_cache(bucket, cache / bucket.name, descend=False)
-        elif bucket.name.startswith(("wheels-", "simple-", "sdists-", "flat-index-")):
+        elif bucket.name.startswith("sdists-"):
+            link_uv_cache(bucket, cache / bucket.name, descend=True, source_tree=True)
+        elif bucket.name.startswith(("wheels-", "simple-", "flat-index-")):
             link_uv_cache(bucket, cache / bucket.name, descend=True)
         elif bucket.name.startswith("git-"):
             for name in ("db", "checkouts"):
