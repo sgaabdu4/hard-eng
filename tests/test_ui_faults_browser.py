@@ -327,6 +327,16 @@ def test_a_new_nested_card_with_the_same_label_is_new(
     assert new_card_findings(tmp_path, site, browser, card, card + card) == ["Video"]
 
 
+def test_a_replacement_card_with_a_different_id_is_new(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first, last = (
+        fault_card("Media").replace("class=card", f"class=card id={key}")
+        for key in ("video", "audio")
+    )
+    assert new_card_findings(tmp_path, site, browser, first, last) == ["Media"]
+
+
 def test_swapping_labels_does_not_hide_a_new_structural_finding(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
