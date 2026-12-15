@@ -5,6 +5,7 @@ from pathlib import Path
 import challenge
 import pytest
 from conftest import commit, git
+from test_gate_speed import counted_git, started
 
 FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
 CLOSING = "This is a closing round."
@@ -79,7 +80,12 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
     (branch / "features/fix").mkdir(parents=True)
     (branch / "features/fix/PLAN.md").write_text("# Fix\n")
     later = commit(branch, "fix")
-    assert CLOSING in challenge.prompt_for(branch, point, later)
+    with counted_git() as starts:
+        prompt = challenge.prompt_for(branch, point, later)
+    assert CLOSING in prompt
+    assert "1: value = 3" in prompt
+    assert started(starts, "hash-object") == 0, starts
+    assert started(starts, "--numstat") == 0, starts
 
 
 def test_a_round_after_moving_uncited_code_into_tests_is_open(branch: Path) -> None:
