@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]";
+const VIEW_CONTROLS = CONTROLS + ",summary,[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[contenteditable]:not([contenteditable=false])";
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || getComputedStyle(document.documentElement).overflowY !== "visible");
 const stickyScroller = (el) => {
@@ -91,7 +91,8 @@ const stickyTravel = (bar, top, style) => {
     || (siblingStyle.position === "relative" && (siblingStyle.top !== "auto" || siblingStyle.bottom !== "auto"))
     || (siblingStyle.transform !== "none" && !new DOMMatrixReadOnly(siblingStyle.transform).isIdentity)) return 0;
   const margins = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(siblingStyle.marginBottom) || 0);
-  return Math.max(0, previous.getBoundingClientRect().bottom + margins - top);
+  const gap = column && parent.rowGap.endsWith("px") ? parseFloat(parent.rowGap) : 0;
+  return Math.max(0, previous.getBoundingClientRect().bottom + margins + gap - top);
 };
 const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
   const beforeRelease = mark.bottom - edge <= travel;
@@ -103,21 +104,33 @@ const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
-const hasGeneratedText = (el) => ["::before", "::after"].some((part) => {
-  const s = getComputedStyle(el, part);
-  return s.display !== "none" && s.visibility === "visible" && /^(["']).+\1$/.test(s.content);
-});
+const generatedText = (el) => ["::before", "::after"].map((part) => getComputedStyle(el, part))
+  .filter((s) => s.display !== "none" && s.visibility === "visible" && /^(["']).+\1$/.test(s.content));
+const generatedBottom = (el, box, generated) => {
+  const s = getComputedStyle(el);
+  const inline = generated.every((part) => part.display === "inline" && part.position === "static"
+    && part.verticalAlign === "baseline" && part.fontSize === s.fontSize && part.lineHeight === s.lineHeight);
+  const padding = inline && s.display === "block" && s.writingMode === "horizontal-tb" && s.transform === "none"
+    ? parseFloat(s.paddingBottom) + parseFloat(s.borderBottomWidth) : 0;
+  return box.bottom - padding;
+};
 const textBounds = (el, fallback) => {
-  if (hasGeneratedText(el)) return fallback;
+  const generated = generatedText(el);
   const range = document.createRange();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  let top = Infinity, bottom = -Infinity;
+  let top = generated.length ? fallback.top : Infinity;
+  let bottom = generated.length ? generatedBottom(el, fallback, generated) : -Infinity;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (shownOf(node) && hasGeneratedText(node)) return fallback;
+      if (shownOf(node) && generatedText(node).length) return fallback;
       continue;
     }
-    if (!node.nodeValue.trim() || !shownOf(node.parentElement)) continue;
+    if (!node.nodeValue.trim()) continue;
+    let parent = node.parentElement;
+    const style = getComputedStyle(parent);
+    if (style.visibility !== "visible") continue;
+    while (getComputedStyle(parent).display === "contents") parent = parent.parentElement;
+    if (!shownOf(parent)) continue;
     range.selectNodeContents(node);
     const r = range.getBoundingClientRect();
     if (r.width > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); }
@@ -130,8 +143,9 @@ const coverEdgeOfBar = (hit, bar, top, x, y) => {
     const r = n.getBoundingClientRect();
     if (r.top >= top - 1 || !pointIn(r, x, y) || !coveringPaint(n, getComputedStyle(n))) continue;
     const action = n.closest(VIEW_CONTROLS);
-    if (!action || !bar.contains(action)) return null;
-    edge = Math.min(edge, r.top, action.getBoundingClientRect().top);
+    if (action && bar.contains(action)) edge = Math.min(edge, r.top, action.getBoundingClientRect().top);
+    else if (r.bottom > top) edge = Math.min(edge, r.top);
+    else return null;
   }
   return edge;
 };
@@ -148,12 +162,13 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
     const action = hit.closest(VIEW_CONTROLS);
     const barAction = action && n.contains(action);
-    if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1
-      || (!pointIn(r, x, y) && !(barAction && pointIn(action.getBoundingClientRect(), x, y)))) continue;
+    if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     if (!landmark && barAction && s.backgroundImage === "none" && rgb(s.backgroundColor)[3] === 0
       && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
     const edge = coverEdgeOfBar(hit, n, r.top, x, y);
     if (edge === null) return null;
+    const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
+    if (!onBar && !(barAction && pointIn(action.getBoundingClientRect(), x, y))) continue;
     const travel = fixed ? Infinity : stickyTravel(n, r.top, s);
     return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel) };
   }
