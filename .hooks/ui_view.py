@@ -95,15 +95,17 @@ const stickyTravel = (bar, top, style) => {
   const siblingStyle = getComputedStyle(previous), parent = getComputedStyle(holder);
   const column = (parent.display === "flex" || parent.display === "inline-flex")
     && parent.flexDirection === "column" && siblingStyle.order === style.order;
+  const shiftY = siblingStyle.translate.split(" ")[1] ?? "0px";
   if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
     || siblingStyle.position === "sticky"
     || (siblingStyle.position === "relative" && (siblingStyle.top !== "auto" || siblingStyle.bottom !== "auto"))
-    || !/^(none|\S+( 0px( 0px)?)?)$/.test(siblingStyle.translate)
+    || !shiftY.endsWith("px")
     || siblingStyle.rotate !== "none" || siblingStyle.scale !== "none"
     || (siblingStyle.transform !== "none" && !new DOMMatrixReadOnly(siblingStyle.transform).isIdentity)) return 0;
-  const margins = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(siblingStyle.marginBottom) || 0);
+  const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(style.marginTop) || 0;
+  const margins = column ? before + after : Math.max(0, before, after) + Math.min(0, before, after);
   const gap = column && parent.rowGap.endsWith("px") ? parseFloat(parent.rowGap) : 0;
-  return Math.max(0, previous.getBoundingClientRect().bottom + margins + gap - top);
+  return Math.max(0, previous.getBoundingClientRect().bottom - parseFloat(shiftY) + margins + gap - top);
 };
 const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
   const beforeRelease = mark.bottom - edge <= travel;
@@ -116,7 +118,7 @@ const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const generatedParts = (el) => ["::before", "::after"].map((part) => getComputedStyle(el, part))
-  .filter((s) => s.display !== "none" && s.visibility === "visible" && s.content !== "none" && s.content !== "normal");
+  .filter((s) => s.display !== "none" && s.visibility === "visible" && +s.opacity > 0 && s.content !== "none" && s.content !== "normal");
 const generatedText = (el) => generatedParts(el).filter((s) => /^(["']).+\1$/.test(s.content));
 const positionedPart = (part) => part.position === "absolute" || part.position === "fixed";
 const partBounds = (el, box, part) => {
@@ -156,12 +158,16 @@ const textBounds = (el, fallback) => {
   for (const part of generated.filter(positionedPart)) {
     const box = partBounds(el, fallback, part);
     if (!box) return { bottom: Infinity, height: Infinity };
-    top = Math.min(top, box.top);
-    bottom = Math.max(bottom, box.bottom);
+    const clipped = clipTextBounds(box, el, el);
+    if (clipped.top < clipped.bottom) { top = Math.min(top, clipped.top); bottom = Math.max(bottom, clipped.bottom); }
   }
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (shownOf(node) && generatedText(node).length) return fallback;
+      if (shownOf(node) && generatedText(node).length) {
+        if (getComputedStyle(node).display !== "inline" || generatedText(node).some(positionedPart)) return fallback;
+        const clipped = clipTextBounds(node.getBoundingClientRect(), node, el);
+        if (clipped.top < clipped.bottom) { top = Math.min(top, clipped.top); bottom = Math.max(bottom, clipped.bottom); }
+      }
       continue;
     }
     if (!node.nodeValue.trim()) continue;
@@ -178,16 +184,20 @@ const textBounds = (el, fallback) => {
   }
   return bottom > top ? { bottom, height: bottom - top } : fallback;
 };
-const coverEdgeOfBar = (hit, bar, top, x, y) => {
+const coverEdgeOfBar = (hit, bar, top, x, y, stack) => {
   let edge = top;
   const barBox = bar.getBoundingClientRect(), left = barBox.left + bar.clientLeft;
   for (const part of generatedParts(bar)) {
     if (part.backgroundImage === "none" && rgb(part.backgroundColor)[3] < 0.99) continue;
     const box = partBounds(bar, barBox, part);
-    if (box && box.bottom >= top && part.left.endsWith("px") && part.right.endsWith("px")
-      && x >= left + parseFloat(part.left) && x <= left + bar.clientWidth - parseFloat(part.right)) edge = Math.min(edge, box.top);
+    if (!box || !part.left.endsWith("px") || !part.right.endsWith("px")
+      || x < left + parseFloat(part.left) || x > left + bar.clientWidth - parseFloat(part.right)) continue;
+    const clipped = clipTextBounds(box, bar, bar);
+    if (clipped.bottom >= top && clipped.top < clipped.bottom) edge = Math.min(edge, clipped.top);
   }
-  for (let n = hit; n !== bar; n = n.parentElement) {
+  const layers = new Set(stack().filter((n) => n !== bar && bar.contains(n)));
+  for (let n = hit; n !== bar; n = n.parentElement) layers.add(n);
+  for (const n of layers) {
     const r = n.getBoundingClientRect();
     if (r.top >= top - 1 || !pointIn(r, x, y) || !coveringPaint(n, getComputedStyle(n))) continue;
     const action = n.closest(VIEW_CONTROLS);
@@ -197,7 +207,7 @@ const coverEdgeOfBar = (hit, bar, top, x, y) => {
   }
   return edge;
 };
-const bottomBarAt = (hit, el, mark, x, y) => {
+const bottomBarAt = (hit, el, mark, x, y, stack) => {
   for (let n = hit; n && !n.contains(el); n = n.parentElement) {
     const s = getComputedStyle(n);
     if (n.matches("dialog,[role=dialog],:popover-open")) return null;
@@ -213,23 +223,25 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     if (!landmark && barAction && s.backgroundImage === "none" && rgb(s.backgroundColor)[3] === 0
       && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
-    const edge = coverEdgeOfBar(hit, n, r.top, x, y);
+    const edge = coverEdgeOfBar(hit, n, r.top, x, y, stack);
     if (edge === null) return null;
     const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
     if (!onBar && !(barAction && pointIn(action.getBoundingClientRect(), x, y))) continue;
     const travel = fixed ? Infinity : stickyTravel(n, r.top, s);
-    return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel) };
+    return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel), raised: onBar && y < r.top };
   }
   return null;
 };
 const textCoverAt = (hit, el, mark, x, y) => {
-  let bottom = bottomBarAt(hit, el, mark, x, y);
-  if (!bottom?.clears) return { hit, bottomBar: !!bottom };
-  for (const under of document.elementsFromPoint(x, y)) {
+  let hits;
+  const stack = () => hits ??= document.elementsFromPoint(x, y);
+  let bottom = bottomBarAt(hit, el, mark, x, y, stack);
+  if (!bottom?.clears) return { hit, bottomBar: !!bottom, raised: bottom?.raised };
+  for (const under of stack()) {
     if (bottom.bar.contains(under)) continue;
     if (el.contains(under)) return { hit: under, bottomBar: false };
-    bottom = bottomBarAt(under, el, mark, x, y);
-    if (!bottom?.clears) return { hit: under, bottomBar: !!bottom };
+    bottom = bottomBarAt(under, el, mark, x, y, stack);
+    if (!bottom?.clears) return { hit: under, bottomBar: !!bottom, raised: bottom?.raised };
   }
   return { hit: null, bottomBar: false };
 };
@@ -249,13 +261,14 @@ for (const el of document.body.querySelectorAll("*")) {
   let cover = null, versionedCover = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     let hit = document.elementFromPoint(x, y);
+    let layer = false;
     if (barText && hit && !el.contains(hit) && !hit.contains(el)) {
       const result = textCoverAt(hit, el, b, x, y);
       hit = result.hit;
       versionedCover = result.bottomBar;
+      layer = !!result.raised;
     }
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
-    let layer = false;
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
       const r = n.getBoundingClientRect(), s = getComputedStyle(n);
       layer = pointIn(r, x, y) && coveringPaint(n, s);
