@@ -32,6 +32,53 @@ const insideOf = (n) => {
   }
   return viewInsides.get(n);
 };
+const stickyScroller = (el) => {
+  for (let n = el.parentElement; n && !pageBox(n); n = n.parentElement) {
+    const overflow = getComputedStyle(n).overflowY;
+    if (overflow !== "visible" && overflow !== "clip") return n;
+  }
+  return document.scrollingElement;
+};
+const scrollsWith = (el, scroller) => {
+  for (let n = el; n !== scroller; n = n.parentElement) {
+    const position = getComputedStyle(n).position;
+    if (position === "fixed" || position === "sticky") return false;
+  }
+  return true;
+};
+const bottomBarClearableByScroll = (hit, el, x, y) => {
+  for (let n = hit; n && !n.contains(el); n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (s.bottom === "auto") continue;
+    const scroller = s.position === "sticky" ? stickyScroller(n)
+      : s.position === "fixed" && !holderOf(n, s) ? document.scrollingElement : null;
+    if (!scroller?.contains(el)) continue;
+    const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    if (remaining <= 0) continue;
+    const top = pageBox(scroller) ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
+    const r = n.getBoundingClientRect();
+    if (Math.abs(r.bottom - top - scroller.clientHeight) > 1 || r.top <= Math.max(0, top)) continue;
+    if (x < r.left || x > r.right || y < r.top || y >= r.bottom || y - remaining >= r.top) continue;
+    const overflow = getComputedStyle(scroller).overflowY;
+    const pageOverflow = overflow === "visible" && pageBox(scroller) ? getComputedStyle(document.body).overflowY : overflow;
+    if (pageOverflow === "hidden" || pageOverflow === "clip") continue;
+    if (scrollsWith(el, scroller)) return n;
+  }
+  return null;
+};
+const viewHit = (el, x, y) => {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || el.contains(hit)) return hit;
+  let bar = bottomBarClearableByScroll(hit, el, x, y);
+  if (!bar) return hit;
+  for (const under of document.elementsFromPoint(x, y)) {
+    if (bar.contains(under)) continue;
+    if (el.contains(under)) return under;
+    bar = bottomBarClearableByScroll(under, el, x, y);
+    if (!bar) return under;
+  }
+  return null;
+};
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
 const viewCounts = new Map(), textKinds = new Set(texts);
 const viewItems = [];
@@ -46,7 +93,7 @@ for (const el of document.body.querySelectorAll("*")) {
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
   let cover = null;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
-    const hit = document.elementFromPoint(x, y);
+    const hit = viewHit(el, x, y);
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     let layer = false;
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
