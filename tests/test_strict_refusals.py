@@ -9,12 +9,26 @@ from types import ModuleType
 import pytest
 import whole_project
 from comments import validate_rules, validate_suppressions
-from conftest import SOURCE, change, commit, configure, gate, git, init
+from conftest import (
+    SOURCE,
+    change,
+    commit,
+    configure,
+    count_hook_calls,
+    gate,
+    git,
+    init,
+)
 from debt_rules import never_recorded, rule_key
 from gitleaks_entries import validate_entries
 from requirement_registry import registry_entries
 from switch_off_forms import RETRY_FORMS, SWITCHES
-from whole_project import NEEDS_NO_LINK, NEEDS_NO_LINK_FOLDERS, validate_whole_project
+from whole_project import (
+    NEEDS_NO_LINK,
+    NEEDS_NO_LINK_FOLDERS,
+    unnamed_markdown,
+    validate_whole_project,
+)
 
 OFF = "A change must not switch a check off"
 HIDDEN = "ok = 1\nx = 1  # no" + "qa\n"
@@ -423,6 +437,20 @@ def test_an_unnamed_markdown_file_fails(tmp_path: Path) -> None:
     assert "y.md" not in message
     (root / "own.md").write_text("own.md\n")
     assert "own.md:1 is named by no other tracked file" in refusal(root)
+
+
+def test_a_guide_inventory_adds_no_link_search_without_a_required_target() -> None:
+    source = ".agents/skills/e2e/references/official/guide/SOURCE.json"
+    texts = {"README.md": "# Project\n", source: "{}\n"}
+
+    def scan() -> None:
+        assert unnamed_markdown(texts) == []
+
+    before = count_hook_calls(scan)
+    texts[source] = json.dumps(
+        {"files": {f"guide-{i}.md": "digest" for i in range(30)}}
+    )
+    assert count_hook_calls(scan) == before
 
 
 NO_LINK_NEEDED = [
