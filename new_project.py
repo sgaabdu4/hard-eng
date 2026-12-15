@@ -177,7 +177,7 @@ def scaffold_web(root: Path, command: list[str]) -> str:
         config_path = workspace / "bunfig.toml"
         config_path.write_text(config)
         (workspace / "package.json").write_text(
-            json.dumps({"private": True, "dependencies": {name: version}})
+            json.dumps({"dependencies": {name: version}})
         )
         run(
             root, [launcher, "install", f"--cwd={workspace}", f"--config={config_path}"]
