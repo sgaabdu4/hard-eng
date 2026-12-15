@@ -1,6 +1,6 @@
 # A release PR reuses the push checks of its head commit
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -32,9 +32,9 @@ Authority: Autonomous — the coordinator's brief of 15 Dec 2026 under the owner
 
 ## Acceptance + steps
 
-- [ ] Regression: A release PR rerun reuses the passed push checks of its head commit, even when its own earlier `pull_request` run of that commit failed → `tests/test_ci_usage.py::test_a_release_pr_rerun_reuses_the_push_checks_beside_its_own_failed_run` fails before the fix in `.hooks/ci_usage.py` and passes after
-- [ ] A release PR whose newest completed push check failed, whose push check has no completed run, or whose tree differs, still runs the checks again → `tests/test_ci_usage.py::test_a_release_pr_runs_the_checks_when_no_pass_covers_it` passes
-- [ ] Logic: The CI minutes saved per release run → N/A — measured from the #1330 run records and recorded under Verification
+- [x] Regression: A release PR rerun reuses the passed push checks of its head commit, even when its own earlier `pull_request` run of that commit failed → `tests/test_ci_usage.py::test_a_release_pr_rerun_reuses_the_push_checks_beside_its_own_failed_run` fails before the fix in `.hooks/ci_usage.py` and passes after
+- [x] A release PR whose newest completed push check failed, whose push check has no completed run, or whose tree differs, still runs the checks again → `tests/test_ci_usage.py::test_a_release_pr_runs_the_checks_when_no_pass_covers_it` passes
+- [x] Logic: The CI minutes saved per release run → N/A — measured from the #1330 run records and recorded under Verification
 
 ## Baseline + execution
 
@@ -52,12 +52,15 @@ N/A — no screen changes; CI output only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: In a copy of the final branch with develop's `.hooks/ci_usage.py`, `test_a_release_pr_rerun_reuses_the_push_checks_beside_its_own_failed_run` failed by assertion (reuse gave None), and the kept `test_a_release_pr_reuses_the_passed_checks_of_the_base_commit` passed. With the fix, `uv run --frozen pytest tests/test_ci_usage.py tests/test_ci_reuse_delivery.py tests/test_shipping.py`: 134 passed. `hot-paths .hooks/ci_usage.py`: 0 findings; Semgrep `performance.yaml` on it: 0 findings. `check --base origin/develop --plan-stage Complete` after the rebase onto develop 21f140706: 20 gates passed; tests, security and performance run in CI. `hook_work.py --base origin/develop`: "counts head <= base: yes" for pre-push, session and guard; stop printed "no verdict, the hook found nothing to check". Session counts: calls 249,633 base, 249,577 head, 249,613 control; imports, file opens, process starts, git starts and regex compiles equal. Guard counts: all equal (calls 4,709). CPU ms, base/head/control: pre-push 1576.4/1622.8/1654.1 and 1598.7/1537.1/1036.4; session 274.1/293.6/269.3 and 281.9/254.3/285.1; guard 27.2/26.7/26.7 and 27.0/28.5/26.8. That run put session (+19.4 ms) and guard (+1.5 ms) outside the CPU band of their base copies, with equal counts. A rerun of `--entry session --entry guard` on develop e5ee75758: "counts head <= base: yes" and "CPU difference inside the control band: yes" for both; session calls 249,446 base, 249,458 head, 249,448 control (noise 186), other counts equal; guard counts all equal; CPU ms, base/head/control: session 319.0/287.1/294.9 and 309.6/289.3/299.5; guard 28.4/27.0/28.5 and 28.3/29.2/27.3.
 CI minutes, measured from release PR #1330 `Hard Eng` run 49442336079 (read only, the GitHub jobs API): attempt 1 used 81.2 runner minutes and 9.7 wall minutes in 14 jobs; attempt 2 used 78.8 and 9.8. Fault 1 saves about 79 runner minutes and 10 wall minutes per release rerun. Fault 2, three cases: (a) wait, then reuse: about 34 s in each of 13 jobs, about 7.4 runner minutes, against about 80 for a full run; (b) wait, then a full run: the wait comes on top of the full run; (c) job limit minus the slowest full run: 600 − 575 = 25 s for shard 11, below the 34 s that #1330 needed. Case (c) drops fault 2.
 E2E: N/A — no user journey; the reuse decision is proved by the unit tests above with the GitHub fake.
-Real service: Required — GitHub API, read only: `reused_pull_request` in a copy of 467d95a with the event of a release PR from `develop` into `main`: the check-runs call and the push-runs call.
+Real service: Passed — GitHub API, read only: `reused_pull_request` ran in a copy of 467d95a with the event of a release PR from `develop` into `main`. The old code made one check-runs call and printed "Running the checks again; the earlier checks do not cover this PR: required check is not successful: hard-eng". The new code made the check-runs call and the push-runs call and returned 467d95a. The real replies held 63 check runs and 2 push runs (`Hard Eng` and `Canary`, both `develop`, completed, success). Field by field against the test reply: each check run had `check_suite.id` as a number, and 29 sat in the two push suites; `hard-eng` had two failed PR-suite runs and one passed push-suite run; each push run had `head_branch`, `status`, `conclusion` and `check_suite_id` as a number, as in the test reply.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Escaped bug on develop: a release PR rerun read its own failed `pull_request` check and ran the full checks again. The unit test gate should have caught it, as the fake gave every check run without a check suite → `tests/test_ci_usage.py::test_a_release_pr_rerun_reuses_the_push_checks_beside_its_own_failed_run`; the fake now gives push and PR suites. (2) The first wait rule waited only on a check run that existed; the push Canary job record showed `canary` was created after the decision. (3) The review found that the wait runs in both `impact` and `check` of one job, and the slowest shard has 25 s left under its limit → fault 2 dropped; the coordinator ruled that the job limits stay. (4) The duplicate gate flagged the new rerun test beside the old reuse test; a merge of the two renamed a test that an older plan names → the old test stays word for word, and the new test asks only the reuse answer.
+Review declined: .hooks/ci_usage.py:373 .hooks/shipping.py:617 tests/test_ci_usage.py:683 a release PR still uses its own PR check when the push run has no check of that name yet :: `_covering_head` reuses only when the head tree equals the tree this PR run tests, so a passed PR check of that name proves the same tree, and a failed one runs the full checks, the old and safe result; `shipping._from_push` keeps that fallback for the delivered-checks wait, where it serves checks from apps outside Actions, and the fallback is old behaviour, not a change of this branch.
+Review declined: .hooks/ci_usage.py:360 .hooks/shipping.py:646 .hooks/shipping.py:617 tests/test_ci_usage.py:706 features/release-reuse/PLAN.md:36 a pending rerun of a push check is dropped, so an older completed result decides :: `completed_only` for a release PR is the behaviour on develop before this branch, which keeps it on purpose; the older completed push run, or the PR run of the same tree, tested the exact tree that `_covering_head` requires, so its pass is valid proof and its failure runs the full checks; the plan row now says "no completed run", which is what the code does.
+Review declined: .hooks/ci_usage.py:361 features/release-reuse/PLAN.md:56 AGENTS.override.md:17 hook_work.py:707 the first hook_work run put session and guard CPU outside the band :: the guard hook (`.hooks/polling.py`) never loads `ci_usage` (checked: importing `polling` leaves `ci_usage` out of `sys.modules`), so its base and head run the same code; the session hook never calls `_covering_head`, the only changed function, and its change is one keyword argument; every count was equal in both runs, and the rerun of both entries on develop e5ee75758 is inside the band, so the first run's gaps are load noise on a shared Mac.
 Delivery target: PR
 Delivery: Pending — required remote proof.

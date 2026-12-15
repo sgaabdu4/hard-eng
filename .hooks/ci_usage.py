@@ -351,7 +351,15 @@ def _covering_head(
         tree = git(root, "rev-parse", f"{head}^{{tree}}").strip()
     if tree != git(root, "rev-parse", "HEAD^{tree}").strip():
         raise ShippingError("the covering PR tested a different tree")
-    _checks(root, repository, head, policy, False, completed_only=not on_push)
+    _checks(
+        root,
+        repository,
+        head,
+        policy,
+        False,
+        completed_only=not on_push,
+        push_only=not on_push,
+    )
     return head
 
 
