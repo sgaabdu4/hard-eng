@@ -101,7 +101,7 @@ def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     ("settings", "writable", "network_disabled", "uses_shared_cache"),
     [
         ({"CODEX_SANDBOX": "seatbelt"}, False, True, True),
-        ({"CODEX_SANDBOX": "seatbelt"}, False, False, True),
+        ({"CODEX_SANDBOX": "seatbelt"}, False, False, False),
         ({"CODEX_SANDBOX": "seatbelt"}, True, True, False),
         (
             {"CODEX_SANDBOX": "seatbelt", "UV_CACHE_DIR": "chosen-cache"},
@@ -122,12 +122,17 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     uses_shared_cache: bool,
 ) -> None:
     monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    offline_before = os.environ.get("UV_OFFLINE")
     scanner = _configure_scanner_cache(tmp_path, monkeypatch)
     normal = tmp_path / "normal-cache"
     archive = normal / "archive-v0" / "wheel"
     artifact = "yaml/__init__.py"
     (archive / artifact).parent.mkdir(parents=True)
     (archive / artifact).write_text("cached package")
+    git_head = normal / "git-v2" / "db" / "repo" / ".git" / "HEAD"
+    git_head.parent.mkdir(parents=True)
+    git_head.write_text("cached commit")
     monkeypatch.delenv("CODEX_SANDBOX", raising=False)
     monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
     if network_disabled:
@@ -155,18 +160,49 @@ def test_check_selects_a_writable_uv_cache_for_codex(
 
     tool_setup.ensure_python_runtime()
 
-    assert ("--offline" in launched) == (uses_shared_cache and network_disabled)
-    selected = os.environ.get("UV_CACHE_DIR")
+    assert ("--offline" in launched) == (
+        network_disabled and "CODEX_SANDBOX" in settings and "CI" not in settings
+    )
+    assert os.environ.get("UV_OFFLINE") == offline_before
+    assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
+    selected = os.environ.get(tool_setup.SANDBOX_UV_CACHE)
     if uses_shared_cache:
         assert selected is not None
-        cache = Path(selected)
-        assert cache.parent == Path(scanner).with_name("sandbox-uv-cache")
+        cache = Path(selected) / "uv"
+        assert cache.parent.parent == Path(scanner).with_name("sandbox-uv-cache")
         cached = cache / archive.relative_to(normal)
         assert cached.is_symlink()
         assert (cached / artifact).read_text() == "cached package"
+        assert (cache / git_head.relative_to(normal)).read_text() == "cached commit"
+        assert launched[launched.index("--cache-dir") + 1] == str(cache)
         assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
+        assert (tool_setup.command_uv_env(["uv", "sync"], {}) or {}) == {}
+        gate_env = tool_setup.command_uv_env(["uv", "sync"])
+        assert gate_env is not None
+        assert gate_env["XDG_CACHE_HOME"] == selected
     else:
-        assert selected == settings.get("UV_CACHE_DIR")
+        assert selected is None
+
+
+@pytest.mark.parametrize(
+    "arguments", [["ship", "--status"], ["check", "--commit-secrets"]]
+)
+def test_other_commands_leave_the_sandbox_cache_alone(
+    monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    from sandbox_uv_cache import prepare_sandbox_uv_cache
+
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", *arguments])
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+
+    def unexpected_probe(_command: list[str], **_options: object) -> str:
+        pytest.fail("this command must not look up uv's cache")
+
+    monkeypatch.setattr(subprocess, "check_output", unexpected_probe)
+
+    assert prepare_sandbox_uv_cache() == ()
 
 
 def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
