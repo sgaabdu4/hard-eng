@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import challenge
+import challenge_host
 import gitlab_ship
 import push_text
 import pytest
@@ -546,6 +547,106 @@ def review_join(tmp_path: Path) -> tuple[Path, str]:
     git(root, "switch", "-qc", "join/main", develop)
     git(root, "merge", "-q", "--no-ff", "--no-edit", main)
     return root, develop
+
+
+@pytest.fixture
+def edited_join(review_join: tuple[Path, str]) -> tuple[Path, str]:
+    root, _ = review_join
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    git(root, "commit", "-qa", "--amend", "-m", "join with an app edit")
+    return root, git(root, "rev-parse", "HEAD")
+
+
+def test_a_plan_only_join_amend_keeps_the_clean_review(
+    edited_join: tuple[Path, str],
+    completed_plan: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    challenge.save(root, (old, covers), "codex", ("clean", "VERDICT: clean"))
+    (root / "PLAN.md").write_text(completed_plan)
+    git(root, "add", "PLAN.md")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+
+    assert ship_status.reviewed(root, head)
+    capsys.readouterr()
+    assert challenge_host.shown(root, head)
+    assert f"Carried from the clean review at {old}" in capsys.readouterr().out
+
+
+def test_a_join_review_uses_an_explicit_reviewed_base(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, old = edited_join
+    _, scope = challenge.covered_point(root, None, old)
+    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"))
+    (root / "extra.py").write_text("extra = 1\n")
+    git(root, "add", "extra.py")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    start, covers = challenge.covered_point(root, old, head)
+    assert (start, covers) == (old, scope)
+
+    prompt = challenge.prompt_for(root, old, head, branch=covers)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+
+
+def test_an_open_join_review_keeps_the_previous_round_focus(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, old = edited_join
+    start, scope = challenge.covered_point(root, None, old)
+    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"))
+    (root / "extra.py").write_text("extra = 1\n")
+    git(root, "add", "extra.py")
+    tree = git(root, "write-tree")
+    develop = git(root, "rev-parse", "origin/develop")
+    head = git(
+        root, "commit-tree", tree, "-p", old, "-p", develop, "-m", "edit on a merge"
+    )
+    git(root, "update-ref", "HEAD", head)
+    assert challenge.covered_point(root, None, head) == (start, scope)
+    assert start is not None
+    prompt = challenge.prompt_for(root, start, head, branch=scope)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+
+
+def test_a_join_review_includes_its_own_merge_message(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, head = edited_join
+    develop = git(root, "rev-parse", "origin/develop")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "join with an app edit" in prompt
+    assert "update installed files" not in prompt
+    assert "develop work" not in prompt
+
+
+@pytest.mark.parametrize("via", ["", "host session"])
+def test_a_second_join_review_with_findings_prints_the_round_guidance(
+    edited_join: tuple[Path, str], capsys: pytest.CaptureFixture[str], via: str
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    first = ("findings", "app.py:2 handle an empty list\nVERDICT: findings")
+    challenge.save(root, (old, covers), "codex", first, via=via)
+    (root / "extra.py").write_text("extra = 1\n")
+    git(root, "add", "extra.py")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    _, covers = challenge.covered_point(root, None, head)
+    capsys.readouterr()
+    second = ("findings", "extra.py:1 use the correct value\nVERDICT: findings")
+    challenge.save(root, (head, covers), "codex", second, via=via)
+    if via:
+        assert challenge_host.shown(root, head)
+    assert (
+        "This change has had 2 review rounds with findings." in capsys.readouterr().out
+    )
 
 
 def test_a_join_that_only_amends_debt_needs_no_review(
