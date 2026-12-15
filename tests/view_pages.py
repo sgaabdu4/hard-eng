@@ -72,6 +72,10 @@ BAR_LAYOUT_CASES = {
         "sticky",
         "body{display:flex;flex-direction:column;gap:48px}main{height:854px}main,.bar{flex:none}",
     ),
+    "auto-height-calculated-gap": (
+        "sticky",
+        "body{display:flex;flex-direction:column;gap:calc(4% + 48px)}main{height:854px}main,.bar{flex:none}",
+    ),
     "identity-transform": ("sticky", "main{transform:translateZ(0)}"),
     "boxless-layout": ("sticky", ".layout{display:contents}"),
     "boxless-footer": ("sticky", ".footer-layout{display:contents}"),
@@ -105,6 +109,17 @@ BAR_LAYOUT_CASES = {
         "sticky",
         "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:1;display:flex;flex-direction:column;gap:4%}main{height:854px}main,.bar{flex:none}",
     ),
+}
+
+
+GENERATED_COVER_CASES = {
+    "positioned-note": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+    "raised-bar-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "raised-child-paint": '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "paint-on-static-child": '.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "paint-on-translated-child": '.bar span{width:100%;height:60px;translate:0 -24px}.bar span::before{content:"";position:absolute;top:0;inset-inline:0;height:24px;background:#fff}',
+    "translated-paint": '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
+    "transformed-paint": '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
 }
 
 

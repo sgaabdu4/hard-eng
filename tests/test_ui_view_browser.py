@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 from measure_pages import found, measure_html, measure_page_text, repro_page
-from view_pages import BAR_LAYOUT_CASES, bar_page, chat
+from view_pages import BAR_LAYOUT_CASES, GENERATED_COVER_CASES, bar_page, chat
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
 
@@ -366,7 +366,9 @@ def test_the_view_still_reports_a_covered_button_with_a_text_label(
     assert keys(lines) == {"Save"}
 
 
-@pytest.mark.parametrize("wrapper", ["div", "footer", "implicit-label"])
+@pytest.mark.parametrize(
+    "wrapper", ["div", "footer", "implicit-label", "checkout-link"]
+)
 def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     tmp_path: Path, site: str, browser: ModuleType, wrapper: str
 ) -> None:
@@ -377,6 +379,8 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     control = f"<{wrapper} class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></{wrapper}>"
     if wrapper == "implicit-label":
         control = "<footer class=bar><label style='display:block;background:#fff;width:100%;height:60px;text-align:center'><input type=checkbox>Checkout</label></footer>"
+    if wrapper == "checkout-link":
+        control = "<a href='/checkout'><span class=bar style='background:#fff'>Checkout</span></a>"
     page = page.replace("<nav class=bar><span>Menu</span></nav>", control)
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
@@ -588,24 +592,25 @@ def test_propagated_body_overflow_keeps_the_last_line_covered(
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
 
 
+def test_an_inverted_scrollport_does_not_clear_a_cover_in_the_wrong_direction(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        800,
+        style="html{overflow:hidden}.pane{height:100px;overflow:auto;transform:scaleY(-1)}.pane p{transform:scaleY(-1)}.pane::after{content:'';display:block;height:240px}",
+    ).replace("<p>Recent activity</p>", "<div class=pane><p>Recent activity</p></div>")
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+
+
+def test_scrolling_can_clear_the_visible_edge_of_a_clipped_footer(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(872, height=940, style=".bar{clip-path:inset(24px 0 0)}")
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
 @pytest.mark.parametrize(
-    "style",
-    [
-        'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
-        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        '.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
-        '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
-    ],
-    ids=[
-        "positioned-note",
-        "raised-bar-paint",
-        "raised-child-paint",
-        "paint-on-static-child",
-        "translated-paint",
-        "transformed-paint",
-    ],
+    "style", GENERATED_COVER_CASES.values(), ids=list(GENERATED_COVER_CASES)
 )
 def test_generated_content_can_keep_text_covered(
     tmp_path: Path, site: str, browser: ModuleType, style: str
