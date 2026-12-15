@@ -23,7 +23,7 @@ rules:
           "*_test.dart",
           "*Tests.swift",
         ]
-    message: 'HE-SEND-LIMIT: Read a stored send count before sending, or use a stable event ID.'
+    message: "HE-SEND-LIMIT: Read a stored send count before sending, or use a stable event ID."
     patterns:
       - pattern: $MSG.createEmail(...)
       - pattern-either:
@@ -40,14 +40,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = ID.unique();
+                      - pattern-inside: "const $NEWID = ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -66,14 +66,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $ID.unique();
+                      - pattern-inside: "const $NEWID = $ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -92,14 +92,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = ID.unique();
+                      - pattern-inside: "const $NEWID = ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -118,14 +118,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $ID.unique();
+                      - pattern-inside: "const $NEWID = $ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -141,14 +141,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($SDK.ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $SDK.ID.unique();
+                      - pattern-inside: "const $NEWID = $SDK.ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -164,14 +164,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($SDK.ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $SDK.ID.unique();
+                      - pattern-inside: "const $NEWID = $SDK.ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -187,14 +187,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = ID.unique();
+                      - pattern-inside: "const $NEWID = ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -210,14 +210,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = ID.unique();
+                      - pattern-inside: "const $NEWID = ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -233,14 +233,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $ID.unique();
+                      - pattern-inside: "const $NEWID = $ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -256,14 +256,14 @@ rules:
                   ...'
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
-                  - pattern: '$MSG.createEmail({..., messageId: $ID.unique(), ...})'
+                  - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
                   - patterns:
-                      - pattern-inside: 'const $NEWID = $ID.unique();
+                      - pattern-inside: "const $NEWID = $ID.unique();
 
-                          ...'
+                          ..."
                       - pattern-either:
                           - pattern: $MSG.createEmail($NEWID, ...)
-                          - pattern: '$MSG.createEmail({..., messageId: $NEWID, ...})'
+                          - pattern: "$MSG.createEmail({..., messageId: $NEWID, ...})"
                           - patterns:
                               - pattern: $MSG.createEmail({..., $NEWID, ...})
                               - metavariable-regex:
@@ -286,29 +286,29 @@ rules:
           - patterns:
               - pattern-inside: async function $HANDLER(...) { ... }
               - pattern-either:
-                  - pattern-inside: 'async function $HANDLER(...) { ... }
+                  - pattern-inside: "async function $HANDLER(...) { ... }
 
                       ...
 
-                      Deno.cron($TITLE, $SCHEDULE, $HANDLER);'
-                  - pattern-inside: 'Deno.cron($TITLE, $SCHEDULE, $HANDLER);
+                      Deno.cron($TITLE, $SCHEDULE, $HANDLER);"
+                  - pattern-inside: "Deno.cron($TITLE, $SCHEDULE, $HANDLER);
 
                       ...
 
-                      async function $HANDLER(...) { ... }'
+                      async function $HANDLER(...) { ... }"
           - patterns:
               - pattern-inside: async function $HANDLER(...) { ... }
               - pattern-either:
-                  - pattern-inside: 'async function $HANDLER(...) { ... }
+                  - pattern-inside: "async function $HANDLER(...) { ... }
 
                       ...
 
-                      Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);'
-                  - pattern-inside: 'Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);
+                      Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);"
+                  - pattern-inside: "Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);
 
                       ...
 
-                      async function $HANDLER(...) { ... }'
+                      async function $HANDLER(...) { ... }"
           - patterns:
               - pattern-inside: async function $HANDLER(...) { ... }
               - pattern-either:
@@ -364,29 +364,29 @@ rules:
           - patterns:
               - pattern-inside: function $HANDLER(...) { ... }
               - pattern-either:
-                  - pattern-inside: 'function $HANDLER(...) { ... }
+                  - pattern-inside: "function $HANDLER(...) { ... }
 
                       ...
 
-                      Deno.cron($TITLE, $SCHEDULE, $HANDLER);'
-                  - pattern-inside: 'Deno.cron($TITLE, $SCHEDULE, $HANDLER);
+                      Deno.cron($TITLE, $SCHEDULE, $HANDLER);"
+                  - pattern-inside: "Deno.cron($TITLE, $SCHEDULE, $HANDLER);
 
                       ...
 
-                      function $HANDLER(...) { ... }'
+                      function $HANDLER(...) { ... }"
           - patterns:
               - pattern-inside: function $HANDLER(...) { ... }
               - pattern-either:
-                  - pattern-inside: 'function $HANDLER(...) { ... }
+                  - pattern-inside: "function $HANDLER(...) { ... }
 
                       ...
 
-                      Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);'
-                  - pattern-inside: 'Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);
+                      Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);"
+                  - pattern-inside: "Deno.cron($TITLE, $SCHEDULE, $OPTIONS, $HANDLER);
 
                       ...
 
-                      function $HANDLER(...) { ... }'
+                      function $HANDLER(...) { ... }"
           - patterns:
               - pattern-inside: function $HANDLER(...) { ... }
               - pattern-either:
@@ -442,17 +442,17 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-inside: export default {..., async $METHOD(...) { ... }, ...};
-                  - pattern-inside: 'const $WORKER = {..., async $METHOD(...) { ... }, ...};
+                  - pattern-inside: "const $WORKER = {..., async $METHOD(...) { ... }, ...};
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
                   - pattern-inside: export default {..., async $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
-                  - pattern-inside: 'const $WORKER = {..., async $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
+                  - pattern-inside: "const $WORKER = {..., async $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
               - pattern-inside: async $METHOD(...) { ... }
               - metavariable-regex:
                   metavariable: $METHOD
@@ -460,53 +460,53 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-inside: export default {..., $METHOD(...) { ... }, ...};
-                  - pattern-inside: 'const $WORKER = {..., $METHOD(...) { ... }, ...};
+                  - pattern-inside: "const $WORKER = {..., $METHOD(...) { ... }, ...};
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
                   - pattern-inside: export default {..., $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
-                  - pattern-inside: 'const $WORKER = {..., $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
+                  - pattern-inside: "const $WORKER = {..., $METHOD(...) { ... }, ...} satisfies ExportedHandler<$ENV>;
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
               - pattern-inside: $METHOD(...) { ... }
               - metavariable-regex:
                   metavariable: $METHOD
                   regex: ^(scheduled|queue)$
           - patterns:
               - pattern-either:
-                  - pattern-inside: 'export default {..., $METHOD: async (...) => { ... }, ...};'
-                  - pattern-inside: 'const $WORKER = {..., $METHOD: async (...) => { ... }, ...};
+                  - pattern-inside: "export default {..., $METHOD: async (...) => { ... }, ...};"
+                  - pattern-inside: "const $WORKER = {..., $METHOD: async (...) => { ... }, ...};
 
                       ...
 
-                      export default $WORKER;'
-                  - pattern-inside: 'export default {..., $METHOD: async (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;'
-                  - pattern-inside: 'const $WORKER = {..., $METHOD: async (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;
+                      export default $WORKER;"
+                  - pattern-inside: "export default {..., $METHOD: async (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;"
+                  - pattern-inside: "const $WORKER = {..., $METHOD: async (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
               - pattern-inside: async (...) => { ... }
               - metavariable-regex:
                   metavariable: $METHOD
                   regex: ^(scheduled|queue)$
           - patterns:
               - pattern-either:
-                  - pattern-inside: 'export default {..., $METHOD: (...) => { ... }, ...};'
-                  - pattern-inside: 'const $WORKER = {..., $METHOD: (...) => { ... }, ...};
+                  - pattern-inside: "export default {..., $METHOD: (...) => { ... }, ...};"
+                  - pattern-inside: "const $WORKER = {..., $METHOD: (...) => { ... }, ...};
 
                       ...
 
-                      export default $WORKER;'
-                  - pattern-inside: 'export default {..., $METHOD: (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;'
-                  - pattern-inside: 'const $WORKER = {..., $METHOD: (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;
+                      export default $WORKER;"
+                  - pattern-inside: "export default {..., $METHOD: (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;"
+                  - pattern-inside: "const $WORKER = {..., $METHOD: (...) => { ... }, ...} satisfies ExportedHandler<$ENV>;
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
               - pattern-inside: (...) => { ... }
               - metavariable-regex:
                   metavariable: $METHOD
@@ -514,12 +514,12 @@ rules:
           - patterns:
               - pattern-inside: async function $RUN(...) { ... }
               - pattern-either:
-                  - pattern-inside: 'async function $RUN(...) { ... }
+                  - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
-                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...};'
-                  - pattern-inside: 'async function $RUN(...) { ... }
+                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...};"
+                  - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
@@ -527,13 +527,13 @@ rules:
 
                       ...
 
-                      export default $WORKER;'
-                  - pattern-inside: 'async function $RUN(...) { ... }
+                      export default $WORKER;"
+                  - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
-                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...} satisfies ExportedHandler<$ENV>;'
-                  - pattern-inside: 'async function $RUN(...) { ... }
+                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...} satisfies ExportedHandler<$ENV>;"
+                  - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
@@ -541,7 +541,7 @@ rules:
 
                       ...
 
-                      export default $WORKER;'
+                      export default $WORKER;"
               - metavariable-regex:
                   metavariable: $METHOD
                   regex: ^(scheduled|queue)$
@@ -551,44 +551,44 @@ rules:
               - metavariable-regex:
                   metavariable: $METHOD
                   regex: ^(scheduled|queue)$
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) return;
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) return;
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) return $VALUE;
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) return $VALUE;
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) throw $ERROR;
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) throw $ERROR;
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) continue;
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) continue;
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) { return; }
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { return; }
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) { return $VALUE; }
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { return $VALUE; }
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) { throw $ERROR; }
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { throw $ERROR; }
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
-      - pattern-not-inside: 'if (<... await $GUARD(...) ...>) { continue; }
+          <... $MSG.createEmail(...) ...>;"
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { continue; }
 
           ...
 
-          <... $MSG.createEmail(...) ...>;'
+          <... $MSG.createEmail(...) ...>;"
       - pattern-not-inside: if (!(await $GUARD(...))) { ... }
