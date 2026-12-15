@@ -23,6 +23,8 @@ gates = config['shared'] + [gate for group in config['packages'] for gate in gro
 for gate in gates:
     validate_current_files_gate(gate.get('role'), gate['command'])
 """
+PIN_FILE = ".hooks/tool_setup.py"
+BIOME_SCHEMA = "https://biomejs.dev/schemas/"
 
 
 def validate_gates(root: Path, source: Path, changes: dict[str, str | None]) -> None:
@@ -102,6 +104,154 @@ def pins(text: str | None) -> dict[str, str]:
         ):
             return ast.literal_eval(node.value)
     return {}
+
+
+def biome_pin_move(before: str | None, after: str | None) -> str | None:
+    old = pins(before).get("biome")
+    new = pins(after).get("biome")
+    return new if old and new != old else None
+
+
+def formatter_pin_changed(root: Path, base: str, names: set[str]) -> bool:
+    from project_files import git_file
+
+    return PIN_FILE in names and bool(
+        biome_pin_move(git_file(root, base, PIN_FILE), git_file(root, "HEAD", PIN_FILE))
+    )
+
+
+def biome_schema(text: str, name: str) -> str:
+    from untrusted_input import jsonc_config
+
+    schema = jsonc_config(name, text).get("$schema")
+    if isinstance(schema, str) and schema.startswith(BIOME_SCHEMA):
+        return schema
+    return ""
+
+
+def needs_biome_migration(text: str, name: str) -> bool:
+    try:
+        return bool(biome_schema(text, name))
+    except (TypeError, ValueError):
+        return True
+
+
+def tracked_entries(root: Path, *command: str) -> list[str]:
+    listing = subprocess.check_output(["git", *command, "-z"], cwd=root, text=True)
+    return [name for name in listing.split("\0") if name]
+
+
+def run_biome_update(
+    root: Path, home: Path, files: list[str], configs: list[str], pin: str, version: str
+) -> None:
+    from contextlib import redirect_stdout
+    from shlex import join
+
+    from tool_setup import provision_batch
+
+    migrations = [
+        ["biome", "migrate", "--write", f"--config-path={Path(name).relative_to(home)}"]
+        for name in configs
+    ]
+    formatter = ["biome", "format", "--write", "--no-errors-on-unmatched", "--"]
+    native = ["env", "-u", "BIOME_CONFIG_PATH", "mise", "exec", pin, "--"]
+    change_directory = "" if home == Path(".") else f"cd {join([str(home)])} && "
+    migrate_steps = " && ".join(join([*native, *command]) for command in migrations)
+    regular = ["perl", "-0ne", r'chomp; print "./$_\0" if -f $_ && !-l $_']
+    retry = (
+        f"{change_directory}{migrate_steps} && "
+        f"git ls-files -z | {join(regular)} | {join(['xargs', '-0', *native, *formatter])}"
+    )
+    try:
+        with redirect_stdout(sys.stderr):
+            provision_batch([pin], 30)
+        schema = f"{BIOME_SCHEMA}{version}/schema.json"
+        for name, command in zip(configs, migrations, strict=True):
+            run_formatter(command, root / home)
+            if biome_schema((root / name).read_text(), name) != schema:
+                raise ValueError(f"{name} still needs schema {schema}")
+        paths = "".join(f"./{Path(name).relative_to(home)}\0" for name in files)
+        run_formatter(["xargs", "-0", *formatter], root / home, paths)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        reason = str(error).replace(str(root), ".")
+        raise ValueError(
+            f"Biome {version} update stopped: {reason}. Run `{retry}` from the project root."
+        ) from error
+
+
+def run_formatter(
+    command: list[str], directory: Path, paths: str | None = None
+) -> None:
+    import os
+
+    environment = os.environ.copy()
+    environment.pop("BIOME_CONFIG_PATH", None)
+    result = subprocess.run(
+        command,
+        cwd=directory,
+        env=environment,
+        input=paths,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode:
+        raise ValueError(
+            result.stderr.strip()
+            or result.stdout.strip()
+            or f"exit {result.returncode}"
+        )
+
+
+def plan_formatter_update(
+    root: Path, previous: Path | None, changes: dict[str, str]
+) -> None:
+    from tool_setup import package_spec
+    from update import local_state, maybe_installed, write_changes
+    from update_runner import candidate_worktree, tree_entries
+
+    if not (previous and PIN_FILE in changes and (previous / PIN_FILE).is_file()):
+        return
+    version = biome_pin_move((previous / PIN_FILE).read_text(), changes[PIN_FILE])
+    if version is None:
+        return
+    tracked = tree_entries(root, ["git", "ls-tree", "-r", "HEAD"], 2, [])
+    files = {
+        name
+        for name, (mode, _) in tracked.items()
+        if mode in {"100644", "100755"} and not maybe_installed(name)
+    }
+    configs = [
+        name
+        for name in files
+        if Path(name).name in {"biome.json", "biome.jsonc"}
+        and needs_biome_migration(changes.get(name) or (root / name).read_text(), name)
+    ]
+    homes = {Path(name).parent for name in configs}
+    if not homes:
+        return
+    pin = package_spec("biome")
+    with candidate_worktree(root, "HEAD", hooks=False) as tree:
+        write_changes(tree, {name: changes[name] for name in files & changes.keys()})
+        for home in sorted(homes):
+            if homes.isdisjoint(home.parents):
+                scope = sorted(
+                    name for name in files if Path(name).is_relative_to(home)
+                )
+                inside = sorted(
+                    name for name in configs if Path(name).is_relative_to(home)
+                )
+                run_biome_update(tree, home, scope, inside, pin, version)
+        edited = files.intersection(tracked_entries(tree, "diff", "--name-only"))
+        if edited and (dirty := local_state(root, sorted(edited))):
+            raise ValueError(
+                f"Biome update would overwrite local changes: {', '.join(dirty)}. "
+                "Run `git stash push -u` from the project root, then retry the update."
+            )
+        changes.update(
+            {name: (tree / name).read_bytes().decode("utf-8") for name in edited}
+        )
 
 
 def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
@@ -223,15 +373,15 @@ def changed_gate_keys(
     from project_files import git_file
 
     entries = written is None or "hard-eng.gates.json" in written
-    tools = written is None or ".hooks/tool_setup.py" in written
+    tools = written is None or PIN_FILE in written
     old = gate_table(git_file(root, base, "hard-eng.gates.json"))
     new = (
         gate_table((root / "hard-eng.gates.json").read_text())
         if current_table is None
         else current_table
     )
-    before = pins(git_file(root, base, ".hooks/tool_setup.py") if tools else None)
-    after = pins((root / ".hooks/tool_setup.py").read_text() if tools else None)
+    before = pins(git_file(root, base, PIN_FILE) if tools else None)
+    after = pins((root / PIN_FILE).read_text() if tools else None)
     moved = {
         tool
         for tool in before.keys() | after.keys()

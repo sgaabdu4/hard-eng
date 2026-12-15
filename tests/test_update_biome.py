@@ -9,8 +9,10 @@ from typing import IO
 import debt
 import pytest
 import update
+import update_pr
 from conftest import commit, git
 from debt import Record
+from debt_change import first_record_kind
 from gate_config import DEBT_FILE, SOURCE_FILE, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
@@ -32,6 +34,22 @@ def scan_groups(monkeypatch: pytest.MonkeyPatch, groups: list[Group]) -> None:
         return groups
 
     monkeypatch.setattr(gate_config, "load_groups", selected)
+
+
+def configure_biome_scan(
+    runner: ModuleType, target: Path, binary: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate: Gate = {
+        "name": "format-lint",
+        "role": "format-lint",
+        "command": ["biome", "ci", "sample.ts"],
+    }
+    scan_groups(monkeypatch, [{"path": ".", "checks": [gate]}])
+    monkeypatch.setattr(runner, "ROOT", target)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(binary.parent), os.environ["PATH"]])
+    )
 
 
 @pytest.mark.parametrize("stops", ["", "migrate", "format"])
@@ -93,20 +111,18 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
     assert json.loads(outside_config.read_text())["$schema"] == schema
     assert outside_source.read_text() == "export const outside={answer:42};\n"
     assert update.check_scaffold_update(target, base, sources=False)
-    gate: Gate = {
-        "name": "format-lint",
-        "role": "format-lint",
-        "command": ["biome", "ci", "sample.ts"],
-    }
-    groups: list[Group] = [{"path": ".", "checks": [gate]}]
-    scan_groups(monkeypatch, groups)
-    monkeypatch.setattr(runner, "ROOT", target)
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    monkeypatch.setenv(
-        "PATH", os.pathsep.join([str(binary.parent), os.environ["PATH"]])
-    )
-    assert runner.adopt(update=True) == 0
+    configure_biome_scan(runner, target, binary, monkeypatch)
+
+    def scan_update(tree: Path, _branch: str) -> bool:
+        assert tree == target
+        return runner.adopt(update=True) == 0
+
+    monkeypatch.setattr(update_pr, "scan_update", scan_update)
+    assert update_pr.record_waiting(target)
+    assert git(target, "rev-list", "--count", f"{base}..HEAD") == "1"
     assert not (target / DEBT_FILE).exists()
+    assert first_record_kind(target, base) == "sole"
+    assert runner.adopt(judged=base) == 0
 
 
 def fake_update_biome(

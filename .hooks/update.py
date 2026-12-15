@@ -552,6 +552,7 @@ def local_state(root: Path, names: list[str]) -> list[str]:
     return subprocess.check_output(
         [
             "git",
+            "--literal-pathspecs",
             "status",
             "--porcelain",
             "--untracked-files=all",
@@ -952,10 +953,15 @@ def update_wrote(
     """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises; known: a proof that could not finish raises too."""
     from ci_setup import setup_written
     from local_edits import setup_may_write
+    from update_gates import formatter_pin_changed
 
     installed = {name for name in names if maybe_installed(name)}
     rest = names - installed
-    if not installed or (whole and not all(map(setup_may_write, rest))):
+    if not installed or (
+        whole
+        and not all(map(setup_may_write, rest))
+        and not formatter_pin_changed(root, base, names)
+    ):
         return set()
 
     def setup_wrote() -> set[str]:

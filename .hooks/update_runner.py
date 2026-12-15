@@ -298,6 +298,7 @@ def git_commit(
     result = subprocess.run(
         [
             "git",
+            "--literal-pathspecs",
             "commit",
             "--only",
             "-m",
@@ -340,7 +341,8 @@ def commit_update(
     write_links(root, links)
     write_changes(root, changes)
     keep_copy_mode(root, names)
-    subprocess.run(["git", "add", "--force", "--", *names], cwd=root, check=True)
+    stage = ["git", "--literal-pathspecs", "add", "--force", "--", *names]
+    subprocess.run(stage, cwd=root, check=True)
     git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}")
 
 

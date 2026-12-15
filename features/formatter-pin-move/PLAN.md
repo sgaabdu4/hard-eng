@@ -1,6 +1,6 @@
 # Migrate formatter pins before recording update debt
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -32,9 +32,9 @@ Authority: The implementation request authorizes the fix and the two separate re
 
 ## Acceptance + steps
 
-- [ ] Regression: A verified update migrates Biome configuration and formats tracked files in the update commit before the debt scan. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` checks the commit, debt and isolation from external configs and linked files in `setup.py`, `.hooks/update.py`, `.hooks/update_drops.py`, `.hooks/update_gates.py` and `.hooks/update_runner.py`.
-- [ ] The update stops with an exact recovery step when Biome cannot migrate or format its tracked tree. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[migrate]` and `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[format]` check that either refusal leaves the branch at its base with no new debt file.
-- [ ] Regression: The CI judge accepts the same Biome debt that the local recorder derives from the same tree. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers GitHub Actions diagnostics with the root or child gate running first in `.hooks/debt.py`, `.hooks/debt_update.py` and `.hooks/gate_runner.py`.
+- [x] Regression: A verified update migrates Biome configuration and formats tracked files in the update commit before the debt scan. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` checks the commit, debt and isolation from external configs and linked files in `setup.py`, `.hooks/update.py`, `.hooks/update_drops.py`, `.hooks/update_gates.py` and `.hooks/update_runner.py`.
+- [x] The update stops with an exact recovery step when Biome cannot migrate or format its tracked tree. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[migrate]` and `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[format]` check that either refusal leaves the branch at its base with no new debt file.
+- [x] Regression: The CI judge accepts the same Biome debt that the local recorder derives from the same tree. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers GitHub Actions diagnostics with the root or child gate running first in `.hooks/debt.py`, `.hooks/debt_update.py` and `.hooks/gate_runner.py`.
 
 ## Baseline + execution
 
@@ -52,9 +52,9 @@ N/A — this change has no screen or interaction design.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: Both regression tests failed before the fixes. The focused tests passed afterward. Real Biome 2.6.11 reproduced the reported counts on a synthetic tree. After the fix both CI scan orders accepted the local record. Biome 2.6.10 passed on the starting tree, and 2.6.11 passed after the update committed the new schema and format. Both config extensions passed.
-E2E: Passed — the update of an installed fixture committed the schema and formatted tracked source. The next recording scan produced no Biome debt.
+E2E: Passed — the update of an installed fixture committed the schema and formatted tracked source. The recorder folded its zero-debt result into that commit. The classifier returned `sole` and the CI-style judge passed.
 Real service: N/A — the implementation uses the existing native tool provisioner and adds no service call.
 AI calls: N/A — the update and debt judge are deterministic.
 Retro: `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` covers the pin move and the paths Biome can otherwise write through its environment or a Git link. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers the record mismatch. The pinned type gate caught an unsupported keyword in the line-ending read. Use the pinned checker for focused proof. The plan check caught missing test references and commit order. Write the regression rows before adding the tests.
