@@ -846,7 +846,7 @@ EVAL_REPLIES = (
     ("page.responseStatus", '[200, false, "http://x/", false]'),
     ("__heMode", "hold"),
     ("0), marks, (() =>", json.loads("[0, [], []]")),
-    ("[marks, (() =>", json.loads('[[], [], ""]')),
+    ("[marks, (() =>", json.loads("[[], []]")),
 )
 
 

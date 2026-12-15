@@ -592,7 +592,7 @@ def test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit(
         ),
     )
     assert found == []
-    assert record["states_not_reached"] == ["error", "empty"]
+    assert record["states_not_reached"] == ["error"]
 
 
 ROOT = "document.getElementById('root')"

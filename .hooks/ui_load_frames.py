@@ -44,14 +44,12 @@ BONES = (
     "(() => { const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
     " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
     " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
-    " return seen.filter((el) => el.getRootNode() === document && !el.children.length && !el.textContent.trim() && drawn(el)"
+    " return seen.filter((el) => !el.children.length && !el.textContent.trim() && drawn(el)"
     " && painted(getComputedStyle(el))).map(name); })()"
 )
 HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}]")
 VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
-LOADED = VIEW_SCRIPT.replace(
-    "RESULT", f"[marks, {BONES}, document.body ? document.body.innerText : '']"
-)
+LOADED = VIEW_SCRIPT.replace("RESULT", f"[marks, {BONES}]")
 MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
 RETRY_WAITS = 8
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
@@ -319,17 +317,25 @@ def held_page(
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text) that the loaded page lacks; a held page with a text line of its own, such as a first-view notice, shows its own message, so its boxes are no skeleton; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    """The held page read against the open loaded page: it keeps only the loading marks and skeleton bones (painted boxes with no text) that the loaded page lacks, and is a loading view only with one of them; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
         return held._replace(loaded=None)
-    loaded, kept, text = json.loads(step("eval", LOADED))
+    loaded, kept = json.loads(step("eval", LOADED))
     marks = [mark for mark in held.marks if mark not in loaded]
-    own = {line.strip() for line in held.text.splitlines()} - {""}
-    own -= {line.strip() for line in text.splitlines()}
-    skeleton = not own and any(bone not in kept for bone in held.bones)
+    bones = tuple(bone for bone in held.bones if bone not in kept)
     return held._replace(
-        marks=marks, loaded=loaded, loading=held.loading and (bool(marks) or skeleton)
+        marks=marks,
+        bones=bones,
+        loaded=loaded,
+        loading=held.loading and bool(marks or bones),
     )
+
+
+def state_view(held: Held, state: str) -> Held:
+    """The held view a state open is read against: skeleton bones count only in the failed open, where a kept first view hides the failure; an empty reply may keep a first-view notice with painted boxes, so the empty open counts loading marks only."""
+    if state == "error" or held.loaded is None:
+        return held
+    return held._replace(bones=(), loading=held.loading and bool(held.marks))
 
 
 def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
@@ -465,6 +471,7 @@ def state_page(
 ) -> StatePage | None:
     """One state open after its setup: a reached wait selector counts as moved past the held page; else the held wait, then the not-shown fault or the measure."""
     wait_steps, held, landed = places
+    held = state_view(held, state)
     ready = _wait_ready(step, opened, wait_steps)
     if ready is not None and any(not wait[1].isdigit() for wait in wait_steps):
         return judge(ready)
