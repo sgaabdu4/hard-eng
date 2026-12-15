@@ -1,5 +1,6 @@
 """HE-FILE-LENGTH reads only content that it has not counted before, and its verdict stays exact."""
 
+import json
 import os
 import shutil
 import sys
@@ -9,9 +10,18 @@ from types import ModuleType
 
 import backend_queries
 import env_config
+import gate_config
 import generated_marks
 import pytest
-from conftest import commit, copy_product_docs, count_hook_calls, git, init
+from conftest import (
+    commit,
+    configure,
+    copy_product_docs,
+    count_hook_calls,
+    gate,
+    git,
+    init,
+)
 from gate_config import listed_names, load_groups, regular_files, validate_file_sizes
 from generated_marks import ONE_COMMIT
 
@@ -111,6 +121,42 @@ def test_a_stored_count_over_the_limit_still_fails(repository: Path) -> None:
     assert first.startswith(
         "HE-FILE-LENGTH: Handwritten files exceed 1000 physical lines: .hooks/big.py: 1001 lines."
     )
+
+
+def test_session_skips_scan_rules_before_checking_file_types(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy_product_docs(repository)
+    configure(repository, [gate("suite", "pass")])
+    config_path = repository / "hard-eng.gates.json"
+    config = json.loads(config_path.read_text())
+    pack = repository / ".agents/skills/he/semgrep/send-limit.yaml"
+    pack.parent.mkdir(parents=True)
+    pack.write_text("rules: []\n")
+    chart = repository / "Chart.yaml"
+    chart.write_text("name: fixture\n")
+    commit(repository, "Add rule and project configuration")
+    checked: set[Path] = set()
+    regular_file = gate_config.regular_file
+
+    def check_file_type(path: str | Path) -> bool:
+        checked.add(Path(path))
+        return regular_file(path)
+
+    monkeypatch.setattr(gate_config, "regular_file", check_file_type)
+    with pytest.raises(ValueError, match=r"\.hooks/big\.py: 1001 lines"):
+        load_groups(repository, starting=True)
+    config["file_size_exceptions"] = {
+        pack.relative_to(repository).as_posix(): EXCEPTION[".hooks/big.py"]
+    }
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="exact existing file, reason and evidence"):
+        load_groups(repository, starting=True)
+    config["file_size_exceptions"] = EXCEPTION
+    config_path.write_text(json.dumps(config))
+    assert load_groups(repository, starting=True)[0]["checks"][0]["name"] == "suite"
+    assert {repository / ".hooks/big.py", chart} <= checked
+    assert pack not in checked
 
 
 def test_an_edit_is_counted_again(repository: Path) -> None:
