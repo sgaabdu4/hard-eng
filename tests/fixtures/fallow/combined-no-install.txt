@@ -1,0 +1,24 @@
+   0.009461458s  WARN fallow: 'node_modules' does not exist. Package exports and conditional exports cannot be read, framework plugins that activate on an installed package stay inactive, and dependency classification degrades, so imports and dependencies can be misreported. Run npm install / pnpm install / yarn / bun install first.
+
+■ Metrics: dead files 0.0% (0 of 1) · dead exports 0.0% (0 of 0)
+  1 files analyzed
+  1 entry point detected (1 package.json)
+
+── Dead Code ──────────────────────────────────────
+
+── Dependencies ─────────────────────────────────────
+
+● Unused dependencies (1)
+  photos
+  Listed in dependencies but never imported
+  https://fallow.tools/docs/rules/unused-dependency/
+
+✗ 1 unused dependency (0.02s)
+
+── Complexity ─────────────────────────────────────
+
+✓ No functions exceed complexity thresholds (0.08s)
+  0 functions analyzed (max cyclomatic: 20, max cognitive: 15, max CRAP: 30.0)
+
+Failed: dead-code (1 issue)
+Setup: `fallow init` writes a config; `fallow agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `fallow init --decline`).
