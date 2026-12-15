@@ -135,6 +135,61 @@ def test_two_copies_of_the_base_that_disagree_give_no_verdict(
     ), lines
 
 
+@pytest.mark.parametrize(
+    ("recorded", "planted_ms"),
+    [
+        (
+            {
+                "base": [31.979, 35.766, 37.251, 35.502, 35.922, 39.286],
+                "head": [37.177, 35.908, 38.477, 34.959, 34.167, 36.664],
+                "control": [32.693, 33.741, 42.675, 36.240, 32.205, 36.996],
+            },
+            1.35,
+        ),
+        (
+            {
+                "base": [31.928, 34.613, 34.133, 34.399, 33.513, 31.964],
+                "head": [34.607, 34.112, 36.501, 31.977, 38.467, 33.691],
+                "control": [35.380, 33.879, 37.555, 33.164, 33.055, 35.860],
+            },
+            1.27,
+        ),
+    ],
+)
+def test_recorded_identical_cpu_and_planted_rise(
+    recorded: dict[str, list[float]],
+    planted_ms: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clones = {
+        side: hook_work.Clone(hook_work.ENTRIES["guard"], Path(side), Path(), Path())
+        for side in hook_work.SIDES
+    }
+
+    def replay(rise: float) -> str:
+        times = {side: iter([0.0, *values]) for side, values in recorded.items()}
+
+        def once(clone: hook_work.Clone, count: bool) -> hook_work.Once:
+            side = clone.path.name
+            cpu = 0.0 if count else next(times[side])
+            return hook_work.Once(
+                0,
+                "0",
+                "",
+                dict.fromkeys(hook_work.COUNTS, 0),
+                cpu + (rise if side == "head" else 0.0),
+                "",
+                "0",
+            )
+
+        monkeypatch.setattr(hook_work.Clone, "once", once)
+        measured = hook_work.measure(clones, samples=3, repeats=2, count_runs=5)
+        return hook_work.verdict("guard", *measured[:2], measured.timed)
+
+    assert replay(0.0).endswith("control band: yes")
+    assert replay(planted_ms).endswith("control band: no")
+
+
 def test_a_timed_run_that_ends_otherwise_gives_no_verdict(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
