@@ -272,10 +272,10 @@ def biome_scope(
     )
 
 
-def biome_lines(lines: list[str], command: list[str]) -> list[str]:
+def biome_lines(lines: list[str], command: list[str], directory: Path) -> list[str]:
     from update_gates import biome_command
 
-    words = biome_command(command)
+    words, _ = biome_command(command, directory)
     if not words or any(
         part.startswith("--reporter") and part != "--reporter=default" for part in words
     ):
@@ -284,10 +284,24 @@ def biome_lines(lines: list[str], command: list[str]) -> list[str]:
     return [
         icons.get(line[:2], line[:2]) + line[2:]
         for line in lines
-        if not line.startswith(
+        if not biome_elapsed(line)
+        and not line.startswith(
             ("::error title=", "::warning title=", "::notice title=")
         )
     ]
+
+
+def biome_elapsed(line: str) -> bool:
+    prefix, marker, duration = line.partition(" in ")
+    verb, _, rest = prefix.partition(" ")
+    count, _, unit = rest.partition(" ")
+    return bool(
+        marker
+        and verb in {"Checked", "Formatted"}
+        and count.isdecimal()
+        and unit in {"file", "files"}
+        and duration[:1].isdecimal()
+    )
 
 
 def flat(record: Record) -> Counter[tuple[str, str, str]]:

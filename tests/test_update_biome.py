@@ -16,6 +16,7 @@ from conftest import commit, git
 from debt import Record
 from debt_change import first_record_kind
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
+from hook_chain import SETUP_COMMAND
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
 from test_debt_schedule import made_up_release
@@ -121,9 +122,10 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
         monkeypatch.setenv("FIXTURE_BIOME_STOPS", stops)
         with pytest.raises(
             ValueError,
-            match=rf"`biome {stops} --write[^`]*` failed:.*Retry with `python3 .hooks/hard-eng.py update-pr`",
-        ):
+            match=rf"`biome {stops} --write[^`]*` failed:",
+        ) as failed:
             update.update(target)
+        assert f"Retry with `{SETUP_COMMAND}`" in str(failed.value)
         assert git(target, "rev-parse", "HEAD") == base
         assert not (target / DEBT_FILE).read_text().startswith(WAITING_HEAD)
         return
@@ -307,8 +309,9 @@ def test_biome_formats_nested_configs_in_their_native_scope(
     provision = Mock()
     monkeypatch.setattr(tool_setup, "provision_batch", provision)
     monkeypatch.setattr(update_gates, "run_formatter", native)
+    gate: Gate = {"name": "format", "command": ["biome", "ci", "."]}
     scopes, configs = update_gates.biome_scopes(
-        tmp_path, {"packages": [], "shared": []}, files
+        tmp_path, {"packages": [{"path": ".", "checks": [gate]}], "shared": []}, files
     )
     update_gates.run_biome_update(tmp_path, files, scopes, configs, "2.6.11")
     provision.assert_called_once()

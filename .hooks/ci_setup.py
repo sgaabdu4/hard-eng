@@ -688,13 +688,23 @@ def setup_written(
 
     hooks = tracked_hooks_path(root, base, names)
     key = ("base_plan", str(root), base, *map(str, sources), hooks or "")
-    if formatter:
-        from update_gates import formatter_replay
+    planned, staged = keep(
+        "references", key, lambda: base_plan(root, base, sources, hooks)
+    )
+    formatted = set(staged) if formatter else set()
+    if formatted:
+        from update_runner import tree_entries
 
-        planned, formatted = formatter_replay(root, base, names, sources, hooks, key)
-    else:
-        planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
-        formatted = set()
+        head = tree_entries(
+            root,
+            ["git", "--literal-pathspecs", "ls-tree", "-r", "HEAD"],
+            2,
+            sorted(formatted),
+        )
+        if not formatted <= names or head != staged:
+            raise ValueError(
+                "the committed Biome output differs from the verified setup plan"
+            )
     return formatted | {
         n
         for n in names - formatted

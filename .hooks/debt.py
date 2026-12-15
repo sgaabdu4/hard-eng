@@ -196,10 +196,10 @@ def real_lines(root: Path, group: Group, gate: Gate, output: str) -> list[str]:
     if report.get("stdout") is True and path.is_file():
         lines += path.read_text().splitlines()
     cleaned = [ANSI.sub("", line).replace(str(root), ".").strip() for line in lines]
-    if "biome" in gate["command"] or gate["command"][0] in {"bun", "bunx"}:
+    if "biome" in gate["command"] or gate["command"][0] in {"bun", "bunx", "env"}:
         from debt_update import biome_lines
 
-        cleaned = biome_lines(cleaned, gate["command"])
+        cleaned = biome_lines(cleaned, gate["command"], root / group["path"])
     return [line for line in cleaned if line and not RUNNER_LINES.match(line)]
 
 

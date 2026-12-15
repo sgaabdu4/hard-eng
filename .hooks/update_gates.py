@@ -143,8 +143,9 @@ def biome_schema(text: str, name: str) -> str:
     return ""
 
 
-def biome_command(command: list[str]) -> list[str]:
+def biome_command(command: list[str], directory: Path) -> tuple[list[str], Path]:
     from command_words import after_launcher, tool_name
+    from project_setup import package_script_invocation
 
     words = iter(command)
     first = next(words, "")
@@ -155,48 +156,66 @@ def biome_command(command: list[str]) -> list[str]:
             elif not first.startswith("-") and "=" not in first:
                 break
     rest = [first, *words]
-    if first != "biome":
-        rest = after_launcher(rest) if first in {"bun", "bunx"} else rest
-    return rest if rest and tool_name(rest[0]) == "biome" else []
+    if first in {"bun", "bunx"}:
+        try:
+            rest, directory = package_script_invocation(rest, directory)
+        except (OSError, TypeError, ValueError):
+            return [], directory
+        if rest[0] in {"bun", "bunx"}:
+            rest = after_launcher(rest)
+    return (rest if rest and tool_name(rest[0]) == "biome" else []), directory
 
 
-def explicit_biome_scopes(
+type BiomeScopes = dict[tuple[Path, str], set[str]]
+
+
+def configured_biome_scopes(
     root: Path, config: "GateConfig", files: set[str]
-) -> dict[Path, str]:
-    from shlex import quote
-
-    from command_words import expanded
-
-    scopes: dict[Path, str] = {}
+) -> tuple[BiomeScopes, set[str]]:
+    scopes: BiomeScopes = {}
+    configs: set[str] = set()
     for group in config_groups(config):
-        home = Path(group["path"])
         for gate in group["checks"]:
-            command = biome_command(expanded(gate["command"], root / home))
-            for index, arg in enumerate(command):
-                if arg.split("=", 1)[0] != "--config-path":
-                    continue
-                value = arg.partition("=")[2] or next(iter(command[index + 1 :]), "")
-                location = (root / home / value).resolve()
-                name = (
-                    location.relative_to(root)
-                    if location.is_relative_to(root)
-                    else None
+            command, directory = biome_command(gate["command"], root / group["path"])
+            if not command or not directory.is_relative_to(root):
+                continue
+            options = command[2:]
+            chosen = biome_config_argument(root, directory, options, files)
+            if chosen:
+                configs.add(chosen)
+            if command[1:2] in (["ci"], ["check"], ["format"]):
+                home = directory.relative_to(root)
+                targets = [
+                    home / arg for arg in options if not arg.startswith("-")
+                ] or [home]
+                scopes.setdefault((home, chosen), set()).update(
+                    name
+                    for name in files
+                    if any(Path(name).is_relative_to(path) for path in targets)
                 )
-                choices = (
-                    (name, *(name / file for file in BIOME_CONFIGS))
-                    if name is not None
-                    else ()
-                )
-                chosen = next((str(path) for path in choices if str(path) in files), "")
-                if not chosen:
-                    raise ValueError(
-                        f"track the Biome config at {quote(value)} before updating"
-                    )
-                if scopes.setdefault(home, chosen) != chosen:
-                    raise ValueError(
-                        f"use one explicit Biome config for {home} before updating"
-                    )
-    return scopes
+    return scopes, configs
+
+
+def biome_config_argument(
+    root: Path, directory: Path, options: list[str], files: set[str]
+) -> str:
+    for index, arg in enumerate(options):
+        flag, equals, value = arg.partition("=")
+        if flag != "--config-path":
+            continue
+        end = index + 1 if equals else index + 2
+        value = value if equals else next(iter(options[index + 1 : end]), "")
+        del options[index:end]
+        location = (directory / value).resolve()
+        if value and location.is_relative_to(root):
+            name = location.relative_to(root)
+            for choice in (name, *(name / file for file in BIOME_CONFIGS)):
+                if str(choice) in files:
+                    return str(choice)
+        raise ValueError(
+            f"track the Biome config at {value!r} inside the shipping base"
+        )
+    return ""
 
 
 def biome_installs(root: Path, configs: set[str], files: set[str]) -> set[Path]:
@@ -219,7 +238,11 @@ def biome_installs(root: Path, configs: set[str], files: set[str]) -> set[Path]:
             ):
                 if target not in seen:
                     todo.add(target)
-            elif not value.startswith((".", "/")):
+            elif value.startswith((".", "/")) or local.exists():
+                raise ValueError(
+                    f"{name} extends {value}; track that configuration inside the shipping base"
+                )
+            else:
                 home = Path(name).parent
                 locked = next(
                     (
@@ -240,7 +263,7 @@ def biome_installs(root: Path, configs: set[str], files: set[str]) -> set[Path]:
 def run_biome_update(
     root: Path,
     files: set[str],
-    scopes: dict[Path, str | None],
+    scopes: BiomeScopes,
     configs: set[str],
     version: str,
 ) -> None:
@@ -256,17 +279,10 @@ def run_biome_update(
     with redirect_stdout(sys.stderr):
         provision_batch([package_spec("biome")], 30)
     migrate_biome_configs(root, configs, version)
-    for home, config in sorted(scopes.items()):
+    for (home, config), selected in sorted(scopes.items()):
         paths = "".join(
-            f"./{Path(name).relative_to(home)}\0"
-            for name in sorted(files)
-            if Path(name).is_relative_to(home)
-            and not any(
-                other != home
-                and other.is_relative_to(home)
-                and Path(name).is_relative_to(other)
-                for other in scopes
-            )
+            f"./{os.path.relpath(root / name, root / home)}\0"
+            for name in sorted(selected)
         )
         if paths:
             options = (
@@ -292,7 +308,7 @@ def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
     for name in ordered:
         path = root / name
         old = biome_schema(path.read_text(), name)
-        if old and old != schema:
+        if old != schema and path.read_text() == before[name]:
             run_formatter(
                 ["biome", "migrate", "--write", f"--config-path={path.name}"],
                 path.parent,
@@ -361,8 +377,9 @@ def plan_formatter_update(
     legacy: bool = False,
     deadline: float | None = None,
 ) -> None:
+    from hook_chain import SETUP_COMMAND
     from update import maybe_installed, write_changes
-    from update_runner import UPDATE_COMMAND, candidate_worktree, tree_entries
+    from update_runner import candidate_worktree, tree_entries
 
     if not (previous and PIN_FILE in changes and (previous / PIN_FILE).is_file()):
         return
@@ -385,7 +402,7 @@ def plan_formatter_update(
         ):
             tree = tree.resolve()
             scopes, configs = biome_scopes(tree, config, files)
-            if not configs:
+            if not configs and not scopes:
                 return
             seeded: dict[str, str | None] = {
                 name: changes[name] for name in files & changes.keys()
@@ -403,11 +420,11 @@ def plan_formatter_update(
             changes.update(edited)
             if formatted is not None:
                 formatted.update({name: tracked[name][0] for name in edited})
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         reason = " ".join(str(error).replace(str(tree), ".").splitlines())
         raise ValueError(
             f"Biome {version} update stopped on the shipping base: {reason}. "
-            f"Retry with `{UPDATE_COMMAND}` from the project root."
+            f"Retry with `{SETUP_COMMAND}` from the project root."
         ) from error
 
 
@@ -440,23 +457,46 @@ def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
 
 def biome_scopes(
     root: Path, config: "GateConfig", files: set[str]
-) -> tuple[dict[Path, str | None], set[str]]:
+) -> tuple[BiomeScopes, set[str]]:
     from untrusted_input import jsonc_config
 
-    explicit = explicit_biome_scopes(root, config, files)
+    scopes, explicit = configured_biome_scopes(root, config, files)
     configs = {name for name in files if Path(name).name in BIOME_CONFIGS}
     homes = {
-        Path(name).parent: name
-        for name in sorted(configs - set(explicit.values()), reverse=True)
+        Path(name).parent: name for name in sorted(configs - explicit, reverse=True)
     }
-    scopes: dict[Path, str | None] = {
-        home: None
+    native = {
+        home
         for home, name in homes.items()
         if homes.keys().isdisjoint(home.parents)
         or jsonc_config(name, (root / name).read_text()).get("root") is not False
     }
-    scopes.update(explicit)
-    return scopes, configs | set(explicit.values())
+    explicit_files = set().union(
+        *(names for (_, name), names in scopes.items() if name)
+    )
+    for (home, name), selected in scopes.items():
+        if not name:
+            selected.difference_update(explicit_files)
+            children = [
+                child
+                for child in native
+                if child != home and child.is_relative_to(home)
+            ]
+            selected.difference_update(
+                {
+                    path
+                    for path in selected
+                    if any(Path(path).is_relative_to(child) for child in children)
+                }
+            )
+    for name in sorted(files - explicit_files):
+        home = Path(name).parent
+        owner = next(
+            (parent for parent in (home, *home.parents) if parent in native), None
+        )
+        if owner is not None:
+            scopes.setdefault((owner, ""), set()).add(name)
+    return scopes, configs | explicit
 
 
 def formatted_changes(
@@ -487,52 +527,7 @@ def formatted_changes(
     return output
 
 
-def formatter_replay(
-    root: Path,
-    base: str,
-    names: set[str],
-    sources: tuple[Path, Path],
-    hooks: str | None,
-    key: tuple[str, ...],
-) -> tuple[dict[str, str | None], set[str]]:
-    from ci_setup import base_plan
-    from project_files import keep
-
-    def replay() -> tuple[dict[str, str | None], dict[str, str]]:
-        modes: dict[str, str] = {}
-        return base_plan(root, base, sources, hooks, formatted=modes), modes
-
-    planned, modes = keep("references", ("formatter", *key), replay)
-    if not modes.keys() <= names or (
-        modes and not formatter_matches(root, planned, modes)
-    ):
-        raise ValueError(
-            "the committed Biome output differs from the verified setup plan"
-        )
-    return planned, set(modes)
-
-
-def formatter_matches(
-    root: Path,
-    planned: dict[str, str | None],
-    modes: dict[str, str],
-) -> bool:
-    import hashlib
-
-    from update_runner import tree_entries
-
-    head = tree_entries(
-        root, ["git", "--literal-pathspecs", "ls-tree", "-r", "HEAD"], 2, sorted(modes)
-    )
-    for name, mode in modes.items():
-        committed_mode, oid = head.get(name, ("", ""))
-        if committed_mode != mode or (text := planned.get(name)) is None:
-            return False
-        content = text.encode("utf-8")
-        blob = f"blob {len(content)}\0".encode() + content
-        if hashlib.new("sha1" if len(oid) == 40 else "sha256", blob).hexdigest() != oid:
-            return False
-    return True
+type BaseSetupPlan = tuple[dict[str, str | None], dict[str, tuple[str, str]]]
 
 
 def base_plan(
@@ -540,9 +535,7 @@ def base_plan(
     base: str,
     sources: tuple[Path, Path],
     hooks_path: str | None = None,
-    *,
-    formatted: dict[str, str] | None = None,
-) -> dict[str, str | None]:
+) -> BaseSetupPlan:
     """What the release's setup writes when it updates the tree of the base commit."""
     import tempfile
 
@@ -561,9 +554,11 @@ def base_plan(
         )
         try:
             env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
-            return update_plan(
+            formatted: dict[str, str] = {}
+            changes = update_plan(
                 tree, *sources, env, replace=True, chained=True, formatted=formatted
             )[0]
+            return changes, staged_formatter_files(tree, changes, formatted)
         finally:
             subprocess.run(
                 [*git, "remove", "--force", str(tree)],
@@ -571,6 +566,30 @@ def base_plan(
                 check=False,
                 timeout=60,
             )
+
+
+def staged_formatter_files(
+    tree: Path, changes: dict[str, str | None], formatted: dict[str, str]
+) -> dict[str, tuple[str, str]]:
+    if not formatted:
+        return {}
+    from update import write_changes
+    from update_runner import tree_entries
+
+    names = sorted(formatted)
+    write_changes(
+        tree,
+        {
+            n: text
+            for n, text in changes.items()
+            if n in formatted or Path(n).name == ".gitattributes"
+        },
+    )
+    git = ["git", "--literal-pathspecs"]
+    subprocess.run(
+        [*git, "add", "--force", "--", *names], cwd=tree, check=True, timeout=30
+    )
+    return tree_entries(tree, [*git, "ls-files", "--stage"], 1, names)
 
 
 def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
@@ -718,4 +737,9 @@ def changed_gate_keys(
         for key, (package, gate) in new.items()
         if (entries and (old.get(key) or (None, None))[1] != gate)
         or changed(gate, moved, files, package)
+        or (
+            "biome" in moved
+            and gate["command"][0] in {"bun", "bunx", "env"}
+            and biome_command(gate["command"], root / package)[0]
+        )
     }

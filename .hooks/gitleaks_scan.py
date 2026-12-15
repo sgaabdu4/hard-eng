@@ -27,7 +27,8 @@ def scan_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     return {
         key: value
         for key, value in (os.environ if base is None else base).items()
-        if not TOOL_VARIABLES.fullmatch(key) and key != "XDG_CONFIG_HOME"
+        if not TOOL_VARIABLES.fullmatch(key)
+        and key not in {"XDG_CONFIG_HOME", "BIOME_CONFIG_PATH"}
     }
 
 
