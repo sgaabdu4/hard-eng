@@ -274,6 +274,16 @@ def test_bun_launcher_keeps_the_symlink(
     assert version == "1.3.0"
 
 
+def test_web_setup_reports_missing_bun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(
+        FileNotFoundError, match=r"Bun was not found on PATH.*Bun 1\.3\.0 or later"
+    ):
+        new_project.bun_launcher(tmp_path)
+
+
 def test_web_scaffold_rejects_bun_without_release_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
