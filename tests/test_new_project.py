@@ -252,7 +252,7 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     assert global_config.read_text() == original
 
 
-@pytest.mark.parametrize("reported", ["1.3.0", "1.4.0-canary.1"])
+@pytest.mark.parametrize("reported", ["1.3.0", "1.4.0-canary.1", "1.4.0-1"])
 def test_bun_launcher_keeps_the_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
 ) -> None:
@@ -282,7 +282,7 @@ def test_web_setup_reports_missing_bun(
         new_project.bun_launcher(tmp_path)
 
 
-@pytest.mark.parametrize("reported", ["1.2.23", "1.3.0-canary.1"])
+@pytest.mark.parametrize("reported", ["1.2.23", "1.3.0-canary.1", "1.3.0-1"])
 def test_web_scaffold_rejects_bun_without_release_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
 ) -> None:

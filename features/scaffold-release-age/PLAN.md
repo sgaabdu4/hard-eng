@@ -21,7 +21,7 @@ Deliverables: None.
 
 Owners: `new_project.py` starts the scaffolds and pins their dependencies. Bun reads `[install] minimumReleaseAge` in seconds from [bunfig.toml](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage). [Bun install](https://bun.com/docs/pm/cli/install#minimum-release-age) accepts an explicit config file and working directory. Web setup requires Bun 1.3.0 or later, starting with its [release-age support](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.0).
 Same cause: The earlier Next.js fix `b1ce4d884` helped by skipping the scaffold's install. The search of `setup.sh`, `setup.py`, `.hooks` and `new_project.py` found three web scaffold commands. The same setting covers Vite, Next.js and OpenNext.
-Single source: `.hooks/tool_setup.py` owns `RELEASE_AGE_SECONDS`. The scaffold and the generated project use this value. It also supplies the existing Hard Eng freshness cutoff.
+Single source: `.hooks/tool_setup.py` owns `RELEASE_AGE_SECONDS`. The scaffold and the generated project use this value. It also supplies the existing Hard Eng freshness cutoff. Web setup uses `.hooks/freshness.py` to compare the Bun version with the supported floor.
 
 ## Decisions + authorization
 
@@ -55,7 +55,7 @@ N/A — dependency resolution has no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: Both new tests failed before the fix on all three web stacks. The focused suite passed 37 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for the CLI and its child install. Bun 1.2.23 lacks the age option. Bun 1.3.0 accepted the config, inherited the launcher's registry and locked the older release in a separate workspace. Version tests cover prereleases above and below 1.3.0. Setup reports the required version when Bun is missing. The symlink test resolves a relative tool path from the project. Linux allowed the shim launch on an executable mount and rejected it on a noexec mount. Ruff lint and focused types passed.
+Evidence: Both new tests failed before the fix on all three web stacks. The focused suite passed 39 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for the CLI and its child install. Bun 1.2.23 lacks the age option. Bun 1.3.0 accepted the config, inherited the launcher's registry and locked the older release in a separate workspace. Version tests cover named and numeric prereleases above and below 1.3.0. Setup reports the required version when Bun is missing. The symlink test resolves a relative tool path from the project. Linux allowed the shim launch on an executable mount and rejected it on a noexec mount. Ruff lint and focused types passed.
 E2E: Passed — Local OpenNext setup exited successfully with an npm launcher setting. Git tracked `bunfig.toml` with the configured age of 172800 seconds. Vite and Next.js completed setup with Node.js absent from PATH. The temporary projects were removed.
 Real service: Passed — npm and GitHub: OpenNext setup fetched its template and resolved dependencies with Bun. npm already served `@babel/helpers` 7.29.20, so the missing-release case was checked with the local registry fixture.
 AI calls: N/A — the scaffold change does not call AI services.
