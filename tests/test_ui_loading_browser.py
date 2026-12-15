@@ -483,7 +483,9 @@ def test_a_legacy_state_match_needs_evidence_from_that_state(attempt: str) -> No
     if attempt == "missed":
         before["states_not_reached"] = ["error"]
     error = state_only("error", [current], [current])
-    assert unrecorded({"findings": [current, *error]}, before) == error
+    assert unrecorded({"findings": [current, *error]}, before) == [
+        {**current, "state": "error"}
+    ]
 
 
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
