@@ -526,3 +526,33 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     with pytest.raises(ValueError, match="has no independent review"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
     assert not ship_status.reviewed(root, head)
+
+
+@pytest.fixture
+def review_join(tmp_path: Path) -> tuple[Path, str]:
+    root = project(tmp_path, base="develop")
+    (root / "app.py").write_text("value = 1\n")
+    (root / "hard-eng.debt.json").write_text('{"version": 1}\n')
+    commit(root, "installed project")
+    git(root, "switch", "-qc", "develop")
+    (root / "develop.txt").write_text("develop work\n")
+    develop = commit(root, "develop work")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "main")
+    (root / ".hooks/hard-eng.py").write_text("print('updated')\n")
+    main = commit(root, "update installed files")
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-edit", main)
+    return root, develop
+
+
+def test_a_join_that_only_amends_debt_needs_no_review(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "hard-eng.debt.json").write_text('{"version": 1, "schedules": []}\n')
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    assert challenge.checked_review(root, head, point=develop) is None
