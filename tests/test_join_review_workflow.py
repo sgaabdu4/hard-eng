@@ -349,21 +349,29 @@ def test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file(
     assert "carried_hunk" not in prompt
 
 
+@pytest.mark.parametrize("lines", [1400, 4000])
 def test_a_cut_conflict_resolution_requires_acknowledgment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lines: int,
 ) -> None:
-    root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n" * 2000)
+    root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n" * lines)
     commit(root, "keep the large conflict file")
     token = request_join_review(root, monkeypatch, capsys)
     session(monkeypatch, CODEX)
     assert challenge_host.task(root, token) == 0
     prompt = capsys.readouterr().out
     assert "Conflict resolutions for app.py" in prompt
-    with pytest.raises(ValueError, match="the diff was cut"):
-        challenge_host.answer(root, token, "VERDICT: clean")
-    assert (
-        challenge_host.answer(root, token, f"{challenge.CUT_READ}\nVERDICT: clean") == 0
-    )
+    if lines == 4000:
+        with pytest.raises(ValueError, match="the diff was cut"):
+            challenge_host.answer(root, token, "VERDICT: clean")
+        assert (
+            challenge_host.answer(root, token, f"{challenge.CUT_READ}\nVERDICT: clean")
+            == 0
+        )
+    else:
+        assert challenge_host.answer(root, token, "VERDICT: clean") == 0
 
 
 def test_cut_conflict_findings_cannot_become_clean_without_acknowledgment(
