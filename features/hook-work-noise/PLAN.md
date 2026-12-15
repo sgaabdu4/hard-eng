@@ -62,7 +62,7 @@ Evidence: The two CPU cases and the two cache cases failed before their fixes. T
 E2E: N/A — no application journey. Run the real hook commands for runtime proof.
 Real service: N/A — the hook measurement uses a local fixture.
 AI calls: N/A — no change to application AI calls.
-Retro: The false CPU verdict and the cache race are covered by the regression tests above. The file-length gate led to moving the replay into the existing outcome tests. The rule cases used the recorded tool output after the harness omitted a successful Read. Independent review found an unreachable CPU fallback. The 54 verdict and outcome tests passed after it was removed.
+Retro: The tests above cover the false CPU verdict and the cache race. The outcome suite holds the replay from the first test commit to satisfy the file limit and keep its red-first proof. The rule cases used the recorded tool output after the harness omitted a successful Read. The 54 verdict and outcome tests passed after review found and removed an unreachable CPU fallback. The type gate caught missing override annotations on the thread test.
 
 Delivery target: Merge
 Delivery: Pending — PR checks and merge on develop.
