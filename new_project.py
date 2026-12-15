@@ -146,10 +146,11 @@ def titled_svgs(root: Path) -> None:
 
 
 def bun_launcher(root: Path) -> tuple[str, str]:
-    executable = shutil.which("bun")
-    if executable is None:
+    directory = root.absolute()
+    path = os.pathsep.join(str(directory / part) for part in os.get_exec_path())
+    launcher = shutil.which("bun", path=path)
+    if launcher is None:
         raise FileNotFoundError("bun")
-    launcher = str(Path(executable).absolute())
     version = subprocess.check_output(
         [launcher, "--version"], cwd=root, text=True
     ).strip()
@@ -159,7 +160,7 @@ def bun_launcher(root: Path) -> tuple[str, str]:
     return launcher, version
 
 
-def scaffold_web(root: Path, command: list[str]) -> None:
+def scaffold_web(root: Path, command: list[str]) -> str:
     package, *arguments = command
     name, version = package.rsplit("@", 1)
     launcher, bun_version = bun_launcher(root)
@@ -186,11 +187,13 @@ def scaffold_web(root: Path, command: list[str]) -> None:
                     f'esac\nPATH={shlex.quote(path)} exec {shlex.quote(launcher)} "$@"\n'
                 )
                 shim.chmod(0o755)
-                if not os.access(shim, os.X_OK):
+                try:
+                    run(root, [str(shim), "--version"], env=env)
+                except PermissionError as error:
                     raise PermissionError(
                         "OpenNext needs an executable temporary directory. "
                         "Set TMPDIR to a directory that allows execution."
-                    )
+                    ) from error
                 env["PATH"] = os.pathsep.join((str(workspace), path))
         run(
             root,
@@ -198,15 +201,16 @@ def scaffold_web(root: Path, command: list[str]) -> None:
             env=env,
         )
     (root / "bunfig.toml").write_text(config)
+    return launcher
 
 
-def finish_web(root: Path) -> None:
-    run(root, ["bun", "update", "--latest", "--exact"])
+def finish_web(root: Path, launcher: str) -> None:
+    run(root, [launcher, "update", "--latest", "--exact"])
     if (root / "biome.json").is_file():
         titled_svgs(root)
         # The scaffold's config targets the Biome it shipped; the update installs a newer one.
-        run(root, ["bun", "x", "biome", "migrate", "--write"])
-        run(root, ["bun", "x", "biome", "format", "--write", "."])
+        run(root, [launcher, "x", "biome", "migrate", "--write"])
+        run(root, [launcher, "x", "biome", "format", "--write", "."])
 
 
 def drop_template_comments(root: Path) -> None:
@@ -315,8 +319,9 @@ def create(root: Path, stack: str) -> None:
 
 
 def build(root: Path, stack: str) -> None:
+    launcher = None
     if stack in WEB_SCAFFOLDS:
-        scaffold_web(root, WEB_SCAFFOLDS[stack])
+        launcher = scaffold_web(root, WEB_SCAFFOLDS[stack])
     else:
         run(root, SCAFFOLDS[stack])
     for name in REMOVED.get(stack, []):
@@ -342,7 +347,7 @@ def build(root: Path, stack: str) -> None:
             ],
         )
         run(root, ["uv", "lock", "--quiet"])
-    else:
-        finish_web(root)
+    elif launcher is not None:
+        finish_web(root, launcher)
     for command in GENERATED.get(stack, []):
         run(root, command)
