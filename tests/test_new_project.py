@@ -137,15 +137,12 @@ def created(
     existing: Mapping[str, str | bytes] | None = None,
     inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
     *,
-    profile: Path | None = None,
     launcher: Callable[[Path], tuple[str, str]] = fixture_bun_launcher,
     before_install: Callable[[Path, list[str], Mapping[str, str] | None], None]
     | None = None,
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    if profile is not None:
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
@@ -190,6 +187,7 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     global_config = profile / ".bunfig.toml"
     original = "[install]\nminimumReleaseAge = 604800\n"
     global_config.write_text(original)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
     monkeypatch.setenv("npm_config_user_agent", "npm/11.0.0")
     fake_bun = profile / "bun"
     fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -240,7 +238,6 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         stack,
         WEB_SCAFFOLD_FILES[stack],
         inside=install,
-        profile=profile,
         launcher=launcher,
         before_install=bootstrap,
     )
@@ -255,14 +252,15 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     assert global_config.read_text() == original
 
 
+@pytest.mark.parametrize("reported", ["1.3.0", "1.4.0-canary.1"])
 def test_bun_launcher_keeps_the_symlink(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
 ) -> None:
     tools, project = tmp_path / "tools", tmp_path / "project"
     tools.mkdir()
     project.mkdir()
     target = tools / "tool-manager"
-    target.write_text('#!/bin/sh\nprintf "1.3.0\\n"\n')
+    target.write_text(f'#!/bin/sh\nprintf "%s\\n" "{reported}"\n')
     target.chmod(0o755)
     launcher = tools / "bun"
     launcher.symlink_to(target)
@@ -271,7 +269,7 @@ def test_bun_launcher_keeps_the_symlink(
 
     actual, version = new_project.bun_launcher(project)
     assert Path(os.path.normpath(actual)) == launcher
-    assert version == "1.3.0"
+    assert version == reported
 
 
 def test_web_setup_reports_missing_bun(
@@ -284,16 +282,17 @@ def test_web_setup_reports_missing_bun(
         new_project.bun_launcher(tmp_path)
 
 
+@pytest.mark.parametrize("reported", ["1.2.23", "1.3.0-canary.1"])
 def test_web_scaffold_rejects_bun_without_release_age(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
 ) -> None:
     launcher = tmp_path / "bun"
-    launcher.write_text('#!/bin/sh\nprintf "1.2.23\\n"\n')
+    launcher.write_text(f'#!/bin/sh\nprintf "%s\\n" "{reported}"\n')
     launcher.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
 
     def forbid_install(_root: Path, command: list[str]) -> None:
-        pytest.fail(f"Started {command[1]} with Bun 1.2")
+        pytest.fail(f"Started {command[1]} with Bun {reported}")
 
     monkeypatch.setattr(new_project, "run", forbid_install)
     with pytest.raises(ValueError, match=r"Bun 1\.3\.0 or later"):
@@ -317,7 +316,7 @@ def test_opennext_rejects_a_nonexecutable_bun_shim(
         new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["opennext"])
 
 
-@pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
+@pytest.mark.parametrize("stack", ("nextjs", "opennext"))
 def test_new_web_project_keeps_the_release_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
 ) -> None:
