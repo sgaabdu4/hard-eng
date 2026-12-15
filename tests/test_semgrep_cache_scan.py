@@ -46,6 +46,21 @@ SECURITY: Gate = {
 }
 
 
+def findings(
+    runner: ModuleType, path: str = "."
+) -> tuple[list[tuple[str, str, object, object]], list[str]]:
+    report = json.loads((runner.ROOT / path / "coverage/semgrep.json").read_text())
+    return sorted(
+        (
+            result["path"],
+            result["check_id"],
+            result["start"],
+            result["end"],
+        )
+        for result in report["results"]
+    ), sorted(report["paths"]["scanned"])
+
+
 def scan(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, path: str, cached: bool
 ) -> tuple[bool, set[tuple[str, str]]]:
@@ -54,10 +69,8 @@ def scan(
     )
     group: Group = {"path": path, "checks": [SECURITY]}
     failed = runner.run_gate(group, SECURITY, 600, threading.Lock(), [group], None)
-    report = json.loads((runner.ROOT / path / "coverage/semgrep.json").read_text())
     found = {
-        (result["path"], result["check_id"].rsplit(".", 1)[-1])
-        for result in report["results"]
+        (name, rule.rsplit(".", 1)[-1]) for name, rule, *_ in findings(runner, path)[0]
     }
     return failed, found
 
@@ -114,21 +127,6 @@ def test_a_cut_scan_finds_what_a_whole_scan_finds(
     )
 
 
-def findings(
-    runner: ModuleType,
-) -> tuple[list[tuple[str, str, object, object]], list[str]]:
-    report = json.loads((runner.ROOT / "coverage/semgrep.json").read_text())
-    return sorted(
-        (
-            result["path"],
-            result["check_id"].rsplit(".", 1)[-1],
-            result["start"],
-            result["end"],
-        )
-        for result in report["results"]
-    ), sorted(report["paths"]["scanned"])
-
-
 def test_a_warm_scan_reports_the_finding_in_a_changed_file(
     runner: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -153,7 +151,7 @@ def test_a_warm_scan_reports_the_finding_in_a_changed_file(
 
     shutil.rmtree(store)
     cold = scan(runner, monkeypatch, ".", True), findings(runner)
-    shutil.rmtree(store, ignore_errors=True)
+    assert not store.exists()
     shutil.copytree(seed, store)
     capsys.readouterr()
     warm = scan(runner, monkeypatch, ".", True), findings(runner)
