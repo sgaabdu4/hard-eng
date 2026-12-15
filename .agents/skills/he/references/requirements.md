@@ -213,6 +213,8 @@ The [CI-only send-limit scan](send-limit.md) covers a narrow shape of Appwrite e
 
 Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
 
+A CI pass still leaves send safety to review.
+
 Proof: check
 
 ## HE-SLOWNESS-BUG
