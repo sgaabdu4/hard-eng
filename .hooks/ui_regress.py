@@ -21,11 +21,22 @@ class View(NamedTuple):
     counts: Counter[str]
 
 
-def view_of(record: Mapping[str, object] | None) -> View | None:
-    """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, None when the test cannot reach it)."""
+def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
     measured = record.get("measured") if record else None
     view = measured.get("view") if isinstance(measured, dict) else None
-    if not isinstance(view, dict) or not isinstance(view.get("items"), list):
+    return view if isinstance(view, dict) else {}
+
+
+def _same_cover_rule(
+    base: Mapping[str, object] | None, head: Mapping[str, object]
+) -> bool:
+    return _view_data(base).get("coverRule") == _view_data(head).get("coverRule")
+
+
+def view_of(record: Mapping[str, object] | None) -> View | None:
+    """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, None when the test cannot reach it)."""
+    view = _view_data(record)
+    if not isinstance(view.get("items"), list):
         return None
     rows = cast(list[list[object]], view["items"])
     return View(
@@ -101,6 +112,7 @@ def worse_lines(
     if old is None or new is None or old.items == new.items:
         return []
     shown = view_of(mock)
+    same_mock_rule = _same_cover_rule(mock, head)
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
     lines: list[str] = []
     for key in new.items:
@@ -110,7 +122,10 @@ def worse_lines(
         lines += [
             f"{_label(key, count)} {where}: {text}"
             for kind, text in _worse(old, new, key)
-            if not _shown_in(shown, key, count, kind)
+            if not (
+                _shown_in(shown, key, count, kind)
+                and (kind != "covered" or same_mock_rule)
+            )
         ]
     return lines
 
@@ -166,11 +181,16 @@ def _base_record(
     from ui_proof import _stem
 
     found = [
-        (_stem(record) == f"{stem}-base", path.stat().st_mtime_ns, record)
+        (
+            _same_cover_rule(record, head),
+            _stem(record) == f"{stem}-base",
+            path.stat().st_mtime_ns,
+            record,
+        )
         for path, record in items
         if _same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:2])[2] if found else None
+    return max(found, key=lambda item: item[:3])[3] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
@@ -221,6 +241,14 @@ def old_finder(
         )
         if found is None:
             return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
+        if not _same_cover_rule(found, record):
+            findings = cast(list[dict[str, object]], found.get("findings") or [])
+            found = {
+                **found,
+                "findings": [
+                    item for item in findings if item.get("rule") != "covered-text"
+                ],
+            }
         return fix if unrecorded(record, found) else None
 
     return new_findings
@@ -278,6 +306,11 @@ def _screen_problem(
         if view_of(found) is None:
             return (
                 f"the base capture {found['image']} of {route} has no view facts, as an older Hard Eng took it. "
+                + _base_steps(base, stem, head)
+            )
+        if not _same_cover_rule(found, head):
+            return (
+                f"the base capture {found['image']} of {route} uses a different cover rule. "
                 + _base_steps(base, stem, head)
             )
         if not (found_lines := worse_lines(found, head)):

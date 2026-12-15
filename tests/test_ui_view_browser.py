@@ -245,8 +245,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
     [
         (
             "fixed",
-            "html{overflow:hidden}main{height:900px;overflow:auto}"
-            "main::after{content:'';display:block;height:500px}",
+            "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
         ),
         ("sticky", "html{overflow:hidden}body{height:900px;overflow:auto}"),
         ("fixed", "p{position:sticky;top:64px}"),
