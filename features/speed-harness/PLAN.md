@@ -55,7 +55,7 @@ Deliverables: None
 - Verification, all gates pass with no weakened check: In scope — No check is weakened
 - Verification, a verified `update-pr` and `adopt` dry run on a consuming repository: In scope — No-publish dry run
 - Owner rule, no hook gets slower: In scope — No hook does more work
-- Owner rule, merge throughput: Proposal — merges stay serial: re-measured on the busy days of 13 and 14 Dec 2026 at 1.20x in runs and 1.18x in runner minutes, the real cost being wall time between merges, and a merge queue needs an organization-owned repository (merge ticket); a tested train that fast-forwards develop stays a later candidate until a test repository proves it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11), accepted in the coordinator review of 14 Dec 2026
+- Owner rule, merge throughput: Proposal — merges stay serial: re-measured on the busy days of 13 and 14 Dec 2026 at 1.06x to 1.19x in runs and at most 1.20x in runner minutes, the real cost being wall time between merges, and a merge queue needs an organization-owned repository (merge ticket); a train that moves develop by a direct update is declined, because the project ships through PR merges; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11), accepted in the coordinator review of 14 Dec 2026
 - Coordinator item, rebase conflicts on the hand-kept first-party list: In scope — Slice 0: first-party names come from the hook folder
 - Coordinator item, consuming-project baselines for all stacks: In scope — holds each command, result, develop commit and machine load
 
