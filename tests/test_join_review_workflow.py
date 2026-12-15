@@ -256,6 +256,23 @@ def test_a_new_conflict_opens_a_refreshed_join_review(tmp_path: Path) -> None:
     assert "git diff --name-only" not in prompt
 
 
+def test_open_join_bundle_uses_summaries_for_changed_plans(
+    closing_join: tuple[Path, Path], completed_plan: str
+) -> None:
+    root, _ = closing_join
+    (root / "extra.py").write_text("extra = 1\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    git(root, "add", "extra.py", "PLAN.md")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    develop = git(root, "rev-parse", "origin/develop")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "This is a closing round" not in prompt
+    assert "Changed plans (Outcome + Acceptance):\n### PLAN.md" in prompt
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/PLAN.md b/PLAN.md" not in prompt
+
+
 @pytest.mark.parametrize("same_file", [False, True])
 def test_a_closing_join_round_omits_carried_changes(
     closing_join: tuple[Path, Path], same_file: bool
