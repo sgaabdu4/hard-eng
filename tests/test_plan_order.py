@@ -699,6 +699,46 @@ def test_a_fix_plan_written_before_the_regression_rule_is_not_judged(
     order_problem(repository, base)
 
 
+@pytest.fixture(params=[False, True], ids=["full", "push"])
+def regression_rule(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> str:
+    if request.param:
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/work")
+    else:
+        monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    write(repository, PLAN, fix_plan(""))
+    with monkeypatch.context() as dated:
+        for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            dated.setenv(name, "2001-01-01T00:00:00Z")
+        commit(repository, "an old fix plan")
+        for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            dated.setenv(name, "2002-01-01T00:00:00Z")
+        write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+        commit(repository, "install the Regression rule")
+    write(repository, PLAN, fix_plan("").replace("Status: Ready", "Status: Complete"))
+    return commit(repository, "update the old plan after the rule")
+
+
+def test_an_edit_to_a_fix_plan_written_before_the_rule_is_not_judged(
+    repository: Path, regression_rule: str
+) -> None:
+    old = (repository / PLAN).read_text()
+    write(repository, PLAN, old.replace("::test_works", "::test_renamed"))
+    commit(repository, "edit the old plan")
+    order_problem(repository, regression_rule)
+
+
+def test_a_fix_plan_added_after_the_rule_needs_a_regression_row(
+    repository: Path, regression_rule: str
+) -> None:
+    new_plan = "features/new-effort/PLAN.md"
+    write(repository, new_plan, fix_plan(""))
+    commit(repository, "write a new fix plan")
+    with pytest.raises(ValueError, match=f"{new_plan}: .*Same cause line names a fix"):
+        order_problem(repository, regression_rule)
+
+
 def test_a_rust_test_in_the_fixed_file_may_land_before_the_fix(
     repository: Path,
 ) -> None:
