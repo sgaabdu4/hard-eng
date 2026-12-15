@@ -23,7 +23,7 @@ Domain: Hard Eng checks, hooks and CI. Skills: he-plan, research, he-build. Part
 
 ## Tickets
 
-- [Promote HE-SEND-LIMIT to a check](send-limit-check.md): research, open
+- [Promote HE-SEND-LIMIT to a check](send-limit-check.md): decided, CI checks direct Appwrite email in recognized handlers and their same-file `waitUntil` helpers
 - [Machine check for HE-SLOWNESS-BUG](slowness-check.md): grilling, closed
 - [Merge throughput](merge-throughput.md): grilling, closed
 - [Rule reach for the cost, offline and byte rules](rule-reach.md): research, open
