@@ -443,7 +443,10 @@ def test_delivered_keeps_the_old_findings_that_ready_excused(
     assert delivered(root).merged_sha == merge
 
 
-def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -> None:
+@pytest.mark.parametrize("positional", [False, True])
+def test_the_kept_captures_pick_the_same_base_capture_as_ready(
+    tmp_path: Path, positional: bool
+) -> None:
     import os
     from types import SimpleNamespace
 
@@ -455,9 +458,29 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -
     base = git(root, "rev-parse", "origin/main")
     head = git(root, "rev-parse", "HEAD")
     captures(root, "b-older", every(WHOLE), commit=base)
-    captures(root, "a-newer", every(WHOLE), commit=base, findings=LONG_LINE)
-    after = captures(root, "after", every(WHOLE), findings=LONG_LINE)
+    findings = (
+        [{**item, "element_path": "main > p"} for item in LONG_LINE]
+        if positional
+        else LONG_LINE
+    )
+    captures(root, "a-newer", every(WHOLE), commit=base, findings=findings)
+    after = captures(
+        root,
+        "after",
+        every(WHOLE),
+        findings=findings,
+        steps=["click"] if positional else None,
+    )
     folder = root / ".hard-eng/browser"
+    if positional:
+        for name in ("a-newer-390", "after-390"):
+            path = folder / f"{name}.json"
+            item = json.loads(path.read_text())
+            item["replay"] = {
+                "url": "http://localhost:3000/account",
+                "steps": [["click", "#show"]],
+            }
+            path.write_text(json.dumps(item))
     for path in folder.glob("b-older-*"):
         os.utime(path, ns=(1, 1))
     record = json.loads((folder / "after-390.json").read_text())
@@ -523,7 +546,10 @@ def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
     assert problem(root) == ""
 
 
-def test_a_positional_finding_uses_its_own_base_capture(tmp_path: Path) -> None:
+@pytest.mark.parametrize("compatible", [False, True])
+def test_a_positional_finding_uses_its_own_base_capture(
+    tmp_path: Path, compatible: bool
+) -> None:
     from ui_regress import old_finder
 
     root = web_change_repo(tmp_path, design=DESIGN)
@@ -537,10 +563,13 @@ def test_a_positional_finding_uses_its_own_base_capture(tmp_path: Path) -> None:
         ("base-current", paths, "current"),
         ("after", labels + paths, "current"),
     ):
+        view = (
+            WHOLE if compatible or name == "after-base" else {**WHOLE, "coverRule": 1}
+        )
         captures(
             root,
             name,
-            every(WHOLE),
+            every(view),
             findings=findings,
             commit="" if name == "after" else base,
         )
@@ -560,6 +589,7 @@ def test_a_positional_finding_uses_its_own_base_capture(tmp_path: Path) -> None:
         "unchanged-before",
         "unchanged-after",
         "manual-fill",
+        "short-viewport",
     ],
 )
 def test_manual_structural_findings_get_matching_state_capture_steps(
@@ -572,7 +602,7 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
     findings: list[dict[str, object]] = [
         {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
     ]
-    if proof not in ("base-missing", "manual-fill"):
+    if proof not in ("base-missing", "manual-fill", "short-viewport"):
         captures(
             root,
             "after-base",
@@ -589,6 +619,8 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
         steps=["fill" if proof == "manual-fill" else "click"],
     )
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    if proof == "short-viewport":
+        record["viewport_height"] = 720
     if proof.startswith("unchanged"):
         from ui_proof import _unchanged_findings_problem
 
@@ -612,6 +644,9 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
             and "can replay clicks and waits" in message
             and "--states" not in message
         )
+        return
+    if proof == "short-viewport":
+        assert message and "390 × 720" in message and "--states" not in message
         return
     assert (
         message

@@ -352,7 +352,7 @@ def keep_captures(
         pair_stems,
         reference_section,
     )
-    from ui_regress import _same_screen
+    from ui_regress import retain_comparison_screen
 
     if digests:
         text = pull.body.replace("\r\n", "\n")
@@ -368,7 +368,7 @@ def keep_captures(
     stems |= {
         _stem(record)
         for _, record in items
-        if any(_same_screen(record, judged) for judged in after)
+        if any(retain_comparison_screen(record, judged) for judged in after)
     }
     pair = UNCHANGED_LINE.match(reference_section(plan_text)) if visible else None
     stems |= set(pair_stems(root, pair)[0] if pair else [])

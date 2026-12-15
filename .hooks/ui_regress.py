@@ -219,15 +219,27 @@ def _replay_route(record: Mapping[str, object]) -> str | None:
     return parts._replace(scheme="", netloc="", path=parts.path or "/").geturl()
 
 
+def _needs_replay(record: Mapping[str, object], state: tuple[object, ...]) -> bool:
+    return bool(
+        record.get("pointer_held")
+        or state[0] == "measured"
+        or record.get("manual_start") == ""
+        or (
+            record.get("navigation_steps")
+            and state[0] == "plain"
+            and not isinstance(record.get("replay"), dict)
+        )
+    )
+
+
 def _same_position_state(
     base: Mapping[str, object], head: Mapping[str, object]
 ) -> bool:
     state = _state_key(head)
     if (
-        state[0] == "measured"
-        or state != _state_key(base)
-        or head.get("pointer_held")
-        or base.get("pointer_held")
+        state != _state_key(base)
+        or _needs_replay(head, state)
+        or _needs_replay(base, state)
     ):
         return False
     before, after = _replay_route(base), _replay_route(head)
@@ -236,10 +248,12 @@ def _same_position_state(
     ):
         return False
     if state[0] == "plain":
-        if before is None and after is None:
-            return True
-        return (before if before is not None else base.get("route")) == (
-            after if after is not None else head.get("route")
+        return (
+            before
+            if before is not None
+            else base.get("manual_start", base.get("route"))
+        ) == (
+            after if after is not None else head.get("manual_start", head.get("route"))
         )
     return before is not None and before == after
 
@@ -260,16 +274,20 @@ def position_replay_recovery(
         if capture is None:
             continue
         state = _state_key(capture)
-        if (
-            not capture.get("pointer_held")
-            and state[0] != "measured"
-            and (
-                not isinstance(capture.get("replay"), dict)
-                or _replay_route(capture) is not None
-            )
+        if not _needs_replay(capture, state) and (
+            not isinstance(capture.get("replay"), dict)
+            or _replay_route(capture) is not None
         ):
             continue
-        steps = cast(list[str], capture.get("steps") or [])
+        steps = [
+            *cast(list[str], capture.get("steps") or []),
+            *cast(list[str], capture.get("navigation_steps") or []),
+        ]
+        if capture.get("viewport_height") not in (None, 900):
+            return (
+                f"Replay captures use a 900 px viewport height. If a URL opens the same state directly, measure both revisions "
+                f"at {capture.get('width')} × {capture['viewport_height']} px from that URL. Otherwise, fix the screen and capture it again."
+            )
         if capture.get("pointer_held") or any(
             verb not in ("click", "find click", "wait") for verb in steps
         ):
@@ -310,6 +328,15 @@ def _same_positional_screen(
 def same_finding_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
     return _same_positional_screen(base, head) or not _has_position(
         cast(list[dict[str, object]], head.get("findings") or [])
+    )
+
+
+def retain_comparison_screen(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    return _same_screen(base, head) or (
+        _has_position(cast(list[dict[str, object]], head.get("findings") or []))
+        and _same_positional_screen(base, head)
     )
 
 
@@ -357,6 +384,7 @@ def _base_record(
     items: Records,
     *,
     positional: bool = False,
+    prefer_cover: bool = True,
 ) -> dict[str, object] | None:
     """The matching base capture, ordered by cover rule, capture name, then recency."""
     from capture_fresh import capture_current
@@ -365,7 +393,7 @@ def _base_record(
     same_screen = _same_positional_screen if positional else _same_screen
     found = [
         (
-            same_cover_rule(record, head),
+            not prefer_cover or same_cover_rule(record, head),
             _stem(record) == f"{stem}-base",
             path.stat().st_mtime_ns,
             record,
@@ -420,18 +448,24 @@ def old_finder(
             for path, r in items
             if r.get("commit") in held and r.get("image") != record.get("image")
         ]
-        groups: dict[bool, list[dict[str, object]]] = {False: [], True: []}
+        groups: dict[tuple[bool, bool], list[dict[str, object]]] = {}
         for item in cast(list[dict[str, object]], record.get("findings") or []):
-            groups[bool(item.get("element_path"))].append(item)
+            groups.setdefault(
+                (bool(item.get("element_path")), item.get("rule") == "covered-text"), []
+            ).append(item)
         changed = False
-        for positional, findings in groups.items():
-            if not findings:
-                continue
+        for (positional, cover), findings in groups.items():
             found = _base_record(
-                root, base, stem, record, candidates, positional=positional
+                root,
+                base,
+                stem,
+                record,
+                candidates,
+                positional=positional,
+                prefer_cover=cover,
             )
             if found is None:
-                return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
+                return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record, positional=positional)}"
             missing = findings_not_in_base({**record, "findings": findings}, found)
             if recovery := cover_rule_recovery(found, record, missing):
                 return f"The base capture uses a different cover rule. {recovery}"
@@ -441,11 +475,15 @@ def old_finder(
     return new_findings
 
 
-def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
+def _base_steps(
+    base: str, stem: str, head: Mapping[str, object], *, positional: bool = False
+) -> str:
     """How to take the base capture of this head capture."""
     import shlex
 
-    route, name = _replay_route(head) or head.get("route"), shlex.quote(f"{stem}-base")
+    start = _replay_route(head) or head.get("manual_start") if positional else None
+    route = start or head.get("route")
+    name = shlex.quote(f"{stem}-base")
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         take = (

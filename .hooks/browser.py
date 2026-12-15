@@ -382,7 +382,7 @@ def step_session(steps: list[str]) -> str:
 
 def limit_sessions(tool: str, folder: Path, session: str) -> None:
     """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
-    from browser_notes import SESSION_NAME, forget_session
+    from browser_notes import SESSION_NAME, actions_file, forget_session
     from process_group import run_in_group
 
     done = run_in_group(
@@ -403,6 +403,7 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
         return
     if session not in open_names and SESSION_NAME.fullmatch(session):
         forget_session(folder, session)
+        actions_file(folder, session).unlink(missing_ok=True)
     if session in open_names or len(open_names) < MAX_SESSIONS:
         return
     closers = "; ".join(
@@ -581,9 +582,10 @@ def shoot_page(
     tap: bool = False,
     loading: tuple[bool, list[dict[str, object]]] | None = None,
     frames: list[dict[str, object]] | None = None,
+    manual: bool = False,
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_notes import pointer_held, session_actions
+    from browser_notes import pointer_held, session_actions, session_position
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -621,11 +623,10 @@ def shoot_page(
 
             findings += state_extra("loading", *loading, findings)
         findings += frames or []
-        steps = [
-            verb
-            for stamp, verb in session_actions(folder, session)
-            if stamp > loaded_at
-        ]
+        actions = session_actions(folder, session)
+        start, opened_at, context = (
+            session_position(folder, session, loaded_at) if manual else (None, 0, [])
+        )
         write_record(
             root,
             image,
@@ -636,9 +637,20 @@ def shoot_page(
             measured=measured,
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
-            steps=steps[-MAX_NOTED_STEPS:],
+            steps=[verb for stamp, verb in actions if stamp > loaded_at][
+                -MAX_NOTED_STEPS:
+            ],
             settle_limit=settle_limit,
             pointer_held=held_pointer,
+            navigation_steps=(
+                (
+                    [verb for stamp, verb in actions if opened_at <= stamp <= loaded_at]
+                    + context
+                )[-MAX_NOTED_STEPS:]
+                if manual
+                else None
+            ),
+            manual_start=start,
         )
     except ValueError:
         forget([image])
@@ -840,7 +852,9 @@ def measure(root: Path, argv: list[str]) -> int:
     from ui_shell import wait_for_app
 
     wait_for_app(tool, folder, args.session, width)
-    image = shoot_page(tool, root, args.session, args.ring, args.name, width)
+    image = shoot_page(
+        tool, root, args.session, args.ring, args.name, width, manual=True
+    )
     print(image)
     line, found = page_line(args.name, [image])
     if found:
