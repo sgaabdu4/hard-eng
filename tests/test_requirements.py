@@ -1,8 +1,9 @@
 """Each rule has one registry definition that code, tests and docs reference by ID."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
+import requirement_registry
 from conftest import SOURCE, init
 from requirement_registry import (
     registry_entries,
@@ -138,6 +139,44 @@ def test_installed_project_does_not_need_hard_eng_tests(
 ) -> None:
     files = {REGISTRY: COVERAGE + STYLE, "AGENTS.md": f"Coverage: {COVERAGE_ID}.\n"}
     validate_requirements(project(tmp_path, {**files, **installed}))
+
+
+@pytest.mark.parametrize("with_project_rule", [False, True])
+def test_installed_proof_checks_only_classify_project_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_project_rule: bool
+) -> None:
+    rule = f"{REQ}-PAY-LIMIT"
+    diagnostic = ".agents/skills/he/semgrep/coverage.yaml"
+    files = {
+        REGISTRY: COVERAGE,
+        diagnostic: f"message: {COVERAGE_ID}\n",
+    }
+    if with_project_rule:
+        files.update(
+            {
+                "docs/requirements.md": f"## {rule}\n\nPayments stop at the limit.\n\nProof: check\n",
+                "src/pay.py": f'raise ValueError("{COVERAGE_ID}, {rule}")\n',
+                "tests/test_pay.py": f'def test_payment_limit() -> None:\n    """{rule}: reject a payment over the limit."""\n',
+            }
+        )
+    root = project(tmp_path, files)
+    classify = requirement_registry._is_test
+    classified: list[str] = []
+
+    def record(path: PurePosixPath) -> bool:
+        classified.append(path.as_posix())
+        return classify(path)
+
+    monkeypatch.setattr(requirement_registry, "_is_test", record)
+    validate_requirements(root)
+    assert set(classified) == (
+        {"src/pay.py", "tests/test_pay.py"} if with_project_rule else set()
+    )
+    (root / diagnostic).write_text(f"message: {HE}-UNKNOWN-RULE\n")
+    with pytest.raises(
+        ValueError, match=f"{diagnostic}:1 names unknown {HE}-UNKNOWN-RULE"
+    ):
+        validate_requirements(root)
 
 
 def test_project_rule_needs_its_own_test(tmp_path: Path) -> None:
