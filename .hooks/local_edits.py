@@ -206,7 +206,13 @@ def resolve_scaffold_edit(
 
 
 def refuse_untracked_overlap(
-    root: Path, tip: str, landed: str, revision: str, repair: bool
+    root: Path,
+    tip: str,
+    landed: str,
+    revision: str,
+    repair: bool,
+    *,
+    ignored_only: bool,
 ) -> None:
     """The candidate never held this checkout's ignored or untracked files, so a pull could replace them."""
     from update import local_state
@@ -226,10 +232,11 @@ def refuse_untracked_overlap(
         if parent != Path(".")
         and ((root / parent).is_symlink() or (root / parent).is_file())
     }
+    states = ("!! ",) if ignored_only else ("?? ", "!! ")
     found = [
         line[3:].strip('"')
         for line in local_state(root, [*names, *sorted(parents)])
-        if line.startswith(("?? ", "!! "))
+        if line.startswith(states)
     ]
     if found:
         from hook_chain import SETUP_COMMAND
