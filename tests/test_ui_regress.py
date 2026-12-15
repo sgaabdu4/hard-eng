@@ -299,7 +299,7 @@ def test_a_head_capture_sharing_a_mock_image_does_not_join_the_approved_set(
     digest = look.sha256(approved.read_bytes())
     mock = MOCK_LINES.replace(".hard-eng/browser/mock-1280", "mock-390")
     plans = {"PLAN.md": f"## ux_reference\n{mock}"}
-    items = [
+    items: list[tuple[Path, dict[str, object]]] = [
         (tmp_path / f"{name}.json", {"image": f"{name}.png", "sha256": sha})
         for name, sha in (
             ("mock-390", digest),
