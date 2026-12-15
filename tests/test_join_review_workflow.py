@@ -10,7 +10,7 @@ import push_text
 import pytest
 from conftest import commit, default_policy, fake_cli, git, record_challenge
 from test_challenge_host import CODEX, session
-from test_gate_speed import counted_git
+from test_gate_speed import counted_git, started
 from test_push_check import project
 from test_ship_routes import refresh_edited_join, request_join_review, set_join_tips
 
@@ -304,15 +304,18 @@ def test_a_closing_join_round_includes_the_revised_merge_message(
     closing_join: tuple[Path, Path],
 ) -> None:
     root, app = closing_join
+    old = git(root, "rev-parse", "HEAD")
     app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
     git(root, "commit", "-qa", "--amend", "-m", "join with a corrected integration")
     head = git(root, "rev-parse", "HEAD")
     develop = git(root, "rev-parse", "origin/develop")
-    prompt = challenge.prompt_for(root, develop, head)
+    with counted_git() as starts:
+        prompt = challenge.prompt_for(root, develop, head)
     assert "This is a closing round" in prompt
     assert "join with a corrected integration" in prompt
     assert "join with an error" not in prompt
     assert "ship a hotfix" not in prompt
+    assert started(starts, "--name-only", old, head) == 1, starts
 
 
 @pytest.mark.parametrize("closing", [False, True])
