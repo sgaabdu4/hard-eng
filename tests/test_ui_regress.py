@@ -523,6 +523,34 @@ def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
     assert problem(root) == ""
 
 
+def test_a_positional_finding_uses_its_own_base_capture(tmp_path: Path) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    labels: list[dict[str, object]] = [{"rule": "text-size", "at": "Details"}]
+    paths: list[dict[str, object]] = [
+        {"rule": "nested-card", "at": "Plans", "element_path": "main > section"}
+    ]
+    for name, findings, start in (
+        ("after-base", labels, "archive"),
+        ("base-current", paths, "current"),
+        ("after", labels + paths, "current"),
+    ):
+        captures(
+            root,
+            name,
+            every(WHOLE),
+            findings=findings,
+            commit="" if name == "after" else base,
+        )
+        record_path = root / f".hard-eng/browser/{name}-390.json"
+        record = json.loads(record_path.read_text())
+        record["replay"] = {"url": f"http://localhost:3000/?tab={start}", "steps": []}
+        record_path.write_text(json.dumps(record))
+    assert old_finder(root, root, lambda: base)(record) is None
+
+
 @pytest.mark.parametrize(
     "proof",
     [

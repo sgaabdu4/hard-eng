@@ -935,6 +935,7 @@ def write_record(
     viewport_height: int = 0,
     steps: list[str] | None = None,
     settle_limit: bool = False,
+    pointer_held: bool = False,
 ) -> Path:
     from capture_fresh import engine_pins
     from route_privacy import recorded_route
@@ -959,6 +960,8 @@ def write_record(
         payload["steps"] = list(steps)
     if settle_limit:
         payload["settle_limit"] = True
+    if pointer_held:
+        payload["pointer_held"] = True
     record = image.with_suffix(".json")
     record.write_text(json.dumps(payload, indent=2) + "\n")
     return record
