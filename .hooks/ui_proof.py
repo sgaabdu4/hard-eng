@@ -295,7 +295,7 @@ def _unchanged_width_problem(
     min_mtime_ns: int,
 ) -> str | None:
     from capture_fresh import capture_current
-    from ui_regress import cover_rule_recovery
+    from ui_regress import COVER_RULE_UPGRADE, same_cover_rule
 
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
@@ -323,8 +323,10 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
+    if not same_cover_rule(before, after):
+        return f"the unchanged pair uses different cover rules at {width} px. {COVER_RULE_UPGRADE}"
     if new := unrecorded(after, before):
-        return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); {cover_rule_recovery(before, after, new) or 'fix the screen and capture again'}"
+        return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
 
