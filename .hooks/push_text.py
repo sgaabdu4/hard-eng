@@ -200,7 +200,7 @@ def branch_point(
     return None
 
 
-def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
+def _has_clean_challenge(root: Path, revision: str, cover: str) -> bool:
     from challenge import store
 
     path = store(root, revision).with_suffix(".json")
@@ -210,16 +210,13 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    if (
-        not isinstance(record, dict)
-        or record.get("revision") != revision
-        or record.get("outcome") != "clean"
-        or not isinstance(record.get("reviewer"), str)
-    ):
-        return False
-    from challenge_tree import review_cover
-
-    return record.get("covers") == review_cover(root, revision, point)
+    return (
+        isinstance(record, dict)
+        and record.get("revision") == revision
+        and record.get("outcome") == "clean"
+        and isinstance(record.get("reviewer"), str)
+        and record.get("covers") == cover
+    )
 
 
 def _push_branch(
@@ -289,15 +286,20 @@ def enforce_push_challenge(
     ):
         return
     from challenge import checked_review
-    from challenge_tree import review_cover, review_tree
     from change_size import _committed_change
     from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
 
     point, has_merge = _push_branch(root, revision, policy["base"], resolve_base_tip)
-    if point is None or _has_clean_challenge(root, revision, point):
+    if point is None:
         return
-    cover = review_cover(root, revision, point) if has_merge else point
-    comparison = review_tree(cover) or point
+    cover = comparison = point
+    if has_merge:
+        from challenge_tree import review_cover, review_tree
+
+        cover = review_cover(root, revision, point) or point
+        comparison = review_tree(cover) or point
+    if _has_clean_challenge(root, revision, cover):
+        return
     status, counts = _committed_change(root, comparison, revision)
     changed_plans, deleted_plans = _plan_diff_entries(status)
     if not changed_plans:
