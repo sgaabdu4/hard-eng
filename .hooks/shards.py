@@ -462,10 +462,11 @@ def collected(
     from tool_setup import command_uv_env
 
     directory = root / group["path"]
+    environment = command_uv_env(listing, directory=directory)
     result = run_in_group(
         listing,
         cwd=directory,
-        env=command_uv_env(listing, directory=directory),
+        env=environment,
         timeout=timeout,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -481,10 +482,15 @@ def collected(
         or not bases
         or (not names and not result.returncode)
     ):
+        note = ""
+        if environment and "UV_TOOL_DIR" in environment:
+            from sandbox_uv_cache import cache_failure_note
+
+            note = cache_failure_note(listing, directory, environment, result.stdout)
         raise ValueError(
             f"{group['path']}/{gate['name']}: pytest could not list the tests of this "
             "shard, so the shard did not start. Run the tests command with "
-            "--collect-only --verbosity=-2 to see the cause.\n" + result.stdout
+            "--collect-only --verbosity=-2 to see the cause.\n" + result.stdout + note
         )
     return bases[0], {name: (bases[0] / name).stat().st_size for name in names}
 

@@ -180,11 +180,15 @@ def poetry_steps(directory: Path, stale: list[Stale]) -> str:
 def solver_versions(directory: Path, args: list[str]) -> dict[str, str]:
     """The version that Poetry's solver picks for each package that its dry run lists."""
     command = managed_command(["poetry", *args])
-    environment = {**os.environ, "POETRY_SOLVER_MIN_RELEASE_AGE": "2"}
+    environment = command_uv_env(
+        command,
+        {**os.environ, "POETRY_SOLVER_MIN_RELEASE_AGE": "2"},
+        directory=directory,
+    )
     done = subprocess.run(
         command,
         cwd=directory,
-        env=command_uv_env(command, environment, directory=directory),
+        env=environment,
         capture_output=True,
         text=True,
         check=False,
@@ -192,9 +196,12 @@ def solver_versions(directory: Path, args: list[str]) -> dict[str, str]:
     )
     if done.returncode:
         shown = " ".join(shlex.quote(argument) for argument in args)
-        raise ValueError(
-            f"`uvx poetry {shown}` failed: {(done.stdout + done.stderr).strip()}"
-        )
+        output = (done.stdout + done.stderr).strip()
+        if environment and "UV_TOOL_DIR" in environment:
+            from sandbox_uv_cache import cache_failure_note
+
+            output += cache_failure_note(command, directory, environment, output)
+        raise ValueError(f"`uvx poetry {shown}` failed: {output}")
     return {
         canonical(found["name"]): found["versions"].rpartition("-> ")[2]
         for found in OPERATION.finditer(done.stdout)

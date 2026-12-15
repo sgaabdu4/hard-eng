@@ -8,7 +8,13 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_FOLDER, SANDBOX_UV_TOOLS
+from project_files import (
+    SANDBOX_UV_CACHE,
+    SANDBOX_UV_FOLDER,
+    SANDBOX_UV_TOOLS,
+    workspace_matches,
+)
+from project_setup import workspace_members
 
 
 def start_check(workspace: Path) -> None:
@@ -107,45 +113,99 @@ def project_uv_settings(directory: Path) -> Mapping[str, object] | None:
     return None
 
 
+def project_sets_cache(directory: Path, workspace: Path) -> bool:
+    parents = (directory, *directory.parents)
+    if not directory.is_relative_to(workspace):
+        workspace = next(
+            (path for path in parents if (path / ".git").exists()), directory
+        )
+    nearest: Mapping[str, object] | None = None
+    member: Path | None = None
+    for parent in parents:
+        settings = project_uv_settings(parent)
+        if nearest is None:
+            nearest = settings
+        if (
+            member is not None
+            and (parent / "pyproject.toml").is_file()
+            and workspace_matches(
+                member.relative_to(parent).as_posix(),
+                workspace_members(parent, "python"),
+            )
+        ):
+            return "cache-dir" in (settings or {})
+        if member is None and (parent / "pyproject.toml").is_file():
+            member = parent
+        if parent == workspace:
+            break
+    return "cache-dir" in (nearest or {})
+
+
 def cache_environment(
     command: list[str], directory: Path, environment: Mapping[str, str]
 ) -> dict[str, str]:
     resolved = dict(environment)
     tools = environment[SANDBOX_UV_TOOLS]
     resolved.setdefault("UV_TOOL_DIR", tools)
-    cache = environment.get(SANDBOX_UV_CACHE)
     if "UV_CACHE_DIR" in environment:
         if command[:1] == ["uvx"]:
             from tool_setup import scanner_uv_env
 
             return scanner_uv_env(resolved)
         return resolved
-    root = Path(tools).parents[2]
-    directory = directory.resolve()
-    if directory.is_relative_to(root):
-        for parent in (directory, *directory.parents):
-            if (settings := project_uv_settings(parent)) is not None:
-                if "cache-dir" in settings:
-                    return resolved
-                break
-            if parent == root:
-                break
-    if selected := scanner_cache_for(command, cache):
-        resolved["UV_CACHE_DIR"] = selected
+    if shared := scanner_cache_for(command):
+        resolved["UV_CACHE_DIR"] = shared
+    elif (cache := environment.get(SANDBOX_UV_CACHE)) and not project_sets_cache(
+        directory.resolve(), Path(tools).parents[2]
+    ):
+        resolved["UV_CACHE_DIR"] = cache
     return resolved
 
 
-def scanner_cache_for(command: list[str], cache: str | None) -> str | None:
+def scanner_cache_for(command: list[str]) -> str | None:
     from tool_setup import UVX_TOOLS, scanner_uv_cache
 
-    tool = command[2:3] if command[1:2] == ["--offline"] else command[1:2]
-    if (
-        command[:1] == ["uvx"]
-        and tool
-        and tool[0].partition("@")[0] in UVX_TOOLS - {"poetry"}
-    ):
+    tool, _ = uvx_request(command)
+    if tool and tool.partition("@")[0] in UVX_TOOLS - {"poetry"}:
         return str(scanner_uv_cache())
-    return cache
+    return None
+
+
+def uvx_request(command: list[str]) -> tuple[str | None, str | None]:
+    if command[:1] != ["uvx"]:
+        return None, None
+    cache = None
+    arguments = iter(command[1:])
+    for word in arguments:
+        if word == "--cache-dir":
+            cache = next(arguments, None)
+        elif word.startswith("--cache-dir="):
+            cache = word.partition("=")[2]
+        elif word != "--offline":
+            return (None if word.startswith("-") else word), cache
+    return None, cache
+
+
+def cache_failure_note(
+    command: list[str], directory: Path, environment: Mapping[str, str], output: str
+) -> str:
+    if SANDBOX_UV_TOOLS not in environment:
+        return ""
+    message = output.lower()
+    if not any(
+        phrase in message
+        for phrase in (
+            "was not found in the cache",
+            "wasn't found in the cache",
+            "failed to initialize cache",
+            "failed to fetch commit",
+        )
+    ):
+        return ""
+    tool, explicit = uvx_request(command)
+    if explicit:
+        environment = {**environment, "UV_CACHE_DIR": explicit}
+    return "\n" + fill_note(directory, environment, tool=tool)
 
 
 def fill_note(
@@ -199,7 +259,11 @@ def uv_cache_directory(bootstrap: bool) -> Path | None:
 
 def writable_parent(path: Path) -> bool:
     parent = next(parent for parent in (path, *path.parents) if parent.exists())
-    return os.access(parent, os.W_OK)
+    try:
+        with tempfile.TemporaryFile(dir=parent):
+            return True
+    except OSError:
+        return False
 
 
 def prepare_sandbox_uv_cache(

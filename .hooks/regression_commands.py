@@ -293,15 +293,21 @@ def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
 
 def poetry_venv(root_pkg: Path) -> Path | None:
     cmd = managed_command(["poetry", "env", "info", "--path"], root_pkg)
+    environment = command_uv_env(cmd, git_env(), directory=root_pkg)
     done = subprocess.run(
         cmd,
         cwd=root_pkg,
-        env=command_uv_env(cmd, git_env(), directory=root_pkg),
+        env=environment,
         capture_output=True,
         text=True,
         check=False,
     )
     if done.returncode != 0:
+        if environment and "UV_TOOL_DIR" in environment:
+            from sandbox_uv_cache import cache_failure_note
+
+            if note := cache_failure_note(cmd, root_pkg, environment, done.stderr):
+                raise ValueError(done.stderr.strip() + note)
         return None
     found = Path(done.stdout.strip())
     return found if found.is_dir() else None
@@ -845,7 +851,7 @@ def _python_command(
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    env.update(command_uv_env(prefix, env, directory=root_pkg) or {})
+    env.update(command_uv_env(prefix, env, directory=eff_cwd) or {})
     venv = _resolve_python_venv(
         root,
         root_pkg,

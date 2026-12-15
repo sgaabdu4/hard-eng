@@ -148,7 +148,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
         return []
 
     monkeypatch.setattr(runner, "check", checked)
-    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
     monkeypatch.delenv("CI", raising=False)
