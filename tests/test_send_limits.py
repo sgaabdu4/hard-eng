@@ -75,6 +75,12 @@ NEAR_MISSES = {
     ),
 }
 SDK_BINDINGS = {
+    "inline-messaging": (
+        APPWRITE.split("const messaging", 1)[0],
+        SEND.replace(
+            "messaging.createEmail", "new Messaging(new Client()).createEmail"
+        ),
+    ),
     "appwrite": (APPWRITE.replace('"node-appwrite"', '"appwrite"'), SEND),
     "npm": (
         APPWRITE.replace('"node-appwrite"', '"npm:node-appwrite@18.0.0"'),
@@ -171,7 +177,7 @@ def send_limit_report(root: Path) -> Path:
                     next(
                         line
                         for line, text in enumerate(content.splitlines(), 1)
-                        if "messaging.createEmail" in text
+                        if ".createEmail(" in text
                     ),
                 )
             )
