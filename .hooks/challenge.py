@@ -479,68 +479,6 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
-def _cited_places(root: Path, points: list[str]) -> list[tuple[str, int]]:
-    places: list[tuple[str, int]] = []
-    for raw in points:
-        file_path, sep, line_str = undotted(root, raw).rpartition(":")
-        if sep and line_str.isdigit():
-            places.append((file_path, int(line_str)))
-    return places
-
-
-def closing_prompt(
-    root: Path,
-    span: tuple[str, str],
-    last: tuple[str, str, str],
-    declined: list[str],
-    conflicts: tuple[str, ...] = (),
-) -> str:
-    """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
-    from challenge_bundle import (
-        CLOSING_DIFF_BYTES,
-        CLOSING_EXCERPT_BYTES,
-        PROMPT_LIMIT_BYTES,
-        closing_bundle,
-        closing_points,
-    )
-
-    commit, reviewer, text = last
-    points = closing_points([last])
-    declined = newest_decisions(declined)
-    parts = ["Decisions recorded in the plans:", *declined] if declined else []
-    shown = clip(text, CLOSING_BYTES)
-    parts.append(f"Review by {reviewer} at {commit}:\n{shown}")
-    if shown != text:
-        parts.append("That review is cut for size. Its points: " + ", ".join(points))
-    used = (
-        len("\n".join(parts).encode())
-        + len(TASK.encode())
-        + len(KINDS.encode())
-        + len(CLOSING.encode())
-    )
-    room = min(
-        CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES, max(0, PROMPT_LIMIT_BYTES - used)
-    )
-    if bundle := closing_bundle(
-        root,
-        span[0],
-        commit,
-        span[1],
-        _cited_places(root, points),
-        budget=room,
-        conflicts=conflicts,
-    ):
-        parts.append(bundle)
-    nonce = os.urandom(8).hex()
-    print(
-        f"Closing round: {len(points)} lines of the last review are checked again and "
-        f"no new point counts; plan decisions passed: {len(declined)}"
-    )
-    return (TASK + KINDS).format(point=span[0], revision=span[1]) + CLOSING.format(
-        nonce=nonce, revision=span[1], fence=f"FENCE {nonce}", block="\n".join(parts)
-    )
-
-
 def closed(text: str, points: list[str]) -> tuple[str, str]:
     """The text and the outcome of a closing round. A finding counts only under the file:line of a point of the last review; any other is marked as not counted, and with none that counts the round is clean."""
     body = text.rstrip().splitlines()
@@ -567,6 +505,7 @@ def prompt_for(
         BUNDLE_INTRO,
         HISTORY,
         bundle_start,
+        closing_prompt,
         closing_scope,
         history_block,
         not_extra,
@@ -935,17 +874,21 @@ def checked_review(
     *,
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
+    cover: str | None = None,
+    diff: tuple[list[str], list[str]] | None = None,
 ) -> str | dict[str, str] | None:
     from challenge_carry import carried
     from challenge_tree import JOIN_CONFLICT, review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
-    covers = review_cover(root, revision, branch_start)
+    covers = cover or review_cover(root, revision, branch_start)
     tree = review_tree(covers)
     if covers and covers.startswith(JOIN_CONFLICT):
         verdict = False, "the join needs a review of its merge resolutions"
-    elif tree:
-        verdict = size_verdict(root, revision=revision, tree=tree)
+    elif tree or diff is not None:
+        verdict = size_verdict(
+            root, revision=revision, point=branch_start, tree=tree or None, diff=diff
+        )
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None

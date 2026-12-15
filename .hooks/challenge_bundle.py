@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from challenge import (
+    CLOSING,
+    CLOSING_BYTES,
     CUT_READ,
     CUT_RULE,
     FINDING_START,
     HISTORY_BYTES,
+    KINDS,
     REVIEW_BYTES,
+    TASK,
     VERDICTS,
     clip,
     newest_decisions,
@@ -93,6 +98,60 @@ def open_head(
         if not json.loads(path.read_text()).get("closing"):
             return commit
     return ""
+
+
+def _cited_places(root: Path, points: list[str]) -> list[tuple[str, int]]:
+    places: list[tuple[str, int]] = []
+    for raw in points:
+        file_path, sep, line_str = undotted(root, raw).rpartition(":")
+        if sep and line_str.isdigit():
+            places.append((file_path, int(line_str)))
+    return places
+
+
+def closing_prompt(
+    root: Path,
+    span: tuple[str, str],
+    last: tuple[str, str, str],
+    declined: list[str],
+    conflicts: tuple[str, ...] = (),
+) -> str:
+    """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
+    commit, reviewer, text = last
+    points = closing_points([last])
+    declined = newest_decisions(declined)
+    parts = ["Decisions recorded in the plans:", *declined] if declined else []
+    shown = clip(text, CLOSING_BYTES)
+    parts.append(f"Review by {reviewer} at {commit}:\n{shown}")
+    if shown != text:
+        parts.append("That review is cut for size. Its points: " + ", ".join(points))
+    used = (
+        len("\n".join(parts).encode())
+        + len(TASK.encode())
+        + len(KINDS.encode())
+        + len(CLOSING.encode())
+    )
+    room = min(
+        CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES, max(0, PROMPT_LIMIT_BYTES - used)
+    )
+    if bundle := closing_bundle(
+        root,
+        span[0],
+        commit,
+        span[1],
+        _cited_places(root, points),
+        budget=room,
+        conflicts=conflicts,
+    ):
+        parts.append(bundle)
+    nonce = os.urandom(8).hex()
+    print(
+        f"Closing round: {len(points)} lines of the last review are checked again and "
+        f"no new point counts; plan decisions passed: {len(declined)}"
+    )
+    return (TASK + KINDS).format(point=span[0], revision=span[1]) + CLOSING.format(
+        nonce=nonce, revision=span[1], fence=f"FENCE {nonce}", block="\n".join(parts)
+    )
 
 
 def closing_scope(

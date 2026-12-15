@@ -823,6 +823,31 @@ def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
         )
 
 
+def test_pre_push_reviews_a_join_that_restores_a_complete_plan(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root = project(tmp_path, base="develop")
+    plan = root / "PLAN.md"
+    plan.write_text(completed_plan)
+    develop = commit(root, "complete a plan")
+    git(root, "branch", "develop")
+    plan.write_text(completed_plan + "\nNew evidence on main.\n")
+    main = commit(root, "update plan evidence")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    plan.write_text(completed_plan)
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    head = commit(root, "restore the plan and edit the integration")
+    assert git(root, "diff", "--name-only", develop, head) == "app.py"
+    policy = default_policy()
+    policy["base"] = "develop"
+    with pytest.raises(ValueError, match="has no independent review"):
+        push_text.enforce_push_challenge(
+            root, head, "refs/heads/join/main", policy, develop
+        )
+
+
 def test_small_complete_push_uses_no_extra_git_starts(
     tmp_path: Path, completed_plan: str
 ) -> None:
