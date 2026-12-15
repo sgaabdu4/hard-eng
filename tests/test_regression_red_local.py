@@ -1,6 +1,8 @@
 """A local full check that leaves the tests gate to CI still runs the Regression row tests on the pre-fix tree."""
 
+import dataclasses
 import json
+import os
 import sys
 from pathlib import Path
 from typing import cast
@@ -186,7 +188,7 @@ def test_the_node_of_a_plan_row_is_read_from_the_test_file(tmp_path: Path) -> No
 
 def prove_a_row_once(
     repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[str, list[regression_red.Target]]:
+) -> tuple[str, list[regression_red.Target], regression_red.Target]:
     base, _pre_fix = _setup_calc_fix(
         repository,
         "from src.calc import total\n\ndef test_tax() -> None:\n    assert total(1) == 2\n",
@@ -195,14 +197,15 @@ def prove_a_row_once(
     replayed = spy_on_replays(monkeypatch)
     assert not local_complete(repository, base, monkeypatch)
     assert [item.node for item in replayed] == ["test_tax"]
+    item = replayed[0]
     replayed.clear()
-    return base, replayed
+    return base, replayed, item
 
 
 def test_a_second_local_check_replays_no_row_that_the_first_one_proved(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    base, replayed = prove_a_row_once(repository, monkeypatch)
+    base, replayed, _item = prove_a_row_once(repository, monkeypatch)
     assert not local_complete(repository, base, monkeypatch)
     assert replayed == []
 
@@ -210,7 +213,7 @@ def test_a_second_local_check_replays_no_row_that_the_first_one_proved(
 def test_a_changed_test_file_or_test_input_is_replayed_again(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    base, replayed = prove_a_row_once(repository, monkeypatch)
+    base, replayed, _item = prove_a_row_once(repository, monkeypatch)
     write(repository, "tests/conftest.py", "VALUE = 1\n")
     commit(repository, "a test input changes")
     assert not local_complete(repository, base, monkeypatch)
@@ -237,4 +240,37 @@ def test_a_row_that_failed_the_red_check_is_replayed_every_time(
     replayed = spy_on_replays(monkeypatch)
     assert local_complete(repository, base, monkeypatch)
     assert local_complete(repository, base, monkeypatch)
+    assert [item.node for item in replayed] == ["test_tax", "test_tax"]
+
+
+def test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    key = regression_red._red_key(repository, item)
+    assert key
+    other = dataclasses.replace(item, node="test_tax[zero]")
+    assert regression_red._red_key(repository, other) != key
+    (repository / item.path).chmod(0o755)
+    assert regression_red._red_key(repository, item) != key
+
+
+def test_a_test_input_that_links_out_of_the_checkout_gets_no_proof(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    os.symlink(outside, repository / "tests" / "conftest.py")
+    commit(repository, "a test input links out")
+    assert not regression_red._red_key(repository, item)
+
+
+def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, replayed, _item = prove_a_row_once(repository, monkeypatch)
+    groups = [_python_group()]
+    regression_red.regression_red_problems(repository, base, groups)
+    regression_red.regression_red_problems(repository, base, groups)
     assert [item.node for item in replayed] == ["test_tax", "test_tax"]
