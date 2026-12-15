@@ -263,14 +263,17 @@ def _boundary_point(history: list[str], reference: str) -> str | None:
         commit, _, refs = line.partition("\0")
         if ref in refs.split(", "):
             return commit[1:].partition(" ")[0]
-    shipping_parents = {
-        parent
-        for line in history
-        if line.startswith(">")
-        for parent in line.partition("\0")[0].split()[1:]
-    }
-    common = {line[1:].partition(" ")[0] for line in boundary} & shipping_parents
-    return next(iter(common)) if len(common) == 1 else None
+    boundary_commits = {line[1:].partition(" ")[0] for line in boundary}
+    for side in ("<", ">"):
+        common = boundary_commits.intersection(
+            parent
+            for line in history
+            if line.startswith(side)
+            for parent in line.partition("\0")[0].split()[1:]
+        )
+        if len(common) == 1:
+            return next(iter(common))
+    return None
 
 
 def _may_join(history: list[str], root: Path, revision: str) -> bool:
