@@ -619,23 +619,25 @@ def review(
     revision: str,
     common: Path | None = None,
     branch: str | None = None,
-) -> tuple[str, str]:
-    """Run the reviewer; return its outcome and output."""
+) -> tuple[str, str, list[str]]:
+    """Run the reviewer and return its outcome, output and any closing points."""
     point = base or branch or default_branch_point(root)
     if point is None:
         return (
             "not done: the branch point with the default branch cannot be found; pass --base",
             "",
+            [],
         )
     if git_text(root, "status", "--porcelain", "--untracked-files=no"):
         return (
             "not done: the working tree has uncommitted changes; commit them first",
             "",
+            [],
         )
     prompt = prompt_for(root, point, revision, common, branch)
     argv = command(reviewer, prompt, root)
     if problem := too_long(reviewer, max(argv, key=len)):
-        return problem, ""
+        return problem, "", []
     workspace_context = (
         tempfile.TemporaryDirectory(prefix="hard-eng-challenge-")
         if reviewer == "agy"
@@ -659,24 +661,27 @@ def review(
                 every=WATCH_SECONDS,
             )
     except FileNotFoundError:
-        return f"not done: {reviewer} is not installed", ""
+        return f"not done: {reviewer} is not installed", "", []
     except subprocess.TimeoutExpired:
         result = None
     used = time.monotonic() - started
     print(f"Review run by {reviewer}: elapsed {used:.0f}s of {TIMEOUT_SECONDS}s")
     if git_text(root, "rev-parse", "HEAD") != revision:
-        return f"not done: HEAD moved from {revision} during the review", (
-            result.stdout if result else ""
+        return (
+            f"not done: HEAD moved from {revision} during the review",
+            result.stdout if result else "",
+            [],
         )
     if result is None:
-        return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
+        return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", "", []
     if result.returncode != 0 or quiet.stopped:
         last = result.stderr.strip().rpartition("\n")[2]
         reason = quiet.reason() or last or "no error output"
-        return f"not done: {reviewer} exited {result.returncode}: {reason}", ""
-    return checked_verdict(
-        root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout
-    ), result.stdout
+        return f"not done: {reviewer} exited {result.returncode}: {reason}", "", []
+    outcome, closing = checked_verdict(
+        root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout, common
+    )
+    return outcome, result.stdout, closing
 
 
 def covered_point(
@@ -740,6 +745,7 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     candidates = (*reviewers_for(current, root, common), current)
     reviewer = candidates[0]
     fresh = ""
+    closing: list[str] = []
     revision = git_text(root, "rev-parse", "HEAD")
     start, covers = covered_point(root, base, revision, common)
     if base is not None and covers is None:
@@ -752,7 +758,9 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         outcome, output = "", ""
         for candidate in candidates:
             reviewer = candidate
-            outcome, output = review(root, candidate, start, revision, common, covers)
+            outcome, output, closing = review(
+                root, candidate, start, revision, common, covers
+            )
             if not unavailable(outcome, candidate):
                 if candidate == current:
                     fresh = "; ".join(reasons)
@@ -764,7 +772,13 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
     code = save(
-        root, (revision, covers), reviewer, (outcome, output), fresh, common=common
+        root,
+        (revision, covers),
+        reviewer,
+        (outcome, output),
+        fresh,
+        common=common,
+        closing=closing,
     )
     if not outcome.startswith("not done"):
         from ship_status import record_step
@@ -781,15 +795,21 @@ def save(
     fresh: str = "",
     via: str = "",
     common: Path | None = None,
+    *,
+    closing: list[str] | None = None,
 ) -> int:
     from challenge_bundle import review_closing
     from challenge_tree import join_verdict, review_cover, tree_field
 
     revision, covers = reviewed
     outcome, output = result
-    done = not outcome.startswith("not done")
     common = common or common_dir(root)
-    closing = review_closing(root, reviewed, common) if done else []
+    if closing is None:
+        closing = (
+            []
+            if outcome.startswith("not done")
+            else review_closing(root, reviewed, common)
+        )
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
