@@ -494,6 +494,14 @@ def guard_payload(clone: Path) -> str:
     )
 
 
+def sibling_payload(clone: Path) -> str:
+    """The guard payload of a command in another worktree of the clone, which holds the same hooks."""
+    sibling = clone.parent / f"{clone.name}-sibling"
+    if not sibling.exists():
+        git(clone, "worktree", "add", "-q", "--detach", str(sibling), "HEAD")
+    return guard_payload(sibling)
+
+
 def push_lines(clone: Path) -> str:
     done = subprocess.run(
         ["git", "-C", str(clone), "rev-parse", "HEAD"],
@@ -522,6 +530,7 @@ ENTRIES = {
         keeps_marker=False,
     ),
     "guard": Entry((".hooks/polling.py",), guard_payload, False, ""),
+    "guard-sibling": Entry((".hooks/polling.py",), sibling_payload, False, ""),
 }
 
 
