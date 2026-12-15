@@ -622,7 +622,6 @@ def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
         challenge.checked_review(root, head, point=develop)
 
 
-
 def set_join_tips(root: Path, develop: str, main: str) -> None:
     git(root, "update-ref", "refs/remotes/origin/develop", develop)
     git(root, "update-ref", "refs/remotes/origin/main", main)
@@ -655,7 +654,6 @@ def test_a_modify_delete_resolution_keeps_its_review(tmp_path: Path) -> None:
         challenge.checked_review(root, head, point=develop)
 
 
-
 def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> None:
     root = project(tmp_path, base="develop")
     gates = root / "hard-eng.gates.json"
@@ -685,3 +683,26 @@ def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> N
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
     head = git(root, "rev-parse", "HEAD")
     assert challenge.checked_review(root, head, point=develop) is None
+
+
+def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
+    review_join: tuple[Path, str], completed_plan: str
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    git(root, "add", "app.py", "PLAN.md")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    main = git(root, "rev-parse", "origin/main")
+    git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    _, covers = challenge.covered_point(root, None, head)
+    assert covers == develop
+    record_challenge(root, head, covers)
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    policy = default_policy()
+    policy["base"] = "develop"
+    with pytest.raises(ValueError, match="does not cover the join's edits"):
+        push_text.enforce_push_challenge(
+            root, head, "refs/heads/join/main", policy, develop
+        )
