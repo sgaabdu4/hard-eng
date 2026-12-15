@@ -756,6 +756,18 @@ def test_a_new_same_cause_line_in_an_old_plan_needs_a_regression_row(
         order_problem(repository, regression_rule)
 
 
+def test_removing_the_regression_row_for_a_later_fix_is_refused(
+    repository: Path, regression_rule: str
+) -> None:
+    write(repository, NO_CAUSE_PLAN, fix_plan())
+    landed_fix = commit(repository, "land a new fix and its regression row")
+    order_problem(repository, regression_rule)
+    write(repository, NO_CAUSE_PLAN, fix_plan(""))
+    commit(repository, "remove the required regression row")
+    with pytest.raises(ValueError, match=f"{NO_CAUSE_PLAN}: .*Same cause line names a fix"):
+        order_problem(repository, landed_fix)
+
+
 def test_a_rust_test_in_the_fixed_file_may_land_before_the_fix(
     repository: Path,
 ) -> None:
