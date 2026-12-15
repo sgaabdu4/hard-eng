@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import subprocess
+from collections.abc import Collection
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -394,7 +395,7 @@ def revision_follows(revision: str, reference: str) -> bool:
     return revision != reference and ordered.returncode == 0
 
 
-def generated(subject: str, files: list[str]) -> bool:
+def generated(subject: str, files: Collection[str]) -> bool:
     """A commit that the update writes: the one that moves the release marker, or the repair."""
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
 

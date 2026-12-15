@@ -120,21 +120,25 @@ def _rules(root: Path, point: str) -> Rules:
 
 
 def _join(changes: list[Change], limit: int, rules: Rules) -> list[Group]:
-    from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
+    from update_pr import RECORD_SUBJECT, generated
+    from update_runner import UPDATE_SUBJECT
 
     groups: list[Group] = []
     for index, change in enumerate(changes):
         plans = sum(rules.plan(name) for name in change.files)
         plan_only = 0 < plans == len(change.files)
-        alone = change.sha in rules.barriers or 0 < plans < len(change.files)
+        update = (
+            generated(change.subject, change.files)
+            or change.subject.startswith(UPDATE_SUBJECT)
+            or change.subject == RECORD_SUBJECT
+        )
+        alone = change.sha in rules.barriers or 0 < plans < len(change.files) or update
         if (
             groups
             and len(groups) + len(changes) - index > limit
             and not alone
             and not groups[-1].alone
             and groups[-1].plan_only == plan_only
-            and change.subject != REPAIR_SUBJECT
-            and not change.subject.startswith(UPDATE_SUBJECT)
         ):
             groups[-1].changes.append(change)
         else:
