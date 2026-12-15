@@ -611,8 +611,7 @@ def verdict(
 ) -> str:
     if reason := timed or blocker(counted, ENTRIES[name].gates):
         return f"{name}: no verdict, {reason}"
-    if timing is None:
-        return f"{name}: no verdict, no CPU samples"
+    assert timing is not None
     low = lows(counted, "calls")
     fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
