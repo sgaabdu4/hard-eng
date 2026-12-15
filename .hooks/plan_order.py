@@ -41,7 +41,7 @@ MOCK_FORM = (
 )
 REWRITE = "rebuild the branch so that this commit comes first, then push it again"
 REGRESSION_ROW = "- [ ] Regression:"
-ROW_SEARCH = "-S" + REGRESSION_ROW
+CAUSE_FIELD = "Same cause:"
 REGRESSION_FORM = (
     f"that starts `{REGRESSION_ROW}` and names, each in backticks, the test as "
     "`<test path>::<test>` and each file that the fix changes"
@@ -109,6 +109,12 @@ def _commit(chunk: str) -> Commit:
 
 def read_history(root: Path, point: str, paths: set[str]) -> list[Commit]:
     """The branch's commits, oldest first, with what each did to these paths."""
+    return _path_history(root, f"{point}..HEAD", paths)
+
+
+def _path_history(
+    root: Path, revision: str, paths: set[str], *options: str
+) -> list[Commit]:
     done = subprocess.run(
         [
             "git",
@@ -123,7 +129,8 @@ def read_history(root: Path, point: str, paths: set[str]) -> list[Commit]:
             "--raw",
             "-p",
             "-U0",
-            f"{point}..HEAD",
+            *options,
+            revision,
             "--",
             *(f":(literal){name}" for name in sorted(paths)),
         ],
@@ -177,7 +184,6 @@ class Branch:
     def __init__(self, root: Path, point: str, commits: list[Commit]) -> None:
         self.root, self.point, self.commits = root, point, commits
         self.updated: list[datetime | None] = []
-        self.rule: list[datetime | None] = []
         self.held: dict[str, list[str]] = {}
 
     def lines_before(self, name: str, stop: int) -> list[str]:
@@ -554,9 +560,9 @@ def _screen_files(commit: Commit, patterns: list[str]) -> bool:
 def same_cause(sections: dict[str, str]) -> str:
     return next(
         (
-            line.removeprefix("Same cause:").strip()
+            line.removeprefix(CAUSE_FIELD).strip()
             for line in sections.get("Repository context", "").splitlines()
-            if line.startswith("Same cause:")
+            if line.startswith(CAUSE_FIELD)
         ),
         "N/A",
     )
@@ -636,76 +642,73 @@ def _late_regression(
     )
 
 
-def _rule_date(root: Path) -> datetime | None:
-    """When the Regression rule reached this checkout: the oldest commit that added its row form."""
-    done = subprocess.run(
-        ["git", "log", "--format=%cI", ROW_SEARCH, "--", RULE_FILE],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+def changed_cause(touch: Touch) -> str | None:
+    before = [line[1:] for line in touch.patch if line.startswith("-" + CAUSE_FIELD)]
+    after = [line for line in touch.added if line.startswith(CAUSE_FIELD)]
+    if before == after:
+        return None
+    return next(iter(after), "").removeprefix(CAUSE_FIELD).strip()
+
+
+def _regression_history(
+    root: Path, plans: set[str]
+) -> tuple[datetime | None, dict[str, tuple[Commit, str]]]:
+    row_pattern = REGRESSION_ROW.replace("[", r"\[").replace("]", r"\]")
+    history = _path_history(
+        root,
+        "HEAD",
+        plans | {RULE_FILE},
+        "--format=%x01%H %aI %cI",
+        f"-G(^{CAUSE_FIELD}|{row_pattern})",
     )
-    dates = done.stdout.split()
-    return datetime.fromisoformat(dates[-1]) if dates else None
+    rule = None
+    causes: dict[str, tuple[Commit, str]] = {}
+    for change in history:
+        if rule is None and (hook := change.files.get(RULE_FILE)) is not None:
+            if any(REGRESSION_ROW in line for line in hook.added):
+                rule = datetime.fromisoformat(change.date.split()[1])
+        for plan in change.files.keys() & plans:
+            if (cause := changed_cause(change.files[plan])) is not None:
+                causes[plan] = (change, cause)
+    return rule, causes
 
 
-def _same_cause_unchanged(branch: Branch, plan: str, reference: str) -> bool:
-    from change_size import held_text
-
-    before = held_text(branch.root, reference, plan)
-    if before is None:
-        return False
-    after = (branch.root / plan).read_text()
-    try:
-        return same_cause(plan_sections(before, allow_placeholders=True)) == same_cause(
-            plan_sections(after, allow_placeholders=True)
+def old_fix_plans(branch: Branch, plans: set[str]) -> set[str]:
+    if not plans:
+        return set()
+    first = {
+        plan: c.sha if c.files[plan].status == "A" else ""
+        for c in reversed(branch.commits)
+        for plan in c.files.keys() & plans
+    }
+    if not first:
+        return set()
+    rule, causes = _regression_history(branch.root, set(first))
+    if rule is None:
+        return set()
+    on_branch = {c.sha for c in branch.commits}
+    return {
+        plan
+        for plan, (written, cause) in causes.items()
+        if datetime.fromisoformat(written.date.split()[0]) < rule
+        and (written.sha not in on_branch or written.sha == first[plan])
+        and cause
+        == same_cause(
+            plan_sections((branch.root / plan).read_text(), allow_placeholders=True)
         )
-    except (ValueError, KeyError):
-        return False
-
-
-def _older_than_rule(branch: Branch, plan: str) -> bool:
-    first = next((c for c in branch.commits if plan in c.files), None)
-    if first is None:
-        return False
-    if not branch.rule:
-        branch.rule.append(_rule_date(branch.root))
-    if (rule := branch.rule[0]) is None:
-        return False
-    written, reference = first.date, first.sha
-    if first.files[plan].status != "A":
-        reference = branch.point
-        dated = subprocess.run(
-            [
-                "git",
-                "log",
-                "--reverse",
-                "--no-renames",
-                "--diff-filter=A",
-                "--format=%aI",
-                reference,
-                "--",
-                f":(literal){plan}",
-            ],
-            cwd=branch.root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        written = next(iter(dated.stdout.splitlines()), "")
-    return (
-        bool(written)
-        and datetime.fromisoformat(written) < rule
-        and _same_cause_unchanged(branch, plan, reference)
-    )
+    }
 
 
 def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list[str]:
     """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged."""
     problems: list[str] = []
+    missing = {
+        plan for plan, rows in fixes.items() if not rows or not all(f for _, f in rows)
+    }
+    exempt = old_fix_plans(branch, missing)
     for plan, rows in fixes.items():
-        if not rows or not all(files for _, files in rows):
-            if not _older_than_rule(branch, plan):
+        if plan in missing:
+            if plan not in exempt:
                 problems.append(
                     f"{plan}: the Same cause line names a fix, so it needs an "
                     f"acceptance row {REGRESSION_FORM}; the test fails before the "

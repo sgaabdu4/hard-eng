@@ -764,7 +764,9 @@ def test_removing_the_regression_row_for_a_later_fix_is_refused(
     order_problem(repository, regression_rule)
     write(repository, NO_CAUSE_PLAN, fix_plan(""))
     commit(repository, "remove the required regression row")
-    with pytest.raises(ValueError, match=f"{NO_CAUSE_PLAN}: .*Same cause line names a fix"):
+    with pytest.raises(
+        ValueError, match=f"{NO_CAUSE_PLAN}: .*Same cause line names a fix"
+    ):
         order_problem(repository, landed_fix)
 
 
@@ -794,13 +796,13 @@ def test_the_rule_date_is_read_once_for_all_fix_plans(
     write(repository, "features/other/PLAN.md", fix_plan(""))
     commit(repository, "two fix plans")
     reads: list[Path] = []
-    real = plan_order._rule_date
+    real = plan_order._regression_history
 
-    def counted(root: Path) -> object:
+    def counted(root: Path, paths: set[str]) -> object:
         reads.append(root)
-        return real(root)
+        return real(root, paths)
 
-    monkeypatch.setattr(plan_order, "_rule_date", counted)
+    monkeypatch.setattr(plan_order, "_regression_history", counted)
     with pytest.raises(ValueError, match="features/other/PLAN.md"):
         order_problem(repository, base)
     assert len(reads) == 1
