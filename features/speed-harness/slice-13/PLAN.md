@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Draft
+Status: Ready
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -35,16 +35,15 @@ The ticket found indirect sends in two installed projects and attributed no draf
 ## Repository context
 
 Owners: [prepare_command](../../../.hooks/gate_runner.py) invokes [semgrep_options](../../../.hooks/hot_paths.py) for the security gate. That path loads the candidate alongside the performance pack and uses the same generated-file rewrite. [scan_findings](../../../.hooks/scan_findings.py) reports the file, line, rule ID, and diagnostic. [requirement_registry](../../../.hooks/requirement_registry.py) reads `Proof:` lines and requires a registered proof for a checked HE rule.
-Same cause: Both proof passes classified every installed reference as a possible test. The registry now removes Hard Eng references from installed proof analysis after the independent reference validation. The public test lookup still handles every registered requirement.
+Same cause: Both proof passes classified every installed reference as a possible test. The registry now removes Hard Eng references from installed proof analysis after the independent reference validation. The public test lookup still handles every registered requirement. SessionStart now filters non-input Markdown and YAML names before the shared file listing constructs paths or checks file types.
 Single source: [requirements.md](../../../.agents/skills/he/references/requirements.md#he-send-limit) owns HE-SEND-LIMIT. [send-limit.yaml](../../../.agents/skills/he/semgrep/send-limit.yaml) owns matching and the diagnostic.
 
 [scaffold_files](../../../.hooks/update.py) includes the pack in the release and [changed_gate_keys](../../../.hooks/update_gates.py) marks security as affected. [update-pr](../../../.hooks/update_pr.py) runs the candidate release's `adopt --update` before publishing. Explicit debt adoption measures the rule and records old findings. Local check and pre-push leave that debt to CI. [debt_update](../../../.hooks/debt_update.py) rescans in CI to verify the record. Under HE-DEBT-SHRINK-ONLY, existing findings become debt during adoption, fixes shrink the record, and a new finding beyond that record fails.
 
 ## Decisions + authorization
 
-Handoff: Clarification
-Blockers: SessionStart exceeded the CPU control band twice and its repeat had 149 more calls than base within 230 calls of noise. The profiler traced stable added work to the file-length input scan. The coordinator asked to stop on a count increase. Does this slice first need a repair at that scan's owner?
-Authority: The coordinator reopened the slice and authorized fixing the registry overhead at its owner. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
+Blockers: None
+Authority: The coordinator authorized fixing registry and SessionStart overhead at their owners. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
 
 ## Acceptance + steps
 
@@ -55,7 +54,10 @@ Authority: The coordinator reopened the slice and authorized fixing the registry
 - [x] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
 - [x] Logic: Register HE-SEND-LIMIT with its check proof, select it in the existing CI security scan, and leave ordinary local checks and hooks free of the rule. → `tests/test_send_limits.py::test_send_limit_is_a_registered_check` and `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan`.
 - [x] Logic: Record existing findings through `adopt --update`. In CI, `judge_update` accepts the exact record, refuses a new finding, and verifies a smaller record after a fix. Local scans preserve unobserved send-limit debt. → `tests/test_send_limits.py::test_update_records_send_limit_debt_and_ci_verifies_exact_findings` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
+- [x] Logic: Filter irrelevant startup inputs before opening, building paths or checking file types. Keep source length, exact exception and config validation. → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`.
 - [ ] Logic: Measure every hook entry after the registry repair. Run two clean forced security scans per side in CI mode and record any retries. → N/A — native hook and CI timing evidence.
+
+The seeded controls cover an unrelated SDK with the same method and a stable message ID. They also cover an interactive worker, a fetch listener, an unregistered handler, config-linked code, indirect sends, and the declined push and generic messaging calls. Guard cases cover an awaited predicate that returns, throws, continues a loop or wraps the send. A bare read, a post-send read and an in-memory lookup still leave a finding.
 
 ## Baseline + execution
 
@@ -76,7 +78,7 @@ N/A — the check reports terminal diagnostics and changes no screen.
 ## Verification
 
 Result: Pending
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The sealed installed CI timing below used two clean forced runs per side. Stop, pre-push and both guard paths passed the count and CPU limits. SessionStart exceeded its CPU band twice. Its repeat also had a higher raw minimum call count, within the benchmark's noise allowance.
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1. Stop, pre-push and both guard paths passed the count and CPU limits. SessionStart exceeded its CPU band twice. Its repeat also had a higher raw minimum call count, within the benchmark's noise allowance. The rerun after the SessionStart repair is pending.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.

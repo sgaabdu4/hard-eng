@@ -48,10 +48,29 @@ NEAR_MISSES = {
     "interactive": "export default { async fetch() {\n"
     + SEND
     + "\n}, scheduled() {} };\n",
+    "interactive-listener": SCHEDULERS["listener"]
+    .replace('"queue"', '"fetch"')
+    .replace("BODY", SEND),
+    "unregistered-handler": SCHEDULERS["cron-named"]
+    .replace("BODY", SEND)
+    .replace(", run);", ", anotherHandler);")
+    + "async function anotherHandler() {}\n",
     "config-only": "export async function run() {\n" + SEND + "\n}\n",
     "indirect": SCHEDULERS["cron"].replace("BODY", 'await sendDigest("Ready");'),
     "stored-count-helper": SCHEDULERS["cron"].replace(
         "BODY", "if (await overLimit()) return;\n" + SEND
+    ),
+    "stored-count-throw": SCHEDULERS["cron"].replace(
+        "BODY", 'if (await overLimit()) throw new Error("Limit");\n' + SEND
+    ),
+    "stored-count-continue": SCHEDULERS["queue"].replace(
+        "BODY",
+        "for (const job of jobs) {\nif (await overLimit(job)) continue;\n"
+        + SEND
+        + "\n}",
+    ),
+    "stored-count-conditional-send": SCHEDULERS["cron"].replace(
+        "BODY", "if (!(await overLimit())) {\n" + SEND + "\n}"
     ),
 }
 SDK_BINDINGS = {
@@ -137,6 +156,12 @@ def send_limit_report(root: Path) -> Path:
             )
         for name, scheduler in NEAR_MISSES.items():
             source(root / f"{name}.{suffix}", APPWRITE + scheduler, False)
+        source(
+            root / f"unrelated-sdk.{suffix}",
+            APPWRITE.replace('"node-appwrite"', '"some-messaging-sdk"')
+            + forms["cron"].replace("BODY", SEND),
+            False,
+        )
         mixed = (
             "export default { async scheduled() {\n"
             + SEND
