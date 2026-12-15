@@ -96,6 +96,58 @@ def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     return str(tmp_path / "runner/hard-eng-tools/uv-cache")
 
 
+@pytest.mark.parametrize(
+    ("settings", "writable", "uses_shared_cache"),
+    [
+        ({"CODEX_SANDBOX": "seatbelt"}, False, True),
+        ({"CODEX_SANDBOX": "seatbelt"}, True, False),
+        ({"CODEX_SANDBOX": "seatbelt", "UV_CACHE_DIR": "chosen-cache"}, False, False),
+        ({"CODEX_SANDBOX": "seatbelt", "CI": "true"}, False, False),
+        ({}, False, False),
+    ],
+)
+def test_check_selects_a_writable_uv_cache_for_codex(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, str],
+    writable: bool,
+    uses_shared_cache: bool,
+) -> None:
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    scanner = _configure_scanner_cache(tmp_path, monkeypatch)
+    normal = tmp_path / "normal-cache"
+    archive = normal / "archive-v0" / "wheel"
+    artifact = "yaml/__init__.py"
+    (archive / artifact).parent.mkdir(parents=True)
+    (archive / artifact).write_text("cached package")
+    monkeypatch.delenv("CODEX_SANDBOX", raising=False)
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+
+    def cache_dir(_command: list[str], **_options: object) -> str:
+        return str(normal)
+
+    def can_write(_path: Path, _mode: int) -> bool:
+        return writable
+
+    monkeypatch.setattr(subprocess, "check_output", cache_dir)
+    monkeypatch.setattr(os, "access", can_write)
+
+    tool_setup.ensure_python_runtime()
+
+    selected = os.environ.get("UV_CACHE_DIR")
+    if uses_shared_cache:
+        assert selected is not None
+        cache = Path(selected)
+        assert cache.parent == Path(scanner).with_name("sandbox-uv-cache")
+        cached = cache / archive.relative_to(normal)
+        assert cached.is_symlink()
+        assert (cached / artifact).read_text() == "cached package"
+        assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
+    else:
+        assert selected == settings.get("UV_CACHE_DIR")
+
+
 def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
