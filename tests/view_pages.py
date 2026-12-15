@@ -159,6 +159,7 @@ GENERATED_CLEAR_CASES = {
     "padded-clipped-note": 'p{position:relative;overflow:hidden;padding-bottom:30px}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "clipped-paint": '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "paint-containment": '.bar{contain:paint}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "calculated-inset": 'main{height:943px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(calc(50% + 10px) 0 0)}',
     "invisible-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
     "ancestor-clip": '.bar{clip-path:inset(0)}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "centred-paint": 'p{width:600px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;width:120px;margin-inline:auto;height:24px;background:#fff}',
@@ -249,6 +250,19 @@ PERMANENT_PAINT_PAGES = {
         height=906,
         style=".bar{background:none;box-sizing:border-box;border-top:8px solid #222}",
     ),
+    "toast-in-transparent-footer": bar_page(
+        806,
+        style=".bar{height:100px;background:none}.bar span,.toolbar{position:absolute;inset-inline:0;background:#fff}.bar span{top:5px;height:24px}.toolbar{bottom:0;height:50px}",
+    ).replace("<span>Menu", "<div class=toolbar></div><span>Saved"),
+    "visible-tray-in-hidden-footer": bar_page(
+        856,
+        height=940,
+        style=".bar{visibility:hidden}.bar span{visibility:visible;position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}",
+    ),
+    "anchored-fragment": bar_page(
+        856,
+        style='html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}.status{position:absolute;top:800px;left:0;line-height:25px}',
+    ).replace("activity</p>", "activity<span class=status>Saved<br>Waiting</span></p>"),
 }
 
 
