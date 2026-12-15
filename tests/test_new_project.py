@@ -446,7 +446,7 @@ def test_nextjs_scaffold_installs_nothing_before_the_age_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ran = created(tmp_path, monkeypatch, "nextjs", {"package.json": "{}"})
-    assert Path(ran[1][0]).name == "create-next-app"
+    assert Path(ran[1][1]).name == "create-next-app"
     assert "--skip-install" in ran[1]
     assert ran[2] == UPGRADE
 

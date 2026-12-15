@@ -69,6 +69,7 @@ TEMPLATE_COMMENT = re.compile(r"^[ \t]*//.*\n", re.MULTILINE)
 ANY_CONSTRAINT = re.compile(r"^(  ([a-z0-9_]+)): any$", re.MULTILINE)
 SDK_CONSTRAINT = re.compile(r"^  sdk: (\S+)$", re.MULTILINE)
 GENERATED = {"opennext": [["bun", "run", "cf-typegen"]]}
+BUN_RELEASE = re.compile(r"(\d+)\.(\d+)\.\d+")
 EMPTY_REPOSITORY = (
     "No supported project manifest found. New project: ask the user which type to create "
     "(Python, Flutter, Next.js, OpenNext on Cloudflare or React + Vite) unless their request says. "
@@ -146,8 +147,13 @@ def bun_launcher(root: Path) -> tuple[str, str]:
     if executable is None:
         raise FileNotFoundError("bun")
     launcher = str(Path(executable).absolute())
-    version = subprocess.check_output([launcher, "--version"], cwd=root, text=True)
-    return launcher, version.strip()
+    version = subprocess.check_output(
+        [launcher, "--version"], cwd=root, text=True
+    ).strip()
+    release = BUN_RELEASE.fullmatch(version)
+    if release is None or (int(release[1]), int(release[2])) < (1, 3):
+        raise ValueError(f"Web setup needs Bun 1.3.0 or later. Found Bun {version}.")
+    return launcher, version
 
 
 def scaffold_web(root: Path, command: list[str]) -> None:
@@ -176,7 +182,11 @@ def scaffold_web(root: Path, command: list[str]) -> None:
             )
             shim.chmod(0o755)
             env["PATH"] = os.pathsep.join((str(workspace), path))
-        run(root, [str(workspace / "node_modules/.bin" / name), *arguments], env=env)
+        run(
+            root,
+            [launcher, str(workspace / "node_modules/.bin" / name), *arguments],
+            env=env,
+        )
     (root / "bunfig.toml").write_text(config)
 
 
