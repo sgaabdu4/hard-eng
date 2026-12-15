@@ -598,6 +598,7 @@ def _cited_excerpts(
     limit: int,
     *,
     join: bool,
+    binary_paths: set[str],
 ) -> str:
     if not places or limit <= 200:
         return ""
@@ -605,7 +606,7 @@ def _cited_excerpts(
     for path, number in places:
         by_file.setdefault(path, []).append(number)
     stats = _chosen_diff(root, revision, tuple(by_file), "--numstat") if join else ""
-    binary = {
+    binary = binary_paths | {
         entry.split("\t", 2)[2]
         for entry in stats.split("\0")
         if entry.startswith("-\t-\t")
@@ -615,7 +616,8 @@ def _cited_excerpts(
     except subprocess.CalledProcessError:
         return ""
     blocks = [
-        f"--- {path} (binary file at {revision[:12]}) ---" for path in sorted(binary)
+        f"--- {path} (binary file at {revision[:12]}) ---"
+        for path in sorted(by_file.keys() & binary)
     ]
     for path, numbers in by_file.items():
         if path not in blobs:
@@ -653,6 +655,7 @@ def closing_bundle(
     cited_files = {path for path, _ in places}
     sections: list[str] = []
     used = 0
+    binary_paths: set[str] = set()
 
     raw = (
         ""
@@ -677,6 +680,14 @@ def closing_bundle(
         used += len(part.encode()) + 2
     if raw.strip():
         _, chunks = diff_sections(raw)
+        binary_paths = {
+            name
+            for name, body in chunks
+            if any(
+                line.startswith("Binary files ") or line == "GIT binary patch"
+                for line in body.splitlines()
+            )
+        }
         kept = [
             body
             for name, body in chunks
@@ -698,6 +709,7 @@ def closing_bundle(
         places,
         min(CLOSING_EXCERPT_BYTES, max(0, budget - used)),
         join=patches is not None,
+        binary_paths=binary_paths,
     ):
         sections.append(excerpt_part)
     return "\n\n".join(sections)

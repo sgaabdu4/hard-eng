@@ -288,7 +288,9 @@ def test_a_newer_findings_review_of_the_same_tree_stops_the_carry(
     git(branch, "commit", "-q", "--amend", "-m", "the same tree, new words")
     amended = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (amended, point), "codex", ("findings", "VERDICT: findings"))
+    challenge.save(
+        branch, (amended, point), "codex", ("findings", "VERDICT: findings"), closing=[]
+    )
     head = squash(branch)
     _, shown = asked(branch, monkeypatch, capsys)
     assert not push_text._has_clean_challenge(branch, head, point)

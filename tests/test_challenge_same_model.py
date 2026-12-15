@@ -82,7 +82,9 @@ def test_a_same_model_review_does_not_carry_across_a_hard_eng_update(
     old = same_model_review(branch, tmp_path, monkeypatch)
     if not once:
         point = git(branch, "merge-base", "HEAD", "main")
-        challenge.save(branch, (old, point), "codex", ("clean", "VERDICT: clean"))
+        challenge.save(
+            branch, (old, point), "codex", ("clean", "VERDICT: clean"), closing=[]
+        )
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     monkeypatch.setattr(update, "release_installed", installs_all_but_the_project_skill)
     moved(branch, {".hooks/tool.py": "x = 1\n"})
@@ -226,7 +228,12 @@ def same_model_findings(branch: Path) -> tuple[str, str]:
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
     challenge.save(
-        branch, (head, point), "claude", ("findings", FINDINGS), "codex exited 1: quota"
+        branch,
+        (head, point),
+        "claude",
+        ("findings", FINDINGS),
+        "codex exited 1: quota",
+        closing=[],
     )
     return head, point
 
@@ -264,7 +271,7 @@ def test_a_review_by_another_agent_of_a_big_change_is_still_an_earlier_review(
     big(branch)
     first = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (first, point), "codex", ("findings", FINDINGS))
+    challenge.save(branch, (first, point), "codex", ("findings", FINDINGS), closing=[])
     (branch / "extra.py").write_text("value = 5\n")
     second = commit(branch, "fix")
     assert [found[0] for found in challenge.earlier_reviews(branch, second)] == [first]

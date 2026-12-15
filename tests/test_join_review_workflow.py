@@ -9,6 +9,7 @@ import challenge_host
 import push_text
 import pytest
 from conftest import commit, default_policy, fake_cli, git, record_challenge
+from test_challenge_closing_scope import save_checked_review
 from test_challenge_host import CODEX, session
 from test_gate_speed import counted_git, started
 from test_push_check import project
@@ -184,14 +185,21 @@ def test_a_required_conflict_review_is_reusable(
         if next_round == "guidance"
         else ("clean", "VERDICT: clean")
     )
-    challenge.save(root, (old, cover), "codex", first, "other reviewer unavailable")
+    challenge.save(
+        root, (old, cover), "codex", first, "other reviewer unavailable", closing=[]
+    )
     if next_round == "guidance":
         (root / "extra.py").write_text("extra = 2\n")
         git(root, "commit", "-qa", "--amend", "--no-edit")
         head = git(root, "rev-parse", "HEAD")
         _, cover = challenge.covered_point(root, None, head)
         challenge.save(
-            root, (head, cover), "codex", first, "other reviewer unavailable"
+            root,
+            (head, cover),
+            "codex",
+            first,
+            "other reviewer unavailable",
+            closing=[],
         )
         assert (
             "This change has had 2 review rounds with findings."
@@ -374,7 +382,7 @@ def test_a_closing_join_round_omits_carried_changes(
     assert "+fixed = True" in prompt
     assert "newly_carried" not in prompt
     _, scope = challenge.covered_point(root, None, head)
-    challenge.save(root, (head, scope), "codex", ("clean", "VERDICT: clean"))
+    save_checked_review(root, (head, scope), "VERDICT: clean")
     assert (
         '"closing": "yes"'
         in challenge.store(root, head).with_suffix(".json").read_text()

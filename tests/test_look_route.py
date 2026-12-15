@@ -45,7 +45,7 @@ def test_a_class_swap_on_old_pages_goes_through_look_challenge_and_ship_ready(
     for image in images:
         assert f"{image.name} has measure findings that are old" in shown
     point = git(root, "merge-base", "HEAD", "origin/main")
-    challenge.save(root, (fixture.head, point), "codex", ("clean", REVIEW))
+    challenge.save(root, (fixture.head, point), "codex", ("clean", REVIEW), closing=[])
     code, text = asked(root, monkeypatch, capsys)
     assert code == 0 and "look" not in text.lower()
     ready(root, fixture)

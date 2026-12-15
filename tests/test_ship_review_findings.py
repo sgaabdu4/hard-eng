@@ -343,7 +343,7 @@ def refused_then_answers_nothing(
         challenge.challenge(branch, None, None)
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("findings", PLAN_LINE))
+    challenge.save(branch, (head, point), "codex", ("findings", PLAN_LINE), closing=[])
     with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
         challenge.shipping_note(branch, head)
 
