@@ -782,21 +782,31 @@ def _run_group(
 
 
 def _red_key(root: Path, item: Target) -> str:
-    """Names one red result: the pre-fix tree, the test, its file and every test input laid over that tree; empty when git cannot say."""
+    """Names one red result of a python test: the pre-fix tree, the fix, the test, and the path, mode and blob of every test input laid over that tree; empty when git cannot say or an input links out of the checkout."""
+    if item.group.get("language") != "python":
+        return ""
     tree = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
     _, changed, tracked = _overlay_plan(root, item.pre_fix, [item])
     files = sorted({item.path, *(r for s, r in changed if s != "D"), *tracked})
     files = [rel for rel in files if (root / rel).is_file()]
+    inside = root.resolve()
+    if not all((root / rel).resolve().is_relative_to(inside) for rel in files):
+        return ""
     blobs = _git(root, "hash-object", "--", *files)
     if tree.returncode or blobs.returncode:
         return ""
+    held = [
+        f"{rel}:{(root / rel).stat().st_mode & 0o111}:{blob}"
+        for rel, blob in zip(files, blobs.stdout.split(), strict=True)
+    ]
     gone = [rel for status, rel in changed if status == "D"]
     parts = [
         tree.stdout.strip(),
-        f"{item.path}::{item.name}",
+        item.fix_sha,
+        f"{item.path}::{item.node}",
         item.group["path"],
         " ".join(item.gate["command"]),
-        *blobs.stdout.split(),
+        *held,
         *gone,
     ]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
@@ -855,9 +865,8 @@ def regression_red_problems(
     problems: list[str] = []
     proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
-        pending = [
-            (i, k) for i in items if not (k := _red_key(root, i)) or k not in known
-        ]
+        keyed = [(i, _red_key(root, i) if left else "") for i in items]
+        pending = [(i, k) for i, k in keyed if not k or k not in known]
         if not pending:
             continue
         found = _run_group(root, pre_fix, [i for i, _ in pending], timeout)

@@ -269,7 +269,8 @@ def test_a_test_input_that_links_out_of_the_checkout_gets_no_proof(
 def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    base, replayed, _item = prove_a_row_once(repository, monkeypatch)
+    base, replayed, item = prove_a_row_once(repository, monkeypatch)
+    monkeypatch.setattr(regression_red, "_targets", lambda *_args, **_kw: [item])
     groups = [_python_group()]
     regression_red.regression_red_problems(repository, base, groups)
     regression_red.regression_red_problems(repository, base, groups)

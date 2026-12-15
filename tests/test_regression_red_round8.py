@@ -19,7 +19,6 @@ def test_r8_shard_membership_and_per_row_exclusions(
     import plan_order
     import regression_red
     import shards
-    from gate_times import gate_store
     from project_files import keeping
     from test_regression_red import _write_py_report
 
@@ -104,7 +103,6 @@ def test_r8_shard_membership_and_per_row_exclusions(
             return []
 
         monkeypatch.setattr(regression_red, "_run_group", capture_groups)
-        (gate_store(repository) / regression_red.RECORD).unlink()
         regression_red.regression_red_problems(repository, base, [_python_group(".")])
         assert len(groups_seen) == 2
 
