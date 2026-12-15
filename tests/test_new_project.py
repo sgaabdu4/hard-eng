@@ -3,16 +3,23 @@
 import json
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import doc_checks
 import pytest
 from conftest import git
+from tool_setup import RELEASE_AGE_SECONDS
 
 import new_project
 
 UPGRADE = ["bun", "update", "--latest", "--exact", "--minimum-release-age=172800"]
+WEB_SCAFFOLD_FILES = {
+    "vite": {"package.json": "{}", ".oxlintrc.json": ""},
+    "nextjs": {"package.json": "{}"},
+    "opennext": {"package.json": "{}", "eslint.config.mjs": ""},
+}
 
 
 def test_new_project_refuses_a_repository_that_holds_files(tmp_path: Path) -> None:
@@ -59,7 +66,9 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
     }
     ran: list[list[str]] = []
 
-    def run(root: Path, command: list[str]) -> None:
+    def run(
+        root: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
         ran.append(command)
         if command == new_project.SCAFFOLDS["vite"]:
             (root / "package.json").write_text(json.dumps(scaffold))
@@ -116,7 +125,7 @@ def created(
     stack: str,
     files: dict[str, str],
     existing: Mapping[str, str | bytes] | None = None,
-    inside: Callable[[Path], None] | None = None,
+    inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -124,11 +133,13 @@ def created(
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
 
-    def run(target: Path, command: list[str]) -> None:
+    def run(
+        target: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
         ran.append(command)
         if command == new_project.SCAFFOLDS[stack]:
             if inside is not None:
-                inside(target)
+                inside(target, env)
             for name, text in files.items():
                 (target / name).parent.mkdir(parents=True, exist_ok=True)
                 (target / name).write_text(text)
@@ -136,6 +147,22 @@ def created(
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
     return ran
+
+
+@pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
+def test_web_scaffold_reads_the_release_age_before_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
+) -> None:
+    def install(target: Path, env: Mapping[str, str] | None) -> None:
+        assert not (target / "bunfig.toml").exists()
+        assert env is not None and "XDG_CONFIG_HOME" in env
+        config = Path(env["XDG_CONFIG_HOME"]) / ".bunfig.toml"
+        assert config.is_absolute()
+        assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
+            RELEASE_AGE_SECONDS
+        )
+
+    created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install)
 
 
 def test_opennext_upgrades_next_like_every_other_package(
@@ -230,7 +257,7 @@ def test_kept_files_wait_in_the_git_folder_during_the_scaffold(
 ) -> None:
     waiting: list[list[str]] = []
 
-    def look(target: Path) -> None:
+    def look(target: Path, _env: Mapping[str, str] | None) -> None:
         folder = target / ".git" / new_project.ASIDE
         waiting.append(sorted(path.name for path in folder.iterdir()))
 
