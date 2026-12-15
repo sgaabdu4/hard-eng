@@ -49,8 +49,9 @@ Authority: The coordinator reopened the slice and authorized fixing the registry
 - [x] Logic: Record two forced cold scans per side on Hard Eng and three installed trees. Keep the four target sets, timing spread, and findings comparable. → N/A — matched full-tree security scans below.
 - [x] Logic: Record the installed-tree finding counts and the forms left to review. → N/A — the installed-tree ticket and recorded counts give the review evidence.
 - [x] Logic: Limit installed proof analysis to project requirements and keep validating every referenced ID. → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`.
-- [ ] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
-- [ ] Logic: Select the rule in the existing CI security scan, preserve update debt, and leave local hooks free of the rule. → `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
+- [x] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
+- [x] Logic: Register HE-SEND-LIMIT with its check proof, select it in the existing CI security scan, and leave ordinary local checks and hooks free of the rule. → `tests/test_send_limits.py::test_send_limit_is_a_registered_check` and `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan`.
+- [x] Logic: Record existing findings through `adopt --update`. In CI, `judge_update` accepts the exact record, refuses a new finding, and verifies a smaller record after a fix. Local scans preserve unobserved send-limit debt. → `tests/test_send_limits.py::test_update_records_send_limit_debt_and_ci_verifies_exact_findings` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
 - [ ] Logic: Measure every hook entry after the registry repair. Run two clean forced security scans per side in CI mode and record any retries. → N/A — native hook and CI timing evidence.
 
 ## Baseline + execution
@@ -72,7 +73,7 @@ N/A — the check reports terminal diagnostics and changes no screen.
 ## Verification
 
 Result: Pending
-Evidence: The pinned Semgrep 1.187.0 scratch candidate found the exact 25 expected locations across 25 synthetic inputs with zero scan errors. The installed-proof test failed on both red cases and passed after the registry repair. Final hook and CI timings are pending.
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The sealed installed CI timing below used two clean forced runs per side. The final hook comparison is pending.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
@@ -147,9 +148,9 @@ The first pair of runs per side gave a raw wall-time difference of −68.968 s a
 
 ### Retired red tests
 
-The six tests in the slice's proposed `tests/test_send_limits.py` failed at their intended assertions in 149.91 s. The detector, those tests, and their fixtures have no role in the guidance-only outcome.
+The first six cases in `tests/test_send_limits.py` failed at their intended assertions in 149.91 s. The final rule-proof, routing, and debt tests replace these cases with exact location and record assertions.
 
-The retired CI-only selection test protected the local exclusion, pre-push exclusion, and JavaScript or TypeScript requirement on both CI services.
+The final selection test retains the rejected trial's local and pre-push exclusions and checks the JavaScript or TypeScript requirement on both CI services.
 
 | Retired test | Assertion line | Protection it provided |
 | --- | ---: | --- |
@@ -178,3 +179,14 @@ The per-function profile reproduced 941,454 calls on base and control and 941,50
 | Python `os` | `_Environ.__getitem__`, environment encoder | −1, −3 |
 
 The registry repair keeps the reference scan and copied-definition check. Installed projects only analyze their own requirement references for test coverage and enforcement. The red test captured unnecessary classification in an installed project with only Hard Eng rules and in a mixed project. The repaired run kept the mixed project test and rejected an unknown diagnostic reference.
+
+### Clean CI security timing
+
+The Hard Eng baseline hit the 600 s security-gate limit with the rule disabled. This happened with the default six workers and again with one worker. Sampling the default-worker core showed Semgrep pattern matching and OCaml garbage collection consuming the scan window. The fault predates the new rule.
+
+The matched timing used the existing JavaScript security gate from a sealed installed tree. The native runner validated CI mode and used an empty gate store for each sample. Both arms scanned the same 15 targets. All four runs completed without a retry, parse error, or finding. The head arms held exactly one additional rule.
+
+| Metric | Base samples (s) | Head samples (s) | Mean change (s) | Larger within-side spread (s) |
+| --- | --- | --- | ---: | ---: |
+| Gate wall | 97.410, 138.588 | 113.000, 130.312 | +3.657 | 41.178 |
+| Runner CPU | 12.640, 13.438 | 13.333, 13.885 | +0.570 | 0.798 |
