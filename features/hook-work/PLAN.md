@@ -234,7 +234,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] Logic: the plan has 0 errors when read as Ready with the Reviewer line set and Blockers None → N/A — a check, not a test: `plans.validate_plan` and `plan_coverage.form_errors` on a Ready copy of this plan that changes only Status, the Reviewer line and Blockers; the copy's result is under Verification
 - [x] Logic: each count, timing, Semgrep and check log names its commit and hooks tree in its own text, and each claim has a log → N/A — a record, not a test: the proof logs begin with the tool commit, the hooks tree and the base; the static and test logs begin with the commit, the hooks tree and the command and end with the exit code, except `final7/hook_work.log`, `final7/red-crash.log`, `final7/red-crash2.log` and `final7/after-crash-fix*.log`, which are plain pytest output whose commit the plan names beside them; the Semgrep log holds its command, configs and file list; claims with no saved log are dropped
 - [x] Logic: the limits of the guard entry and of the older cases are stated → N/A — a record, not a test: Risks + recovery states them
-- [x] Logic: an on-disk handover note is kept current → N/A — a record, not a test: `/Users/abid/hard-eng-wt/hook-work-1053-NOTES.md`, last step named in Verification
+- [x] Logic: an on-disk handover note is kept current → N/A — a record, not a test: a local handover note, kept outside the repo, last step named in Verification
 
 ## Baseline + execution
 
