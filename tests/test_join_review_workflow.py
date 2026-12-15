@@ -226,10 +226,25 @@ def test_explicit_base_follows_a_refreshed_join(
         challenge.checked_review(root, head)
 
 
+@pytest.mark.parametrize("signed", [False, True])
 def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
-    closing_join: tuple[Path, Path],
+    closing_join: tuple[Path, Path], tmp_path: Path, signed: bool
 ) -> None:
     root, app = closing_join
+    if signed:
+        key = tmp_path / "review-signing-key"
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True
+        )
+        allowed = tmp_path / "allowed-signers"
+        allowed.write_text(f"* {key.with_suffix('.pub').read_text()}")
+        git(root, "config", "gpg.format", "ssh")
+        git(root, "config", "gpg.ssh.allowedSignersFile", str(allowed))
+        git(root, "config", "user.signingkey", str(key))
+        git(root, "config", "commit.gpgsign", "true")
+        git(root, "config", "log.showSignature", "true")
+        git(root, "commit", "-q", "--amend", "--no-edit")
+        assert 'Good "git" signature' in git(root, "show", "--no-patch", "--format=%P")
     old = git(root, "rev-parse", "HEAD")
     _, scope = challenge.covered_point(root, None, old)
     record_challenge(root, old, scope)
