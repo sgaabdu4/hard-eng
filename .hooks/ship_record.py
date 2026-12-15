@@ -340,37 +340,13 @@ def join_review_scope(
     merged = _merge_tree(root, (point, tip))
     if merged is None:
         raise ValueError("Git could not compare the join's two inherited tips.")
-    conflicts = tuple(sorted({patch.path for patch in patches if patch.conflicted}))
-    ignored = _direct_conflicts_without_edits(root, head, point, merged.paths, patches)
-    return JoinComparison(merged.tree, tip, conflicts, ignored)
-
-
-def _direct_conflicts_without_edits(
-    root: Path, head: str, point: str, paths: tuple[str, ...], patches: list[MergePatch]
-) -> tuple[str, ...]:
-    if not paths:
-        return ()
-    touched = {patch.path for patch in patches}
-    diff = subprocess.run(
-        [
-            "git",
-            "--literal-pathspecs",
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            point,
-            head,
-            "--",
-            *paths,
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    remaining = touched.intersection(diff.split("\0"))
-    return tuple(sorted(set(paths) - remaining))
+    disputed = set(merged.paths)
+    conflicts = {
+        patch.path for patch in patches if patch.conflicted or patch.path in disputed
+    }
+    return JoinComparison(
+        merged.tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
+    )
 
 
 def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
