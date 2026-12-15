@@ -72,7 +72,7 @@ def run(
             return run_in_group(
                 command,
                 cwd=directory,
-                env=command_uv_env(command),
+                env=command_uv_env(command, directory=directory),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 timeout=remaining,

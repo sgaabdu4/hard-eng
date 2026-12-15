@@ -184,7 +184,7 @@ def solver_versions(directory: Path, args: list[str]) -> dict[str, str]:
     done = subprocess.run(
         command,
         cwd=directory,
-        env=command_uv_env(command, environment),
+        env=command_uv_env(command, environment, directory=directory),
         capture_output=True,
         text=True,
         check=False,

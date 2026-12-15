@@ -905,7 +905,7 @@ def python_interpreter(directory: Path, timeout: float) -> str:
         cwd=directory,
         text=True,
         timeout=timeout,
-        env=command_uv_env(command, environment),
+        env=command_uv_env(command, environment, directory=directory),
     ).strip()
 
 

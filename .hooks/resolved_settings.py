@@ -41,7 +41,7 @@ def printed(
     done = subprocess.run(
         [*prefix, "check", "--show-settings", *arguments],
         cwd=directory,
-        env=command_uv_env(prefix),
+        env=command_uv_env(prefix, directory=directory),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -61,7 +61,7 @@ def shown(
     done = subprocess.run(
         [*prefix, "check", "--show-files", *arguments],
         cwd=directory,
-        env=command_uv_env(prefix),
+        env=command_uv_env(prefix, directory=directory),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -259,7 +259,7 @@ def own_binary_hits(
     done = subprocess.run(
         [*prefix, "python", "-c", OWN_BINARY, "ruff"],
         cwd=directory,
-        env=command_uv_env(prefix),
+        env=command_uv_env(prefix, directory=directory),
         capture_output=True,
         text=True,
         timeout=timeout,

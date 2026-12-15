@@ -20,7 +20,7 @@ import yaml
 from ci_setup import configure_ci
 from conftest import SOURCE, WORKFLOW_TEMPLATE
 from gate_config import Gate, Group
-from project_files import SANDBOX_UV_CACHE
+from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS
 from test_setup import repository
 from test_swift import flutter_app, generated_workflow
 
@@ -60,101 +60,178 @@ def exported(workflow: str, runner: Path, preset: dict[str, str]) -> dict[str, s
     )
 
 
+def sandbox_gate_cache(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    home = root / ".hard-eng" / "sandbox-uv-cache"
+    cache = str(home / "uv")
+    monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
+    monkeypatch.setenv(SANDBOX_UV_TOOLS, str(home / "tools"))
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    return cache
+
+
 @pytest.mark.parametrize(
-    ("command", "uses_cache"),
+    ("command", "expected"),
     [
-        (["uv", "run", "pytest"], True),
-        (["poetry", "run", "uv", "run", "pytest"], True),
-        (["sh", "-c", "cd app && uv run pytest"], True),
-        (["sh", "-c", "cd app && exec uv run pytest"], True),
-        (["uvx", "--offline", "poetry@2.5.3", "run", "uv", "run", "pytest"], True),
-        (["sh", "-c", "echo uv"], False),
+        (["sh", "-c", 'tool=u; exec "${tool}v" cache dir'], "uv"),
+        (
+            ["sh", "-c", "uv cache dir && poetry --no-interaction run uv cache dir"],
+            "uv\nuv",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                'env UV_CACHE_DIR="$PWD/chosen" uvx poetry@2.5.3 run uv cache dir',
+            ],
+            "chosen",
+        ),
     ],
 )
-def test_sandbox_uv_gate_preserves_the_launcher(
-    command: list[str],
-    uses_cache: bool,
+def test_gate_children_keep_the_inherited_cache_and_local_overrides(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+    expected: str,
 ) -> None:
-    from sandbox_uv_cache import sandbox_uv_command
-
-    native_tools = tmp_path / "native-tools"
-    native_tools.mkdir()
-    (native_tools / "poetry").mkdir()
-    cache = tmp_path / "workspace-cache"
-
-    def tool_dir(_command: list[str], **_options: object) -> str:
-        return str(native_tools)
-
-    monkeypatch.setattr(subprocess, "check_output", tool_dir)
-    wrapped, environment = sandbox_uv_command(command, {SANDBOX_UV_CACHE: str(cache)})
-
-    assert "UV_CACHE_DIR" not in environment
-    if command[0] in {"uvx", "poetry"}:
-        assert f"XDG_CACHE_HOME={cache}" in wrapped
-        assert "XDG_CACHE_HOME" not in environment
-    else:
-        assert environment.get("XDG_CACHE_HOME") == (str(cache) if uses_cache else None)
-        assert wrapped == command
-    if command[:1] == ["uvx"]:
-        assert environment["UV_TOOL_DIR"] == str(cache / "uv-tools")
-        assert (cache / "uv-tools" / "poetry").is_symlink()
-        assert wrapped[:3] == ["uvx", "--cache-dir", str(tool_setup.scanner_uv_cache())]
-
-
-def test_wrapped_poetry_uses_distinct_caches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from sandbox_uv_cache import sandbox_uv_command
-
-    env = {
-        SANDBOX_UV_CACHE: str(tmp_path / "project-cache"),
-        "UV_TOOL_DIR": str(tmp_path / "tools"),
-    }
-    scanner = tmp_path / "scanner"
-
-    def scanner_path() -> Path:
-        return scanner
-
-    monkeypatch.setattr("sandbox_uv_cache.scanner_uv_cache", scanner_path)
-    command = [
-        "sh",
-        "-c",
-        'cd "$APP" && env FLAG=1 uvx --offline poetry@2.5.3 run uv run pytest',
-    ]
-    rewritten, actual = sandbox_uv_command(command, env)
-
-    assert 'cd "$APP" && env FLAG=1 uvx --cache-dir ' in rewritten[2]
-    assert (
-        f"poetry@2.5.3 run /usr/bin/env XDG_CACHE_HOME={env[SANDBOX_UV_CACHE]} uv run pytest"
-        in rewritten[2]
-    )
-    assert str(scanner) in rewritten[2]
-    assert actual == env
-
-
-def test_a_sandboxed_shell_gate_runs_with_the_workspace_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "ordinary"))
-    monkeypatch.setenv(SANDBOX_UV_CACHE, str(tmp_path / "sandbox"))
-    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    ordinary = tmp_path / "ordinary"
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    for name, body in (
+        ("uv", 'printf "%s\\n" "${UV_CACHE_DIR:-$XDG_CACHE_HOME/uv}"'),
+        ("uvx", '[ "$1" = poetry@2.5.3 ] || exit 22\nshift\nexec poetry "$@"'),
+        (
+            "poetry",
+            (
+                f'[ "$XDG_CACHE_HOME" = "{ordinary}" ] || exit 23\n'
+                '[ "$1" != --no-interaction ] || shift\n'
+                '[ "$1" = run ] || exit 24\nshift\nexec "$@"'
+            ),
+        ),
+    ):
+        path = binary / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(binary), prepend=os.pathsep)
+    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
+    sandbox_gate_cache(tmp_path, monkeypatch)
 
     with tempfile.TemporaryFile(mode="w+") as log:
         result = gitleaks_scan.run_gate_command(
-            "tests", ["sh", "-c", "exec uv cache dir"], tmp_path, 30, log, log
+            "tests", command, tmp_path, 30, log, log
         )
         log.seek(0)
-        assert result.returncode == 0
-        assert log.read().strip() == str(tmp_path / "sandbox" / "uv")
+        actual = log.read().strip()
+
+    assert result.returncode == 0, actual
+    assert result.args == command
+    assert [Path(line).name for line in actual.splitlines()] == expected.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        (None, "sandbox"),
+        (("uv.toml", 'cache-dir = "chosen"\n'), "chosen"),
+        (("pyproject.toml", '[tool.uv]\ncache-dir = "chosen"\n'), "chosen"),
+    ],
+)
+def test_check_passes_the_cache_to_all_uv_descendants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: tuple[str, str] | None,
+    expected: str,
+) -> None:
+    import gate_runner
+
+    repository(tmp_path)
+    plain = tmp_path / "plain"
+    configured = tmp_path / "configured"
+    for directory in (plain, configured):
+        directory.mkdir()
+    if settings:
+        (configured / settings[0]).write_text(settings[1])
+    ordinary = tmp_path / "ordinary"
+    ordinary.mkdir()
+    (ordinary / "uv").mkdir()
+    monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CODEX_SANDBOX", raising=False)
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
+    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name, raising=False)
+    can_write = os.access
+
+    def access(path: Path, mode: int) -> bool:
+        return path != ordinary / "uv" and can_write(path, mode)
+
+    paths: list[str] = []
+
+    def run_gates(**_options: object) -> int:
+        for directory in (plain, configured):
+            with tempfile.TemporaryFile(mode="w+") as log:
+                result = gitleaks_scan.run_gate_command(
+                    "tests",
+                    ["sh", "-c", 'tool=u; exec "${tool}v" cache dir'],
+                    directory,
+                    30,
+                    log,
+                    log,
+                )
+                log.seek(0)
+                paths.append(log.read().strip())
+                assert result.returncode == 0, paths[-1]
+        return 0
+
+    monkeypatch.setattr(os, "access", access)
+    monkeypatch.setattr(gate_runner, "check", run_gates)
+    monkeypatch.setattr("sys.argv", ["hard-eng.py", "check"])
+
+    assert gate_runner.main() == 0
+    assert Path(paths[0]).is_relative_to(tmp_path / ".hard-eng")
+    if expected == "sandbox":
+        assert paths[1] == paths[0]
+    else:
+        assert paths[1] == expected
+    assert os.environ.get("XDG_CACHE_HOME") == str(ordinary)
+
+
+def test_gate_that_changes_directory_to_a_blocked_cache_prints_a_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ordinary = tmp_path / "ordinary"
+    ordinary.mkdir()
+    (ordinary / "uv").touch()
+    for name in ("configured", "plain"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "configured" / "uv.toml").write_text('cache-dir = "chosen"\n')
+    monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    command = [
+        "sh",
+        "-c",
+        "cd ../plain && exec uv run --offline --no-project python -c pass",
+    ]
+
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "tests", command, tmp_path / "configured", 30, log, log
+        )
+        log.seek(0)
+        output = log.read()
+
+    assert result.returncode != 0
+    assert str(ordinary / "uv") in output
+    assert "set cache-dir to a writable path in that package's uv.toml" in output
 
 
 def test_sandbox_gate_probes_use_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(SANDBOX_UV_CACHE, str(tmp_path / "sandbox"))
-    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
     (tmp_path / "test_fixture.py").touch()
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "fixture"\n')
     (tmp_path / "uv.lock").touch()
@@ -165,7 +242,7 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
         command: list[str], *, env: dict[str, str] | None = None, **_options: object
     ) -> subprocess.CompletedProcess[str]:
         assert env is not None
-        assert env["XDG_CACHE_HOME"] == str(tmp_path / "sandbox")
+        assert env["UV_CACHE_DIR"] == cache
         calls.append(command)
         output = (
             str(tmp_path / "test_fixture.py") if "--show-files" in command else "ok"
@@ -204,26 +281,18 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
 def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tool_setup import SANDBOX_UV_CACHE
-
-    cache = str(tmp_path / "uv-cache")
-    monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
     (tmp_path / "test_fixture.py").touch()
     command = ["poetry", "run", "uv", "run", "pytest"]
 
     def collect(
-        command: list[str], *, env: dict[str, str] | None, **_options: object
+        listing: list[str], *, env: dict[str, str] | None, **_options: object
     ) -> subprocess.CompletedProcess[str]:
-        assert command[:4] == [
-            "poetry",
-            "run",
-            "/usr/bin/env",
-            f"XDG_CACHE_HOME={cache}",
-        ]
-        assert command[4:6] == ["uv", "run"]
+        assert listing[: len(command)] == command
         assert env is not None
+        assert env["UV_CACHE_DIR"] == cache
         assert env.get("XDG_CACHE_HOME") == os.environ.get("XDG_CACHE_HOME")
-        return subprocess.CompletedProcess(command, 0, "test_fixture.py: 1", "")
+        return subprocess.CompletedProcess(listing, 0, "test_fixture.py: 1", "")
 
     monkeypatch.setattr(shards, "run_in_group", collect)
     gate: Gate = {"name": "tests", "command": command}
@@ -235,53 +304,13 @@ def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
     )
 
 
-def test_codex_selects_the_gate_cache_after_uv_is_provisioned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import python_setup
-
-    normal = tmp_path / "ordinary"
-    normal.mkdir()
-    monkeypatch.setattr(os, "environ", os.environ.copy())
-    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
-    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-    for name in ("CI", "UV_CACHE_DIR"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv(
-        SANDBOX_UV_CACHE, str(tmp_path.parent / "another-checkout/cache")
-    )
-    ready = False
-
-    def provision(_root: Path, _groups: list[Group], _timeout: float) -> None:
-        nonlocal ready
-        ready = True
-
-    def cache_dir(command: list[str], **_options: object) -> str:
-        assert ready and command == ["uv", "cache", "dir"]
-        return str(normal)
-
-    def can_write(path: Path, _mode: int) -> bool:
-        return path != normal
-
-    monkeypatch.setattr(os, "access", can_write)
-    monkeypatch.setattr(subprocess, "check_output", cache_dir)
-    gate: Gate = {"name": "locked", "command": ["uv", "sync", "--locked"]}
-    group: Group = {"path": ".", "language": "python", "checks": [gate]}
-
-    python_setup.provision_check_tools(tmp_path, [group], 30, provision)
-
-    selected = os.environ.get(SANDBOX_UV_CACHE)
-    assert selected is not None and Path(selected).is_relative_to(tmp_path)
-
-
 def test_the_pre_fix_regression_uses_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, before = tmp_path / "project", tmp_path / "before"
     for checkout in (root, before):
         (checkout / "tests").mkdir(parents=True)
-    cache = str(tmp_path / "sandbox")
-    monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
+    cache = sandbox_gate_cache(root, monkeypatch)
     gate: Gate = {
         "name": "tests",
         "role": "tests",
@@ -296,7 +325,7 @@ def test_the_pre_fix_regression_uses_the_workspace_cache(
     assert run is not None
     command, environment, _ = run
     assert "--offline" in command
-    assert environment["XDG_CACHE_HOME"] == cache
+    assert environment["UV_CACHE_DIR"] == cache
 
 
 def test_unset_directories_use_the_runner_temp_paths(tmp_path: Path) -> None:

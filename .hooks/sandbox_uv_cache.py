@@ -1,29 +1,23 @@
+import importlib.util
 import os
-import re
 import shlex
+import shutil
 import subprocess
+import tempfile
+import tomllib
 from collections.abc import Mapping
-from functools import cache
-from hashlib import sha256
 from pathlib import Path
-from threading import Lock
 
-from gate_config import Group
-from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_FOLDER, SANDBOX_UV_SOURCE
-from regression_shell import (
-    SHELL_ENV_LEAD,
-    is_shell_wrapper,
-    shell_segments,
-    split_env_prefix,
-    split_shell_script,
-)
-from tool_setup import command_uv_env, scanner_uv_cache
+from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_FOLDER, SANDBOX_UV_TOOLS
 
-SEED_LOCK = Lock()
-SHELL_POETRY = re.compile(
-    r"^(?:exec\s+)?(?:(?P<uvx>(?:\S*/)?uvx)\s+.*?)?"
-    r"(?:\S*/)?poetry(?:@[^\s]+)?\s+run\s+(?=(?:\S*/)?uv\s)"
-)
+
+def start_check(workspace: Path) -> None:
+    from tool_setup import ensure_python_runtime
+
+    missing = importlib.util.find_spec("yaml") is None
+    ensure_python_runtime(
+        options=prepare_sandbox_uv_cache(workspace, bootstrap=missing)
+    )
 
 
 def link_uv_cache(
@@ -31,63 +25,35 @@ def link_uv_cache(
     target: Path,
     *,
     descend: bool,
-    git_entries: bool = False,
-    source_tree: bool = False,
 ) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
-        if (not git_entries and entry.name.startswith(".")) or entry.suffix == ".lock":
+        if entry.name.startswith(".") or entry.suffix == ".lock":
             continue
         destination = target / entry.name
         try:
-            merge = (
-                git_entries and not destination.is_symlink() and destination.is_dir()
-            )
-            unpacked = (
-                source_tree
-                and entry.name == "src"
-                and (source.parent / "revision.http").is_file()
-                and next(source.glob("*.whl"), None) is not None
-            )
-            if (
-                (descend or merge)
-                and not unpacked
-                and not entry.is_symlink()
-                and entry.is_dir()
-            ):
-                link_uv_cache(
-                    entry,
-                    destination,
-                    descend=True,
-                    git_entries=git_entries,
-                    source_tree=source_tree,
-                )
+            if descend and not entry.is_symlink() and entry.is_dir():
+                if entry.name == "src":
+                    copy_source(entry, destination)
+                else:
+                    link_uv_cache(entry, destination, descend=True)
             else:
                 destination.symlink_to(entry)
         except (FileExistsError, FileNotFoundError):
             continue
 
 
-def seed_uv_cache(source: Path, cache: Path) -> None:
-    if not source.is_dir():
+def copy_source(source: Path, destination: Path) -> None:
+    if destination.exists():
         return
-    for bucket in source.iterdir():
-        if bucket.name.startswith(("archive-", "files-")):
-            link_uv_cache(bucket, cache / bucket.name, descend=False)
-        elif bucket.name.startswith("sdists-"):
-            link_uv_cache(bucket, cache / bucket.name, descend=True, source_tree=True)
-        elif bucket.name.startswith(("wheels-", "simple-", "flat-index-")):
-            link_uv_cache(bucket, cache / bucket.name, descend=True)
-        elif bucket.name.startswith("git-"):
-            for name in ("db", "checkouts"):
-                entries = bucket / name
-                if entries.is_dir():
-                    link_uv_cache(
-                        entries,
-                        cache / bucket.name / name,
-                        descend=False,
-                        git_entries=True,
-                    )
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        copy = Path(temporary) / destination.name
+        shutil.copytree(source, copy, symlinks=True)
+        try:
+            copy.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise
 
 
 def seed_yaml_cache(source: Path, cache: Path) -> None:
@@ -103,7 +69,7 @@ def seed_yaml_cache(source: Path, cache: Path) -> None:
                         continue
                     target = cache / entry.relative_to(source)
                     if entry.is_dir():
-                        link_uv_cache(entry, target, descend=True, source_tree=True)
+                        link_uv_cache(entry, target, descend=True)
                         link_yaml_archives(entry, source, cache)
                     else:
                         target.parent.mkdir(parents=True, exist_ok=True)
@@ -131,184 +97,121 @@ def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
             pass
 
 
-@cache
-def seeded_cache(source: str, home: str) -> None:
-    seed_uv_cache(Path(source), Path(home) / "uv")
+def project_uv_settings(directory: Path) -> Mapping[str, object] | None:
+    native = directory / "uv.toml"
+    if native.is_file():
+        return tomllib.loads(native.read_text())
+    project = directory / "pyproject.toml"
+    if project.is_file():
+        return tomllib.loads(project.read_text()).get("tool", {}).get("uv")
+    return None
 
 
-def project_uv_environment(
-    environment: Mapping[str, str], cache_home: str
+def cache_environment(
+    command: list[str], directory: Path, environment: Mapping[str, str]
 ) -> dict[str, str]:
-    if source := environment.get(SANDBOX_UV_SOURCE):
-        with SEED_LOCK:
-            seeded_cache(source, cache_home)
-    return {**environment, "XDG_CACHE_HOME": cache_home}
+    resolved = dict(environment)
+    tools = environment[SANDBOX_UV_TOOLS]
+    resolved.setdefault("UV_TOOL_DIR", tools)
+    cache = environment.get(SANDBOX_UV_CACHE)
+    if "UV_CACHE_DIR" in environment:
+        return resolved
+    root = Path(tools).parents[2]
+    directory = directory.resolve()
+    if directory.is_relative_to(root):
+        for parent in (directory, *directory.parents):
+            if (settings := project_uv_settings(parent)) is not None:
+                if "cache-dir" in settings:
+                    return resolved
+                break
+            if parent == root:
+                break
+    if selected := scanner_cache_for(command, cache):
+        resolved["UV_CACHE_DIR"] = selected
+    return resolved
+
+
+def scanner_cache_for(command: list[str], cache: str | None) -> str | None:
+    from tool_setup import UVX_TOOLS, scanner_uv_cache
+
+    tool = command[2:3] if command[1:2] == ["--offline"] else command[1:2]
+    if (
+        command[:1] == ["uvx"]
+        and tool
+        and tool[0].partition("@")[0] in UVX_TOOLS - {"poetry"}
+    ):
+        return str(scanner_uv_cache())
+    return cache
+
+
+def fill_note(directory: Path, environment: Mapping[str, str]) -> str:
+    from tool_setup import TOOL_VERSIONS
+
+    cache = environment.get("UV_CACHE_DIR")
+    fill = f"cd {shlex.quote(str(directory))} && "
+    if cache:
+        fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
+    tools = shlex.quote(environment["UV_TOOL_DIR"])
+    return (
+        "If uv needs a cached package, run outside the sandbox:\n"
+        f"  {fill}uv sync --locked\n"
+        f"For a missing Poetry tool, run:\n"
+        f"  {fill}UV_TOOL_DIR={tools} uvx poetry@{TOOL_VERSIONS['poetry']} --version\n"
+        "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
+        "to a writable path in that package's uv.toml or launch from its gate directory."
+    )
+
+
+def uv_cache_directory(bootstrap: bool) -> Path | None:
+    try:
+        location = subprocess.check_output(
+            ["uv", "cache", "dir", *([] if bootstrap else ["--no-config"])],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).strip()
+    except FileNotFoundError:
+        return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "uv"
+    except subprocess.SubprocessError:
+        return None
+    return Path(location).resolve() if location else None
+
+
+def writable_parent(path: Path) -> bool:
+    parent = next(parent for parent in (path, *path.parents) if parent.exists())
+    return os.access(parent, os.W_OK)
 
 
 def prepare_sandbox_uv_cache(
     workspace: Path, *, bootstrap: bool = True
 ) -> tuple[str, ...]:
-    clear_inherited_uv_cache(workspace)
+    for marker, setting in (
+        (SANDBOX_UV_CACHE, "UV_CACHE_DIR"),
+        (SANDBOX_UV_TOOLS, "UV_TOOL_DIR"),
+    ):
+        previous = os.environ.pop(marker, None)
+        if previous and os.environ.get(setting) == previous:
+            os.environ.pop(setting)
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") != "1" or "CI" in os.environ:
         return ()
     offline = ("--offline",)
+    home = (workspace / ".hard-eng" / SANDBOX_UV_FOLDER).resolve()
+    if not home.is_relative_to(workspace):
+        return offline
+    tools = (home / "tools").resolve()
+    if not bootstrap and tools.is_relative_to(home):
+        os.environ[SANDBOX_UV_TOOLS] = str(tools)
     if "UV_CACHE_DIR" in os.environ:
         return offline
-    try:
-        default = subprocess.check_output(
-            ["uv", "cache", "dir"], text=True, stderr=subprocess.DEVNULL, timeout=10
-        )
-    except (OSError, subprocess.SubprocessError):
-        return offline
-    source = Path(default.strip()).resolve()
-    parent = next(path for path in (source, *source.parents) if path.exists())
-    if os.access(parent, os.W_OK):
+    source = uv_cache_directory(bootstrap)
+    if source is None or writable_parent(source):
         return offline
 
-    key = sha256(os.fsencode(source)).hexdigest()[:16]
-    cache = (workspace / ".hard-eng" / SANDBOX_UV_FOLDER / key / "uv").resolve()
+    cache = (home / ("bootstrap" if bootstrap else "uv")).resolve()
     if not cache.is_relative_to(workspace):
         return offline
     if bootstrap:
         seed_yaml_cache(source, cache)
-    os.environ[SANDBOX_UV_CACHE] = str(cache.parent)
-    os.environ[SANDBOX_UV_SOURCE] = str(source)
-    return (*offline, "--cache-dir", str(cache))
-
-
-def clear_inherited_uv_cache(workspace: Path) -> None:
-    cache = os.environ.get(SANDBOX_UV_CACHE)
-    own = (workspace / ".hard-eng" / SANDBOX_UV_FOLDER).resolve()
-    if cache and (
-        "UV_CACHE_DIR" in os.environ or not Path(cache).resolve().is_relative_to(own)
-    ):
-        os.environ.pop(SANDBOX_UV_CACHE, None)
-        os.environ.pop(SANDBOX_UV_SOURCE, None)
-
-
-def prepare_project_cache(workspace: Path, groups: list[Group]) -> None:
-    clear_inherited_uv_cache(workspace)
-    if SANDBOX_UV_CACHE not in os.environ and any(
-        group.get("language") == "python"
-        or any(uses_project_uv(gate["command"]) for gate in group["checks"])
-        for group in groups
-    ):
-        prepare_sandbox_uv_cache(workspace, bootstrap=False)
-
-
-def uses_project_uv(command: list[str]) -> bool:
-    for segment in shell_segments(command):
-        programs = [Path(token).name for token in launcher_tokens(segment)]
-        if programs[:1] == ["uv"] or any(
-            program.partition("@")[0] == "poetry"
-            and programs[index + 1 : index + 3] == ["run", "uv"]
-            for index, program in enumerate(programs)
-        ):
-            return True
-    return False
-
-
-def launcher_tokens(command: list[str]) -> list[str]:
-    _, tokens = split_env_prefix(command)
-    if tokens and Path(tokens[0]).name == "env":
-        return tokens[1:]
-    if tokens[:1] == ["exec"]:
-        return launcher_tokens(tokens[1:])
-    return tokens
-
-
-def sandbox_uv_command(
-    command: list[str], environment: dict[str, str]
-) -> tuple[list[str], dict[str, str]]:
-    cache = environment.get(SANDBOX_UV_CACHE)
-    if not cache or "UV_CACHE_DIR" in environment:
-        return command, command_uv_env(command, environment) or environment
-    if not uses_project_uv(command):
-        if command[:1] == ["uvx"] and any(
-            token.startswith("poetry@") for token in command
-        ):
-            return poetry_uvx(command, environment, cache)
-        return command, command_uv_env(command, environment) or environment
-    uv_env = project_uv_environment(environment, cache)
-    if is_shell_wrapper(command):
-        script, outer = shell_poetry_cache(command[2], cache)
-        if script != command[2]:
-            routed = environment.copy()
-            if outer and "UV_TOOL_DIR" not in routed:
-                routed["UV_TOOL_DIR"] = str(workspace_uv_tools(cache, environment))
-            return [*command[:2], script, *command[3:]], routed
-    for index, token in enumerate(command):
-        launcher = command[index + 1 : index + 3]
-        if Path(token).name.partition("@")[0] == "poetry" and launcher == ["run", "uv"]:
-            at = index + 2
-            command = [
-                *command[:at],
-                "/usr/bin/env",
-                f"XDG_CACHE_HOME={cache}",
-                *command[at:],
-            ]
-            break
-    else:
-        return command, uv_env
-    programs = launcher_tokens(command)
-    if programs and Path(programs[0]).name == "uvx":
-        return poetry_uvx(command, environment, cache)
-    return command, environment
-
-
-def shell_poetry_cache(script: str, cache: str) -> tuple[str, bool]:
-    parts: list[str] = []
-    outer = False
-    for segment, separator in split_shell_script(script):
-        lead = SHELL_ENV_LEAD.match(segment)
-        start = lead.end() if lead else 0
-        match = SHELL_POETRY.match(segment[start:])
-        if match:
-            at = start + match.end()
-            assign = shlex.quote(f"XDG_CACHE_HOME={cache}")
-            segment = f"{segment[:at]}/usr/bin/env {assign} {segment[at:]}"
-            if match["uvx"]:
-                outer = True
-                at = start + match.end("uvx")
-                scanner = shlex.quote(str(scanner_uv_cache()))
-                segment = f"{segment[:at]} --cache-dir {scanner}{segment[at:]}"
-        parts.append(segment + separator)
-    return "".join(parts), outer
-
-
-def poetry_uvx(
-    command: list[str], environment: dict[str, str], cache: str
-) -> tuple[list[str], dict[str, str]]:
-    routed = environment.copy()
-    if "UV_TOOL_DIR" not in routed:
-        routed["UV_TOOL_DIR"] = str(workspace_uv_tools(cache, environment))
-    programs = launcher_tokens(command)
-    index = len(command) - len(programs) + 1
-    return [
-        *command[:index],
-        "--cache-dir",
-        str(scanner_uv_cache()),
-        *command[index:],
-    ], routed
-
-
-def workspace_uv_tools(cache: str, environment: dict[str, str]) -> Path:
-    tools = Path(cache) / "uv-tools"
-    try:
-        normal = subprocess.check_output(
-            ["uv", "tool", "dir"],
-            env=environment,
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return tools
-    installed = Path(normal.strip()) / "poetry"
-    if installed.is_dir():
-        tools.mkdir(parents=True, exist_ok=True)
-        try:
-            (tools / "poetry").symlink_to(installed, target_is_directory=True)
-        except FileExistsError:
-            pass
-    return tools
+        return (*offline, "--cache-dir", str(cache))
+    os.environ[SANDBOX_UV_CACHE] = str(cache)
+    return offline

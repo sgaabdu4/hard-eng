@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from itertools import pairwise
 from pathlib import Path
 
@@ -22,19 +22,6 @@ PYREFLY_REFUSED = (
     "replace-untyped-imports-with-any",
     "sub-config",
 )
-
-
-def provision_check_tools(
-    root: Path,
-    groups: list[Group],
-    timeout: float,
-    provision: Callable[[Path, list[Group], float], None],
-) -> None:
-    provision(root, groups, timeout)
-    if "CODEX_SANDBOX" in os.environ:
-        from sandbox_uv_cache import prepare_project_cache
-
-        prepare_project_cache(root, groups)
 
 
 def parallel_pytest(package: Group) -> None:
