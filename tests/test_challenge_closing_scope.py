@@ -88,6 +88,29 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
     assert started(starts, "--numstat") == 0, starts
 
 
+def test_ordinary_closing_review_shows_a_replaced_image_as_binary(branch: Path) -> None:
+    image = branch / "image.png"
+    png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+    image.write_bytes(png + b"old")
+    first = commit(branch, "add an image")
+    point = git(branch, "merge-base", first, "main")
+    challenge.save(
+        branch,
+        (first, point),
+        "codex",
+        ("findings", "image.png:1 wrong image\nVERDICT: findings"),
+    )
+    image.write_bytes(png + b"replacement")
+    later = commit(branch, "replace the image")
+    with counted_git() as starts:
+        prompt = challenge.prompt_for(branch, point, later)
+    assert CLOSING in prompt
+    assert "image.png (binary file" in prompt
+    assert "IHDR" not in prompt
+    assert started(starts, "hash-object") == 0, starts
+    assert started(starts, "--numstat") == 0, starts
+
+
 def test_a_round_after_moving_uncited_code_into_tests_is_open(branch: Path) -> None:
     (branch / "helper.py").write_text("def helper():\n    return 1\n")
     point = reviewed_with_findings(branch)
