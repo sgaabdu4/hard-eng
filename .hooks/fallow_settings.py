@@ -14,6 +14,7 @@ from fallow_report import (
     option,
     sdk_binaries,
     split_option,
+    unselected_sections,
     validate_fallow,
 )
 from gate_config import Gate, Group
@@ -115,23 +116,29 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     return found is None or invocation_coverage(found, root, directory)
 
 
-def checked_fallow(path: Path, directory: Path, failed: bool = False) -> int:
-    """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed."""
+def checked_fallow(
+    path: Path, directory: Path, gate: Gate, command: list[str], failed: bool = False
+) -> int:
+    """The CRAP findings from estimated coverage that a static run left to the full check, once the rest of the Fallow report passed; an extra gate's report holds only the analyses the command that ran selects."""
     from gate_schedule import STATIC_RUN
 
     provided = None if failed else sdk_binaries(directory)
     static = STATIC_RUN.is_set()
-    if dropped := validate_fallow(path, provided, directory, static, failed):
+    required = gate.get("role") == "dead-code-duplicates"
+    unselected = frozenset() if required else unselected_sections(command)
+    if dropped := validate_fallow(
+        path, provided, directory, static, failed, unselected
+    ):
         print(
             f"Fallow: {dropped} CRAP findings from estimated coverage are left to the full check"
         )
     return dropped
 
 
-def static_pass(path: Path, directory: Path) -> bool:
+def static_pass(path: Path, directory: Path, gate: Gate, command: list[str]) -> bool:
     """A static Fallow run that exited 1 only for CRAP findings from estimated coverage, with the rest of its report passing."""
     try:
-        return checked_fallow(path, directory, failed=True) > 0
+        return checked_fallow(path, directory, gate, command, failed=True) > 0
     except (ValueError, OSError):
         return False
 

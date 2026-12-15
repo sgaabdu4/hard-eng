@@ -792,6 +792,7 @@ def plan_install(
     )
 
     drop_unanchored_excludes(config)
+    strict_scanner_flags({"path": ".", "checks": config.get("shared", [])})
     for package in config.get("packages", []):
         strict_scanner_flags(package)
         add_freshness(root, SOURCE, package)
