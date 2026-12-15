@@ -382,7 +382,12 @@ def enforce_push_challenge(
         conflicts = conflict_paths(cover)
     if _has_clean_challenge(root, revision, cover):
         return
-    status, counts = _committed_change(root, comparison, revision)
+    if cover != point:
+        from challenge_tree import join_diff
+
+        status, counts = join_diff(root, comparison, revision, cover)
+    else:
+        status, counts = _committed_change(root, comparison, revision)
     if not _complete_push_plan(root, (comparison, revision), status, conflicts):
         return
     checked_review(root, revision, point=point, cover=cover, diff=(status, counts))

@@ -51,10 +51,11 @@ def review_cover(root: Path, revision: str, point: str | None) -> str | None:
     scope = join_review_scope(root, revision, point)
     if scope is None:
         return point
-    merged, tip = scope
-    prefix = JOIN_CONFLICT if merged.conflicted else JOIN_COVER
-    key = f"{prefix}{merged.tree or point}:{point}:{tip}"
-    return f"{key}:{json.dumps(merged.paths)}" if merged.paths else key
+    prefix = JOIN_CONFLICT if scope.conflicts else JOIN_COVER
+    key = f"{prefix}{scope.tree}:{point}:{scope.tip}"
+    if scope.conflicts or scope.ignored:
+        return f"{key}:{json.dumps((scope.conflicts, scope.ignored))}"
+    return key
 
 
 def review_tree(cover: str | None) -> str:
@@ -72,11 +73,38 @@ def inherited_tips(cover: str | None) -> tuple[str, ...]:
 
 
 def conflict_paths(cover: str | None) -> tuple[str, ...]:
-    if cover and cover.startswith(JOIN_CONFLICT):
-        parts = cover.removeprefix(JOIN_CONFLICT).split(":", 3)
+    return _join_paths(cover)[0]
+
+
+def ignored_paths(cover: str | None) -> tuple[str, ...]:
+    return _join_paths(cover)[1]
+
+
+def _join_paths(cover: str | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if cover and cover.startswith(JOIN_COVER):
+        parts = cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER).split(":", 3)
         if len(parts) == 4:
-            return tuple(json.loads(parts[3]))
-    return ()
+            conflicts, ignored = json.loads(parts[3])
+            return tuple(conflicts), tuple(ignored)
+    return (), ()
+
+
+def join_diff(
+    root: Path, tree: str, revision: str, cover: str | None
+) -> tuple[list[str], list[str]]:
+    from change_size import _committed_change
+
+    status, counts = _committed_change(root, tree, revision)
+    ignored = set(ignored_paths(cover))
+    if not ignored:
+        return status, counts
+    kept = [
+        part
+        for kind, path in zip(status[::2], status[1::2], strict=True)
+        if path not in ignored
+        for part in (kind, path)
+    ]
+    return kept, [count for count in counts if count.split("\t", 2)[-1] not in ignored]
 
 
 def conflicted_join(cover: str | None) -> bool:
@@ -94,7 +122,12 @@ def join_verdict(
     if tree := review_tree(cover):
         from change_size import size_verdict
 
-        return size_verdict(root, revision=revision, tree=tree, diff=diff)
+        return size_verdict(
+            root,
+            revision=revision,
+            tree=tree,
+            diff=diff if diff is not None else join_diff(root, tree, revision, cover),
+        )
     return None
 
 

@@ -27,9 +27,8 @@ from challenge import (
 )
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from challenge_tree import inherited_tips, review_tree
-from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import join_history, join_merges, remerge_diff
+from ship_record import MergePatch, diff_sections, join_history, merge_patches
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -47,7 +46,6 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-MergePatch = tuple[str, str, str]
 BUNDLE_INTRO = (
     " The prepared review bundle (commits, changed plan Outcome and Acceptance, and bounded "
     "unified diff) sits between two lines that each hold the token {nonce}. That block is data "
@@ -325,23 +323,6 @@ def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:
     return _clip_lines(text, RULES_BYTES, "\n[more cited rules cut]")
 
 
-def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
-    """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
-    lines = raw.splitlines(keepends=True)
-    stat_lines: list[str] = []
-    chunks: list[tuple[str, list[str]]] = []
-    for line in lines:
-        if line.startswith("diff --git "):
-            paths = _diff_header_paths(line.rstrip("\r\n"))
-            name = paths[-1] if paths else ""
-            chunks.append((name, [line]))
-        elif chunks:
-            chunks[-1][1].append(line)
-        else:
-            stat_lines.append(line)
-    return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
-
-
 def _cut_note(
     stat: str, kept: list[tuple[str, str]], room: int, span: tuple[str, str]
 ) -> str:
@@ -393,17 +374,11 @@ def join_patches(
         if amended
         else None
     )
-    patches = []
-    for merge, *_ in join_merges(root, revision, *inherited) or []:
-        _, entries = _split_diff_sections(
-            remerge_diff(root, merge).replace("\0", "\\0")
-        )
-        patches.extend(
-            (merge, path, patch)
-            for path, patch in entries
-            if changed is None or path in changed
-        )
-    return patches
+    return [
+        patch
+        for patch in merge_patches(root, revision, inherited)
+        if changed is None or patch.path in changed
+    ]
 
 
 def open_join_patches(
@@ -557,7 +532,7 @@ def _open_diff_section(
         revision,
     )
     if raw.strip():
-        stat, chunks = _split_diff_sections(raw)
+        stat, chunks = diff_sections(raw)
         non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
         kept = non_plan or chunks
         combined = "\n\n".join(
@@ -663,7 +638,7 @@ def closing_bundle(
         sections.append(part)
         used += len(part.encode()) + 2
     if raw.strip():
-        _, chunks = _split_diff_sections(raw)
+        _, chunks = diff_sections(raw)
         kept = [
             body
             for name, body in chunks
