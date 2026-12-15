@@ -556,11 +556,9 @@ def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bo
         print_new(new, old, spelling)
         return True
     if fixed := old - by_form(current, ruff):
-        from debt_change import fixed_line_problem
+        from debt_update import fixed_gate_problem
 
-        if not judge_keeps_gate(root, key) and fixed_line_problem(
-            root, group, gate, fixed
-        ):
+        if fixed_gate_problem(root, group, gate, key, fixed):
             return True
     print(
         f"DEBT {gate['name']} @ {group['path']}: the failure above holds only the "
@@ -597,6 +595,10 @@ def settled_run(
     current = before if merged or conflicted(root) else load_record(root)
     if current is not None and not current.gates and before and not updating:
         return
+    if judged is None:
+        from debt_update import enable_adoption_send_limits
+
+        enable_adoption_send_limits(root)
     before = worktree(root)
     run()
     if worktree(root) != before:
