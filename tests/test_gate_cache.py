@@ -436,10 +436,12 @@ def test_a_debt_record_or_a_login_token_runs_the_whole_scan(
 
 
 def built_site(folder: Path, packages: dict[str, str]) -> Path:
-    """A uvx environment's site folder: each package's RECORD lists one built file with its hash and size."""
+    """A uvx environment's site folder: each package's RECORD lists one built file with its hash and size; uv marks the clib build it made from source."""
     site = folder / "lib/python3.15/site-packages"
     for name, built in packages.items():
         (site / f"{name}.dist-info").mkdir(parents=True)
+        if built in CLIB_BUILDS:
+            (site / f"{name}.dist-info/uv_build.json").write_text("{}")
         (site / f"{name}.dist-info/RECORD").write_text(
             f"{built}\n{name}.dist-info/RECORD,,\n"
         )
@@ -522,6 +524,13 @@ def test_a_changed_scanner_dependency_changes_the_rules_key(
         semgrep, rebuilt, ("sse_starlette-3.8.0", "sse_starlette-3.8.1")
     )
     assert gate_cache.environment_identity(tmp_path / "missing", "3.15.3") is None
+
+
+def test_other_wheel_bytes_at_the_same_version_change_the_rules_key(
+    semgrep: Semgrep, rebuilt: Callable[[dict[str, str]], None]
+) -> None:
+    rebuilt({**ENVIRONMENT, "semgrep-1.187.0": "semgrep/__init__.py,sha256=b3,0"})
+    assert (len(semgrep.scans), semgrep.excluded()) == (2, [])
 
 
 def test_changed_built_pack_rules_change_the_rules_key(
