@@ -178,7 +178,7 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         return None
     from forge import release_branch
     from plans import _git_output
-    from ship_record import _joins_other_base, _merge_tree, _remote_tip, _tree_of
+    from ship_record import _joins_other_base, _merge_tree, _remote_tip, tree_of
 
     parents = _head_parents(root)
     if len(parents) != 2:
@@ -200,7 +200,7 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
     except subprocess.CalledProcessError:
         return None
     merged = _merge_tree(root, parents) if parents[1] in line.split() else None
-    if merged and not merged.conflicted and merged.tree == _tree_of(root, "HEAD"):
+    if merged and not merged.conflicted and merged.tree == tree_of(root, "HEAD"):
         return parents[1]
     return None
 

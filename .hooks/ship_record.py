@@ -294,7 +294,7 @@ def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> Merge
         tree = simulated.tree
         if merge == head:
             return MergeTree(tree, conflicted, tuple(sorted(paths)))
-        if inputs != parents or _tree_of(root, merge) != tree:
+        if inputs != parents or tree_of(root, merge) != tree:
             if not (replacement := _replayed_merge(root, tree, inputs)):
                 return failed
             replayed[merge] = replacement
@@ -344,15 +344,16 @@ def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
     return None
 
 
-def _tree_of(root: Path, merge: str) -> str:
-    ref = merge + "^{tree}"
-    return subprocess.run(
-        ["git", "rev-parse", ref],
+def tree_of(root: Path, commit: str) -> str:
+    """The tree id of a commit, or empty if Git cannot resolve it."""
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", commit + "^{tree}"],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
+    )
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:

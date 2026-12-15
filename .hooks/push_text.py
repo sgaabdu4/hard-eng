@@ -284,7 +284,7 @@ def _edited_complete_plan(
     root: Path,
     point: str,
     after: str | None,
-    kind: str,
+    kind: str | None,
     name: str,
     deleted_blobs: "Sequence[str]",
 ) -> bool:
@@ -293,14 +293,31 @@ def _edited_complete_plan(
 
     if after is None or plan_status(after) != "Complete":
         return False
-    return kind == "U" or not _is_unedited_plan(
+    return kind is None or not _is_unedited_plan(
         root, point, kind, name, after, deleted_blobs
     )
 
 
-def _push_plan_status(status: list[str], paths: tuple[str, ...]) -> list[str]:
-    return (
-        status + [field for name in paths for field in ("U", name)] if paths else status
+def _complete_push_plan(
+    root: Path, span: tuple[str, str], status: list[str], conflicts: tuple[str, ...]
+) -> bool:
+    from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
+    from plans import is_plan_path
+
+    point, revision = span
+    changed, deleted = _plan_diff_entries(status)
+    if not changed and not conflicts:
+        return False
+    candidates: dict[str, str | None] = {name: kind for kind, name in changed}
+    candidates.update((name, None) for name in conflicts if is_plan_path(Path(name)))
+    specs = {name: f"{revision}:{name}" for name in candidates}
+    texts = batch_git_texts(root, list(specs.values()))
+    deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
+    return any(
+        _edited_complete_plan(
+            root, point, texts.get(specs[name]), kind, name, deleted_blobs
+        )
+        for name, kind in candidates.items()
     )
 
 
@@ -323,7 +340,6 @@ def enforce_push_challenge(
         return
     from challenge import checked_review
     from change_size import _committed_change
-    from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
 
     point, has_merge = _push_branch(root, revision, policy["base"], resolve_base_tip)
     if point is None:
@@ -339,20 +355,7 @@ def enforce_push_challenge(
     if _has_clean_challenge(root, revision, cover):
         return
     status, counts = _committed_change(root, comparison, revision)
-    changed_plans, deleted_plans = _plan_diff_entries(
-        _push_plan_status(status, conflicts)
-    )
-    if not changed_plans:
-        return
-    specs = [f"{revision}:{name}" for _, name in changed_plans]
-    texts = batch_git_texts(root, specs)
-    deleted_blobs = _deleted_plan_blobs(root, comparison, changed_plans, deleted_plans)
-    if not any(
-        _edited_complete_plan(
-            root, comparison, texts.get(spec), kind, name, deleted_blobs
-        )
-        for (kind, name), spec in zip(changed_plans, specs, strict=True)
-    ):
+    if not _complete_push_plan(root, (comparison, revision), status, conflicts):
         return
     checked_review(root, revision, point=point, cover=cover, diff=(status, counts))
 
