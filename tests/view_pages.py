@@ -133,6 +133,7 @@ GENERATED_COVER_CASES = {
     "positioned-note": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "descendant-note": 'p{position:relative}p span::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "raised-bar-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "negative-ancestor-inset": '.bar{clip-path:inset(-24px 0 0)}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "raised-child-paint": '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "paint-on-static-child": '.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "paint-on-translated-child": '.bar span{width:100%;height:60px;translate:0 -24px}.bar span::before{content:"";position:absolute;top:0;inset-inline:0;height:24px;background:#fff}',
@@ -166,6 +167,8 @@ GENERATED_CLEAR_CASES = {
     "collapsed-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
     "collapsed-painted-scale": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
     "own-note-clip": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
+    "invisible-blurred-bar": "main{height:900px}.bar{background:none;backdrop-filter:blur(12px);opacity:0}",
+    "lower-painted-toolbar": '.bar{height:100px;background:none}.bar::before{content:"";position:absolute;inset:auto 0 0;height:50px;background:#fff}',
 }
 
 
