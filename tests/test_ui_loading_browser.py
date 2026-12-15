@@ -478,6 +478,17 @@ def test_an_older_capture_can_match_an_unchanged_finding_in_every_state() -> Non
     assert unrecorded(after, before) == []
 
 
+def test_a_state_the_base_could_not_reach_keeps_its_new_finding() -> None:
+    from ui_load_frames import state_only
+    from ui_proof import unrecorded
+
+    old: dict[str, object] = {"rule": "nested-card", "at": "Video"}
+    current: dict[str, object] = {**old, "element_path": "main > section"}
+    before = {"findings": [old], "states_not_reached": ["error"]}
+    error = state_only("error", [current], [current])
+    assert unrecorded({"findings": [current, *error]}, before) == error
+
+
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
 KEEP_SIGN_IN = (
     "if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1');"
