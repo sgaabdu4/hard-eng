@@ -921,13 +921,15 @@ def python_target(directory: Path, timeout: float) -> list[str]:
     ]
 
 
-def javascript_files(directory: Path, excluded: tuple[Path, ...] = ()) -> list[str]:
+def javascript_files(
+    directory: Path, excluded: tuple[Path, ...] = (), *, names: list[str] | None = None
+) -> list[str]:
     directory = directory.resolve()
     excluded = tuple(owner.resolve() for owner in excluded)
     extensions = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
     files = [
         str(path.relative_to(directory))
-        for path in repository_files(directory)
+        for path in repository_files(directory, names)
         if path.suffix in extensions
         and not any(path.is_relative_to(owner) for owner in excluded)
         and not {"node_modules", "vendor", ".hooks", ".agents"}
@@ -935,7 +937,7 @@ def javascript_files(directory: Path, excluded: tuple[Path, ...] = ()) -> list[s
     ]
     generated = generated_sources(directory, files)
     files = [name for name in files if name not in generated]
-    if not files and not excluded:
+    if not files and not excluded and names is None:
         raise ValueError("No JavaScript or TypeScript source files found")
     return files
 

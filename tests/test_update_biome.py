@@ -472,11 +472,11 @@ def test_biome_formats_nested_configs_in_their_native_scope(
     provision.assert_called_once()
     if standalone:
         assert seen == {
-            Path("."): {"./biome.json", "./root.ts"},
-            Path("app"): {"./biome.json", "./child.ts"},
+            Path("."): {"./root.ts"},
+            Path("app"): {"./child.ts"},
         }
     else:
-        assert seen == {Path("."): {f"./{name}" for name in files}}
+        assert seen == {Path("."): {"./root.ts", "./app/child.ts"}}
 
 
 @pytest.mark.parametrize(

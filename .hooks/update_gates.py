@@ -238,9 +238,12 @@ def biome_arguments(words: list[str]) -> tuple[dict[str, str], list[str]]:
 def configured_biome_scopes(
     root: Path, config: "GateConfig", files: set[str]
 ) -> tuple[BiomeScopes, set[str]]:
+    from dependency_graph import biome_children
+
     scopes: BiomeScopes = {}
     configs: set[str] = set()
-    for group in config_groups(config):
+    groups = config_groups(config)
+    for group in groups:
         for gate in group["checks"]:
             command, directory = biome_command(gate["command"], root / group["path"])
             if not command or not directory.is_relative_to(root):
@@ -256,7 +259,7 @@ def configured_biome_scopes(
                 and options.get("--formatter-enabled") != "false"
             ):
                 home = directory.relative_to(root)
-                targets = [home / arg for arg in paths] or [home]
+                targets = [home / arg for arg in paths if arg != "."]
                 flags = tuple(
                     f"{flag}={value}"
                     for flag, value in options.items()
@@ -273,13 +276,33 @@ def configured_biome_scopes(
                         }
                     )
                 )
-                scopes.setdefault((home, chosen, flags), set()).update(
+                selected = scopes.setdefault((home, chosen, flags), set())
+                selected.update(
                     name
                     for name in files
                     if Path(name).is_relative_to(home)
                     and any(Path(name).is_relative_to(path) for path in targets)
                 )
+                if not paths or "." in paths:
+                    excluded = biome_children(root, group, gate, groups, groups)
+                    selected.update(tracked_biome_sources(root, home, files, excluded))
     return scopes, configs
+
+
+def tracked_biome_sources(
+    root: Path, home: Path, files: set[str], excluded: tuple[Path, ...]
+) -> set[str]:
+    from project_setup import javascript_files
+
+    names = sorted(
+        str(Path(name).relative_to(home))
+        for name in files
+        if Path(name).is_relative_to(home)
+    )
+    return {
+        str(home / name)
+        for name in javascript_files(root / home, excluded, names=names)
+    }
 
 
 def biome_config_argument(
@@ -580,14 +603,16 @@ def biome_scopes(
         selected.difference_update(
             {name for name in selected if in_biome_folder(name, children)}
         )
-    claimed = set().union(*scopes.values())
-    for name in sorted(files - claimed):
-        home = Path(name).parent
-        owner = next(
-            (parent for parent in (home, *home.parents) if parent in native), None
+    configured_homes = {home for home, _, _ in scopes}
+    for home in native - configured_homes:
+        children = deno | {
+            child for child in native if child != home and child.is_relative_to(home)
+        }
+        selected = tracked_biome_sources(
+            root, home, files, tuple(root / path for path in children)
         )
-        if owner is not None and not in_biome_folder(name, deno):
-            scopes.setdefault((owner, "", ()), set()).add(name)
+        if selected:
+            scopes[(home, "", ())] = selected
     return scopes, configs | explicit
 
 
