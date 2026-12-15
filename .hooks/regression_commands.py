@@ -294,8 +294,13 @@ def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
 
 def poetry_venv(root_pkg: Path) -> Path | None:
     cmd = managed_command(["poetry", "env", "info", "--path"], root_pkg)
+    environment = git_env()
+    if SANDBOX_UV_CACHE in environment:
+        from sandbox_uv_cache import sandbox_uv_command
+
+        cmd, environment = sandbox_uv_command(cmd, environment)
     done = subprocess.run(
-        cmd, cwd=root_pkg, env=git_env(), capture_output=True, text=True, check=False
+        cmd, cwd=root_pkg, env=environment, capture_output=True, text=True, check=False
     )
     if done.returncode != 0:
         return None

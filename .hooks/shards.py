@@ -460,14 +460,13 @@ def collected(
         *(["-n", "0"] if parallel else []),
     ]
     from project_files import SANDBOX_UV_CACHE
-    from tool_setup import command_uv_env
 
     if SANDBOX_UV_CACHE in os.environ:
         from sandbox_uv_cache import sandbox_uv_command
 
         listing, environment = sandbox_uv_command(listing, dict(os.environ))
     else:
-        environment = command_uv_env(listing)
+        environment = None
     result = run_in_group(
         listing,
         cwd=root / group["path"],

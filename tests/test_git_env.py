@@ -84,10 +84,14 @@ def test_commit_secrets_bootstraps_python_in_codex(
     import push_text
     import tool_setup
 
+    events: list[str] = []
+
     def runtime(*, sandbox_root: Path | None = None) -> None:
         assert sandbox_root == gate_runner.ROOT
+        events.append("runtime")
 
     def check(_root: Path, _base: str | None) -> int:
+        events.append("secrets")
         return 27
 
     monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
@@ -96,3 +100,4 @@ def test_commit_secrets_bootstraps_python_in_codex(
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
 
     assert gate_runner.main() == 27
+    assert events == ["runtime", "secrets"]
