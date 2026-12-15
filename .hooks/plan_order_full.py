@@ -282,15 +282,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         found[name] = [
             (p, node) for rest in rows for p, _, node in row_references(rest)
         ]
-        cause = next(
-            (
-                ln.removeprefix("Same cause:").strip()
-                for ln in sections.get("Repository context", "").splitlines()
-                if ln.startswith("Same cause:")
-            ),
-            "N/A",
-        )
-        if not cause.startswith("N/A"):
+        if not plan_order.same_cause(sections).startswith("N/A"):
             fixes[name] = full_ordered_rows(sections, "Regression:")
         if (
             "Pin:" in sections.get("Acceptance + steps", "")

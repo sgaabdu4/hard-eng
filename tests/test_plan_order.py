@@ -746,7 +746,11 @@ def test_a_fix_plan_added_after_the_rule_needs_a_regression_row(
 def test_a_new_same_cause_line_in_an_old_plan_needs_a_regression_row(
     repository: Path, regression_rule: str, path: str
 ) -> None:
-    write(repository, path, fix_plan("").replace(CAUSE, "Same cause: the total skips fees."))
+    write(
+        repository,
+        path,
+        fix_plan("").replace(CAUSE, "Same cause: the total skips fees."),
+    )
     commit(repository, "record a new fix in an old plan")
     with pytest.raises(ValueError, match=f"{path}: .*Same cause line names a fix"):
         order_problem(repository, regression_rule)
