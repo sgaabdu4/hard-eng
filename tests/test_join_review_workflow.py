@@ -9,7 +9,9 @@ import pytest
 from conftest import commit, default_policy, git, record_challenge
 from test_gate_speed import counted_git
 from test_push_check import project
-from test_ship_routes import set_join_tips
+from test_ship_routes import edited_join as edited_join
+from test_ship_routes import refresh_edited_join, set_join_tips
+from test_ship_routes import review_join as review_join
 
 
 def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
@@ -112,3 +114,23 @@ def test_a_required_conflict_review_is_reusable(
         record = challenge.checked_review(root, head, point=develop)
         assert isinstance(record, dict) and record.get("carried_from") == old
         assert record.get("once") == "yes"
+
+
+def test_explicit_base_follows_a_refreshed_join(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, old = edited_join
+    _, scope = challenge.covered_point(root, None, old)
+    record_challenge(root, old, scope)
+    head = refresh_edited_join(root)
+    _, current = challenge.covered_point(root, None, head)
+    assert current != scope
+    start, covers = challenge.covered_point(root, old, head)
+    assert (start, covers) == (old, current)
+    prompt = challenge.prompt_for(root, old, head, branch=covers)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+    assert "newly carried develop work" not in prompt
+    record_challenge(root, head, scope)
+    with pytest.raises(ValueError, match="does not cover the join's edits"):
+        challenge.checked_review(root, head)
