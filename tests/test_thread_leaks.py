@@ -6,19 +6,53 @@ from contextlib import suppress
 
 import conftest
 from gate_memory import SAMPLER
-from test_capture_freshness import capture_threads
+from thread_leaks import HANDLERS, threads_left_by
 
 
-def test_a_count_of_threads_cannot_tell_a_leak_from_an_unrelated_thread_that_ends() -> (
-    None
-):
+def held_thread(name: str) -> tuple[threading.Thread, threading.Event]:
     stop = threading.Event()
-    decoy = threading.Thread(target=stop.wait, name="decoy")
-    decoy.start()
-    before = capture_threads()
-    stop.set()
-    decoy.join()
-    assert capture_threads() == before
+    thread = threading.Thread(target=stop.wait, name=name)
+    thread.start()
+    return thread, stop
+
+
+def test_an_unrelated_thread_that_ends_during_the_run_is_not_a_leak() -> None:
+    decoy, stop = held_thread("decoy")
+
+    def run() -> None:
+        stop.set()
+        decoy.join()
+
+    assert threads_left_by(run) == []
+
+
+def test_a_thread_that_the_run_starts_is_a_leak_even_when_another_thread_ends() -> None:
+    decoy, stop = held_thread("decoy")
+    leaks: list[tuple[threading.Thread, threading.Event]] = []
+
+    def run() -> None:
+        leaks.append(held_thread("leak"))
+        stop.set()
+        decoy.join()
+
+    try:
+        assert threads_left_by(run) == ["leak"]
+    finally:
+        leaks[0][1].set()
+        leaks[0][0].join()
+
+
+def test_a_request_handler_that_the_run_starts_is_not_a_leak() -> None:
+    handlers: list[tuple[threading.Thread, threading.Event]] = []
+
+    def run() -> None:
+        handlers.append(held_thread(f"Thread-1 ({HANDLERS})"))
+
+    try:
+        assert threads_left_by(run) == []
+    finally:
+        handlers[0][1].set()
+        handlers[0][0].join()
 
 
 def test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it() -> None:

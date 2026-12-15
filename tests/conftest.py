@@ -23,6 +23,7 @@ from unittest import mock
 
 import pytest
 from local_sockets import block_remote_hosts
+from thread_leaks import end_sampler
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group
@@ -251,12 +252,13 @@ def commit(root: Path, message: str) -> str:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol() -> Generator[None, object, object]:
-    """A test that runs a hook in this process leaves the handlers of the run, so a time limit or a cancel still stops it."""
+    """A test that runs a hook in this process leaves the handlers of the run, so a time limit or a cancel still stops it, and no gate sampler thread."""
     stops = (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
     held = {number: signal.getsignal(number) for number in stops}
     try:
         return (yield)
     finally:
+        end_sampler()
         for number, handler in held.items():
             signal.signal(number, handler)
 

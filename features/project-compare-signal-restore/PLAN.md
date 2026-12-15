@@ -63,6 +63,10 @@ Review declined: tests/test_regression_red_local.py:361 the Bun read-count test 
 - [x] A new file that vanishes while the proof is named gives no proof → `tests/test_regression_red_local.py::test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof`
 - [x] The checkout is read once for all the rows of a check → `tests/test_regression_red_local.py::test_the_checkout_is_read_once_for_all_the_rows_of_a_check`
 - [x] A check with no python row reads nothing for the record → `tests/test_regression_red_local.py::test_a_check_with_no_python_row_reads_nothing_for_the_record`
+- [x] The capture test names the threads that the capture started and left alive, so an unrelated thread that ends cannot fail it → `tests/test_thread_leaks.py::test_an_unrelated_thread_that_ends_during_the_run_is_not_a_leak`
+- [x] A thread that the run starts is a leak even when another thread ends → `tests/test_thread_leaks.py::test_a_thread_that_the_run_starts_is_a_leak_even_when_another_thread_ends`
+- [x] A page server request handler that the run starts is not a leak → `tests/test_thread_leaks.py::test_a_request_handler_that_the_run_starts_is_not_a_leak`
+- [x] The sampler thread of a gate ends with the test that started it, which was the thread that ended during a later capture → `tests/test_thread_leaks.py::test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
