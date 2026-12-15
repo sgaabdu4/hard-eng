@@ -930,42 +930,41 @@ def add_workflow_checks(config: GateConfig) -> None:
         )
 
 
-def require_ci_base(base: str | None, root: Path) -> bool:
+def require_ci_base(base: str | None, root: Path, *, ci_gates: bool = False) -> None:
     if forge.is_gitlab_only():
         gitlab_ci.require_gitlab_ci_base(base, root)
-        return True
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return False
-    gitlab_ci.require_ci_checkout(
-        root,
-        "GITHUB_SHA",
-        "GITHUB_WORKSPACE",
-        "GITHUB_REPOSITORY",
-        "remove `ref:` from the checkout step and any step that moves HEAD before the check",
-    )
-    if os.environ.get("GITHUB_EVENT_NAME") in {
-        "push",
-        "pull_request",
-        "pull_request_target",
-    } and (base is None or not base.strip()):
-        raise ValueError(
-            "GitHub push/PR checks require --base with the comparison commit; "
-            "pass github.event.pull_request.base.sha || github.event.before. "
-            "Manual full checks may omit --base."
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
+        gitlab_ci.require_ci_checkout(
+            root,
+            "GITHUB_SHA",
+            "GITHUB_WORKSPACE",
+            "GITHUB_REPOSITORY",
+            "remove `ref:` from the checkout step and any step that moves HEAD before the check",
         )
-    return True
+        event = os.environ.get("GITHUB_EVENT_NAME")
+        needs_base = event in {"push", "pull_request", "pull_request_target"}
+        if needs_base and not (base or "").strip():
+            raise ValueError(
+                "GitHub push/PR checks require --base with the comparison commit; "
+                "pass github.event.pull_request.base.sha || github.event.before. "
+                "Manual full checks may omit --base."
+            )
+    else:
+        return
+    if ci_gates:
+        from debt_update import enable_send_limits
+
+        enable_send_limits(root)
 
 
 def push_base(root: Path, base: str | None) -> str | None:
     """A force push names a base outside the new history; compare with HEAD's parent."""
     if forge.is_gitlab_only():
         return gitlab_ci.gitlab_push_base(root, base)
-    if (
-        os.environ.get("GITHUB_ACTIONS") != "true"
-        or os.environ.get("GITHUB_EVENT_NAME") != "push"
-    ):
-        return base
-    return gitlab_ci.resolve_push_base(root, base)
+    github = os.environ.get("GITHUB_ACTIONS") == "true"
+    if github and os.environ.get("GITHUB_EVENT_NAME") == "push":
+        return gitlab_ci.resolve_push_base(root, base)
+    return base
 
 
 GATES_FILE = "hard-eng.gates.json"

@@ -596,9 +596,9 @@ def settled_run(
     if current is not None and not current.gates and before and not updating:
         return
     if judged is None:
-        from debt_update import enable_adoption_send_limits
+        from debt_update import enable_send_limits
 
-        enable_adoption_send_limits(root)
+        enable_send_limits(root)
     before = worktree(root)
     run()
     if worktree(root) != before:
