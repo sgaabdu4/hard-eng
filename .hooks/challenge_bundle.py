@@ -607,13 +607,15 @@ def _cited_excerpts(
     revision: str,
     places: list[tuple[str, int]],
     limit: int,
+    *,
+    join: bool,
 ) -> str:
     if not places or limit <= 200:
         return ""
     by_file: dict[str, list[int]] = {}
     for path, number in places:
         by_file.setdefault(path, []).append(number)
-    stats = _chosen_diff(root, revision, tuple(by_file), "--numstat")
+    stats = _chosen_diff(root, revision, tuple(by_file), "--numstat") if join else ""
     binary = {
         entry.split("\t", 2)[2]
         for entry in stats.split("\0")
@@ -671,6 +673,8 @@ def closing_bundle(
             "diff",
             "--no-ext-diff",
             "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             SUBMODULES,
             "-U3",
             diff_base,
@@ -700,7 +704,11 @@ def closing_bundle(
             used += len(part.encode()) + 2
 
     if excerpt_part := _cited_excerpts(
-        root, revision, places, min(CLOSING_EXCERPT_BYTES, max(0, budget - used))
+        root,
+        revision,
+        places,
+        min(CLOSING_EXCERPT_BYTES, max(0, budget - used)),
+        join=patches is not None,
     ):
         sections.append(excerpt_part)
     return "\n\n".join(sections)
