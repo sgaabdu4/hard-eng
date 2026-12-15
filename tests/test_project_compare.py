@@ -563,14 +563,15 @@ def test_each_project_lands_in_one_row_of_the_fixed_table(
     proj, sha = make_project(tmp_path, f"proj-{name}", prev)
     projects = write_list(tmp_path / f"{name}.tsv", [(proj, "develop")])
     out = tmp_path / f"out-{name}"
-    limit = 2.0 if name == "not-run-timeout" else 60.0
+    limit = 2.0 if name == "not-run-timeout" else 600.0
     args = cli_args(base, head, projects, out)
     assert project_compare.main(args, source=repo, timeout=limit) == 0
     res_path = result_path(out, proj, tree_of(repo, base), tree_of(repo, head), sha)
     saved = json.loads(res_path.read_text())
     assert saved["row"] == expected_row
     if name == "not-run-missing-bun":
-        assert saved["complete"] is False and not (out / "done.json").exists()
+        assert saved["complete"] is False, saved["sides"]
+        assert not (out / "done.json").exists()
         monkeypatch.setenv("FAKE_BUN_OK", "1")
         assert project_compare.main(args, source=repo, timeout=limit) == 0
         recovered = json.loads(res_path.read_text())

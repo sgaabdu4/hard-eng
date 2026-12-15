@@ -68,6 +68,7 @@ Review declined: tests/test_regression_red_local.py:361 the Bun read-count test 
 - [x] A page server request handler that the run starts is not a leak → `tests/test_thread_leaks.py::test_a_request_handler_that_the_run_starts_is_not_a_leak`
 - [x] The sampler thread of a gate ends with the test that started it, which was the thread that ended during a later capture → `tests/test_thread_leaks.py::test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it`
 - [x] The sampler thread ends at once after the last gate, whatever its interval → `tests/test_gate_memory.py::test_the_sampler_thread_ends_at_once_after_the_last_gate_whatever_its_interval`
+- [x] The project compare table case that needs an incomplete run does not depend on a short time limit: a side that times out under load gave a complete run and failed it once in a full suite → `tests/test_project_compare.py::test_each_project_lands_in_one_row_of_the_fixed_table`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
