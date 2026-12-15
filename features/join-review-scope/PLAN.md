@@ -63,7 +63,7 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
 - [x] Logic: A clean refresh keeps review when a real merge edited a path Git still disputes → `tests/test_ship_routes.py::test_a_clean_refresh_with_a_disputed_edit_keeps_its_review`
 - [x] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
-- [x] Logic: An ordinary closing review names a changed binary without reading its bytes into the prompt or starting a binary probe → `tests/test_challenge_closing_scope.py::test_ordinary_closing_review_shows_a_replaced_image_as_binary`
+- [x] Logic: An ordinary closing review names a changed binary without reading its bytes into the prompt or starting a binary probe → `tests/test_challenge_closing_scope.py::test_ordinary_closing_review_shows_a_changed_image_as_binary`
 - [x] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
 - [x] Logic: The saved verdict requires acknowledgment when a cut round closes clean → `tests/test_join_review_workflow.py::test_cut_conflict_findings_cannot_become_clean_without_acknowledgment`
 

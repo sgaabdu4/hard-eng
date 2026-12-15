@@ -97,7 +97,10 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
     assert started(starts, "--numstat") == 0, starts
 
 
-def test_ordinary_closing_review_shows_a_replaced_image_as_binary(branch: Path) -> None:
+@pytest.mark.parametrize("replacement", [True, False])
+def test_ordinary_closing_review_shows_a_changed_image_as_binary(
+    branch: Path, replacement: bool
+) -> None:
     image = branch / "image.png"
     png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
     image.write_bytes(png + b"old")
@@ -106,12 +109,16 @@ def test_ordinary_closing_review_shows_a_replaced_image_as_binary(branch: Path) 
     save_checked_review(
         branch, (first, point), "image.png:1 wrong image\nVERDICT: findings"
     )
-    image.write_bytes(png + b"replacement")
-    later = commit(branch, "replace the image")
+    if replacement:
+        image.write_bytes(png + b"replacement")
+    else:
+        image.unlink()
+    later = commit(branch, "change the image")
     with counted_git() as starts:
         prompt = challenge.prompt_for(branch, point, later)
     assert CLOSING in prompt
-    assert "image.png (binary file" in prompt
+    assert "Binary files " in prompt
+    assert ("image.png (binary file" in prompt) is replacement
     assert "IHDR" not in prompt
     assert started(starts, "hash-object") == 0, starts
     assert started(starts, "--numstat") == 0, starts
