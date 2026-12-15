@@ -598,3 +598,24 @@ def test_a_non_join_review_covers_the_whole_branch(
     assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" in prompt
     assert "diff --git a/app.py b/app.py" in prompt
     assert "update installed files" in prompt
+
+
+def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("value = 2\n")
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    start, covers = challenge.covered_point(root, None, head)
+    prompt = challenge.prompt_for(root, start or develop, head, branch=covers)
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" not in prompt
+
+    main = git(root, "rev-parse", "origin/main")
+    tree = git(root, "rev-parse", "origin/main^{tree}")
+    moved = git(root, "commit-tree", tree, "-p", main, "-m", "main moves")
+    git(root, "update-ref", "refs/remotes/origin/main", moved)
+    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
+    with pytest.raises(ValueError, match="does not cover the whole branch"):
+        challenge.checked_review(root, head, point=develop)
