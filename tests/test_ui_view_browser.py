@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 from measure_pages import found, measure_html, measure_page_text, repro_page
-from view_pages import chat
+from view_pages import BAR_LAYOUT_CASES, bar_page, chat
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
 
@@ -157,30 +157,6 @@ def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
     assert " and cut by the box " in go
 
 
-def bar_page(
-    row: int,
-    *,
-    height: int = 1400,
-    edge: str = "bottom",
-    position: str = "fixed",
-    nested: bool = False,
-    rows: str = "",
-    style: str = "",
-) -> str:
-    body = (
-        f"<main><div style='height:{row}px'></div>{rows}<p>Recent activity</p></main>"
-        "<nav class=bar><span>Menu</span></nav>"
-    )
-    css = (
-        f"main{{height:{height}px}}.bar{{position:{position};{edge}:0;"
-        "inset-inline:0;height:60px;background:#fff;z-index:1;display:grid;place-items:center}"
-    )
-    if nested:
-        body = f"<section class=list>{body}</section>"
-        css += ".list{margin:100px 24px;height:400px;overflow:auto}"
-    return repro_page(body, css + style)
-
-
 @pytest.mark.parametrize(
     ("position", "nested", "row"),
     [("fixed", False, 856), ("sticky", False, 856), ("sticky", True, 356)],
@@ -245,84 +221,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
 
 
 @pytest.mark.parametrize(
-    ("position", "style"),
-    [
-        (
-            "fixed",
-            "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
-        ),
-        (
-            "sticky",
-            "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
-        ),
-        ("sticky", "html{overflow:hidden}body{height:900px;overflow:auto}"),
-        ("fixed", "p{position:sticky;top:64px}"),
-        ("fixed", ".bar{width:240px;margin-inline:auto}"),
-        ("fixed", "p{position:sticky;bottom:0}"),
-        ("fixed", ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}"),
-        ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
-        ("fixed", "html{scroll-snap-type:x mandatory}"),
-        ("sticky", "body{display:flex;flex-direction:column}main,.bar{flex:none}"),
-        (
-            "sticky",
-            "body{display:flex;flex-direction:column;gap:48px}main{height:854px}main,.bar{flex:none}",
-        ),
-        ("sticky", "main{transform:translateZ(0)}"),
-        ("sticky", ".layout{display:contents}"),
-        ("sticky", ".footer-layout{display:contents}"),
-        ("sticky", "main{translate:8px 0}"),
-        ("sticky", "main{translate:0 8px}"),
-        ("sticky", "main{transform:translateY(8px)}"),
-        ("sticky", "main{height:854px;margin-bottom:48px}"),
-        ("fixed", "html{overflow-x:clip}body{height:900px;overflow-y:auto}"),
-        ("sticky", ".footer-layout{display:contents;overflow:auto}"),
-        (
-            "sticky",
-            "body{display:flex;flex-direction:column;height:1200px;gap:4%}main{height:854px}main,.bar{flex:none}",
-        ),
-        (
-            "sticky",
-            "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}.dom-first{}",
-        ),
-        ("fixed", "html{overflow-x:clip}body{overflow:hidden}"),
-        ("fixed", ".delegated{}"),
-        (
-            "sticky",
-            "html{height:1200px}body{display:flex;flex-direction:column;height:100%;gap:4%}main{height:854px}main,.bar{flex:none}",
-        ),
-        (
-            "sticky",
-            "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:1;display:flex;flex-direction:column;gap:4%}main{height:854px}main,.bar{flex:none}",
-        ),
-    ],
-    ids=[
-        "inner-pane",
-        "sticky-over-pane",
-        "scrolling-body",
-        "sticky-heading",
-        "compact-nav",
-        "bottom-sticky-label",
-        "transparent-wrapper",
-        "translated-bar",
-        "horizontal-snap",
-        "flex-column",
-        "flex-gap",
-        "identity-transform",
-        "boxless-layout",
-        "boxless-footer",
-        "horizontal-translation",
-        "vertical-translation",
-        "vertical-transform",
-        "positive-margin",
-        "body-scroll-with-clipped-root-x",
-        "boxless-overflow",
-        "percentage-flex-gap",
-        "footer-first-in-dom",
-        "page-scroll-with-clipped-root-x",
-        "delegated-click",
-        "percentage-flex-height",
-        "percentage-flex-child",
-    ],
+    ("position", "style"), BAR_LAYOUT_CASES.values(), ids=list(BAR_LAYOUT_CASES)
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
     tmp_path: Path, site: str, browser: ModuleType, position: str, style: str
@@ -667,6 +566,19 @@ def test_a_clipped_scrollport_needs_room_above_the_bar(
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
 
 
+def test_a_scrollport_own_clip_limits_clearance(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        800,
+        style="html{overflow:hidden}.pane{height:100px;overflow:auto;clip-path:inset(30px 0 0)}.pane::after{content:'';display:block;height:240px}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=pane><div style='height:56px'></div>Recent activity</div>",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+
+
 def test_propagated_body_overflow_keeps_the_last_line_covered(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -716,6 +628,7 @@ def test_generated_content_can_keep_text_covered(
         'p{position:relative;overflow-x:clip}p::after{content:"More";position:absolute;top:100%;left:100%;width:80px;height:30px}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(24px 0 0)}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
+        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
         'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
     ],
     ids=[
@@ -728,6 +641,7 @@ def test_generated_content_can_keep_text_covered(
         "clipped-generated-label",
         "own-painted-clip",
         "collapsed-painted-clip",
+        "collapsed-painted-scale",
         "own-note-clip",
     ],
 )
@@ -881,6 +795,37 @@ def test_a_raised_tray_can_clear_text_beside_a_compact_footer(
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
+def test_a_detached_toast_keeps_its_cover_next_to_a_footer(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style="p{width:400px}.bar{width:240px;margin-inline:auto}.bar span{position:absolute;left:-360px;top:0;width:100px;height:60px;background:#fff}",
+    )
+    assert [
+        item["at"]
+        for item in found(
+            measure_page_text(tmp_path, site, browser, page), "covered-text"
+        )
+    ] == ["Recent activity"]
+
+
+def test_half_clipped_raised_paint_can_keep_text_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style=".paint{position:absolute;top:-64px;inset-inline:0;height:80px;background:#fff;clip-path:inset(50% 0 0)}",
+    ).replace("<span>Menu", "<div class=paint></div><span>Menu")
+    assert [
+        item["at"]
+        for item in found(
+            measure_page_text(tmp_path, site, browser, page), "covered-text"
+        )
+    ] == ["Recent activity"]
+
+
 def test_the_same_translucent_fill_can_extend_a_bar_cover(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -898,7 +843,15 @@ def test_the_same_translucent_fill_can_extend_a_bar_cover(
 
 
 @pytest.mark.parametrize(
-    "layout", ["distributed", "padded", "calculated-gap", "space-around"]
+    "layout",
+    [
+        "distributed",
+        "padded",
+        "calculated-gap",
+        "space-around",
+        "trailing-notice",
+        "collapsed-margin",
+    ],
 )
 def test_sticky_bar_travel_uses_the_flex_content_box(
     tmp_path: Path, site: str, browser: ModuleType, layout: str
@@ -927,6 +880,19 @@ def test_sticky_bar_travel_uses_the_flex_content_box(
             height=760,
             position="sticky",
             style=flex + paint + "body{justify-content:space-around}",
+        )
+    elif layout == "trailing-notice":
+        page = bar_page(
+            856,
+            height=880,
+            position="sticky",
+            style=flex
+            + paint
+            + "body{justify-content:space-between}aside{height:40px;flex:none}",
+        ).replace("</nav>", "</nav><aside>Privacy</aside>")
+    elif layout == "collapsed-margin":
+        page = bar_page(
+            856, position="sticky", style=paint + "main{height:auto}p{margin:0 0 48px}"
         )
     else:
         page = bar_page(
