@@ -11,7 +11,6 @@ import whole_project
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, change, commit, configure, gate, git, init
 from debt_rules import never_recorded, rule_key
-from gate_config import repository_files
 from gitleaks_entries import validate_entries
 from requirement_registry import registry_entries
 from switch_off_forms import RETRY_FORMS, SWITCHES
@@ -464,10 +463,11 @@ def test_whole_project_scans_scope_installed_files(
 ) -> None:
     owned = {
         ".hooks/old.py": OLD_BLOCK,
-        ".hooks/notes.md": "See hook-notes.md.\n",
+        ".claude/rules/model-roles.md": "See hook-notes.md.\n",
         ".agents/skills/bundled/notes.md": "See bundled-notes.md.\n",
     }
     local = {
+        ".hooks/lint-project.sh": OLD_BLOCK.replace("x = 1", "echo ready"),
         ".claude/hooks/own.sh": OLD_BLOCK.replace("x = 1", "echo ready"),
         ".agents/skills/local/notes.md": "See local-notes.md.\n",
     }
@@ -475,7 +475,11 @@ def test_whole_project_scans_scope_installed_files(
         ("hook-notes.md", "bundled-notes.md", "local-notes.md"), "Project document.\n"
     )
     marker = (
-        {".hooks/hard-eng-source.json": '{"skills": ["bundled"]}\n'}
+        {
+            ".hooks/hard-eng-source.json": json.dumps(
+                {"skills": ["bundled"], "files": sorted(owned)}
+            )
+        }
         if installed
         else {}
     )
@@ -495,26 +499,13 @@ def test_whole_project_scans_scope_installed_files(
     assert ".claude/hooks/own.sh:1 holds a 2-line comment block" in message
     expected = local.keys() if installed else owned.keys() | local.keys()
     assert opened & (owned.keys() | local.keys()) == expected
-    assert {path.relative_to(root).as_posix() for path in repository_files(root)} & (
-        owned.keys() | local.keys()
-    ) == expected
+    assert ".hooks/lint-project.sh:1 holds a 2-line comment block" in message
     assert (".hooks/old.py:1 holds a 2-line comment block" in message) != installed
     assert "local-notes.md:1 is named by no other tracked file" not in message
     for document in ("hook-notes.md", "bundled-notes.md"):
         assert (
             f"{document}:1 is named by no other tracked file" in message
         ) == installed
-
-
-def test_the_installed_scan_still_checks_project_skills(tmp_path: Path) -> None:
-    files = {".hooks/hard-eng-source.json": '{"skills": ["bundled"]}\n'}
-    for name in ("bundled", "local"):
-        files[f".agents/skills/{name}/SKILL.md"] = (
-            f"---\nname: {name}\ndescription: A sample skill.\n---\n[Guide](guide.md)\n"
-        )
-    message = refusal(project(tmp_path, files))
-    assert ".agents/skills/local/SKILL.md:5 guide.md: missing file" in message
-    assert ".agents/skills/bundled/SKILL.md" not in message
 
 
 def test_old_comment_blocks_in_untouched_files_fail(tmp_path: Path) -> None:

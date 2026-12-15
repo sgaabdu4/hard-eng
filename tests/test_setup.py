@@ -623,7 +623,15 @@ def test_install_preserves_project_and_repeats(
     custom_skill = tmp_path / ".agents/skills/local-work/SKILL.md"
     custom_skill.parent.mkdir(parents=True)
     custom_skill.write_text("# Existing project skill\nKeep this too.\n")
+    custom_hook = tmp_path / ".hooks/lint-project.sh"
+    custom_hook.parent.mkdir()
+    custom_hook.write_text("#!/bin/sh\necho ready\n")
     installer.install(tmp_path)
+    installed = json.loads((tmp_path / ".hooks/hard-eng-source.json").read_text())
+    assert {".hooks/hard-eng.py", ".claude/rules/model-roles.md"} <= set(
+        installed["files"]
+    )
+    assert ".hooks/lint-project.sh" not in installed["files"]
     for name in (
         ".claude/settings.json",
         ".codex/hooks.json",
