@@ -367,7 +367,7 @@ def test_the_view_still_reports_a_covered_button_with_a_text_label(
 
 
 @pytest.mark.parametrize(
-    "wrapper", ["div", "footer", "implicit-label", "checkout-link"]
+    "wrapper", ["div", "footer", "implicit-label", "explicit-label", "checkout-link"]
 )
 def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     tmp_path: Path, site: str, browser: ModuleType, wrapper: str
@@ -379,6 +379,8 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     control = f"<{wrapper} class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></{wrapper}>"
     if wrapper == "implicit-label":
         control = "<footer class=bar><label style='display:block;background:#fff;width:100%;height:60px;text-align:center'><input type=checkbox>Checkout</label></footer>"
+    if wrapper == "explicit-label":
+        control = "<footer class=bar><input id=checkout type=checkbox style='position:absolute;left:10px'><label for=checkout style='display:block;background:#fff;width:100%;height:60px;text-align:center'>Checkout</label></footer>"
     if wrapper == "checkout-link":
         control = "<a href='/checkout'><span class=bar style='background:#fff'>Checkout</span></a>"
     page = page.replace("<nav class=bar><span>Menu</span></nav>", control)
@@ -659,7 +661,9 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     assert found(record, "covered-text") == []
 
 
-@pytest.mark.parametrize("paint", ["behind-label", "outside-bar", "click-through"])
+@pytest.mark.parametrize(
+    "paint", ["behind-label", "outside-bar", "click-through", "svg"]
+)
 def test_raised_bar_paint_keeps_a_real_cover(
     tmp_path: Path, site: str, browser: ModuleType, paint: str
 ) -> None:
@@ -668,6 +672,15 @@ def test_raised_bar_paint_keeps_a_real_cover(
             820,
             height=900,
             style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        )
+    elif paint == "svg":
+        page = bar_page(
+            856,
+            height=940,
+            style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}",
+        ).replace(
+            "<span>Menu",
+            "<svg aria-hidden=true viewBox='0 0 1280 24'><rect width=1280 height=24 fill='#fff'/></svg><span>Menu",
         )
     else:
         events = "none" if paint == "click-through" else "auto"

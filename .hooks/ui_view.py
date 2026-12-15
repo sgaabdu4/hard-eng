@@ -111,7 +111,8 @@ const adjoiningMargin = (previous, following) => {
     positive = Math.max(positive, margin);
     negative = Math.min(negative, margin);
     if (s.display !== "block" || s.overflowY !== "visible" || parseFloat(s.paddingBottom)
-      || parseFloat(s.borderBottomWidth) || parseFloat(s.minHeight) || n.computedStyleMap().get("height")?.value !== "auto") break;
+      || parseFloat(s.borderBottomWidth) || parseFloat(s.minHeight) || /layout|paint|content|strict/.test(s.contain)
+      || n.computedStyleMap().get("height")?.value !== "auto") break;
     n = flowChildren(n).findLast(inFlowBox);
   }
   return positive + negative;
@@ -128,9 +129,11 @@ const columnGap = (el, gap) => {
       const style = getComputedStyle(el);
       return pixels + (el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) * percent / 100;
     }
-    const parent = n.parentElement && getComputedStyle(n.parentElement);
+    const parent = n.parentElement && getComputedStyle(n.parentElement), style = getComputedStyle(n);
+    const alignment = style.alignSelf === "auto" ? parent?.alignItems : style.alignSelf;
     const flexSized = height?.value === "auto" && parent && /^(inline-)?flex$/.test(parent.display)
-      && +getComputedStyle(n).flexGrow > 0;
+      && parent.writingMode === "horizontal-tb" && (parent.flexDirection.startsWith("column")
+        ? +style.flexGrow > 0 : parent.flexWrap === "nowrap" && /^(normal|stretch)$/.test(alignment));
     if (height?.unit !== "percent" && !flexSized) return pixels;
   }
   return pixels;
@@ -152,10 +155,13 @@ const stickyTravel = memo((bar) => {
   if (!previous) return 0;
   const siblingStyle = getComputedStyle(previous);
   const shiftY = siblingStyle.translate.split(" ")[1] ?? "0px";
+  const relative = siblingStyle.position === "relative" ? siblingStyle.top : "auto";
+  const fromBottom = relative === "auto" && siblingStyle.position === "relative";
+  const offset = fromBottom ? siblingStyle.bottom : relative;
   const matrix = matrixShift(siblingStyle.transform);
   if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
     || siblingStyle.position === "sticky"
-    || (siblingStyle.position === "relative" && (siblingStyle.top !== "auto" || siblingStyle.bottom !== "auto"))
+    || (offset !== "auto" && !offset.endsWith("px"))
     || !shiftY.endsWith("px")
     || siblingStyle.rotate !== "none" || siblingStyle.scale !== "none"
     || !matrix) return 0;
@@ -163,7 +169,8 @@ const stickyTravel = memo((bar) => {
   const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(barStyle.marginTop) || 0;
   const margins = column ? before + after : adjoiningMargin(previous, after);
   const gap = column ? columnGap(holder, parent.rowGap) : 0;
-  const previousBottom = previous.getBoundingClientRect().bottom - matrix.y - parseFloat(shiftY);
+  const offsetY = offset === "auto" ? 0 : parseFloat(offset) * (fromBottom ? -1 : 1);
+  const previousBottom = previous.getBoundingClientRect().bottom - matrix.y - parseFloat(shiftY) - offsetY;
   let flowTop = previousBottom + margins + gap;
   if (column && /^space-(between|around|evenly)$/.test(parent.justifyContent)) {
     const contentHeight = holder.clientHeight - parseFloat(parent.paddingTop) - parseFloat(parent.paddingBottom);
@@ -292,7 +299,7 @@ const textBounds = (el, fallback, moving) => {
   }
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      if (shownOf(node) && generatedText(node).length) {
+      if (alive(node) && !framed.has(node) && generatedText(node).length) {
         if (getComputedStyle(node).display !== "inline" || generatedText(node).some(positionedPart)) return fallback;
         const clipped = clipBounds(node.getBoundingClientRect(), node, document.body, node, moving);
         if (clipped.top < clipped.bottom) { top = Math.min(top, clipped.top); bottom = Math.max(bottom, clipped.bottom); }
@@ -304,7 +311,7 @@ const textBounds = (el, fallback, moving) => {
     const style = getComputedStyle(parent);
     if (style.visibility !== "visible") continue;
     while (getComputedStyle(parent).display === "contents") parent = parent.parentElement;
-    if (!shownOf(parent)) continue;
+    if (!alive(parent) || framed.has(parent)) continue;
     range.selectNodeContents(node);
     for (const r of range.getClientRects()) {
       if (r.width <= 0) continue;
@@ -330,7 +337,7 @@ const barPaint = memo((bar) => {
     if (!alive(n) || framed.has(n)) continue;
     const box = n.getBoundingClientRect(), style = getComputedStyle(n);
     if (n !== bar && visibleFill(n, style)) {
-      const parent = style.position === "absolute" ? n.offsetParent : n.parentElement;
+      const parent = style.position === "absolute" ? n.offsetParent ?? holderOf(n, style) : n.parentElement;
       const bound = style.clipPath === "none" ? box : insetPaint(box, style.clipPath);
       if (parent) add(Number.isFinite(bound.top) ? bound : box, n.parentElement, parent, n);
     }
@@ -344,8 +351,7 @@ const barPaint = memo((bar) => {
 });
 const controlOf = (element) => {
   const control = element.closest(VIEW_CONTROLS);
-  const label = control?.closest("label");
-  return label?.control === control ? label : control;
+  return control?.control ?? control;
 };
 const bottomBarAt = (hit, el, mark, x, y) => {
   for (let n = hit; n && !n.contains(el); n = n.parentElement) {
@@ -363,7 +369,7 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const barAction = action && n.contains(action);
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     const surfaces = barPaint(n);
-    const backdrop = (box) => !action.contains(box.element) && box.left <= r.left + 1 && box.right >= r.right - 1
+    const backdrop = (box) => controlOf(box.element) !== action && box.left <= r.left + 1 && box.right >= r.right - 1
       && box.top <= r.top + 1 && box.bottom >= r.bottom - 1;
     if (barAction && s.backgroundImage === "none" && rgb(s.backgroundColor)[3] === 0
       && !surfaces.some(backdrop)
