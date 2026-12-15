@@ -14,6 +14,7 @@ KEEP = (
 COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
+FindingScope = tuple[str, str, str]
 
 
 class View(NamedTuple):
@@ -42,6 +43,40 @@ def comparable_findings(
     if same_cover_rule(base, head):
         return findings
     return [item for item in findings if item.get("rule") != "covered-text"]
+
+
+def _finding_scope(item: Mapping[str, object]) -> FindingScope:
+    return str(item.get("rule")), str(item.get("frames")), str(item.get("state"))
+
+
+def _finding_key(
+    item: Mapping[str, object], positioned: set[FindingScope]
+) -> tuple[FindingScope, str, str]:
+    scope = _finding_scope(item)
+    path = item.get("element_path")
+    if scope in positioned and isinstance(path, str) and path:
+        return scope, "position", path
+    return scope, "label", str(item.get("check") or item.get("at"))
+
+
+def findings_not_in_base(
+    record: Mapping[str, object], base: Mapping[str, object]
+) -> list[dict[str, object]]:
+    before = comparable_findings(base, record)
+    after = cast(list[dict[str, object]], record.get("findings") or [])
+    positioned = {_finding_scope(item) for item in before if item.get("element_path")}
+    if positioned:
+        positioned.intersection_update(
+            _finding_scope(item) for item in after if item.get("element_path")
+        )
+    held = Counter(_finding_key(item, positioned) for item in before)
+    new = []
+    for item in after:
+        if held[key := _finding_key(item, positioned)] > 0:
+            held[key] -= 1
+        else:
+            new.append(item)
+    return new
 
 
 def cover_rule_recovery(
