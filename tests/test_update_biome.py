@@ -21,6 +21,7 @@ from test_debt import adoptable
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
 from test_updates import select_release
+from update_gates import biome_installs, migrate_biome_configs
 from update_runner import UPDATE_BRANCH
 
 
@@ -73,6 +74,7 @@ def tracked_biome_project(target: Path, config: dict[str, object]) -> str:
     (target / "biome.json").write_text(json.dumps(config, indent=2) + "\n")
     (target / "sample.ts").write_text("export const value={answer:42};\n")
     (target / "sample.ts").chmod(0o755)
+    (target / ".gitattributes").write_text("sample.ts text eol=crlf\n")
     (target / "café.ts").write_bytes(b"export const value = { answer: 42 };\r\n")
     (target / DEBT_FILE).write_text(
         Record({"./format-lint": Counter({"old format finding": 1})}, {}).text()
@@ -193,12 +195,13 @@ def fake_update_biome(
         "    assert Path('linked.ts') not in map(Path, files)\n"
         "    assert 'BIOME_CONFIG_PATH' not in os.environ\n"
         f"    assert {new!r} in config.read_text()\n"
-        "    source.write_text(source.read_text().replace(before, after))\n"
+        "    source.write_bytes(source.read_text().replace(before, after).replace('\\n', '\\r\\n').encode())\n"
         "    Path('café.ts').write_text(Path('café.ts').read_text())\n"
         "    if Path('hard-eng.debt.json') in map(Path, files):\n"
         "        debt = Path('hard-eng.debt.json')\n"
         "        debt.write_text(debt.read_text().replace('  ', '\\t', 1))\n"
         "elif operation == 'ci':\n"
+        "    assert 'BIOME_CONFIG_PATH' not in os.environ\n"
         f"    if {new!r} not in config.read_text() or source.read_text() != after:\n"
         "        sys.exit('sample.ts format differs')\n"
         "else:\n"
@@ -206,6 +209,81 @@ def fake_update_biome(
     )
     binary.chmod(0o755)
     return binary
+
+
+def test_biome_debt_through_a_package_script_matches_ci(tmp_path: Path) -> None:
+    gate: Gate = {"name": "lint", "command": ["bun", "run", "lint"]}
+    group: Group = {"path": ".", "checks": [gate]}
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"lint": "biome ci ."}})
+    )
+    local = "✖ A finding\nChecked 3 files in 1561µs. No fixes applied.\n"
+    ci = "::error title=lint::A finding\n× A finding\nChecked 3 files in 5ms. No fixes applied.\n"
+    assert debt.fingerprints(tmp_path, group, gate, local) == {"✖ A finding": 1}
+    assert debt.fingerprints(tmp_path, group, gate, ci) == {"✖ A finding": 1}
+
+
+def test_biome_update_refuses_config_extending_an_external_link(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    root.mkdir()
+    external = tmp_path / "shared.json"
+    external.write_text("{}\n")
+    (root / "shared.json").symlink_to(external)
+    (root / "biome.json").write_text('{"extends":["./shared.json"]}\n')
+    with pytest.raises(ValueError, match="biome.json.*shared.json"):
+        biome_installs(root, {"biome.json"}, {"biome.json"})
+
+
+def test_biome_migrates_a_config_without_an_editor_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "biome.json"
+    config.write_text('{"files":{"ignore":["dist"]}}\n')
+    migrate = Mock()
+    monkeypatch.setattr("update_gates.run_formatter", migrate)
+    migrate_biome_configs(tmp_path, {"biome.json"}, "2.6.11")
+    migrate.assert_called_once_with(
+        ["biome", "migrate", "--write", "--config-path=biome.json"], tmp_path
+    )
+
+
+def test_biome_formats_default_and_explicit_gate_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import update_gates
+
+    files = {"src/app.ts", "docs/page.ts", "style.jsonc", "lint.jsonc"}
+    for name in files:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("{}\n")
+    native = Mock()
+    monkeypatch.setattr("tool_setup.provision_batch", Mock())
+    monkeypatch.setattr(update_gates, "run_formatter", native)
+    checks: list[Gate] = [
+        {"name": "source", "command": ["biome", "ci", "src"]},
+        {
+            "name": "docs",
+            "command": ["biome", "format", "--config-path=style.jsonc", "docs"],
+        },
+        {
+            "name": "lint",
+            "command": ["biome", "lint", "--config-path=lint.jsonc", "src"],
+        },
+    ]
+    scopes, configs = update_gates.biome_scopes(
+        tmp_path, {"packages": [{"path": ".", "checks": checks}], "shared": []}, files
+    )
+    update_gates.run_biome_update(tmp_path, files, scopes, configs, "2.6.11")
+    formatted = [
+        (command, paths)
+        for command, _, paths in (
+            call.args for call in native.call_args_list if len(call.args) == 3
+        )
+    ]
+    assert len(formatted) == 2
+    assert {paths for _, paths in formatted} == {"./src/app.ts\0", "./docs/page.ts\0"}
+    assert any("--config-path=style.jsonc" in command for command, _ in formatted)
 
 
 @pytest.mark.parametrize("standalone", [False, True])
@@ -223,7 +301,8 @@ def test_biome_formats_nested_configs_in_their_native_scope(
     seen = {}
 
     def native(_command: list[str], directory: Path, paths: str | None = None) -> None:
-        seen[directory.relative_to(tmp_path)] = set((paths or "").split("\0")) - {""}
+        if paths is not None:
+            seen[directory.relative_to(tmp_path)] = set(paths.split("\0")) - {""}
 
     provision = Mock()
     monkeypatch.setattr(tool_setup, "provision_batch", provision)
