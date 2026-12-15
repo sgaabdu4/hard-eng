@@ -359,8 +359,8 @@ def counts_answer(head: dict[str, int]) -> str:
         side: [{**run, "exit": 0, "outcome": "0", "failed gates": ""} for run in runs]
         for side, runs in held.items()
     }
-    bests = [{"base": 10.0, "head": 10.0, "control": 10.0}]
-    said = hook_work.verdict("session", counted, bests, None).split(";")[0]
+    timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 10.0)], 0.0)
+    said = hook_work.verdict("session", counted, timing, None).split(";")[0]
     return "yes" if said.endswith("yes") else "no"
 
 
@@ -391,7 +391,7 @@ def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
             for number in numbers
         ]
 
-    bests = [{"base": 1.0, "head": 1.0, "control": 1.0}]
+    timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 1.0)], 0.0)
     inside = {"base": runs(100, 160), "head": runs(130, 170), "control": runs(110, 150)}
     outside = {
         "base": runs(100, 110),
@@ -399,10 +399,10 @@ def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
         "control": runs(100, 112),
     }
     assert (
-        hook_work.verdict("session", inside, bests, None).split(";")[0].endswith("yes")
+        hook_work.verdict("session", inside, timing, None).split(";")[0].endswith("yes")
     )
     assert (
-        hook_work.verdict("session", outside, bests, None).split(";")[0].endswith("no")
+        hook_work.verdict("session", outside, timing, None).split(";")[0].endswith("no")
     )
 
 
@@ -630,7 +630,12 @@ def test_every_entry_runs_on_all_sides_with_the_same_outcome(
 def test_the_cpu_difference_is_inside_the_band_of_two_copies_of_the_base(
     bases: list[float], heads: list[float], controls: list[float], inside: bool
 ) -> None:
-    assert hook_work.inside_band(bases, heads, controls) is inside
+    bests = [
+        dict(zip(hook_work.SIDES, values, strict=True))
+        for values in zip(bases, heads, controls, strict=True)
+    ]
+    band = hook_work.control_band(bases + controls, samples=1)
+    assert hook_work.inside_band(hook_work.Timings(bests, band)) is inside
 
 
 @pytest.mark.parametrize(("entry", "printed"), [("session", True), ("stop", False)])

@@ -534,9 +534,14 @@ Counted = dict[str, Runs]
 Bests = list[dict[str, float]]
 
 
+class Timings(NamedTuple):
+    bests: Bests
+    band: float
+
+
 class Measured(NamedTuple):
     counted: Counted
-    bests: Bests
+    timing: Timings | None
     last_lines: dict[str, str]
     timed: str | None = None
 
@@ -546,14 +551,13 @@ def turn(turns: int) -> tuple[str, ...]:
     return SIDES[shift:] + SIDES[:shift]
 
 
-def inside_band(bases: list[float], heads: list[float], controls: list[float]) -> bool:
-    """Head's CPU difference in each run is no more than what two copies of the base show: their largest gap in any run, or the spread of either across runs."""
-    band = max(
-        max(bases) - min(bases),
-        max(controls) - min(controls),
-        *(abs(control - base) for base, control in zip(bases, controls, strict=True)),
-    )
-    return all(head - base <= band for base, head in zip(bases, heads, strict=True))
+def control_band(readings: list[float], samples: int) -> float:
+    ordered = sorted(readings)
+    return ordered[-samples] - ordered[0]
+
+
+def inside_band(timing: Timings) -> bool:
+    return all(best["head"] - best["base"] <= timing.band for best in timing.bests)
 
 
 def values(counted: Counted, side: str, name: str) -> list[int]:
@@ -602,19 +606,19 @@ def blocker(counted: Counted, gates: bool) -> str | None:
     return None
 
 
-def verdict(name: str, counted: Counted, bests: Bests, timed: str | None) -> str:
+def verdict(
+    name: str, counted: Counted, timing: Timings | None, timed: str | None
+) -> str:
     if reason := timed or blocker(counted, ENTRIES[name].gates):
         return f"{name}: no verdict, {reason}"
+    if timing is None:
+        return f"{name}: no verdict, no CPU samples"
     low = lows(counted, "calls")
     fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
-    inside = inside_band(
-        [best["base"] for best in bests],
-        [best["head"] for best in bests],
-        [best["control"] for best in bests],
-    )
+    inside = inside_band(timing)
     return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
 
 
@@ -661,12 +665,13 @@ def measure(
         clones[side].once(count=False)
     counted, last_lines = counted_runs(clones, count_runs)
     if blocker(counted, clones["base"].entry.gates):
-        return Measured(counted, [], last_lines)
+        return Measured(counted, None, last_lines)
     if unlike := unlike_ends(counted):
         side, why = unlike
         last_lines[side] = str(counted[side][-1]["last line"])
-        return Measured(counted, [], last_lines, why)
+        return Measured(counted, None, last_lines, why)
     bests: Bests = []
+    readings: dict[str, list[float]] = {side: [] for side in SIDES}
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
         for sample in range(samples):
@@ -677,10 +682,12 @@ def measure(
                     last_lines[side] = done.last_line
                     why = f'a timed run of {side} ended as "{done.ending}", its counted runs as "{held["ending"]}"'
                     why += f"; failed gates: {done.failed}" if done.failed else ""
-                    return Measured(counted, [], last_lines, why)
+                    return Measured(counted, None, last_lines, why)
+                readings[side].append(done.cpu)
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
-    return Measured(counted, bests, last_lines)
+    band = control_band(readings["base"] + readings["control"], samples)
+    return Measured(counted, Timings(bests, band), last_lines)
 
 
 def count_lines(name: str, measured: Measured) -> list[str]:
@@ -705,10 +712,15 @@ def count_lines(name: str, measured: Measured) -> list[str]:
     return lines
 
 
-def cpu_lines(name: str, bests: Bests) -> list[str]:
+def cpu_lines(name: str, timing: Timings | None) -> list[str]:
+    if timing is None:
+        return []
     return [
-        f"  {name} run {number}: base {best['base']:.1f} head {best['head']:.1f} control {best['control']:.1f} (head - base {best['head'] - best['base']:+.1f}, control - base {best['control'] - best['base']:+.1f})"
-        for number, best in enumerate(bests, 1)
+        *(
+            f"  {name} run {number}: base {best['base']:.1f} head {best['head']:.1f} control {best['control']:.1f} (head - base {best['head'] - best['base']:+.1f}, control - base {best['control'] - best['base']:+.1f})"
+            for number, best in enumerate(timing.bests, 1)
+        ),
+        f"  {name} CPU band: {timing.band:.3f} ms",
     ]
 
 
@@ -883,7 +895,7 @@ def main(argv: list[str]) -> int:
         "CPU ms, one line for each run (counts above judge the work; CPU judges the time)"
     )
     for name in names:
-        print("\n".join(cpu_lines(name, measured[name].bests)))
+        print("\n".join(cpu_lines(name, measured[name].timing)))
     print()
     for name in names:
         print(verdict(name, *measured[name][:2], measured[name].timed))
