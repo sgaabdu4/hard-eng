@@ -447,10 +447,10 @@ def test_hard_eng_ci_uses_twelve_worksteal_shards() -> None:
     tests_gate = next(
         gate for gate in config["packages"][0]["checks"] if gate.get("role") == "tests"
     )
-    assert tests_gate["shards"] == 12
+    assert tests_gate["shards"] == 14
     assert "--dist=worksteal" in tests_gate["command"]
     workflow = (ROOT / ".github/workflows/hard-eng.yml").read_text()
-    assert "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]" in workflow
+    assert "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]" in workflow
 
 
 def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after_its_cleaner() -> (

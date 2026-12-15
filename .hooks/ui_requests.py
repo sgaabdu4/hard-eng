@@ -26,7 +26,7 @@ try {
 } catch { holdAll = false; }
 const emptied = (value) => Array.isArray(value) ? [] : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, emptied(item)])) : value;
 const emptyText = (text) => { try { return JSON.stringify(emptied(JSON.parse(text))); } catch { return text; } };
-const jsonReply = (status, type) => emptyAll && status >= 200 && status < 300 && status !== 204 && /[/+]json\\s*(;|$)/i.test(type || "");
+const jsonReply = (status, type) => emptyAll && status >= 200 && status < 300 && status !== 204 && status !== 205 && /[/+]json\\s*(;|$)/i.test(type || "");
 const emptyReply = (reply) => reply.clone().text().then((text) => {
   const copy = new Response(emptyText(text), { status: reply.status, statusText: reply.statusText, headers: reply.headers });
   Object.defineProperty(copy, "url", { value: reply.url });
@@ -64,7 +64,11 @@ window.fetch = (input, init) => {
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
-      (reply) => { entry.end = performance.now(); resolve(jsonReply(reply.status, reply.headers.get("content-type")) ? emptyReply(reply) : reply); },
+      (reply) => {
+        const done = (copy) => { entry.end = performance.now(); resolve(copy); };
+        if (jsonReply(reply.status, reply.headers.get("content-type"))) emptyReply(reply).then(done, (error) => { entry.end = performance.now(); reject(error); });
+        else done(reply);
+      },
       (error) => { entry.end = performance.now(); reject(error); },
     );
   }));

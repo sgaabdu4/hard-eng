@@ -375,7 +375,7 @@
   "tests/test_ui_label_masks.py": 14788,
   "tests/test_ui_layout_roles.py": 1500,
   "tests/test_ui_library_refusals.py": 436,
-  "tests/test_ui_load_waits_browser.py": 29469,
+  "tests/test_ui_load_waits_browser.py": 297471,
   "tests/test_ui_loading.py": 1940,
   "tests/test_ui_loading_browser.py": 508400,
   "tests/test_ui_measure_repairs_browser.py": 3695,

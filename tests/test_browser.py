@@ -845,6 +845,8 @@ EVAL_REPLIES = (
     ("const NAMES", '{"blank": false, "parts": {}, "ran": false}'),
     ("page.responseStatus", '[200, false, "http://x/", false]'),
     ("__heMode", "hold"),
+    ("0), marks, (() =>", json.loads("[0, [], []]")),
+    ("[marks, (() =>", json.loads("[[], []]")),
 )
 
 

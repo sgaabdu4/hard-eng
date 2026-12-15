@@ -86,6 +86,7 @@ FINDING_RULES = {
         ("Least effort", "row-cue fold-header"),
         ("States", "blank-main frame-remount page-loading layout-shift frame-moved"),
         ("States", "blank-before-code blank-state frame-after-code"),
+        ("States", "failure-not-shown empty-not-shown"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
         ("Widths", "short-scroll-box nested-scroll cut-scroll-area clipped-box"),
