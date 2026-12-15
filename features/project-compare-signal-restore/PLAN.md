@@ -57,7 +57,6 @@ Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipp
 - [x] A proof is named by the node, so a sibling case is replayed, and a lost execute bit is replayed → `tests/test_regression_red_local.py::test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input`
 - [x] A check that leaves no tests gate to CI never trusts the record → `tests/test_regression_red_local.py::test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record`
 - [x] A proof holds only for the head and the uncommitted changes it was made at → `tests/test_regression_red_local.py::test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at`
-- [x] A test input directory link that moves gives a new proof → `tests/test_regression_red_local.py::test_a_test_input_directory_link_that_moves_gives_a_new_proof`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
