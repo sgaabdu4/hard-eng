@@ -69,17 +69,23 @@ class Sampler:
         self.peaks: dict[str, int] = {}
         self.latest: dict[str, int] = {}
         self.thread: threading.Thread | None = None
+        self.wake: threading.Event | None = None
 
     def watch(self, leader: int, key: str) -> None:
         with self.lock:
             self.watched[leader] = key
             if self.thread is None:
-                self.thread = threading.Thread(target=self.loop, daemon=True)
+                self.wake = threading.Event()
+                self.thread = threading.Thread(
+                    target=self.loop, args=(self.wake,), daemon=True
+                )
                 self.thread.start()
 
     def unwatch(self, leader: int) -> None:
         with self.lock:
             self.watched.pop(leader, None)
+            if self.wake is not None and not self.watched:
+                self.wake.set()
 
     def forget(self, key: str) -> None:
         with self.lock:
@@ -103,8 +109,7 @@ class Sampler:
             for key, size in latest.items():
                 self.peaks[key] = max(self.peaks.get(key, 0), size)
 
-    def loop(self) -> None:
-        stop = threading.Event()
+    def loop(self, wake: threading.Event) -> None:
         while True:
             with self.lock:
                 watched = dict(self.watched)
@@ -113,7 +118,8 @@ class Sampler:
                     self.latest = {}
                     return
             self.sample(watched)
-            stop.wait(self.interval)
+            wake.wait(self.interval)
+            wake.clear()
 
 
 SAMPLER = Sampler()

@@ -33,7 +33,6 @@ Review declined: project_compare.py:130 project_compare.py:134 project_compare.p
 Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipping.py:799 the shared fetch keeps only the last git error line, and a failed lookup replaces the fetch error :: `git` in `shipping.py` words every failure the same way for all its callers, the file is at its 1,000 line limit, and the update commands print the error and stop in both cases; on an HTTPS remote the last line names the cause.
 Review declined: .hooks/regression_red.py:790 .hooks/regression_red.py:789 the proof ignores files that git ignores and the permission bits of a checkout with `core.fileMode` off :: the replay copies only files that git tracks, and a file that git ignores or a permission that git does not record is outside the branch that the check judges; the head tree and the uncommitted changes name all the rest, and a repeat replay needs only a commit or a staged change.
 Review declined: tests/test_regression_red_local.py:361 the Bun read-count test builds its target from a real python replay :: the helper that builds a real row is the one source of a valid target in this file, and the replay costs about one second; a hand-built target would copy its fields.
-Review declined: tests/thread_leaks.py:28 the test teardown can wait up to a second for the sampler thread :: the wait only happens in a test that ran a gate on a system with `/proc`, and it ends at the next sample; waking the sampler on unwatch would change a hook file for a gain of at most one second in each such test.
 
 ## Acceptance + steps
 
@@ -68,6 +67,7 @@ Review declined: tests/thread_leaks.py:28 the test teardown can wait up to a sec
 - [x] A thread that the run starts is a leak even when another thread ends → `tests/test_thread_leaks.py::test_a_thread_that_the_run_starts_is_a_leak_even_when_another_thread_ends`
 - [x] A page server request handler that the run starts is not a leak → `tests/test_thread_leaks.py::test_a_request_handler_that_the_run_starts_is_not_a_leak`
 - [x] The sampler thread of a gate ends with the test that started it, which was the thread that ended during a later capture → `tests/test_thread_leaks.py::test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it`
+- [x] The sampler thread ends at once after the last gate, whatever its interval → `tests/test_gate_memory.py::test_the_sampler_thread_ends_at_once_after_the_last_gate_whatever_its_interval`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
