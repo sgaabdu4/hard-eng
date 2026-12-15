@@ -439,7 +439,12 @@ def branch_reflog(root: Path, ref: str = "") -> list[tuple[str, bool]]:
 
 
 def earlier_reviews(
-    root: Path, revision: str, common: Path | None = None, *, join: str = ""
+    root: Path,
+    revision: str,
+    common: Path | None = None,
+    *,
+    join: str = "",
+    include_once: bool = False,
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
     from challenge_tree import JOIN_COVER, related_join_review
@@ -464,7 +469,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
-                and not record.get("once")
+                and (include_once or not record.get("once"))
                 and (
                     related_join_review(root, revision, join, commit, covered)
                     if join
@@ -750,7 +755,7 @@ def save(
     common: Path | None = None,
 ) -> int:
     from challenge_bundle import closing_scope
-    from challenge_tree import review_cover, review_tree, tree_field
+    from challenge_tree import join_verdict, review_cover, review_tree, tree_field
 
     revision, covers = reviewed
     outcome, output = result
@@ -789,9 +794,7 @@ def save(
     model = ""
     if fresh:
         record["fresh"] = fresh
-        size = size_verdict(
-            root, revision=revision if tree else None, tree=tree or None
-        )
+        size = join_verdict(root, revision, covers) or size_verdict(root)
         if not size[0]:
             record["once"] = "yes"
         if not via:
@@ -819,12 +822,16 @@ def say_fix(root: Path, revision: str, outcome: str, covers: str | None) -> None
     """Tell the working session, never the reviewing one, what to do with findings; from the second review of this branch that ended with findings, ask whether the part they lie in is needed."""
     if outcome != "findings":
         return
-    from challenge_tree import review_tree
+    from challenge_tree import conflicted_join, review_tree
 
     print(FIX_RULES)
     join = (covers or "") if review_tree(covers) else ""
-    earlier = [text for _, _, text in earlier_reviews(root, revision, join=join)]
-    count = 1 + sum(text.rstrip().endswith("VERDICT: findings") for text in earlier)
+    earlier = earlier_reviews(
+        root, revision, join=join, include_once=conflicted_join(covers)
+    )
+    count = 1 + sum(
+        text.rstrip().endswith("VERDICT: findings") for _, _, text in earlier
+    )
     if count >= ROUNDS_FROM:
         print(ROUNDS.format(count=count))
 
@@ -883,17 +890,15 @@ def checked_review(
     diff: tuple[list[str], list[str]] | None = None,
 ) -> str | dict[str, str] | None:
     from challenge_carry import carried
-    from challenge_tree import JOIN_CONFLICT, review_cover, review_tree
+    from challenge_tree import join_verdict, review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
     covers = cover or review_cover(root, revision, branch_start)
     tree = review_tree(covers)
-    if covers and covers.startswith(JOIN_CONFLICT):
-        verdict = False, "the join needs a review of its merge resolutions"
-    elif tree or diff is not None:
-        verdict = size_verdict(
-            root, revision=revision, point=branch_start, tree=tree or None, diff=diff
-        )
+    if joined := join_verdict(root, revision, covers, diff):
+        verdict = joined
+    elif diff is not None:
+        verdict = size_verdict(root, revision=revision, point=branch_start, diff=diff)
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
