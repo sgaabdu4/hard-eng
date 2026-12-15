@@ -233,22 +233,21 @@ def _push_branch(
                 root,
                 "log",
                 "--boundary",
+                "--left-right",
                 "--format=%m%H %P%x00%D",
                 "--decorate=full",
                 "--decorate-refs=refs/remotes/origin/*",
                 f"--decorate-refs=refs/heads/{base}",
                 "--no-notes",
                 "--no-show-signature",
-                revision,
-                "--not",
-                reference,
+                f"{revision}...{reference}",
             ).splitlines()
         except (subprocess.CalledProcessError, OSError):
             continue
-        if not history:
+        if not any(line.startswith("<") for line in history):
             return None, False
         if point := _boundary_point(history, reference):
-            return point, _may_join(history, root)
+            return point, _may_join(history, root, revision)
         break
     return branch_point(root, revision, base, resolve_base_tip), True
 
@@ -264,20 +263,49 @@ def _boundary_point(history: list[str], reference: str) -> str | None:
         commit, _, refs = line.partition("\0")
         if ref in refs.split(", "):
             return commit[1:].partition(" ")[0]
-    return None
+    shipping_parents = {
+        parent
+        for line in history
+        if line.startswith(">")
+        for parent in line.partition("\0")[0].split()[1:]
+    }
+    common = {line[1:].partition(" ")[0] for line in boundary} & shipping_parents
+    return next(iter(common)) if len(common) == 1 else None
 
 
-def _may_join(history: list[str], root: Path) -> bool:
-    parents, _, refs = history[0].partition("\0")
-    if parents.count(" ") >= 2:
-        refs = ", ".join(
-            line.partition("\0")[2] for line in history if not line.startswith("-")
-        )
-    if not refs or "refs/remotes/origin/" not in refs:
+def _may_join(history: list[str], root: Path, revision: str) -> bool:
+    if not any(
+        "refs/remotes/origin/" in line.partition("\0")[2]
+        for line in history
+        if line.startswith("<")
+    ):
         return False
     from forge import release_branch
 
-    return f"refs/remotes/origin/{release_branch(root)}" in refs.split(", ")
+    default = f"refs/remotes/origin/{release_branch(root)}"
+    graph: dict[str, list[str]] = {}
+    tip = ""
+    for line in history:
+        if line.startswith("<"):
+            commit, _, refs = line.partition("\0")
+            head, *parents = commit[1:].split()
+            graph[head] = parents
+            if default in refs.split(", "):
+                tip = head
+    if not tip or tip == revision:
+        return bool(tip)
+    return _inherits_all_work(tip, graph)
+
+
+def _inherits_all_work(tip: str, graph: dict[str, list[str]]) -> bool:
+    stack = [tip]
+    seen: set[str] = set()
+    while stack:
+        commit = stack.pop()
+        if commit not in seen:
+            seen.add(commit)
+            stack.extend(graph.get(commit, ()))
+    return all(len(parents) >= 2 or commit in seen for commit, parents in graph.items())
 
 
 def _edited_complete_plan(
