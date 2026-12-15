@@ -268,6 +268,31 @@ def test_an_inline_regression_keeps_the_first_fix_and_its_parent_tree(
     assert git(repository, "rev-parse", "HEAD~1^{tree}") == before_fix
 
 
+def test_a_pin_row_keeps_its_first_file_deletion_separate(repository: Path) -> None:
+    obsolete = "src/obsolete.rs"
+    write(repository, obsolete, "fn old() {}\n")
+    write(repository, TEST, "def test_works():\n    pass\n")
+    write(
+        repository,
+        PLAN,
+        plan().replace(ROW, f"- [ ] Pin: behavior → `{TEST}::test_works` and `{obsolete}`"),
+    )
+    base = commit(repository, "pin the older code")
+    write(repository, "notes.txt", "preparation\n")
+    before_deletion = commit(repository, "prepare")
+    git(repository, "rm", "--", obsolete)
+    deletion = commit(repository, "remove obsolete code")
+    round_robin(repository, 2, 2)
+    assert fold(repository, base, 3) == 0
+    assert subjects(repository, base) == ["prepare", "remove obsolete code", "step 0"]
+    assert git(repository, "rev-parse", "HEAD~2^{tree}") == git(
+        repository, "rev-parse", f"{before_deletion}^{{tree}}"
+    )
+    assert git(repository, "rev-parse", "HEAD~1^{tree}") == git(
+        repository, "rev-parse", f"{deletion}^{{tree}}"
+    )
+
+
 @pytest.mark.parametrize(
     "subject,path",
     [
