@@ -118,6 +118,7 @@ def closing_prompt(
     conflicts: tuple[str, ...] = (),
     *,
     focus: str | None = None,
+    inherited: tuple[str, ...] | None = None,
 ) -> str:
     """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
     commit, reviewer, text = last
@@ -137,6 +138,13 @@ def closing_prompt(
     room = min(
         CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES, max(0, PROMPT_LIMIT_BYTES - used)
     )
+    if inherited and (
+        messages := _commit_section(
+            root, join_history(span[1], *inherited, commit), room
+        )
+    ):
+        parts.append(messages)
+        room -= len(messages.encode()) + 2
     if bundle := closing_bundle(
         root,
         focus or bundle_start(root, span[0], commit, span[1]),
@@ -367,6 +375,18 @@ def _resolution_sections(
     ]
 
 
+def _commit_section(root: Path, history: tuple[str, ...], budget: int) -> str:
+    label = "Commits:\n"
+    room = min(COMMITS_BYTES, budget) - len(label)
+    if room <= 0:
+        return ""
+    commits = _git_output(root, "log", "--format=%h %s%n%b", *history).strip()
+    if not commits:
+        return ""
+    compact = "\n".join(line for line in commits.splitlines() if line.strip())
+    return label + _clip_lines(compact, room)
+
+
 def open_bundle(
     root: Path,
     start: str,
@@ -388,12 +408,7 @@ def open_bundle(
         if inherited is None
         else join_history(revision, *inherited)
     )
-    commits = _git_output(root, "log", "--format=%h %s%n%b", *history).strip()
-    if commits:
-        compact = "\n".join(line for line in commits.splitlines() if line.strip())
-        part = "Commits:\n" + _clip_lines(
-            compact, min(COMMITS_BYTES, max(0, budget - used))
-        )
+    if part := _commit_section(root, history, budget - used):
         sections.append(part)
         used += len(part.encode()) + 2
 

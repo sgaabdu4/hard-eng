@@ -544,7 +544,13 @@ def prompt_for(
     closing, focus = closing_scope(root, reviews, revision, branch)
     if closing:
         return closing_prompt(
-            root, (point, revision), reviews[0], declined, conflicts, focus=focus
+            root,
+            (point, revision),
+            reviews[0],
+            declined,
+            conflicts,
+            focus=focus,
+            inherited=inherited,
         )
     prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
     if branch and branch.startswith(JOIN_CONFLICT):
