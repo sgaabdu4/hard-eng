@@ -79,18 +79,27 @@ def _changes(root: Path, point: str) -> list[Change]:
     return found
 
 
-def _row_barriers(root: Path, point: str, plans: list[list[OrderedRow]]) -> set[str]:
-    from plan_order import Branch, read_history
+def _row_barriers(
+    root: Path, point: str, plans: list[list[OrderedRow]], cause_plans: set[str]
+) -> set[str]:
+    from plan_order import Branch, changed_cause, read_history
     from plan_order_full import row_first_change
     from test_boundaries import first_test_commit
 
     paths = {
         name for rows in plans for path, _, _, files in rows for name in (path, *files)
-    }
+    } | cause_plans
     if not paths:
         return set()
     branch = Branch(root, point, read_history(root, point, paths))
-    barriers: set[str] = set()
+    barriers = {
+        c.sha
+        for c in branch.commits
+        if any(
+            changed_cause(c.files[plan]) is not None
+            for plan in c.files.keys() & cause_plans
+        )
+    }
     for rows in plans:
         tests = {
             (path, node): first_test_commit(branch, path, name, node)
@@ -114,9 +123,10 @@ def _rules(root: Path, point: str, changes: list[Change]) -> Rules:
         touched = {path for change in changes for path in change.files}
         judged = _full_judged(root, plans | touched)
     rows = [rows for group in (judged.fixes, judged.pins) for rows, _ in group.values()]
+    cause_plans = {p for p, (rows, bad) in judged.fixes.items() if bad or not rows}
     return Rules(
         lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders),
-        _row_barriers(root, point, rows),
+        _row_barriers(root, point, rows, cause_plans),
     )
 
 
