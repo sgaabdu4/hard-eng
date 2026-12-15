@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import tomllib
 from copy import deepcopy
 from pathlib import Path
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from gate_config import Gate, GateConfig, Group, JsonObject
 
 SOURCE = Path(__file__).resolve().parent
+STARTED = time.monotonic()
 sys.path[:0] = [str(SOURCE / ".hooks"), str(SOURCE)]
 
 
@@ -745,6 +747,8 @@ def plan_install(
     replace: bool = False,
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
+    *,
+    formatted: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], Path, str, list[str]]:
     from agent_hooks import configure_instructions, integrated_services
     from gate_config import json_file, parse_config, repository_files
@@ -816,9 +820,17 @@ def plan_install(
         (root / "hard-eng.gates.json").read_text()
     ):
         changes["hard-eng.gates.json"] = json_file(root, config)
-    from update_gates import plan_formatter_update
+    from update_gates import BYTE_PLAN, plan_formatter_update
 
-    plan_formatter_update(root, previous, changes)
+    plan_formatter_update(
+        root,
+        previous,
+        changes,
+        config,
+        formatted=formatted,
+        legacy=formatted is not None and not os.environ.get(BYTE_PLAN),
+        deadline=STARTED + 45 if formatted is not None else None,
+    )
     hook, launcher = prepare_hook(root)
     links = prepare_skill_links(root, unused)
     validate_destinations(root, changes, hook)
@@ -938,12 +950,14 @@ if __name__ == "__main__":
         args = parser.parse_args()
         if args.plan:
             replaced: dict[str, str] = {}
+            formatted: dict[str, str] = {}
             changes, links, hook, launcher, retired = plan_install(
                 args.repository.resolve(),
                 args.previous_source,
                 args.replace_scaffold,
                 args.take_update,
                 replaced,
+                formatted=formatted,
             )
             hook_plan = {
                 "path": os.path.relpath(hook, args.repository.resolve()),
@@ -965,6 +979,8 @@ if __name__ == "__main__":
             }
             if replaced:
                 payload["replaced"] = replaced
+            if formatted:
+                payload["formatted"] = formatted
             print(json.dumps(payload))
         else:
             if args.take_update:

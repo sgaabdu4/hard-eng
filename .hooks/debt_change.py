@@ -695,9 +695,9 @@ def committed_names(root: Path, base: str) -> set[str]:
 
     def read() -> set[str]:
         diff = _git_output(
-            root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
+            root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"
         )
-        return set(diff.splitlines()) - {DEBT_FILE}
+        return set(diff.split("\0")) - {"", DEBT_FILE}
 
     return keep("references", ("committed_names", str(root), base), read)
 

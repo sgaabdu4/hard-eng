@@ -196,7 +196,7 @@ def real_lines(root: Path, group: Group, gate: Gate, output: str) -> list[str]:
     if report.get("stdout") is True and path.is_file():
         lines += path.read_text().splitlines()
     cleaned = [ANSI.sub("", line).replace(str(root), ".").strip() for line in lines]
-    if gate["command"][:1] == ["biome"]:
+    if "biome" in gate["command"] or gate["command"][0] in {"bun", "bunx"}:
         from debt_update import biome_lines
 
         cleaned = biome_lines(cleaned, gate["command"])
@@ -527,14 +527,15 @@ def judged_late(
 ) -> bool:
     """The deferred judge of this check's update PR, after its own run; the check reports its own failed gates."""
     asked = LATE[:]
-    LATE.clear()
     if asked != [(root, base)]:
+        LATE.clear()
         return False
     kept = list(failed)
     AFTER_RUN.append(shard == "rest")
     try:
         return bool(adopt(judged=base))
     finally:
+        LATE.clear()
         AFTER_RUN.clear()
         failed[:] = kept
 

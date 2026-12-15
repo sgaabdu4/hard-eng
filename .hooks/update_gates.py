@@ -3,8 +3,10 @@
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from gate_config import (
+    DEBT_FILE,
     LANGUAGES,
     LOCKFILES,
     Gate,
@@ -13,6 +15,12 @@ from gate_config import (
     config_groups,
     parse_config,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+    from contextlib import AbstractContextManager
+
+    from gate_config import GateConfig
 
 GATE_CHECK = """import sys
 sys.path.insert(0, sys.argv[1])
@@ -25,6 +33,8 @@ for gate in gates:
 """
 PIN_FILE = ".hooks/tool_setup.py"
 BIOME_SCHEMA = "https://biomejs.dev/schemas/"
+BYTE_PLAN = "HARD_ENG_BYTE_PLAN"
+BIOME_CONFIGS = ("biome.json", "biome.jsonc")
 
 
 def validate_gates(root: Path, source: Path, changes: dict[str, str | None]) -> None:
@@ -124,92 +134,235 @@ def biome_schema(text: str, name: str) -> str:
     from untrusted_input import jsonc_config
 
     schema = jsonc_config(name, text).get("$schema")
-    if isinstance(schema, str) and schema.startswith(BIOME_SCHEMA):
+    if (
+        isinstance(schema, str)
+        and schema.startswith(BIOME_SCHEMA)
+        and schema[len(BIOME_SCHEMA) :][:1].isdigit()
+    ):
         return schema
     return ""
 
 
-def needs_biome_migration(text: str, name: str) -> bool:
-    try:
-        return bool(biome_schema(text, name))
-    except (TypeError, ValueError):
-        return True
+def biome_command(command: list[str]) -> list[str]:
+    from command_words import after_launcher, tool_name
+
+    words = iter(command)
+    first = next(words, "")
+    if first == "env":
+        for first in words:
+            if first in {"-u", "--unset"}:
+                next(words, "")
+            elif not first.startswith("-") and "=" not in first:
+                break
+    rest = [first, *words]
+    if first != "biome":
+        rest = after_launcher(rest) if first in {"bun", "bunx"} else rest
+    return rest if rest and tool_name(rest[0]) == "biome" else []
 
 
-def tracked_entries(root: Path, *command: str) -> list[str]:
-    listing = subprocess.check_output(["git", *command, "-z"], cwd=root, text=True)
-    return [name for name in listing.split("\0") if name]
+def explicit_biome_scopes(
+    root: Path, config: "GateConfig", files: set[str]
+) -> dict[Path, str]:
+    from shlex import quote
+
+    from command_words import expanded
+
+    scopes: dict[Path, str] = {}
+    for group in config_groups(config):
+        home = Path(group["path"])
+        for gate in group["checks"]:
+            command = biome_command(expanded(gate["command"], root / home))
+            for index, arg in enumerate(command):
+                if arg.split("=", 1)[0] != "--config-path":
+                    continue
+                value = arg.partition("=")[2] or next(iter(command[index + 1 :]), "")
+                location = (root / home / value).resolve()
+                name = (
+                    location.relative_to(root)
+                    if location.is_relative_to(root)
+                    else None
+                )
+                choices = (
+                    (name, *(name / file for file in BIOME_CONFIGS))
+                    if name is not None
+                    else ()
+                )
+                chosen = next((str(path) for path in choices if str(path) in files), "")
+                if not chosen:
+                    raise ValueError(
+                        f"track the Biome config at {quote(value)} before updating"
+                    )
+                if scopes.setdefault(home, chosen) != chosen:
+                    raise ValueError(
+                        f"use one explicit Biome config for {home} before updating"
+                    )
+    return scopes
+
+
+def biome_installs(root: Path, configs: set[str], files: set[str]) -> set[Path]:
+    from untrusted_input import jsonc_config
+
+    installs: set[Path] = set()
+    todo = set(configs)
+    seen: set[str] = set()
+    while todo:
+        name = todo.pop()
+        seen.add(name)
+        extends = jsonc_config(name, (root / name).read_text()).get("extends")
+        for value in extends if isinstance(extends, list) else []:
+            if not isinstance(value, str) or value == "//":
+                continue
+            local = (root / name).parent.joinpath(value).resolve()
+            if (
+                local.is_relative_to(root)
+                and (target := str(local.relative_to(root))) in files
+            ):
+                if target not in seen:
+                    todo.add(target)
+            elif not value.startswith((".", "/")):
+                home = Path(name).parent
+                locked = next(
+                    (
+                        path
+                        for path in (home, *home.parents)
+                        if str(path / "bun.lock") in files
+                    ),
+                    None,
+                )
+                if locked is None:
+                    raise ValueError(
+                        f"commit the bun.lock that supplies {value} for {name}"
+                    )
+                installs.add(locked)
+    return installs
 
 
 def run_biome_update(
-    root: Path, home: Path, files: list[str], configs: list[str], pin: str, version: str
+    root: Path,
+    files: set[str],
+    scopes: dict[Path, str | None],
+    configs: set[str],
+    version: str,
 ) -> None:
+    import os
     from contextlib import redirect_stdout
-    from shlex import join
 
-    from tool_setup import provision_batch
+    from tool_setup import package_spec, provision_batch
 
-    migrations = [
-        ["biome", "migrate", "--write", f"--config-path={Path(name).relative_to(home)}"]
-        for name in configs
-    ]
-    formatter = ["biome", "format", "--write", "--no-errors-on-unmatched", "--"]
-    native = ["env", "-u", "BIOME_CONFIG_PATH", "mise", "exec", pin, "--"]
-    change_directory = "" if home == Path(".") else f"cd {join([str(home)])} && "
-    migrate_steps = " && ".join(join([*native, *command]) for command in migrations)
-    regular = ["perl", "-0ne", r'chomp; print "./$_\0" if -f $_ && !-l $_']
-    retry = (
-        f"{change_directory}{migrate_steps} && "
-        f"git ls-files -z | {join(regular)} | {join(['xargs', '-0', *native, *formatter])}"
-    )
-    try:
-        with redirect_stdout(sys.stderr):
-            provision_batch([pin], 30)
-        schema = f"{BIOME_SCHEMA}{version}/schema.json"
-        for name, command in zip(configs, migrations, strict=True):
-            run_formatter(command, root / home)
-            if biome_schema((root / name).read_text(), name) != schema:
-                raise ValueError(f"{name} still needs schema {schema}")
-        paths = "".join(f"./{Path(name).relative_to(home)}\0" for name in files)
-        run_formatter(["xargs", "-0", *formatter], root / home, paths)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        reason = str(error).replace(str(root), ".")
-        raise ValueError(
-            f"Biome {version} update stopped: {reason}. Run `{retry}` from the project root."
-        ) from error
+    for home in sorted(biome_installs(root, configs, files)):
+        run_formatter(
+            ["bun", "install", "--frozen-lockfile", "--ignore-scripts"], root / home
+        )
+    with redirect_stdout(sys.stderr):
+        provision_batch([package_spec("biome")], 30)
+    migrate_biome_configs(root, configs, version)
+    for home, config in sorted(scopes.items()):
+        paths = "".join(
+            f"./{Path(name).relative_to(home)}\0"
+            for name in sorted(files)
+            if Path(name).is_relative_to(home)
+            and not any(
+                other != home
+                and other.is_relative_to(home)
+                and Path(name).is_relative_to(other)
+                for other in scopes
+            )
+        )
+        if paths:
+            options = (
+                [f"--config-path={os.path.relpath(root / config, root / home)}"]
+                if config
+                else []
+            )
+            command = [
+                "biome",
+                "format",
+                "--write",
+                *options,
+                "--no-errors-on-unmatched",
+                "--",
+            ]
+            run_formatter(["xargs", "-0", *command], root / home, paths)
+
+
+def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
+    ordered = sorted(configs, key=lambda name: (name.count("/"), name))
+    before = {name: (root / name).read_text() for name in ordered}
+    schema = f"{BIOME_SCHEMA}{version}/schema.json"
+    for name in ordered:
+        path = root / name
+        old = biome_schema(path.read_text(), name)
+        if old and old != schema:
+            run_formatter(
+                ["biome", "migrate", "--write", f"--config-path={path.name}"],
+                path.parent,
+            )
+    for name, initial in before.items():
+        migrated = (root / name).read_text()
+        if biome_schema(initial, name) and biome_schema(migrated, name) != schema:
+            raise ValueError(f"{name} still needs schema {schema}")
+        if migrated != initial and biome_root_keys(migrated) > max(
+            1, biome_root_keys(initial)
+        ):
+            raise ValueError(
+                f"`biome migrate --write` added a duplicate root key in {name}. "
+                f"Remove the redundant setting from {name} on the shipping base"
+            )
+
+
+def biome_root_keys(text: str) -> int:
+    import json
+
+    from project_files import JSONC, TRAILING_COMMA
+
+    stripped = JSONC.sub(lambda match: match[1] or "", text)
+    pairs = json.loads(TRAILING_COMMA.sub(r"\1", stripped), object_pairs_hook=list)
+    return sum(key == "root" for key, _ in pairs)
 
 
 def run_formatter(
     command: list[str], directory: Path, paths: str | None = None
 ) -> None:
     import os
+    from shlex import join
 
     environment = os.environ.copy()
     environment.pop("BIOME_CONFIG_PATH", None)
-    result = subprocess.run(
-        command,
-        cwd=directory,
-        env=environment,
-        input=paths,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    step = join(command if paths is None else command[2:])
+    try:
+        result = subprocess.run(
+            command,
+            cwd=directory,
+            env=environment,
+            input=paths,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"`{step}` failed: {error}") from error
     if result.returncode:
-        raise ValueError(
+        reason = (
             result.stderr.strip()
             or result.stdout.strip()
             or f"exit {result.returncode}"
         )
+        raise ValueError(f"`{step}` failed: {reason}")
 
 
 def plan_formatter_update(
-    root: Path, previous: Path | None, changes: dict[str, str]
+    root: Path,
+    previous: Path | None,
+    changes: dict[str, str],
+    config: "GateConfig",
+    *,
+    formatted: dict[str, str] | None = None,
+    legacy: bool = False,
+    deadline: float | None = None,
 ) -> None:
-    from tool_setup import package_spec
-    from update import local_state, maybe_installed, write_changes
-    from update_runner import candidate_worktree, tree_entries
+    from update import maybe_installed, write_changes
+    from update_runner import UPDATE_COMMAND, candidate_worktree, tree_entries
 
     if not (previous and PIN_FILE in changes and (previous / PIN_FILE).is_file()):
         return
@@ -220,38 +373,204 @@ def plan_formatter_update(
     files = {
         name
         for name, (mode, _) in tracked.items()
-        if mode in {"100644", "100755"} and not maybe_installed(name)
+        if mode in {"100644", "100755"}
+        and name != DEBT_FILE
+        and not maybe_installed(name)
     }
-    configs = [
-        name
-        for name in files
-        if Path(name).name in {"biome.json", "biome.jsonc"}
-        and needs_biome_migration(changes.get(name) or (root / name).read_text(), name)
-    ]
-    homes = {Path(name).parent for name in configs}
-    if not homes:
-        return
-    pin = package_spec("biome")
-    with candidate_worktree(root, "HEAD", hooks=False) as tree:
-        write_changes(tree, {name: changes[name] for name in files & changes.keys()})
-        for home in sorted(homes):
-            if homes.isdisjoint(home.parents):
-                scope = sorted(
-                    name for name in files if Path(name).is_relative_to(home)
+    tree = root
+    try:
+        with (
+            formatter_budget(deadline),
+            candidate_worktree(root, "HEAD", hooks=False) as tree,
+        ):
+            tree = tree.resolve()
+            scopes, configs = biome_scopes(tree, config, files)
+            if not configs:
+                return
+            seeded: dict[str, str | None] = {
+                name: changes[name] for name in files & changes.keys()
+            }
+            write_changes(tree, seeded)
+            if seeded:
+                subprocess.run(
+                    ["git", "--literal-pathspecs", "add", "--", *sorted(seeded)],
+                    cwd=tree,
+                    check=True,
+                    timeout=30,
                 )
-                inside = sorted(
-                    name for name in configs if Path(name).is_relative_to(home)
-                )
-                run_biome_update(tree, home, scope, inside, pin, version)
-        edited = files.intersection(tracked_entries(tree, "diff", "--name-only"))
-        if edited and (dirty := local_state(root, sorted(edited))):
-            raise ValueError(
-                f"Biome update would overwrite local changes: {', '.join(dirty)}. "
-                "Run `git stash push -u` from the project root, then retry the update."
-            )
-        changes.update(
-            {name: (tree / name).read_bytes().decode("utf-8") for name in edited}
+            run_biome_update(tree, files, scopes, configs, version)
+            edited = formatted_changes(tree, root, files, legacy)
+            changes.update(edited)
+            if formatted is not None:
+                formatted.update({name: tracked[name][0] for name in edited})
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        reason = " ".join(str(error).replace(str(tree), ".").splitlines())
+        raise ValueError(
+            f"Biome {version} update stopped on the shipping base: {reason}. "
+            f"Retry with `{UPDATE_COMMAND}` from the project root."
+        ) from error
+
+
+def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
+    import signal
+    import time
+    from contextlib import contextmanager
+
+    def expired(_signal: int, _frame: object) -> None:
+        raise ValueError("the pinned formatter ran past the setup plan time budget")
+
+    @contextmanager
+    def within() -> "Generator[None]":
+        if deadline is None:
+            yield
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            expired(0, None)
+        previous = signal.signal(signal.SIGALRM, expired)
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    return within()
+
+
+def biome_scopes(
+    root: Path, config: "GateConfig", files: set[str]
+) -> tuple[dict[Path, str | None], set[str]]:
+    from untrusted_input import jsonc_config
+
+    explicit = explicit_biome_scopes(root, config, files)
+    configs = {name for name in files if Path(name).name in BIOME_CONFIGS}
+    homes = {
+        Path(name).parent: name
+        for name in sorted(configs - set(explicit.values()), reverse=True)
+    }
+    scopes: dict[Path, str | None] = {
+        home: None
+        for home, name in homes.items()
+        if homes.keys().isdisjoint(home.parents)
+        or jsonc_config(name, (root / name).read_text()).get("root") is not False
+    }
+    scopes.update(explicit)
+    return scopes, configs | set(explicit.values())
+
+
+def formatted_changes(
+    tree: Path, root: Path, files: set[str], legacy: bool
+) -> dict[str, str]:
+    from update import local_state
+
+    listing = subprocess.check_output(
+        ["git", "diff", "--name-only", "-z"], cwd=tree, text=True
+    )
+    edited = files.intersection(listing.split("\0"))
+    if edited and (dirty := local_state(root, sorted(edited))):
+        raise ValueError(
+            f"would overwrite local changes: {', '.join(dirty)}. Run `git stash push -u`"
         )
+    output = {name: (tree / name).read_bytes().decode("utf-8") for name in edited}
+    if legacy:
+        blocked = [
+            name
+            for name, content in output.items()
+            if (root / name).read_text() == content
+            and (root / name).read_bytes() != content.encode()
+        ]
+        if blocked:
+            raise ValueError(
+                f"the installed updater cannot commit line-ending-only edits; merge LF normalization for {', '.join(sorted(blocked))} into the shipping base"
+            )
+    return output
+
+
+def formatter_replay(
+    root: Path,
+    base: str,
+    names: set[str],
+    sources: tuple[Path, Path],
+    hooks: str | None,
+    key: tuple[str, ...],
+) -> tuple[dict[str, str | None], set[str]]:
+    from ci_setup import base_plan
+    from project_files import keep
+
+    def replay() -> tuple[dict[str, str | None], dict[str, str]]:
+        modes: dict[str, str] = {}
+        return base_plan(root, base, sources, hooks, formatted=modes), modes
+
+    planned, modes = keep("references", ("formatter", *key), replay)
+    if not modes.keys() <= names or (
+        modes and not formatter_matches(root, planned, modes)
+    ):
+        raise ValueError(
+            "the committed Biome output differs from the verified setup plan"
+        )
+    return planned, set(modes)
+
+
+def formatter_matches(
+    root: Path,
+    planned: dict[str, str | None],
+    modes: dict[str, str],
+) -> bool:
+    import hashlib
+
+    from update_runner import tree_entries
+
+    head = tree_entries(
+        root, ["git", "--literal-pathspecs", "ls-tree", "-r", "HEAD"], 2, sorted(modes)
+    )
+    for name, mode in modes.items():
+        committed_mode, oid = head.get(name, ("", ""))
+        if committed_mode != mode or (text := planned.get(name)) is None:
+            return False
+        content = text.encode("utf-8")
+        blob = f"blob {len(content)}\0".encode() + content
+        if hashlib.new("sha1" if len(oid) == 40 else "sha256", blob).hexdigest() != oid:
+            return False
+    return True
+
+
+def base_plan(
+    root: Path,
+    base: str,
+    sources: tuple[Path, Path],
+    hooks_path: str | None = None,
+    *,
+    formatted: dict[str, str] | None = None,
+) -> dict[str, str | None]:
+    """What the release's setup writes when it updates the tree of the base commit."""
+    import tempfile
+
+    from hook_chain import hooks_path_env, own_hooks_env
+    from update import update_plan
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-workflow-check-") as temporary:
+        tree = Path(temporary) / "base"
+        git = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+        subprocess.run(
+            [*git, "add", "--quiet", "--detach", str(tree), base],
+            cwd=root,
+            stdout=sys.stderr,
+            check=True,
+            timeout=120,
+        )
+        try:
+            env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
+            return update_plan(
+                tree, *sources, env, replace=True, chained=True, formatted=formatted
+            )[0]
+        finally:
+            subprocess.run(
+                [*git, "remove", "--force", str(tree)],
+                cwd=root,
+                check=False,
+                timeout=60,
+            )
 
 
 def gate_table(text: str | None) -> dict[str, tuple[str, Gate]]:
