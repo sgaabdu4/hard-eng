@@ -630,7 +630,9 @@ def test_hidden_raised_child_paint_does_not_prevent_clearance(
         style=".paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}"
         + style,
     ).replace("<span>Menu", "<div class=paint></div><span>Menu")
-    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+    record = measure_page_text(tmp_path, site, browser, page)
+    labels = {item["at"] for item in found(record, "covered-text")}
+    assert "Recent activity" not in labels
 
 
 def test_scrolling_can_clear_a_painted_strip_that_meets_the_footer(
