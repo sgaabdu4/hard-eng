@@ -485,7 +485,7 @@ def _commit_section(root: Path, history: tuple[str, ...], budget: int) -> str:
 
 def _plan_summaries(texts: list[tuple[str, str]], room: int) -> tuple[str, set[str]]:
     summarized: set[str] = set()
-    parts = []
+    parts: list[str] = []
     for name, text in texts:
         summary = _plan_summary(name, text)
         size = len(summary.encode()) + (2 if parts else 0)
@@ -683,7 +683,8 @@ def closing_bundle(
         binary_paths = {
             name
             for name, body in chunks
-            if any(
+            if "\ndeleted file mode " not in body
+            and any(
                 line.startswith("Binary files ") or line == "GIT binary patch"
                 for line in body.splitlines()
             )
