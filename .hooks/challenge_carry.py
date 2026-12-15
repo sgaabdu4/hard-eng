@@ -926,10 +926,8 @@ def _carry_clean(
 
 def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
     """Carry the clean review of an earlier commit that has the tree of `revision`, after a history rewrite such as a squash; the checkout must be clean."""
-    from challenge_tree import EQUAL_TREE, equal_tree_review, review_tree
+    from challenge_tree import EQUAL_TREE, equal_tree_review
 
-    if review_tree(point):
-        return {}
     source, record = equal_tree_review(root, revision, point)
     if not source or git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return {}

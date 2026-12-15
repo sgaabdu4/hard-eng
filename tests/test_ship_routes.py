@@ -11,6 +11,7 @@ import gitlab_ship
 import push_text
 import pytest
 import ship_actions
+import ship_record
 import ship_scope
 import ship_status
 import shipping
@@ -475,6 +476,7 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
         "fast forward",
         "findings record",
         "edited merge",
+        "inherited plan",
         "own commit",
         "resolved conflict",
     ],
@@ -508,8 +510,13 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         (root / "develop.txt").write_text("develop work\nmain work\n" * 21)
         git(root, "add", "develop.txt")
         git(root, "commit", "-q", "--no-edit")
-    if join == "edited merge":
+    if join in ("edited merge", "inherited plan"):
         (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
+    if join in ("edited merge", "resolved conflict"):
+        (root / "features/hotfix/PLAN.md").write_text(
+            completed_plan + "\nJoin evidence.\n"
+        )
         git(root, "commit", "-qa", "--amend", "--no-edit")
     if join == "own commit":
         (root / "extra.py").write_text("y = 1\n")
@@ -525,6 +532,10 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         push_text.enforce_push_challenge(root, head, target, policy, develop)
         assert challenge.shipping_note(root, head) is None
         assert ship_status.reviewed(root, head)
+        return
+    if join == "inherited plan":
+        push_text.enforce_push_challenge(root, head, target, policy, develop)
+        assert not ship_status.reviewed(root, head)
         return
     with pytest.raises(ValueError, match="has no independent review"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
@@ -578,12 +589,35 @@ def test_a_plan_only_join_amend_keeps_the_clean_review(
     assert f"Carried from the clean review at {old}" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("scope_changed", [False, True])
+def test_an_equal_tree_join_rewrite_keeps_the_clean_review(
+    edited_join: tuple[Path, str], scope_changed: bool
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    challenge.save(root, (old, covers), "codex", ("clean", "VERDICT: clean"))
+    git(root, "commit", "-q", "--amend", "--no-edit", "--date=2001-01-01T00:00:00Z")
+    head = git(root, "rev-parse", "HEAD")
+    assert head != old
+    assert git(root, "rev-parse", f"{old}^{{tree}}") == git(
+        root, "rev-parse", "HEAD^{tree}"
+    )
+    if scope_changed:
+        tip = git(root, "rev-parse", "origin/main")
+        tree = git(root, "rev-parse", "origin/main^{tree}")
+        moved = git(root, "commit-tree", tree, "-p", tip, "-m", "advance main")
+        git(root, "update-ref", "refs/remotes/origin/main", moved)
+        assert not ship_status.reviewed(root, head)
+    else:
+        assert ship_status.reviewed(root, head)
+
+
 def test_a_join_review_uses_an_explicit_reviewed_base(
     edited_join: tuple[Path, str],
 ) -> None:
     root, old = edited_join
     _, scope = challenge.covered_point(root, None, old)
-    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"))
+    record_challenge(root, old, scope)
     (root / "extra.py").write_text("extra = 1\n")
     git(root, "add", "extra.py")
     git(root, "commit", "-q", "--amend", "--no-edit")
@@ -634,6 +668,12 @@ def test_a_join_review_includes_its_own_merge_message(
     assert "join with an app edit" in prompt
     assert "update installed files" not in prompt
     assert "develop work" not in prompt
+
+
+def test_shipping_reviews_join_resolutions(edited_join: tuple[Path, str]) -> None:
+    root, head = edited_join
+    assert not ship_status.reviewed(root, head)
+    assert not vars(ship_record).keys() & {"joins_cleanly", "_unedited"}
 
 
 @pytest.mark.parametrize("via", ["", "host session"])
