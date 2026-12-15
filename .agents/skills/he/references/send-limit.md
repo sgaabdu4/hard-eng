@@ -32,7 +32,7 @@ The scan flags a matching send unless it sees one of these `if` guards in the ha
 - An exit before the send, such as `if (await x(...)) return;`, `if (!(await x(...))) throw error;` or `if (await x(...)) continue;` to skip a message in a batch. A `return` with a value also matches. In a braced branch, the last statement inside the braces must be `return`, `throw` or `continue`. The early-exit form also accepts an awaited call in a larger condition, such as `if (await redis.incr(key) > 5) return;`.
 - The send inside the `if (await x(...)) { ... }` branch or the `if (!(await x(...))) { ... }` branch. Here the awaited call or its negation must be the whole condition.
 
-Any awaited call in a matching guard passes the scan, whatever it does. Review must verify that the guard reads or enforces a stored send count or checks a stored event ID. A CI pass does not prove a send is safe. Review checks the rest of HE-SEND-LIMIT.
+Any awaited call in a matching guard passes the scan, whatever it does. Review must verify that the guard reads or enforces a stored send count or checks a stored event ID. Review applies the rest of [HE-SEND-LIMIT](requirements.md#he-send-limit) even when CI passes.
 
 ## What review verifies
 
