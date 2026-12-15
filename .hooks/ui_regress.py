@@ -59,6 +59,26 @@ def _finding_key(
     return scope, "label", str(item.get("check") or item.get("at"))
 
 
+def _legacy_state_copy(
+    item: dict[str, object],
+    before: list[dict[str, object]],
+    after: list[dict[str, object]],
+    positioned: set[FindingScope],
+) -> bool:
+    if not item.get("state") or not item.get("element_path"):
+        return False
+    loaded = {key: value for key, value in item.items() if key != "state"}
+    key = _finding_key(loaded, positioned)
+    return (
+        loaded in after
+        and key[1] == "label"
+        and any(
+            not old.get("element_path") and _finding_key(old, positioned) == key
+            for old in before
+        )
+    )
+
+
 def findings_not_in_base(
     record: Mapping[str, object], base: Mapping[str, object]
 ) -> list[dict[str, object]]:
@@ -74,7 +94,7 @@ def findings_not_in_base(
     for item in after:
         if held[key := _finding_key(item, positioned)] > 0:
             held[key] -= 1
-        else:
+        elif not _legacy_state_copy(item, before, after, positioned):
             new.append(item)
     return new
 
@@ -290,7 +310,7 @@ def old_finder(
     def new_findings(record: Mapping[str, object]) -> str | None:
         from look_ends import clean_commits
         from project_files import keep
-        from ui_proof import _stem, browser_record_files, unrecorded
+        from ui_proof import _stem, browser_record_files
 
         if not (base := point()):
             return fix
@@ -314,7 +334,7 @@ def old_finder(
         )
         if found is None:
             return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
-        missing = unrecorded(record, found)
+        missing = findings_not_in_base(record, found)
         if recovery := cover_rule_recovery(found, record, missing):
             return f"The base capture uses a different cover rule. {recovery}"
         return fix if missing else None
