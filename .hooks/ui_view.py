@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[contenteditable]:not([contenteditable=false])";
+const VIEW_CONTROLS = CONTROLS + ",summary,[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[contenteditable]:not([contenteditable=false])";
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || getComputedStyle(document.documentElement).overflowY !== "visible");
 const stickyScroller = (el) => {
@@ -77,11 +77,18 @@ const scrollCanClear = (el, scroller, mark, edge) => {
   }
   return true;
 };
-const stickyTravel = (bar, top, style) => {
-  let previous = bar.previousElementSibling;
-  while (previous && (!previous.getClientRects().length || /^(absolute|fixed)$/.test(getComputedStyle(previous).position))) {
-    previous = previous.previousElementSibling;
+const previousFlowBox = (el) => {
+  const parent = el.parentElement;
+  for (let n = el; n !== parent;) {
+    if (!n.previousElementSibling) { n = n.parentElement; continue; }
+    n = n.previousElementSibling;
+    while (getComputedStyle(n).display === "contents" && n.lastElementChild) n = n.lastElementChild;
+    if (n.getClientRects().length && !/^(absolute|fixed)$/.test(getComputedStyle(n).position)) return n;
   }
+  return null;
+};
+const stickyTravel = (bar, top, style) => {
+  const previous = previousFlowBox(bar);
   if (!previous) return 0;
   const siblingStyle = getComputedStyle(previous), parent = getComputedStyle(bar.parentElement);
   const column = (parent.display === "flex" || parent.display === "inline-flex")
@@ -89,6 +96,7 @@ const stickyTravel = (bar, top, style) => {
   if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
     || siblingStyle.position === "sticky"
     || (siblingStyle.position === "relative" && (siblingStyle.top !== "auto" || siblingStyle.bottom !== "auto"))
+    || [siblingStyle.translate, siblingStyle.rotate, siblingStyle.scale].some((value) => value !== "none")
     || (siblingStyle.transform !== "none" && !new DOMMatrixReadOnly(siblingStyle.transform).isIdentity)) return 0;
   const margins = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(siblingStyle.marginBottom) || 0);
   const gap = column && parent.rowGap.endsWith("px") ? parseFloat(parent.rowGap) : 0;
@@ -134,6 +142,13 @@ const textBounds = (el, fallback) => {
     range.selectNodeContents(node);
     const r = range.getBoundingClientRect();
     if (r.width > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); }
+  }
+  const style = getComputedStyle(el);
+  if (style.overflowY === "hidden" || style.overflowY === "clip") {
+    const clipTop = fallback.top + el.clientTop;
+    const margin = style.overflowY === "clip" ? parseFloat(style.overflowClipMargin) || 0 : 0;
+    top = Math.max(top, clipTop - margin);
+    bottom = Math.min(bottom, clipTop + el.clientHeight + margin);
   }
   return bottom > top ? { bottom, height: bottom - top } : fallback;
 };
