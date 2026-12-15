@@ -791,7 +791,10 @@ def _red_key(root: Path, item: Target) -> str:
     if trees.returncode or drift.returncode or loose.returncode:
         return ""
     names = [name for name in loose.stdout.split("\0") if name]
-    stats = [os.lstat(root / name) for name in names]
+    try:
+        stats = [os.lstat(root / name) for name in names]
+    except OSError:
+        return ""
     parts = [
         *trees.stdout.split(),
         item.fix_sha,
