@@ -134,3 +134,51 @@ def test_explicit_base_follows_a_refreshed_join(
     record_challenge(root, head, scope)
     with pytest.raises(ValueError, match="does not cover the join's edits"):
         challenge.checked_review(root, head)
+
+
+@pytest.fixture
+def closing_join(tmp_path: Path) -> tuple[Path, Path]:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("".join(f"value_{n} = {n}\n" for n in range(40)))
+    develop = commit(root, "seed source on develop")
+    git(root, "branch", "develop")
+    (root / "hotfix.py").write_text("carried = 1\n")
+    main = commit(root, "ship a hotfix")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    app.write_text(app.read_text().replace("value_0 = 0", "needs_fix = True"))
+    old = commit(root, "join with an error")
+    _, scope = challenge.covered_point(root, None, old)
+    record_challenge(
+        root, old, scope, "findings", "app.py:1 needs a fix\nVERDICT: findings"
+    )
+    return root, app
+
+
+@pytest.mark.parametrize("same_file", [False, True])
+def test_a_closing_join_round_omits_carried_changes(
+    closing_join: tuple[Path, Path], same_file: bool
+) -> None:
+    root, app = closing_join
+    git(root, "switch", "-q", "develop")
+    target = app if same_file else root / "new_develop.py"
+    with target.open("a") as stream:
+        stream.write("newly_carried = True\n")
+    develop = commit(root, "advance develop")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
+    app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
+    head = commit(root, "refresh the join and fix the finding")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "This is a closing round" in prompt
+    assert "+fixed = True" in prompt
+    assert "newly_carried" not in prompt
+    _, scope = challenge.covered_point(root, None, head)
+    challenge.save(root, (head, scope), "codex", ("clean", "VERDICT: clean"))
+    assert (
+        '"closing": "yes"'
+        in challenge.store(root, head).with_suffix(".json").read_text()
+    )
