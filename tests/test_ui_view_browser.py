@@ -286,6 +286,10 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ),
         ("fixed", "html{overflow-x:clip}body{overflow:hidden}"),
         ("fixed", ".delegated{}"),
+        (
+            "sticky",
+            "html{height:1200px}body{display:flex;flex-direction:column;height:100%;gap:4%}main{height:854px}main,.bar{flex:none}",
+        ),
     ],
     ids=[
         "inner-pane",
@@ -313,6 +317,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "footer-first-in-dom",
         "page-scroll-with-clipped-root-x",
         "delegated-click",
+        "percentage-flex-height",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -632,12 +637,14 @@ def test_text_can_scroll_inside_its_own_box(
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
+        '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
     ],
     ids=[
         "positioned-note",
         "raised-bar-paint",
         "raised-child-paint",
         "translated-paint",
+        "transformed-paint",
     ],
 )
 def test_generated_content_can_keep_text_covered(
@@ -695,6 +702,7 @@ def test_raised_bar_paint_keeps_a_real_cover(
         ".bar{overflow:hidden}",
         ".paint{opacity:0}",
         ".paint{background:none;border-inline:4px solid #222}",
+        ".paint{clip-path:inset(24px 0 0)}",
     ],
 )
 def test_hidden_raised_child_paint_does_not_prevent_clearance(
@@ -752,6 +760,19 @@ def test_the_bar_can_clear_text_without_clearing_its_empty_decoration(
     )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
+
+
+def test_a_focusable_text_scroller_with_delegated_clicks_can_clear_its_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        800,
+        style="html{overflow:hidden}.pane{height:100px;overflow:auto}.pane::after{content:'';display:block;height:320px}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=pane tabindex=0 onclick='void 0'><div style='height:56px'></div>Recent activity</div>",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
 def test_a_hidden_sibling_does_not_limit_sticky_bar_travel(
