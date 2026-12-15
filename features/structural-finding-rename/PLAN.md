@@ -34,6 +34,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Regression: Keep a finding on the same element after a label rename. Use `tests/test_ui_faults_browser.py::test_a_label_rename_keeps_a_structural_finding_old` and fix `.hooks/ui_faults.py`, `.hooks/ui_regress.py` and `.hooks/ui_proof.py`.
 - [x] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
 - [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
+- [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
 
 ## Baseline + execution
 
@@ -43,7 +44,7 @@ Execution: One builder. Reproduce with the existing real-browser tests. Measure 
 
 ## Risks + recovery
 
-A DOM path identifies a position in the tree. When a capture has no path for a rule, the comparison uses the existing keys.
+A DOM path identifies a position in the tree. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys.
 
 Review declined: .hooks/ui_regress.py:72 .hooks/ui_faults.py:16 Older captures merged identical findings :: The old single finding cannot prove another element already held the same finding. A current capture of the base can prove each occurrence. Keeping the unmatched finding new preserves the issue's new-element rule.
 Review declined: .hooks/ui_proof.py:238 .hooks/ui_regress.py:62 The existing entry point now calls the comparison owner :: The public entry point keeps its existing consumers. Moving the comparison back into ui_proof.py would exceed the file-length limit.
