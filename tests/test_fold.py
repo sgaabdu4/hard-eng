@@ -13,6 +13,7 @@ from fold import fold, fold_command
 from look_branch import branch_heads
 from plan_order import order_problem
 from test_plan_order import PLAN, ROW, TEST, plan, write
+from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
 
 
 def round_robin(root: Path, count: int, files: int) -> None:
@@ -78,25 +79,36 @@ def subjects(root: Path, base: str) -> list[str]:
     return git(root, "log", "--reverse", "--format=%s", f"{base}..HEAD").splitlines()
 
 
-def test_a_fix_never_moves_ahead_of_its_test_commit(repository: Path) -> None:
+def test_neighbours_with_different_code_files_join(repository: Path) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    round_robin(repository, 2, 2)
+    assert fold(repository, base, 1) == 0
+    assert git(repository, "log", "-1", "--format=%B") == "step 0\n\nstep 1"
+
+
+def test_a_test_commit_joins_its_code_neighbours_in_order(repository: Path) -> None:
     base = git(repository, "rev-parse", "HEAD")
     for name, text, message in [
         ("src/app.py", "x = 1\n", "code"),
         ("tests/test_app.py", "def test_x():\n    pass\n", "failing test"),
         ("src/app.py", "x = 2\n", "fix"),
-        ("src/app.py", "x = 3\n", "fix again"),
     ]:
         write(repository, name, text)
         commit(repository, message)
-    assert fold(repository, base, 3) == 0
-    assert subjects(repository, base) == ["code", "failing test", "fix"]
+    assert fold(repository, base, 1) == 0
+    assert git(repository, "log", "-1", "--format=%B") == "code\n\nfailing test\n\nfix"
 
 
 def test_a_fold_that_cannot_reach_the_limit_leaves_the_branch(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     base = git(repository, "rev-parse", "HEAD")
-    round_robin(repository, 3, 3)
+    round_robin(repository, 1, 1)
+    write(repository, PLAN, plan())
+    write(repository, "src/mixed.txt", "mixed\n")
+    commit(repository, "mixed plan and code")
+    write(repository, "src/last.txt", "last\n")
+    commit(repository, "last")
     head = git(repository, "rev-parse", "HEAD")
     assert fold(repository, base, 2) == 1
     assert git(repository, "rev-parse", "HEAD") == head
@@ -120,8 +132,9 @@ def test_a_different_tree_is_refused(
     assert git(repository, "rev-parse", "HEAD") == head
 
 
-def test_a_fold_that_breaks_a_passing_history_rule_is_refused(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("prior_problem", [None, "an existing history problem"])
+def test_a_fold_that_adds_a_history_problem_is_refused(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, prior_problem: str | None
 ) -> None:
     base = git(repository, "rev-parse", "HEAD")
     round_robin(repository, 4, 2)
@@ -130,6 +143,8 @@ def test_a_fold_that_breaks_a_passing_history_rule_is_refused(
     def rule() -> None:
         if git(repository, "rev-parse", "HEAD") != head:
             raise ValueError("a history rule broke")
+        if prior_problem is not None:
+            raise ValueError(prior_problem)
 
     def rules(root: Path, point: str | None) -> list[Callable[[], object]]:
         return [rule]
@@ -145,7 +160,7 @@ def test_the_command_line_takes_a_base_and_a_max(repository: Path) -> None:
     git(repository, "switch", "-qc", "work")
     round_robin(repository, 4, 2)
     assert fold_command(repository, ["--base", "main", "--max", "2"]) == 0
-    assert subjects(repository, "main") == ["step 0", "step 1"]
+    assert subjects(repository, "main") == ["step 0", "step 3"]
 
 
 FIX_PLAN = (
@@ -160,33 +175,65 @@ FIX_PLAN = (
 )
 
 
-@pytest.mark.parametrize(
-    "fixed,planned_on_base,steps",
-    [
-        ("src/lib.rs", False, [("src/lib.rs", "a"), ("src/lib.rs", "b")]),
-        (
-            "src/cache.rs",
-            True,
-            [("src/cache.rs", "a"), ("src/lib.rs", "b"), ("src/cache.rs", "c")],
-        ),
-    ],
-)
-def test_a_regression_row_file_never_joins_or_lets_a_commit_pass(
-    repository: Path, fixed: str, planned_on_base: bool, steps: list[tuple[str, str]]
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_the_first_row_file_change_of_an_unchanged_plan_stays_alone(
+    repository: Path, kind: str
 ) -> None:
-    write(repository, PLAN, FIX_PLAN.format(fixed))
-    if planned_on_base:
-        commit(repository, "plan on the base")
+    fixed = "src/cache.rs"
+    write(repository, PLAN, FIX_PLAN.format(fixed).replace("Regression:", f"{kind}:"))
+    commit(repository, "plan on the base")
     base = git(repository, "rev-parse", "HEAD")
-    if not planned_on_base:
-        commit(repository, "plan first")
-    for name, text in steps:
-        body = "#[test]\nfn drops_old() {}\n" if name == "src/lib.rs" else ""
-        write(repository, name, body + f"// {text}\n")
-        commit(repository, f"{name} {text}")
-    head = git(repository, "rev-parse", "HEAD")
-    assert fold(repository, base, 2) == 1
-    assert git(repository, "rev-parse", "HEAD") == head
+    write(repository, "src/lib.rs", "#[test]\nfn drops_old() {}\n")
+    commit(repository, "test")
+    before_fix = git(repository, "rev-parse", "HEAD^{tree}")
+    write(repository, fixed, "// first change\n")
+    commit(repository, "first change")
+    after_fix = git(repository, "rev-parse", "HEAD^{tree}")
+    write(repository, "src/lib.rs", "#[test]\nfn drops_old() { assert!(true); }\n")
+    commit(repository, "test follow-up")
+    write(repository, fixed, "// follow-up change\n")
+    commit(repository, "code follow-up")
+    assert fold(repository, base, 3) == 0
+    assert subjects(repository, base) == ["test", "first change", "test follow-up"]
+    assert git(repository, "rev-parse", "HEAD~2^{tree}") == before_fix
+    assert git(repository, "rev-parse", "HEAD~1^{tree}") == after_fix
+
+
+def test_an_inline_regression_keeps_the_first_fix_and_its_parent_tree(
+    repository: Path,
+) -> None:
+    fixed = "src/lib.rs"
+    write(repository, fixed, "fn tax() -> u32 { 1 }\n")
+    commit(repository, "initial code")
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, FIX_PLAN.format(fixed))
+    commit(repository, "plan first")
+    rust_test = "#[test]\nfn drops_old() { assert_eq!(tax(), 2); }\n"
+    write(repository, fixed, "fn tax() -> u32 { 1 }\n" + rust_test)
+    commit(repository, "inline test")
+    write(repository, "src/notes.txt", "intervening change\n")
+    commit(repository, "notes")
+    before_fix = git(repository, "rev-parse", "HEAD^{tree}")
+    write(repository, fixed, "fn tax() -> u32 { 2 }\n" + rust_test)
+    commit(repository, "fix")
+    order_problem(repository, base)
+    assert fold(repository, base, 3) == 0
+    order_problem(repository, base)
+    assert subjects(repository, base) == ["plan first", "inline test", "fix"]
+    assert git(repository, "rev-parse", "HEAD~1^{tree}") == before_fix
+
+
+@pytest.mark.parametrize("subject", [REPAIR_SUBJECT, UPDATE_SUBJECT + "a" * 12])
+def test_an_update_subject_stays_first_in_its_group(
+    repository: Path, subject: str
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    for number, message in enumerate(("first", subject, "follow-up")):
+        write(repository, "src/settings.txt", f"{number}\n")
+        commit(repository, message)
+    assert fold(repository, base, 2) == 0
+    assert subjects(repository, base) == ["first", subject]
+    assert git(repository, "log", "-1", "--format=%B") == f"{subject}\n\nfollow-up"
 
 
 @pytest.mark.parametrize(
