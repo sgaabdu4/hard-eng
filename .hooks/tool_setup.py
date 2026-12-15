@@ -18,6 +18,7 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
+from project_files import SANDBOX_UV_CACHE
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -150,7 +151,6 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
-SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 VISIBLE_TEMP = Path("/tmp")
 HELD: list[IO[str]] = []
 NOT_INSTALLED = (
@@ -169,7 +169,6 @@ def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
 
 
 def ensure_python_runtime(*, sandbox_root: Path | None = None) -> None:
-    """Run the installed CLI with its YAML dependency without changing host Python."""
     options: tuple[str, ...] = ()
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
@@ -254,9 +253,12 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 def command_uv_env(
     command: list[str], base: Mapping[str, str] | None = None
 ) -> dict[str, str] | None:
-    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
+    if command[:1] == ["uv"]:
+        environment = os.environ if base is None else base
+        if cache := environment.get(SANDBOX_UV_CACHE):
+            return {**environment, "XDG_CACHE_HOME": cache}
     return None if base is None else dict(base)
 
 

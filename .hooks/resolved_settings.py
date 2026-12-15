@@ -259,6 +259,7 @@ def own_binary_hits(
     done = subprocess.run(
         [*prefix, "python", "-c", OWN_BINARY, "ruff"],
         cwd=directory,
+        env=command_uv_env(prefix),
         capture_output=True,
         text=True,
         timeout=timeout,

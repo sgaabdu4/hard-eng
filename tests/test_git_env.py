@@ -63,11 +63,15 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
         seen.update((name, os.environ.get(name)) for name in ("GIT_DIR", "GIT_PREFIX"))
         return 0
 
+    def runtime(*, sandbox_root: Path | None = None) -> None:
+        assert sandbox_root == gate_runner.ROOT
+
     monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     monkeypatch.setenv("GIT_PREFIX", "sub/")
+    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setattr(ship_actions, "pre_push", record)
     monkeypatch.setattr(gate_runner, "check", record)
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: None)
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
     assert gate_runner.main() == 0
     assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}
