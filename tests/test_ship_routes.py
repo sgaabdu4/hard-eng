@@ -851,8 +851,8 @@ def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> N
     assert challenge.checked_review(root, head, point=develop) is None
 
 
-def test_a_replayed_conflict_keeps_the_same_review_scope(
-    review_join: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+def test_a_clean_refresh_absorbs_an_earlier_join_edit(
+    review_join: tuple[Path, str],
 ) -> None:
     root, develop = review_join
     app = root / "app.py"
@@ -870,11 +870,7 @@ def test_a_replayed_conflict_keeps_the_same_review_scope(
     git(root, "switch", "-q", "join/app")
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
     head = git(root, "rev-parse", "HEAD")
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
-    _, covers = challenge.covered_point(root, None, head)
-    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-02T00:00:00Z")
-    assert ship_status.reviewed(root, head)
+    assert challenge.checked_review(root, head, point=develop) is None
 
 
 def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(

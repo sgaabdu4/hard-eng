@@ -140,12 +140,23 @@ def test_explicit_base_follows_a_refreshed_join(
 
 @pytest.fixture
 def closing_join(tmp_path: Path) -> tuple[Path, Path]:
+    return find_join_error(tmp_path)
+
+
+def find_join_error(
+    tmp_path: Path, *, carried_deletion: bool = False
+) -> tuple[Path, Path]:
     root = project(tmp_path, base="develop")
     app = root / "app.py"
     app.write_text("".join(f"value_{n} = {n}\n" for n in range(40)))
+    future = root / "future.py"
+    if carried_deletion:
+        future.write_text("future = 1\n")
     develop = commit(root, "seed source on develop")
     git(root, "branch", "develop")
     (root / "hotfix.py").write_text("carried = 1\n")
+    if carried_deletion:
+        future.unlink()
     main = commit(root, "ship a hotfix")
     set_join_tips(root, develop, main)
     git(root, "switch", "-qc", "join/main", develop)
@@ -157,6 +168,23 @@ def closing_join(tmp_path: Path) -> tuple[Path, Path]:
         root, old, scope, "findings", "app.py:1 needs a fix\nVERDICT: findings"
     )
     return root, app
+
+
+def test_a_new_conflict_opens_a_refreshed_join_review(tmp_path: Path) -> None:
+    root, app = find_join_error(tmp_path, carried_deletion=True)
+    git(root, "switch", "-q", "develop")
+    (root / "future.py").write_text("future = 2\n")
+    develop = commit(root, "edit the file main deleted")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    with pytest.raises(subprocess.CalledProcessError) as stopped:
+        git(root, "merge", "--no-ff", "--no-edit", develop)
+    assert stopped.value.returncode == 1
+    app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
+    head = commit(root, "keep develop's edit and fix the old finding")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "This is a closing round" not in prompt
+    assert "future.py" in prompt and "future = 2" in prompt
 
 
 @pytest.mark.parametrize("same_file", [False, True])
@@ -201,12 +229,20 @@ def test_a_closing_join_round_includes_the_revised_merge_message(
     assert "ship a hotfix" not in prompt
 
 
+@pytest.mark.parametrize("closing", [False, True])
 def test_a_local_review_can_read_a_binary_conflict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closing: bool
 ) -> None:
     png_header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
     root, _ = conflict_join(tmp_path, "image.png", png_header + b"a", png_header + b"b")
-    commit(root, "keep the image")
+    old = commit(root, "keep the image")
+    if closing:
+        _, scope = challenge.covered_point(root, None, old)
+        record_challenge(
+            root, old, scope, "findings", "image.png:1 wrong image\nVERDICT: findings"
+        )
+        (root / "image.png").write_bytes(png_header + b"c")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     monkeypatch.setenv("PATH", str(log.parent), prepend=":")
     assert challenge_host.host_review(root, None, "claude", (True, "", "")) == 0
@@ -214,6 +250,32 @@ def test_a_local_review_can_read_a_binary_conflict(
     assert "Conflict resolutions for image.png" in prompt
     assert "Binary files /dev/null and b/image.png differ" in prompt
     assert "\0" not in prompt
+
+
+def test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    original = "value = 1\n" + "".join(f"line_{n} = {n}\n" for n in range(30))
+    app.write_text(original)
+    commit(root, "seed the source file")
+    git(root, "switch", "-qc", "develop")
+    app.write_text(original.replace("value = 1", "value = 2"))
+    develop = commit(root, "change the value on develop")
+    git(root, "switch", "-q", "main")
+    app.write_text(original.replace("value = 1", "value = 3") + "carried_hunk = True\n")
+    main = commit(root, "change the value and append unrelated work")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    with pytest.raises(subprocess.CalledProcessError) as stopped:
+        git(root, "merge", "--no-ff", "--no-edit", main)
+    assert stopped.value.returncode == 1
+    app.write_text(original.replace("value = 1", "value = 2") + "carried_hunk = True\n")
+    head = commit(root, "keep develop's choice of value")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "value = 2" in prompt
+    assert "carried_hunk" not in prompt
 
 
 def test_a_cut_conflict_resolution_requires_acknowledgment(
