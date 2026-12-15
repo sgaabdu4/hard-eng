@@ -48,6 +48,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Check clips inside text boxes and sticky travel past translated or boxless siblings. Use `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`, `tests/test_ui_view_browser.py::test_a_translated_sibling_does_not_increase_sticky_bar_travel` and `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`.
 - [x] Count generated text and connected bar paint when they have measurable bounds. Use `tests/test_ui_view_browser.py::test_generated_content_can_keep_text_covered`.
 - [x] Report raised paint behind other bar elements and ignore paint hidden by clipping or opacity. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover` and `tests/test_ui_view_browser.py::test_generated_content_without_visible_extension_does_not_keep_a_cover`.
+- [x] Detect click-through paint that meets the footer and use the visible bounds of scrollable text. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover`, `tests/test_ui_view_browser.py::test_scrolling_can_clear_a_painted_strip_that_meets_the_footer` and `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`.
 
 ## Baseline + execution
 
