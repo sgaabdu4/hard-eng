@@ -729,7 +729,7 @@ def test_hidden_raised_child_paint_does_not_prevent_clearance(
     page = bar_page(
         856,
         height=940,
-        style=".paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}"
+        style="p{text-align:center}.paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}"
         + style,
     ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
