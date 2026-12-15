@@ -52,6 +52,14 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: A cached ordinary review keeps the existing Git-start budget → `tests/test_ship_routes.py::test_small_complete_push_uses_no_extra_git_starts`
 - [x] Logic: An equal-tree rewrite carries a clean review within the same join scope → `tests/test_ship_routes.py::test_an_equal_tree_join_rewrite_keeps_the_clean_review`
 - [x] Logic: The shipping review gate alone decides whether a join needs review → `tests/test_ship_routes.py::test_shipping_reviews_join_resolutions`
+- [ ] Logic: A cached review on a refreshed feature keeps its Git-start budget → `tests/test_join_review_workflow.py::test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start`
+- [ ] Logic: Pre-push checks a Complete plan kept through a conflict → `tests/test_join_review_workflow.py::test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan`
+- [ ] Logic: A required conflict review stays reusable and keeps the round count → `tests/test_join_review_workflow.py::test_a_required_conflict_review_is_reusable`
+- [ ] Logic: An explicit base can focus a refreshed join → `tests/test_join_review_workflow.py::test_explicit_base_follows_a_refreshed_join`
+- [ ] Logic: Closing a join review excludes changes carried in a refresh → `tests/test_join_review_workflow.py::test_a_closing_join_round_omits_carried_changes`
+- [ ] Logic: A closing review includes the revised merge message → `tests/test_join_review_workflow.py::test_a_closing_join_round_includes_the_revised_merge_message`
+- [ ] Logic: The local reviewer receives a binary resolution without raw file bytes → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
+- [ ] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
 
 ## Baseline + execution
 

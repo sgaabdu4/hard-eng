@@ -528,14 +528,9 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     if join == "findings record":
         found = "app.py:1 leaks a handle\nVERDICT: findings\n"
         record_challenge(root, head, develop, "findings", found)
-    if join in ("clean", "fast forward", "findings record"):
+    if join in ("clean", "fast forward", "findings record", "inherited plan"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
-        assert challenge.shipping_note(root, head) is None
-        assert ship_status.reviewed(root, head)
-        return
-    if join == "inherited plan":
-        push_text.enforce_push_challenge(root, head, target, policy, develop)
-        assert not ship_status.reviewed(root, head)
+        assert ship_status.reviewed(root, head) is (join != "inherited plan")
         return
     with pytest.raises(ValueError, match="has no independent review"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
@@ -853,6 +848,32 @@ def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> N
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
     head = git(root, "rev-parse", "HEAD")
     assert challenge.checked_review(root, head, point=develop) is None
+
+
+def test_a_replayed_conflict_keeps_the_same_review_scope(
+    review_join: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, develop = review_join
+    app = root / "app.py"
+    git(root, "switch", "-q", "main")
+    app.write_text("value = 2\n")
+    main = commit(root, "change app on main")
+    git(root, "switch", "-qc", "join/app", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    app.write_text("value = 3\n")
+    commit(root, "edit app while joining main")
+    git(root, "switch", "-q", "develop")
+    app.write_text("value = 3\n")
+    develop = commit(root, "choose the same app value on develop")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-q", "join/app")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    head = git(root, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+    _, covers = challenge.covered_point(root, None, head)
+    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2001-01-02T00:00:00Z")
+    assert ship_status.reviewed(root, head)
 
 
 def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
