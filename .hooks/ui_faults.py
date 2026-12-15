@@ -13,14 +13,7 @@ FAULT_RULES = {
 }
 FAULTS_JS = r"""{
 const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
-const positionOf = (el) => {
-  const path = pathOf(el);
-  if (!el.id) return path;
-  let key = 0xcbf29ce484222325n;
-  for (let i = 0; i < el.id.length; i++) key = BigInt.asUintN(64, (key ^ BigInt(el.id.charCodeAt(i))) * 0x100000001b3n);
-  return `${path}#${key.toString(36)}`;
-};
-const reportAt = (el, finding) => report({ ...finding, element_path: positionOf(el) });
+const reportAt = (el, finding) => report({ ...finding, element_path: pathOf(el) });
 const preview = (el) => info.get(el).s.pointerEvents === "none" || !!el.closest('[aria-hidden="true"],[role=img],[inert]');
 const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
 const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
