@@ -558,6 +558,9 @@ def test_a_push_to_another_branch_reuses_the_merged_pr_checks(
     assert reused_pull_request(push.root, push.base) == push.head
 
 
+PUSH_SUITE, PULL_SUITE = 7, 8
+
+
 @dataclass
 class ReleasePR:
     root: Path
@@ -577,13 +580,20 @@ def pull_request_ci(
     head: str,
     runs: list[dict[str, object]],
     asked: list[str] | None = None,
+    push_runs: list[dict[str, object]] | None = None,
 ) -> Path:
-    """A pull request event file, and a GitHub that answers only the check runs of `head`."""
+    """A pull request event file, and a GitHub that answers only the check runs of `head` and, when given, its push runs."""
 
     def github(_root: Path, *args: str) -> str:
         endpoint = args[-1]
         if asked is not None:
             asked.append(endpoint)
+        if push_runs is not None and endpoint == (
+            f"repos/acme/widget/actions/runs?head_sha={head}&event=push&per_page=100"
+        ):
+            return json.dumps(
+                [{"total_count": len(push_runs), "workflow_runs": push_runs}]
+            )
         assert endpoint == (
             f"repos/acme/widget/commits/{head}/check-runs?per_page=100&filter=all"
         )
@@ -607,14 +617,29 @@ def _release_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleasePR:
     _native(
         root, "commit", "-q", "--allow-empty", "-m", "Merge the PR into the release"
     )
-    runs = [_check(head)]
+    runs = [_pushed(head)]
     pull: dict[str, dict[str, object]] = {
         "head": {"ref": "main", "sha": head, "repo": {"full_name": "acme/widget"}},
         "base": {"ref": "release", "repo": {"full_name": "acme/widget"}},
     }
-
-    event_path = pull_request_ci(monkeypatch, tmp_path, head, runs)
+    push_runs: list[dict[str, object]] = [
+        {
+            "id": 70,
+            "head_branch": "main",
+            "check_suite_id": PUSH_SUITE,
+            "status": "completed",
+        }
+    ]
+    event_path = pull_request_ci(monkeypatch, tmp_path, head, runs, push_runs=push_runs)
     return ReleasePR(root, head, pull, runs, event_path)
+
+
+def _pushed(head: str, **changes: object) -> dict[str, object]:
+    return _check(head, check_suite={"id": PUSH_SUITE}, **changes)
+
+
+def _pulled(head: str, **changes: object) -> dict[str, object]:
+    return _check(head, check_suite={"id": PULL_SUITE}, **changes)
 
 
 def test_a_release_pr_reuses_the_passed_checks_of_the_base_commit(
@@ -630,6 +655,14 @@ def test_a_release_pr_reuses_the_passed_checks_of_the_base_commit(
     ]
     assert pr.reused() == pr.head
     assert capsys.readouterr().out == ""
+
+
+def test_a_release_pr_rerun_reuses_the_push_checks_beside_its_own_failed_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr = _release_pr(tmp_path, monkeypatch)
+    pr.runs.append(_pulled(pr.head, id=2, conclusion="failure"))
+    assert pr.reused() == pr.head
 
 
 @pytest.mark.parametrize(
@@ -663,18 +696,19 @@ def test_a_release_pr_lookup_tries_again_only_after_a_github_server_error(
     monkeypatch.setattr(shipping, "gh", github)
     monkeypatch.setattr("ci_usage.sleep", waits.append)
     assert (pr.reused() == pr.head) is reused
-    assert (len(asked), waits) == (tries, [2.0, 6.0][: tries - 1])
+    looks = [endpoint for endpoint in asked if "/check-runs?" in endpoint]
+    assert (len(looks), waits) == (tries, [2.0, 6.0][: tries - 1])
     assert (
         capsys.readouterr().out.startswith("Running the checks again; ") is not reused
     )
 
 
 def _no_completed_run(pr: ReleasePR) -> None:
-    pr.runs[:] = [_check(pr.head, status="in_progress", conclusion=None)]
+    pr.runs[:] = [_pushed(pr.head, status="in_progress", conclusion=None)]
 
 
 def _newest_completed_run_failed(pr: ReleasePR) -> None:
-    pr.runs[:] = [_check(pr.head, id=1), _check(pr.head, id=2, conclusion="failure")]
+    pr.runs[:] = [_pushed(pr.head, id=1), _pushed(pr.head, id=2, conclusion="failure")]
 
 
 def _merge_tree_differs(pr: ReleasePR) -> None:
