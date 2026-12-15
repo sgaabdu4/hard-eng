@@ -756,6 +756,7 @@ def plan_install(
     services = integrated_services(root, files := repository_files(root))
     unused = {skill for skill, name in STACK_SKILLS.items() if name not in services}
     changes = scaffold_changes(root, previous, unused, replace, take_update, replaced)
+    scaffold = tuple(changes)
     retired += configure_instructions(root, SOURCE, previous, changes)
     retired += configure_hooks(root, changes)
     from update import local_settings, old_generation
@@ -764,7 +765,7 @@ def plan_install(
     retired += old_generation(root, changes)
     retired += configure_mcp(root, changes, services, files)
     configure_ignores(root, changes)
-    install_record(SOURCE, root, unused, changes)
+    install_record(SOURCE, root, unused, changes, scaffold)
     generated = (
         retired_config(root)
         if (root / "hard-eng.gates.json").exists()

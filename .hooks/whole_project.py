@@ -716,7 +716,6 @@ def whole_kinds(
         SKILL_HEADER,
         doc_hits,
         skill_hits,
-        skill_state,
     )
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
@@ -726,8 +725,7 @@ def whole_kinds(
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
-    texts = text_files(root, project_names(root, names))
-    folders, installed = skill_state(root, names)
+    texts = text_files(root, project_names(root, names, legacy_hooks=False))
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
@@ -758,11 +756,11 @@ def whole_kinds(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
-                *long_reference_hits(texts, changed, added, removed, names, installed),
+                *long_reference_hits(texts, changed, added, removed, names),
             ],
         ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
-        (SKILL_HEADER, skill_hits(root, names, texts, folders)),
+        (SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),

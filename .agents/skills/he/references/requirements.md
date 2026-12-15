@@ -40,7 +40,7 @@ Proof: check
 
 ## HE-COMMENT-LINES
 
-A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges every changed source file. The full check judges every tracked source file and every new one that Git does not ignore, old code too, and the change that installs Hard Eng gets no exemption. Only generated output and `.agents/` are exempt. Fix each case at its cause, then remove the comment; never suppress it.
+A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges changed source files. The full check judges every tracked source file and every new source file that Git does not ignore. Both checks skip generated output and `.agents/`. In an installed project, the full check also skips files named by the install record. Fix each case at its cause, then remove the comment; never suppress it.
 
 Write no comment by default; add a why-line only for a constraint that names, types or tests cannot carry. In the full check, an added comment that holds any of the constraint phrases `do not remove`, `do not change`, `keep in sync`, `must match` or `must stay` also fails; prove the constraint with a type, test or lint, then delete the comment.
 

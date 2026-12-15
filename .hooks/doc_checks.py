@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
-from project_files import GIT_LISTING, installed_record, installed_skills
+from project_files import GIT_LISTING, SOURCE_FILE
 from rule_files import (
     ELSEWHERE,
     dead_links,
@@ -435,17 +435,24 @@ def doc_hits(
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
+    has_hard_eng = ".hooks/hard-eng.py" in names
     symbol_hits: list[str] = []
     if removed and docs:
         from doc_symbols import removed_symbol_hits
 
-        symbol_hits = removed_symbol_hits(texts, docs, removed, renames)
+        symbol_hits = removed_symbol_hits(
+            texts,
+            docs,
+            removed,
+            renames,
+            installed=has_hard_eng and SOURCE_FILE in names,
+        )
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *symbol_hits,
         *starter_hits(names, texts, docs),
-        *script_hits(texts, docs, ".hooks/hard-eng.py" in names),
+        *script_hits(texts, docs, has_hard_eng),
     ]
 
 
@@ -803,28 +810,21 @@ def _field_failures(
     return failures
 
 
-def skill_state(root: Path, names: list[str]) -> tuple[set[str], set[str]]:
-    if (record := installed_record(root)) is None:
-        return set(), set()
-    installed = installed_skills(record)
-    folders = {
-        "/".join(name.split("/")[:3])
-        for name in names
-        if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
-    }
-    return {
-        folder for folder in folders if folder.rsplit("/", 1)[-1] not in installed
-    }, installed
-
-
 def skill_hits(
     root: Path,
     names: list[str],
     texts: dict[str, str],
-    folders: set[str],
 ) -> list[str]:
     """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
-    own = sorted(name for name in folders if f"{name}/SKILL.md" in texts)
+    if SOURCE_FILE not in names:
+        return []
+    own = sorted(
+        name.removesuffix("/SKILL.md")
+        for name in texts
+        if name.startswith(SKILL_ROOTS)
+        and name.endswith("/SKILL.md")
+        and name.count("/") == 3
+    )
     if not own:
         return []
     known = set(names)

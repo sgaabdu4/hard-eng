@@ -526,7 +526,6 @@ def long_reference_hits(
     added: dict[str, list[tuple[int, str]]] | None,
     removed: dict[str, list[tuple[int, str]]] | None,
     names: list[str],
-    installed_names: set[str],
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
     if not changed or added is None:
@@ -539,13 +538,8 @@ def long_reference_hits(
     ]
     if not candidates:
         return []
-    installed = tuple(
-        f".agents/skills/{skill}/" for skill in installed_names if "/" not in skill
-    )
     hits: list[str] = []
     for name in candidates:
-        if name.startswith(installed):
-            continue
         new_long = [
             (number, line)
             for number, line in prose_lines(texts[name])
