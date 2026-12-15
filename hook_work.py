@@ -671,7 +671,7 @@ def measure(
         last_lines[side] = str(counted[side][-1]["last line"])
         return Measured(counted, None, last_lines, why)
     bests: Bests = []
-    readings: dict[str, list[float]] = {side: [] for side in SIDES}
+    control_readings: list[float] = []
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
         for sample in range(samples):
@@ -683,10 +683,11 @@ def measure(
                     why = f'a timed run of {side} ended as "{done.ending}", its counted runs as "{held["ending"]}"'
                     why += f"; failed gates: {done.failed}" if done.failed else ""
                     return Measured(counted, None, last_lines, why)
-                readings[side].append(done.cpu)
+                if side != "head":
+                    control_readings.append(done.cpu)
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
-    band = control_band(readings["base"] + readings["control"], samples)
+    band = control_band(control_readings, samples)
     return Measured(counted, Timings(bests, band), last_lines)
 
 
