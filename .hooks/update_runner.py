@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from gate_config import BASE_FIRST, SOURCE_FILE
+from project_files import UPDATE_BRANCH, UPDATE_REF, update_branch_tip
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -27,8 +28,6 @@ TIDY_PROGRAM = (
 )
 FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
-UPDATE_BRANCH = "hard-eng/update"
-UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
 UPDATE_SUBJECT = "Update Hard Eng to "
@@ -430,6 +429,10 @@ def remember_failure(root: Path, attempt: str, error: Exception) -> None:
 
 
 def failed_update(error: Exception | str) -> str:
+    from update_checkout import UpdateWorktreeBlocked
+
+    if isinstance(error, UpdateWorktreeBlocked):
+        return f"Hard Eng update failed: {error}"
     cause, start, note = str(error).partition("This checkout")
     return (
         f"Hard Eng update failed: {cause.strip().rstrip('.')}. Fix that cause first. {BASE_FIRST} "
@@ -533,25 +536,6 @@ def landed(root: Path, base: str, branch: str) -> bool:
         ["git", "diff", "--quiet", base, branch, "--", *names], cwd=root, check=False
     )
     return same.returncode == 0
-
-
-def update_branch_tip(root: Path) -> str:
-    found = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", UPDATE_REF],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return found.stdout.strip()
-
-
-def set_update_branch(root: Path, commit: str, expected: str) -> bool:
-    command = ["git", "update-ref", UPDATE_REF, commit, expected]
-    moved = subprocess.run(command, cwd=root, capture_output=True, check=False)
-    if moved.returncode and update_branch_tip(root) == expected:
-        raise ValueError(moved.stderr.decode().strip())
-    return moved.returncode == 0
 
 
 def published(root: Path, base: str) -> bool:
@@ -659,7 +643,9 @@ def repair_checkout(root: Path, previous: str) -> str:
 
 def failure_kind(error: Exception) -> type[Exception]:
     """The base class a caller catches for this error; each takes one message."""
-    for kind in (subprocess.SubprocessError, OSError, TypeError):
+    from update_checkout import UpdateWorktreeBlocked
+
+    for kind in (UpdateWorktreeBlocked, subprocess.SubprocessError, OSError, TypeError):
         if isinstance(error, kind):
             return kind
     return ValueError
@@ -688,17 +674,6 @@ def prepare_update(
         raise failure_kind(error)(f"{str(error).rstrip('.')}. {note}") from error
     head, sep, tail = built.partition("\n")
     return f"{head} {note}".strip() + sep + tail
-
-
-def free_step(root: Path, worktree: Path) -> str:
-    from ship_actions import worktrees
-
-    if worktree == Path(worktrees(root)[0]["worktree"]):
-        return f"switch the main checkout to another branch with `git -C {worktree} switch <branch>`"
-    return (
-        f"free it with `git -C {worktree} switch --detach` or "
-        f"`git worktree remove {worktree}`"
-    )
 
 
 @contextmanager
@@ -761,50 +736,69 @@ def candidate_worktree(
                 )
 
 
-def detached_merged_update(root: Path, worktree: Path, tip: str) -> bool:
-    """Frees a clean linked worktree that holds a merged update branch, so the next release can move the branch; the caller has already seen that the worktree has no unfinished work. The main checkout stays untouched."""
-    from ship_actions import worktrees
-    from update_pr import merged_update
-
-    if worktree == Path(worktrees(root)[0]["worktree"]) or not merged_update(root, tip):
-        return False
-    done = subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", "switch", "--detach"],
-        cwd=worktree,
-        capture_output=True,
-        check=False,
-        timeout=120,
+def existing_update(
+    root: Path,
+    tip: str,
+    worktree: Path | None,
+    primary: bool,
+    unavailable: ValueError | None = None,
+) -> str | None:
+    from update_checkout import (
+        UpdateWorktreeBlocked,
+        refuse_running_checkout,
+        save_worktree_edits,
+        update_worktree_dirty,
     )
-    return done.returncode == 0
+    from update_pr import generated_update, local_update_commits, unrecorded_update
+
+    if worktree is not None and update_worktree_dirty(worktree):
+        raise save_worktree_edits(worktree)
+    commits = local_update_commits(root, tip)
+    generated = generated_update(commits)
+    unfinished = not generated and not landed(root, tip, UPDATE_REF)
+    if not unfinished and branch_current(root, tip):
+        ready = ready_message(revision_at(root, UPDATE_REF) or "")
+        first, sep, tail = last_result(root).partition("\n")
+        return ready + sep + tail if sep and ready in first else ready
+    if unavailable is not None:
+        raise unavailable
+    if unfinished or (
+        generated
+        and worktree is not None
+        and not primary
+        and unrecorded_update(root, tip, commits)
+    ):
+        if worktree is not None:
+            raise UpdateWorktreeBlocked(
+                f"{worktree} holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`."
+            )
+        from update_notices import UNFINISHED
+
+        return UNFINISHED
+    if worktree is not None:
+        refuse_running_checkout(root, worktree, primary)
+    return None
 
 
 def build_update(
     root: Path, base: str, repair: bool, *, take_update: bool = False
 ) -> str:
     from hook_chain import use_own_hooks
+    from local_edits import refuse_untracked_overlap
     from update import update
-    from update_pr import branch_worktree, unfinished_update
+    from update_checkout import (
+        land_prepared_update,
+        read_update_checkout,
+        refuse_changed_checkout,
+    )
 
     tip = fetch_base(root, base)
     if update_blocker(root) is None and revision_at(root, tip) is None:
         return NOT_PUBLISHED
     expected = update_branch_tip(root)
-    if unfinished_update(root, tip, own_only=True):
-        from update_notices import UNFINISHED
-
-        return UNFINISHED
-    if branch_current(root, tip):
-        ready = ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
-        first, sep, tail = last_result(root).partition("\n")
-        return ready + sep + tail if sep and ready in first else ready
-    if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
-        root, worktree, tip
-    ):
-        raise ValueError(
-            f"{UPDATE_BRANCH} is checked out in {worktree} with no unfinished work, so the "
-            f"update cannot move it; {free_step(root, worktree)}, then rerun "
-            "`python3 .hooks/hard-eng.py update`"
-        )
+    worktree, primary, unavailable = read_update_checkout(root)
+    if outcome := existing_update(root, tip, worktree, primary, unavailable):
+        return outcome
     with candidate_worktree(root, tip, claim=True) as candidate:
         use_own_hooks(root, candidate)
         for name in LOCAL_INPUTS:
@@ -820,11 +814,16 @@ def build_update(
         landed = built_commit(candidate, tip)
     if landed is None or not isinstance(revision, str):
         return outcome
-    from local_edits import refuse_untracked_overlap
-
-    refuse_untracked_overlap(root, tip, landed, revision, repair or take_update)
-    # Work committed or checked out on the branch during the build stays.
-    if branch_worktree(root) or not set_update_branch(root, landed, expected):
+    refuse_untracked_overlap(
+        root,
+        tip,
+        landed,
+        revision,
+        repair or take_update,
+        ignored_only=worktree is not None,
+    )
+    if not land_prepared_update(root, worktree, landed, expected):
+        refuse_changed_checkout(root, worktree)
         return (
             f"{UPDATE_BRANCH} changed while the update was prepared, so it was kept; "
             f"rerun `python3 .hooks/hard-eng.py update` once that work is finished."
@@ -854,7 +853,6 @@ def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | 
 
 
 def branch_current(root: Path, tip: str) -> bool:
-    """The update branch sits on the base tip with only update commits, and holds the newest verified release."""
     return current_commits(root, tip) is not None
 
 

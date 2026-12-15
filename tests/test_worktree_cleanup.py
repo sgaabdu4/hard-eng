@@ -24,6 +24,7 @@ from worktree_repos import (
     land_by_rebase,
     plan_for,
     project,
+    runner,
     why_kept,
     worktree,
 )
@@ -588,6 +589,22 @@ def test_the_unattended_sweep_plans_no_image_removal(tmp_path: Path) -> None:
     ]
     sweep = plan_tidy(main, "main", docker.run, now=NOW, images=False)
     assert [action.what for action in sweep.actions] == [f"merged worktree {task}"]
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+def test_the_unattended_sweep_protects_edits_in_the_update_checkout(
+    tmp_path: Path, dirty: bool
+) -> None:
+    main = project(tmp_path)
+    parked = tmp_path / "update"
+    git(main, "worktree", "add", "-qb", "hard-eng/update", str(parked))
+    if dirty:
+        (parked / "edit.txt").write_text("Keep this edit\n")
+    idle(parked)
+
+    plan = plan_tidy(main, "main", runner(), now=NOW, images=False)
+    expected: list[str] = [] if dirty else [f"merged worktree {parked}"]
+    assert [action.what for action in plan.actions] == expected
 
 
 def _make_ns_dir(root: Path, name: str, *, age_old: bool = False) -> Path:

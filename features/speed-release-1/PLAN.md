@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-Installed projects stop losing CI rounds and proof to Hard Eng itself: look records and captures stay valid across a rebase, the merged update worktree frees itself, GitLab jobs carry Bun, a push names every missing record at once, push copies do not fill the disk, one commit gets one freshness answer per UTC day, and ship's git fetch fits large repositories. Non-goals: new checks or refusals, any agent hook change, CI template changes beyond issue 852, the UI motion checks of issue 851 (a later release).
+Look records and captures stay valid across a rebase. Hard Eng reuses a clean linked update worktree as specified in [issue #1362](../guard-trust-and-update/PLAN.md). GitLab jobs carry Bun, a push names every missing record at once, push copies avoid filling disks, one commit gets one freshness answer per UTC day, and ship's Git fetch fits large repositories. New checks, agent hook changes, CI template work beyond issue 852 and the UI motion work in issue 851 belong outside this release.
 
 ## Sources + coverage
 
@@ -59,8 +59,8 @@ C. Capture freshness:
 - [x] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
 
 D. Update worktree:
-- [x] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
-- [x] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
+- [x] After a merged update, a clean linked update worktree is detached and the next release builds → N/A — #1362 replaced detachment with reuse. See [the original test](https://github.com/sgaabdu4/hard-eng/blob/d35dc24714ecc4050f6227c885eb941689411cd9/tests/test_update_worktree.py#L52).
+- [x] An unmerged clean update worktree is still refused → N/A — #1362 replaced this refusal when another branch holds the fix. See [the original test](https://github.com/sgaabdu4/hard-eng/blob/d35dc24714ecc4050f6227c885eb941689411cd9/tests/test_update_worktree.py#L18).
 
 E. GitLab job (issue 852):
 - [x] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
