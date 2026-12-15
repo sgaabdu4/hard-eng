@@ -11,7 +11,11 @@ from pathlib import Path
 
 from command_words import PACKAGE_COMMANDS, flagged_built_in
 from coverage_sources import owned_files, source_roots
-from fallow_report import fallow_report_path, validate_scanner_command
+from fallow_report import (
+    add_fallow_report,
+    fallow_report_path,
+    validate_scanner_command,
+)
 from gate_config import (
     LANGUAGES,
     LOCKFILES,
@@ -458,32 +462,26 @@ def retire_boundary_gate(root: Path, package: Group, changes: dict[str, str]) ->
 
 
 def adapt_boundaries(package: Group) -> None:
-    command = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
-    if package.get("language") == "dart" and any(
-        dart_scan_includes_boundaries(gate) for gate in package["checks"]
-    ):
-        generated = [
-            {"name": name, "role": "boundaries", "command": command}
-            for name in ("import-boundaries", "lint:boundaries")
-        ]
-        package["checks"] = [
-            gate
-            for gate in package["checks"]
-            if {k: v for k, v in gate.items() if k != "parallel"} not in generated
-            or gate.get("parallel") not in (None, True)
-        ]
+    if package.get("language") != "dart":
         return
-    if package.get("language") == "dart" and not any(
-        gate.get("role") == "boundaries" for gate in package["checks"]
-    ):
-        package["checks"].append(
-            {
-                "name": "lint:boundaries",
-                "role": "boundaries",
-                "parallel": True,
-                "command": command,
-            }
-        )
+    from dart_boundaries import BOUNDARY_SCAN, boundary_gate
+
+    covered = any(dart_scan_includes_boundaries(gate) for gate in package["checks"])
+    names = ("import-boundaries", "lint:boundaries")
+    forms: list[Gate] = [boundary_gate(name) for name in names]
+    forms += [
+        {"name": n, "role": "boundaries", "command": BOUNDARY_SCAN} for n in names
+    ]
+    kept: list[Gate] = []
+    for gate in package["checks"]:
+        ours = {k: v for k, v in gate.items() if k != "parallel"} in forms
+        if not ours or gate.get("parallel") not in (None, True):
+            kept.append(gate)
+        elif not covered:
+            kept.append({**gate, **boundary_gate(gate["name"])})
+    package["checks"] = kept
+    if not covered and not any(gate.get("role") == "boundaries" for gate in kept):
+        kept.append({**boundary_gate("lint:boundaries"), "parallel": True})
 
 
 def workspace_members(directory: Path, language: str) -> list[str]:
@@ -717,6 +715,8 @@ def strict_scanner_flags(package: Group) -> None:
             gate["command"] = add_health(gate["command"])
         if required and required[0] not in invocation:
             gate["command"] = [*gate["command"], *required]
+        if invocation[0] == "fallow":
+            add_fallow_report(gate, invocation)
 
 
 def drop_unanchored_excludes(config: GateConfig) -> None:

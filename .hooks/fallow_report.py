@@ -117,6 +117,7 @@ HEALTH_LIMITS = {
     "max_unit_size_threshold": 60,
 }
 ANALYSIS_COMMANDS = {"dead-code", "dupes", "flags", "security", "similar-code"}
+REFUSED_NOTE = "analysis-note"
 SCANNERS = {"fallow", "dart-decimate", "react-doctor"}
 TOLERANCE_FLAGS = {
     "--baseline",
@@ -145,6 +146,34 @@ def native_scanner_command(arguments: list[str]) -> list[str] | None:
 def native_fallow_command(arguments: list[str]) -> list[str] | None:
     invocation = native_scanner_command(arguments)
     return invocation if invocation and invocation[0] == "fallow" else None
+
+
+def without_format(command: list[str]) -> list[str]:
+    kept: list[str] = []
+    skip = False
+    for argument in command:
+        flag, value = split_option(argument)
+        if not skip and flag not in {"--format", "-f"}:
+            kept.append(argument)
+        skip = not skip and flag in {"--format", "-f"} and value is None
+    return kept
+
+
+def add_fallow_report(gate: Gate, invocation: list[str]) -> None:
+    own = fallow_report_path(gate["command"])
+    # The report runner reads only files inside the package.
+    outside = own is not None and (Path(own).is_absolute() or ".." in Path(own).parts)
+    if "report" in gate or subcommand(invocation) in SUBCOMMANDS or outside:
+        return
+    name = "-".join(
+        "".join(c if c.isalnum() else " " for c in gate["name"].lower()).split()
+    )
+    path = own or f"coverage/fallow-{name}.json"
+    formats = {option(invocation, "--format"), option(invocation, "-f")}
+    command = gate["command"] if "json" in formats else without_format(gate["command"])
+    command += [] if "json" in formats else ["--format", "json"]
+    gate["command"] = [*command, *([] if own else ["--output-file", path])]
+    gate["report"] = {"type": "fallow", "path": path}
 
 
 def split_option(argument: str) -> tuple[str, str | None]:
@@ -649,16 +678,60 @@ def optional_notes(directory: Path | None) -> set[str]:
     return notes | {"node-modules-missing"} if installed_above(directory) else notes
 
 
+def partial_required_scan(command: list[str], words: list[str]) -> str | None:
+    """Why a package's required Fallow gate does not run the whole combined scan."""
+    if "audit" in words:
+        return "the combined scan, not `fallow audit`, which finds its own base and judges only the changed files"
+    if unselected_sections(command):
+        return "the dead-code and dupes analyses; its `--only` leaves one out"
+    return None
+
+
+def unselected_sections(command: list[str]) -> frozenset[str]:
+    """The report sections of the analyses that the command's `--only` leaves out."""
+    from command_words import launched
+
+    found = launched(command)
+    only = option(found[1] if found and found[1][0] == "fallow" else [], "--only")
+    if only is None:
+        return frozenset()
+    sections = {"dead-code": "check", "dupes": "dupes"}
+    return frozenset(s for a, s in sections.items() if a not in only.split(","))
+
+
+DUPE_STATS = ("clone_groups", "duplication_percentage", "total_files", "total_lines")
+
+
+def not_run(section: str) -> JsonObject:
+    if section == "check":
+        return {"total_issues": 0, "summary": {"total_issues": 0}}
+    stats: JsonObject = {name: 0 for name in (*DUPE_STATS, "total_tokens")}
+    return {"clone_groups": [], "stats": stats}
+
+
+def validate_scopes(
+    scopes: list[tuple[object, int]], entry: tuple[object, int] | None
+) -> None:
+    for value, minimum in [*scopes, *([entry] if entry else [])]:
+        if type(value) is not int or value < minimum:
+            raise ValueError("Fallow report lacks a valid analysis scope")
+
+
 def validate_fallow(
     path: Path,
     provided: set[str] | None = None,
     directory: Path | None = None,
     estimated: bool = False,
     failed: bool = False,
+    unselected: frozenset[str] = frozenset(),
 ) -> int:
     """Refuse a Fallow report with findings or a skipped analysis; the count is the CRAP findings from estimated coverage that a static run left to the full check."""
     try:
         report = json.loads(path.read_text())
+        absent = (
+            unselected - report.keys() if report.get("kind") == "combined" else set()
+        )
+        report |= {section: not_run(section) for section in absent}
         dropped = drop_estimated_crap(report, estimated, failed)
         drop_sdk_binaries(report, provided or set())
         note_set_aside(set_aside_generated_clones(report, directory))
@@ -704,11 +777,10 @@ def validate_fallow(
             print(
                 "Fallow: optional boundary/policy detectors unconfigured; not verified"
             )
-        scopes = [(check["entry_points"]["total"], 0 if audit else 1)]
-        scopes += [(stats[key], 0) for key in corpus]
-        for value, minimum in scopes:
-            if type(value) is not int or value < minimum:
-                raise ValueError("Fallow report lacks a valid analysis scope")
+        scopes = [(stats[key], 0) for key in corpus]
+        minimum = 0 if audit else 1
+        entry = None if "check" in absent else (check["entry_points"]["total"], minimum)
+        validate_scopes(scopes, entry)
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Fallow report is incomplete") from error
     return dropped
@@ -758,7 +830,7 @@ def complexity_line(item: JsonObject) -> str:
 
 
 def finding_lines(path: Path, directory: Path | None = None) -> list[str]:
-    """The report's findings, one line each, as the gate judges them: none when an analysis failed, since its findings are then not the whole answer, and no command from an SDK the repository requires."""
+    """The report's findings, one line each, with a line for each analysis note the gate refuses; an audit leaves out the commands of an SDK the repository requires, as its gate does."""
     try:
         report = json.loads(path.read_text())
         set_aside_generated_clones(report, directory)
@@ -769,11 +841,13 @@ def finding_lines(path: Path, directory: Path | None = None) -> list[str]:
             *section.get("workspace_diagnostics", []),
         ]
         optional = optional_notes(directory) if notes else set()
-        if any(not isinstance(i, dict) or i.get("kind") not in optional for i in notes):
-            return []
-        listed = directory is not None and section.get("unlisted_binaries")
+        found = [
+            f"{note['path']} {REFUSED_NOTE} {note['kind']}"
+            for note in notes
+            if note["kind"] not in optional
+        ]
+        listed = audit and directory is not None and section.get("unlisted_binaries")
         provided = sdk_binaries(directory) if listed else set()
-        found: list[str] = []
         for kind, items in section.items():
             if not isinstance(items, list) or kind == "workspace_diagnostics":
                 continue
