@@ -15,7 +15,6 @@ from comments import (
     SECURITY_OFF,
     SLASH,
     SWITCH_OFF_HEADER,
-    UNOWNED,
     block_hits,
     comment_map,
     entry_file,
@@ -33,6 +32,7 @@ from project_files import (
     GIT_LISTING,
     NIGHTLY_CONFIGS,
     NIGHTLY_UNCONFIGURED,
+    UNOWNED,
     is_plugin_mcp_path,
 )
 from ruff_settings import SETTINGS_FILES as RUFF_FILES

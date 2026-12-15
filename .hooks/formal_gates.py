@@ -6,9 +6,9 @@ import tomllib
 from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
+from project_files import UNOWNED
 from source_scan import code_without_comments, without_literals
 
-UNOWNED = (".hooks/", ".agents/", ".claude/")
 FORMAL_HEADER = (
     "Formal prover gate required: tracked formal proofs or specifications must have a "
     "matching gate command in hard-eng.gates.json."

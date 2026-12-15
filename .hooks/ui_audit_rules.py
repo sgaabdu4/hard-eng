@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from project_files import UNOWNED
 
 KEY_STEP = (
     "Give each sibling React element a distinct key (for example key={`item-${id}`})"
@@ -291,8 +292,6 @@ def duplicate_sibling_keys(
     name: str, file_text: str, added_lines: set[int]
 ) -> list[str]:
     """Flag direct sibling JSX elements sharing a key inside the same parent, fragment or array."""
-    from ui_rules import UNOWNED
-
     if (
         not name.endswith(JSX_SUFFIXES)
         or not added_lines
@@ -595,7 +594,7 @@ def weight_findings(
     css_entries: list[str] | None,
 ) -> list[str]:
     from ui_css_imports import package_dir
-    from ui_rules import STYLE_TOKEN_SUFFIXES, UNOWNED, _all_css_entries
+    from ui_rules import STYLE_TOKEN_SUFFIXES, _all_css_entries
 
     relevant = [
         name
@@ -940,7 +939,6 @@ def design_hits(
 ) -> list[str]:
     """The font and faint text findings of the added lines against DESIGN.md; a file that the token rules already read is not opened again."""
     from comments import UI_SUFFIXES
-    from ui_rules import UNOWNED
 
     marked = {
         name: {number for number, text in lines}

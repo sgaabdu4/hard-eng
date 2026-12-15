@@ -6,7 +6,6 @@ import re
 import tokenize
 from pathlib import PurePosixPath
 
-from comments import UNOWNED
 from e2e_accounts_py import (
     AlwaysPair,
     Span,
@@ -21,6 +20,7 @@ from e2e_ports import (
     line_of,
     strip_comments,
 )
+from project_files import UNOWNED
 
 HOSTED_URL_RE = re.compile(
     r"https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['\"`]|$))[^\s'\"`]+",

@@ -9,9 +9,9 @@ from functools import partial
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from comments import UNOWNED
 from local_stack_layout import is_e2e_test
 from plans import _is_test as is_test_path
+from project_files import UNOWNED
 from source_scan import (
     JAVASCRIPT,
     PYTHON_LITERALS,

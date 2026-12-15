@@ -7,7 +7,8 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
-from ui_rules import COMMENT_LINE, UNOWNED
+from project_files import UNOWNED
+from ui_rules import COMMENT_LINE
 from ui_rules import MARKUP_TOKEN_SUFFIXES as MARKUP_SUFFIXES
 from ui_rules import STYLE_TOKEN_SUFFIXES as STYLE_SUFFIXES
 

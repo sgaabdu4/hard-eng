@@ -783,7 +783,7 @@ def check(
 def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
     """The quick check scans the changed sources for backend query names and dropped replies, which the full check scans in the whole-project pass; only the full check reads the test projects of the changed plans."""
     if quick:
-        from comments import UNOWNED
+        from project_files import UNOWNED
         from source_scan import reply_candidates
 
         if own := reply_candidates(ROOT, sorted(changed), UNOWNED):
