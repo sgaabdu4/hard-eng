@@ -851,14 +851,15 @@ def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> N
     assert challenge.checked_review(root, head, point=develop) is None
 
 
-@pytest.mark.parametrize("survives", [False, True])
-def test_a_clean_refresh_absorbs_an_earlier_join_edit(
-    review_join: tuple[Path, str], survives: bool
+@pytest.mark.parametrize("edit", ["absorbed", "surviving", "dropped block"])
+def test_a_clean_refresh_with_a_disputed_edit_keeps_its_review(
+    review_join: tuple[Path, str], edit: str
 ) -> None:
     root, develop = review_join
     app = root / "app.py"
     git(root, "switch", "-q", "main")
-    app.write_text("value = 2\n")
+    block = "\n\n" + "other_value = 4\n" * 30 if edit == "dropped block" else ""
+    app.write_text("value = 2\n" + block)
     main = commit(root, "change app on main")
     git(root, "switch", "-qc", "join/app", develop)
     git(root, "merge", "-q", "--no-ff", "--no-commit", main)
@@ -873,15 +874,14 @@ def test_a_clean_refresh_absorbs_an_earlier_join_edit(
     with pytest.raises(subprocess.CalledProcessError) as tip_merge:
         git(root, "merge-tree", "--write-tree", develop, main)
     assert tip_merge.value.returncode == 1
-    if survives:
+    if edit == "surviving":
         app.write_text("values = [\n" + "    4,\n" * 21 + "]\n")
         git(root, "commit", "-qa", "--amend", "--no-edit")
     head = git(root, "rev-parse", "HEAD")
-    if survives:
-        with pytest.raises(ValueError, match="has no independent review"):
-            challenge.checked_review(root, head, point=develop)
-    else:
-        assert challenge.checked_review(root, head, point=develop) is None
+    if edit != "surviving":
+        assert git(root, "diff", develop, head, "--", app.name) == ""
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
 
 
 def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
