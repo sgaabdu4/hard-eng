@@ -144,7 +144,9 @@ def scanner_cache_for(command: list[str], cache: str | None) -> str | None:
     return cache
 
 
-def fill_note(directory: Path, environment: Mapping[str, str]) -> str:
+def fill_note(
+    directory: Path, environment: Mapping[str, str], *, tool: str | None = None
+) -> str:
     from tool_setup import TOOL_VERSIONS
 
     cache = environment.get("UV_CACHE_DIR")
@@ -152,11 +154,25 @@ def fill_note(directory: Path, environment: Mapping[str, str]) -> str:
     if cache:
         fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
     tools = shlex.quote(environment["UV_TOOL_DIR"])
+    fallback = environment.get(SANDBOX_UV_CACHE) if not cache else None
+    option = f"--cache-dir {shlex.quote(fallback)} " if fallback else ""
+    poetry = f"uvx {option}poetry@{TOOL_VERSIONS['poetry']} --version"
+    config_help = (
+        f"uvx uses a separate cache from the project. Add {option.strip()} to uvx in the gate.\n"
+        if fallback
+        else ""
+    )
+    command = f"{fill}UV_TOOL_DIR={tools} "
+    if tool:
+        return (
+            f"To fill the tool cache, run outside the sandbox:\n"
+            f"  {command}uvx {option}{shlex.quote(tool)} --version\n{config_help}"
+        )
     return (
         "If uv needs a cached package, run outside the sandbox:\n"
         f"  {fill}uv sync --locked\n"
         f"For a missing Poetry tool, run:\n"
-        f"  {fill}UV_TOOL_DIR={tools} uvx poetry@{TOOL_VERSIONS['poetry']} --version\n"
+        f"  {command}{poetry}\n{config_help}"
         "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
         "to a writable path in that package's uv.toml or launch from its gate directory."
     )

@@ -472,7 +472,7 @@ def test_configured_uvx_scanners_are_pinned_like_bare_ones(
 
     batches: list[list[str]] = []
 
-    def batch(selected: list[str], timeout: float) -> None:
+    def batch(selected: list[str], timeout: float, *, offline: bool | None) -> None:
         del timeout
         batches.append(selected)
 

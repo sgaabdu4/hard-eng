@@ -711,7 +711,7 @@ def test_provision_tools_skips_uv_when_already_provided_by_mise(
 
     seen: list[list[str]] = []
 
-    def fake_batch(batch: list[str], _timeout: float) -> None:
+    def fake_batch(batch: list[str], _timeout: float, *, offline: bool | None) -> None:
         seen.append(list(batch))
 
     monkeypatch.setattr(tool_setup, "provision_batch", fake_batch)
