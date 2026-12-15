@@ -413,7 +413,7 @@ def test_take_update_branch_passes_release_installed_and_setup_installed_in_ci(
             base_ref: str,
             sources: tuple[Path, Path],
             hooks_path: str | None = None,
-        ) -> dict[str, str | None]:
+        ) -> tuple[dict[str, str | None], dict[str, tuple[str, str]]]:
             nonlocal base_plan_calls
             base_plan_calls += 1
             return real_base_plan(root, base_ref, sources, hooks_path)
