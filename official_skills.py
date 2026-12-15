@@ -222,6 +222,8 @@ def sync(
     bump: bool = False,
     formatter: Callable[[Path], None] = biome,
 ) -> None:
+    from project_files import official_file_hashes, official_inventory_pin
+
     record = folder / "SOURCE.json"
     source = json.loads(record.read_text())
     remote = url or f"https://github.com/{source['repo']}.git"
@@ -248,6 +250,7 @@ def sync(
             (staged / name).write_bytes(content)
         formatter(staged)
         split_oversized(staged)
+        files = official_file_hashes(staged)
         for entry in folder.iterdir():
             if entry.is_dir():
                 shutil.rmtree(entry)
@@ -264,6 +267,8 @@ def sync(
                 "path": source["path"],
                 "commit": source["commit"],
                 **({"drop": drop} if drop else {}),
+                "files": files,
+                "inventory_pin": official_inventory_pin(source),
             },
             indent=2,
         )

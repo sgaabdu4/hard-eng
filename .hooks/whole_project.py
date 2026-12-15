@@ -34,6 +34,7 @@ from project_files import (
     NIGHTLY_UNCONFIGURED,
     UNOWNED,
     is_plugin_mcp_path,
+    official_copy,
     project_names,
 )
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
@@ -409,17 +410,41 @@ def may_hold_block(name: str, text: str) -> bool:
 
 
 def unnamed_markdown(texts: dict[str, str]) -> list[str]:
+    targets = {
+        name: basename
+        for name in texts
+        if name[-3:] == ".md"
+        and not name.startswith(NEEDS_NO_LINK_FOLDERS)
+        and (basename := name.rpartition("/")[2])[:-3].upper() not in NEEDS_NO_LINK
+    }
+    if not targets:
+        return []
+    basenames = set(targets.values())
     named: dict[str, set[str]] = {}
     for name, text in texts.items():
-        for hit in MARKDOWN_NAME.findall(text) if ".md" in text else ():
-            named.setdefault(hit, set()).add(name)
+        if ".md" not in text:
+            continue
+        if (
+            name[-12:] == "/SOURCE.json"
+            and (copy := official_copy(name)) is not None
+            and name == f"{copy}/SOURCE.json"
+        ):
+            import json
+
+            try:
+                record = json.loads(text)
+            except ValueError:
+                record = None
+            if isinstance(record, dict) and isinstance(record.get("files"), dict):
+                del record["files"]
+                text = json.dumps(record, ensure_ascii=False)
+        for hit in MARKDOWN_NAME.findall(text):
+            if hit in basenames:
+                named.setdefault(hit, set()).add(name)
     return [
         f"{name}:1 is named by no other tracked file"
-        for name in texts
-        if name.endswith(".md")
-        and not name.startswith(NEEDS_NO_LINK_FOLDERS)
-        and PurePosixPath(name).stem.upper() not in NEEDS_NO_LINK
-        and not named.get(PurePosixPath(name).name, set()) - {name}
+        for name, basename in targets.items()
+        if not named.get(basename, set()) - {name}
     ]
 
 
@@ -756,7 +781,7 @@ def whole_kinds(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
-                *long_reference_hits(texts, changed, added, removed, names),
+                *long_reference_hits(root, texts, changed, added, removed, names),
             ],
         ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),

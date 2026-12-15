@@ -489,12 +489,7 @@ def skill_size(root: Path, name: str, size: int) -> list[str]:
 def _is_skill_reference(known: set[str], name: str) -> bool:
     if not name.endswith(".md") or name.startswith(".agents/skill-sources/"):
         return False
-    skill, found, rest = f"/{name}".partition("/references/")
-    if rest.startswith("official/") and (
-        f"{skill[1:]}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
-        in known
-    ):
-        return False
+    skill, found, _ = f"/{name}".partition("/references/")
     return bool(found) and f"{skill[1:]}/SKILL.md" in known
 
 
@@ -521,6 +516,7 @@ def _reconstruct_old_text(
 
 
 def long_reference_hits(
+    root: Path,
     texts: dict[str, str],
     changed: set[str] | None,
     added: dict[str, list[tuple[int, str]]] | None,
@@ -538,8 +534,15 @@ def long_reference_hits(
     ]
     if not candidates:
         return []
+    from project_files import matches_official_copy
+
     hits: list[str] = []
+    checked: dict[str, bool] = {}
     for name in candidates:
+        if "/references/official/" in name and matches_official_copy(
+            root, name, checked
+        ):
+            continue
         new_long = [
             (number, line)
             for number, line in prose_lines(texts[name])

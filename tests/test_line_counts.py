@@ -402,6 +402,7 @@ def unrecorded_project(
     [
         ("docs/references/official/big.py", ""),
         (".agents/skills/deploy/references/official/tools/big.py", ""),
+        (".agents/skills/deploy/references/official/tools/big.py", "kept"),
         (".agents/skills/deploy/references/official/big.py", "kept"),
         (".agents/skills/deploy/references/official/tools/big.py", "deleted"),
     ],
