@@ -952,10 +952,7 @@ def measure_all(args: argparse.Namespace) -> int:
     case = (args.case or args.source).resolve()
     names = args.entry or list(ENTRIES)
     try:
-        commits = {
-            "base": resolve(source, args.base),
-            "head": resolve(source, args.head),
-        }
+        commits = {s: resolve(source, getattr(args, s)) for s in ("base", "head")}
         branch = case_branch(case, args.case_base)
         case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
         measured: dict[str, Measured] = {}
