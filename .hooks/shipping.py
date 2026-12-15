@@ -364,10 +364,12 @@ def _pre_push_checks(value: JsonValue) -> str:
     return cast(str, value)
 
 
-def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
+def load_policy(
+    root: Path, required: bool = True, *, nightly: bool = True
+) -> ShippingPolicy | None:
     """Load and strictly validate the existing project's shipping policy."""
     records = KEPT.get("records")
-    key = ("policy", str(root))
+    key = ("policy" if nightly else "policy_without_nightly", str(root))
     if records is not None and key in records:
         cached = cast(ShippingPolicy | None, records[key])
         if cached is not None or not required:
@@ -382,7 +384,7 @@ def load_policy(root: Path, required: bool = True) -> ShippingPolicy | None:
     except (OSError, ValueError) as error:
         raise ShippingError(str(error)) from error
     policy = _policy_block(payload, required)
-    if NIGHTLY_UNCONFIGURED[0] is not root:
+    if nightly and NIGHTLY_UNCONFIGURED[0] is not root:
         if "nightly_e2e" not in payload:
             NIGHTLY_UNCONFIGURED[0] = root
         else:

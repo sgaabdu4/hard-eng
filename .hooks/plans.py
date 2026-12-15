@@ -666,10 +666,27 @@ def _is_test(path: PurePosixPath) -> bool:
     return bool(TEST_FOLDERS.intersection(path.parts[:-1])) or is_test_name(path)
 
 
-def _git_output(root: Path, *args: str) -> str:
+def _git_output(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
     return subprocess.check_output(
-        ["git", *args], cwd=root, text=True, stderr=subprocess.DEVNULL
+        ["git", *args], cwd=root, env=env, text=True, stderr=subprocess.DEVNULL
     )
+
+
+def held_text(
+    root: Path, reference: str, name: str, *, env: dict[str, str] | None = None
+) -> str | None:
+    try:
+        if env is None:
+            return _git_output(root, "show", f"{reference}:{name}")
+        if not _git_output(
+            root, "ls-tree", "-z", "--full-tree", reference, "--", name, env=env
+        ):
+            return None
+        return _git_output(root, "show", f"{reference}:{name}", env=env)
+    except (subprocess.CalledProcessError, OSError) as error:
+        if env is not None:
+            raise ValueError(f"Cannot read {name} at {reference}: {error}") from error
+        return None
 
 
 def origin_default(root: Path) -> str:
@@ -684,7 +701,11 @@ def origin_default(root: Path) -> str:
     return seen.removeprefix("origin/")
 
 
-def release_references(root: Path) -> tuple[str, ...]:
+def release_references(
+    root: Path, *, shipping_base: str | None = None
+) -> tuple[str, ...]:
+    if shipping_base is not None:
+        return f"origin/{shipping_base}", shipping_base
     return keep(
         "references", ("release_references", str(root)), lambda: _references(root)
     )
@@ -706,14 +727,21 @@ def _references(root: Path) -> tuple[str, ...]:
     return "origin/main", "main", "origin/HEAD", local
 
 
-def default_branch_point(root: Path) -> str | None:
+def default_branch_point(
+    root: Path, *, protected: tuple[str, dict[str, str]] | None = None
+) -> str | None:
+    if protected is not None:
+        shipping_base, env = protected
+        return _point(root, env, shipping_base)
     return keep("references", ("branch_point", str(root)), lambda: _point(root))
 
 
-def _point(root: Path) -> str | None:
-    for reference in release_references(root):
+def _point(
+    root: Path, env: dict[str, str] | None = None, shipping_base: str | None = None
+) -> str | None:
+    for reference in release_references(root, shipping_base=shipping_base):
         try:
-            return _git_output(root, "merge-base", "HEAD", reference).strip()
+            return _git_output(root, "merge-base", "HEAD", reference, env=env).strip()
         except (subprocess.CalledProcessError, OSError):
             continue
     return None

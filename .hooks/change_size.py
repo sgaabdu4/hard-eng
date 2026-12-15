@@ -23,6 +23,7 @@ from plans import (
     _validate_complete_shipping,
     acceptance_tests,
     default_branch_point,
+    held_text,
     is_documentation,
     is_plan_path,
     lazy_age,
@@ -693,13 +694,6 @@ def moved_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
         and (root / name).read_text() in held
     }
     return moved
-
-
-def held_text(root: Path, reference: str, name: str) -> str | None:
-    try:
-        return _git_output(root, "show", f"{reference}:{name}")
-    except (subprocess.CalledProcessError, OSError):
-        return None
 
 
 def fails_todays_rules(root: Path, path: Path) -> bool:
