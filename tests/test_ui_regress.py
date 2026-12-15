@@ -512,6 +512,17 @@ def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
     assert message and "Update Hard Eng on the target branch" in message
 
 
+def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    current = every({**WHOLE, "coverRule": 1})
+    root = screen(tmp_path, current, every(WHOLE))
+    base = git(root, "rev-parse", "origin/main").strip()
+    captures(root, "recaptured", current, commit=base)
+    assert problem(root) == ""
+
+
 def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> None:
     from ui_proof import unrecorded
 
