@@ -6,7 +6,13 @@ from typing import cast
 
 import pytest
 from measure_pages import found, measure_html, measure_page_text, repro_page
-from view_pages import BAR_LAYOUT_CASES, GENERATED_COVER_CASES, bar_page, chat
+from view_pages import (
+    BAR_LAYOUT_CASES,
+    GENERATED_CLEAR_CASES,
+    GENERATED_COVER_CASES,
+    bar_page,
+    chat,
+)
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
 
@@ -190,7 +196,7 @@ def test_top_bar_still_covers_the_first_text(
     record = measure_page_text(tmp_path, site, browser, bar_page(8, edge="top"))
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
     view = view_of(record)
-    assert view is not None and not view.versioned_covers
+    assert view is not None and view.items[("Recent activity", 0)][2] == "Menu"
 
 
 def test_rows_moved_under_a_scroll_clearable_bottom_bar_pass(
@@ -617,40 +623,15 @@ def test_scrolling_can_clear_the_visible_edge_of_a_clipped_footer(
 def test_generated_content_can_keep_text_covered(
     tmp_path: Path, site: str, browser: ModuleType, style: str
 ) -> None:
-    record = measure_page_text(
-        tmp_path, site, browser, bar_page(856, height=940, style=style)
+    page = bar_page(856, height=940, style=style).replace(
+        "activity</p>", "activity<span></span></p>"
     )
+    record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
 
 @pytest.mark.parametrize(
-    "style",
-    [
-        'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
-        'p{position:relative;overflow:hidden;padding-bottom:30px}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
-        '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
-        '.bar{clip-path:inset(0)}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        'p{width:600px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;width:120px;margin-inline:auto;height:24px;background:#fff}',
-        'p{position:relative;overflow-x:clip}p::after{content:"More";position:absolute;top:100%;left:100%;width:80px;height:30px}',
-        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(24px 0 0)}',
-        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
-        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
-        'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
-    ],
-    ids=[
-        "clipped-note",
-        "padded-clipped-note",
-        "clipped-paint",
-        "invisible-paint",
-        "ancestor-clip",
-        "centred-paint",
-        "clipped-generated-label",
-        "own-painted-clip",
-        "collapsed-painted-clip",
-        "collapsed-painted-scale",
-        "own-note-clip",
-    ],
+    "style", GENERATED_CLEAR_CASES.values(), ids=list(GENERATED_CLEAR_CASES)
 )
 def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     tmp_path: Path, site: str, browser: ModuleType, style: str
@@ -786,21 +767,44 @@ def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
     assert "Recent activity" not in labels
 
 
-def test_a_small_badge_does_not_turn_a_standalone_button_into_a_bar(
-    tmp_path: Path, site: str, browser: ModuleType
+@pytest.mark.parametrize("control", ["button", "label"])
+def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
+    tmp_path: Path, site: str, browser: ModuleType, control: str
 ) -> None:
+    action = (
+        '<label for="file">Upload</label>'
+        if control == "label"
+        else "<button>Checkout</button>"
+    )
     page = bar_page(
         856,
-        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar button{width:100%;height:60px}",
-    ).replace(
-        "<span>Menu</span>", "<div class=badge>Secure</div><button>Checkout</button>"
-    )
+        rows='<form><input id="file" type="file" hidden></form>'
+        if control == "label"
+        else "",
+        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar :is(button,label){width:100%;height:60px;background:#fff}",
+    ).replace("<span>Menu</span>", f"<div class=badge>Secure</div>{action}")
     assert [
         item["at"]
         for item in found(
             measure_page_text(tmp_path, site, browser, page), "covered-text"
         )
     ] == ["Recent activity"]
+
+
+def test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_regress import worse_lines
+
+    before = measure_page_text(tmp_path, site, browser, bar_page(800), name="base")
+    page = bar_page(
+        856, style=".bar{bottom:12px;background:transparent;backdrop-filter:blur(4px)}"
+    )
+    after = measure_page_text(tmp_path, site, browser, page)
+    measured = cast(dict[str, dict[str, object]], after["measured"])
+    view = {key: value for key, value in measured["view"].items() if key != "coverRule"}
+    mock = {**after, "measured": {"view": view}}
+    assert "Recent activity" in keys(worse_lines(before, after, mock))
 
 
 def test_a_raised_tray_can_clear_text_beside_a_compact_footer(

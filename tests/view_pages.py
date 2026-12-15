@@ -123,6 +123,7 @@ BAR_LAYOUT_CASES = {
 
 GENERATED_COVER_CASES = {
     "positioned-note": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+    "descendant-note": 'p{position:relative}p span::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "raised-bar-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "raised-child-paint": '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "paint-on-static-child": '.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
@@ -131,6 +132,24 @@ GENERATED_COVER_CASES = {
     "transformed-paint": '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
     "scaled-paint": 'body{min-height:970px}.bar::before{content:"";position:absolute;top:-24px;scale:1 2;transform-origin:bottom;inset-inline:0;height:24px;background:#fff}',
     "fixed-child": ".bar{overflow:hidden}.bar span{position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}",
+    "fixed-paint": '.bar{overflow:hidden}.bar::before{content:"";position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}',
+    "scaled-bar-clip": "main{height:926px}p{translate:0 16px}.bar{height:120px;scale:1 .5;transform-origin:bottom;clip-path:inset(40px 0 0)}",
+}
+
+
+GENERATED_CLEAR_CASES = {
+    "scaled-bar-paint": 'main{height:970px}.bar{height:120px;scale:1 .5;transform-origin:bottom}.bar::before{content:"";position:absolute;top:-48px;inset-inline:0;height:48px;background:#fff}',
+    "clipped-note": 'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+    "padded-clipped-note": 'p{position:relative;overflow:hidden;padding-bottom:30px}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+    "clipped-paint": '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "invisible-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
+    "ancestor-clip": '.bar{clip-path:inset(0)}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "centred-paint": 'p{width:600px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;width:120px;margin-inline:auto;height:24px;background:#fff}',
+    "clipped-generated-label": 'p{position:relative;overflow-x:clip}p::after{content:"More";position:absolute;top:100%;left:100%;width:80px;height:30px}',
+    "own-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(24px 0 0)}',
+    "collapsed-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
+    "collapsed-painted-scale": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
+    "own-note-clip": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
 }
 
 

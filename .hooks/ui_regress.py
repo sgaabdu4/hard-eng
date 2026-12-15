@@ -261,16 +261,21 @@ def _mock_set(
 def _base_record(
     root: Path, base: str, stem: str, head: Mapping[str, object], items: Records
 ) -> dict[str, object] | None:
-    """The base capture of the head's screen: one named for the head's capture set when there is one, else the newest."""
+    """The base capture of the head's screen, preferring a compatible cover rule, then the matching name, then recency."""
     from capture_fresh import capture_current
     from ui_proof import _stem
 
     found = [
-        (_stem(record) == f"{stem}-base", path.stat().st_mtime_ns, record)
+        (
+            same_cover_rule(record, head),
+            _stem(record) == f"{stem}-base",
+            path.stat().st_mtime_ns,
+            record,
+        )
         for path, record in items
         if _same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:2])[2] if found else None
+    return max(found, key=lambda item: item[:3])[3] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
