@@ -59,10 +59,12 @@ def test_a_request_handler_that_the_run_starts_is_not_a_leak() -> None:
 def test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sampled = threading.Event()
+    sampling = threading.Event()
+    release = threading.Event()
 
     def sample(_watched: dict[int, str]) -> None:
-        sampled.set()
+        sampling.set()
+        release.wait(5)
 
     monkeypatch.setattr(SAMPLER, "sample", sample)
     run = conftest.pytest_runtest_protocol()
@@ -70,8 +72,11 @@ def test_the_sampler_thread_of_a_gate_ends_with_the_test_that_started_it(
     SAMPLER.watch(os.getpid(), "a gate")
     thread = SAMPLER.thread
     assert thread is not None
-    assert sampled.wait(5)
+    assert sampling.wait(5)
     SAMPLER.unwatch(os.getpid())
+    later = threading.Timer(0.2, release.set)
+    later.start()
     with suppress(StopIteration):
         run.send(None)
     assert not thread.is_alive()
+    later.join()
