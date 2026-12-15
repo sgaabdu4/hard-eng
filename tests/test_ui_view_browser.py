@@ -223,3 +223,17 @@ def test_rows_moved_under_a_scroll_clearable_bottom_bar_pass(
         bar_page(800, rows="<p style='height:64px'>Earlier activity</p>"),
     )
     assert lines == []
+
+
+def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(
+        "<div class=frame><section class=list><main><p>Recent activity</p></main>"
+        "<nav>Menu</nav></section></div>",
+        ".frame{position:relative;margin-top:100px}.list{height:400px;overflow:auto}"
+        "main{height:1400px}p{position:absolute;top:356px;left:24px}"
+        "nav{position:sticky;bottom:0;height:60px;z-index:1;background:#fff}",
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
