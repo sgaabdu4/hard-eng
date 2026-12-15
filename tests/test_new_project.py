@@ -76,7 +76,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if any(Path(word).name == "create-vite" for word in command[:2]):
+        if len(command) > 1 and Path(command[1]).name == "create-vite":
             (tmp_path / "package.json").write_text(json.dumps(scaffold))
             (tmp_path / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
@@ -158,20 +158,22 @@ def created(
             command[1:2] == ["install"] or command == UPGRADE
         ):
             before_install(target, command, env)
-        scaffold = new_project.SCAFFOLDS[stack]
-        name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
-        entry = next(
-            (Path(word) for word in command[:2] if name and Path(word).name == name),
-            None,
-        )
-        if command == scaffold or entry is not None:
-            assert target == root
-            workspace = entry.parents[2] if entry is not None else target
-            if inside is not None:
-                inside(workspace, env)
-            for name, text in files.items():
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(text)
+        scaffold = new_project.WEB_SCAFFOLDS.get(stack)
+        workspace = target
+        if scaffold is None:
+            if command != new_project.SCAFFOLDS[stack]:
+                return
+        else:
+            name = scaffold[0].rsplit("@", 1)[0]
+            if len(command) < 2 or Path(command[1]).name != name:
+                return
+            workspace = Path(command[1]).parents[2]
+        assert target == root
+        if inside is not None:
+            inside(workspace, env)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
 
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
@@ -208,14 +210,16 @@ def test_web_scaffold_reads_the_release_age_before_installing(
 
     def install(workspace: Path, env: Mapping[str, str] | None) -> None:
         assert not (tmp_path / "bunfig.toml").exists()
-        assert env is not None
-        assert env["XDG_CONFIG_HOME"] == str(profile)
-        agent = "npm/11.0.0" if stack == "nextjs" else "bun/1.4.3"
-        assert env["npm_config_user_agent"] == agent
         config = workspace / "bunfig.toml"
         assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
             RELEASE_AGE_SECONDS
         )
+        if stack == "nextjs":
+            assert env is None
+            return
+        assert env is not None
+        assert env["XDG_CONFIG_HOME"] == str(profile)
+        assert env["npm_config_user_agent"] == "bun/1.4.3"
         if stack == "opennext":
             for action in ("install", "add"):
                 started = subprocess.check_output(
@@ -266,7 +270,7 @@ def test_web_scaffold_rejects_bun_without_release_age(
 
     monkeypatch.setattr(new_project, "run", forbid_install)
     with pytest.raises(ValueError, match=r"Bun 1\.3\.0 or later"):
-        new_project.scaffold_web(tmp_path, new_project.SCAFFOLDS["nextjs"])
+        new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["nextjs"])
 
 
 def test_opennext_rejects_a_nonexecutable_bun_shim(
@@ -287,7 +291,7 @@ def test_opennext_rejects_a_nonexecutable_bun_shim(
     with monkeypatch.context() as filesystem:
         filesystem.setattr(os, "access", deny_exec)
         with pytest.raises(PermissionError, match="executable temporary directory"):
-            new_project.scaffold_web(tmp_path, new_project.SCAFFOLDS["opennext"])
+            new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["opennext"])
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
