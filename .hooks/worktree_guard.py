@@ -25,6 +25,8 @@ def _leading_cd(command: str, cwd: str) -> tuple[str, str] | None:
         )
         folder, rest = rest[:size], rest[size:]
     rest = rest.lstrip(SPACES)
+    if rest[:1] == "#":
+        rest = rest[rest.find("\n") :] if "\n" in rest else ""
     mark = next((mark for mark in ENDS if rest.startswith(mark)), "")
     tail = rest[len(mark) :].strip() if mark else ""
     if not folder or not tail or any(letter in folder for letter in "$`\\"):
