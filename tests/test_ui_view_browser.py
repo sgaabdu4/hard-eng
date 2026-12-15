@@ -257,6 +257,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("fixed", "p{position:sticky;bottom:0}"),
         ("fixed", ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}"),
         ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
+        ("fixed", "html{scroll-snap-type:x mandatory;flex-direction:column-reverse}"),
     ],
     ids=[
         "inner-pane",
@@ -267,6 +268,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "bottom-sticky-label",
         "transparent-wrapper",
         "translated-bar",
+        "horizontal-snap",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -369,5 +371,52 @@ def test_scrolling_can_clear_fixed_text_anchored_in_a_moving_panel(
     page = bar_page(
         856, style="main{translate:0 0}p{position:fixed;top:856px;inset-inline:0}"
     )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_scrolling_can_clear_the_text_exactly_to_the_bar_edge(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(856, height=940)
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_the_view_still_reports_a_covered_button_with_a_text_label(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before, after = (
+        bar_page(y).replace(
+            "<p>Recent activity</p>",
+            "<button style='display:block;margin:auto;height:24px'>Save</button>",
+        )
+        for y in (800, 856)
+    )
+    lines, _ = worse(tmp_path, site, browser, before, after)
+    assert keys(lines) == {"Save"}
+
+
+def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856, style=".bar{background:none}.bar button{width:100%;height:60px}"
+    )
+    page = page.replace(
+        "<nav class=bar><span>Menu</span></nav>",
+        "<div class=bar><button>Checkout</button></div>",
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_scrolling_can_clear_text_past_a_raised_bar_action(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style=".bar button{position:absolute;top:-4px;height:64px;width:80px;background:#fff}",
+    ).replace("<span>Menu</span>", "<button>Menu</button>")
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
