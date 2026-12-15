@@ -185,6 +185,7 @@ class Branch:
         self.root, self.point, self.commits = root, point, commits
         self.updated: list[datetime | None] = []
         self.held: dict[str, list[str]] = {}
+        self.fresh: list[Branch] = []
 
     def lines_before(self, name: str, stop: int) -> list[str]:
         """The plan's lines at the base, unless the branch adds the plan, then the lines that its commits before `stop` add."""
@@ -219,12 +220,39 @@ class Branch:
             and datetime.fromisoformat(self.commits[index].date) < updated
         )
 
+    def unshipped(self) -> "Branch":
+        """This range without the commits that the base repository's shipping base holds: each came in through a PR whose own range was judged, and a rebase merge keeps their order. A filtered range marks its scope, so only a run with the same target and ref reuses its pass."""
+        if not self.fresh:
+            from project_files import KEPT
+            from ship_record import shipped_scope
+
+            scope = shipped_scope(self.root)
+            shas = _unshipped(self.root, self.point, scope[1]) if scope else None
+            kept = [c for c in self.commits if shas is None or c.sha in shas]
+            same = len(kept) == len(self.commits)
+            self.fresh.append(self if same else Branch(self.root, self.point, kept))
+            if not same and (held := KEPT.get("references")) is not None:
+                held[("filtered", str(self.root))] = "\0".join(scope or ())
+        return self.fresh[0]
+
     def short(self, index: int | None) -> str:
         return (
             "no commit yet"
             if index is None
             else f"commit {self.commits[index].sha[:12]}"
         )
+
+
+def _unshipped(root: Path, point: str, shipped: str) -> frozenset[str] | None:
+    """The commits after `point` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
+    done = subprocess.run(
+        ["git", "rev-list", "HEAD", "--not", point, shipped, "--"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return frozenset(done.stdout.split()) if done.returncode == 0 else None
 
 
 def _rows(lines: list[str]) -> bool:
@@ -718,16 +746,29 @@ def regression_first(branch: Branch, fixes: dict[str, list[Regression]]) -> list
                     "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
                 )
             continue
-        added = {
-            (path, name): first(branch.commits, path, _test_line(name))
-            for (path, name), _ in rows
-        }
-        problems += [
-            problem
-            for test, files in rows
-            if (problem := _late_regression(branch, plan, test, files, added))
-        ]
+        problems += _late_rows(branch, plan, rows)
     return problems
+
+
+def _added(branch: Branch, rows: list[Regression]) -> dict[tuple[str, str], int | None]:
+    return {
+        (path, name): first(branch.commits, path, _test_line(name))
+        for (path, name), _ in rows
+    }
+
+
+def _late_rows(branch: Branch, plan: str, rows: list[Regression]) -> list[str]:
+    """Each late row, judged again on the commits that the shipping base lacks; a row that passes keeps the whole range's verdict."""
+    added = _added(branch, rows)
+    again: dict[tuple[str, str], int | None] | None = None
+    late: list[str] = []
+    for test, files in rows:
+        problem = _late_regression(branch, plan, test, files, added)
+        if problem and (fresh := branch.unshipped()) is not branch:
+            again = _added(fresh, rows) if again is None else again
+            problem = _late_regression(fresh, plan, test, files, again)
+        late += [problem] if problem else []
+    return late
 
 
 def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
