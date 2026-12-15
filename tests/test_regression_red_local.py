@@ -315,14 +315,15 @@ def test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at(
     assert key_of(repository, item) != committed
 
 
-def test_the_checkout_is_read_once_for_all_the_rows_of_a_check(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    rows = [item, dataclasses.replace(item, node="test_other")]
+def git_reads_of_a_check(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    base: str,
+    rows: list[regression_red.Target],
+) -> list[tuple[str, ...]]:
     group = _python_group()
 
-    def both_rows(*_args: object, **_kw: object) -> list[regression_red.Target]:
+    def these_rows(*_args: object, **_kw: object) -> list[regression_red.Target]:
         return rows
 
     def nothing_fails(*_args: object, **_kw: object) -> list[str]:
@@ -335,11 +336,20 @@ def test_the_checkout_is_read_once_for_all_the_rows_of_a_check(
         reads.append(args)
         return real(root, *args)
 
-    monkeypatch.setattr(regression_red, "_targets", both_rows)
+    monkeypatch.setattr(regression_red, "_targets", these_rows)
     monkeypatch.setattr(regression_red, "_run_group", nothing_fails)
     monkeypatch.setattr(regression_red, "_git", counting)
     left = [(group, group["checks"][0])]
     regression_red.regression_red_problems(repository, base, [group], left=left)
+    return reads
+
+
+def test_the_checkout_is_read_once_for_all_the_rows_of_a_check(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    rows = [item, dataclasses.replace(item, node="test_other")]
+    reads = git_reads_of_a_check(repository, monkeypatch, base, rows)
     assert [args for args in reads if "--binary" in args] == [
         ("diff", "--binary", "HEAD")
     ]
@@ -352,24 +362,4 @@ def test_a_check_with_no_python_row_reads_nothing_for_the_record(
     bun = dataclasses.replace(
         item, group=cast(Group, {**item.group, "language": "javascript"})
     )
-    group = _python_group()
-
-    def only_bun(*_args: object, **_kw: object) -> list[regression_red.Target]:
-        return [bun]
-
-    def nothing_fails(*_args: object, **_kw: object) -> list[str]:
-        return []
-
-    reads: list[tuple[str, ...]] = []
-    real = regression_red._git
-
-    def counting(root: Path, *args: str) -> object:
-        reads.append(args)
-        return real(root, *args)
-
-    monkeypatch.setattr(regression_red, "_targets", only_bun)
-    monkeypatch.setattr(regression_red, "_run_group", nothing_fails)
-    monkeypatch.setattr(regression_red, "_git", counting)
-    left = [(group, group["checks"][0])]
-    regression_red.regression_red_problems(repository, base, [group], left=left)
-    assert reads == []
+    assert git_reads_of_a_check(repository, monkeypatch, base, [bun]) == []
