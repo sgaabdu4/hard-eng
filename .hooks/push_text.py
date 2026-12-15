@@ -236,6 +236,7 @@ def _push_branch(
                 "--format=%m%H %P%x00%D",
                 "--decorate=full",
                 "--decorate-refs=refs/remotes/origin/*",
+                f"--decorate-refs=refs/heads/{base}",
                 "--no-notes",
                 "--no-show-signature",
                 revision,
@@ -246,18 +247,33 @@ def _push_branch(
             continue
         if not history:
             return None, False
-        boundary = [
-            line[1:].partition(" ")[0] for line in history if line.startswith("-")
-        ]
-        if len(boundary) == 1:
-            parents, _, refs = history[0].partition("\0")
-            return boundary[0], parents.count(" ") >= 2 or _at_default_tip(root, refs)
+        if point := _boundary_point(history, reference):
+            return point, _may_join(history, root)
         break
     return branch_point(root, revision, base, resolve_base_tip), True
 
 
-def _at_default_tip(root: Path, refs: str) -> bool:
-    if not refs:
+def _boundary_point(history: list[str], reference: str) -> str | None:
+    boundary = [line for line in history if line.startswith("-")]
+    if len(boundary) == 1:
+        return boundary[0][1:].partition(" ")[0]
+    ref = (
+        "refs/remotes/" if reference.startswith("origin/") else "refs/heads/"
+    ) + reference
+    for line in boundary:
+        commit, _, refs = line.partition("\0")
+        if ref in refs.split(", "):
+            return commit[1:].partition(" ")[0]
+    return None
+
+
+def _may_join(history: list[str], root: Path) -> bool:
+    parents, _, refs = history[0].partition("\0")
+    if parents.count(" ") >= 2:
+        refs = ", ".join(
+            line.partition("\0")[2] for line in history if not line.startswith("-")
+        )
+    if not refs or "refs/remotes/origin/" not in refs:
         return False
     from forge import release_branch
 
@@ -277,7 +293,15 @@ def _edited_complete_plan(
 
     if after is None or plan_status(after) != "Complete":
         return False
-    return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
+    return kind == "U" or not _is_unedited_plan(
+        root, point, kind, name, after, deleted_blobs
+    )
+
+
+def _push_plan_status(status: list[str], paths: tuple[str, ...]) -> list[str]:
+    return (
+        status + [field for name in paths for field in ("U", name)] if paths else status
+    )
 
 
 def enforce_push_challenge(
@@ -305,15 +329,19 @@ def enforce_push_challenge(
     if point is None:
         return
     cover = comparison = point
+    conflicts: tuple[str, ...] = ()
     if has_merge:
-        from challenge_tree import review_cover, review_tree
+        from challenge_tree import conflict_paths, review_cover, review_tree
 
         cover = review_cover(root, revision, point) or point
         comparison = review_tree(cover) or point
+        conflicts = conflict_paths(cover)
     if _has_clean_challenge(root, revision, cover):
         return
     status, counts = _committed_change(root, comparison, revision)
-    changed_plans, deleted_plans = _plan_diff_entries(status)
+    changed_plans, deleted_plans = _plan_diff_entries(
+        _push_plan_status(status, conflicts)
+    )
     if not changed_plans:
         return
     specs = [f"{revision}:{name}" for _, name in changed_plans]
