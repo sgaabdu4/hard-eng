@@ -91,13 +91,16 @@ def findings_not_in_base(
         )
     held = Counter(_finding_key(item, positioned) for item in before)
     missed = base.get("states_not_reached")
+    reached = {str(item["state"]) for item in before if item.get("state")}
+    if isinstance(missed, list):
+        reached.difference_update(map(str, missed))
     new = []
     for item in after:
         if held[key := _finding_key(item, positioned)] > 0:
             held[key] -= 1
-        elif (
-            isinstance(missed, list) and item.get("state") in missed
-        ) or not _legacy_state_copy(item, before, after, positioned):
+        elif str(item.get("state")) not in reached or not _legacy_state_copy(
+            item, before, after, positioned
+        ):
             new.append(item)
     return new
 
