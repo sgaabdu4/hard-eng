@@ -315,6 +315,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         ),
         (f"1.\tRun the local check.\n\n   {_LONG}", True),
         (f"- item\n\n  {_words(30)}\n", False),
+        (f"- Install prerequisites.\n-     npm ci\n\n  {_LONG}", False),
         (
             (
                 f"Before: ![{_words(25)}](https://example.com/before.png)\n"
@@ -367,6 +368,7 @@ def test_paths_and_versions_count_as_one_word() -> None:
         "heading after an autolink",
         "paragraph outside a tab list item",
         "list item paragraph",
+        "code first in a list item",
         "picture lines",
         "issue number lead",
         "prose under a heading",
