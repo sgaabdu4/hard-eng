@@ -11,6 +11,7 @@ KEEP = (
     "Keep each element as whole and as uncovered as the base shows it, or show the change in the plan's "
     "approved mock (`Proposed:`, a `browser measure` capture at each width that changes)"
 )
+COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
 
@@ -27,10 +28,19 @@ def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
     return view if isinstance(view, dict) else {}
 
 
-def _same_cover_rule(
+def same_cover_rule(
     base: Mapping[str, object] | None, head: Mapping[str, object]
 ) -> bool:
     return _view_data(base).get("coverRule") == _view_data(head).get("coverRule")
+
+
+def comparable_findings(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> list[dict[str, object]]:
+    findings = cast(list[dict[str, object]], base.get("findings") or [])
+    if same_cover_rule(base, head):
+        return findings
+    return [item for item in findings if item.get("rule") != "covered-text"]
 
 
 def view_of(record: Mapping[str, object] | None) -> View | None:
@@ -112,7 +122,15 @@ def worse_lines(
     if old is None or new is None or old.items == new.items:
         return []
     shown = view_of(mock)
-    same_mock_rule = _same_cover_rule(mock, head)
+    text_covers = (
+        {
+            item.get("at")
+            for item in cast(list[dict[str, object]], head.get("findings") or [])
+            if item.get("rule") == "covered-text"
+        }
+        if shown is not None and not same_cover_rule(mock, head)
+        else set()
+    )
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
     lines: list[str] = []
     for key in new.items:
@@ -124,7 +142,7 @@ def worse_lines(
             for kind, text in _worse(old, new, key)
             if not (
                 _shown_in(shown, key, count, kind)
-                and (kind != "covered" or same_mock_rule)
+                and (kind != "covered" or key[0] not in text_covers)
             )
         ]
     return lines
@@ -181,16 +199,11 @@ def _base_record(
     from ui_proof import _stem
 
     found = [
-        (
-            _same_cover_rule(record, head),
-            _stem(record) == f"{stem}-base",
-            path.stat().st_mtime_ns,
-            record,
-        )
+        (_stem(record) == f"{stem}-base", path.stat().st_mtime_ns, record)
         for path, record in items
         if _same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:3])[3] if found else None
+    return max(found, key=lambda item: item[:2])[2] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
@@ -241,15 +254,12 @@ def old_finder(
         )
         if found is None:
             return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
-        if not _same_cover_rule(found, record):
-            findings = cast(list[dict[str, object]], found.get("findings") or [])
-            found = {
-                **found,
-                "findings": [
-                    item for item in findings if item.get("rule") != "covered-text"
-                ],
-            }
-        return fix if unrecorded(record, found) else None
+        missing = unrecorded(record, found)
+        if not same_cover_rule(found, record) and any(
+            item.get("rule") == "covered-text" for item in missing
+        ):
+            return f"The base capture uses a different cover rule. {COVER_RULE_UPGRADE}"
+        return fix if missing else None
 
     return new_findings
 
@@ -308,11 +318,8 @@ def _screen_problem(
                 f"the base capture {found['image']} of {route} has no view facts, as an older Hard Eng took it. "
                 + _base_steps(base, stem, head)
             )
-        if not _same_cover_rule(found, head):
-            return (
-                f"the base capture {found['image']} of {route} uses a different cover rule. "
-                + _base_steps(base, stem, head)
-            )
+        if not same_cover_rule(found, head):
+            return f"the base capture {found['image']} of {route} uses a different cover rule. {COVER_RULE_UPGRADE}"
         if not (found_lines := worse_lines(found, head)):
             continue
         if mock_set is None:

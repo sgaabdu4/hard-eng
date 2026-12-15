@@ -311,6 +311,28 @@ def test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover() -> None:
     ]
 
 
+def test_an_older_mock_still_shows_an_image_cover() -> None:
+    from ui_regress import worse_lines
+
+    covered = {
+        "window": [1280, 900],
+        "items": [
+            ["IMG", 0, 264, 384, 240, 160, "", "Shade"],
+            ["Save", 0, 264, 552, 88, 44, "", "Shade"],
+        ],
+    }
+    lines = worse_lines(
+        {"measured": {"view": {**WHOLE, "coverRule": 1}}},
+        {
+            "width": 1280,
+            "measured": {"view": {**covered, "coverRule": 1}},
+            "findings": [{"rule": "covered-text", "at": "Save"}],
+        },
+        {"measured": {"view": covered}},
+    )
+    assert len(lines) == 1 and lines[0].startswith("Save ")
+
+
 def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

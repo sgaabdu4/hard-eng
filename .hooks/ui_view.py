@@ -43,64 +43,74 @@ const stickyScroller = (el) => {
   return pageScroller;
 };
 const scrollerTop = (scroller) => scroller === pageScroller ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
-const scrollCanClear = (el, scroller, y, edge) => {
-  const scrollable = scroller === pageScroller ? pageScrolls() : scrollsY(scroller, getComputedStyle(scroller));
-  const distance = y - edge, top = scrollerTop(scroller);
+const scrollCanClear = (el, scroller, mark, edge) => {
+  const style = getComputedStyle(scroller);
+  const scrollable = scroller === pageScroller ? pageScrolls() : scrollsY(scroller, style);
+  if (!scrollable || style.flexDirection === "column-reverse" || style.scrollSnapType !== "none") return false;
+  if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
+  const distance = mark.bottom - edge, top = scrollerTop(scroller);
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (!scrollable || edge <= Math.max(0, top) || remaining <= distance) return false;
+  if (edge - Math.max(0, top) <= mark.height || remaining <= distance) return false;
   for (let n = el; n !== scroller; n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (s.position === "fixed") return false;
-    if (s.position === "absolute" && scroller !== pageScroller && !scroller.contains(n.offsetParent ?? null)) return false;
+    if (s.position === "fixed" && !n.offsetParent) return false;
+    if ((s.position === "absolute" || s.position === "fixed") && scroller !== pageScroller && !scroller.contains(n.offsetParent ?? null)) return false;
     if (s.position === "sticky" && stickyScroller(n) === scroller) {
-      if (s.bottom !== "auto") return false;
-      if (s.top === "auto") continue;
-      const pin = top + parseFloat(s.top) + parseFloat(s.marginTop);
-      if (!s.top.endsWith("px") || n.getBoundingClientRect().top <= pin + distance) return false;
+      const box = n.getBoundingClientRect();
+      if (s.bottom !== "auto") {
+        const pin = top + scroller.clientHeight - parseFloat(s.bottom) - parseFloat(s.marginBottom);
+        if (!s.bottom.endsWith("px") || box.bottom >= pin - 1) return false;
+      }
+      if (s.top !== "auto") {
+        const pin = top + parseFloat(s.top) + parseFloat(s.marginTop);
+        if (!s.top.endsWith("px") || box.top <= pin + distance) return false;
+      }
     }
   }
   return true;
 };
-const scrollCanClearFixedBar = (el, y, edge) => {
+const scrollCanClearBar = (el, mark, bar, fixed, anchor, edge) => {
   for (let n = el.parentElement; n && isInnerScrollBox(n); n = n.parentElement) {
-    if (scrollCanClear(el, n, y, edge)) return true;
+    if ((fixed || n === anchor || !n.contains(bar)) && scrollCanClear(el, n, mark, edge)) return true;
+    if (!fixed && n === anchor) return false;
   }
-  return scrollCanClear(el, pageScroller, y, edge);
+  return anchor === pageScroller && scrollCanClear(el, pageScroller, mark, edge);
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const coverExtendsAboveBar = (hit, bar, edge, x, y) => {
   for (let n = hit; n !== bar; n = n.parentElement) {
     const r = n.getBoundingClientRect();
-    if (r.top < edge - 1 && pointIn(r, x, y)) return true;
+    if (r.top < edge - 1 && pointIn(r, x, y) && coveringPaint(n, getComputedStyle(n))) return true;
   }
   return false;
 };
-const bottomBarClearableByScroll = (hit, el, x, y) => {
+const bottomBarClearableByScroll = (hit, el, mark, x, y) => {
   for (let n = hit; n && !n.contains(el); n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (s.bottom === "auto" || n.matches(CONTROLS) || n.matches("dialog,[role=dialog],:popover-open")) continue;
-    const scroller = s.position === "sticky" ? stickyScroller(n)
-      : s.position === "fixed" && n instanceof HTMLElement && !n.offsetParent ? pageScroller : null;
+    if (n.matches("dialog,[role=dialog],:popover-open")) return null;
+    if (n.matches(CONTROLS)) continue;
+    const fixed = s.position === "fixed" && n instanceof HTMLElement && !n.offsetParent;
+    const scroller = fixed ? pageScroller : s.position === "sticky" && s.bottom !== "auto" ? stickyScroller(n) : null;
     if (!scroller?.contains(el)) continue;
     const r = n.getBoundingClientRect();
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1 || !pointIn(r, x, y)) continue;
     if (coverExtendsAboveBar(hit, n, r.top, x, y)) return null;
-    const clear = s.position === "fixed" ? scrollCanClearFixedBar(el, y, r.top) : scrollCanClear(el, scroller, y, r.top);
-    if (clear) return n;
+    if (scrollCanClearBar(el, mark, n, fixed, scroller, r.top)) return n;
   }
   return null;
 };
-const viewHit = (el, x, y) => {
+const viewHit = (el, mark, x, y) => {
   const hit = document.elementFromPoint(x, y);
   if (!hit || el.contains(hit)) return hit;
-  let bar = bottomBarClearableByScroll(hit, el, x, y);
+  let bar = bottomBarClearableByScroll(hit, el, mark, x, y);
   if (!bar) return hit;
   for (const under of document.elementsFromPoint(x, y)) {
     if (bar.contains(under)) continue;
     if (el.contains(under)) return under;
-    bar = bottomBarClearableByScroll(under, el, x, y);
+    bar = bottomBarClearableByScroll(under, el, mark, x, y);
     if (!bar) return under;
   }
   return null;
@@ -119,12 +129,12 @@ for (const el of document.body.querySelectorAll("*")) {
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
   let cover = null;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
-    const hit = textKinds.has(el) ? viewHit(el, x, y) : document.elementFromPoint(x, y);
+    const hit = textKinds.has(el) ? viewHit(el, b, x, y) : document.elementFromPoint(x, y);
     cover = !hit ? null : el.contains(hit) ? "" : hit.contains(el) ? null : name(hit);
     let layer = false;
     for (let n = cover ? hit : null; n && !layer && !n.contains(el); n = n.parentElement) {
       const r = n.getBoundingClientRect(), s = getComputedStyle(n);
-      layer = pointIn(r, x, y) && (n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99);
+      layer = pointIn(r, x, y) && coveringPaint(n, s);
     }
     if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") found.push({ rule: "covered-text", at: key, by: cover });
   }

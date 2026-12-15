@@ -243,7 +243,9 @@ def _finding_key(item: Mapping[str, object]) -> str:
 
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
     """The findings of `record` that the capture record `base` did not record: `base` records a key once for each time that it holds it, so a second element with the same key is new."""
-    held = Counter(map(_finding_key, cast(Findings, base.get("findings") or [])))
+    from ui_regress import comparable_findings
+
+    held = Counter(map(_finding_key, comparable_findings(base, record)))
     new = []
     for item in cast(Findings, record.get("findings") or []):
         if held[key := _finding_key(item)] > 0:
