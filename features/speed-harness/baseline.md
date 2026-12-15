@@ -61,6 +61,17 @@ Read-only `python3 .hooks/hard-eng.py ci-usage --repo <owner/name> --runs 150` o
 
 No Vitest or Deno tests gate is among the slow gates of A, B or C.
 
+### Local check on a sealed copy (15 Dec 2026)
+
+Project D: a web app with Appwrite functions, 1,498 files. A sealed local copy: local bare origin, `gh`, `codex` and `claude` stubbed, app addresses on a dead local port. It was updated with the release canary's path. The default local `check` runs 14 gates; security, tests, dead code and performance are left to CI. Two runs each, load 130 to 230, so the times are noisy.
+
+| Hard Eng on the copy | `check` cold | `check` warm | Stop, passing change | Failing `check` bytes (seeded lint fault / as found) |
+| --- | --- | --- | --- | --- |
+| Release of 12 Dec (as installed) | 35.3 s, 35.7 s | 37.3 s, 38.8 s | 13.2 s | 99,467 / 102,230 |
+| main `57bb266ff` | 25.6 s, 22.9 s | 37.1 s, 19.9 s | 7.3 s | 99,270 / 102,004 |
+
+No `check` passed at either point: seven dependencies had newer releases. A Stop with nothing to check printed 71 bytes and 123 bytes.
+
 ## First-party list
 
 | What | Command | Result |
