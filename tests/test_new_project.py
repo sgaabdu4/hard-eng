@@ -1,6 +1,7 @@
 """`setup.sh --new STACK`: official scaffold, Hard Eng starter files, exact pins, one commit."""
 
 import json
+import os
 import shutil
 import subprocess
 import tomllib
@@ -14,18 +15,16 @@ from tool_setup import RELEASE_AGE_SECONDS
 
 import new_project
 
-UPGRADE = [
-    "bun",
-    "update",
-    "--latest",
-    "--exact",
-    f"--minimum-release-age={RELEASE_AGE_SECONDS}",
-]
+UPGRADE = ["bun", "update", "--latest", "--exact"]
 WEB_SCAFFOLD_FILES = {
     "vite": {"package.json": "{}", ".oxlintrc.json": ""},
     "nextjs": {"package.json": "{}"},
     "opennext": {"package.json": "{}", "eslint.config.mjs": ""},
 }
+
+
+def fixture_bun_runtime(_root: Path) -> tuple[str, str]:
+    return shutil.which("bun") or "/bin/bun", "1.4.3"
 
 
 def test_new_project_refuses_a_repository_that_holds_files(tmp_path: Path) -> None:
@@ -66,6 +65,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".git"))
     scaffold = {
         "scripts": {"build": "tsc -b && vite build", "lint": "oxlint"},
         "devDependencies": {"oxlint": "^1.81.0", "vite": "^8.3.0"},
@@ -85,7 +85,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
             subprocess.run(["git", *identity, *command[1:]], cwd=root, check=True)
 
     monkeypatch.setattr(new_project, "run", run)
-    monkeypatch.setattr(new_project, "bun_runtime", lambda _: ("/bin/bun", "1.4.3"), raising=False)
+    monkeypatch.setattr(new_project, "bun_runtime", fixture_bun_runtime)
     new_project.create(tmp_path, "vite")
     manifest = json.loads((tmp_path / "package.json").read_text())
     assert "lint" not in manifest["scripts"]
@@ -136,18 +136,16 @@ def created(
     files: dict[str, str],
     existing: Mapping[str, str | bytes] | None = None,
     inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
+    *,
+    profile: Path | None = None,
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile or root / ".git"))
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
-    monkeypatch.setattr(
-        new_project,
-        "bun_runtime",
-        lambda _: (shutil.which("bun") or "/bin/bun", "1.4.3"),
-        raising=False,
-    )
+    monkeypatch.setattr(new_project, "bun_runtime", fixture_bun_runtime)
 
     def run(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
@@ -156,14 +154,14 @@ def created(
         scaffold = new_project.SCAFFOLDS[stack]
         name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
         direct = Path(command[0]).name == name
-        if command == scaffold or direct or (name and command[:4] == ["bun", "x", "--no-install", name]):
-            destination = (target / command[4]).resolve() if target != root else root
+        if command == scaffold or direct:
+            assert target == root
             workspace = Path(command[0]).parents[2] if direct else target
             if inside is not None:
                 inside(workspace, env)
             for name, text in files.items():
-                (destination / name).parent.mkdir(parents=True, exist_ok=True)
-                (destination / name).write_text(text)
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
 
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
@@ -176,7 +174,6 @@ def test_web_scaffold_reads_the_release_age_before_installing(
 ) -> None:
     profile = tmp_path.parent / f"{tmp_path.name}-profile"
     profile.mkdir()
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
     monkeypatch.setenv("npm_config_user_agent", "npm/11.0.0")
     fake_bun = profile / "bun"
     fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -199,10 +196,15 @@ def test_web_scaffold_reads_the_release_age_before_installing(
                 )
                 assert started.splitlines() == [action, f"--config={config}"]
         else:
-            assert env["PATH"] == new_project.os.environ["PATH"]
+            assert env["PATH"] == os.environ["PATH"]
 
     ran = created(
-        tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install
+        tmp_path,
+        monkeypatch,
+        stack,
+        WEB_SCAFFOLD_FILES[stack],
+        inside=install,
+        profile=profile,
     )
     assert ran[0] == [str(fake_bun), "install"]
     assert ran[1][1] == "."
@@ -218,7 +220,8 @@ def test_new_web_project_keeps_the_release_age(
 
 
 @pytest.mark.parametrize(
-    ("setting", "expected"), [(86400, RELEASE_AGE_SECONDS), (604800, 604800), ("7 days", 604800)]
+    ("setting", "expected"),
+    [(86400, RELEASE_AGE_SECONDS), (604800, 604800), ("7 days", 604800)],
 )
 def test_web_project_keeps_stricter_bun_release_age(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str | int, expected: int
@@ -228,8 +231,13 @@ def test_web_project_keeps_stricter_bun_release_age(
     (profile / ".bunfig.toml").write_text(
         f"[install]\nminimumReleaseAge = {json.dumps(setting)}\n"
     )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
-    created(tmp_path, monkeypatch, "opennext", WEB_SCAFFOLD_FILES["opennext"])
+    created(
+        tmp_path,
+        monkeypatch,
+        "opennext",
+        WEB_SCAFFOLD_FILES["opennext"],
+        profile=profile,
+    )
     config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
     assert config["install"]["minimumReleaseAge"] == expected
 
@@ -255,8 +263,8 @@ def test_nextjs_moves_the_scaffold_to_the_installed_biome(
     ran = created(tmp_path, monkeypatch, "nextjs", files)
     upgrade = ran.index(UPGRADE)
     assert ran[upgrade + 1 : upgrade + 3] == [
-        ["bun", "x", "--no-install", "biome", "migrate", "--write"],
-        ["bun", "x", "--no-install", "biome", "format", "--write", "."],
+        ["bun", "x", "biome", "migrate", "--write"],
+        ["bun", "x", "biome", "format", "--write", "."],
     ]
     assert (tmp_path / "public/next.svg").read_text() == (
         '<svg viewBox="0 0 1 1"><title>next</title><path/></svg>'
@@ -405,7 +413,7 @@ def test_nextjs_scaffold_installs_nothing_before_the_age_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ran = created(tmp_path, monkeypatch, "nextjs", {"package.json": "{}"})
-    assert ran[1][:4] == ["bun", "x", "--no-install", "create-next-app"]
+    assert Path(ran[1][0]).name == "create-next-app"
     assert "--skip-install" in ran[1]
     assert ran[2] == UPGRADE
 
