@@ -32,7 +32,17 @@ SCHEDULERS = {
     "queue": "export default { async queue() {\nBODY\n} };\n",
     "arrow": "export default { scheduled: async () => {\nBODY\n} };\n",
     "named-worker": "const handlers = { async scheduled() {\nBODY\n} };\nexport default handlers;\n",
-    "wait-until": "async function run(event) {\nBODY\n}\nexport default { scheduled(event) { event.waitUntil(run(event)); } };\n",
+    "wait-until": (
+        "async function sendDigest(env) {\nBODY\n}\n"
+        "export default { async scheduled(controller, env, ctx) {\n"
+        "ctx.waitUntil(sendDigest(env));\n} };\n"
+    ),
+    "wait-until-named-worker": (
+        "async function sendDigest(batch, env) {\nBODY\n}\n"
+        "const handlers = { async queue(batch, env, execution) {\n"
+        "execution.waitUntil(sendDigest(batch, env));\n} };\n"
+        "export default handlers;\n"
+    ),
     "entrypoint": "export default class extends WorkerEntrypoint { async scheduled() {\nBODY\n} }\n",
     "listener": 'addEventListener("queue", async () => {\nBODY\n});\n',
     "self-listener": 'self.addEventListener("scheduled", async () => {\nBODY\n});\n',
@@ -66,6 +76,14 @@ NEAR_MISSES = {
     + "async function anotherHandler() {}\n",
     "config-only": "export async function run() {\n" + SEND + "\n}\n",
     "indirect": SCHEDULERS["cron"].replace("BODY", 'await sendDigest("Ready");'),
+    "worker-helper-without-wait-until": SCHEDULERS["wait-until"]
+    .replace("ctx.waitUntil(sendDigest(env))", "await sendDigest(env)")
+    .replace("BODY", SEND),
+    "worker-wait-until-on-controller": SCHEDULERS["wait-until"]
+    .replace(
+        "ctx.waitUntil(sendDigest(env))", "controller.waitUntil(sendDigest(controller))"
+    )
+    .replace("BODY", SEND),
     "stored-count-helper": SCHEDULERS["cron"].replace(
         "BODY", "if (await overLimit()) return;\n" + SEND
     ),
@@ -163,6 +181,22 @@ def write_scheduler_cases(
     if suffix == "ts":
         forms["satisfies"] = SCHEDULERS["scheduled"].replace(
             "};", "} satisfies ExportedHandler<Env>;"
+        )
+        forms["wait-until-satisfies"] = (
+            SCHEDULERS["wait-until"]
+            .replace(
+                "scheduled(controller, env, ctx)",
+                "scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext)",
+            )
+            .replace("} };", "} } satisfies ExportedHandler<Env>;")
+        )
+        forms["wait-until-named-satisfies"] = (
+            SCHEDULERS["wait-until-named-worker"]
+            .replace(
+                "queue(batch, env, execution)",
+                "queue(batch: MessageBatch, env: Env, execution: ExecutionContext)",
+            )
+            .replace("} };", "} } satisfies ExportedHandler<Env>;")
         )
     for name, scheduler in forms.items():
         for label, guard in (("uncapped", ""), ("capped", CAP)):
