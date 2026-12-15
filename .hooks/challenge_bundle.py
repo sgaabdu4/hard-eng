@@ -358,17 +358,33 @@ def _resolution_sections(
 ) -> list[str]:
     if not paths:
         return []
-    blobs = _batch_git_blobs(root, revision, set(paths))
-    parts = [
-        f"{name} at {revision[:12]}:\n{blobs.get(name, '[no file content]')}"
-        for name in paths
-    ]
+    empty = _git_output(root, "hash-object", "-t", "tree", os.devnull).strip()
+    shown = _git_output(
+        root,
+        "--literal-pathspecs",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        empty,
+        revision,
+        "--",
+        *paths,
+    ).replace("\0", "\\0")
+    _, entries = _split_diff_sections(shown)
+    present = {name for name, _ in entries}
+    removed = "\n".join(
+        f"{name}: removed at {revision[:12]}" for name in paths if name not in present
+    )
+    contents = "\n".join(filter(None, (shown.rstrip(), removed)))
     note = "\n[Conflict excerpts cut. Read each resolved path at the reviewed head and its merge parents.]"
     heading = "Conflict resolutions for " + ", ".join(paths) + ":\n"
     return [
         heading
         + _clip_lines(
-            "\n\n".join(parts),
+            contents,
             max(0, min(budget, CLOSING_EXCERPT_BYTES) - len(heading.encode())),
             note,
         )
