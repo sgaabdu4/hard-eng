@@ -73,6 +73,22 @@ NEAR_MISSES = {
     "stored-count-conditional-send": SCHEDULERS["cron"].replace(
         "BODY", "if (!(await overLimit())) {\n" + SEND + "\n}"
     ),
+    "logged-return": SCHEDULERS["cron"].replace(
+        "BODY", "if (await overLimit()) { logLimit(); return; }\n" + SEND
+    ),
+    "logged-return-value": SCHEDULERS["cron"].replace(
+        "BODY", "if (await overLimit()) { logLimit(); return false; }\n" + SEND
+    ),
+    "logged-throw": SCHEDULERS["cron"].replace(
+        "BODY",
+        'if (await overLimit()) { logLimit(); throw new Error("Limit"); }\n' + SEND,
+    ),
+    "logged-continue": SCHEDULERS["queue"].replace(
+        "BODY",
+        "for (const job of jobs) {\nif (await overLimit(job)) { logLimit(); continue; }\n"
+        + SEND
+        + "\n}",
+    ),
 }
 SDK_BINDINGS = {
     "inline-messaging": (
@@ -118,6 +134,8 @@ UNCAPPED = {
     "read-without-guard": "const count = await store.read();\n" + SEND,
     "read-after-send": SEND + "\nif (await store.read() > 5) return;",
     "in-memory-guard": 'if (cache.get("daily") > 5) return;\n' + SEND,
+    "conditional-return": "if (await overLimit()) { if (shouldReport) return; }\n"
+    + SEND,
 }
 
 
