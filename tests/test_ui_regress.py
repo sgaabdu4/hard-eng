@@ -325,7 +325,16 @@ def test_an_older_mock_still_shows_an_image_cover() -> None:
         {"measured": {"view": {**WHOLE, "coverRule": 1}}},
         {
             "width": 1280,
-            "measured": {"view": {**covered, "coverRule": 1}},
+            "measured": {
+                "view": {
+                    **covered,
+                    "coverRule": 1,
+                    "items": [
+                        [*covered["items"][0], False],
+                        [*covered["items"][1], True],
+                    ],
+                }
+            },
             "findings": [{"rule": "covered-text", "at": "Save"}],
         },
         {"measured": {"view": covered}},
