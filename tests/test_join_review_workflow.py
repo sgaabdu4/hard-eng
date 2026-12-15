@@ -412,11 +412,16 @@ def test_cut_conflict_findings_cannot_become_clean_without_acknowledgment(
     assert "This is a closing round" in capsys.readouterr().out
     with pytest.raises(ValueError, match="the diff was cut"):
         challenge_host.answer(root, token, "app.py:2 fix the value\nVERDICT: findings")
-    assert (
-        challenge_host.answer(
-            root,
-            token,
-            f"app.py:2 fix the value\n{challenge.CUT_READ}\nVERDICT: findings",
+    with counted_git() as starts:
+        assert (
+            challenge_host.answer(
+                root,
+                token,
+                f"app.py:2 fix the value\n{challenge.CUT_READ}\nVERDICT: findings",
+            )
+            == 0
         )
-        == 0
-    )
+    assert started(starts, "--remerge-diff") == 1, starts
+    head = git(root, "rev-parse", "HEAD")
+    stored = challenge.store(root, head).with_suffix(".json")
+    assert json.loads(stored.read_text())["outcome"] == "clean"
