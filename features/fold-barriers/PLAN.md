@@ -19,6 +19,7 @@ Deliverables: None.
 - Regression replay: In scope — Undo a fold that changes a Regression replay's fix tree or parent tree
 - Real branch proof: In scope — Prove the count, final tree and history results on the long branch over develop and main, in full and push modes
 - Old fix plans: In scope — Accept an edit to a fix plan written before the Regression rule with its Same cause line unchanged, and still require a Regression row for a new fix
+- Hook work: In scope — Remove per-line Python calls from the pre-push comment pre-scan while preserving its candidate selection
 
 ## Repository context
 
@@ -42,6 +43,7 @@ Authority: Autonomous implementation and local commits on `fix/fold-barriers` fr
 - [x] Regression: Accept an edit to a fix plan written before the Regression rule with its Same cause line unchanged, and still require a Regression row for a new fix (#1342 correction). Read the current cause's origin with the rule's date in one Git history query. A later cause or a newer plan gets today's rule → `tests/test_plan_order.py::test_an_edit_to_a_fix_plan_written_before_the_rule_is_not_judged`, `tests/test_plan_order.py::test_a_fix_plan_added_after_the_rule_needs_a_regression_row`, `tests/test_plan_order.py::test_a_new_same_cause_line_in_an_old_plan_needs_a_regression_row`, `.hooks/plan_order.py`. All cases run in full and push modes. Slice 6 must pass its develop history check in both modes with its original Same cause line.
 - [x] Keep a deleted Pin target's first deletion separate, and keep a new fix cause from inheriting the date of a folded draft → `tests/test_fold.py::test_a_pin_row_keeps_its_first_file_deletion_separate`, `tests/test_fold.py::test_folding_an_old_plan_draft_does_not_exempt_a_new_fix`.
 - [x] Still refuse deletion of the Regression row for a newer fix on an older plan → `tests/test_plan_order.py::test_removing_the_regression_row_for_a_later_fix_is_refused`.
+- [x] Remove per-line Python calls from the pre-push comment pre-scan while preserving its candidate selection → `tests/test_comments_compiles.py::test_the_comment_block_prescan_makes_no_extra_calls_per_line`, `tests/test_comments.py::test_pre_push_rejects_a_pushed_comment_block`.
 
 ## Baseline + execution
 
@@ -80,6 +82,7 @@ Retro: The test gate missed the old fold cap and the edited old plan → `tests/
 - The initial review used a fresh Codex session after the Claude CLI failed and Antigravity reported an exhausted quota. Its findings led to separate update and debt records, barriers for deleted Pin paths and later fix causes, stricter cause dating with one history query, and removal of the detached push fallback.
 - The independent Claude closing review found one duplicate predicate. Fold now uses the generated update marker or repair subject, and the exact debt-record subject. The updater writes the release marker on every commit with its update prefix.
 - The original installed pre-push benchmark refused the same Fallow configuration on all three copies. The `dead-code-duplicates` gate selected `dead-code,dupes` without `health`. The local remote worked, and the check refused the gate configuration before launching Fallow.
+- After #1344, all three copies exited zero. The first pre-push count run found 104 more calls than base against a noise allowance of 84. The profile found 105 extra generator calls in the comment pre-scan, matching the 105 lines added across the four hook files. A single pass removes those calls. Candidate selection matched on 936 tracked source files and 6,248 tabulated inputs. The deterministic test found 999 additional calls for 999 added lines before the change and zero after it.
 
 Review declined: .hooks/fold.py:274 Existing diagnostics can change their rendered commit IDs after a fold :: The coordinator required rollback for any new problem text. Comparing complete rendered diagnostics can therefore refuse a fold when the existing problem's text changes. The slice 6 release-range proof also verifies the result on a branch with existing diagnostics.
 

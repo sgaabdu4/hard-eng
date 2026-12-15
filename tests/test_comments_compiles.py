@@ -1,8 +1,11 @@
 """#1080: loading `comments` and choosing the files to scan compile no switch-off pattern and load no Rust check; the path that reads added code lines compiles them."""
 
+import cProfile
 import subprocess
 import sys
 from pathlib import Path
+
+from whole_project import may_hold_block
 
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
 PROBE = """
@@ -43,3 +46,13 @@ def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None
     assert scoped == "['a.py']"
     assert loaded == "0 False"
     assert f"a.py:1 adds '{MARK}'" in found
+
+
+def test_the_comment_block_prescan_makes_no_extra_calls_per_line() -> None:
+    def calls(lines: int) -> int:
+        text = "x = 1\n" * lines + "# why\n# this matters\n"
+        profile = cProfile.Profile()
+        assert profile.runcall(may_hold_block, "app.py", text)
+        return sum(entry.callcount for entry in profile.getstats())
+
+    assert calls(1_000) == calls(1)
