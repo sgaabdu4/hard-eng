@@ -10,9 +10,11 @@ import pytest
 from challenge import earlier_reviews, store
 from conftest import commit, git
 from fold import fold, fold_command
+from gate_config import DEBT_FILE, SOURCE_FILE
 from look_branch import branch_heads
 from plan_order import order_problem
 from test_plan_order import PLAN, ROW, TEST, plan, write
+from update_pr import RECORD_SUBJECT
 from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
 
 
@@ -266,17 +268,28 @@ def test_an_inline_regression_keeps_the_first_fix_and_its_parent_tree(
     assert git(repository, "rev-parse", "HEAD~1^{tree}") == before_fix
 
 
-@pytest.mark.parametrize("subject", [REPAIR_SUBJECT, UPDATE_SUBJECT + "a" * 12])
+@pytest.mark.parametrize(
+    "subject,path",
+    [
+        (REPAIR_SUBJECT, "src/installed.txt"),
+        (UPDATE_SUBJECT + "a" * 12, SOURCE_FILE),
+        ("reworded update", SOURCE_FILE),
+        (RECORD_SUBJECT, DEBT_FILE),
+    ],
+)
 def test_an_update_subject_stays_first_in_its_group(
-    repository: Path, subject: str
+    repository: Path, subject: str, path: str
 ) -> None:
     base = git(repository, "rev-parse", "HEAD")
-    for number, message in enumerate(("first", subject, "follow-up")):
-        write(repository, "src/settings.txt", f"{number}\n")
-        commit(repository, message)
-    assert fold(repository, base, 2) == 0
-    assert subjects(repository, base) == ["first", subject]
-    assert git(repository, "log", "-1", "--format=%B") == f"{subject}\n\nfollow-up"
+    write(repository, "src/settings.txt", "before update\n")
+    commit(repository, "first")
+    write(repository, path, "generated contents\n")
+    commit(repository, subject)
+    update_tree = git(repository, "rev-parse", "HEAD^{tree}")
+    round_robin(repository, 2, 2)
+    assert fold(repository, base, 3) == 0
+    assert subjects(repository, base) == ["first", subject, "step 0"]
+    assert git(repository, "rev-parse", "HEAD~1^{tree}") == update_tree
 
 
 @pytest.mark.parametrize(
