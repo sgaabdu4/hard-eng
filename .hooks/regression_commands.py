@@ -840,7 +840,12 @@ def _python_command(
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    env.update(command_uv_env(prefix, env if "CODEX_SANDBOX" in env else None) or {})
+    if "CODEX_SANDBOX" in env:
+        from sandbox_uv_cache import sandbox_uv_command
+
+        prefix, env = sandbox_uv_command(prefix, env)
+    else:
+        env.update(command_uv_env(prefix) or {})
     venv = _resolve_python_venv(
         root,
         root_pkg,

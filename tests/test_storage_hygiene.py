@@ -121,10 +121,12 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     network_disabled: bool,
     uses_shared_cache: bool,
 ) -> None:
+    from sandbox_uv_cache import prepare_sandbox_uv_cache
+
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     offline_before = os.environ.get("UV_OFFLINE")
     scanner = _configure_scanner_cache(tmp_path, monkeypatch)
+    workspace = tmp_path / "project"
     normal = tmp_path / "normal-cache"
     archive = normal / "archive-v0" / "wheel"
     artifact = "yaml/__init__.py"
@@ -135,6 +137,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     git_head.write_text("cached commit")
     monkeypatch.delenv("CODEX_SANDBOX", raising=False)
     monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    monkeypatch.delenv(tool_setup.SANDBOX_UV_CACHE, raising=False)
     if network_disabled:
         monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     for key, value in settings.items():
@@ -158,7 +161,8 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     monkeypatch.setattr(importlib.util, "find_spec", missing_yaml)
     monkeypatch.setattr(os, "execvp", record_bootstrap)
 
-    tool_setup.ensure_python_runtime()
+    root = workspace if "CODEX_SANDBOX" in settings else None
+    tool_setup.ensure_python_runtime(sandbox_root=root)
 
     assert ("--offline" in launched) == (
         network_disabled and "CODEX_SANDBOX" in settings and "CI" not in settings
@@ -169,17 +173,17 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     if uses_shared_cache:
         assert selected is not None
         cache = Path(selected) / "uv"
-        assert cache.parent.parent == Path(scanner).with_name("sandbox-uv-cache")
+        assert cache.parent.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
         cached = cache / archive.relative_to(normal)
         assert cached.is_symlink()
         assert (cached / artifact).read_text() == "cached package"
         assert (cache / git_head.relative_to(normal)).read_text() == "cached commit"
         assert launched[launched.index("--cache-dir") + 1] == str(cache)
         assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
-        assert (tool_setup.command_uv_env(["uv", "sync"], {}) or {}) == {}
-        gate_env = tool_setup.command_uv_env(["uv", "sync"])
-        assert gate_env is not None
-        assert gate_env["XDG_CACHE_HOME"] == selected
+        second = tmp_path / "second-project"
+        options = prepare_sandbox_uv_cache(second)
+        assert Path(options[-1]).is_relative_to(second)
+        assert options[-1] != str(cache)
     else:
         assert selected is None
 
@@ -190,8 +194,6 @@ def test_check_selects_a_writable_uv_cache_for_codex(
 def test_other_commands_leave_the_sandbox_cache_alone(
     monkeypatch: pytest.MonkeyPatch, arguments: list[str]
 ) -> None:
-    from sandbox_uv_cache import prepare_sandbox_uv_cache
-
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", *arguments])
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
@@ -202,7 +204,42 @@ def test_other_commands_leave_the_sandbox_cache_alone(
 
     monkeypatch.setattr(subprocess, "check_output", unexpected_probe)
 
-    assert prepare_sandbox_uv_cache() == ()
+    tool_setup.ensure_python_runtime()
+
+
+@pytest.mark.parametrize(
+    ("command", "uses_cache"),
+    [
+        (["uv", "run", "pytest"], True),
+        (["poetry", "run", "uv", "run", "pytest"], True),
+        (["sh", "-c", "cd app && uv run pytest"], True),
+        (["uvx", "--offline", "poetry@2.5.3", "run", "uv", "run", "pytest"], True),
+        (["sh", "-c", "echo uv"], False),
+    ],
+)
+def test_sandbox_uv_gate_preserves_the_launcher(
+    command: list[str], uses_cache: bool
+) -> None:
+    from sandbox_uv_cache import sandbox_uv_command
+
+    wrapped, environment = sandbox_uv_command(
+        command, {tool_setup.SANDBOX_UV_CACHE: "workspace-cache"}
+    )
+
+    assert environment.get("XDG_CACHE_HOME") == (
+        "workspace-cache" if uses_cache else None
+    )
+    assert "UV_CACHE_DIR" not in environment
+    if command[:1] == ["uvx"]:
+        assert environment["UV_TOOL_DIR"] == "workspace-cache/uv-tools"
+        assert wrapped == [
+            "uvx",
+            "--cache-dir",
+            str(tool_setup.scanner_uv_cache()),
+            *command[1:],
+        ]
+    else:
+        assert wrapped == command
 
 
 def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
