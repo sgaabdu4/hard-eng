@@ -102,7 +102,7 @@ CLOSING = (
 )
 NOT_COUNTED = "Not counted, new in a closing round: "
 CUT_READ = "CUT FILES: all read"
-CUT_RULE = f"When the bundle's diff is cut, its last line names each file it cuts or leaves out: read the `git diff` of each, then write the line `{CUT_READ}` just before the VERDICT line; a clean review of a cut diff without that line is not counted."
+CUT_RULE = f"When the bundle is cut, follow the cut notice to read each affected file. Then write `{CUT_READ}` just before the VERDICT line. A clean review of a cut bundle requires that line."
 FIX_RULES = (
     "Verify each finding against source first: a real one is a fault that the source "
     "shows and real use can reach, a project rule that the source breaks, or a part "

@@ -159,7 +159,10 @@ def closing_prompt(
         f"Closing round: {len(points)} lines of the last review are checked again and "
         f"no new point counts; plan decisions passed: {len(declined)}"
     )
-    return (TASK + KINDS).format(point=span[0], revision=span[1]) + CLOSING.format(
+    task = (TASK + KINDS).format(point=span[0], revision=span[1])
+    if any(CUT_MARK in part for part in parts):
+        task += CUT_RULE + " "
+    return task + CLOSING.format(
         nonce=nonce, revision=span[1], fence=f"FENCE {nonce}", block="\n".join(parts)
     )
 
@@ -379,13 +382,17 @@ def _resolution_sections(
         f"{name}: removed at {revision[:12]}" for name in paths if name not in present
     )
     contents = "\n".join(filter(None, (shown.rstrip(), removed)))
-    note = "\n[Conflict excerpts cut. Read each resolved path at the reviewed head and its merge parents.]"
     heading = "Conflict resolutions for " + ", ".join(paths) + ":\n"
+    room = max(0, min(budget, CLOSING_EXCERPT_BYTES) - len(heading.encode()))
+    note = (
+        f"{CUT_MARK}{room} bytes in conflict resolutions; read each path listed under "
+        f"Conflict resolutions at {revision} and its merge parents]"
+    )
     return [
         heading
         + _clip_lines(
             contents,
-            max(0, min(budget, CLOSING_EXCERPT_BYTES) - len(heading.encode())),
+            room,
             note,
         )
     ]
