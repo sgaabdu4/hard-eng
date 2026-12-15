@@ -163,24 +163,25 @@ def quick_mode() -> bool:
     return "--quick" in sys.argv
 
 
-def yaml_python(*arguments: str) -> list[str]:
-    command = ["uv", "run", "--no-project", "--with", "pyyaml", "--python"]
+def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
+    command = ["uv", "run", *options, "--no-project", "--with", "pyyaml", "--python"]
     return [*command, sys.executable, "python", *arguments]
 
 
 def ensure_python_runtime() -> None:
     """Run the installed CLI with its YAML dependency without changing host Python."""
+    options: tuple[str, ...] = ()
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
     elif "CODEX_SANDBOX" in os.environ:
         from sandbox_uv_cache import prepare_sandbox_uv_cache
 
-        prepare_sandbox_uv_cache()
+        options = prepare_sandbox_uv_cache()
     if importlib.util.find_spec("yaml") is None:
         os.environ[RESTARTED] = "1"
         try:
-            os.execvp("uv", yaml_python(*sys.argv))
+            os.execvp("uv", yaml_python(*sys.argv, options=options))
         except FileNotFoundError as error:
             raise FileNotFoundError(
                 "uv is not on PATH; Hard Eng needs it. Install uv, then run again."
@@ -431,7 +432,6 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
 
 
 def shared_tool_folder() -> Path:
-    """The tool folder that every checkout on this machine shares."""
     runner_temp = os.environ.get("RUNNER_TEMP")
     return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 
