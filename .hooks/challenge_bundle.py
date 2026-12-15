@@ -213,16 +213,9 @@ def closing_scope(
     last = reviews[0][0]
     if inherited := inherited_tips(cover):
         amended = bundle_start(root, "", last, revision) != last
-        patches = join_patches(
-            root, revision, (*inherited, last), last if amended else ""
-        )
-        names = {name for _, name, _ in patches}
-        if amended:
-            names |= set(
-                _git_output(
-                    root, "diff", "--name-only", "--no-renames", "-z", last, revision
-                ).split("\0")
-            )
+        changed = _amended_paths(root, last, revision) if amended else None
+        patches = join_patches(root, revision, (*inherited, last), changed)
+        names = changed if changed is not None else {patch.path for patch in patches}
         return closing_files(root, points, names), patches
     listed = subprocess.run(
         ["git", "diff", "--name-only", "--no-renames", "-z", last, revision],
@@ -375,22 +368,25 @@ def join_patches(
     root: Path,
     revision: str,
     inherited: tuple[str, ...],
-    amended: str = "",
+    changed: set[str] | None,
 ) -> list[MergePatch]:
-    changed = (
-        set(
-            _git_output(
-                root, "diff", "--name-only", "--no-renames", "-z", amended, revision
-            ).split("\0")
-        )
-        if amended
-        else None
-    )
     return [
         patch
         for patch in merge_patches(root, revision, inherited)
         if changed is None or patch.path in changed
     ]
+
+
+def _amended_paths(root: Path, reviewed: str, revision: str) -> set[str]:
+    paths = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", reviewed, revision],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=True,
+    ).stdout
+    return set(paths.split("\0")) - {""}
 
 
 def open_join_patches(
@@ -417,7 +413,8 @@ def open_join_patches(
         before, _, after = parents.strip().partition("\n")
         if before and before == after:
             return inherited, _amended_patches(root, amended, revision)
-    return inherited, join_patches(root, revision, inherited, amended)
+    changed = _amended_paths(root, amended, revision) if amended else None
+    return inherited, join_patches(root, revision, inherited, changed)
 
 
 def _amended_patches(root: Path, reviewed: str, revision: str) -> list[MergePatch]:
