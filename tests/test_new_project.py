@@ -153,7 +153,9 @@ def created(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if before_install is not None and command[1:2] == ["install"]:
+        if before_install is not None and (
+            command[1:2] == ["install"] or command == UPGRADE
+        ):
             before_install(target, command, env)
         scaffold = new_project.SCAFFOLDS[stack]
         name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
@@ -192,17 +194,21 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     ) -> None:
         assert target == tmp_path
         assert env is None
-        workspace = Path(command[2].removeprefix("--cwd="))
-        assert workspace != tmp_path and workspace.is_absolute()
-        assert command[3] == f"--config={workspace / 'bunfig.toml'}"
-        config = tomllib.loads((workspace / "bunfig.toml").read_text())
+        config_path = target / "bunfig.toml"
+        if command != UPGRADE:
+            workspace = Path(command[2].removeprefix("--cwd="))
+            assert workspace != tmp_path and workspace.is_absolute()
+            config_path = workspace / "bunfig.toml"
+            assert command[3] == f"--config={config_path}"
+        config = tomllib.loads(config_path.read_text())
         assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
 
     def install(workspace: Path, env: Mapping[str, str] | None) -> None:
         assert not (tmp_path / "bunfig.toml").exists()
         assert env is not None
         assert env["XDG_CONFIG_HOME"] == str(profile)
-        assert env["npm_config_user_agent"] == "bun/1.4.3"
+        agent = "npm/11.0.0" if stack == "nextjs" else "bun/1.4.3"
+        assert env["npm_config_user_agent"] == agent
         config = workspace / "bunfig.toml"
         assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
             RELEASE_AGE_SECONDS
@@ -228,6 +234,19 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     assert ran[0][:2] == [str(fake_bun), "install"]
     assert ran[1][0] == str(fake_bun)
     assert ran[1][2] == "."
+
+
+def test_bun_launcher_keeps_the_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "tool-manager"
+    target.write_text('#!/bin/sh\nprintf "1.3.0\\n"\n')
+    target.chmod(0o755)
+    launcher = tmp_path / "bun"
+    launcher.symlink_to(target)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    assert new_project.bun_launcher(tmp_path) == (str(launcher), "1.3.0")
 
 
 def test_web_scaffold_rejects_bun_without_release_age(
