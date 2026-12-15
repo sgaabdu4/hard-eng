@@ -182,3 +182,18 @@ def test_a_closing_join_round_omits_carried_changes(
         '"closing": "yes"'
         in challenge.store(root, head).with_suffix(".json").read_text()
     )
+
+
+def test_a_closing_join_round_includes_the_revised_merge_message(
+    closing_join: tuple[Path, Path],
+) -> None:
+    root, app = closing_join
+    app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
+    git(root, "commit", "-qa", "--amend", "-m", "join with a corrected integration")
+    head = git(root, "rev-parse", "HEAD")
+    develop = git(root, "rev-parse", "origin/develop")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "This is a closing round" in prompt
+    assert "join with a corrected integration" in prompt
+    assert "join with an error" not in prompt
+    assert "ship a hotfix" not in prompt
