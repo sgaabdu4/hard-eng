@@ -4,9 +4,7 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import forge
@@ -26,6 +24,7 @@ from gate_config import GateConfig, Group, json_file
 from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
+from update_gates import base_plan
 
 GATES_FILE = "hard-eng.gates.json"
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
@@ -675,7 +674,12 @@ def setup_installed(
 
 
 def setup_written(
-    root: Path, base: str, names: set[str], sources: tuple[Path, Path]
+    root: Path,
+    base: str,
+    names: set[str],
+    sources: tuple[Path, Path],
+    *,
+    formatter: bool = False,
 ) -> set[str]:
     """The changed paths the release's setup writes exactly when it updates the base tree."""
     from hook_chain import matches_planned, tracked_hooks_path
@@ -684,43 +688,20 @@ def setup_written(
 
     hooks = tracked_hooks_path(root, base, names)
     key = ("base_plan", str(root), base, *map(str, sources), hooks or "")
-    planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
-    return {
-        name
-        for name in names
-        if name in planned
-        and contained(root, root / name)
-        and matches_planned(root / name, planned[name])
+    if formatter:
+        from update_gates import formatter_replay
+
+        planned, formatted = formatter_replay(root, base, names, sources, hooks, key)
+    else:
+        planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
+        formatted = set()
+    return formatted | {
+        n
+        for n in names - formatted
+        if n in planned
+        and contained(root, root / n)
+        and matches_planned(root / n, planned[n])
     }
-
-
-def base_plan(
-    root: Path, base: str, sources: tuple[Path, Path], hooks_path: str | None = None
-) -> dict[str, str | None]:
-    """What the release's setup writes when it updates the tree of the base commit."""
-    from hook_chain import hooks_path_env, own_hooks_env
-    from update import update_plan
-
-    with tempfile.TemporaryDirectory(prefix="hard-eng-workflow-check-") as temporary:
-        tree = Path(temporary) / "base"
-        git = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
-        subprocess.run(
-            [*git, "add", "--quiet", "--detach", str(tree), base],
-            cwd=root,
-            stdout=sys.stderr,
-            check=True,
-            timeout=120,
-        )
-        try:
-            env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
-            return update_plan(tree, *sources, env, replace=True, chained=True)[0]
-        finally:
-            subprocess.run(
-                [*git, "remove", "--force", str(tree)],
-                cwd=root,
-                check=False,
-                timeout=60,
-            )
 
 
 def migrate_project_workflows(

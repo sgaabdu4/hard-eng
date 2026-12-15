@@ -5,7 +5,7 @@ Status: Complete
 ## Outcome + scope
 
 A Hard Eng update migrates the tracked Biome config and formats tracked files before recording old findings. The local recording and CI judge agree for the same tree.
-Journeys: N/A — no user-facing or cross-channel journey changes.
+Journeys: Run the update for an installed project, record its old findings, and judge the resulting branch in CI.
 
 ## Sources + coverage
 
@@ -19,7 +19,7 @@ Deliverables: None.
 ## Repository context
 
 Owners: `setup.py` runs the incoming release's plan before `.hooks/update.py` and `.hooks/update_runner.py` write the update commit. `.hooks/tool_setup.py` owns the pin. `.hooks/debt_update.py` owns the deferred judge and uses `.hooks/debt.py` fingerprints.
-Same cause: An installed project repaired the schema and five files manually. The new release's setup plan is the incoming tool's first entry point under an old updater. A search of the pinned tools and shipped configs found Biome as the only formatter with a schema tied to its CLI version. Both CI scan phases now use the update's child gate coverage.
+Same cause: An installed project repaired the schema and five files manually. The new release's setup plan is the incoming tool's first entry point under an old updater. A search of the pinned tools and shipped configs found Biome as the only formatter with a schema tied to its CLI version. CI uses the update scan's child coverage for each root Biome gate whose output the judge uses.
 Single source: The formatter version comes from `TOOL_VERSIONS` in `.hooks/tool_setup.py`. The update uses the existing static pin reader. The installed output is checked against a replay of the same setup plan.
 
 The Mac record had 18 findings in the child gate. GitHub Actions changes five error glyphs and three information glyphs and adds five annotations. The deferred root gate loses the already-run child from its scan scope, so it reports the same five files again. Each CI scope produces 23 lines, and ten child lines match the record. A synthetic root and child package run with Biome 2.6.11 reproduced eight extra and 36 missing lines.
@@ -32,7 +32,7 @@ Authority: The implementation request authorizes the fix and the two separate re
 
 ## Acceptance + steps
 
-- [x] Regression: A verified update migrates Biome configuration and formats tracked files in the update commit before the debt scan. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` checks the commit, debt and isolation from external configs and linked files in `setup.py`, `.hooks/update.py`, `.hooks/update_drops.py`, `.hooks/update_gates.py` and `.hooks/update_runner.py`.
+- [x] Regression: A verified update migrates Biome configuration and formats tracked files in the update commit before the debt scan. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` checks the commit, debt and isolation from external configs and linked files in `setup.py`, `.hooks/update.py`, `.hooks/update_drops.py`, `.hooks/update_gates.py` and `.hooks/update_runner.py`. The proof requires every generated formatter edit and its committed mode.
 - [x] The update stops with an exact recovery step when Biome cannot migrate or format its tracked tree. `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[migrate]` and `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt[format]` check that either refusal leaves the branch at its base with no new debt file.
 - [x] Regression: The CI judge accepts the same Biome debt that the local recorder derives from the same tree. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers GitHub Actions diagnostics with the root or child gate running first in `.hooks/debt.py`, `.hooks/debt_update.py` and `.hooks/gate_runner.py`.
 
@@ -44,7 +44,7 @@ Execution: One builder. Commit each focused failing test before production edits
 
 ## Risks + recovery
 
-Generate the migration in an isolated tree. If Biome refuses it, leave the existing update state upstream of the debt scan and print the exact step.
+Generate the migration in an isolated tree from the shipping base. If Biome refuses it, report the failed step and leave the debt scan pending. Older updaters compare text after translating line endings. If an update needs a line-ending-only edit, setup refuses with the affected paths and the base change needed to retry.
 
 ## ux_reference
 
@@ -53,11 +53,11 @@ N/A — this change has no screen or interaction design.
 ## Verification
 
 Result: Passed
-Evidence: Both regression tests failed before the fixes. The focused tests passed afterward. Real Biome 2.6.11 reproduced the reported counts on a synthetic tree. After the fix both CI scan orders accepted the local record. Biome 2.6.10 passed on the starting tree, and 2.6.11 passed after the update committed the new schema and format. Both config extensions passed.
-E2E: Passed — the update of an installed fixture committed the schema and formatted tracked source. The recorder folded its zero-debt result into that commit. The classifier returned `sole` and the CI-style judge passed.
+Evidence: Both regression tests failed before the fixes. Real Biome 2.6.11 reproduced the reported counts on a synthetic tree. The pinned CLI and the update agreed on both config extensions, a config without a schema, an explicit config path, a locked config dependency and a child that inherits its parent config. An explicit `root: true` in a nested config can make the native migrator add a duplicate key, which stops the update before debt recording. `tests/test_update_biome.py::test_biome_formats_nested_configs_in_their_native_scope` covers the package boundaries. The CI fixture exercises both scan orders, a root-only gate change and an `env` launcher.
+E2E: Passed — the update of an installed fixture committed the schema and formatted tracked source, including a line-ending-only change. The recorder folded its zero-debt result into that commit and CI accepted it. Removing a generated edit or changing its executable mode disqualified the branch as a sole update.
 Real service: N/A — the implementation uses the existing native tool provisioner and adds no service call.
 AI calls: N/A — the update and debt judge are deterministic.
-Retro: `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` covers the pin move and the paths Biome can otherwise write through its environment or a Git link. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers the record mismatch. The pinned type gate caught an unsupported keyword in the line-ending read. Use the pinned checker for focused proof. The plan check caught missing test references and commit order. Write the regression rows before adding the tests.
+Retro: `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` covers the pin move, the waiting marker and removal of a cleared record, complete replay of generated edits, and paths Biome could write through its environment or a Git link. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers the record mismatch. Use the pinned type checker for focused proof and write the regression rows before adding the tests.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.

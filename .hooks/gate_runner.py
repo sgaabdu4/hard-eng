@@ -142,7 +142,7 @@ def prepare_command(
         from project_setup import javascript_files
 
         configured = every_group(groups)
-        selected = biome_scope(ROOT, group, groups, configured)
+        selected = biome_scope(ROOT, group, gate, groups, configured)
         excluded = biome_children(ROOT, group, gate, selected, configured)
         files = javascript_files(directory, excluded)
         if not files:

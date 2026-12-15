@@ -247,45 +247,37 @@ def unrun(run: list[Group]) -> list[Group]:
 
 
 def biome_scope(
-    root: Path, group: Group, selected: list[Group] | None, configured: list[Group]
+    root: Path,
+    group: Group,
+    gate: Gate,
+    selected: list[Group] | None,
+    configured: list[Group],
 ) -> list[Group]:
-    from debt import LATE, RAN
+    from debt import LATE
     from project_files import keep
 
     selected = selected or []
-    if group["path"] != ".":
+    if group["path"] != "." or not LATE or LATE[0][0] != root:
         return selected
-    if LATE and LATE[0][0] == root:
-        base = LATE[0][1]
-        remaining = keep(
-            "freshness",
-            ("biome_update_scope", str(root), base),
-            lambda: update_run(root, configured, base),
-        )
-        return [*selected, *remaining]
-    if not AFTER_RUN:
-        return selected
-
-    return [
-        *selected,
-        *(
-            {**group, "checks": checks}
-            for group in configured
-            if (
-                checks := [
-                    gate
-                    for gate in group["checks"]
-                    if f"{group['path']}/{gate['name']}" in RAN
-                ]
-            )
-        ),
-    ]
+    base = LATE[0][1]
+    coverage = keep(
+        "freshness",
+        ("biome_update_scope", str(root), base),
+        lambda: update_run(root, configured, base),
+    )
+    return (
+        coverage
+        if any(g["path"] == "." and gate in g["checks"] for g in coverage)
+        else selected
+    )
 
 
 def biome_lines(lines: list[str], command: list[str]) -> list[str]:
-    if any(
-        part.startswith("--reporter") and part != "--reporter=default"
-        for part in command
+    from update_gates import biome_command
+
+    words = biome_command(command)
+    if not words or any(
+        part.startswith("--reporter") and part != "--reporter=default" for part in words
     ):
         return lines
     icons = {"i ": "ℹ ", "× ": "✖ "}
@@ -522,7 +514,7 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif not (actual is None and kind == "env") and not kept_and_started(
+        elif actual is not None and not kept_and_started(
             current, fresh, start, None if kind == "env" else hop
         ):
             problems.append(

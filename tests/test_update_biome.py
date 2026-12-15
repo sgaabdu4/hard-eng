@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 from typing import IO
+from unittest.mock import Mock
 
 import debt
 import pytest
@@ -63,9 +64,22 @@ def assert_complete_update_proof(root: Path, base: str) -> None:
             (root / path).chmod(0o644)
             git(root, "update-index", "--chmod=-x", path)
         assert git(root, "ls-files", "--stage", path).startswith(mode)
-        git(root, "commit", "--amend", "--no-edit", "--no-verify")
+        git(root, "commit", "--amend", "--no-edit")
         assert first_record_kind(root, base) == "other"
         git(root, "reset", "--hard", original)
+
+
+def tracked_biome_project(target: Path, config: dict[str, object]) -> str:
+    (target / "biome.json").write_text(json.dumps(config, indent=2) + "\n")
+    (target / "sample.ts").write_text("export const value={answer:42};\n")
+    (target / "sample.ts").chmod(0o755)
+    (target / "café.ts").write_bytes(b"export const value = { answer: 42 };\r\n")
+    (target / DEBT_FILE).write_text(
+        Record({"./format-lint": Counter({"old format finding": 1})}, {}).text()
+    )
+    with (target / ".gitignore").open("a") as ignored:
+        ignored.write("\ndraft.ts\n")
+    return commit(target, "project uses the old formatter")
 
 
 @pytest.mark.parametrize("stops", ["", "migrate", "format"])
@@ -83,7 +97,7 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
     new = f"{series}.{int(patch) + 1}"
     binary = fake_update_biome(runner.ROOT, old, new, monkeypatch)
     schema = f"https://biomejs.dev/schemas/{old}/schema.json"
-    config = {
+    config: dict[str, object] = {
         "$schema": schema,
         "files": {"includes": ["**", "!.hooks", "!.hard-eng", "!coverage"]},
     }
@@ -93,15 +107,7 @@ def test_an_update_migrates_and_formats_before_recording_biome_debt(
     outside_source.write_text("export const outside={answer:42};\n")
     (target / "linked.ts").symlink_to(outside_source)
     monkeypatch.setenv("BIOME_CONFIG_PATH", str(outside_config))
-    (target / "biome.json").write_text(json.dumps(config, indent=2) + "\n")
-    (target / "sample.ts").write_text("export const value={answer:42};\n")
-    (target / "sample.ts").chmod(0o755)
-    (target / "café.ts").write_bytes(b"export const value = { answer: 42 };\r\n")
-    old_debt = Record({"./format-lint": Counter({"old format finding": 1})}, {})
-    (target / DEBT_FILE).write_text(old_debt.text())
-    with (target / ".gitignore").open("a") as ignored:
-        ignored.write("\ndraft.ts\n")
-    base = commit(target, "project uses the old formatter")
+    base = tracked_biome_project(target, config)
     git(target, "branch", "-M", "main")
     git(target, "switch", "-qc", UPDATE_BRANCH)
     (target / "draft.ts").write_text("export const draft={answer:42};\n")
@@ -200,6 +206,40 @@ def fake_update_biome(
     )
     binary.chmod(0o755)
     return binary
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_biome_formats_nested_configs_in_their_native_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standalone: bool
+) -> None:
+    import tool_setup
+    import update_gates
+
+    files = {"biome.json", "root.ts", "app/biome.json", "app/child.ts"}
+    (tmp_path / "app").mkdir()
+    for name in files:
+        (tmp_path / name).write_text("{}\n")
+    (tmp_path / "app/biome.json").write_text(json.dumps({"root": standalone}))
+    seen = {}
+
+    def native(_command: list[str], directory: Path, paths: str | None = None) -> None:
+        seen[directory.relative_to(tmp_path)] = set((paths or "").split("\0")) - {""}
+
+    provision = Mock()
+    monkeypatch.setattr(tool_setup, "provision_batch", provision)
+    monkeypatch.setattr(update_gates, "run_formatter", native)
+    scopes, configs = update_gates.biome_scopes(
+        tmp_path, {"packages": [], "shared": []}, files
+    )
+    update_gates.run_biome_update(tmp_path, files, scopes, configs, "2.6.11")
+    provision.assert_called_once()
+    if standalone:
+        assert seen == {
+            Path("."): {"./biome.json", "./root.ts"},
+            Path("app"): {"./biome.json", "./child.ts"},
+        }
+    else:
+        assert seen == {Path("."): {f"./{name}" for name in files}}
 
 
 @pytest.mark.parametrize(

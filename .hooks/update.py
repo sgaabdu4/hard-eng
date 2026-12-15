@@ -32,7 +32,7 @@ from release_history import (
     recorded_revisions,
 )
 from submodules import update_submodules
-from update_gates import validate_gates
+from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -328,6 +328,7 @@ def update_plan(
     *,
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
+    formatted: dict[str, str] | None = None,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
     try:
         planned = subprocess.run(
@@ -342,7 +343,7 @@ def update_plan(
                 *(["--take-update"] if take_update else []),
             ],
             cwd=root,
-            env=hook_chain.plan_env(env, chained),
+            env={**(hook_chain.plan_env(env, chained) or os.environ), BYTE_PLAN: "1"},
             capture_output=True,
             text=True,
             timeout=60,
@@ -356,13 +357,21 @@ def update_plan(
         reason = refusal_reason(planned.stderr)
         raise ValueError(f"setup refused the update: {reason or 'no reason printed'}")
     plan = json.loads(planned.stdout)
+    modes = plan.get("formatted", {})
+    if formatted is not None:
+        formatted.update(modes)
     collect_replaced(plan, replaced)
     hook = hook_chain.planned_hook(root, plan)
     changes: dict[str, str | None] = {
         name: content
         for name, content in plan["files"].items()
         if not (root / name).is_file()
-        or (root / name).read_text() != content
+        or (
+            (root / name).read_bytes().decode("utf-8")
+            if name in modes
+            else (root / name).read_text()
+        )
+        != content
         or retired_parent(root, name)
     }
     skills = {path.name for path in (source / ".agents/skills").iterdir()}
@@ -953,32 +962,33 @@ def update_wrote(
     """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises; known: a proof that could not finish raises too."""
     from ci_setup import setup_written
     from local_edits import setup_may_write
-    from update_gates import formatter_pin_changed
 
     installed = {name for name in names if maybe_installed(name)}
     rest = names - installed
-    if not installed or (
-        whole
-        and not all(map(setup_may_write, rest))
-        and not formatter_pin_changed(root, base, names)
-    ):
+    moved = installed and whole and formatter_pin_changed(root, base, names)
+    if not installed or (whole and not moved and not all(map(setup_may_write, rest))):
         return set()
 
-    def setup_wrote() -> set[str]:
+    def setup_wrote() -> set[str] | None:
         try:
-            return setup_written(root, base, rest, shared_sources(*found))
+            sources = shared_sources(*found)
+            return (
+                setup_written(root, base, rest, sources, formatter=True)
+                if moved
+                else setup_written(root, base, rest, sources)
+            )
         except (ValueError, TypeError) as error:
             source_trees.tell_unproven(error)
-            return set()
+            return None
 
     try:
         if not source_trees.verified(found[0], verified_revision):
             raise ValueError(UNVERIFIED)
-        if whole and rest and setup_wrote() != rest:
+        if whole and (rest or moved) and setup_wrote() != rest:
             return set()
         if not release_installed(root, base, installed, *found):
             return set()
-        return names if whole or not rest else installed | setup_wrote()
+        return names if whole or not rest else installed | (setup_wrote() or set())
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if known or (whole and not isinstance(error, UNPROVEN)):
             raise
