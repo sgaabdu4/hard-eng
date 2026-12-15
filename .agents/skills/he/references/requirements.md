@@ -209,11 +209,11 @@ Test data and staging data cause no real send through an account that a producti
 
 An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, in the [steps](integrations.md#live-rows). Never change live rows with a script that clicks through a screen.
 
-No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
+CI checks direct Appwrite email sends with fresh message IDs in visible JavaScript and TypeScript scheduler and queue handlers. It looks for an awaited conditional guard before the send. In review, verify that the guard reads a stored count. Trace indirect sends and check production schedules and provider billing.
 
 Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
 
-Proof: guidance
+Proof: check
 
 ## HE-SLOWNESS-BUG
 

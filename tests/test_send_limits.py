@@ -1,0 +1,251 @@
+import json
+import subprocess
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from conftest import SOURCE, commit, configure, git
+from debt import stable_rules
+from gate_config import Group
+from hot_paths import RULES, rules_skipping
+from requirement_registry import RULE_PROOFS, registry_entries
+from tool_setup import command_uv_env, managed_command
+
+RULE = "send-limit-code-scheduled-js"
+APPWRITE = 'import { Client, ID, Messaging } from "node-appwrite";\nconst messaging = new Messaging(new Client());\n'
+SEND = 'await messaging.createEmail(ID.unique(), "Digest", "Ready");'
+CAP = 'if (await redis.incr("daily") > 5) return;\n'
+SCHEDULERS = {
+    "cron": 'Deno.cron("digest", "0 * * * *", async () => {\nBODY\n});\n',
+    "cron-options": 'Deno.cron("digest", "0 * * * *", {}, async () => {\nBODY\n});\n',
+    "cron-named": 'async function run() {\nBODY\n}\nDeno.cron("digest", "0 * * * *", run);\n',
+    "scheduled": "export default { async scheduled() {\nBODY\n} };\n",
+    "queue": "export default { async queue() {\nBODY\n} };\n",
+    "arrow": "export default { scheduled: async () => {\nBODY\n} };\n",
+    "named-worker": "const handlers = { async scheduled() {\nBODY\n} };\nexport default handlers;\n",
+    "wait-until": "async function run(event) {\nBODY\n}\nexport default { scheduled(event) { event.waitUntil(run(event)); } };\n",
+    "entrypoint": "export default class extends WorkerEntrypoint { async scheduled() {\nBODY\n} }\n",
+    "listener": 'addEventListener("queue", async () => {\nBODY\n});\n',
+    "self-listener": 'self.addEventListener("scheduled", async () => {\nBODY\n});\n',
+}
+NEAR_MISSES = {
+    "push": SCHEDULERS["cron"].replace(
+        "BODY", SEND.replace("createEmail", "createPush")
+    ),
+    "generic": SCHEDULERS["cron"].replace(
+        "BODY", 'await client.messages.create({ prompt: "Digest" });'
+    ),
+    "stable-id": SCHEDULERS["cron"].replace(
+        "BODY", SEND.replace("ID.unique()", "event.id")
+    ),
+    "interactive": "export default { async fetch() {\n"
+    + SEND
+    + "\n}, scheduled() {} };\n",
+    "config-only": "export async function run() {\n" + SEND + "\n}\n",
+    "indirect": SCHEDULERS["cron"].replace("BODY", 'await sendDigest("Ready");'),
+}
+SDK_BINDINGS = {
+    "appwrite": (APPWRITE.replace('"node-appwrite"', '"appwrite"'), SEND),
+    "npm": (
+        APPWRITE.replace('"node-appwrite"', '"npm:node-appwrite@18.0.0"'),
+        SEND,
+    ),
+    "url": (
+        APPWRITE.replace('"node-appwrite"', '"https://esm.sh/node-appwrite@18.0.0"'),
+        SEND,
+    ),
+    "require": (
+        APPWRITE.replace(
+            'import { Client, ID, Messaging } from "node-appwrite";',
+            'const { Client, ID, Messaging } = require("node-appwrite");',
+        ),
+        SEND,
+    ),
+    "namespace": (
+        'import * as sdk from "node-appwrite";\nconst messaging = new sdk.Messaging(new sdk.Client());\n',
+        SEND.replace("ID.unique()", "sdk.ID.unique()"),
+    ),
+    "id-alias": (
+        APPWRITE.replace("{ Client, ID,", "{ Client, ID as MessageID,"),
+        SEND.replace("ID.unique()", "MessageID.unique()"),
+    ),
+    "object-shorthand": (
+        APPWRITE,
+        'const messageId = ID.unique();\nawait messaging.createEmail({ messageId, subject: "Digest", content: "Ready" });',
+    ),
+}
+UNCAPPED = {
+    "read-without-guard": "const count = await store.read();\n" + SEND,
+    "read-after-send": SEND + "\nif (await store.read() > 5) return;",
+    "in-memory-guard": 'if (cache.get("daily") > 5) return;\n' + SEND,
+}
+
+
+def send_limit_report(root: Path) -> Path:
+    expected: set[tuple[str, int]] = set()
+
+    def source(file: Path, content: str, flagged: bool) -> None:
+        file.write_text(content)
+        if flagged:
+            expected.add(
+                (
+                    file.name,
+                    next(
+                        line
+                        for line, text in enumerate(content.splitlines(), 1)
+                        if "messaging.createEmail" in text
+                    ),
+                )
+            )
+
+    for suffix in ("js", "ts"):
+        forms = dict(SCHEDULERS)
+        if suffix == "ts":
+            forms["satisfies"] = SCHEDULERS["scheduled"].replace(
+                "};", "} satisfies ExportedHandler<Env>;"
+            )
+        for name, scheduler in forms.items():
+            for label, guard in (("uncapped", ""), ("capped", CAP)):
+                file = root / f"{name}-{label}.{suffix}"
+                content = APPWRITE + scheduler.replace("BODY", guard + SEND)
+                source(file, content, not guard)
+        for name, (binding, send) in SDK_BINDINGS.items():
+            source(
+                root / f"{name}.{suffix}",
+                binding + forms["cron"].replace("BODY", send),
+                True,
+            )
+        for name, body in UNCAPPED.items():
+            source(
+                root / f"{name}.{suffix}",
+                APPWRITE + forms["cron"].replace("BODY", body),
+                True,
+            )
+        for name, scheduler in NEAR_MISSES.items():
+            source(root / f"{name}.{suffix}", APPWRITE + scheduler, False)
+    uncapped = APPWRITE + SCHEDULERS["cron"].replace("BODY", SEND)
+    for folder in ("tests", "dist"):
+        (root / folder).mkdir()
+        source(root / folder / "jobs.ts", uncapped, False)
+    report = root / "send-limit.json"
+    pack = rules_skipping([], root, rule_file=RULES.with_name("send-limit.yaml"))
+    command = managed_command(
+        [
+            "semgrep",
+            "scan",
+            "--config",
+            pack,
+            "--error",
+            "--json",
+            "--metrics=off",
+            "--disable-version-check",
+            "--output",
+            str(report),
+            ".",
+        ],
+        root,
+    )
+    run = subprocess.run(
+        command,
+        cwd=root,
+        env=command_uv_env(command),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert run.returncode == 1, run.stdout + run.stderr
+    evidence = json.loads(report.read_text())
+    assert not evidence["errors"]
+    assert {stable_rules(result["check_id"]) for result in evidence["results"]} == {
+        f"agents.skills.he.semgrep.{RULE}"
+    }
+    assert {
+        (result["path"], result["start"]["line"]) for result in evidence["results"]
+    } == expected
+    return report
+
+
+def test_send_limit_is_a_registered_check() -> None:
+    """HE-SEND-LIMIT: the requirement owns the native scanner proof."""
+    entries, errors = registry_entries(SOURCE)
+    assert not errors
+    assert entries["HE-SEND-LIMIT"][0] == "check"
+    assert RULE_PROOFS["HE-SEND-LIMIT"] == (
+        ".hooks/scan_findings.py::semgrep_findings",
+        "tests/test_rule_proofs.py::uncapped_send",
+    )
+
+
+@pytest.mark.parametrize("ci", ["GITHUB_ACTIONS", "GITLAB_CI"])
+@pytest.mark.parametrize(
+    ("source", "content", "expected"),
+    [("scheduler.ts", "export {}\n", 1), ("scheduler.py", "value = 1\n", 0)],
+)
+def test_only_ci_adds_the_send_limit_rule_to_the_security_scan(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ci: str,
+    source: str,
+    content: str,
+    expected: int,
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITLAB_CI", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(runner, "judge_settings", lambda *_: None)
+    monkeypatch.setattr(runner, "provision_tools", lambda *_: None)
+    configure(
+        tmp_path,
+        [
+            {
+                "name": "security",
+                "role": "security",
+                "command": ["semgrep", "scan", "."],
+            },
+        ],
+    )
+    (tmp_path / source).write_text(content)
+    git(tmp_path, "config", "user.name", "Send Limit Fixture")
+    git(tmp_path, "config", "user.email", "fixture@example.invalid")
+    commit(tmp_path, "configure security")
+    selected: list[tuple[int, list[Path]]] = []
+
+    def run(
+        groups: list[Group],
+        timeout: float,
+        _related: str | None,
+    ) -> bool:
+        [(group, gate)] = [
+            (group, gate) for group in groups for gate in group["checks"]
+        ]
+        command = runner.prepare_command(group, gate, timeout, groups)
+        configs = [
+            tmp_path / command[index + 1]
+            for index, word in enumerate(command)
+            if word == "--config"
+        ]
+        selected.append(
+            (
+                command.count("scan"),
+                [path for path in configs if RULE in path.read_text()],
+            )
+        )
+        return False
+
+    monkeypatch.setattr(runner, "run_gates", run)
+    assert runner.check(full=True, verify_plan=False) == 0
+    assert selected[-1] == (1, [])
+    monkeypatch.setenv(ci, "true")
+    assert runner.check(full=True, verify_plan=False) == 0
+    invocations, configs = selected[-1]
+    assert invocations == 1
+    assert len(configs) == expected
+    monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(tmp_path))
+    assert runner.check(full=True, verify_plan=False) == 0
+    assert selected[-1] == (1, [])
+    monkeypatch.delenv(ci)
+    monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
+    assert runner.check(full=True, verify_plan=False) == 0
+    assert selected[-1] == (1, [])

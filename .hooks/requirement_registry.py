@@ -48,6 +48,10 @@ CALL_TEST_SUFFIXES = frozenset(
 NO_CHECK = "No check because:"
 EXAMPLE = "Example:"
 RULE_PROOFS = {
+    "HE-SEND-LIMIT": (
+        ".hooks/scan_findings.py::semgrep_findings",
+        "tests/test_rule_proofs.py::uncapped_send",
+    ),
     "HE-REQUIREMENT-REGISTRY": (
         ".hooks/requirement_registry.py::validate_requirements",
         "tests/test_rule_proofs.py::registry_without_test",

@@ -19,11 +19,51 @@ from gate_config import (
     DEBT_FILE,
     SOURCE_FILE,
     WAITING_HEAD,
+    Gate,
     Group,
 )
 from project_files import git_file
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+
+
+def enable_adoption_send_limits(root: Path) -> None:
+    from generated_marks import pre_push_snapshot
+    from hot_paths import CI_SEND_LIMIT
+    from project_files import KEPT
+
+    if "references" in KEPT and not pre_push_snapshot(root):
+        KEPT["references"][CI_SEND_LIMIT] = True
+
+
+def unscanned_send_limits(lines: Counter[str]) -> Counter[str]:
+    from hot_paths import CI_SEND_LIMIT
+    from project_files import KEPT
+
+    if CI_SEND_LIMIT in KEPT.get("references", {}):
+        return Counter()
+    return Counter(
+        {
+            line: count
+            for line, count in lines.items()
+            if ".skills.he.semgrep.send-limit-code-scheduled-js " in line
+        }
+    )
+
+
+def fixed_gate_problem(
+    root: Path, group: Group, gate: Gate, key: str, fixed: Counter[str]
+) -> bool:
+    from debt import judge_keeps_gate
+    from debt_change import fixed_line_problem
+
+    if gate.get("role") == "security":
+        fixed = fixed - unscanned_send_limits(fixed)
+    return (
+        bool(fixed)
+        and not judge_keeps_gate(root, key)
+        and fixed_line_problem(root, group, gate, fixed)
+    )
 
 
 def marked_update(root: Path, base: str) -> str | None:
@@ -419,6 +459,9 @@ def judge_update(
         fresh.gates = kept | {
             k: current.gates[k] for k in trusted & current.gates.keys()
         }
+        for key in (mine - trusted) & current.gates.keys():
+            if unseen := unscanned_send_limits(current.gates[key]):
+                fresh.gates[key] = fresh.gates.get(key, Counter()) | unseen
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
         extra = (flat(current) - flat(fresh)).total()

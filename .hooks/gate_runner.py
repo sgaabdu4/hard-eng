@@ -29,7 +29,7 @@ from dart_boundaries import (
 from debt import AFTER_RUN, OUTPUTS, conflicted, judge_later, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
-from generated_marks import generated_sources
+from generated_marks import generated_sources, pre_push_snapshot
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
 from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
@@ -683,7 +683,10 @@ def check(
     from reports import quick_groups
 
     try:
-        require_ci_base(base, ROOT)
+        if require_ci_base(base, ROOT) and not quick and not pre_push_snapshot(ROOT):
+            from hot_paths import CI_SEND_LIMIT
+
+            KEPT["references"][CI_SEND_LIMIT] = True
         base = push_base(ROOT, base)
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")

@@ -1,28 +1,28 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Complete
+Status: Ready
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
 
-HE-SEND-LIMIT stays guidance. Loading the proposed Appwrite email rule in the ordinary security scan added 790,985 pre-push calls against 111 calls of control noise. The CI-only placement still added 52 Stop calls against four calls of noise. The guidance remains review-only, including whether code runs unattended in production and which requests a provider bills.
+Promote HE-SEND-LIMIT to a check for direct Appwrite email sends in visible scheduled and queue handlers. Use the existing CI security scan. Keep indirect sends, deployment schedules, and provider billing under review.
 Journeys: N/A — the evaluation scanned source files and delivered no messages.
 
 ## Sources + coverage
 
 Sources: [Parent plan](../PLAN.md) and [send-limit ticket](../wayfinder/send-limit-check.md), both read in full.
-Reviewer: A second reader found 14 gaps in the Draft. The coordinator used those findings to set the timing limits and expand the scratch candidate's coverage, then ruled that the call increase ends the detector work.
+Reviewer: A second reader found 14 gaps in the Draft. The coordinator used them to set the timing limits and expand the candidate coverage. The coordinator later reopened the slice to repair the registry overhead while keeping the accepted detector.
 Deliverables: None
 
-- Visible scheduler and queue handlers: In scope — Compare the direct Appwrite email candidate with base through the existing Semgrep invocation
+- Visible scheduler and queue handlers: In scope — Report uncapped direct Appwrite email in visible schedulers and queue handlers
 - Deployment, provider, and indirect sends: In scope — Record the installed-tree finding counts and the forms left to review
-- Registry, gate-debt, and update rollout: In scope — Close with the step plan alone in the branch delta
+- Registry, gate-debt, and update rollout: In scope — Limit installed proof analysis to project requirements
 
 The scheduler-in-code draft found 0 true and 0 false findings in 26 installed trees. Precision is unmeasured. This pattern would guard future code.
 
 | Draft pattern | True | False | Disposition |
 | --- | ---: | ---: | --- |
-| Scheduler in code, including `Deno.cron`, scheduled and queue listeners, and Workers scheduled and queue methods | 0 | 0 | Keep as guidance. The direct Appwrite email candidate exceeded the pre-push call limit. |
+| Scheduler in code, including `Deno.cron`, scheduled and queue listeners, and Workers scheduled and queue methods | 0 | 0 | Check the direct Appwrite email subset in CI. |
 | Appwrite `createPush` with `ID.unique()` | 0 | 3 | Decline. Two caps were in callers. One send was reached only by a person-started command. |
 | Appwrite `createEmail` with `ID.unique()` in a config-linked handler | 1 | 0 | Keep as guidance. The true hit required a cross-repository join. |
 | Generic `messages.create` as SMS | 0 | 1 | Decline. It matched a billed LLM call with a stored attempt cap. |
@@ -32,50 +32,53 @@ The ticket found indirect sends in two installed projects and attributed no draf
 
 ## Repository context
 
-Owners: [prepare_command](../../../.hooks/gate_runner.py) invokes [semgrep_options](../../../.hooks/hot_paths.py) for the security gate. That path explicitly loads and rewrites the performance pack. The final trial appended a rule requiring the literal `createEmail` and used that same invocation. [scan_findings](../../../.hooks/scan_findings.py) would report the file, line, rule ID, and diagnostic. [requirement_registry](../../../.hooks/requirement_registry.py) reads `Proof:` lines and requires a registered proof for a checked HE rule.
-Same cause: N/A — this slice evaluated a proposed check and closed it at the existing speed limit.
-Single source: [requirements.md](../../../.agents/skills/he/references/requirements.md#he-send-limit) owns HE-SEND-LIMIT. The existing registry and Semgrep packs contain no checked HE-SEND-LIMIT rule.
+Owners: [prepare_command](../../../.hooks/gate_runner.py) invokes [semgrep_options](../../../.hooks/hot_paths.py) for the security gate. That path loads the candidate alongside the performance pack and uses the same generated-file rewrite. [scan_findings](../../../.hooks/scan_findings.py) reports the file, line, rule ID, and diagnostic. [requirement_registry](../../../.hooks/requirement_registry.py) reads `Proof:` lines and requires a registered proof for a checked HE rule.
+Same cause: Both proof passes classified every installed reference as a possible test. The registry now removes Hard Eng references from installed proof analysis after the independent reference validation. The public test lookup still handles every registered requirement.
+Single source: [requirements.md](../../../.agents/skills/he/references/requirements.md#he-send-limit) owns HE-SEND-LIMIT. [send-limit.yaml](../../../.agents/skills/he/semgrep/send-limit.yaml) owns matching and the diagnostic.
 
-For a future check, [scaffold_files](../../../.hooks/update.py) would ship the pack and [changed_gate_keys](../../../.hooks/update_gates.py) would mark security as affected. [update-pr](../../../.hooks/update_pr.py) runs the candidate release's `adopt --update` before publishing. [debt](../../../.hooks/debt.py) records findings by rule ID, path, and source text. [debt_update](../../../.hooks/debt_update.py) rescans to verify the recorded debt. Under HE-DEBT-SHRINK-ONLY, existing findings become debt during adoption, fixes shrink the record, and a new finding beyond that record fails. An invalid scan still fails on its own.
+[scaffold_files](../../../.hooks/update.py) includes the pack in the release and [changed_gate_keys](../../../.hooks/update_gates.py) marks security as affected. [update-pr](../../../.hooks/update_pr.py) runs the candidate release's `adopt --update` before publishing. Explicit debt adoption measures the rule and records old findings. Local check and pre-push leave that debt to CI. [debt_update](../../../.hooks/debt_update.py) rescans in CI to verify the record. Under HE-DEBT-SHRINK-ONLY, existing findings become debt during adoption, fixes shrink the record, and a new finding beyond that record fails.
 
 ## Decisions + authorization
 
-Blockers: None. The coordinator decided to close the slice with measured evidence and owns the parent update.
-Authority: The coordinator authorized trials of the combined rule and the CI-only placement. Shipping required acceptable hook counts and CPU, plus acceptable CI timing for the CI-only placement. The failed Stop count settles the decision.
+Blockers: None. The coordinator owns the parent update and will provide the target before any push.
+Authority: The coordinator reopened the slice and authorized fixing the registry overhead at its owner. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
 
 ## Acceptance + steps
 
-- [x] Logic: Compare the direct Appwrite email candidate with base through the existing Semgrep invocation in the standard pre-push case that reaches security. Record the counts and CPU. Apply the agreed call limit and retain send-limit guidance when the candidate exceeds it. → N/A — measured by the native `hook_work.py` comparison below.
+- [x] Logic: Compare the rejected shared placement with base through the existing Semgrep invocation in the standard pre-push case. Record counts and CPU. → N/A — measured by the native `hook_work.py` comparison below.
 - [x] Logic: Record two forced cold scans per side on Hard Eng and three installed trees. Keep the four target sets, timing spread, and findings comparable. → N/A — matched full-tree security scans below.
-- [x] Logic: Measure the CI-only placement through every hook entry and two forced security-gate runs per side in CI mode. Read each raw hook ending and account for scanner retries when interpreting the timing. → N/A — hook comparison and CI samples below.
-- [x] Logic: Record the installed-tree finding counts and the forms left to review. List the protections covered by the retired red tests. Close with the step plan alone in the branch delta. → N/A — the ticket, original failing assertions, and final Git delta provide the proof.
+- [x] Logic: Record the installed-tree finding counts and the forms left to review. → N/A — the installed-tree ticket and recorded counts give the review evidence.
+- [x] Logic: Limit installed proof analysis to project requirements and keep validating every referenced ID. → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`.
+- [ ] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
+- [ ] Logic: Select the rule in the existing CI security scan, preserve update debt, and leave local hooks free of the rule. → `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan` and `tests/test_debt.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
+- [ ] Logic: Measure every hook entry after the registry repair. Run two clean forced security scans per side in CI mode and record any retries. → N/A — native hook and CI timing evidence.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: The scoped Draft check at the rebased parent passed both file and commit secret scans. The parent delta since develop contained documentation only, so no package check applied. The earlier full Draft check timed out at 1,800 s with pytest at 88%. Secrets-history flagged a fixture key on a ref outside that branch point's history. Its security gate passed in 13.595 s using the warm slice 7 cache, with 890 saved passes and seven scanned targets. Seven performance tests and four focused starting cases passed. The full check remained incomplete.
-Execution: The coordinator authorized scratch timing before hook work. The earlier extra-config trial breached the scan spread. The combined rule then failed the pre-push call limit. The CI-only trial used the same scanner invocation and kept the pack out of local checks. Its Stop count still exceeded the limit. Both candidates and their tests were removed from the final delta.
+Execution: The original trials measured the extra-config, combined, and CI-only placements. A per-function profile reproduced the 52-call Stop increase in the CI-only trial. The registry repair has its own red-first commit. The accepted rule was restored without changes to its patterns.
 
 ## Risks + recovery
 
-- Zero findings across the installed trees leave the precision of any future detector unmeasured. Start from a real use and measure against the installed baseline again.
+- Zero findings across the installed trees leave precision unmeasured. The rule guards code added after that sample.
 - The cold scan had substantial run-to-run variation. Installed 1 exceeded its base-only CPU spread. The pre-push call count gives the decisive comparison.
-- Identical send lines in one file can share a debt fingerprint. The existing format represents those lines as a count if a future check is adopted.
+- Identical send lines in one file can share a debt fingerprint. The existing format represents those lines as a count.
 
 ## ux_reference
 
-N/A — this evaluation has no screen or user-facing diagnostic change.
+N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Passed
-Evidence: The pinned Semgrep 1.187.0 scratch candidate found the exact 25 expected locations across 25 synthetic inputs with zero scan errors. The native timing comparison rejected the candidate under the agreed call threshold. The accepted result is retention of the existing guidance.
+Result: Pending
+Evidence: The pinned Semgrep 1.187.0 scratch candidate found the exact 25 expected locations across 25 synthetic inputs with zero scan errors. The installed-proof test failed on both red cases and passed after the registry repair. Final hook and CI timings are pending.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
-Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation and require native hook counts before wiring a rule. The combined and CI-only candidates breached hook call limits → keep guidance and retain the counts. The session summary missed the refused gate configuration → read the raw endings when judging the comparison.
+Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending.
 Delivery target: PR
-Delivery: Local evidence for the coordinator's parent update. A standalone implementation PR is unnecessary.
+Delivery: Pending the coordinator's parent target.
 
 ### Scan and hook measurements
 
@@ -109,7 +112,7 @@ The merged `hook_work.py` compared rules-only base and head in its standard loca
 
 The tool's CPU verdict was inside the control band. Head added 790,985 calls against 111 calls of noise, so the count verdict failed.
 
-### CI-only follow-up
+### Rejected CI-only trial
 
 The candidate ran in the existing Semgrep pass in CI with the literal `createEmail` required for every match. The GitHub and GitLab tests proved the rule stayed out of local full checks and pre-push snapshots, and that the CI path skipped the pack on a Python-only tree. The focused test run passed 42 cases. The first placement added 130 Stop calls against eight calls of noise. Passing the CI mode through the runner reduced the measured increase to 52 calls against four calls of noise.
 
@@ -156,3 +159,22 @@ The retired CI-only selection test protected the local exclusion, pre-push exclu
 | `test_the_security_gate_reports_only_unbounded_unattended_email[near-misses]` | 80 | Require a finding from the positive control alongside clean out-of-scope sends. |
 | `test_a_send_limit_finding_can_be_recorded_as_gate_debt` | 92 | Record an emitted Semgrep finding as gate debt. |
 | `test_send_limit_has_a_registered_check` | 98 | Require a checked registry entry for HE-SEND-LIMIT. |
+
+### Stop profile and owner repair
+
+The per-function profile reproduced 941,454 calls on base and control and 941,506 on the rejected CI-only placement. The only added requirement reference was the diagnostic in `send-limit.yaml`. It was validated once and classified as a possible test twice, once during covering-test discovery and once during enforcing-source discovery. Path construction and test classification added 50 calls. Registry functions added seven calls. CI setup saved five environment lookup calls.
+
+| File | Function | Call change including built-ins called by that function |
+| --- | --- | ---: |
+| `.hooks/requirement_registry.py` | `requirement_references` | +2 |
+| `.hooks/requirement_registry.py` | `validate_requirements` | +2 |
+| `.hooks/requirement_registry.py` | `_covering_test_cached` | +1 |
+| `.hooks/requirement_registry.py` | `unproven_requirements` | +2 |
+| `.hooks/plans.py` | `_is_test` | +4 |
+| `.hooks/plans.py` | `is_test_name` | +8 |
+| Python `pathlib/__init__.py` | `PurePath.__init__`, `__new__`, `_parse_path`, `_raw_path`, `_tail` | +10, +4, +8, +4, +4 |
+| Python `pathlib/__init__.py` | `PurePath.drive`, `name`, `parts`, `root` | +2 each |
+| Python `_collections_abc` | `Mapping.get` | −1 |
+| Python `os` | `_Environ.__getitem__`, environment encoder | −1, −3 |
+
+The registry repair keeps the reference scan and copied-definition check. Installed projects only analyze their own requirement references for test coverage and enforcement. The red test captured unnecessary classification in an installed project with only Hard Eng rules and in a mixed project. The repaired run kept the mixed project test and rejected an unknown diagnostic reference.
