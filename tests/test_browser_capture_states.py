@@ -98,8 +98,9 @@ def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
     assert "--name works only with a url" in capsys.readouterr().err
 
 
-def test_replay_routes_remain_distinct_after_the_page_strips_its_filter(
-    tmp_path: Path, site: str, browser: ModuleType
+@pytest.mark.parametrize("click", [False, True])
+def test_positional_findings_keep_the_replay_route_after_the_page_strips_its_filter(
+    tmp_path: Path, site: str, browser: ModuleType, click: bool
 ) -> None:
     from ui_proof import unrecorded
     from ui_regress import _same_screen
@@ -110,6 +111,7 @@ def test_replay_routes_remain_distinct_after_the_page_strips_its_filter(
         (
             "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
             "<script>const orderFilter=new URLSearchParams(location.search).get('filter');"
+            "document.addEventListener('DOMContentLoaded',()=>{document.querySelector('h3').textContent=orderFilter});"
             "history.replaceState(null,'','/orders.html')</script>"
             "<button id=show onclick=\"document.querySelector('h3').textContent=orderFilter\">Details</button>"
             "<section class=card><h2>Orders</h2><div class=card><h3 id=late>Details</h3></div></section>"
@@ -122,7 +124,7 @@ def test_replay_routes_remain_distinct_after_the_page_strips_its_filter(
                 {
                     "name": name,
                     "url": f"{site}/orders.html?filter={name}",
-                    "steps": [["click", "#show"]],
+                    "steps": [["click", "#show"]] if click else [],
                 }
                 for name in ("archived", "current")
             ]
@@ -136,10 +138,10 @@ def test_replay_routes_remain_distinct_after_the_page_strips_its_filter(
     )
     assert base["route"] == head["route"] == "/orders.html"
     assert base["replay"]["steps"] == head["replay"]["steps"]
-    assert not _same_screen(base, head)
-    assert [
-        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
-    ] == ["current"]
+    assert _same_screen(base, head)
+    nested = [item for item in head["findings"] if item["rule"] == "nested-card"]
+    assert {item["at"] for item in nested} == {"current"}
+    assert unrecorded(head, base) == nested
 
 
 @pytest.mark.parametrize(
@@ -341,6 +343,22 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     assert "browser measure" not in guide
     measured_guide = _base_steps("a" * 40, "dialog", shared)
     assert "browser measure" in measured_guide
+
+
+def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    base, head = (
+        {
+            "route": "/",
+            "steps": ["click"],
+            "replay": {"url": url, "steps": [["click", "#show"]]},
+            "findings": [finding],
+        }
+        for url in ("http://localhost:3000", "http://localhost:3000/")
+    )
+    assert unrecorded(head, base) == []
 
 
 def test_each_tool_step_runs_in_its_own_process_group(

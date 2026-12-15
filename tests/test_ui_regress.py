@@ -523,9 +523,18 @@ def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
     assert problem(root) == ""
 
 
-@pytest.mark.parametrize("has_base", [False, True])
+@pytest.mark.parametrize(
+    "proof",
+    [
+        "base-missing",
+        "base-present",
+        "unchanged",
+        "unchanged-before",
+        "unchanged-after",
+    ],
+)
 def test_manual_structural_findings_get_matching_state_capture_steps(
-    tmp_path: Path, has_base: bool
+    tmp_path: Path, proof: str
 ) -> None:
     from ui_regress import old_finder
 
@@ -534,7 +543,7 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
     findings: list[dict[str, object]] = [
         {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
     ]
-    if has_base:
+    if proof != "base-missing":
         captures(
             root,
             "after-base",
@@ -545,8 +554,28 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
         )
     captures(root, "after", every(WHOLE), findings=findings, steps=["click"])
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
-    message = old_finder(root, root, lambda: base)(record)
-    assert message and "both" in message and "browser capture --states" in message
+    if proof.startswith("unchanged"):
+        from ui_proof import _unchanged_findings_problem
+
+        before = json.loads(
+            (root / ".hard-eng/browser/after-base-390.json").read_text()
+        )
+        replay = {
+            "url": "http://localhost:3000/account",
+            "steps": [["click", "#archive"]],
+        }
+        if proof == "unchanged-before":
+            before["replay"] = replay
+        if proof == "unchanged-after":
+            record["replay"] = replay
+        message = _unchanged_findings_problem(before, record, 390)
+    else:
+        message = old_finder(root, root, lambda: base)(record)
+    assert (
+        message
+        and "both" in message
+        and "browser capture --states <file> --session" in message
+    )
 
 
 def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> None:

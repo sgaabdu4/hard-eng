@@ -64,8 +64,7 @@ def findings_not_in_base(
 ) -> list[dict[str, object]]:
     before = comparable_findings(base, record)
     after = cast(list[dict[str, object]], record.get("findings") or [])
-    state = _state_key(record)
-    same_position_state = state == _state_key(base) and _supports_position_match(state)
+    same_position_state = not _has_position(after) or _same_position_state(base, record)
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
     positioned.intersection_update(
         _finding_scope(item) for item in after if item.get("element_path")
@@ -205,20 +204,62 @@ def _state_key(record: Mapping[str, object]) -> tuple[object, ...]:
     if isinstance(replay, dict) and (
         steps := replay.get("steps_hash") or replay.get("steps")
     ):
-        from urllib.parse import urlsplit
-
-        url = replay.get("url")
-        start = (
-            urlsplit(url)._replace(scheme="", netloc="").geturl()
-            if isinstance(url, str)
-            else None
-        )
-        return ("hash" if replay.get("steps_hash") else "steps", steps, start)
+        return ("hash" if replay.get("steps_hash") else "steps", steps)
     return ("measured",) if record.get("steps") else ("plain",)
 
 
-def _supports_position_match(state: tuple[object, ...]) -> bool:
-    return state[0] != "measured" and state[-1] is not None
+def _replay_route(record: Mapping[str, object]) -> str | None:
+    from urllib.parse import urlsplit
+
+    replay = record.get("replay")
+    url = replay.get("url") if isinstance(replay, dict) else None
+    if not isinstance(url, str):
+        return None
+    parts = urlsplit(url)
+    return parts._replace(scheme="", netloc="", path=parts.path or "/").geturl()
+
+
+def _same_position_state(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    state = _state_key(head)
+    if state[0] == "measured" or state != _state_key(base):
+        return False
+    before, after = _replay_route(base), _replay_route(head)
+    if state[0] == "plain":
+        if before is None and after is None:
+            return True
+        return (before if before is not None else base.get("route")) == (
+            after if after is not None else head.get("route")
+        )
+    return before is not None and before == after
+
+
+def _has_position(findings: Sequence[Mapping[str, object]]) -> bool:
+    return any(item.get("element_path") for item in findings)
+
+
+def position_replay_recovery(
+    record: Mapping[str, object],
+    findings: Sequence[Mapping[str, object]],
+    *,
+    base: Mapping[str, object] | None = None,
+) -> str:
+    if not _has_position(findings):
+        return ""
+    for capture in (record, base):
+        if capture is None:
+            continue
+        state = _state_key(capture)
+        if state[0] != "plain" and (
+            state[0] == "measured" or _replay_route(capture) is None
+        ):
+            return (
+                "If the base has the same structural findings, recapture both revisions with "
+                "`python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` using the same starting route and steps. "
+                "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
+            )
+    return ""
 
 
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
@@ -229,9 +270,8 @@ def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool
 
 
 def same_finding_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
-    return _same_screen(base, head) or not any(
-        item.get("element_path")
-        for item in cast(list[dict[str, object]], head.get("findings") or [])
+    return _same_screen(base, head) or not _has_position(
+        cast(list[dict[str, object]], head.get("findings") or [])
     )
 
 
@@ -274,13 +314,17 @@ def _mock_set(
 def _base_record(
     root: Path, base: str, stem: str, head: Mapping[str, object], items: Records
 ) -> dict[str, object] | None:
-    """The base capture of the head's screen, preferring a compatible cover rule, then the matching name, then recency."""
+    """The base capture of the head's screen, ordered by cover and position compatibility, capture name, then recency."""
     from capture_fresh import capture_current
     from ui_proof import _stem
 
+    positioned = _has_position(
+        cast(list[dict[str, object]], head.get("findings") or [])
+    )
     found = [
         (
             same_cover_rule(record, head),
+            not positioned or _same_position_state(record, head),
             _stem(record) == f"{stem}-base",
             path.stat().st_mtime_ns,
             record,
@@ -288,7 +332,7 @@ def _base_record(
         for path, record in items
         if _same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:3])[3] if found else None
+    return max(found, key=lambda item: item[:4])[4] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
@@ -319,15 +363,10 @@ def old_finder(
 
         if not (base := point()):
             return fix
-        if not _supports_position_match(_state_key(record)) and any(
-            item.get("element_path")
-            for item in cast(list[dict[str, object]], record.get("findings") or [])
+        if recovery := position_replay_recovery(
+            record, cast(list[dict[str, object]], record.get("findings") or [])
         ):
-            return (
-                "If the base has the same structural findings, recapture both revisions with "
-                "`python3 .hooks/hard-eng.py browser capture --states <file>` using the same starting route and steps. "
-                "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
-            )
+            return recovery
         items = browser_record_files(evidence)
         held = keep(
             "records",
