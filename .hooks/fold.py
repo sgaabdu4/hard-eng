@@ -131,16 +131,13 @@ def _rules(root: Path, point: str, changes: list[Change]) -> Rules:
 
 def _join(changes: list[Change], limit: int, rules: Rules) -> list[Group]:
     from update_pr import RECORD_SUBJECT, generated
-    from update_runner import UPDATE_SUBJECT
 
     groups: list[Group] = []
     for index, change in enumerate(changes):
         plans = sum(rules.plan(name) for name in change.files)
         plan_only = 0 < plans == len(change.files)
         update = (
-            generated(change.subject, change.files)
-            or change.subject.startswith(UPDATE_SUBJECT)
-            or change.subject == RECORD_SUBJECT
+            generated(change.subject, change.files) or change.subject == RECORD_SUBJECT
         )
         alone = change.sha in rules.barriers or 0 < plans < len(change.files) or update
         if (
