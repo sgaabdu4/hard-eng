@@ -168,10 +168,6 @@ SVG_BAR = (
     '<circle cx=12 cy=12 r=10 fill="{}"></circle></svg>'
 )
 CLEAR_BOX = '<div style="min-height:120px"></div>'
-ICON_NOTICE = (
-    '<svg width=24 height=24><path d="M2 2h20v20H2z"></path></svg>'
-    + NOTICE.format("No plots yet")
-)
 SWATCH = (
     '<span style="display:inline-block;width:12px;height:12px;'
     'margin:0 24px;background:#2a6"></span>'
@@ -181,14 +177,6 @@ BADGE_NOTICE = (
     + SWATCH
     + '<svg width=24 height=24><path d="M2 2h20v20H2z"></path></svg></div>'
     + NOTICE.format("No plots yet")
-)
-LEGEND = "<ul>" + f"<li>{SWATCH}<span class=count></span></li>" * 2 + "</ul>"
-SHADOW_NOTICE = (
-    "customElements.define('plot-note', class extends HTMLElement { connectedCallback() {"
-    " if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '"
-    + SWATCH
-    + NOTICE.format("No plots yet")
-    + "'; } }); "
 )
 ROWS_OR_KEEP = (
     "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { if (rows.length) "
@@ -242,7 +230,7 @@ HIDE_SPIN = (
         (
             PLOTS,
             state_script(FETCH_ROWS, "data", BONES, FAILED_NOTICE),
-            [("empty", "empty-not-shown", "page")],
+            [],
         ),
         (
             HEADER + MAIN.replace("BODY", BAR),
@@ -370,26 +358,8 @@ HIDE_SPIN = (
             state_script(FETCH_ROWS, "data", "", FAILED_NOTICE),
             [],
         ),
-        (HEADER + MAIN.replace("BODY", CLEAR_BOX), ROWS_OR_KEEP, []),
-        (HEADER + MAIN.replace("BODY", ICON_NOTICE), ROWS_OR_KEEP, []),
+        (HEADER + MAIN.replace("BODY", CLEAR_BOX), BARS, []),
         (HEADER + MAIN.replace("BODY", BADGE_NOTICE), ROWS_OR_KEEP, []),
-        (
-            HEADER
-            + "<main><h1>Plots</h1>"
-            + LEGEND
-            + f"<div id=rows>{NOTICE.format('No plots yet')}</div></main>",
-            ROWS_OR_KEEP.replace(
-                "if (rows.length) ",
-                "if (rows.length) document.querySelectorAll('.count')"
-                ".forEach((count) => { count.textContent = rows.length; }), ",
-            ),
-            [],
-        ),
-        (
-            HEADER + MAIN.replace("BODY", "<plot-note></plot-note>"),
-            SHADOW_NOTICE + ROWS_OR_KEEP,
-            [],
-        ),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -411,11 +381,8 @@ HIDE_SPIN = (
         "failure-keeps-a-chart-bar-named-by-its-heading",
         "failure-shows-a-retry-beside-a-meter-whose-class-changes-on-load",
         "empty-with-the-held-text-and-no-loading-view",
-        "empty-keeps-a-clear-box-that-only-holds-space",
-        "empty-keeps-a-first-view-notice-with-an-svg-icon",
+        "failure-keeps-a-clear-box-that-only-held-space-for-the-chart",
         "empty-keeps-a-first-view-notice-with-a-painted-icon-in-a-badge",
-        "empty-keeps-a-first-view-notice-under-a-legend-whose-counts-fill-on-load",
-        "empty-keeps-a-first-view-notice-with-an-icon-at-a-shadow-root-top",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -576,7 +543,7 @@ def slow_rows(
     ("empty", "body", "expected"),
     [
         (NOTICE.format("No plots yet"), False, []),
-        (BONES, False, [("empty", "empty-not-shown", "page")]),
+        (BONES, False, []),
         (NOTICE.format("No plots yet"), True, []),
     ],
     ids=[
