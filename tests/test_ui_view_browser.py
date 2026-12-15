@@ -265,6 +265,9 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ),
         ("sticky", "main{transform:translateZ(0)}"),
         ("sticky", ".layout{display:contents}"),
+        ("sticky", ".footer-layout{display:contents}"),
+        ("sticky", "main{translate:8px 0}"),
+        ("fixed", "html{overflow-x:clip}body{height:900px;overflow-y:auto}"),
     ],
     ids=[
         "inner-pane",
@@ -280,6 +283,9 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "flex-gap",
         "identity-transform",
         "boxless-layout",
+        "boxless-footer",
+        "horizontal-translation",
+        "body-scroll-with-clipped-root-x",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -289,6 +295,10 @@ def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
     if ".layout" in style:
         page = page.replace("<main>", "<div class=layout><main>").replace(
             "</main>", "</main></div>"
+        )
+    if ".footer-layout" in style:
+        page = page.replace("<nav", "<div class=footer-layout><nav").replace(
+            "</nav>", "</nav></div>"
         )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
@@ -492,8 +502,9 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "<div role=switch tabindex=0 aria-checked=false>Filters</div>",
         "<div role=textbox contenteditable>Filters</div>",
         "<div role=menuitem tabindex=0>Filters</div>",
+        "<div role=option tabindex=0>Filters</div>",
     ],
-    ids=["disclosure", "tab", "switch", "editable", "menu-item"],
+    ids=["disclosure", "tab", "switch", "editable", "menu-item", "listbox-option"],
 )
 def test_a_covered_control_still_counts_for_comparison(
     tmp_path: Path, site: str, browser: ModuleType, control: str
@@ -531,6 +542,35 @@ def test_the_bar_can_clear_the_visible_lines_of_clipped_text(
     ).replace("Recent activity", "Recent<br>activity<br>older<br>activity")
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
+
+
+def test_the_bar_can_clear_text_with_a_clipped_descendant(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        844,
+        height=960,
+        style="p span{display:block;height:24px;overflow:hidden;line-height:24px}",
+    ).replace("Recent activity", "Recent <span>activity<br>older<br>activity</span>")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    ],
+    ids=["positioned-note", "raised-bar-paint"],
+)
+def test_generated_content_can_keep_text_covered(
+    tmp_path: Path, site: str, browser: ModuleType, style: str
+) -> None:
+    record = measure_page_text(
+        tmp_path, site, browser, bar_page(856, height=940, style=style)
+    )
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
 
 def test_the_bar_can_clear_text_without_clearing_its_empty_decoration(
