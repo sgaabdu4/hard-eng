@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
+const VIEW_CONTROLS = CONTROLS + ",summary,label[for],label:has(input:not([type=hidden]),select,textarea),[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
 const rootOverflow = getComputedStyle(document.documentElement);
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || !bodyOverflowPropagates(rootOverflow));
@@ -55,10 +55,12 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   const snap = style.scrollSnapType.split(" ", 1)[0];
   if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
   if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
-  const mark = textBounds(el, box, scroller);
-  const distance = mark.bottom - edge, top = scrollerTop(scroller);
+  const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
+  const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
+    { top, bottom: top + scroller.clientHeight }, scroller.parentElement, document.body);
+  const visibleEdge = Math.min(edge, port.bottom), distance = mark.bottom - visibleEdge;
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (edge - Math.max(0, top) < mark.height || Math.min(remaining, travel) < distance) return false;
+  if (visibleEdge - Math.max(0, port.top) < mark.height || Math.min(remaining, travel) < distance) return false;
   for (let n = el; n !== scroller; n = n.parentElement) {
     const s = getComputedStyle(n);
     if (s.position === "fixed" && !n.offsetParent) return false;
@@ -79,7 +81,10 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   }
   return true;
 };
-const inFlowBox = (el) => el.getClientRects().length && !/^(absolute|fixed)$/.test(getComputedStyle(el).position);
+const inFlowBox = (el) => {
+  const s = getComputedStyle(el);
+  return el.getClientRects().length && s.cssFloat === "none" && !/^(absolute|fixed)$/.test(s.position);
+};
 const previousFlowBox = (el, parent) => {
   for (let n = el; n !== parent;) {
     if (!n.previousElementSibling) { n = n.parentElement; continue; }
@@ -173,14 +178,14 @@ const partBounds = (el, part) => {
   const offset = part.translate.split(" ")[1] ?? "0px";
   if (!/^[-.\d]+(px|%)$/.test(offset)) return null;
   const dy = offset.endsWith("%") ? parseFloat(offset) * height / 100 : parseFloat(offset);
-  const top = box.top + owner.clientTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy + matrix.y;
+  const top = box.top + owner.clientTop - owner.scrollTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy + matrix.y;
   if (!part.left.endsWith("px") || !part.width.endsWith("px")) return { top, bottom: top + height, height, owner };
   const width = parseFloat(part.width) + (part.boxSizing === "border-box" ? 0 : [part.paddingLeft, part.paddingRight, part.borderLeftWidth, part.borderRightWidth]
     .reduce((sum, length) => sum + parseFloat(length), 0));
   const offsetX = part.translate === "none" ? "0px" : part.translate.split(" ")[0];
   if (!/^[-.\d]+(px|%)$/.test(offsetX)) return { top, bottom: top + height, height, owner };
   const dx = offsetX.endsWith("%") ? parseFloat(offsetX) * width / 100 : parseFloat(offsetX);
-  const left = box.left + owner.clientLeft + parseFloat(part.left) + (parseFloat(part.marginLeft) || 0) + matrix.x + dx;
+  const left = box.left + owner.clientLeft - owner.scrollLeft + parseFloat(part.left) + (parseFloat(part.marginLeft) || 0) + matrix.x + dx;
   return { left, right: left + width, top, bottom: top + height, width, height, owner };
 };
 const generatedBottom = (el, box, generated) => {
@@ -204,8 +209,10 @@ const clipBounds = (box, parent, el, overflow = parent, moving = null) => {
     }
     if (n !== overflow) continue;
     overflow = /^(absolute|fixed)$/.test(style.position) ? n.offsetParent : n.parentElement;
+    if (n === document.body && bodyOverflowPropagates(rootOverflow)) continue;
     if (style.display === "contents" || style.display === "inline" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
     const margin = parseFloat(style.overflowClipMargin) || 0;
+    if (n === moving && (bottom <= clipTop || top >= clipTop + height)) return { left, right, top, bottom: top };
     if (n !== moving && style.overflowY !== "visible") {
       const extra = style.overflowY === "clip" ? margin : 0;
       top = Math.max(top, clipTop - extra);
@@ -220,6 +227,8 @@ const clipBounds = (box, parent, el, overflow = parent, moving = null) => {
   return { left, right, top, bottom };
 };
 const insetPaint = (box, clip) => {
+  if (/^circle\(0(?:px|%)?(?:[ )])/.test(clip))
+    return { left: box.left, right: box.left, top: box.top, bottom: box.top };
   const inset = /^inset\(([^)]+)\)$/.exec(clip)?.[1].split(" round ")[0].split(/\s+/);
   if (!inset?.length || inset.length > 4 || !inset.every((part) => /^[-.\d]+(px|%)?$/.test(part)))
     return { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
@@ -274,25 +283,26 @@ const textBounds = (el, fallback, moving) => {
   }
   return bottom > top ? { bottom, height: bottom - top } : fallback;
 };
-const raisedBarPaint = memo((bar) => {
-  const top = bar.getBoundingClientRect().top;
+const barPaint = memo((bar) => {
+  const { top, bottom } = bar.getBoundingClientRect();
   const paint = [];
-  const add = (box, parent, overflow) => {
+  const add = (box, parent, overflow, element) => {
     const clipped = clipBounds(box, parent, bar, overflow);
-    if (clipped.top < top && clipped.bottom >= top - 1 && clipped.left < clipped.right) paint.push(clipped);
+    if (clipped.top <= bottom && clipped.bottom >= top - 1 && clipped.top < clipped.bottom && clipped.left < clipped.right)
+      paint.push({ ...clipped, element });
   };
   for (const n of [bar, ...bar.querySelectorAll("*")]) {
     if (!shownOf(n)) continue;
     const box = n.getBoundingClientRect(), style = getComputedStyle(n);
-    if (box.top < top && box.bottom >= top - 1 && visibleFill(n, style)) {
+    if (n !== bar && visibleFill(n, style)) {
       const parent = style.position === "absolute" ? n.offsetParent : n.parentElement;
       const bound = style.clipPath === "none" ? box : insetPaint(box, style.clipPath);
-      if (parent) add(Number.isFinite(bound.top) ? bound : box, n.parentElement, parent);
+      if (parent) add(Number.isFinite(bound.top) ? bound : box, n.parentElement, parent, n);
     }
     for (const part of generatedParts(n)) {
       if (!visibleFill(n, part)) continue;
       const bound = partBounds(n, part);
-      if (bound?.left !== undefined) add(clippedPart(bound, part), n, bound.owner);
+      if (bound?.left !== undefined) add(clippedPart(bound, part), n, bound.owner, n);
     }
   }
   return paint;
@@ -311,9 +321,11 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const action = hit.closest(VIEW_CONTROLS);
     const barAction = action && n.contains(action);
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
+    const surfaces = barPaint(n);
     if (barAction && s.backgroundImage === "none" && rgb(s.backgroundColor)[3] === 0
+      && !surfaces.some((box) => !action.contains(box.element))
       && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
-    const paint = raisedBarPaint(n).filter((box) => x >= box.left && x <= box.right);
+    const paint = surfaces.filter((box) => x >= box.left && x <= box.right);
     const edge = paint.reduce((top, box) => Math.min(top, box.top), r.top);
     const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
     if (!onBar) continue;
