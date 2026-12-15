@@ -6,14 +6,16 @@ from types import ModuleType
 
 import debt
 import debt_change
+import debt_update
 import pytest
 from conftest import SOURCE, commit, configure, git
 from debt import stable_rules
 from debt_update import enable_adoption_send_limits
-from gate_config import Gate, Group
+from gate_config import DEBT_FILE, Gate, Group, load_groups
 from hot_paths import CI_SEND_LIMIT, RULES, rules_skipping
 from project_files import KEPT, keeping
 from requirement_registry import RULE_PROOFS, registry_entries
+from test_debt_update import gate_update
 from tool_setup import command_uv_env, managed_command
 
 RULE = "send-limit-code-scheduled-js"
@@ -191,7 +193,7 @@ def test_only_a_scan_with_send_limits_can_clear_its_debt(
         "command": ["semgrep", "scan"],
     }
     group: Group = {"path": ".", "checks": [check]}
-    key = f"src/jobs.ts:N agents.skills.he.semgrep.{RULE} HE-SEND-LIMIT: Read a stored send count"
+    key = f"agents.skills.he.semgrep.{RULE} jobs.ts {SEND}"
     recorded = Counter({key: 1})
     monkeypatch.setattr(debt, "load", lambda _: {"./security": recorded})
     monkeypatch.setattr(debt, "judge_keeps_gate", lambda *_: False)
@@ -210,6 +212,76 @@ def test_only_a_scan_with_send_limits_can_clear_its_debt(
         enable_adoption_send_limits(tmp_path)
         assert debt.judge(tmp_path, group, check, False, "") is True
         assert fixed == [debt.by_form(recorded)]
+
+
+def test_update_records_send_limit_debt_and_ci_verifies_exact_findings(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = gate_update(
+        runner, tmp_path, monkeypatch, "print('clean')", ["semgrep", "scan", "."]
+    )
+    config_path = tmp_path / "hard-eng.gates.json"
+    config = json.loads(config_path.read_text())
+    config["shared"][0].update(
+        name="security",
+        role="security",
+        report={"type": "semgrep", "path": "report.json"},
+    )
+    config_path.write_text(json.dumps(config))
+    git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+    report = tmp_path / "report.json"
+    message = "HE-SEND-LIMIT: Read a stored send count before sending, or use a stable event ID."
+    remaining = ["jobs.ts"]
+
+    def report_findings(*paths: str) -> None:
+        report.write_text(
+            json.dumps(
+                {
+                    "results": [
+                        {
+                            "path": path,
+                            "start": {"line": 5},
+                            "check_id": f"hard-eng-rules.{RULE}",
+                            "extra": {"message": message, "lines": SEND},
+                        }
+                        for path in paths
+                    ]
+                }
+            )
+        )
+
+    def run(groups: list[Group], _timeout: float, _related: str | None) -> bool:
+        assert CI_SEND_LIMIT in KEPT["references"]
+        assert [gate["name"] for group in groups for gate in group["checks"]] == [
+            "security"
+        ]
+        report_findings(*remaining)
+        runner.FAILED_GATES[:] = ["./security"] if remaining else []
+        runner.OUTPUTS["./security"] = ""
+        return bool(remaining)
+
+    monkeypatch.setattr(runner, "run_gates", run)
+    assert runner.adopt(update=True) == 0
+    [recorded] = json.loads((tmp_path / DEBT_FILE).read_text())["gates"]["./security"]
+    assert recorded == f"agents.skills.he.semgrep.{RULE} jobs.ts {SEND}"
+    git(tmp_path, "add", "--", DEBT_FILE)
+    git(tmp_path, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
+    groups = load_groups(tmp_path)
+    found = {"./security"}, {"./security": ""}
+    with keeping("references"):
+        KEPT["references"][CI_SEND_LIMIT] = True
+        assert debt_update.judge_update(tmp_path, base, (groups, groups), found) == 0
+        report_findings("jobs.ts", "new-jobs.ts")
+        with pytest.raises(ValueError, match="lacks 1 it finds"):
+            debt_update.judge_update(tmp_path, base, (groups, groups), found)
+        report_findings()
+        with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
+            debt_update.judge_update(tmp_path, base, (groups, groups), (set(), {}))
+
+    remaining.clear()
+    assert runner.adopt(update=True) == 0
+    record = debt.load_record(tmp_path)
+    assert record is None or not record.gates
 
 
 @pytest.mark.parametrize("ci", ["GITHUB_ACTIONS", "GITLAB_CI"])
