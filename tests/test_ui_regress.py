@@ -289,6 +289,29 @@ def test_a_mock_of_another_route_does_not_pass_a_cut(
     assert "IMG at 1280 px" in problem(root)
 
 
+def test_a_head_capture_sharing_a_mock_image_does_not_join_the_approved_set(
+    tmp_path: Path,
+) -> None:
+    from ui_regress import _mock_set
+
+    approved = tmp_path / "mock-390.png"
+    approved.write_bytes(b"the approved mobile screen")
+    digest = look.sha256(approved.read_bytes())
+    mock = MOCK_LINES.replace(".hard-eng/browser/mock-1280", "mock-390")
+    plans = {"PLAN.md": f"## ux_reference\n{mock}"}
+    items = [
+        (tmp_path / f"{name}.json", {"image": f"{name}.png", "sha256": sha})
+        for name, sha in (
+            ("mock-390", digest),
+            ("mock-1280", "mock desktop"),
+            ("after-390", digest),
+            ("after-1280", "after desktop"),
+        )
+    ]
+    _, records = _mock_set(tmp_path, plans, items)
+    assert [record["image"] for record in records] == ["mock-390.png", "mock-1280.png"]
+
+
 def test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover() -> None:
     from ui_regress import worse_lines
 
