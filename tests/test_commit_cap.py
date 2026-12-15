@@ -1,7 +1,12 @@
+import threading
 from pathlib import Path
 from unittest.mock import Mock
 
 import change_size
+import gate_times
+import gitleaks_scan
+import project_files
+import push_text
 import pytest
 from conftest import git
 
@@ -49,10 +54,6 @@ def test_pre_push_refuses_a_branch_over_the_commit_cap(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """HE-PR-COMMITS at pre-push: 79 commits are silent, 80 warn, 101 are refused with ship's split steps, also on a follow-up push whose diff base is the earlier tip."""
-    import gate_times
-    import gitleaks_scan
-    import push_text
-
     monkeypatch.setattr(push_text, "push_text_checks", Mock(return_value=0))
     monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", Mock(return_value=0))
     monkeypatch.setattr(gate_times, "gate_budget", Mock(return_value=60.0))
@@ -74,6 +75,58 @@ def test_pre_push_refuses_a_branch_over_the_commit_cap(
     monkeypatch.setenv(push_text.PUSH_TARGET, "main")
     assert push_text.commit_secrets_check(repository, earlier) == 1
     assert f"Hard Eng: {change_size.commits_problem(101)}" in capsys.readouterr().out
+
+
+def test_pre_push_worker_shares_cached_records_until_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [tmp_path / name for name in ("hard-eng.gates.json", "ship.json")]
+    for file in files:
+        file.write_text(file.name)
+    scopes = {"references", "listings", "records"}
+    seen: list[set[str]] = []
+    reads: list[Path] = []
+    worker_can_read = threading.Event()
+    read_text = Path.read_text
+
+    class Worker(threading.Thread):
+        def start(self) -> None:
+            seen.append(scopes & project_files.KEPT.keys())
+            super().start()
+
+        def join(self, timeout: float | None = None) -> None:
+            seen.append(scopes & project_files.KEPT.keys())
+            worker_can_read.set()
+            super().join(timeout)
+
+    def read(file: Path) -> str:
+        reads.append(file)
+        return read_text(file)
+
+    def read_records() -> None:
+        assert [project_files.kept_text(file) for file in files] == [
+            file.name for file in files
+        ]
+
+    def count(_root: Path, _base: str | None) -> int:
+        assert worker_can_read.wait(timeout=5)
+        read_records()
+        return 2
+
+    def budget(_root: Path) -> float:
+        read_records()
+        return 15.0
+
+    monkeypatch.setattr(threading, "Thread", Worker)
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(change_size, "branch_commits", count)
+    monkeypatch.setattr(gate_times, "gate_budget", budget)
+    monkeypatch.setattr(push_text, "push_text_checks", Mock(return_value=0))
+    monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", Mock(return_value=0))
+
+    assert push_text.commit_secrets_check(tmp_path, None) == 0
+    assert seen == [scopes, scopes]
+    assert reads == files
 
 
 def test_released_commits_on_the_default_branch_never_count(
