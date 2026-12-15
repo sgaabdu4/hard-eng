@@ -651,9 +651,12 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
 ) -> None:
     from ui_regress import view_of
 
-    record = measure_page_text(
-        tmp_path, site, browser, bar_page(856, height=940, style=style)
-    )
+    page = bar_page(856, height=940, style=style)
+    if ".bar span{display:none}" in style:
+        page = page.replace(
+            "</nav>", "<button style='justify-self:end'>Help</button></nav>"
+        )
+    record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
     view = view_of(record)
     assert view and view.items[("Recent activity", 0)][2] == ""

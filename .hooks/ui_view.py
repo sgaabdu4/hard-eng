@@ -83,15 +83,21 @@ const scrollCanClear = (el, scroller, box, edgeFor, travel = Infinity) => {
   const snap = style.scrollSnapType.split(" ", 1)[0];
   if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
   if (!movesTextUp(scroller) || (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1)) return false;
-  const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
+  const fragments = textFragments(el, box, scroller), top = scrollerTop(scroller);
+  if (!fragments) return false;
   const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
     { top, bottom: top + scroller.clientHeight }, scroller, document.body);
-  const distance = mark.fragments.reduce(
-    (shift, fragment) => Math.max(shift, fragment.bottom - Math.min(edgeFor(fragment), port.bottom)), 0);
+  let distance = 0, movingTop = Infinity;
+  for (const fragment of fragments) {
+    const shift = Math.max(0, fragment.bottom - Math.min(edgeFor(fragment), port.bottom));
+    const owner = fragment.owner;
+    const moves = owner && movesWithScroller(owner, scroller, style, top, shift);
+    if (shift && !moves) return false;
+    if (moves) movingTop = Math.min(movingTop, fragment.top);
+    distance = Math.max(distance, shift);
+  }
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (mark.top - distance < Math.max(0, port.top) || Math.min(remaining, travel) < distance) return false;
-  return movesWithScroller(el, scroller, style, top, distance)
-    && [...mark.textOwners].every((owner) => movesWithScroller(owner, scroller, style, top, distance));
+  return movingTop - distance >= Math.max(0, port.top) && Math.min(remaining, travel) >= distance;
 };
 const inFlowBox = (el) => {
   const s = getComputedStyle(el);
@@ -138,7 +144,8 @@ const columnGap = (el) => {
   if (gap instanceof CSSKeywordValue || gap.unit === "px") return gapLength(gap, 0);
   for (let n = el; ; n = n.parentElement) {
     const height = n.computedStyleMap().get("height");
-    if (height?.unit === "px" || (n === document.documentElement && height?.unit === "percent")) {
+    const relativeHeight = height?.unit === "percent" || (height instanceof CSSMathValue && /%/.test(height.toString()));
+    if (height?.unit === "px" || (n === document.documentElement && relativeHeight)) {
       const style = getComputedStyle(el);
       return gapLength(gap, el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
     }
@@ -147,7 +154,7 @@ const columnGap = (el) => {
     const flexSized = height?.value === "auto" && parent && /^(inline-)?flex$/.test(parent.display)
       && parent.writingMode === "horizontal-tb" && (parent.flexDirection.startsWith("column")
         ? +style.flexGrow > 0 || /(?:px|%)$/.test(style.flexBasis) : parent.flexWrap === "nowrap" && /^(normal|stretch)$/.test(alignment));
-    if (n === document.documentElement || (height?.unit !== "percent" && !flexSized)) return gapLength(gap, 0);
+    if (n === document.documentElement || (!relativeHeight && !flexSized)) return gapLength(gap, 0);
   }
 };
 const axisTransform = (transform) => {
@@ -361,38 +368,33 @@ const svgRects = (svg, clip) => {
     return { left: Math.max(clip.left, r.left), right: Math.min(clip.right, r.right), top: Math.max(clip.top, r.top), bottom: Math.min(clip.bottom, r.bottom) };
   });
 };
-const textBounds = (el, fallback, moving) => {
+const textFragments = (el, fallback, moving) => {
   const range = document.createRange();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  const textOwners = new Set(), fragments = [];
-  const unmeasured = { top: -Infinity, textOwners, fragments };
-  let top = Infinity;
-  const add = (rect, start = rect.top, end = rect.bottom) => {
+  const fragments = [];
+  const add = (rect, owner, start = rect.top, end = rect.bottom) => {
     if (end <= start) return;
-    top = Math.min(top, start);
-    fragments.push({ left: rect.left, right: rect.right, bottom: end });
+    fragments.push({ left: rect.left, right: rect.right, top: start, bottom: end, owner });
   };
   for (let node = el; node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       if (!alive(node) || framed.has(node)) continue;
       const parts = generatedText(node), inFlow = parts.filter((part) => !positionedPart(part));
       if (inFlow.length) {
-        if (node === el) add(fallback, fallback.top, generatedBottom(el, fallback, inFlow));
-        else if (getComputedStyle(node).display !== "inline") add(fallback);
+        if (node === el) add(fallback, el, fallback.top, generatedBottom(el, fallback, inFlow));
+        else if (getComputedStyle(node).display !== "inline") add(fallback, node);
         else {
           const clipped = clipBounds(node.getBoundingClientRect(), node, document.body, node, moving);
-          if (clipped.top < clipped.bottom) add(clipped);
+          if (clipped.top < clipped.bottom) add(clipped, node);
         }
       }
       for (const part of parts.filter(positionedPart)) {
         const box = partBounds(node, part);
-        if (!box) return unmeasured;
+        if (!box) return null;
         const clipped = clipBounds(clippedPart(box, part), node, document.body, box.owner, moving);
         if (clipped.top >= clipped.bottom || clipped.left >= clipped.right) continue;
-        if (!moving.contains(box.owner) || (part.position === "fixed" && box.owner === moving))
-          return unmeasured;
-        textOwners.add(box.owner);
-        add(clipped);
+        const owner = moving.contains(box.owner) && !(part.position === "fixed" && box.owner === moving) ? box.owner : null;
+        add(clipped, owner);
       }
       continue;
     }
@@ -407,13 +409,12 @@ const textBounds = (el, fallback, moving) => {
       if (r.width <= 0) continue;
       const clipped = clipBounds(r, node.parentElement, document.body, node.parentElement, moving);
       if (clipped.top < clipped.bottom && clipped.left < clipped.right) {
-        add(clipped, clipped.contentTop, clipped.contentBottom);
-        if (parent !== el && moving.contains(parent)) textOwners.add(parent);
+        add(clipped, parent, clipped.contentTop, clipped.contentBottom);
       }
     }
   }
-  if (!fragments.length) add(fallback);
-  return { top, fragments, textOwners };
+  if (!fragments.length) add(fallback, el);
+  return fragments;
 };
 const barPaint = memo((bar) => {
   const rect = scaledBox(bar);
@@ -477,21 +478,24 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     if (controlOf(hit)?.contains(n)) continue;
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     const { surface, filled, paint } = barPaint(n);
-    if (!alive(hit)) return { bar: n, clears: true, paintsHit: false };
+    const visibleHit = alive(hit);
     if (s.backgroundImage === "none" && s.backdropFilter === "none" && rgb(s.backgroundColor)[3] === 0) {
-      const controls = new Set([...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).map(associatedControl));
+      const visibleControls = [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf);
+      const controls = new Set(visibleControls.map(associatedControl));
       const backdrop = (box) => !controls.has(associatedControl(controlOf(box.element)))
         && box.left <= r.left + 1 && box.right >= r.right - 1 && box.top <= r.top + 1 && box.bottom >= r.bottom - 1;
-      if (controls.size === 1 && !paint.some(backdrop)) continue;
+      const overControl = visibleControls.some((control) => pointIn(control.getBoundingClientRect(), x, y));
+      const independentPaint = !overControl && paint.some((box) => pointIn(box, x, y));
+      if (visibleHit && controls.size === 1 && !independentPaint && !paint.some(backdrop)) continue;
     }
     const onSurface = filled && pointIn(surface, x, y);
     const edgeFor = (column) => paint.reduce(
       (edge, box) => overlapsColumn(box, column) ? Math.min(edge, box.top) : edge,
       filled && overlapsColumn(surface, column) ? surface.top : surface.bottom);
-    const paintsHit = (onSurface && s.backdropFilter !== "none")
+    const paintsHit = (onSurface && (s.backdropFilter !== "none" || !visibleHit))
       || paint.some((box) => pointIn(box, x, y));
     if (!onSurface && !paintsHit) {
-      if (hit === n && pointIn(surface, x, y)) return { bar: n, clears: true, paintsHit: false };
+      if (!visibleHit || (hit === n && pointIn(surface, x, y))) return { bar: n, clears: true, paintsHit: false };
       continue;
     }
     const travel = fixed ? Infinity : stickyTravel(n);
