@@ -10,6 +10,8 @@ from view_pages import (
     BAR_LAYOUT_CASES,
     GENERATED_CLEAR_CASES,
     GENERATED_COVER_CASES,
+    RAISED_PAINT,
+    STICKY_TRAVEL_CASES,
     bar_page,
     chat,
 )
@@ -636,16 +638,35 @@ def test_generated_content_can_keep_text_covered(
 def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     tmp_path: Path, site: str, browser: ModuleType, style: str
 ) -> None:
+    from ui_regress import view_of
+
     record = measure_page_text(
         tmp_path, site, browser, bar_page(856, height=940, style=style)
     )
     assert found(record, "covered-text") == []
+    view = view_of(record)
+    assert view and view.items[("Recent activity", 0)][2] == ""
+
+
+def test_a_host_can_clip_raised_footer_paint(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style=RAISED_PAINT
+        + ".host{position:absolute;inset:840px 0 auto;height:60px;clip-path:inset(0)}",
+    )
+    page = page.replace("<nav", "<div class=host><nav").replace(
+        "</nav>", "</nav></div>"
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
 @pytest.mark.parametrize(
-    "paint", ["behind-label", "outside-bar", "click-through", "svg"]
+    "paint", ["behind-label", "outside-bar", "click-through", "svg", "svg-sides"]
 )
-def test_raised_bar_paint_keeps_a_real_cover(
+def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
     tmp_path: Path, site: str, browser: ModuleType, paint: str
 ) -> None:
     if paint == "outside-bar":
@@ -654,14 +675,19 @@ def test_raised_bar_paint_keeps_a_real_cover(
             height=900,
             style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         )
-    elif paint == "svg":
+    elif paint.startswith("svg"):
+        rectangles = (
+            "<rect width=1280 height=24 fill='#fff'/>"
+            if paint == "svg"
+            else "<rect width=128 height=24 fill='#fff'/><rect x=1152 width=128 height=24 fill='#fff'/>"
+        )
         page = bar_page(
             856,
             height=940,
             style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}",
         ).replace(
             "<span>Menu",
-            "<svg aria-hidden=true viewBox='0 0 1280 24'><rect width=1280 height=24 fill='#fff'/></svg><span>Menu",
+            f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
         )
     else:
         events = "none" if paint == "click-through" else "auto"
@@ -671,7 +697,8 @@ def test_raised_bar_paint_keeps_a_real_cover(
             style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
         ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
-    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+    expected = [] if paint == "svg-sides" else ["Recent activity"]
+    assert [item["at"] for item in found(record, "covered-text")] == expected
 
 
 @pytest.mark.parametrize(
@@ -864,65 +891,14 @@ def test_the_same_translucent_fill_can_extend_a_bar_cover(
     ] == ["Recent activity"]
 
 
-@pytest.mark.parametrize(
-    "layout",
-    [
-        "distributed",
-        "padded",
-        "calculated-gap",
-        "space-around",
-        "trailing-notice",
-        "collapsed-margin",
-    ],
-)
+@pytest.mark.parametrize("layout", STICKY_TRAVEL_CASES)
 def test_sticky_bar_travel_uses_the_flex_content_box(
     tmp_path: Path, site: str, browser: ModuleType, layout: str
 ) -> None:
-    flex = "body{height:1200px;display:flex;flex-direction:column}main,.bar{flex:none}"
-    paint = '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}'
-    if layout == "distributed":
-        page = bar_page(
-            856,
-            height=880,
-            position="sticky",
-            style=flex + paint + "body{justify-content:space-between}",
-        )
-    elif layout == "padded":
-        page = bar_page(
-            852,
-            height=850,
-            position="sticky",
-            style=flex
-            + paint
-            + "body{box-sizing:border-box;padding-bottom:200px;gap:4%}",
-        )
-    elif layout == "space-around":
-        page = bar_page(
-            760,
-            height=760,
-            position="sticky",
-            style=flex + paint + "body{justify-content:space-around}",
-        )
-    elif layout == "trailing-notice":
-        page = bar_page(
-            856,
-            height=880,
-            position="sticky",
-            style=flex
-            + paint
-            + "body{justify-content:space-between}aside{height:40px;flex:none}",
-        ).replace("</nav>", "</nav><aside>Privacy</aside>")
-    elif layout == "collapsed-margin":
-        page = bar_page(
-            856, position="sticky", style=paint + "main{height:auto}p{margin:0 0 48px}"
-        )
-    else:
-        page = bar_page(
-            856,
-            height=880,
-            position="sticky",
-            style=flex + paint + "body{row-gap:calc(4% + 8px)}",
-        )
+    row, height, style = STICKY_TRAVEL_CASES[layout]
+    page = bar_page(row, height=height, position="sticky", style=RAISED_PAINT + style)
+    if layout == "trailing-notice":
+        page = page.replace("</nav>", "</nav><aside>Privacy</aside>")
     names = {
         item["at"]
         for item in found(

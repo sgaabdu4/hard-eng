@@ -55,6 +55,10 @@ BAR_LAYOUT_CASES = {
     "sticky-heading": ("fixed", "p{position:sticky;top:64px}"),
     "compact-nav": ("fixed", ".bar{width:240px;margin-inline:auto}"),
     "bottom-sticky-label": ("fixed", "p{position:sticky;bottom:0}"),
+    "bottom-sticky-label-with-margin": (
+        "fixed",
+        "p{position:sticky;bottom:0;margin-bottom:32px}",
+    ),
     "transparent-wrapper": (
         "fixed",
         ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}",
@@ -133,6 +137,8 @@ GENERATED_COVER_CASES = {
     "scaled-paint": 'body{min-height:970px}.bar::before{content:"";position:absolute;top:-24px;scale:1 2;transform-origin:bottom;inset-inline:0;height:24px;background:#fff}',
     "fixed-child": ".bar{overflow:hidden}.bar span{position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}",
     "fixed-paint": '.bar{overflow:hidden}.bar::before{content:"";position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}',
+    "fixed-paint-in-filter": '.bar{backdrop-filter:blur(2px)}.bar::before{content:"";position:fixed;top:-24px;inset-inline:0;height:24px;background:#fff}',
+    "connected-paint-bands": 'main{height:980px}.bar::before,.bar::after{content:"";position:absolute;inset-inline:0;background:#fff}.bar::before{top:-30px;height:30px}.bar::after{top:-70px;height:40px}',
     "scaled-bar-clip": "main{height:926px}p{translate:0 16px}.bar{height:120px;scale:1 .5;transform-origin:bottom;clip-path:inset(40px 0 0)}",
 }
 
@@ -140,6 +146,9 @@ GENERATED_COVER_CASES = {
 GENERATED_CLEAR_CASES = {
     "scaled-bar-paint": 'main{height:970px}.bar{height:120px;scale:1 .5;transform-origin:bottom}.bar::before{content:"";position:absolute;top:-48px;inset-inline:0;height:48px;background:#fff}',
     "clipped-note": 'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+    "moving-fixed-note": 'p{transform:translateZ(0)}p::after{content:"More";position:fixed;top:0;left:0;height:24px}',
+    "clipped-fixed-note": 'p::after{content:"More";position:fixed;top:880px;left:0;height:20px;clip-path:inset(100% 0 0)}',
+    "raised-border": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:0;border-top:24px solid #fff}p{translate:0 -32px}',
     "padded-clipped-note": 'p{position:relative;overflow:hidden;padding-bottom:30px}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "clipped-paint": '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "invisible-paint": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
@@ -150,6 +159,34 @@ GENERATED_CLEAR_CASES = {
     "collapsed-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
     "collapsed-painted-scale": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
     "own-note-clip": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
+}
+
+
+STICKY_FLEX = (
+    "body{height:1200px;display:flex;flex-direction:column}main,.bar{flex:none}"
+)
+RAISED_PAINT = '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}'
+STICKY_TRAVEL_CASES = {
+    "distributed": (856, 880, STICKY_FLEX + "body{justify-content:space-between}"),
+    "padded": (
+        852,
+        850,
+        STICKY_FLEX + "body{box-sizing:border-box;padding-bottom:200px;gap:4%}",
+    ),
+    "calculated-gap": (856, 880, STICKY_FLEX + "body{row-gap:calc(4% + 8px)}"),
+    "clamped-gap": (856, 880, STICKY_FLEX + "body{row-gap:clamp(16px, 4%, 64px)}"),
+    "space-around": (760, 760, STICKY_FLEX + "body{justify-content:space-around}"),
+    "trailing-notice": (
+        856,
+        880,
+        STICKY_FLEX + "body{justify-content:space-between}aside{height:40px;flex:none}",
+    ),
+    "collapsed-margin": (856, 1400, "main{height:auto}p{margin:0 0 48px}"),
+    "clipped-collapsed-margin": (
+        856,
+        1400,
+        "main{height:auto;overflow:clip}p{margin:0 0 48px}",
+    ),
 }
 
 
