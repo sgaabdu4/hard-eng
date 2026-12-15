@@ -1,11 +1,13 @@
 """Create a new project from its stack's official scaffold plus Hard Eng's starter files."""
 
 import json
+import math
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -68,6 +70,14 @@ RUNNER_TESTS = (
 TEMPLATE_COMMENT = re.compile(r"^[ \t]*//.*\n", re.MULTILINE)
 ANY_CONSTRAINT = re.compile(r"^(  ([a-z0-9_]+)): any$", re.MULTILINE)
 SDK_CONSTRAINT = re.compile(r"^  sdk: (\S+)$", re.MULTILINE)
+BUN_AGE_DURATION = re.compile(r"([0-9.]+)\s*([a-z]+)", re.ASCII)
+BUN_AGE_UNIT_SECONDS = {
+    **dict.fromkeys(("", "s", "sec", "secs", "second", "seconds"), 1),
+    **dict.fromkeys(("m", "min", "mins", "minute", "minutes"), 60),
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), 3600),
+    **dict.fromkeys(("d", "day", "days"), 86400),
+    **dict.fromkeys(("w", "week", "weeks"), 604800),
+}
 GENERATED = {"opennext": [["bun", "run", "cf-typegen"]]}
 EMPTY_REPOSITORY = (
     "No supported project manifest found. New project: ask the user which type to create "
@@ -141,12 +151,45 @@ def titled_svgs(root: Path) -> None:
             path.write_text(f"{text[:start]}<title>{path.stem}</title>{text[start:]}")
 
 
+def bun_release_age() -> int | float:
+    folder = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not folder.is_absolute():
+        folder = Path(os.environ.get("HOME", ""))
+    if not folder.is_absolute():
+        return RELEASE_AGE_SECONDS
+    try:
+        settings = tomllib.loads((folder / ".bunfig.toml").read_text())
+    except (OSError, ValueError):
+        return RELEASE_AGE_SECONDS
+    install = settings.get("install", {})
+    value = install.get("minimumReleaseAge", 0) if isinstance(install, dict) else 0
+    unit = ""
+    if isinstance(value, str) and (duration := BUN_AGE_DURATION.fullmatch(value)):
+        value, unit = duration.groups()
+    if isinstance(value, int | float | str):
+        try:
+            seconds = float(value) * BUN_AGE_UNIT_SECONDS.get(unit, 0)
+        except (ValueError, OverflowError):
+            return RELEASE_AGE_SECONDS
+        if math.isfinite(seconds) and seconds > RELEASE_AGE_SECONDS:
+            return seconds
+    return RELEASE_AGE_SECONDS
+
+
+def bun_runtime(root: Path) -> tuple[str, str]:
+    query = "console.log(JSON.stringify([process.execPath, Bun.version]))"
+    executable, version = json.loads(
+        subprocess.check_output(["bun", "-e", query], cwd=root, text=True)
+    )
+    return executable, version
+
+
 def scaffold_web(root: Path, command: list[str]) -> None:
-    bun, _, package, _, *arguments = command
+    _, _, package, *arguments = command
     name, version = package.rsplit("@", 1)
-    env = os.environ.copy()
-    env.pop("npm_config_user_agent", None)
-    config = f"[install]\nminimumReleaseAge = {RELEASE_AGE_SECONDS}\n"
+    executable, bun_version = bun_runtime(root)
+    env = os.environ | {"npm_config_user_agent": f"bun/{bun_version}"}
+    config = f"[install]\nminimumReleaseAge = {bun_release_age()}\n"
     with TemporaryDirectory() as folder:
         workspace = Path(folder).resolve()
         config_path = workspace / "bunfig.toml"
@@ -154,35 +197,27 @@ def scaffold_web(root: Path, command: list[str]) -> None:
         (workspace / "package.json").write_text(
             json.dumps({"private": True, "dependencies": {name: version}})
         )
-        executable = shutil.which(bun)
-        if executable is None:
-            raise FileNotFoundError(bun)
-        run(workspace, [bun, "install"], env=env)
-        shim = workspace / bun
-        shim.write_text(
-            '#!/bin/sh\ncase "$1" in\n'
-            f'install|add|update) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
-            f'esac\nexec {shlex.quote(str(Path(executable).absolute()))} "$@"\n'
-        )
-        shim.chmod(0o755)
-        env["PATH"] = os.pathsep.join((str(workspace), env.get("PATH", os.defpath)))
-        destination = os.path.relpath(root.resolve(), workspace)
-        run(
-            workspace,
-            [bun, "x", "--no-install", name, destination, *arguments],
-            env=env,
-        )
+        run(workspace, [executable, "install"], env=env)
+        if name == "create-cloudflare":
+            shim = workspace / "bun"
+            shim.write_text(
+                '#!/bin/sh\ncase "$1" in\n'
+                f'install|add) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
+                f'esac\nexec {shlex.quote(executable)} "$@"\n'
+            )
+            shim.chmod(0o755)
+            env["PATH"] = os.pathsep.join((str(workspace), env.get("PATH", os.defpath)))
+        run(root, [str(workspace / "node_modules/.bin" / name), *arguments], env=env)
     (root / "bunfig.toml").write_text(config)
 
 
 def finish_web(root: Path) -> None:
-    age = f"--minimum-release-age={RELEASE_AGE_SECONDS}"
-    run(root, ["bun", "update", "--latest", "--exact", age])
+    run(root, ["bun", "update", "--latest", "--exact"])
     if (root / "biome.json").is_file():
         titled_svgs(root)
         # The scaffold's config targets the Biome it shipped; the update installs a newer one.
-        run(root, ["bun", "x", "--no-install", "biome", "migrate", "--write"])
-        run(root, ["bun", "x", "--no-install", "biome", "format", "--write", "."])
+        run(root, ["bun", "x", "biome", "migrate", "--write"])
+        run(root, ["bun", "x", "biome", "format", "--write", "."])
 
 
 def drop_template_comments(root: Path) -> None:
