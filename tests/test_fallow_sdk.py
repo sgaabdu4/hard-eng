@@ -9,7 +9,7 @@ import debt
 import pytest
 import reports
 from fallow_report import sdk_binaries
-from gate_config import Gate
+from gate_config import Gate, Group
 from test_reports import REPORTS
 
 
@@ -139,6 +139,20 @@ def test_dead_code_debt_with_an_analysis_failure_is_never_read_as_old_findings(
     data["workspace_diagnostics"] = [
         {"path": "node_modules", "kind": "node-modules-missing"}
     ]
-    path = tmp_path / "report.json"
+    path = member / "report.json"
     path.write_text(json.dumps(data))
-    assert debt.placed_findings("fallow", path, member) == Counter({debt.UNREADABLE: 1})
+    assert debt.placed_findings("fallow", path, member) == Counter(
+        {
+            "src/a.ts:N unused_exports helper": 1,
+            "node_modules analysis-note node-modules-missing": 1,
+            debt.UNREADABLE: 1,
+        }
+    )
+    gate: Gate = {
+        "name": "scan",
+        "command": ["fallow"],
+        "report": {"type": "fallow", "path": "report.json"},
+    }
+    group: Group = {"path": "repo/packages/core", "checks": [gate]}
+    key = "repo/packages/core/scan"
+    assert debt.recorded_gates(tmp_path, [group], {key}, {}, None)[:2] == ({}, [key])

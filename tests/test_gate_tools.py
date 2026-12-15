@@ -12,7 +12,7 @@ import update
 from conftest import SOURCE
 from dart_boundaries import validate_dart_boundaries
 from fallow_report import Report, validate_scanner_command
-from gate_config import Group, JsonObject, JsonValue
+from gate_config import Gate, Group, JsonObject, JsonValue
 from project_setup import strict_scanner_flags
 
 from setup import configure_dart_scanner
@@ -320,7 +320,10 @@ def test_the_typescript_scanner_gate_fails_complex_and_crap_code(
     report: Report = {"type": "fallow", "path": "coverage/fallow.json"}
     with pytest.raises(ValueError, match="health"):
         validate_scanner_command(old, report)
-    package: Group = {"path": ".", "checks": [{"name": "scan", "command": [*old]}]}
+    package: Group = {
+        "path": ".",
+        "checks": [{"name": "scan", "command": [*old], "report": report}],
+    }
     strict_scanner_flags(package)
     assert package["checks"][0]["command"] == [*old[:2], "dead-code,dupes,health"] + [
         "--fail-on-issues"
@@ -448,3 +451,182 @@ def test_a_fallow_subcommand_without_health_fails(command: list[str]) -> None:
         ["fallow", "--quiet", "--fail-on-issues"],
     ):
         validate_scanner_command(passing, report)
+
+
+BOUNDARIES = ["fallow", "--only", "dead-code,health", "--max-file-size", "0"]
+OWN_REPORT = "coverage/own.json"
+
+
+def test_a_direct_fallow_gate_without_a_report_gets_its_native_report() -> None:
+    """Setup and update give a project's direct Fallow gate Fallow's own report, so its record holds findings (#1332)."""
+    reported = [*BOUNDARIES, "--format", "json", "--output-file", OWN_REPORT]
+    package: Group = {
+        "path": ".",
+        "checks": [
+            {"name": "lint:boundaries", "command": [*BOUNDARIES, "--fail-on-issues"]},
+            {
+                "name": "scan",
+                "command": [*reported, "--fail-on-issues"],
+                "report": {"type": "fallow", "path": OWN_REPORT},
+            },
+            {"name": "script", "command": ["bun", "run", "lint"]},
+        ],
+    }
+    kept = json.loads(json.dumps(package["checks"][1:]))
+    strict_scanner_flags(package)
+    gate = package["checks"][0]
+    path = "coverage/fallow-lint-boundaries.json"
+    assert gate["command"] == [
+        *BOUNDARIES,
+        "--fail-on-issues",
+        *("--format", "json", "--output-file", path),
+    ]
+    assert gate["report"] == {"type": "fallow", "path": path}
+    validate_scanner_command(gate["command"], gate["report"])
+    assert package["checks"][1:] == kept
+    strict_scanner_flags(package)
+    assert package["checks"][0] == gate
+
+
+NAMED = "coverage/fallow-own.json"
+
+
+@pytest.mark.parametrize(
+    ("options", "added", "path"),
+    [
+        (["-fcompact"], ["--format", "json", "--output-file", NAMED], NAMED),
+        (["--format", "human"], ["--format", "json", "--output-file", NAMED], NAMED),
+        (["--format=json"], ["--format=json", "--output-file", NAMED], NAMED),
+        (
+            ["--output-file", OWN_REPORT],
+            ["--output-file", OWN_REPORT, "--format", "json"],
+            OWN_REPORT,
+        ),
+        (
+            ["-fcompact", f"--output-file={OWN_REPORT}"],
+            [f"--output-file={OWN_REPORT}", "--format", "json"],
+            OWN_REPORT,
+        ),
+    ],
+)
+def test_a_direct_fallow_gate_keeps_its_output_file_and_names_one_format(
+    options: list[str], added: list[str], path: str
+) -> None:
+    """Fallow refuses a second format option, and a project may read the file its gate already writes (#1332)."""
+    gate: Gate = {"name": "own", "command": [*BOUNDARIES, "--fail-on-issues", *options]}
+    strict_scanner_flags({"path": ".", "checks": [gate]})
+    assert gate["command"] == [*BOUNDARIES, "--fail-on-issues", *added]
+    assert gate.get("report") == {"type": "fallow", "path": path}
+    validate_scanner_command(gate["command"], gate["report"])
+
+
+@pytest.mark.parametrize("analysis", ["dead-code", "dupes", "health", "audit"])
+def test_a_fallow_subcommand_gate_keeps_its_command(analysis: str) -> None:
+    """Only the combined scan writes the combined report that the gate reads; a subcommand's report has another form (#1332)."""
+    gate: Gate = {"name": "scan", "command": ["fallow", analysis, "--fail-on-issues"]}
+    strict_scanner_flags({"path": ".", "checks": [gate]})
+    assert "report" not in gate
+    assert "--output-file" not in gate["command"]
+
+
+FOUND = "src/order.ts:12 total cyclomatic 31\n"
+
+
+def scanned_boundaries(root: Path) -> tuple[Group, Gate]:
+    """A direct Fallow gate after setup, whose scan found one function over a limit."""
+    group: Group = {
+        "path": ".",
+        "checks": [{"name": "lint:boundaries", "command": [*BOUNDARIES]}],
+    }
+    strict_scanner_flags(group)
+    gate = group["checks"][0]
+    report = root / gate.get("report", {}).get("path", "coverage/fallow.json")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    finding: JsonObject = {
+        "path": "src/order.ts",
+        "line": 12,
+        "name": "total",
+        "cyclomatic": 31,
+    }
+    health: JsonObject = {"findings": [finding]}
+    report.write_text(json.dumps({"kind": "combined", "check": {}, "health": health}))
+    return group, gate
+
+
+def test_a_direct_fallow_gate_records_the_same_lines_when_only_its_log_lines_change(
+    tmp_path: Path,
+) -> None:
+    """The update record and the update PR judge derive one record for one tree, whatever Fallow printed about its cache or Git history (#1332)."""
+    from debt import fingerprints
+
+    group, gate = scanned_boundaries(tmp_path)
+    cache = "  0.03s  WARN Cache format upgraded, rebuilding\n"
+    churn = "note: git churn analysis took 1.0s (cached for next run at same HEAD)\n"
+    recorded = fingerprints(tmp_path, group, gate, cache + FOUND)
+    assert recorded == fingerprints(tmp_path, group, gate, churn + FOUND)
+    assert [line for line in recorded if "WARN" in line or "churn" in line] == []
+
+
+def test_a_direct_fallow_gate_records_no_suppression_advice(tmp_path: Path) -> None:
+    """Fallow's text says how to suppress a finding; recorded as debt, that advice put Fallow's suppression marker in the debt file, which HE-NO-SWITCH-OFF refuses (#1332)."""
+    from comments import SECURITY_OFF
+    from debt import fingerprints
+
+    group, gate = scanned_boundaries(tmp_path)
+    tool = "fallow"
+    marker = f"{tool}-ignore-next-line"
+    advice = f"To suppress: // {marker} complexity\n"
+    recorded = fingerprints(tmp_path, group, gate, FOUND + advice)
+    assert sum(recorded.values()) == 1
+    assert [line for line in recorded if SECURITY_OFF.search(line)] == []
+
+
+DART_SCAN = {
+    "name": "dead-code-duplicates",
+    "role": "dead-code-duplicates",
+    "command": [
+        *("dart-decimate", "check", ".", "--threshold", "0", "--strict"),
+        *("--format", "json"),
+    ],
+    "report": {
+        "type": "dart-decimate",
+        "path": "coverage/dart-decimate.json",
+        "stdout": True,
+    },
+}
+
+
+def test_the_dart_boundary_gate_carries_its_native_report() -> None:
+    """The boundary gate that setup adds records dart-decimate's findings, an older one gets the report on update, a project's own one stays, and a covered one is still removed (#1332)."""
+    from project_setup import adapt_boundaries
+
+    added: Group = {"path": ".", "language": "dart", "checks": []}
+    adapt_boundaries(added)
+    (gate,) = added["checks"]
+    assert gate.get("report") == {
+        "type": "dart-decimate",
+        "path": "coverage/dart-decimate-lint-boundaries.json",
+        "stdout": True,
+    }
+    assert gate["command"][-2:] == ["--format", "json"]
+    validate_scanner_command(gate["command"], gate["report"])
+    command = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
+    old: Gate = {
+        "name": "lint:boundaries",
+        "role": "boundaries",
+        "parallel": True,
+        "command": command,
+    }
+    own: Gate = {**old, "name": "architecture", "command": [*command]}
+    older: Group = {"path": ".", "language": "dart", "checks": [{**old}, own]}
+    strict_scanner_flags(older)
+    adapt_boundaries(older)
+    assert older["checks"] == [gate, {**old, "name": "architecture"}]
+    for boundary in (gate, old):
+        covered: Group = {
+            "path": ".",
+            "language": "dart",
+            "checks": [DART_SCAN, {**boundary}],
+        }
+        adapt_boundaries(covered)
+        assert covered["checks"] == [DART_SCAN]
