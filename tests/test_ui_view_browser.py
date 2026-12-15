@@ -648,14 +648,16 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     assert view and view.items[("Recent activity", 0)][2] == ""
 
 
-def test_a_host_can_clip_raised_footer_paint(
-    tmp_path: Path, site: str, browser: ModuleType
+@pytest.mark.parametrize("surface", ["raised", "bar"])
+def test_a_host_can_clip_footer_paint(
+    tmp_path: Path, site: str, browser: ModuleType, surface: str
 ) -> None:
+    row, height, edge = (856, 940, 840) if surface == "raised" else (872, 930, 864)
     page = bar_page(
-        856,
-        height=940,
-        style=RAISED_PAINT
-        + ".host{position:absolute;inset:840px 0 auto;height:60px;clip-path:inset(0)}",
+        row,
+        height=height,
+        style=(RAISED_PAINT if surface == "raised" else "")
+        + f".host{{position:absolute;inset:{edge}px 0 0;clip-path:inset(0)}}",
     )
     page = page.replace("<nav", "<div class=host><nav").replace(
         "</nav>", "</nav></div>"
@@ -697,7 +699,7 @@ def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
             style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
         ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
-    expected = [] if paint == "svg-sides" else ["Recent activity"]
+    expected: list[str] = [] if paint == "svg-sides" else ["Recent activity"]
     assert [item["at"] for item in found(record, "covered-text")] == expected
 
 
