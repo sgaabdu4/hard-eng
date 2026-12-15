@@ -4,6 +4,8 @@ rules:
       - javascript
       - typescript
     severity: ERROR
+    options:
+      go_deeper_stmt: false
     paths:
       exclude:
         &excluded [
@@ -581,22 +583,22 @@ rules:
           ...
 
           <... $MSG.createEmail(...) ...>;"
-      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { return; }
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { ... return; }
 
           ...
 
           <... $MSG.createEmail(...) ...>;"
-      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { return $VALUE; }
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { ... return $VALUE; }
 
           ...
 
           <... $MSG.createEmail(...) ...>;"
-      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { throw $ERROR; }
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { ... throw $ERROR; }
 
           ...
 
           <... $MSG.createEmail(...) ...>;"
-      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { continue; }
+      - pattern-not-inside: "if (<... await $GUARD(...) ...>) { ... continue; }
 
           ...
 
