@@ -117,9 +117,9 @@ class Sampler:
                     self.thread = None
                     self.latest = {}
                     return
+                wake.clear()
             self.sample(watched)
             wake.wait(self.interval)
-            wake.clear()
 
 
 SAMPLER = Sampler()
