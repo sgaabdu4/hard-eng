@@ -669,9 +669,7 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
         return json.dumps(["Notice", 1])
     views: dict[str, list[object]] = {
         ui_load_frames.HELD: [0, [], []],
-        ui_load_frames.VIEW: [0, []],
-        ui_load_frames.LOADED: [[], []],
-        ui_load_frames.MARKS: [],
+        ui_load_frames.LOADED: [[], [], ""],
     }
     if script in views:
         return json.dumps(views[script])

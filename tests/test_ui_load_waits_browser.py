@@ -436,22 +436,15 @@ def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
 
 def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
     from ui_load_frames import (
-        MARKS,
         PAGE_TEXT,
         TEXT_AND_REQUESTS,
-        VIEW,
         Held,
         kept_view,
         loading_view,
         still_held,
     )
 
-    replies = {
-        PAGE_TEXT: "Plots",
-        TEXT_AND_REQUESTS: ["Plots", 1],
-        VIEW: [0, ["goal"]],
-        MARKS: ["goal"],
-    }
+    replies = {PAGE_TEXT: "Plots", TEXT_AND_REQUESTS: ["Plots", 1]}
 
     def step(*arguments: str, text: str = "") -> str:
         return json.dumps(replies[arguments[1]])

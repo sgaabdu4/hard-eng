@@ -34,21 +34,24 @@ VIEW_SCRIPT = (
     " ...['role', 'aria-label', 'aria-labelledby', 'class'].map((key) => el.getAttribute(key))].join('|'));"
     " const roots = [document.documentElement, document.body].filter(Boolean);"
     f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(name);"
-    " const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
-    " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
-    " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
-    " const group = (el) => { let box = el.parentElement; while (box && box.children.length < 2) box = box.parentElement; return box; };"
-    " const bones = () => seen.filter((el) => !el.children.length && !el.textContent.trim() && drawn(el)"
-    " && painted(getComputedStyle(el)) && !(group(el)?.innerText || '').trim()).map(name);"
     " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
 )
 LAYOUT = (
     "seen.filter(drawn).map(key).join('|').split('')"
     ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0)"
 )
-HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, bones()]")
+BONES = (
+    "(() => { const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
+    " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
+    " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
+    " return seen.filter((el) => el.getRootNode() === document && !el.children.length && !el.textContent.trim() && drawn(el)"
+    " && painted(getComputedStyle(el))).map(name); })()"
+)
+HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}]")
 VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
-LOADED = VIEW_SCRIPT.replace("RESULT", "[marks, bones()]")
+LOADED = VIEW_SCRIPT.replace(
+    "RESULT", f"[marks, {BONES}, document.body ? document.body.innerText : '']"
+)
 MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
 RETRY_WAITS = 8
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
@@ -316,12 +319,14 @@ def held_page(
 
 
 def loading_view(step: Callable[..., str], held: Held, limited: bool) -> Held:
-    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text in a group of boxes with no text) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    """The held page read against the open loaded page: it is a loading view only with a loading mark or a skeleton bone (a painted box with no text) that the loaded page lacks; a held page with a text line of its own, such as a first-view notice, shows its own message, so its boxes are no skeleton; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
     if limited:
         return held._replace(loaded=None)
-    loaded, kept = json.loads(step("eval", LOADED))
+    loaded, kept, text = json.loads(step("eval", LOADED))
     marks = [mark for mark in held.marks if mark not in loaded]
-    skeleton = any(bone not in kept for bone in held.bones)
+    own = {line.strip() for line in held.text.splitlines()} - {""}
+    own -= {line.strip() for line in text.splitlines()}
+    skeleton = not own and any(bone not in kept for bone in held.bones)
     return held._replace(
         marks=marks, loaded=loaded, loading=held.loading and (bool(marks) or skeleton)
     )
