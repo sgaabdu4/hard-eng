@@ -152,7 +152,7 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
             isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
         )
         agy, cwd = False, str(payload.get("cwd") or ".")
-    if cwd + OWN_FILE != __file__ or command[:3] == "cd ":
+    if command[:3] == "cd ":
         ELSEWHERE[0] = (payload, command, cwd, agy)
     return command, agy, skip_poll, cwd
 
@@ -175,7 +175,7 @@ def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
 
 
 def pr_write_refusal(
-    command: str, bare: str, cwd: str, agy: bool
+    command: str, bare: str, cwd: str, agy: bool, root: str | None
 ) -> dict[str, object] | None:
     """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
     if "$'" not in command and (
@@ -193,8 +193,36 @@ def pr_write_refusal(
 
     from pr_create_check import pr_write_problem
 
-    problem = pr_write_problem(command, cwd, Path(__file__).resolve().parents[1])
+    if root is None:
+        root = sibling_context(cwd)
+    session = Path(__file__).resolve().parents[1]
+    project = Path(root) if root is not None else session
+    try:
+        problem = pr_write_problem(command, cwd, project, session=session)
+    except (OSError, TypeError, ValueError) as error:
+        if root is None:
+            raise
+        problem = str(error) or type(error).__name__
     return deny(f"PR text refused: {problem}", agy) if problem else None
+
+
+def sibling_context(cwd: str) -> str | None:
+    if cwd + OWN_FILE == __file__:
+        return None
+    import os
+
+    session = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    root = os.path.realpath(cwd)
+    while not os.path.lexists(os.path.join(root, ".git")):
+        parent = os.path.dirname(root)
+        if parent == root:
+            return None
+        root = parent
+    if root == session:
+        return None
+    from worktree_guard import registered_sibling
+
+    return root if registered_sibling(root, session) else None
 
 
 def hides(word: str) -> bool:
@@ -559,7 +587,7 @@ def production_refusal(
     return deny(f"Production data change refused: {problem}", agy) if problem else None
 
 
-def decision(payload: object) -> dict[str, object] | None:
+def decision(payload: object, root: str | None = None) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
     tool = payload.get("tool_name")
@@ -571,7 +599,7 @@ def decision(payload: object) -> dict[str, object] | None:
         return None
     command, agy, skip_poll, cwd = parsed
     bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
-    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
+    if refusal := pr_write_refusal(command, bare_lower, cwd, agy, root):
         return refusal
     if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
         return refusal
@@ -603,13 +631,22 @@ def decision(payload: object) -> dict[str, object] | None:
 
 def respond(decide: Callable[[object], dict[str, object] | None]) -> int:
     try:
-        output = decide(json.load(sys.stdin))
+        payload = json.load(sys.stdin)
+        output = decide(payload)
     except ValueError:
         return 0
     if output is None and (elsewhere := ELSEWHERE[0]) is not None:
         from worktree_guard import judge
 
-        output = judge(*elsewhere)
+        payload, command, cwd, agy = elsewhere
+
+        def refusal(error: BaseException) -> dict[str, object]:
+            return deny(f"Worktree guard failed: {type(error).__name__}: {error}", agy)
+
+        previous = sys.excepthook
+        sys.excepthook = lambda _kind, error, _trace: print(json.dumps(refusal(error)))
+        output = judge(payload, command, cwd, decision)
+        sys.excepthook = previous
     if output is not None:
         print(json.dumps(output))
     return 0

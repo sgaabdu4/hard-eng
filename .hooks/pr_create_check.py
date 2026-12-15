@@ -127,36 +127,70 @@ def _value(
     return None
 
 
-def _lines(cwd: str, *arguments: str) -> list[str] | None:
+def _lines(
+    cwd: str, *arguments: str, env: dict[str, str] | None = None
+) -> list[str] | None:
     done = subprocess.run(
-        ["git", *arguments], cwd=cwd, capture_output=True, text=True, check=False
+        ["git", *arguments],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return None if done.returncode else done.stdout.splitlines()
 
 
 def base_problem(
-    root: Path, cwd: str, base: str | None, head: str | None
+    root: Path,
+    cwd: str,
+    base: str | None,
+    head: str | None,
+    *,
+    guarded: bool = False,
 ) -> str | None:
     """#1135: a new PR into a base far behind the branch's shipping base lists that base's work as its own; the local origin refs measure both, with no fetch."""
     from forge import release_branch
-    from shipping import ShippingError, load_policy
+    from pr_text import load_pr_policy
+    from project_files import keep
+    from shipping import ShippingError
 
     try:
-        policy = load_policy(root, required=False)
-    except ShippingError:
-        return None
+        policy = load_pr_policy(root, guarded=guarded)
+    except ShippingError as error:
+        return str(error) if guarded else None
     target = base or release_branch(root)
     if policy is None or target in ("", policy["base"]):
         return None
     own_base, tip = policy["base"], f"refs/heads/{head}" if head else "HEAD"
+    return keep(
+        "pr_bases",
+        (cwd, target, own_base, tip, str(guarded)),
+        lambda: _base_gap(cwd, head, own_base, target, tip, guarded),
+    )
+
+
+def _base_gap(
+    cwd: str, head: str | None, own_base: str, target: str, tip: str, guarded: bool
+) -> str | None:
     branch = [head] if head else _lines(cwd, "symbolic-ref", "--short", "-q", "HEAD")
     if branch == [own_base]:
         return None
+    env = None
+    if guarded:
+        from worktree_guard import guarded_git_env
+
+        env = guarded_git_env()
+    refs = (f"refs/remotes/origin/{target}", f"refs/remotes/origin/{own_base}")
     counts = [
-        _lines(cwd, "diff", "--name-only", f"refs/remotes/origin/{name}...{tip}")
-        for name in (target, own_base)
+        _lines(cwd, "diff", "--name-only", f"{ref}...{tip}", env=env) for ref in refs
     ]
     if counts[0] is None or counts[1] is None:
+        if guarded and all(
+            _lines(cwd, "rev-parse", "--verify", ref, env=env) is not None
+            for ref in (*refs, tip)
+        ):
+            return "could not compare the local Git refs with lazy fetching disabled"
         return None
     listed, own = len(counts[0]), len(counts[1])
     if listed - own < FAR_FILES:
@@ -189,8 +223,13 @@ def _body_file(
     return None
 
 
-def _known_base(root: Path, base: str | None) -> str | None:
+def _known_base(root: Path, base: str | None, *, guarded: bool = False) -> str | None:
     """The base as this checkout names it, as `origin/<base>` when only the remote branch is here, and None when the checkout has neither."""
+    env = None
+    if guarded:
+        from worktree_guard import guarded_git_env
+
+        env = guarded_git_env()
     for name in (base, f"origin/{base}") if base else ():
         done = subprocess.run(
             [
@@ -202,6 +241,7 @@ def _known_base(root: Path, base: str | None) -> str | None:
                 "--quiet",
                 name + "^{commit}",
             ],
+            env=env,
             capture_output=True,
             check=False,
         )
@@ -253,7 +293,9 @@ def _dry_run(segment: list[str]) -> bool:
     return any(words[index] == "--dry-run" for index in _flag_positions(words))
 
 
-def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
+def pr_write_problem(
+    command: str, cwd: str, root: Path, *, session: Path | None = None
+) -> str | None:
     """Why a Bash command that opens a PR or sets its body is refused; None for any other command."""
     try:
         segments = command_segments(command)
@@ -271,7 +313,12 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     arguments = shlex.split(command.replace("\\\n", ""))[3:]
     flags = _flag_positions(arguments, GLAB_SWITCHES if glab else SWITCHES)
     named = _value(arguments, flags, ("--repo", "-R"))
-    if named is not None and not _this_repository(root, named):
+    if named is not None and not (
+        _this_repository(root, named)
+        or (
+            session is not None and session != root and _this_repository(session, named)
+        )
+    ):
         return None
     create = segments[0][2] in ("create", "new")
     drafts = ("--draft", "--wip") if glab else ("--draft", "-d")
@@ -295,22 +342,49 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     }
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
     base = _value(arguments, flags, base_flags[: 1 + (create or not glab)])
-    head = _head(arguments, flags, create, glab)
-    problem = _unsent_picture(body, folder, attached, cwd, glab) or _body_problem(
-        body, root, base, folder, head
-    )
-    if problem or not create or glab:
-        return problem
-    return base_problem(root, cwd, base, head)
+    head, unknown_edit_head = _head(arguments, flags, create, glab)
+    checkout, unchecked_head = _pr_checkout(root, head, session)
+    policy_root = checkout or root
+    guarded = session is not None and policy_root != session
+    from project_files import keeping
+
+    with keeping("records", "pr_bases"):
+        problem = (
+            _unsent_picture(body, folder, attached, cwd, glab)
+            or _body_problem(
+                body, checkout, base, folder, unchecked_head, guarded=guarded
+            )
+            or (
+                _body_problem(body, session, base, folder)
+                if unknown_edit_head and session is not None and session != root
+                else None
+            )
+        )
+        if problem or not create or glab:
+            return problem
+        head_folder = cwd if policy_root == root else str(policy_root)
+        other = root if policy_root == session else session
+        compare_guarded = session is not None and session != root
+        return base_problem(
+            policy_root, head_folder, base, head, guarded=compare_guarded
+        ) or (
+            base_problem(other, head_folder, base, head, guarded=True)
+            if other is not None and other != policy_root
+            else None
+        )
 
 
 def _head(
     arguments: list[str], flags: list[int], create: bool, glab: bool
-) -> str | None:
-    """The branch a write names as the PR head; None when it names a number, a URL or nothing."""
+) -> tuple[str | None, bool]:
     if create:
-        return _value(
-            arguments, flags, ("--source-branch", "-s") if glab else ("--head", "-H")
+        return (
+            _value(
+                arguments,
+                flags,
+                ("--source-branch", "-s") if glab else ("--head", "-H"),
+            ),
+            False,
         )
     switches = GLAB_SWITCHES if glab else SWITCHES
     operand = next(
@@ -326,9 +400,8 @@ def _head(
         ),
         None,
     )
-    if operand is None or operand.isdigit() or "://" in operand:
-        return None
-    return operand
+    unknown = operand is not None and (operand.isdigit() or "://" in operand)
+    return (None if unknown else operand), unknown
 
 
 def _held_here(root: Path, head: str | None) -> bool:
@@ -344,8 +417,25 @@ def _held_here(root: Path, head: str | None) -> bool:
     return head.rsplit(":", 1)[-1] == current
 
 
-def _names_screen_paths(root: Path) -> bool:
-    """Whether the gates file names screen paths, read with no shipping import; `load_policy` checks the rest when it does."""
+def _pr_checkout(
+    root: Path, head: str | None, session: Path | None
+) -> tuple[Path | None, str | None]:
+    if session is None or session == root:
+        return root, head
+    if _held_here(root, head):
+        return root, None
+    if _held_here(session, head):
+        return session, None
+    return None, None
+
+
+def _names_screen_paths(root: Path, *, guarded: bool = False) -> bool:
+    """Whether the gates file names screen paths; a sibling policy must also be valid."""
+    if guarded:
+        from pr_text import load_pr_policy
+
+        policy = load_pr_policy(root, guarded=True)
+        return bool(policy and policy["ui_paths"])
     try:
         gates = json.loads((root / "hard-eng.gates.json").read_text())
         shipping = gates.get("shipping")
@@ -406,33 +496,39 @@ def pr_tool_problem(
     head, base = tool_input.get("head"), tool_input.get("base")
     named_head = head if isinstance(head, str) else None
     named_base = base if isinstance(base, str) else None
-    if problem := _body_problem(body, root, named_base, None, named_head):
+    create = tool.endswith("create")
+    if problem := _body_problem(body, root, named_base, head=named_head):
         return problem
-    if cwd is None or not tool.endswith("create"):
+    if cwd is None or not create:
         return None
     return base_problem(root, cwd, named_base, named_head)
 
 
 def _body_problem(
     body: str,
-    root: Path,
+    checkout: Path | None,
     base: str | None = None,
     pictures: Path | None = None,
     head: str | None = None,
+    *,
+    guarded: bool = False,
 ) -> str | None:
     """The text rules, and CI's screen check when the project names screen paths and this checkout holds the PR head and its base; CI runs that check on every other PR."""
     from pr_text import body_problems, local_body_problems
 
     known = None
-    screens = _names_screen_paths(root) and _held_here(root, head)
-    if screens and base is not None:
-        known = _known_base(root, base)
-        screens = known is not None
-    problems = (
-        local_body_problems(root, body, known, pictures)
-        if screens
-        else body_problems(body)
-    )
+    if (
+        checkout is not None
+        and _names_screen_paths(checkout, guarded=guarded)
+        and _held_here(checkout, head)
+        and (
+            base is None
+            or (known := _known_base(checkout, base, guarded=guarded)) is not None
+        )
+    ):
+        problems = local_body_problems(checkout, body, known, pictures, guarded=guarded)
+    else:
+        problems = body_problems(body)
     return (
         f"{'\n'.join(problems)}\nFix the body, then run the command again."
         if problems

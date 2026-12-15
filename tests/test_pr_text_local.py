@@ -6,9 +6,68 @@ import sys
 from pathlib import Path
 
 import pytest
-from pr_text import pr_text_command
+from conftest import commit, git
+from pr_text import local_body_problems, pr_text_command
 from test_pr_text import _GOOD, _VALID, _project
 from test_shipping import _SUMMARY, _native
+from worktree_guard import guarded_diff_env
+
+
+@pytest.mark.parametrize("base", [None, "main"])
+def test_a_guarded_pr_needs_a_branch_point_for_a_known_base(
+    tmp_path: Path, base: str | None
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    git(root, "switch", "--quiet", "main")
+    (root / "base.txt").write_text("Base change\n")
+    base_tip = commit(root, "Advance main")
+    git(root, "switch", "--quiet", "--create", "topic", "main^")
+    (root / "src").mkdir()
+    (root / "src/ui.ts").write_text("export const visible = true;\n")
+    topic = commit(root, "Change UI")
+    (root / ".git/shallow").write_text(f"{base_tip}\n{topic}\n")
+
+    assert any(
+        "Cannot find a common ancestor" in problem
+        for problem in local_body_problems(root, _VALID, base, None, guarded=True)
+    )
+
+
+def test_a_guarded_pr_treats_an_unreadable_patch_like_a_local_pr(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    git(root, "switch", "--quiet", "main")
+    (root / "src").mkdir()
+    source = root / "src/ui.ts"
+    source.write_text("export const visible = true;\n")
+    commit(root, "Set the original UI")
+    git(root, "switch", "--quiet", "--create", "topic")
+    source.write_bytes(b"export const label = '\xff';\n")
+
+    for guarded in (False, True):
+        with pytest.raises(UnicodeDecodeError):
+            local_body_problems(root, _VALID, "main", None, guarded=guarded)
+
+
+def test_the_local_pr_diff_disables_configured_working_tree_filters(
+    repository: Path,
+) -> None:
+    for key, value in (("clean", "false"), ("process", "false"), ("required", "true")):
+        git(repository, "config", f"filter.local=guard.{key}", value)
+
+    env = guarded_diff_env(repository)
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    assert env["GIT_ALLOW_PROTOCOL"] == ""
+
+    for key, expected in (("clean", ""), ("process", ""), ("required", "false")):
+        value = subprocess.check_output(
+            ["git", "config", "--get", f"filter.local=guard.{key}"],
+            cwd=repository,
+            env=env,
+            text=True,
+        )
+        assert value.strip() == expected
 
 
 def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(

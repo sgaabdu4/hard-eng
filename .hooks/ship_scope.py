@@ -366,7 +366,7 @@ def resolve_scope(
 def _plan_reader(
     root: Path, read_remote: Callable[[str, str], str | None] | None
 ) -> Callable[[str, str], str | None]:
-    from change_size import held_text
+    from plans import held_text
 
     seen: dict[tuple[str, str], str | None] = {}
 
