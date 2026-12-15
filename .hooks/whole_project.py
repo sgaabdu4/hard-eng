@@ -4,7 +4,6 @@ import os
 import re
 import subprocess
 import tomllib
-from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
@@ -399,8 +398,13 @@ def may_hold_block(name: str, text: str) -> bool:
     if slash and "/*" in text:
         return True
     token = "//" if slash else "#"
-    marks = [token in line for line in text.splitlines()]
-    return any(a and b for a, b in pairwise(marks))
+    previous_marked = False
+    for line in text.splitlines():
+        marked = token in line
+        if previous_marked and marked:
+            return True
+        previous_marked = marked
+    return False
 
 
 def unnamed_markdown(texts: dict[str, str]) -> list[str]:
