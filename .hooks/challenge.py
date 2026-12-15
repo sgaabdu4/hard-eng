@@ -588,7 +588,7 @@ def prompt_for(
         open_bundle,
         open_head,
     )
-    from challenge_tree import review_cover, review_tree
+    from challenge_tree import JOIN_CONFLICT, review_cover, review_tree
 
     branch = branch or review_cover(root, revision, point)
     tree = review_tree(branch)
@@ -601,6 +601,10 @@ def prompt_for(
     if closing_scope(root, reviews, revision):
         return closing_prompt(root, (point, revision), reviews[0], declined)
     prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
+    if branch and branch.startswith(JOIN_CONFLICT):
+        prompt += (
+            " Inspect the join's merge commits and their parents for hand resolutions."
+        )
     last = point
     nonce = os.urandom(8).hex()
     fence = f"FENCE {nonce}"
@@ -804,14 +808,14 @@ def save(
     common: Path | None = None,
 ) -> int:
     from challenge_bundle import closing_scope
-    from challenge_tree import JOIN_COVER, review_cover, review_tree, tree_field
+    from challenge_tree import review_cover, review_tree, tree_field
 
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
     common = common or common_dir(root)
     tree = review_tree(covers)
-    join = JOIN_COVER + tree if tree else ""
+    join = (covers or "") if tree else ""
     reviews = earlier_reviews(root, revision, common, join=join) if done else []
     closing = closing_scope(root, reviews, revision)
     if closing and outcome == "findings":
@@ -932,12 +936,14 @@ def checked_review(
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
     from challenge_carry import carried
-    from challenge_tree import JOIN_COVER
-    from ship_record import join_review_tree
+    from challenge_tree import review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
-    tree = join_review_tree(root, revision, branch_start)
-    if tree:
+    covers = review_cover(root, revision, branch_start)
+    tree = review_tree(covers)
+    if tree and tree == branch_start:
+        verdict = False, "the join needs a review of its merge resolutions"
+    elif tree:
         verdict = size_verdict(root, revision=revision, tree=tree)
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
@@ -951,8 +957,7 @@ def checked_review(
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     record = json.loads(path.read_text())
-    covers = JOIN_COVER + tree if tree else branch_start
-    if covers is not None and record.get("covers") != covers:
+    if record.get("revision") != revision or record.get("covers") != covers:
         scope = "the join's edits" if tree else f"the whole branch from {branch_start}"
         raise ValueError(
             f"This change is big ({reason}) and the review of revision {revision} does not "
