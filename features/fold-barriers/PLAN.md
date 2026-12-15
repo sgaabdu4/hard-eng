@@ -24,7 +24,7 @@ Deliverables: None.
 
 Owners: `.hooks/fold.py` owns the join and rollback. `.hooks/plan_order.py` owns the shared Regression age check. Git fixtures exercise both.
 Same cause: #1029 introduced file-subset joins and a barrier for every Regression-row file touch. Both join behavior and rollback live in `.hooks/fold.py`. Both Regression modes use `_older_than_rule`, which mistook the date of an edit for the date an existing plan was added.
-Single source: `plans` owns plan path and capture classification. `plan_order_full` owns full Regression and Pin row parsing. `update_runner` owns update subjects. `change_size._history` owns the history rules. `plan_order._older_than_rule` serves both Regression modes.
+Single source: `plans` owns plan path and capture classification. `plan_order_full` owns full Regression and Pin row parsing. `update_runner` owns update subjects. `update_pr.generated` owns generated commit classification. `change_size._history` owns the history rules. `plan_order.old_fix_plans` serves both Regression modes.
 
 ## Decisions + authorization
 
@@ -78,6 +78,7 @@ Retro: The test gate missed the old fold cap and the edited old plan → `tests/
 ### Review
 
 - The initial review used a fresh Codex session after the Claude CLI failed and Antigravity reported an exhausted quota. Its findings led to separate update and debt records, barriers for deleted Pin paths and later fix causes, stricter cause dating with one history query, and removal of the detached push fallback.
+- The independent Claude closing review found one duplicate predicate. Fold now uses the generated update marker or repair subject, and the exact debt-record subject. The updater writes the release marker on every commit with its update prefix.
 - The original installed pre-push benchmark refused the same Fallow configuration on all three copies. The `dead-code-duplicates` gate selected `dead-code,dupes` without `health`. The local remote worked, and the check refused the gate configuration before launching Fallow.
 
 Review declined: .hooks/fold.py:274 Existing diagnostics can change their rendered commit IDs after a fold :: The coordinator required rollback for any new problem text. Comparing complete rendered diagnostics can therefore refuse a fold when the existing problem's text changes. The slice 6 release-range proof also verifies the result on a branch with existing diagnostics.
