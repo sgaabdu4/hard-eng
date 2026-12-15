@@ -13,7 +13,7 @@ FAULT_RULES = {
 }
 FAULTS_JS = r"""{
 const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
-const reportAt = (el, finding) => report({ ...finding, element_path: pathOf(el) });
+const reportAt = (el, finding) => report({ ...finding, element_path: pathOf(el) + (el.id ? `#${CSS.escape(hide(el.id))}` : "") });
 const preview = (el) => info.get(el).s.pointerEvents === "none" || !!el.closest('[aria-hidden="true"],[role=img],[inert]');
 const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
 const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
