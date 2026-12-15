@@ -401,12 +401,15 @@ def filtered_rules(text: str, present: Present) -> str:
 
 
 def rules_skipping(
-    skipped: list[str], directory: Path, present: Present | None = None
+    skipped: list[str],
+    directory: Path,
+    present: Present | None = None,
+    rule_file: Path | None = None,
 ) -> str:
     """Hard Eng's rules with generated paths excluded, so registry packs still scan them; the installed file when nothing is skipped, because Semgrep prints the folder of the rules path in each rule id."""
-    if not skipped:
+    if not skipped and rule_file is None:
         return os.path.relpath(RULES, directory)
-    source = RULES.read_text()
+    source = (rule_file or RULES).read_text()
     text = source if present is None else filtered_rules(source, present)
     entries = [json.dumps(name) for name in skipped]
     text = text.replace(
@@ -933,6 +936,15 @@ def semgrep_options(
             *installed,
             *child_excludes,
         ]
+        if "ci_security" in gate and (
+            present is None or present.languages & {"javascript", "typescript"}
+        ):
+            rules += [
+                "--config",
+                rules_skipping(
+                    skipped, directory, rule_file=RULES.with_name("send-limit.yaml")
+                ),
+            ]
         # --strict fails valid code Semgrep parses only in part; the report check prints those gaps.
         rest = [part for part in command[index + 1 :] if part != "--strict"]
         command = [*command[: index + 1], *rules, *rest]
