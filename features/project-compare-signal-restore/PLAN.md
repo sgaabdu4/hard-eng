@@ -51,12 +51,13 @@ Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipp
 - [x] The node of a plan row is read from the test file: a method of a `Test` class or a `TestCase` takes its class, also with a parameter, and a test base that another class extends is left to CI → `tests/test_regression_red_local.py::test_the_node_of_a_plan_row_is_read_from_the_test_file`
 - [x] A test that two tests gates of one package could own is left to CI → `tests/test_regression_red_local.py::test_a_test_that_two_tests_gates_could_own_is_left_to_ci`
 - [x] Regression: the update base fetch fails when it loses the ref-lock race; `.hooks/update_runner.py` → `tests/test_shipping_fetch.py::test_the_update_base_fetch_accepts_a_lost_ref_lock_race_the_same_way`
-- [x] A second local check on the same head replays no red row that the first one proved: each result is recorded by the pre-fix tree, the fix, the test node, and the head tree with its uncommitted changes, which hold every input of the replay → `tests/test_regression_red_local.py::test_a_second_local_check_replays_no_row_that_the_first_one_proved`
+- [x] A second local check on the same head replays no red row that the first one proved: each result is recorded by the pre-fix tree, the fix, the test node, and the head tree with its uncommitted and new files, which hold every input of the replay → `tests/test_regression_red_local.py::test_a_second_local_check_replays_no_row_that_the_first_one_proved`
 - [x] A changed test file or test input replays the row again → `tests/test_regression_red_local.py::test_a_changed_test_file_or_test_input_is_replayed_again`
 - [x] A row that failed the red check is never recorded → `tests/test_regression_red_local.py::test_a_row_that_failed_the_red_check_is_replayed_every_time`
 - [x] A proof is named by the node, so a sibling case is replayed, and a lost execute bit is replayed → `tests/test_regression_red_local.py::test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input`
 - [x] A check that leaves no tests gate to CI never trusts the record → `tests/test_regression_red_local.py::test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record`
 - [x] A proof holds only for the head and the uncommitted changes it was made at → `tests/test_regression_red_local.py::test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at`
+- [x] A file that is not yet in git changes the proof → `tests/test_regression_red_local.py::test_a_file_that_is_not_yet_in_git_changes_the_proof`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution

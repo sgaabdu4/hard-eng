@@ -782,13 +782,16 @@ def _run_group(
 
 
 def _red_key(root: Path, item: Target) -> str:
-    """Names one red result of a python test: the pre-fix tree, the fix, the test, and the head tree with its uncommitted changes, which hold every input of the replay; empty when git cannot say."""
+    """Names one red result of a python test: the pre-fix tree, the fix, the test, and the head tree with its uncommitted and new files, which hold every input of the replay; empty when git cannot say."""
     if item.group.get("language") != "python":
         return ""
     trees = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}", "HEAD^{tree}")
     drift = _git(root, "diff", "--binary", "HEAD")
-    if trees.returncode or drift.returncode:
+    loose = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    if trees.returncode or drift.returncode or loose.returncode:
         return ""
+    names = [name for name in loose.stdout.split("\0") if name]
+    stats = [os.lstat(root / name) for name in names]
     parts = [
         *trees.stdout.split(),
         item.fix_sha,
@@ -796,6 +799,10 @@ def _red_key(root: Path, item: Target) -> str:
         item.group["path"],
         " ".join(item.gate["command"]),
         hashlib.sha256(drift.stdout.encode()).hexdigest(),
+        *(
+            f"{n}:{st.st_mode}:{st.st_size}:{st.st_mtime_ns}"
+            for n, st in zip(names, stats, strict=True)
+        ),
     ]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
