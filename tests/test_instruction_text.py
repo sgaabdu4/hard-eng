@@ -1,14 +1,16 @@
 """HE-LEAN-RULE-FILES: an added line of an instruction file holds no form that current models over-apply."""
 
+import json
 import subprocess
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 import rule_files
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, commit, git, init
-from project_files import SOURCE_FILE, instruction_name, keeping
+from project_files import SOURCE_FILE, gate_input_names, instruction_name, keeping
 
 FENCE = "```"
 FAILS = [
@@ -157,6 +159,47 @@ def test_an_official_copy_that_the_sync_rebuilds_is_not_an_instruction_file(
         "{}\n"
     )
     assert not instruction_name(tmp_path, guide)
+
+
+@pytest.mark.parametrize("state", ["exact", "edited", "missing-record", "extra"])
+def test_official_copy_checks_follow_the_pin(tmp_path: Path, state: str) -> None:
+    skill = ".agents/skills/e2e/SKILL.md"
+    folder = ".agents/skills/e2e/references/official/demo"
+    guide = f"{folder}/css/grid.md"
+    record = f"{folder}/SOURCE.json"
+    line = "word " * 130
+    pinned = f"# Grid\n\n{line}\n"
+    text = pinned.replace("word", "term", 1) if state == "edited" else pinned
+    for name, content in ((skill, "# E2E\n"), (guide, text)):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(content)
+    source: dict[str, object] = {
+        "repo": "owner/name",
+        "path": "skills/demo",
+        "commit": "a" * 40,
+    }
+    if state != "missing-record":
+        digest = sha256(pinned.encode()).hexdigest()
+        source["files"] = {"css/grid.md": f"sha256:{digest}"}
+    (tmp_path / record).write_text(json.dumps(source))
+    names = [skill, guide, record]
+    if state == "extra":
+        extra = f"{folder}/extra.txt"
+        (tmp_path / extra).write_text("New file.\n")
+        names.append(extra)
+    checked = state != "exact"
+    assert instruction_name(tmp_path, guide) == checked
+    assert (
+        guide in gate_input_names(tmp_path, sorted(names), starting=False)
+    ) == checked
+    hits = rule_files.long_reference_hits(
+        {guide: text},
+        {guide},
+        {guide: [(3, text.splitlines()[2])]},
+        {},
+        names,
+    )
+    assert bool(hits) == checked
 
 
 def instruction_repo(
