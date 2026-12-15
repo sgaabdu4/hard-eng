@@ -183,7 +183,10 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
     if uses_shared_cache:
         cache = Path(launched[launched.index("--cache-dir") + 1])
+        assert "--link-mode" in launched
+        assert launched[launched.index("--link-mode") + 1] == "copy"
         assert cache.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
+        assert not (cache / "archive-v0" / "wheel").is_symlink()
         assert (cache / artifact.relative_to(normal)).read_text() == "cached package"
         assert not (cache / git_head.relative_to(normal)).exists()
         prepare_sandbox_uv_cache(workspace, bootstrap=False)
@@ -241,6 +244,17 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
         )
     assert gate_seen[-1] == expected
 
+    monkeypatch.chdir(tmp_path)
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", "chosen")
+    with tempfile.TemporaryFile(mode="w+") as log:
+        gitleaks_scan.run_gate_command(
+            "lint", ["uvx", "ruff@9.9.9", "check"], package, 30, log, log
+        )
+    assert gate_seen[-1] == str(tmp_path / "chosen")
+
+    monkeypatch.delenv("UV_CACHE_DIR")
     monkeypatch.setenv("CI", "true")
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
