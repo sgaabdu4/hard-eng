@@ -275,7 +275,9 @@ def test_a_pin_row_keeps_its_first_file_deletion_separate(repository: Path) -> N
     write(
         repository,
         PLAN,
-        plan().replace(ROW, f"- [ ] Pin: behavior → `{TEST}::test_works` and `{obsolete}`"),
+        plan().replace(
+            ROW, f"- [ ] Pin: behavior → `{TEST}::test_works` and `{obsolete}`"
+        ),
     )
     base = commit(repository, "pin the older code")
     write(repository, "notes.txt", "preparation\n")
@@ -308,7 +310,11 @@ def test_folding_an_old_plan_draft_does_not_exempt_a_new_fix(
     with pytest.raises(ValueError, match="Same cause line names a fix"):
         order_problem(repository, base)
     assert fold(repository, base, 3) == 0
-    assert subjects(repository, base) == ["rebase an old draft", "record a new fix", "step 0"]
+    assert subjects(repository, base) == [
+        "rebase an old draft",
+        "record a new fix",
+        "step 0",
+    ]
     with pytest.raises(ValueError, match="Same cause line names a fix"):
         order_problem(repository, base)
 
