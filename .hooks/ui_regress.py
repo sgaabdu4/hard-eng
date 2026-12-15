@@ -169,13 +169,16 @@ def worse_lines(
     base: Mapping[str, object],
     head: Mapping[str, object],
     mock: Mapping[str, object] | None = None,
+    *,
+    cover_mock: Mapping[str, object] | None = None,
 ) -> list[str]:
     """One line for each element present at the base and the head whose label occurs as often on both, that the base shows whole and the head cuts, or that the base leaves uncovered and the head covers, unless the mock shows the same; nothing when the two views are equal."""
     old, new = view_of(base), view_of(head)
     if old is None or new is None or old.items == new.items:
         return []
     shown = view_of(mock)
-    same_mock_rule = same_cover_rule(mock, head)
+    shown_cover = view_of(cover_mock) if cover_mock is not None else shown
+    same_mock_rule = same_cover_rule(cover_mock or mock, head)
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
     lines: list[str] = []
     for key in new.items:
@@ -186,7 +189,7 @@ def worse_lines(
             f"{_label(key, count)} {where}: {text}"
             for kind, text in _worse(old, new, key)
             if not (
-                _shown_in(shown, key, count, kind)
+                _shown_in(shown_cover if kind == "covered" else shown, key, count, kind)
                 and (
                     kind != "covered"
                     or same_mock_rule
@@ -372,12 +375,16 @@ def _screen_problem(
         if mock_set is None:
             mock_set = mock()
         image, records = mock_set
-        shown = max(
-            (r for r in records if r.get("width") == width and r.get("route") == route),
-            key=lambda record: same_cover_rule(record, head),
-            default=None,
+        at_width = [
+            record
+            for record in records
+            if record.get("width") == width and record.get("route") == route
+        ]
+        shown = at_width[0] if at_width else None
+        cover_mock = next(
+            (record for record in at_width if same_cover_rule(record, head)), None
         )
-        found_lines = worse_lines(found, head, shown)
+        found_lines = worse_lines(found, head, shown, cover_mock=cover_mock)
         if found_lines and image and shown is None:
             widths = ", ".join(
                 f"{r.get('route')} at {r.get('width')} px" for r in records
