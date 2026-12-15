@@ -34,7 +34,7 @@ def link_uv_cache(
         try:
             if descend and not entry.is_symlink() and entry.is_dir():
                 if entry.name == "src":
-                    copy_source(entry, destination)
+                    copy_cache_directory(entry, destination)
                 else:
                     link_uv_cache(entry, destination, descend=True)
             else:
@@ -43,7 +43,7 @@ def link_uv_cache(
             continue
 
 
-def copy_source(source: Path, destination: Path) -> None:
+def copy_cache_directory(source: Path, destination: Path) -> None:
     if destination.exists():
         return
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
@@ -70,7 +70,7 @@ def seed_yaml_cache(source: Path, cache: Path) -> None:
                     target = cache / entry.relative_to(source)
                     if entry.is_dir():
                         link_uv_cache(entry, target, descend=True)
-                        link_yaml_archives(entry, source, cache)
+                        copy_yaml_archives(entry, source, cache)
                     else:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         try:
@@ -79,7 +79,7 @@ def seed_yaml_cache(source: Path, cache: Path) -> None:
                             pass
 
 
-def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
+def copy_yaml_archives(package: Path, source: Path, cache: Path) -> None:
     for link in package.rglob("*"):
         if not link.is_symlink():
             continue
@@ -92,8 +92,8 @@ def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
         target = cache / stored
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            target.symlink_to(entry)
-        except FileExistsError:
+            copy_cache_directory(entry, target)
+        except FileNotFoundError:
             pass
 
 
@@ -115,6 +115,10 @@ def cache_environment(
     resolved.setdefault("UV_TOOL_DIR", tools)
     cache = environment.get(SANDBOX_UV_CACHE)
     if "UV_CACHE_DIR" in environment:
+        if command[:1] == ["uvx"]:
+            from tool_setup import scanner_uv_env
+
+            return scanner_uv_env(resolved)
         return resolved
     root = Path(tools).parents[2]
     directory = directory.resolve()
@@ -228,6 +232,6 @@ def prepare_sandbox_uv_cache(
         return offline
     if bootstrap:
         seed_yaml_cache(source, cache)
-        return (*offline, "--cache-dir", str(cache))
+        return (*offline, "--link-mode", "copy", "--cache-dir", str(cache))
     os.environ[SANDBOX_UV_CACHE] = str(cache)
     return offline
