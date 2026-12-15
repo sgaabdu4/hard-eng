@@ -180,10 +180,13 @@ BADGE_NOTICE = (
 )
 SHADOW_CHART = (
     "customElements.define('plot-chart', class extends HTMLElement { connectedCallback() {"
+    " this.style.cssText = 'display:block;margin:24px;padding:8px;background:#eee';"
     " if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML ="
-    " '<div id=box style=\"width:240px;height:120px;margin:24px;background:#e5e5e5\"></div>'; } });"
-    " const box = () => document.querySelector('plot-chart').shadowRoot.getElementById('box');"
-    " const put = (text) => { box().style.background = 'none'; box().textContent = text; };"
+    " '<div id=box style=\"width:240px;height:120px;background:#e5e5e5\"></div>'; } });"
+    " const chart = () => document.querySelector('plot-chart');"
+    " const box = () => chart().shadowRoot.getElementById('box');"
+    " const put = (text) => { chart().style.background = 'none';"
+    " box().style.background = 'none'; box().textContent = text; };"
     " fetch('/rows.json').then((reply) => reply.json())"
     ".then((rows) => put(rows.join(', ')), () => put('Could not load plots'));"
 )
