@@ -77,7 +77,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if command[:4] == ["bun", "x", "--no-install", "create-vite"]:
+        if Path(command[0]).name == "create-vite":
             (tmp_path / "package.json").write_text(json.dumps(scaffold))
             (tmp_path / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
@@ -85,6 +85,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
             subprocess.run(["git", *identity, *command[1:]], cwd=root, check=True)
 
     monkeypatch.setattr(new_project, "run", run)
+    monkeypatch.setattr(new_project, "bun_runtime", lambda _: ("/bin/bun", "1.4.3"), raising=False)
     new_project.create(tmp_path, "vite")
     manifest = json.loads((tmp_path / "package.json").read_text())
     assert "lint" not in manifest["scripts"]
@@ -141,20 +142,25 @@ def created(
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
+    monkeypatch.setattr(
+        new_project,
+        "bun_runtime",
+        lambda _: (shutil.which("bun") or "/bin/bun", "1.4.3"),
+        raising=False,
+    )
 
     def run(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
         scaffold = new_project.SCAFFOLDS[stack]
-        if command == scaffold or (
-            stack in WEB_SCAFFOLD_FILES
-            and command[:4]
-            == ["bun", "x", "--no-install", scaffold[2].rsplit("@", 1)[0]]
-        ):
+        name = scaffold[2].rsplit("@", 1)[0] if stack in WEB_SCAFFOLD_FILES else ""
+        direct = Path(command[0]).name == name
+        if command == scaffold or direct or (name and command[:4] == ["bun", "x", "--no-install", name]):
             destination = (target / command[4]).resolve() if target != root else root
+            workspace = Path(command[0]).parents[2] if direct else target
             if inside is not None:
-                inside(target, env)
+                inside(workspace, env)
             for name, text in files.items():
                 (destination / name).parent.mkdir(parents=True, exist_ok=True)
                 (destination / name).write_text(text)
@@ -181,22 +187,25 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         assert not (tmp_path / "bunfig.toml").exists()
         assert env is not None
         assert env["XDG_CONFIG_HOME"] == str(profile)
-        assert "npm_config_user_agent" not in env
+        assert env["npm_config_user_agent"] == "bun/1.4.3"
         config = workspace / "bunfig.toml"
         assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
             RELEASE_AGE_SECONDS
         )
-        started = subprocess.check_output(
-            ["bun", "install"], cwd=tmp_path, env=dict(env), text=True
-        )
-        assert started.splitlines() == ["install", f"--config={config}"]
+        if stack == "opennext":
+            for action in ("install", "add"):
+                started = subprocess.check_output(
+                    ["bun", action], cwd=tmp_path, env=dict(env), text=True
+                )
+                assert started.splitlines() == [action, f"--config={config}"]
+        else:
+            assert env["PATH"] == new_project.os.environ["PATH"]
 
     ran = created(
         tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install
     )
-    assert ran[0] == ["bun", "install"]
-    assert ran[1][:3] == ["bun", "x", "--no-install"]
-    assert not Path(ran[1][4]).is_absolute()
+    assert ran[0] == [str(fake_bun), "install"]
+    assert ran[1][1] == "."
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
@@ -206,6 +215,23 @@ def test_new_web_project_keeps_the_release_age(
     created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack])
     config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
     assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"), [(86400, RELEASE_AGE_SECONDS), (604800, 604800), ("7 days", 604800)]
+)
+def test_web_project_keeps_stricter_bun_release_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str | int, expected: int
+) -> None:
+    profile = tmp_path.parent / f"{tmp_path.name}-profile"
+    profile.mkdir()
+    (profile / ".bunfig.toml").write_text(
+        f"[install]\nminimumReleaseAge = {json.dumps(setting)}\n"
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
+    created(tmp_path, monkeypatch, "opennext", WEB_SCAFFOLD_FILES["opennext"])
+    config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
+    assert config["install"]["minimumReleaseAge"] == expected
 
 
 def test_opennext_upgrades_next_like_every_other_package(
