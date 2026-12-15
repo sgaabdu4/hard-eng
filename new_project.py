@@ -72,7 +72,9 @@ TEMPLATE_COMMENT = re.compile(r"^[ \t]*//.*\n", re.MULTILINE)
 ANY_CONSTRAINT = re.compile(r"^(  ([a-z0-9_]+)): any$", re.MULTILINE)
 SDK_CONSTRAINT = re.compile(r"^  sdk: (\S+)$", re.MULTILINE)
 GENERATED = {"opennext": [["bun", "run", "cf-typegen"]]}
-BUN_RELEASE = re.compile(r"(\d+)\.(\d+)\.\d+")
+BUN_RELEASE = re.compile(
+    r"([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+)
 EMPTY_REPOSITORY = (
     "No supported project manifest found. New project: ask the user which type to create "
     "(Python, Flutter, Next.js, OpenNext on Cloudflare or React + Vite) unless their request says. "
@@ -157,9 +159,12 @@ def bun_launcher(root: Path) -> tuple[str, str]:
         [launcher, "--version"], cwd=root, text=True
     ).strip()
     release = BUN_RELEASE.fullmatch(version)
-    if release is None or (int(release[1]), int(release[2])) < (1, 3):
-        raise ValueError(f"Web setup needs Bun 1.3.0 or later. Found Bun {version}.")
-    return launcher, version
+    if release is not None:
+        numbers = (int(release[1]), int(release[2]), int(release[3]))
+        minimum = (1, 3, 0)
+        if numbers > minimum or (numbers == minimum and release[4] is None):
+            return launcher, version
+    raise ValueError(f"Web setup needs Bun 1.3.0 or later. Found Bun {version}.")
 
 
 def scaffold_web(root: Path, command: list[str]) -> str:
