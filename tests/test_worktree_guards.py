@@ -12,6 +12,8 @@ import pytest
 from agent_hooks import POLL_COMMAND
 from conftest import SOURCE
 
+import hook_work
+
 RULE = "worktree-rule"
 GUARD = """
 import os
@@ -110,6 +112,9 @@ def reason(done: subprocess.CompletedProcess[str]) -> str:
         ("cd {folder} && ", f"echo {RULE}", True),
         ('cd "{folder}" && ', f"echo {RULE}", True),
         ("cd -P {folder} && ", f"echo {RULE}", True),
+        ("cd {folder}; ", f"echo {RULE}", True),
+        ("cd {folder}&& ", f"echo {RULE}", True),
+        ("cd {folder}\n", f"echo {RULE}", True),
         ("cd {folder} && ", "notes --body-file body.md", True),
     ],
 )
@@ -124,6 +129,26 @@ def test_an_old_session_meets_a_newer_worktree_s_guard(
     assert str(newer) in said
     if RULE in tail:
         assert said.endswith(": " + tail)
+
+
+def test_a_cd_is_judged_where_the_rest_runs(session: Path) -> None:
+    newer = worktree(session, "newer", GUARD.format(word=RULE, name="newer"))
+    (newer / "sub").mkdir(exist_ok=True)
+    link = session / "link"
+    if not link.is_symlink():
+        link.symlink_to(newer / "sub")
+    runs_in_newer = (
+        (f"cd {session}/missing ; echo {RULE}", newer),
+        (f"cd -P {link}/.. && echo {RULE}", session),
+    )
+    for command, cwd in runs_in_newer:
+        assert reason(run_guard(session, command, cwd)).startswith("newer"), command
+    for command, cwd in (
+        (f"cd {newer}/missing && echo {RULE}", session),
+        (f"cd {link}/.. && echo {RULE}", session),
+        (f"cd {newer}", session),
+    ):
+        assert reason(run_guard(session, command, cwd)) == "", command
 
 
 def test_two_worktrees_each_give_their_own_answer(session: Path) -> None:
@@ -142,15 +167,19 @@ def test_a_command_in_the_session_checkout_loads_no_hand_over(session: Path) -> 
     done = run_guard(session, f"echo {RULE}", session, report)
     assert reason(done) == ""
     assert done.stderr.endswith("none")
+    (session / "sub").mkdir(exist_ok=True)
+    assert reason(run_guard(session, f"echo {RULE}", session / "sub")) == ""
 
 
 def test_a_new_session_keeps_its_refusals_in_an_old_worktree(session: Path) -> None:
     older = worktree(session, "older", "def decision(payload):\n    return None\n")
-    for command, cwd in (
-        ("git push --no-verify", older),
-        (f"cd {older} && git push --no-verify", session),
+    (older / "body.md").write_text("hello\n")
+    for command, cwd, refusal in (
+        ("git push --no-verify", older, "Hook skip refused"),
+        (f"cd {older} && git push --no-verify", session, "Hook skip refused"),
+        (f"cd {older} && gh pr create --body-file body.md", session, "PR text refused"),
     ):
-        assert reason(run_guard(session, command, cwd)).startswith("Hook skip refused")
+        assert reason(run_guard(session, command, cwd)).startswith(refusal), command
 
 
 def test_a_folder_outside_the_repository_s_worktrees_runs_no_code(
@@ -176,7 +205,14 @@ def test_a_folder_outside_the_repository_s_worktrees_runs_no_code(
     (posing / ".git").write_text((named / ".git").read_text())
     (posing / ".hooks").mkdir()
     (posing / ".hooks/polling.py").write_text(spy)
-    for folder in (other, linked, posing):
+    pointers = []
+    for name, target in (("to-file", named / ".git"), ("to-common", session / ".git")):
+        pointer = tmp_path / name
+        (pointer / ".hooks").mkdir(parents=True)
+        (pointer / ".hooks/polling.py").write_text(spy)
+        (pointer / ".git").symlink_to(target)
+        pointers.append(pointer)
+    for folder in (other, linked, posing, *pointers):
         assert reason(run_guard(session, f"echo {RULE}", folder)) == "", folder
         assert not marker.exists(), folder
 
@@ -217,6 +253,14 @@ def test_the_session_s_modules_are_restored_after_the_worktree_guard(
             "def decision(payload):\n    raise KeyError('missing rule')\n",
             "missing rule",
         ),
+        (
+            (
+                "class Odd(Exception):\n    pass\n\n"
+                "def decision(payload):\n    raise Odd('odd rule')\n"
+            ),
+            "odd rule",
+        ),
+        ("def decision(payload):\n    raise SystemExit('exit rule')\n", "exit rule"),
     ],
 )
 def test_a_broken_worktree_guard_refuses(
@@ -240,3 +284,9 @@ def test_the_known_misses_keep_the_session_s_answer(session: Path) -> None:
     ):
         done = run_guard(session, command, session)
         assert reason(done) == "", command
+
+
+def test_hook_work_tells_a_guard_refusal_from_an_allow() -> None:
+    refused = json.dumps({"hookSpecificOutput": {"permissionDecision": "deny"}})
+    assert hook_work.outcome_of(0, refused, "") == "0 deny"
+    assert hook_work.outcome_of(0, "", "") == "0"
