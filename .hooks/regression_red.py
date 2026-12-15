@@ -560,13 +560,13 @@ def _sync_xcode_for_items(
         sync_xcode_test_sources(root, tree, overlaid, all_fixed, xcode_pbxs)
 
 
-def _overlay_plan(
-    root: Path, pre_fix: str, items: list[Target]
-) -> tuple[set[str], list[tuple[str, str]], list[str]]:
+def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
+    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
     all_fixed = {f for item in items for f in item.files}
     explicit = {item.path for item in items}
     for item in items:
         explicit |= setup_overlay_paths(root, item.group, item.gate)
+    root_resolved, tree_resolved = root.resolve(), tree.resolve()
     done = _git(
         root,
         "-c",
@@ -578,13 +578,13 @@ def _overlay_plan(
         pre_fix,
     )
     parts: list[str] = done.stdout.split("\0") if done.returncode == 0 else []
-    changed = [
-        (parts[index], parts[index + 1])
-        for index in range(0, len(parts) - 1, 2)
-        if parts[index + 1]
-        and parts[index + 1] not in all_fixed
-        and (parts[index + 1] in explicit or _is_test_input(parts[index + 1]))
-    ]
+    overlaid: set[str] = set()
+    for index in range(0, len(parts) - 1, 2):
+        status, rel = parts[index], parts[index + 1]
+        if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel)):
+            _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
+            if status != "D":
+                overlaid.add(rel)
     tracked: set[str] = set()
     if explicit:
         ls = _git(
@@ -592,21 +592,10 @@ def _overlay_plan(
         )
         if ls.returncode == 0:
             tracked = {p for p in ls.stdout.split("\0") if p}
-    return all_fixed, changed, sorted((explicit & tracked) - all_fixed)
-
-
-def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
-    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
-    root_resolved, tree_resolved = root.resolve(), tree.resolve()
-    all_fixed, changed, tracked = _overlay_plan(root, pre_fix, items)
-    overlaid: set[str] = set()
-    for status, rel in changed:
-        _apply_diff_entry(root, root_resolved, tree_resolved, status, rel)
-        if status != "D":
+    for rel in sorted(explicit & tracked):
+        if rel not in all_fixed:
+            overlay_entry(root, root_resolved, tree_resolved, rel)
             overlaid.add(rel)
-    for rel in tracked:
-        overlay_entry(root, root_resolved, tree_resolved, rel)
-        overlaid.add(rel)
     _sync_xcode_for_items(root, tree, overlaid, all_fixed, items)
     _splice_inline_targets(root, root_resolved, tree_resolved, items)
 
@@ -781,31 +770,40 @@ def _run_group(
     return problems
 
 
-def _red_key(root: Path, item: Target) -> str:
-    """Names one red result of a python test: the pre-fix tree, the fix, the test, and the head tree with its uncommitted and new files, which hold every input of the replay; empty when git cannot say."""
-    if item.group.get("language") != "python":
-        return ""
-    trees = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}", "HEAD^{tree}")
+def _red_state(root: Path) -> list[str]:
+    """What the replay reads from the checkout: the head tree, its uncommitted changes and the new files; empty when git cannot say."""
+    tree = _git(root, "rev-parse", "HEAD^{tree}")
     drift = _git(root, "diff", "--binary", "HEAD")
     loose = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
-    if trees.returncode or drift.returncode or loose.returncode:
-        return ""
+    if tree.returncode or drift.returncode or loose.returncode:
+        return []
     names = [name for name in loose.stdout.split("\0") if name]
     try:
         stats = [os.lstat(root / name) for name in names]
     except OSError:
-        return ""
-    parts = [
-        *trees.stdout.split(),
-        item.fix_sha,
-        f"{item.path}::{item.node}",
-        item.group["path"],
-        " ".join(item.gate["command"]),
+        return []
+    return [
+        tree.stdout.strip(),
         hashlib.sha256(drift.stdout.encode()).hexdigest(),
         *(
             f"{n}:{st.st_mode}:{st.st_size}:{st.st_mtime_ns}"
             for n, st in zip(names, stats, strict=True)
         ),
+    ]
+
+
+def _red_key(root: Path, item: Target, state: list[str]) -> str:
+    """Names one red result of a python test: the pre-fix tree, the fix, the test and the state of the checkout; empty when git cannot say."""
+    pre_fix = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
+    if item.group.get("language") != "python" or not state or pre_fix.returncode:
+        return ""
+    parts = [
+        pre_fix.stdout.strip(),
+        item.fix_sha,
+        f"{item.path}::{item.node}",
+        item.group["path"],
+        " ".join(item.gate["command"]),
+        *state,
     ]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 
@@ -860,10 +858,11 @@ def regression_red_problems(
         return []
     timeout = gate_budget(root)
     known = set(_recorded(root))
+    state = _red_state(root) if left else []
     problems: list[str] = []
     proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
-        keyed = [(i, _red_key(root, i) if left else "") for i in items]
+        keyed = [(i, _red_key(root, i, state)) for i in items]
         pending = [(i, k) for i, k in keyed if not k or k not in known]
         if not pending:
             continue

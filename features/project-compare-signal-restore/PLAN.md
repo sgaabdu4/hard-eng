@@ -31,6 +31,7 @@ Review declined: tests/conftest.py:259 project_compare.py:930 hook_work.py:931 a
 Review declined: .hooks/reports.py:55 the omitted tests gates are held in a module list, not in the check scope :: `finish_check` sits in a file at its 1,000 line limit, and the list follows `CI_LEAVES`, which the same function chain already sets for the same check.
 Review declined: project_compare.py:130 project_compare.py:134 project_compare.py:137 each sealed-copy shim wrapper takes its captured callable as a keyword-only argument :: the wrappers keep the positional call shape that the callers use, and the capture argument replaces a separate assignment line, which keeps the single-script command under the line limit that its plan sets.
 Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipping.py:799 the shared fetch keeps only the last git error line, and a failed lookup replaces the fetch error :: `git` in `shipping.py` words every failure the same way for all its callers, the file is at its 1,000 line limit, and the update commands print the error and stop in both cases; on an HTTPS remote the last line names the cause.
+Review declined: .hooks/regression_red.py:790 .hooks/regression_red.py:789 the proof ignores files that git ignores and the permission bits of a checkout with `core.fileMode` off :: the replay copies only files that git tracks, and a file that git ignores or a permission that git does not record is outside the branch that the check judges; the head tree and the uncommitted changes name all the rest, and a repeat replay needs only a commit or a staged change.
 
 ## Acceptance + steps
 
@@ -59,6 +60,7 @@ Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipp
 - [x] A proof holds only for the head and the uncommitted changes it was made at → `tests/test_regression_red_local.py::test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at`
 - [x] A file that is not yet in git changes the proof → `tests/test_regression_red_local.py::test_a_file_that_is_not_yet_in_git_changes_the_proof`
 - [x] A new file that vanishes while the proof is named gives no proof → `tests/test_regression_red_local.py::test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof`
+- [x] The checkout is read once for all the rows of a check → `tests/test_regression_red_local.py::test_the_checkout_is_read_once_for_all_the_rows_of_a_check`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution
