@@ -49,6 +49,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Count generated text and connected bar paint when they have measurable bounds. Use `tests/test_ui_view_browser.py::test_generated_content_can_keep_text_covered`.
 - [x] Report raised paint behind other bar elements and ignore paint hidden by clipping or opacity. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover` and `tests/test_ui_view_browser.py::test_generated_content_without_visible_extension_does_not_keep_a_cover`.
 - [x] Detect click-through paint that meets the footer and use the visible bounds of scrollable text. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover`, `tests/test_ui_view_browser.py::test_scrolling_can_clear_a_painted_strip_that_meets_the_footer` and `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`.
+- [x] Check clipping wrappers, text in its own scroll box and clipped paint. Use `tests/test_ui_view_browser.py::test_the_bar_can_clear_text_inside_a_clipping_wrapper`, `tests/test_ui_view_browser.py::test_text_can_scroll_inside_its_own_box` and `tests/test_ui_view_browser.py::test_a_horizontally_clipped_strip_does_not_keep_centred_text_covered`.
 
 ## Baseline + execution
 
@@ -66,6 +67,7 @@ Review declined: .hooks/ui_view.py:51 A separate notice could cover text at a di
 Review declined: .hooks/look_skipped.py:40 .hooks/look_records.py:761 The generic look verdict omits the target update instructions :: The capture comparison refuses the incompatible evidence. The unchanged-pair and regression checks give the upgrade and recapture steps. This issue leaves the generic look summary in its existing format.
 Review declined: .hooks/ui_regress.py:250 A replacement at the same approved capture stem can change its evidence :: The responsive mock contract on develop uses one approved image to name its capture set. This branch binds that choice to the approved image name and digest. Authenticating every width across replacement runs needs a separate change to how an approval records its capture set.
 Review declined: .hooks/ui_view.py:130 Inline generated text in a tall block can keep a cover after the line clears :: Chromium does not expose the marker's line bounds. The check keeps the cover when the surrounding box is the only available bound for generated text.
+Review declined: .hooks/ui_view.py:263 Click-through paint can hide text outside the footer hit box :: The original finding begins with a centre hit on the cover. This fix tests whether an existing bottom-bar cover can clear. Finding paint behind a successful hit on the text requires a separate paint rule.
 
 ## ux_reference
 
