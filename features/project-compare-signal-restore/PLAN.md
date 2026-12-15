@@ -61,6 +61,7 @@ Review declined: .hooks/regression_red.py:790 .hooks/regression_red.py:789 the p
 - [x] A file that is not yet in git changes the proof → `tests/test_regression_red_local.py::test_a_file_that_is_not_yet_in_git_changes_the_proof`
 - [x] A new file that vanishes while the proof is named gives no proof → `tests/test_regression_red_local.py::test_a_new_file_that_vanishes_while_the_proof_is_named_gives_no_proof`
 - [x] The checkout is read once for all the rows of a check → `tests/test_regression_red_local.py::test_the_checkout_is_read_once_for_all_the_rows_of_a_check`
+- [x] A check with no python row reads nothing for the record → `tests/test_regression_red_local.py::test_a_check_with_no_python_row_reads_nothing_for_the_record`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
 ## Baseline + execution

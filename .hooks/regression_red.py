@@ -794,8 +794,10 @@ def _red_state(root: Path) -> list[str]:
 
 def _red_key(root: Path, item: Target, state: list[str]) -> str:
     """Names one red result of a python test: the pre-fix tree, the fix, the test and the state of the checkout; empty when git cannot say."""
+    if item.group.get("language") != "python" or not state:
+        return ""
     pre_fix = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
-    if item.group.get("language") != "python" or not state or pre_fix.returncode:
+    if pre_fix.returncode:
         return ""
     parts = [
         pre_fix.stdout.strip(),
@@ -858,7 +860,12 @@ def regression_red_problems(
         return []
     timeout = gate_budget(root)
     known = set(_recorded(root))
-    state = _red_state(root) if left else []
+    python = left and any(
+        item.group.get("language") == "python"
+        for items in by_env.values()
+        for item in items
+    )
+    state = _red_state(root) if python else []
     problems: list[str] = []
     proved: list[str] = []
     for (pre_fix, _), items in by_env.items():
