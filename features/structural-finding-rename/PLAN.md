@@ -35,7 +35,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
 - [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
-- [x] Match a legacy state copy only when the older capture shows that it measured the state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
+- [x] Keep a legacy state finding new when the older capture does not record the finding in that state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
 
 ## Baseline + execution
 
@@ -45,7 +45,7 @@ Execution: One builder. Reproduce with the existing real-browser tests. Measure 
 
 ## Risks + recovery
 
-A DOM path identifies a position in the tree. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy record needs a finding in the same state to prove that it measured that state.
+A DOM path identifies a position in the tree. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy base capture needs to record that finding in the same state. Recapture the base when its old record omitted the state copy.
 
 Review declined: .hooks/ui_regress.py:72 .hooks/ui_faults.py:16 Older captures merged identical findings :: The old single finding cannot prove another element already held the same finding. A current capture of the base can prove each occurrence. Keeping the unmatched finding new preserves the issue's new-element rule.
 Review declined: .hooks/ui_proof.py:238 .hooks/ui_regress.py:62 The existing entry point now calls the comparison owner :: The public entry point keeps its existing consumers. Moving the comparison back into ui_proof.py would exceed the file-length limit.

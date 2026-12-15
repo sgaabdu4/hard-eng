@@ -59,26 +59,6 @@ def _finding_key(
     return scope, "label", str(item.get("check") or item.get("at"))
 
 
-def _legacy_state_copy(
-    item: dict[str, object],
-    before: list[dict[str, object]],
-    after: list[dict[str, object]],
-    positioned: set[FindingScope],
-) -> bool:
-    if not item.get("state") or not item.get("element_path"):
-        return False
-    loaded = {key: value for key, value in item.items() if key != "state"}
-    key = _finding_key(loaded, positioned)
-    return (
-        loaded in after
-        and key[1] == "label"
-        and any(
-            not old.get("element_path") and _finding_key(old, positioned) == key
-            for old in before
-        )
-    )
-
-
 def findings_not_in_base(
     record: Mapping[str, object], base: Mapping[str, object]
 ) -> list[dict[str, object]]:
@@ -90,17 +70,11 @@ def findings_not_in_base(
             _finding_scope(item) for item in after if item.get("element_path")
         )
     held = Counter(_finding_key(item, positioned) for item in before)
-    missed = base.get("states_not_reached")
-    reached = {str(item["state"]) for item in before if item.get("state")}
-    if isinstance(missed, list):
-        reached.difference_update(map(str, missed))
     new = []
     for item in after:
         if held[key := _finding_key(item, positioned)] > 0:
             held[key] -= 1
-        elif str(item.get("state")) not in reached or not _legacy_state_copy(
-            item, before, after, positioned
-        ):
+        else:
             new.append(item)
     return new
 
