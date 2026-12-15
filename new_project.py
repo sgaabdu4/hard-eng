@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -141,10 +142,36 @@ def titled_svgs(root: Path) -> None:
 
 
 def scaffold_web(root: Path, command: list[str]) -> None:
+    bun, _, package, _, *arguments = command
+    name, version = package.rsplit("@", 1)
+    env = os.environ.copy()
+    env.pop("npm_config_user_agent", None)
     config = f"[install]\nminimumReleaseAge = {RELEASE_AGE_SECONDS}\n"
     with TemporaryDirectory() as folder:
-        (Path(folder) / ".bunfig.toml").write_text(config)
-        run(root, command, env=os.environ | {"XDG_CONFIG_HOME": folder})
+        workspace = Path(folder).resolve()
+        config_path = workspace / "bunfig.toml"
+        config_path.write_text(config)
+        (workspace / "package.json").write_text(
+            json.dumps({"private": True, "dependencies": {name: version}})
+        )
+        executable = shutil.which(bun)
+        if executable is None:
+            raise FileNotFoundError(bun)
+        run(workspace, [bun, "install"], env=env)
+        shim = workspace / bun
+        shim.write_text(
+            '#!/bin/sh\ncase "$1" in\n'
+            f'install|add|update) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
+            f'esac\nexec {shlex.quote(str(Path(executable).absolute()))} "$@"\n'
+        )
+        shim.chmod(0o755)
+        env["PATH"] = os.pathsep.join((str(workspace), env.get("PATH", os.defpath)))
+        destination = os.path.relpath(root.resolve(), workspace)
+        run(
+            workspace,
+            [bun, "x", "--no-install", name, destination, *arguments],
+            env=env,
+        )
     (root / "bunfig.toml").write_text(config)
 
 
@@ -154,8 +181,8 @@ def finish_web(root: Path) -> None:
     if (root / "biome.json").is_file():
         titled_svgs(root)
         # The scaffold's config targets the Biome it shipped; the update installs a newer one.
-        run(root, ["bun", "x", "biome", "migrate", "--write"])
-        run(root, ["bun", "x", "biome", "format", "--write", "."])
+        run(root, ["bun", "x", "--no-install", "biome", "migrate", "--write"])
+        run(root, ["bun", "x", "--no-install", "biome", "format", "--write", "."])
 
 
 def drop_template_comments(root: Path) -> None:
@@ -258,6 +285,8 @@ def create(root: Path, stack: str) -> None:
     finally:
         put_back(root, aside)
     run(root, ["git", "add", "--all"])
+    if SCAFFOLDS[stack][0] == "bun":
+        run(root, ["git", "add", "--force", "--", "bunfig.toml"])
     run(root, ["git", "commit", "--quiet", "-m", f"Create the {stack} project"])
 
 
