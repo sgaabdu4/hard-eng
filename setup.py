@@ -816,6 +816,9 @@ def plan_install(
         (root / "hard-eng.gates.json").read_text()
     ):
         changes["hard-eng.gates.json"] = json_file(root, config)
+    from update_gates import plan_formatter_update
+
+    plan_formatter_update(root, previous, changes)
     hook, launcher = prepare_hook(root)
     links = prepare_skill_links(root, unused)
     validate_destinations(root, changes, hook)
