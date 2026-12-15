@@ -46,21 +46,21 @@ Hosts: Claude Code and Antigravity run the managed tool hooks; Codex has none.
 
 ## Acceptance + steps
 
-- [ ] From an old session checkout, a command in a newer worktree is refused when that worktree's guard refuses it, for a payload folder and for a leading plain, quoted and `-P` `cd`, with a relative PR body file read from the worktree, and with the session checkout on a task branch → `tests/test_worktree_guards.py::test_an_old_session_meets_a_newer_worktree_s_guard`, in `.hooks/command_guard.py` and `.hooks/worktree_guard.py`, run through the managed command
-- [ ] Two worktrees with different guards each give their own answer to the same command from one session → `tests/test_worktree_guards.py::test_two_worktrees_each_give_their_own_answer`
-- [ ] A command in the session checkout runs only that checkout's guard and loads no new module → `tests/test_worktree_guards.py::test_a_command_in_the_session_checkout_loads_no_hand_over`
-- [ ] A new session keeps its own refusals in an older worktree → `tests/test_worktree_guards.py::test_a_new_session_keeps_its_refusals_in_an_old_worktree`
-- [ ] Only worktrees of the same repository hand over; a cloned project's `.hooks`, and a `.hooks` that resolves outside the worktree, never run → `tests/test_worktree_guards.py::test_a_folder_outside_the_repository_s_worktrees_runs_no_code`
-- [ ] B's guard runs with only B's modules loaded, and the session's same-named modules and search path are back after B passes and after B fails → `tests/test_worktree_guards.py::test_the_session_s_modules_are_restored_after_the_worktree_guard`
-- [ ] A worktree guard that fails at import, or fails in its decision, refuses the command and names the fault → `tests/test_worktree_guards.py::test_a_broken_worktree_guard_refuses`
-- [ ] The known misses (a subshell, `pushd`, an assignment before `cd`, a later `cd`, `git -C`) keep today's answer and are not refused → `tests/test_worktree_guards.py::test_the_known_misses_keep_the_session_s_answer`
-- [ ] Hook work reads counts head <= base on the same-checkout guard payload and on session, Stop and pre-push, and the sibling-worktree guard payload's counts and time are the stated cost of the fix → N/A — `hook_work.py --base origin/develop` on the installed case, with the guard entries running the real managed command on a same-checkout and a sibling-worktree payload; two forced timed runs of the sibling call, compiled and not; if any entry but the sibling reads "no", or a path cannot be measured, the build stops and reports the counts
-- [ ] Regression: an old session checkout's guard lets through a command in a newer worktree that the worktree's guard refuses → `tests/test_worktree_guards.py::test_an_old_session_meets_a_newer_worktree_s_guard`, fixed in `.hooks/command_guard.py`
+- [x] From an old session checkout, a command in a newer worktree is refused when that worktree's guard refuses it, for a payload folder and for a leading plain, quoted and `-P` `cd`, with a relative PR body file read from the worktree, and with the session checkout on a task branch → `tests/test_worktree_guards.py::test_an_old_session_meets_a_newer_worktree_s_guard`, in `.hooks/command_guard.py` and `.hooks/worktree_guard.py`, run through the managed command
+- [x] Two worktrees with different guards each give their own answer to the same command from one session → `tests/test_worktree_guards.py::test_two_worktrees_each_give_their_own_answer`
+- [x] A command in the session checkout runs only that checkout's guard and loads no new module → `tests/test_worktree_guards.py::test_a_command_in_the_session_checkout_loads_no_hand_over`
+- [x] A new session keeps its own refusals in an older worktree → `tests/test_worktree_guards.py::test_a_new_session_keeps_its_refusals_in_an_old_worktree`
+- [x] Only worktrees of the same repository hand over; a cloned project's `.hooks`, and a `.hooks` that resolves outside the worktree, never run → `tests/test_worktree_guards.py::test_a_folder_outside_the_repository_s_worktrees_runs_no_code`
+- [x] B's guard runs with only B's modules loaded, and the session's same-named modules and search path are back after B passes and after B fails → `tests/test_worktree_guards.py::test_the_session_s_modules_are_restored_after_the_worktree_guard`
+- [x] A worktree guard that fails at import, or fails in its decision, refuses the command and names the fault → `tests/test_worktree_guards.py::test_a_broken_worktree_guard_refuses`
+- [x] The known misses (a subshell, `pushd`, an assignment before `cd`, a later `cd`, `git -C`) keep today's answer and are not refused → `tests/test_worktree_guards.py::test_the_known_misses_keep_the_session_s_answer`
+- [x] Hook work reads counts head <= base on the same-checkout guard payload and on session, Stop and pre-push, and the sibling-worktree guard payload's counts and time are the stated cost of the fix → N/A — `hook_work.py --base origin/develop` on the installed case, with the guard entries running the real managed command on a same-checkout and a sibling-worktree payload; two forced timed runs of the sibling call, compiled and not; if any entry but the sibling reads "no", or a path cannot be measured, the build stops and reports the counts
+- [x] Regression: an old session checkout's guard lets through a command in a newer worktree that the worktree's guard refuses → `tests/test_worktree_guards.py::test_an_old_session_meets_a_newer_worktree_s_guard`, fixed in `.hooks/command_guard.py`
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the failing tests first, each failing by assertion at the parent commit: one session checkout and two worktrees of one repository, whose guards differ, run through the managed command.
+Result: Passed
+Evidence: 15 Dec 2026, red first at 6814a4844 on develop 65daf874d: `tests/test_worktree_guards.py` 10 failed by assertion and 4 passed (the 4 pin today's answers: the session checkout, a new session in an old worktree, folders outside the repository, and the known misses). After the fix at 517cfa467: 14 passed. Focused guard and hook files (19 files, including `tests/test_polling.py`, `tests/test_hook_skip.py`, `tests/test_merge_refusal.py`, `tests/test_pr_create_check.py`, `tests/test_agent_hooks.py` and `tests/test_hook_work.py`): 1,896 passed. Ruff, ruff format, pyrefly, the pinned semgrep pack and `performance.yaml` on the changed hook files: clean.
 Execution: one builder on `fix/newest-guards` from origin/develop 65daf874d in the reused checkout. Order: reader round 2 on this plan; the failing tests; the fix; hook work and the forced timed runs (stop and report the counts on any "no"); Complete; challenge; `pr-text`; push; the PR into develop with `Closes #992`. Reports to the coordinator: at each plan commit and at the PR. The coordinator merges it.
 
 ## Risks + recovery
@@ -75,8 +75,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 15 Dec 2026 at bf5a4cc92. Hook work on an installed case against origin/develop 65daf874d: guard (same checkout, the command line the settings hold) counts head <= base: yes, all six counts equal (4,709 calls, 14 imports, 14 opens, 0 processes, 27 regex compiles), CPU inside the control band; session yes, CPU inside the band; pre-push yes, CPU inside the band; Stop had nothing to check on that case, so it was measured on a case with a change against 65daf874d: counts head <= base: yes, all counts equal, CPU inside the band. The cost of the fix, guard-sibling (a payload from another worktree of the clone): base 4,709 calls, 14 imports, 14 opens; head 8,430 calls, 24 imports, 26 opens; 0 process starts and equal regex compiles on both; CPU +5.0 and +4.6 ms. Forced timed runs of the managed guard, wall time on a loaded machine: same checkout 73.9 and 37.7 ms; sibling with compiled files 47.3 and 40.6 ms; sibling with none 72.7 and 66.3 ms.
 E2E: N/A — hook behavior, proved by the tests above through the managed command.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI or paid-media call.
