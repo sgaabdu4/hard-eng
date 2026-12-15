@@ -46,6 +46,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Check flex gaps, boxless text and generated inline markers. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`, `tests/test_ui_view_browser.py::test_rendered_text_in_a_boxless_wrapper_stays_covered` and `tests/test_ui_view_browser.py::test_the_bar_can_clear_an_inline_marker_without_clearing_empty_padding`.
 - [x] Check protruding bar surfaces and covered editable controls. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_past_the_bar_surface` and `tests/test_ui_view_browser.py::test_a_covered_control_still_counts_for_comparison`.
 - [x] Check clips inside text boxes and sticky travel past translated or boxless siblings. Use `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`, `tests/test_ui_view_browser.py::test_a_translated_sibling_does_not_increase_sticky_bar_travel` and `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`.
+- [x] Count generated text and connected bar paint when they have measurable bounds. Use `tests/test_ui_view_browser.py::test_generated_content_can_keep_text_covered`.
 
 ## Baseline + execution
 
@@ -70,7 +71,7 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The combined branch passed 1,277 tests in 42 affected files. Follow-up browser, evidence and regression runs passed 339 and 22 tests. The last cover and comparison run passed 84 tests. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The two broad runs passed 1,574 tests in 50 affected files. The four core files passed 213 tests before the last review corrections, which passed their focused run. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.
