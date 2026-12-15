@@ -33,7 +33,7 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary";
+const VIEW_CONTROLS = CONTROLS + ",summary,[role=tab]";
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
   && (n !== document.body || getComputedStyle(document.documentElement).overflowY !== "visible");
 const stickyScroller = (el) => {
@@ -81,7 +81,9 @@ const stickyTravel = (bar, top, style) => {
   const previous = bar.previousElementSibling;
   if (!previous) return 0;
   const siblingStyle = getComputedStyle(previous), parent = getComputedStyle(bar.parentElement);
-  if ((parent.display !== "block" && parent.display !== "flow-root")
+  const column = (parent.display === "flex" || parent.display === "inline-flex")
+    && parent.flexDirection === "column" && siblingStyle.order === style.order;
+  if ((parent.display !== "block" && parent.display !== "flow-root" && !column)
     || /^(absolute|fixed|sticky)$/.test(siblingStyle.position) || siblingStyle.transform !== "none") return 0;
   const margins = Math.min(0, parseFloat(style.marginTop) || 0) + Math.min(0, parseFloat(siblingStyle.marginBottom) || 0);
   return Math.max(0, previous.getBoundingClientRect().bottom + margins - top);
@@ -96,6 +98,12 @@ const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
 };
 const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
+const textBounds = (el, fallback) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const bounds = range.getBoundingClientRect();
+  return bounds.height > 0 ? bounds : fallback;
+};
 const coverEdgeOfBar = (hit, bar, top, x, y) => {
   let edge = top;
   for (let n = hit; n !== bar; n = n.parentElement) {
@@ -118,13 +126,15 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const r = n.getBoundingClientRect();
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
-    if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1 || !pointIn(r, x, y)) continue;
     const action = hit.closest(VIEW_CONTROLS);
-    if (!landmark && action && n.contains(action) && !coveringPaint(n, s) && n.querySelectorAll(VIEW_CONTROLS).length === 1) continue;
+    const barAction = action && n.contains(action);
+    if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1
+      || (!pointIn(r, x, y) && !(barAction && pointIn(action.getBoundingClientRect(), x, y)))) continue;
+    if (!landmark && barAction && !coveringPaint(n, s) && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
     const edge = coverEdgeOfBar(hit, n, r.top, x, y);
     if (edge === null) return null;
     const travel = fixed ? Infinity : stickyTravel(n, r.top, s);
-    return { bar: n, clears: scrollCanClearBar(el, mark, scroller, edge, travel) };
+    return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel) };
   }
   return null;
 };

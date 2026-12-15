@@ -65,7 +65,7 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The 42 affected files passed 1,266 tests before the final edge cases. The latest bottom-bar and regression suites passed 75 tests after the sticky-release and control corrections. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The combined branch passed 1,277 tests in 42 affected files before the last edge fixes. The final browser and comparison suites passed 153 tests after those fixes. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.
