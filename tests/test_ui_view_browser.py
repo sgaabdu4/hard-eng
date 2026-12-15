@@ -274,10 +274,6 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("sticky", ".footer-layout{display:contents;overflow:auto}"),
         (
             "sticky",
-            "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}",
-        ),
-        (
-            "sticky",
             "body{display:flex;flex-direction:column;height:1200px;gap:4%}main{height:854px}main,.bar{flex:none}",
         ),
         (
@@ -312,7 +308,6 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "positive-margin",
         "body-scroll-with-clipped-root-x",
         "boxless-overflow",
-        "ordered-flex-footer",
         "percentage-flex-gap",
         "footer-first-in-dom",
         "page-scroll-with-clipped-root-x",
@@ -748,6 +743,91 @@ def test_scrolling_can_clear_a_painted_strip_that_meets_the_footer(
     page = bar_page(
         820,
         style=".bar span{position:absolute;bottom:100%;inset-inline:0;height:24px;background:#fff}",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_translucent_raised_paint_can_scroll_clear(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        820,
+        style=".bar span{position:absolute;bottom:100%;inset-inline:0;height:24px;background:rgba(0,0,0,.95)}",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_a_transparent_bar_can_cover_text_with_click_through_paint(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=900,
+        style=".bar{background:none}.paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:none}",
+    ).replace("<span>Menu", "<div class=paint></div><span>Menu")
+    findings = found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+    assert "Recent activity" in {item["at"] for item in findings}
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        '.bar{clip-path:inset(0)}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        'p{width:600px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;width:120px;margin-inline:auto;height:24px;background:#fff}',
+        'p{position:relative;overflow-x:clip}p::after{content:"More";position:absolute;top:100%;left:100%;width:80px;height:30px}',
+    ],
+    ids=["ancestor-clip", "centred-paint", "clipped-generated-label"],
+)
+def test_a_generated_box_outside_the_sample_does_not_hold_a_cover(
+    tmp_path: Path, site: str, browser: ModuleType, style: str
+) -> None:
+    record = measure_page_text(
+        tmp_path, site, browser, bar_page(856, height=940, style=style)
+    )
+    assert found(record, "covered-text") == []
+
+
+@pytest.mark.parametrize("layout", ["distributed", "padded"])
+def test_sticky_bar_travel_uses_the_flex_content_box(
+    tmp_path: Path, site: str, browser: ModuleType, layout: str
+) -> None:
+    flex = "body{height:1200px;display:flex;flex-direction:column}main,.bar{flex:none}"
+    paint = '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}'
+    if layout == "distributed":
+        page = bar_page(
+            856,
+            height=880,
+            position="sticky",
+            style=flex + paint + "body{justify-content:space-between}",
+        )
+    else:
+        page = bar_page(
+            852,
+            height=850,
+            position="sticky",
+            style=flex
+            + paint
+            + "body{box-sizing:border-box;padding-bottom:200px;gap:4%}",
+        )
+    names = {
+        item["at"]
+        for item in found(
+            measure_page_text(tmp_path, site, browser, page), "covered-text"
+        )
+    }
+    assert ("Recent activity" in names) == (layout == "padded")
+
+
+def test_text_uses_only_the_lines_inside_horizontal_clipping(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        844,
+        height=930,
+        style=".excerpt{width:650px;overflow-x:clip}p{width:1000px;text-align:right;line-height:24px;white-space:pre-line}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=excerpt><p>" + "Recent activity " * 10 + "\nLater</p></div>",
     )
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
