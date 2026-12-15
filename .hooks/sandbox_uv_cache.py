@@ -262,6 +262,11 @@ def cache_failure_note(
     if SANDBOX_UV_TOOLS not in environment:
         return ""
     message = output.lower()
+    poetry_venv = (
+        "creating virtualenv" in message
+        and "virtualenv: error:" in message
+        and ("not write-able" in message or "permission denied" in message)
+    )
     uv_download = (
         bool(command)
         and Path(command[0]).name in {"uv", "uvx"}
@@ -270,13 +275,17 @@ def cache_failure_note(
             for reason in ("failed to download", "error sending request")
         )
     )
-    if not uv_download and not any(
-        phrase in message
-        for phrase in (
-            "was not found in the cache",
-            "wasn't found in the cache",
-            "failed to initialize cache",
-            "failed to fetch commit",
+    if (
+        not poetry_venv
+        and not uv_download
+        and not any(
+            phrase in message
+            for phrase in (
+                "was not found in the cache",
+                "wasn't found in the cache",
+                "failed to initialize cache",
+                "failed to fetch commit",
+            )
         )
     ):
         return ""
@@ -284,7 +293,11 @@ def cache_failure_note(
     if explicit:
         environment = {**environment, "UV_CACHE_DIR": explicit}
     return "\n" + fill_note(
-        directory, environment, tool=tool, project_fill=uv_project_fill(command)
+        directory,
+        environment,
+        tool=tool,
+        project_fill=uv_project_fill(command),
+        poetry_venv=poetry_venv,
     )
 
 
@@ -341,6 +354,7 @@ def fill_note(
     *,
     tool: str | None = None,
     project_fill: str = "uv sync --locked",
+    poetry_venv: bool = False,
 ) -> str:
     from tool_setup import TOOL_VERSIONS
 
@@ -358,6 +372,14 @@ def fill_note(
         else ""
     )
     command = f"{fill}UV_TOOL_DIR={tools} "
+    if poetry_venv:
+        setup = "sync" if (directory / "poetry.lock").is_file() else "env use python"
+        launcher = (
+            f"uvx {option}{shlex.quote(tool)}"
+            if tool and tool.partition("@")[0] == "poetry"
+            else "poetry"
+        )
+        return f"To prepare the Poetry virtualenv, run outside the sandbox:\n  {command}{launcher} {setup}"
     if tool:
         return (
             f"To fill the tool cache, run outside the sandbox:\n"
