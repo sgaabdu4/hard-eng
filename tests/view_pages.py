@@ -82,6 +82,11 @@ BAR_LAYOUT_CASES = {
     "horizontal-translation": ("sticky", "main{translate:8px 0}"),
     "vertical-translation": ("sticky", "main{translate:0 8px}"),
     "vertical-transform": ("sticky", "main{transform:translateY(8px)}"),
+    "relative-offset": ("sticky", "main{position:relative;top:8px}"),
+    "contained-body-scroll": (
+        "sticky",
+        "body{height:100vh;overflow:auto;contain:layout}",
+    ),
     "positive-margin": ("sticky", "main{height:854px;margin-bottom:48px}"),
     "body-scroll-with-clipped-root-x": (
         "fixed",
