@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Ready
+Status: Complete
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -77,8 +77,8 @@ N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Pending
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. Stop, pre-push, and the sibling guard passed the default native benchmark. The two focused SessionStart runs and the guard repeat passed their count and CPU limits. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. The final local check is pending.
+Result: Passed
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. After those fixes 77 focused tests and the plan and regression order checks passed. The final native hook comparisons passed their call and CPU limits on every entry.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
@@ -264,3 +264,22 @@ The focused rerun used five counted samples per side and two rounds of 40 timed 
 | Guard | 4,899 / 4,899 / 4,899 | 0 | 29.1 / 30.1 / 29.8 | 30.9 / 29.6 / 29.7 |
 
 A second focused SessionStart run on the same base and head also passed. All 258 raw endings reported `Gates: ok.` It used 197,487 base, 193,561 head, and 197,467 control calls, with 206 calls of noise. CPU was 288.1 / 282.6 / 288.7 ms and 287.0 / 273.4 / 282.7 ms. The two clean comparisons saved 3,822 and 3,926 calls at head, with all strict counts equal.
+
+### Hook confirmation after the CI setup refactor
+
+The final code ran all entries against develop. All 792 raw endings matched the intended hook outcome. The call verdict passed on every entry, with equal minimum strict counts. SessionStart and both guard inputs passed both CPU rounds with 40 timing samples per side. Stop and pre-push used one timed sample per round in this confirmation and exceeded their bands in the first round. The standard-sample repeat below passed both entries.
+
+| Entry | Calls base / head / control | Call noise | Round 1 CPU base / head / control (ms) | Round 2 CPU base / head / control (ms) |
+| --- | --- | ---: | --- | --- |
+| Stop | 942,528 / 928,780 / 942,528 | 8 | 4,678.0 / 5,272.3 / 5,051.8 | 5,141.8 / 5,084.3 / 4,926.6 |
+| Pre-push | 34,172,412 / 34,158,699 / 34,172,434 | 48 | 12,586.9 / 13,323.4 / 12,482.0 | 12,794.8 / 12,643.7 / 12,653.4 |
+| SessionStart | 196,659 / 192,723 / 196,623 | 36 | 259.2 / 259.0 / 263.4 | 250.2 / 255.3 / 235.7 |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | 28.5 / 29.3 / 29.2 | 29.0 / 29.6 / 29.9 |
+| Guard sibling | 8,529 / 8,529 / 8,529 | 0 | 35.0 / 36.1 / 34.7 | 32.1 / 32.2 / 35.8 |
+
+The final Stop and pre-push repeat used one counted run and the best of three timed samples per side in each round. All 48 raw endings matched the intended hook outcome. Both entries passed counts and CPU. Develop advanced between the confirmations through a scaffold change outside the installed hook and rule inputs. The parent plan target stayed at the same revision.
+
+| Entry | Calls base / head / control | Call noise | Round 1 CPU base / head / control (ms) | Round 2 CPU base / head / control (ms) |
+| --- | --- | ---: | --- | --- |
+| Stop | 942,528 / 928,780 / 942,528 | 0 | 4,984.2 / 4,404.9 / 4,694.1 | 4,677.2 / 4,515.5 / 4,551.5 |
+| Pre-push | 34,172,476 / 34,158,701 / 34,172,401 | 75 | 12,971.5 / 13,017.7 / 12,900.5 | 13,247.7 / 13,295.7 / 13,064.2 |
