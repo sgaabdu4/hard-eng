@@ -35,6 +35,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
 - [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
+- [x] Keep a state copy old when the older capture records only the same loaded finding. Use `tests/test_ui_loading_browser.py::test_an_older_capture_can_match_an_unchanged_finding_in_every_state`.
 
 ## Baseline + execution
 
