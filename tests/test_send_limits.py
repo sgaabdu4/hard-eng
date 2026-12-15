@@ -214,12 +214,23 @@ def test_only_a_scan_with_send_limits_can_clear_its_debt(
     group: Group = {"path": ".", "checks": [check]}
     key = f"agents.skills.he.semgrep.{RULE} jobs.ts {SEND}"
     recorded = Counter({key: 1})
-    monkeypatch.setattr(debt, "load", lambda _: {"./security": recorded})
-    monkeypatch.setattr(debt, "judge_keeps_gate", lambda *_: False)
     fixed: list[Counter[str]] = []
-    monkeypatch.setattr(
-        debt_change, "fixed_line_problem", lambda *args: fixed.append(args[-1]) or True
-    )
+
+    def load(_root: Path) -> dict[str, Counter[str]]:
+        return {"./security": recorded}
+
+    def keeps_gate(_root: Path, _key: str) -> bool:
+        return False
+
+    def record_fixed(
+        _root: Path, _group: Group, _gate: Gate, lines: Counter[str]
+    ) -> bool:
+        fixed.append(lines)
+        return True
+
+    monkeypatch.setattr(debt, "load", load)
+    monkeypatch.setattr(debt, "judge_keeps_gate", keeps_gate)
+    monkeypatch.setattr(debt_change, "fixed_line_problem", record_fixed)
     with keeping("references"):
         assert debt.judge(tmp_path, group, check, False, "") is False
         assert fixed == []
@@ -320,8 +331,12 @@ def test_only_ci_adds_the_send_limit_rule_to_the_security_scan(
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     monkeypatch.delenv("GITLAB_CI", raising=False)
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(runner, "judge_settings", lambda *_: None)
-    monkeypatch.setattr(runner, "provision_tools", lambda *_: None)
+
+    def skip_setup(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(runner, "judge_settings", skip_setup)
+    monkeypatch.setattr(runner, "provision_tools", skip_setup)
     configure(
         tmp_path,
         [
