@@ -16,7 +16,9 @@ import ship_status
 import shipping
 from conftest import SOURCE, commit, default_policy, git, record_challenge
 from gate_config import JsonValue
+from test_challenge_host import ASKER, CODEX, session, token_in
 from test_dependency_versions import uv_lock
+from test_gate_speed import counted_git
 from test_push_check import project
 from test_shipping import (
     _PR_URL,
@@ -703,22 +705,30 @@ def test_a_non_join_review_covers_the_whole_branch(
 
 
 def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
-    review_join: tuple[Path, str],
+    edited_join: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root, develop = review_join
-    (root / "app.py").write_text("value = 2\n")
-    git(root, "commit", "-qa", "--amend", "--no-edit")
-    head = git(root, "rev-parse", "HEAD")
-    start, covers = challenge.covered_point(root, None, head)
-    prompt = challenge.prompt_for(root, start or develop, head, branch=covers)
-    assert "diff --git a/app.py b/app.py" in prompt
-    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" not in prompt
-
+    root, head = edited_join
+    develop = git(root, "rev-parse", "origin/develop")
+    with (root / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(root, None, None) == 1
+    token = token_in(capsys.readouterr().out)
     main = git(root, "rev-parse", "origin/main")
     tree = git(root, "rev-parse", "origin/main^{tree}")
     moved = git(root, "commit-tree", tree, "-p", main, "-m", "main moves")
     git(root, "update-ref", "refs/remotes/origin/main", moved)
-    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
+
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(root, token) == 0
+    prompt = capsys.readouterr().out
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" not in prompt
+    assert "join with an app edit" in prompt
+    assert "update installed files" not in prompt
+    assert challenge_host.answer(root, token, "VERDICT: clean") == 0
     with pytest.raises(ValueError, match="does not cover the whole branch"):
         challenge.checked_review(root, head, point=develop)
 
@@ -807,3 +817,26 @@ def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
         push_text.enforce_push_challenge(
             root, head, "refs/heads/join/main", policy, develop
         )
+
+
+def test_small_complete_push_uses_no_extra_git_starts(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("value = 1\n")
+    point = commit(root, "seed a source file")
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    main = git(root, "commit-tree", tree, "-p", point, "-m", "existing main work")
+    set_join_tips(root, point, main)
+    git(root, "switch", "-qc", "feature")
+    app.write_text("value = 2\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    revision = commit(root, "small change with a Complete plan")
+    policy = default_policy()
+    policy["base"] = "develop"
+    with counted_git() as starts:
+        push_text.enforce_push_challenge(
+            root, revision, "refs/heads/feature", policy, point
+        )
+    assert len(starts) <= 4, starts

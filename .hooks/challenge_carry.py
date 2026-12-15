@@ -900,13 +900,15 @@ def _carry_clean(
     head: str,
     record: dict[str, str],
 ) -> dict[str, str]:
+    from challenge_tree import review_tree
+
     if old == point:
         if record.get("once") and (
             len(set(git_text(root, "rev-parse", f"{head}^", f"{revision}^").split()))
             > 1
         ):
             git_text(root, "merge-base", "--is-ancestor", head, revision)
-        if _plan_or_doc_only(root, head, revision, point):
+        if _plan_or_doc_only(root, head, revision, review_tree(point) or point):
             return carry_to(root, record, revision, point, head, reason="plan-only")
         return {}
     git_text(root, "merge-base", "--is-ancestor", old, point)
@@ -924,22 +926,29 @@ def _carry_clean(
 
 def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
     """Carry the clean review of an earlier commit that has the tree of `revision`, after a history rewrite such as a squash; the checkout must be clean."""
-    from challenge_tree import EQUAL_TREE, equal_tree_review
+    from challenge_tree import EQUAL_TREE, equal_tree_review, review_tree
 
+    if review_tree(point):
+        return {}
     source, record = equal_tree_review(root, revision, point)
     if not source or git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return {}
     return carry_to(root, record, revision, point, source, reason=EQUAL_TREE)
 
 
-def carried(root: Path, revision: str) -> dict[str, str]:
+def carried(root: Path, revision: str, *, covers: str | None = None) -> dict[str, str]:
     """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code; a review that counts for its run only carries across plan/docs-only commits alone."""
+    from challenge_tree import review_cover, review_tree
+
     head, record = last_completed_review(root, revision, once=True)
-    point = default_branch_point(root)
+    point = covers or review_cover(root, revision, default_branch_point(root))
     old = record.get("covers")
     if not point:
         return {}
-    if record.get("once") and (record["outcome"], old) != ("clean", point):
+    if (record.get("once") or review_tree(point)) and (record.get("outcome"), old) != (
+        "clean",
+        point,
+    ):
         head = ""
     if not (head and isinstance(old, str)):
         return _carry_equal_tree(root, revision, point)
