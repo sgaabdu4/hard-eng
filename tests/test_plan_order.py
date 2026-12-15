@@ -586,12 +586,14 @@ def test_an_older_test_does_not_excuse_a_newer_one(
 
 FIX = "src/app.py"
 REGRESSION = f"- [ ] Regression: the total skips tax; `{FIX}` → `{TEST}::test_tax`"
+CAUSE = "Same cause: the total skipped tax; no other place sums it."
+NO_CAUSE_PLAN = "features/no-cause/PLAN.md"
 
 
 def fix_plan(row: str = REGRESSION) -> str:
     text = plan().replace(
         "Same cause: N/A — fixture command, not a fix.",
-        "Same cause: the total skipped tax; no other place sums it.",
+        CAUSE,
     )
     return text.replace(ROW, f"{ROW}\n{row}" if row else ROW)
 
@@ -711,6 +713,7 @@ def regression_rule(
     with monkeypatch.context() as dated:
         for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
             dated.setenv(name, "2001-01-01T00:00:00Z")
+        write(repository, NO_CAUSE_PLAN, fix_plan("").replace(f"{CAUSE}\n", ""))
         commit(repository, "an old fix plan")
         for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
             dated.setenv(name, "2002-01-01T00:00:00Z")
@@ -736,6 +739,16 @@ def test_a_fix_plan_added_after_the_rule_needs_a_regression_row(
     write(repository, new_plan, fix_plan(""))
     commit(repository, "write a new fix plan")
     with pytest.raises(ValueError, match=f"{new_plan}: .*Same cause line names a fix"):
+        order_problem(repository, regression_rule)
+
+
+@pytest.mark.parametrize("path", [NO_CAUSE_PLAN, PLAN], ids=["add", "rewrite"])
+def test_a_new_same_cause_line_in_an_old_plan_needs_a_regression_row(
+    repository: Path, regression_rule: str, path: str
+) -> None:
+    write(repository, path, fix_plan("").replace(CAUSE, "Same cause: the total skips fees."))
+    commit(repository, "record a new fix in an old plan")
+    with pytest.raises(ValueError, match=f"{path}: .*Same cause line names a fix"):
         order_problem(repository, regression_rule)
 
 
