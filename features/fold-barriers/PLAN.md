@@ -100,5 +100,5 @@ Review declined: .hooks/fold.py:274 Existing diagnostics can change their render
 - Develop merge base `21f1407061b550ec07ec6b03852790ace20a5200`: full and push `_broken` each returned `{}` before and after. Main merge base `55199eccc4ac61a5032abfd738fed12e39b4581b`: full and push each returned the same 15 existing Regression-order diagnostics before and after. The raw outputs matched byte for byte for each range and mode.
 - Updated snapshot `9f6cbcd11122` has the original Same cause line. The plan dates to 5 Dec and the Regression rule to 12 Dec. The old check asked for a Regression row in both modes. The fixed check returned `{}` over develop in both modes before and after fold. The ranges again fell from 169 to 79 over develop and from 542 to 452 over main. The tree stayed `c6e275b0f6fd6955d2457a675990792d6a9751c9`, and main's 15 existing diagnostics matched byte for byte in both modes.
 
-Delivery target: PR
-Delivery: Pending — required remote proof.
+Delivery target: Merge
+Delivery: Pending — CI on the PR into `develop`, then its rebase merge after release #1348, per the coordinator's ruling of 15 Dec 2026.
