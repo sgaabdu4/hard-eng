@@ -43,7 +43,9 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Treat legacy covered-text findings as incompatible across screen evidence checks. Use `tests/test_ui_regress.py::test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence`.
 - [x] Allow text that scrolls exactly to the bar edge and preserve the view cover of a labelled control. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_the_text_exactly_to_the_bar_edge` and `tests/test_ui_view_browser.py::test_the_view_still_reports_a_covered_button_with_a_text_label`.
 - [x] Use only the approved mock's capture set. Use `tests/test_ui_regress.py::test_a_head_capture_sharing_a_mock_image_does_not_join_the_approved_set`.
-- [x] Check flex gaps, boxless text, inline markers, protruding bar surfaces and editable controls in `tests/test_ui_view_browser.py`.
+- [x] Check flex gaps, boxless text and generated inline markers. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`, `tests/test_ui_view_browser.py::test_rendered_text_in_a_boxless_wrapper_stays_covered` and `tests/test_ui_view_browser.py::test_the_bar_can_clear_an_inline_marker_without_clearing_empty_padding`.
+- [x] Check protruding bar surfaces and covered editable controls. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_past_the_bar_surface` and `tests/test_ui_view_browser.py::test_a_covered_control_still_counts_for_comparison`.
+- [x] Check clips inside text boxes and sticky travel past translated or boxless siblings. Use `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`, `tests/test_ui_view_browser.py::test_a_translated_sibling_does_not_increase_sticky_bar_travel` and `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`.
 
 ## Baseline + execution
 
@@ -59,6 +61,7 @@ Review declined: .hooks/ui_view.py:61 The edge check excludes an inset bottom ba
 Review declined: .hooks/ui_view.py:81 A full-width standalone checkout button keeps its cover :: The exception is for bars. A standalone control remains a control at any width.
 Review declined: .hooks/ui_view.py:51 A separate notice could cover text at a different scroll offset :: The issue concerns a cover hit in the measured view. Finding separate overlays at a later scroll position would need a scan of additional scroll states.
 Review declined: .hooks/look_skipped.py:40 .hooks/look_records.py:761 The generic look verdict omits the target update instructions :: The capture comparison refuses the incompatible evidence. The unchanged-pair and regression checks give the upgrade and recapture steps. This issue leaves the generic look summary in its existing format.
+Review declined: .hooks/ui_regress.py:250 A replacement at the same approved capture stem can change its evidence :: The responsive mock contract on develop uses one approved image to name its capture set. This branch binds that choice to the approved image name and digest. Authenticating every width across replacement runs needs a separate change to how an approval records its capture set.
 
 ## ux_reference
 
