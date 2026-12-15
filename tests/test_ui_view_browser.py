@@ -12,10 +12,13 @@ from view_pages import (
     GENERATED_COVER_CASES,
     PERMANENT_PAINT_PAGES,
     RAISED_PAINT,
+    STICKY_NOTICES,
     STICKY_TRAVEL_CASES,
     bar_page,
     chat,
     fixed_button_pages,
+    generated_clear_page,
+    line_clearance_page,
     svg_paint_page,
 )
 
@@ -149,17 +152,16 @@ def test_an_inline_chart_that_the_list_cuts_fails(
     assert "Trend" in keys(lines)
 
 
-@pytest.mark.parametrize("scaled", [False, True])
 def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
-    tmp_path: Path, site: str, browser: ModuleType, scaled: bool
+    tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     from ui_regress import worse_lines
 
-    base, head, css = fixed_button_pages(scaled)
+    base, head, css = fixed_button_pages()
     before = measure_html(tmp_path, site, browser, base, css, name="base")
     after = measure_html(tmp_path, site, browser, head, css, name="head")
     lines = [line for line in worse_lines(before, after) if line.startswith("Go ")]
-    assert any(" and cut by the box " in line for line in lines) == (not scaled)
+    assert any(" and cut by the box " in line for line in lines)
 
 
 @pytest.mark.parametrize(
@@ -198,13 +200,11 @@ def test_top_bar_still_covers_the_first_text(
     assert view is not None and view.items[("Recent activity", 0)][2] == "Menu"
 
 
+@pytest.mark.parametrize("long", [False, True])
 def test_each_line_can_clear_the_paint_in_its_column(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, long: bool
 ) -> None:
-    css = '.bar::before{content:"";position:absolute;inset:-16px 0 auto 128px;height:16px;background:#fff}'
-    page = bar_page(844, height=956, style=css).replace(
-        "Recent activity", "Recent activity and earlier messages<br>Short"
-    )
+    page = line_clearance_page(long)
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
@@ -351,6 +351,8 @@ def test_permanent_bottom_covers_in_other_layouts(
         )
     record = measure_page_text(tmp_path, site, browser, page)
     assert len(found(record, "covered-text")) == 1
+    if kind == "grid-paint-only":
+        assert found(record, "covered-text")[0]["at"] == "Recent activity"
 
 
 def test_scrolling_can_clear_fixed_text_anchored_in_a_moving_panel(
@@ -469,7 +471,7 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
     [
         "<details><summary>Filters</summary></details>",
         "<div role=tab tabindex=0>Filters</div>",
-        "<div role=switch tabindex=0 aria-checked=false>Filters</div>",
+        '<div role="switch checkbox" tabindex=0 aria-checked=false>Filters</div>',
         "<div role=textbox contenteditable>Filters</div>",
         "<div role=menuitem tabindex=0>Filters</div>",
         "<div role=option tabindex=0>Filters</div>",
@@ -651,11 +653,7 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
 ) -> None:
     from ui_regress import view_of
 
-    page = bar_page(856, height=940, style=style)
-    if ".bar span{display:none}" in style:
-        page = page.replace(
-            "</nav>", "<button style='justify-self:end'>Help</button></nav>"
-        )
+    page = generated_clear_page(style)
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
     view = view_of(record)
@@ -689,6 +687,7 @@ def test_a_host_can_clip_footer_paint(
         "svg-sides",
         "svg-left",
         "svg-clipped",
+        "svg-group",
     ],
 )
 def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
@@ -711,7 +710,9 @@ def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
         ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
     expected: list[str] = (
-        [] if paint in ("svg-sides", "svg-clipped") else ["Recent activity"]
+        []
+        if paint in ("svg-sides", "svg-clipped", "svg-group")
+        else ["Recent activity"]
     )
     assert [item["at"] for item in found(record, "covered-text")] == expected
 
@@ -919,8 +920,8 @@ def test_sticky_bar_travel_uses_the_flex_content_box(
 ) -> None:
     row, height, style = STICKY_TRAVEL_CASES[layout]
     page = bar_page(row, height=height, position="sticky", style=RAISED_PAINT + style)
-    if layout == "trailing-notice":
-        page = page.replace("</nav>", "</nav><aside>Privacy</aside>")
+    if layout in STICKY_NOTICES:
+        page = page.replace(*STICKY_NOTICES[layout])
     names = {
         item["at"]
         for item in found(

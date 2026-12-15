@@ -365,7 +365,7 @@ def _mock_set(
         approved = next((r for r in matches if r.get("image") == name), None)
         if (
             approved is None
-            and len(matches) == 1
+            and len({_stem(record) for record in matches}) == 1
             and not any(r.get("image") == name for _, r in items)
         ):
             approved = matches[0]
