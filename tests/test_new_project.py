@@ -71,12 +71,17 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         "devDependencies": {"oxlint": "^1.81.0", "vite": "^8.3.0"},
     }
     ran: list[list[str]] = []
+    (tmp_path / ".gitignore").write_text("bunfig.toml\n")
 
     def run(
         root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS["vite"]:
+        if command == new_project.SCAFFOLDS["vite"] or command[:3] == [
+            "bun",
+            "x",
+            "--no-install",
+        ]:
             (root / "package.json").write_text(json.dumps(scaffold))
             (root / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
@@ -95,7 +100,9 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
     assert manifest["devDependencies"]["fallow"] == "latest"
     assert not (tmp_path / ".oxlintrc.json").exists()
     assert (tmp_path / "tests/app.test.tsx").is_file()
-    assert ran[1] == UPGRADE
+    assert UPGRADE in ran
+    config = tomllib.loads(git(tmp_path, "show", "HEAD:bunfig.toml"))
+    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
     status = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=tmp_path,
@@ -143,12 +150,16 @@ def created(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS[stack]:
+        if command == new_project.SCAFFOLDS[stack] or command[:3] == [
+            "bun",
+            "x",
+            "--no-install",
+        ]:
             if inside is not None:
                 inside(target, env)
             for name, text in files.items():
-                (target / name).parent.mkdir(parents=True, exist_ok=True)
-                (target / name).write_text(text)
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
 
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
@@ -159,16 +170,33 @@ def created(
 def test_web_scaffold_reads_the_release_age_before_installing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
 ) -> None:
-    def install(target: Path, env: Mapping[str, str] | None) -> None:
-        assert not (target / "bunfig.toml").exists()
-        assert env is not None and "XDG_CONFIG_HOME" in env
-        config = Path(env["XDG_CONFIG_HOME"]) / ".bunfig.toml"
-        assert config.is_absolute()
+    profile = tmp_path.parent / f"{tmp_path.name}-profile"
+    profile.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
+    monkeypatch.setenv("npm_config_user_agent", "npm/11.0.0")
+    fake_bun = profile / "bun"
+    fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake_bun.chmod(0o755)
+    monkeypatch.setenv("PATH", str(profile), prepend=":")
+
+    def install(workspace: Path, env: Mapping[str, str] | None) -> None:
+        assert not (tmp_path / "bunfig.toml").exists()
+        assert env is not None
+        assert env["XDG_CONFIG_HOME"] == str(profile)
+        assert "npm_config_user_agent" not in env
+        config = workspace / "bunfig.toml"
         assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
             RELEASE_AGE_SECONDS
         )
+        started = subprocess.check_output(
+            ["bun", "install"], cwd=tmp_path, env=dict(env), text=True
+        )
+        assert started.splitlines() == ["install", f"--config={config}"]
 
-    created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install)
+    ran = created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install)
+    assert ran[0] == ["bun", "install"]
+    assert ran[1][:3] == ["bun", "x", "--no-install"]
+    assert ran[1][4] == str(tmp_path)
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
@@ -272,8 +300,8 @@ def test_kept_files_wait_in_the_git_folder_during_the_scaffold(
 ) -> None:
     waiting: list[list[str]] = []
 
-    def look(target: Path, _env: Mapping[str, str] | None) -> None:
-        folder = target / ".git" / new_project.ASIDE
+    def look(_target: Path, _env: Mapping[str, str] | None) -> None:
+        folder = tmp_path / ".git" / new_project.ASIDE
         waiting.append(sorted(path.name for path in folder.iterdir()))
 
     created(
