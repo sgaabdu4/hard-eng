@@ -15,6 +15,7 @@ from view_pages import (
     STICKY_TRAVEL_CASES,
     bar_page,
     chat,
+    svg_paint_page,
 )
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
@@ -200,6 +201,16 @@ def test_top_bar_still_covers_the_first_text(
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
     view = view_of(record)
     assert view is not None and view.items[("Recent activity", 0)][2] == "Menu"
+
+
+def test_each_line_can_clear_the_paint_in_its_column(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = '.bar::before{content:"";position:absolute;inset:-16px 0 auto 128px;height:16px;background:#fff}'
+    page = bar_page(844, height=956, style=css).replace(
+        "Recent activity", "Recent activity and earlier messages<br>Short"
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
 def test_rows_moved_under_a_scroll_clearable_bottom_bar_pass(
@@ -671,7 +682,15 @@ def test_a_host_can_clip_footer_paint(
 
 @pytest.mark.parametrize(
     "paint",
-    ["behind-label", "outside-bar", "click-through", "svg", "svg-sides", "svg-left"],
+    [
+        "behind-label",
+        "outside-bar",
+        "click-through",
+        "svg",
+        "svg-sides",
+        "svg-left",
+        "svg-clipped",
+    ],
 )
 def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
     tmp_path: Path, site: str, browser: ModuleType, paint: str
@@ -683,20 +702,7 @@ def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
             style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         )
     elif paint.startswith("svg"):
-        rectangles = (
-            "<rect width=1280 height=24 fill='#fff'/>"
-            if paint == "svg"
-            else "<rect width=128 height=24 fill='#fff'/><rect x=1152 width=128 height=24 fill='#fff'/>"
-        )
-        page = bar_page(
-            856,
-            height=940,
-            style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}"
-            + ("p{text-align:center}" if paint == "svg-sides" else ""),
-        ).replace(
-            "<span>Menu",
-            f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
-        )
+        page = svg_paint_page(paint)
     else:
         events = "none" if paint == "click-through" else "auto"
         page = bar_page(
@@ -705,7 +711,9 @@ def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
             style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
         ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
-    expected: list[str] = [] if paint == "svg-sides" else ["Recent activity"]
+    expected: list[str] = (
+        [] if paint in ("svg-sides", "svg-clipped") else ["Recent activity"]
+    )
     assert [item["at"] for item in found(record, "covered-text")] == expected
 
 
@@ -847,12 +855,13 @@ def test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar(
     assert "Recent activity" in keys(worse_lines(before, after, mock))
 
 
+@pytest.mark.parametrize("height", [84, 24])
 def test_a_raised_tray_can_clear_text_beside_a_compact_footer(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, height: int
 ) -> None:
     page = bar_page(
         820,
-        style="p{width:360px}.bar{width:240px;margin-inline:auto}.bar span{position:absolute;left:-400px;top:-24px;width:960px;height:84px;background:#fff}",
+        style=f"p{{width:360px}}.bar{{width:240px;margin-inline:auto}}.bar span{{position:absolute;left:-500px;top:-24px;width:960px;height:{height}px;background:#fff}}",
     )
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
