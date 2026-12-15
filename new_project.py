@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
+from freshness import newer
 from tool_setup import RELEASE_AGE_SECONDS
 
 SOURCE = Path(__file__).resolve().parent
@@ -73,7 +74,7 @@ ANY_CONSTRAINT = re.compile(r"^(  ([a-z0-9_]+)): any$", re.MULTILINE)
 SDK_CONSTRAINT = re.compile(r"^  sdk: (\S+)$", re.MULTILINE)
 GENERATED = {"opennext": [["bun", "run", "cf-typegen"]]}
 BUN_RELEASE = re.compile(
-    r"([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+    r"([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 )
 EMPTY_REPOSITORY = (
     "No supported project manifest found. New project: ask the user which type to create "
@@ -160,9 +161,8 @@ def bun_launcher(root: Path) -> tuple[str, str]:
     ).strip()
     release = BUN_RELEASE.fullmatch(version)
     if release is not None:
-        numbers = (int(release[1]), int(release[2]), int(release[3]))
-        minimum = (1, 3, 0)
-        if numbers > minimum or (numbers == minimum and release[4] is None):
+        ordered_release = f"{release[1]}-pre" if release[2] else release[1]
+        if not newer("1.3.0", ordered_release):
             return launcher, version
     raise ValueError(f"Web setup needs Bun 1.3.0 or later. Found Bun {version}.")
 
