@@ -63,6 +63,31 @@ def _complete_branch(
     return root, base, revision
 
 
+def test_small_complete_push_uses_no_extra_git_starts(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("value = 1\n")
+    point = commit(root, "seed a source file")
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    main = git(root, "commit-tree", tree, "-p", point, "-m", "existing main work")
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    git(root, "update-ref", "refs/remotes/origin/develop", point)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(root, "switch", "-qc", "feature")
+    app.write_text("value = 2\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    revision = commit(root, "small change with a Complete plan")
+    policy = default_policy()
+    policy["base"] = "develop"
+    with counted_git() as starts:
+        push_text.enforce_push_challenge(
+            root, revision, "refs/heads/feature", policy, point
+        )
+    assert len(starts) <= 4, starts
+
+
 @pytest.mark.parametrize("case", ["missing", "wrong-covers", "unanswered-findings"])
 def test_pre_push_refuses_big_complete_change_before_spared_and_snapshot(
     tmp_path: Path,
