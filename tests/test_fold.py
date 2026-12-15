@@ -293,6 +293,26 @@ def test_a_pin_row_keeps_its_first_file_deletion_separate(repository: Path) -> N
     )
 
 
+def test_folding_an_old_plan_draft_does_not_exempt_a_new_fix(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(repository, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+    base = commit(repository, "install the Regression rule")
+    write(repository, PLAN, plan())
+    with monkeypatch.context() as dated:
+        dated.setenv("GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z")
+        commit(repository, "rebase an old draft")
+    write(repository, PLAN, plan().replace("Same cause: N/A", "Same cause: new fault"))
+    commit(repository, "record a new fix")
+    round_robin(repository, 2, 2)
+    with pytest.raises(ValueError, match="Same cause line names a fix"):
+        order_problem(repository, base)
+    assert fold(repository, base, 3) == 0
+    assert subjects(repository, base) == ["rebase an old draft", "record a new fix", "step 0"]
+    with pytest.raises(ValueError, match="Same cause line names a fix"):
+        order_problem(repository, base)
+
+
 @pytest.mark.parametrize(
     "subject,path",
     [
