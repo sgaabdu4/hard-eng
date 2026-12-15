@@ -46,7 +46,7 @@ Execution: One builder. Reproduce with the existing real-browser tests. Measure 
 
 ## Risks + recovery
 
-A DOM path identifies a position in the tree. The recorded position includes the element's ID when available. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy base capture needs to record that finding in the same state. Recapture the base when its old record omitted the state copy.
+A DOM path identifies a position in the tree. The recorded position stores a fingerprint when the element has an ID. Position-backed findings keep their state even when the loaded page reports the same finding. When a capture has no path for a rule, the comparison uses the existing keys. A legacy base capture needs to record that finding in the same state. Recapture the base when its old record omitted the state copy.
 
 Review declined: .hooks/ui_regress.py:72 .hooks/ui_faults.py:16 Older captures merged identical findings :: The old single finding cannot prove another element already held the same finding. A current capture of the base can prove each occurrence. Keeping the unmatched finding new preserves the issue's new-element rule.
 Review declined: .hooks/ui_proof.py:238 .hooks/ui_regress.py:62 The existing entry point now calls the comparison owner :: The public entry point keeps its existing consumers. Moving the comparison back into ui_proof.py would exceed the file-length limit.
@@ -58,7 +58,7 @@ N/A — the existing application screens stay the same.
 ## Verification
 
 Result: Passed
-Evidence: The real-browser cases failed before the fix and passed after it. In Chromium, 30 paired measurements on 40 nested cards with IDs had medians of 18.0 ms before and 17.8 ms after. The median paired change was −0.15 ms. The recorded positions added 4,501 bytes to those findings.
+Evidence: The real-browser cases failed before the fix and passed after it. In Chromium, 30 paired measurements on 40 nested cards with IDs had medians of 17.95 ms before and 18.30 ms after. The median paired change was +0.40 ms. The recorded positions added 4,751 bytes to those findings.
 E2E: N/A — the real-browser tests exercise page measure and the shared comparison.
 Real service: N/A — test pages are served locally.
 AI calls: N/A — comparisons are deterministic.
