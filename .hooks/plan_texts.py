@@ -7,8 +7,38 @@ from pathlib import Path
 from plans import is_plan_path
 
 
+def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
+    if not specs:
+        return {}
+    out = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input=("\n".join(specs) + "\n").encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    texts = {}
+    pos = 0
+    for spec in specs:
+        end = out.find(b"\n", pos)
+        if end < 0:
+            break
+        parts = out[pos:end].split()
+        pos = end + 1
+        if len(parts) != 3 or not parts[2].isdigit():
+            continue
+        size = int(parts[2])
+        if parts[1] == (b"blob" if ":" in spec else b"commit"):
+            texts[spec] = out[pos : pos + size].decode(errors="replace")
+        pos += size + 1
+    return texts
+
+
 def _blob_text(root: Path, revision: str, name: str) -> str | None:
-    spec = f"{revision}:{name}"
+    return _read_text(root, f"{revision}:{name}")
+
+
+def _read_text(root: Path, spec: str) -> str | None:
     result = subprocess.run(
         ["git", "cat-file", "blob", spec],
         cwd=root,

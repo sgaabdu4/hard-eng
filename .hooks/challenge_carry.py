@@ -382,31 +382,11 @@ def _batch_git_specs(
     root: Path, specs: list[tuple[str, str]]
 ) -> dict[tuple[str, str], str]:
     """Read multiple `(rev, path)` blobs in a single `git cat-file --batch` call."""
-    if not specs:
-        return {}
-    payload = "".join(f"{rev}:{name}\n" for rev, name in specs).encode()
-    proc = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=root,
-        input=payload,
-        capture_output=True,
-        check=True,
-    )
-    out = proc.stdout
-    pos = 0
-    blobs: dict[tuple[str, str], str] = {}
-    for spec in specs:
-        nl = out.find(b"\n", pos)
-        if nl < 0:
-            break
-        header = out[pos:nl].decode(errors="replace")
-        pos = nl + 1
-        parts = header.split()
-        if len(parts) >= 3 and parts[1] == "blob":
-            size = int(parts[2])
-            blobs[spec] = out[pos : pos + size].decode(errors="replace")
-            pos += size + 1
-    return blobs
+    from plan_texts import batch_git_texts
+
+    expressions = {f"{rev}:{name}": (rev, name) for rev, name in specs}
+    texts = batch_git_texts(root, list(expressions))
+    return {expressions[spec]: text for spec, text in texts.items()}
 
 
 def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
