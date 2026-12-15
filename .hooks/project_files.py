@@ -240,7 +240,7 @@ def project_names(root: Path, names: list[str]) -> list[str]:
     return [name for name in names if not name.startswith(installed)]
 
 
-def unofficial_names(root: Path, names: list[str]) -> list[str]:
+def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
     kept: list[str] = []
     start = 0
     end = len(names)
@@ -263,7 +263,18 @@ def unofficial_names(root: Path, names: list[str]) -> list[str]:
             high += 1
         kept += names[start:low]
         start = high
-    return kept + names[start:]
+    kept += names[start:]
+    if not starting:
+        return kept
+    return [
+        name
+        for name in kept
+        if not name.endswith((".md", ".yaml", ".yml"))
+        or name.startswith(".github/workflows/")
+        or (filename := name.rpartition("/")[2]) in PACKAGE_MANIFESTS
+        or filename == "Chart.yaml"
+        or "." not in filename.lstrip(".")
+    ]
 
 
 def is_gitlab_ci() -> bool:
