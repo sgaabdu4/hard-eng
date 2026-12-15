@@ -804,12 +804,9 @@ def save(
     revision, covers = reviewed
     outcome, output = result
     common = common or common_dir(root)
-    if closing is None:
-        closing = (
-            []
-            if outcome.startswith("not done")
-            else review_closing(root, reviewed, common)
-        )
+    closing = (
+        review_closing(root, reviewed, outcome, common) if closing is None else closing
+    )
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)

@@ -12,7 +12,12 @@ from conftest import commit, default_policy, fake_cli, git, record_challenge
 from test_challenge_host import CODEX, session
 from test_gate_speed import counted_git, started
 from test_push_check import project
-from test_ship_routes import refresh_edited_join, request_join_review, set_join_tips
+from test_ship_routes import (
+    prompt_from_join_review,
+    refresh_edited_join,
+    request_join_review,
+    set_join_tips,
+)
 
 
 @pytest.mark.parametrize("incoming", ["develop", "older develop", "main"])
@@ -199,10 +204,7 @@ def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
     record_challenge(root, old, scope)
     app.write_text(app.read_text().replace("value_30 = 30", "new_edit = True"))
     git(root, "commit", "-qa", "--amend", "--no-edit")
-    head = git(root, "rev-parse", "HEAD")
-    start, covers = challenge.covered_point(root, old, head)
-    assert (start, covers) == (old, scope)
-    prompt = challenge.prompt_for(root, old, head, branch=covers)
+    prompt = prompt_from_join_review(root, old, scope)
     assert "+new_edit = True" in prompt
     assert "needs_fix = True" not in prompt
 

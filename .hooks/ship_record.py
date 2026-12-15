@@ -258,7 +258,7 @@ def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | Non
     )
 
 
-def remerge_diff(root: Path, merge: str, *arguments: str) -> str:
+def remerge_diff(root: Path, merge: str) -> str:
     result = subprocess.run(
         [
             "git",
@@ -267,7 +267,6 @@ def remerge_diff(root: Path, merge: str, *arguments: str) -> str:
             "--remerge-diff",
             "--format=",
             *REVIEW_DIFF_FLAGS,
-            *arguments,
             merge,
         ],
         cwd=root,
