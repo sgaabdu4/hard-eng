@@ -475,9 +475,13 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    from challenge_bundle import verdict_of
+    from challenge_bundle import checked_verdict
 
-    outcome = verdict_of("the review", asked.get("cut") is True, text)
+    covers = asked["covers"] if isinstance(asked["covers"], str) else None
+    reviewed = (str(asked["revision"]), covers)
+    outcome = checked_verdict(
+        root, "the review", reviewed, asked.get("cut") is True, text
+    )
     if outcome.endswith("no exact VERDICT line"):
         raise ValueError(
             "challenge: the last line of the review is no exact VERDICT line; hand "
@@ -493,10 +497,9 @@ def answer(root: Path, token: str, text: str) -> int:
         review_mark(root, value).unlink(missing_ok=True)
     theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
     reviewer = reviewer_of(mine, theirs)
-    covers = asked["covers"] if isinstance(asked["covers"], str) else None
     code = save(
         root,
-        (str(asked["revision"]), covers),
+        reviewed,
         reviewer,
         (outcome, text),
         SAME_AGENT if reviewer == asked["host"] else "",

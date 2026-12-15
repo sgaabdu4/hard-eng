@@ -19,6 +19,8 @@ from challenge import (
     TASK,
     VERDICTS,
     clip,
+    closed,
+    earlier_reviews,
     newest_decisions,
     store,
     undotted,
@@ -80,6 +82,29 @@ def verdict_of(reviewer: str, cut: bool, output: str) -> str:
     if cut and lines[-1] == "VERDICT: clean" and lines[-2] != CUT_READ:
         return f"not done: {reviewer} did not write `{CUT_READ}` after it read each cut file"
     return VERDICTS[lines[-1]]
+
+
+def checked_verdict(
+    root: Path, reviewer: str, reviewed: tuple[str, str | None], cut: bool, output: str
+) -> str:
+    outcome = verdict_of(reviewer, cut, output)
+    if not cut or outcome != "findings":
+        return outcome
+    if points := review_closing(root, reviewed):
+        normalized, _ = closed(output, points)
+        final = verdict_of(reviewer, cut, normalized)
+        if final.startswith("not done"):
+            return final
+    return outcome
+
+
+def review_closing(
+    root: Path, reviewed: tuple[str, str | None], common: Path | None = None
+) -> list[str]:
+    revision, covers = reviewed
+    join = (covers or "") if review_tree(covers) else ""
+    reviews = earlier_reviews(root, revision, common, join=join)
+    return closing_scope(root, reviews, revision, covers)[0]
 
 
 def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
