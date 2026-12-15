@@ -573,3 +573,18 @@ def test_a_join_review_covers_only_the_hand_edit(
         "diff --git a/app.py b/app.py"
     ]
     assert "update installed files" not in prompt
+
+
+def test_a_non_join_review_covers_the_whole_branch(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("value = 2\n")
+    head = commit(root, "change the app")
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" in prompt
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "update installed files" in prompt
