@@ -51,7 +51,7 @@ Execution: One builder. Reproduce with the existing browser test runner before e
 
 ## Risks + recovery
 
-The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar and any raised action covering the point. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Vertical scroll snap, reverse flow along the scroll axis, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance.
+The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar and any raised action covering the point. A preceding in-flow block bounds the travel of a sticky bar before it releases. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Vertical scroll snap, reverse flow along the scroll axis, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance.
 
 Review declined: .hooks/ui_view.py:61 The edge check excludes an inset bottom bar :: The issue specifies a bar at the window edge. An inset overlay leaves a visible gap and is outside the edge rule.
 Review declined: .hooks/ui_view.py:81 A full-width standalone checkout button keeps its cover :: The exception is for bars. A standalone control remains a control at any width.
@@ -65,7 +65,7 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The 42 affected files passed 1,266 tests before the exact-clearance and control corrections. After those corrections, the two directly affected suites passed 72 tests, including five browser cases that failed before the corrections.
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The 42 affected files passed 1,266 tests before the final edge cases. The latest bottom-bar and regression suites passed 75 tests after the sticky-release and control corrections. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.

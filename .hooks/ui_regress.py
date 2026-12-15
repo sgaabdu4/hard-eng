@@ -20,7 +20,7 @@ class View(NamedTuple):
     window: list[int]
     items: dict[tuple[str, int], tuple[Box, str, str | None]]
     counts: Counter[str]
-    bar_texts: set[tuple[str, int]]
+    bottom_bar_covers: set[tuple[str, int]]
 
 
 def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
@@ -152,7 +152,11 @@ def worse_lines(
             for kind, text in _worse(old, new, key)
             if not (
                 _shown_in(shown, key, count, kind)
-                and (kind != "covered" or same_mock_rule or key not in new.bar_texts)
+                and (
+                    kind != "covered"
+                    or same_mock_rule
+                    or key not in new.bottom_bar_covers
+                )
             )
         ]
     return lines
