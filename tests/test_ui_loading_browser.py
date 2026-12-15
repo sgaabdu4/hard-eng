@@ -467,6 +467,17 @@ def test_an_existing_state_finding_keeps_its_position_after_a_rename() -> None:
     assert unrecorded(after, before) == []
 
 
+def test_an_older_capture_can_match_an_unchanged_finding_in_every_state() -> None:
+    from ui_load_frames import state_only
+    from ui_proof import unrecorded
+
+    old: dict[str, object] = {"rule": "nested-card", "at": "Video"}
+    current: dict[str, object] = {**old, "element_path": "main > section"}
+    before = {"findings": [old]}
+    after = {"findings": [current, *state_only("loading", [current], [current])]}
+    assert unrecorded(after, before) == []
+
+
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
 KEEP_SIGN_IN = (
     "if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1');"
