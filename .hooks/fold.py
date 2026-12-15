@@ -6,7 +6,6 @@ import os
 import subprocess
 import tempfile
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -206,15 +205,11 @@ def _broken(root: Path, point: str) -> dict[int, str]:
 
 
 def _history_state(root: Path, point: str) -> tuple[set[str], set[Replay]]:
-    from plan_order_full import full_order_problem
     from project_files import keeping
     from regression_red import regression_candidates
 
     with keeping("references"):
         problems = set(_broken(root, point).values())
-        if os.environ.get("HARD_ENG_PUSH_REF"):
-            with suppress(ValueError):
-                full_order_problem(root, point)
         candidates = regression_candidates(root, point)
     trees = {
         sha: _git(root, "rev-parse", f"{sha}^{{tree}}", f"{sha}^^{{tree}}")
