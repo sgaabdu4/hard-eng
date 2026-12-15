@@ -898,6 +898,7 @@ def semgrep_options(
     command: list[str],
     every: list[Group] | None = None,
     selected: list[Group] | None = None,
+    ci_security: bool = False,
 ) -> list[str]:
     """Add Hard Eng's rules to security scans, skip generated files and covered child packages, scale default jobs, give each rule no clock of its own."""
     directory = root / group["path"]
@@ -936,7 +937,7 @@ def semgrep_options(
             *installed,
             *child_excludes,
         ]
-        if "ci_security" in gate and (
+        if ci_security and (
             present is None or present.languages & {"javascript", "typescript"}
         ):
             rules += [

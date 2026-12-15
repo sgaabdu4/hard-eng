@@ -82,7 +82,6 @@ Gate = TypedDict(
         "shards": NotRequired[int],
         "temp_budget_mb": NotRequired[int],
         "part": NotRequired[str],
-        "ci_security": NotRequired[bool],
     },
 )
 Group = TypedDict(
