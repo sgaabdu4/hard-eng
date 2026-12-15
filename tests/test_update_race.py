@@ -1,5 +1,6 @@
 """The update's private worktree goes away even when a git hook left a child that still writes in it."""
 
+import json
 import signal
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tidy_guards
 import update
 import update_pr
 import update_runner
-from conftest import SOURCE, add_origin, git
+from conftest import SOURCE, add_origin, commit, git
 from test_update_runner import install_hook, pushed_release
 from test_updates import select_release
 
@@ -145,6 +146,58 @@ def test_the_check_of_the_update_branch_leaves_no_child_in_its_worktree(
     install_hook(target, "post-checkout", WRITER)
     update_pr.tip_refusal(target, "main")
     assert private_folders() == []
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+def test_the_updater_honors_the_checkout_that_holds_its_branch(
+    release: tuple[Path, Path, str], tmp_path: Path, dirty: bool
+) -> None:
+    source, target, _ = release
+    add_origin(target)
+    branch = update_runner.UPDATE_BRANCH
+    start = git(target, "rev-parse", "HEAD")
+    holder = tmp_path / "update checkout"
+    git(target, "worktree", "add", "-q", "-b", branch, str(holder))
+    marker = holder / update_runner.SOURCE_FILE
+    previous = json.loads(marker.read_text())
+    previous["revision"] = "a" * 40
+    marker.write_text(json.dumps(previous) + "\n")
+    held = commit(holder, "Update Hard Eng to " + previous["revision"])
+    edit = holder / "notes.txt"
+    if dirty:
+        marker.write_text(marker.read_text() + "\n")
+        edit.write_text("Work in progress.\n")
+    status = git(holder, "status", "--porcelain")
+
+    script = tmp_path / "update-worker.py"
+    revision = commit(source, "verified update")
+    script.write_text(
+        WORKER.format(hooks=str(SOURCE / ".hooks"), revision=revision, me=str(script))
+    )
+    done = subprocess.run(
+        [sys.executable, str(script), "supervise"],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == int(dirty), (done.stdout, done.stderr)
+    assert git(target, "rev-parse", "HEAD") == start
+    assert git(holder, "branch", "--show-current") == branch
+    assert git(holder, "status", "--porcelain") == status
+    if dirty:
+        assert (
+            f"Finish the work in {holder}, then rerun `python3 .hooks/hard-eng.py update`."
+            in done.stdout
+        )
+        assert git(holder, "rev-parse", "HEAD") == held
+        assert edit.read_text() == "Work in progress.\n"
+        assert marker.read_text() == json.dumps(previous) + "\n\n"
+    else:
+        assert f"ready on {branch}" in done.stdout
+        assert json.loads(marker.read_text())["revision"] == revision
+        assert git(holder, "rev-list", "--count", "origin/main..HEAD") == "1"
 
 
 def test_two_session_starts_together_run_one_update_and_print_no_failure(
