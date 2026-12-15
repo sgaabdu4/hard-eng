@@ -41,8 +41,9 @@ const stickyScroller = (el) => {
 };
 const scrollsWith = (el, scroller) => {
   for (let n = el; n !== scroller; n = n.parentElement) {
-    const position = getComputedStyle(n).position;
-    if (position === "fixed" || position === "sticky") return false;
+    const s = getComputedStyle(n);
+    if (s.position === "fixed" || s.position === "sticky") return false;
+    if (s.position === "absolute" && !pageBox(scroller) && !scroller.contains(holderOf(n, s))) return false;
   }
   return true;
 };
