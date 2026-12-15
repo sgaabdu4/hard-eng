@@ -904,23 +904,13 @@ def python_interpreter(directory: Path, timeout: float) -> str:
     environment = (
         command_uv_env(command, environment, directory=directory) or environment
     )
-    sandboxed = SANDBOX_UV_TOOLS in environment
-    try:
-        return subprocess.check_output(
-            command,
-            cwd=directory,
-            text=True,
-            timeout=timeout,
-            env=environment,
-            stderr=subprocess.PIPE if sandboxed else None,
-        ).strip()
-    except subprocess.CalledProcessError as error:
-        if sandboxed and error.stderr:
-            from sandbox_uv_cache import cache_failure_note
+    if SANDBOX_UV_TOOLS in environment:
+        from sandbox_uv_cache import probe_output
 
-            note = cache_failure_note(command, directory, environment, error.stderr)
-            raise ValueError(error.stderr.strip() + note) from error
-        raise
+        return probe_output(command, directory, environment, timeout).strip()
+    return subprocess.check_output(
+        command, cwd=directory, text=True, timeout=timeout, env=environment
+    ).strip()
 
 
 def python_target(directory: Path, timeout: float) -> list[str]:
