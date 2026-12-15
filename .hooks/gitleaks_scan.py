@@ -11,7 +11,7 @@ from typing import IO
 
 from gate_config import Gate, Group
 from process_group import run_in_group
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, SANDBOX_UV_CACHE
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 
@@ -402,7 +402,7 @@ def run_gate_command(
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
-    if "CODEX_SANDBOX" in environment:
+    if SANDBOX_UV_CACHE in environment:
         from sandbox_uv_cache import sandbox_uv_command
 
         command, environment = sandbox_uv_command(command, environment)

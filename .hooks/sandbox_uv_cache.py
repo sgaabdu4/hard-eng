@@ -3,8 +3,9 @@ import subprocess
 from hashlib import sha256
 from pathlib import Path
 
+from project_files import SANDBOX_UV_CACHE
 from regression_shell import shell_segments, split_env_prefix
-from tool_setup import SANDBOX_UV_CACHE, command_uv_env, scanner_uv_cache
+from tool_setup import command_uv_env, scanner_uv_cache
 
 
 def link_uv_cache(
@@ -77,6 +78,8 @@ def uses_project_uv(command: list[str]) -> bool:
     for segment in shell_segments(command):
         _, tokens = split_env_prefix(segment)
         programs = [Path(token).name for token in tokens]
+        if programs[:1] == ["exec"]:
+            programs = programs[1:]
         if programs[:1] == ["uv"] or any(
             program.partition("@")[0] == "poetry"
             and programs[index + 1 : index + 3] == ["run", "uv"]
@@ -92,8 +95,35 @@ def sandbox_uv_command(
     cache = environment.get(SANDBOX_UV_CACHE)
     if not cache or not uses_project_uv(command):
         return command, command_uv_env(command, environment) or environment
-    routed = {**environment, "XDG_CACHE_HOME": cache}
+    for index, token in enumerate(command):
+        launcher = command[index + 1 : index + 3]
+        if Path(token).name.partition("@")[0] == "poetry" and launcher == ["run", "uv"]:
+            at = index + 2
+            command = [*command[:at], "env", f"XDG_CACHE_HOME={cache}", *command[at:]]
+            break
+    else:
+        return command, {**environment, "XDG_CACHE_HOME": cache}
+    routed = environment.copy()
     if command[:1] == ["uvx"]:
         command = ["uvx", "--cache-dir", str(scanner_uv_cache()), *command[1:]]
-        routed.setdefault("UV_TOOL_DIR", str(Path(cache) / "uv-tools"))
+        if "UV_TOOL_DIR" not in routed:
+            routed["UV_TOOL_DIR"] = str(workspace_uv_tools(cache, environment))
     return command, routed
+
+
+def workspace_uv_tools(cache: str, environment: dict[str, str]) -> Path:
+    tools = Path(cache) / "uv-tools"
+    try:
+        normal = subprocess.check_output(
+            ["uv", "tool", "dir"],
+            env=environment,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return tools
+    installed = Path(normal.strip())
+    if installed.is_dir():
+        link_uv_cache(installed, tools, descend=False)
+    return tools

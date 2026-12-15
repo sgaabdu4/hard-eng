@@ -145,6 +145,7 @@ JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}

@@ -128,10 +128,12 @@ def test_only_a_merge_inside_the_workflow_skips_the_workflow_check(
 def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, actions: str, provided: bool
 ) -> None:
-    started: list[str] = []
-    monkeypatch.setattr(
-        tool_setup, "ensure_python_runtime", lambda: started.append("runtime")
-    )
+    started: list[Path | None] = []
+
+    def runtime(*, sandbox_root: Path | None = None) -> None:
+        started.append(sandbox_root)
+
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
 
     def checked(**_options: object) -> int:
         return 0
@@ -140,6 +142,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
         return []
 
     monkeypatch.setattr(runner, "check", checked)
+    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     arguments = Namespace(
         shard="merge",
@@ -154,7 +157,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     )
     monkeypatch.setattr(runner.ci_jobs, "language_filter", no_filter)
     assert runner.check_command(arguments) == 0
-    assert bool(started) is provided
+    assert started == ([runner.ROOT] if provided else [])
 
 
 @pytest.mark.parametrize(

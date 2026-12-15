@@ -459,10 +459,13 @@ def collected(
         "--verbosity=-2",
         *(["-n", "0"] if parallel else []),
     ]
+    from tool_setup import command_uv_env
+
     result = run_in_group(
         listing,
         cwd=root / group["path"],
         timeout=timeout,
+        env=command_uv_env(listing),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )

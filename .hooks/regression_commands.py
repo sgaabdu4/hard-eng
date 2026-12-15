@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlparse
 from gate_config import Gate, Group
 from gitleaks_scan import ROLE_ENVIRONMENT
 from process_group import GIT_ENV_STRIP
+from project_files import SANDBOX_UV_CACHE
 from regression_js_dart import (
     DART_FILE_FLAGS,
     bun_command,
@@ -840,7 +841,7 @@ def _python_command(
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    if "CODEX_SANDBOX" in env:
+    if SANDBOX_UV_CACHE in env:
         from sandbox_uv_cache import sandbox_uv_command
 
         prefix, env = sandbox_uv_command(prefix, env)
