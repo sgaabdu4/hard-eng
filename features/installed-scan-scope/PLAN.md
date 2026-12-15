@@ -22,7 +22,7 @@ Deliverables: None.
 
 Owners: `.hooks/project_files.py` owns project paths. `.hooks/whole_project.py` and `.hooks/requirement_registry.py` own the scans. Setup and update own installed file integrity.
 Same cause: #1357. The comment pre-scan speed fix in `features/fold-barriers/PLAN.md` helped each pre-push run, but its file list still includes installed files. The installed standard case also exposed file-name matching and registry ID and copy scans of the same files.
-Single source: Move the identical prefix definitions from comments, formal gates, property-test guards, SQL invariants, UI rules and text walls to `.hooks/project_files.py` and update their readers. Scan exclusions use its existing installed path list. It reads the install record and uses the recorded skill names.
+Single source: Move the identical prefix definitions from comments, formal gates, property-test guards, SQL invariants, UI rules and text walls to `.hooks/project_files.py`. Setup records the same file list it copies. The scan reads that list from the existing install record.
 
 ## Decisions + authorization
 
@@ -45,7 +45,7 @@ Execution: Run and commit the failing assertions first. Consolidate the prefix d
 
 ## Risks + recovery
 
-Keep the full file list for project links. Exclude the installed hook directory and recorded skill folders. Keep project skill and Claude rule files in the scan when the install record does not identify them as installed.
+Keep the full list for project link targets. The scans exclude exact installed file names. Older install records identify only installed skills, so the new scans keep all other files in scope until setup writes the file list.
 
 ## ux_reference
 
@@ -55,12 +55,14 @@ N/A — no visual interface changes.
 
 Result: Passed
 Evidence: Two installed cases failed by assertion on the starting code. Both source cases and the install edit refusal passed. All six final regression cases passed. A focused run passed 130 tests for the registry, comments, rule files and documentation. The quick-check scope test passed. Ruff lint, complexity and annotations passed for changed Python files. Pyrefly and the hot-path scan each found zero issues. The source file-size check, plan and regression commit order, and static Ready check passed.
-E2E: Passed — Stop and pre-push reached their gates and passed on the installed standard case on base, head and control.
+E2E: Passed — Stop and pre-push reached their gates and passed on the installed standard case with the exact file list.
 Real service: N/A — the changed scans call no outside service.
 AI calls: N/A — the scans make no AI calls.
 Retro: The existing tests missed reads of installed files. The regression cases cover both install and source paths. The review found that the first fix omitted project-owned files. The same tests now cover a project-owned skill's document and requirement references and a local Claude hook. The initial Markdown fixture used a reserved rule file name. It now uses ordinary document names. The initial broad run reached its time limit. The narrower run used the repository's parallel runner and passed. The gate runner keeps its existing import scope and line count. The Stop type check caught a test that called the old install-record interface. The test now counts reads at the file boundary, and all 95 instruction-text cases and the repository type check passed.
 
-The default hook measurements compared `b9fca5b43` and `405123ccc`, with one run per entry. Stop went from 937,230 calls to 908,951 and opened 273 fewer files. Pre-push went from 34,166,037 calls to 33,354,812 and opened 874 fewer files. Session, guard and guard-sibling also passed both the count and CPU checks. Every entry stayed at or below base on imports, opens, process starts and regex compiles. Session did not start the network-dependent updater.
+The second review found that the shortcut still hid custom hook files and missed installed Claude rules. The installer now records exact files. Regression tests cover custom hooks, same-name Codex skills, CLI flag references, and environment scans. Six cases failed before the correction. All nine passed after it, and a broader run passed 192 focused tests. The Writing Great Skills Reader's two clarity findings were addressed.
+
+The default hook measurements compared `b9fca5b43` and `3f38946d`. Stop went from 934,934 calls to 912,101 and opened 277 fewer files. Pre-push went from 34,165,459 calls to 33,356,676 and opened 885 fewer files. Every entry passed both count and CPU checks. Session did not start the network-dependent updater. The subsequent rebase brought in #1343's benchmark and cache changes.
 
 Delivery target: Merge
 Delivery: Pending — push and CI review before merge into develop.

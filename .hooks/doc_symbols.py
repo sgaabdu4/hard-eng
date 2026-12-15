@@ -511,14 +511,26 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     return sorted(found)
 
 
+def installed_check_flags() -> set[str]:
+    from argparse import ArgumentParser
+
+    from gate_runner import add_check_options
+
+    parser = ArgumentParser(add_help=False)
+    add_check_options(parser)
+    return set(_cli_flags(parser.format_help()))
+
+
 def removed_symbol_hits(
     texts: dict[str, str],
     docs: list[str],
     removed: dict[str, list[tuple[int, str]]],
     renames: dict[str, str] | None = None,
+    *,
+    installed: bool = False,
 ) -> list[str]:
     """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
-    from doc_checks import doc_lines
+    from doc_checks import doc_lines, named_commands
 
     flags, names, scoped = _extract_candidates(removed, renames)
     if not flags and not names and not scoped:
@@ -527,9 +539,23 @@ def removed_symbol_hits(
     if not gone_flags and not gone_names:
         return []
     hits: list[str] = []
+    check_flags: set[str] | None = None
     for doc in docs:
         for number, line in doc_lines(texts[doc]):
-            for item in _doc_matches(line, gone_flags, gone_names):
+            matches = _doc_matches(line, gone_flags, gone_names)
+            if (
+                installed
+                and gone_flags.intersection(matches)
+                and any(
+                    command == "hard-eng.py" and name == "check"
+                    for span in line.split("`")[1::2]
+                    for command, name in named_commands(span)
+                )
+            ):
+                if check_flags is None:
+                    check_flags = installed_check_flags()
+                matches = [item for item in matches if item not in check_flags]
+            for item in matches:
                 hits.append(
                     f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
                 )

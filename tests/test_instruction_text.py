@@ -440,7 +440,6 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
             {ref: [(3, renamed.read_text().splitlines()[2])]},
             {ref: [(3, new_prose)]},
             [".agents/skills/s/SKILL.md", ref],
-            set(),
         )
         == []
     )
@@ -503,6 +502,5 @@ def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> No
         {official: [(3, long_line)], own: [(3, long_line)]},
         {},
         [*texts, ".agents/skills/e2e/references/official/guide/SOURCE.json"],
-        set(),
     )
     assert [hit.partition(":")[0] for hit in hits] == [own], hits

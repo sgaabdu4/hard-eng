@@ -9,8 +9,8 @@ from pathlib import Path
 import env_config
 import env_config_parity as parity
 import env_config_values as values
-import secret_text
 import pytest
+import secret_text
 import whole_project
 from test_env_config import SENTRY_DSN, _commit_all, _make_clean_hosted_repo, _write
 

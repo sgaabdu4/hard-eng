@@ -446,7 +446,11 @@ def validate_destinations(root: Path, changes: dict[str, str], hook: Path) -> No
 
 
 def install_record(
-    source: Path, root: Path, unused: set[str], changes: dict[str, str]
+    source: Path,
+    root: Path,
+    unused: set[str],
+    changes: dict[str, str],
+    scaffold: tuple[str, ...],
 ) -> None:
     from debt import updated_debt
     from gate_config import SOURCE_FILE, json_file
@@ -460,5 +464,7 @@ def install_record(
         ).strip()
     skills = (source / ".agents/skills").iterdir()
     names = sorted(s.name for s in skills if s.is_dir() and s.name not in unused)
-    changes[SOURCE_FILE] = json_file(root, {"revision": revision, "skills": names})
+    changes[SOURCE_FILE] = json_file(
+        root, {"revision": revision, "skills": names, "files": sorted(scaffold)}
+    )
     updated_debt(root, changes)

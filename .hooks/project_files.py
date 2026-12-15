@@ -217,27 +217,54 @@ def installed_record(root: Path) -> dict[str, object] | None:
     return (json_record(marker) or {}) if marker.is_file() else None
 
 
-def installed_skills(record: dict[str, object]) -> set[str]:
+def installed_skill_folders(record: dict[str, object]) -> tuple[str, ...]:
     names = record.get("skills")
     if isinstance(names, list):
-        return {name for name in names if isinstance(name, str) and "/" not in name}
-    return set()
+        return tuple(
+            sorted(
+                f".agents/skills/{name}/"
+                for name in names
+                if isinstance(name, str) and "/" not in name
+            )
+        )
+    return ()
 
 
 def installed_paths(root: Path) -> list[str]:
     """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
     if (record := installed_record(root)) is None:
         return []
+    return [".hooks/", *installed_skill_folders(record)]
+
+
+def scan_exclusions(
+    root: Path, *, legacy_hooks: bool = False
+) -> tuple[set[str], tuple[str, ...]]:
+    if (record := installed_record(root)) is None:
+        return set(), ()
+    files = record.get("files")
+    if isinstance(files, list):
+        return {
+            SOURCE_FILE,
+            *(
+                name
+                for name in files
+                if isinstance(name, str) and name.startswith(UNOWNED)
+            ),
+        }, ()
+    skills = installed_skill_folders(record)
+    return {SOURCE_FILE}, (".hooks/", *skills) if legacy_hooks else skills
+
+
+def project_names(
+    root: Path, names: list[str], *, legacy_hooks: bool = True
+) -> list[str]:
+    files, folders = scan_exclusions(root, legacy_hooks=legacy_hooks)
+    if not files and not folders:
+        return names
     return [
-        ".hooks/",
-        *(f".agents/skills/{name}/" for name in sorted(installed_skills(record))),
+        name for name in names if name not in files and not name.startswith(folders)
     ]
-
-
-def project_names(root: Path, names: list[str]) -> list[str]:
-    if installed := tuple(installed_paths(root)):
-        return [name for name in names if not name.startswith(installed)]
-    return names
 
 
 def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
