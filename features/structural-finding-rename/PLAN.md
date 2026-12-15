@@ -45,6 +45,9 @@ Execution: One builder. Reproduce with the existing real-browser tests. Measure 
 
 A DOM path identifies a position in the tree. When a capture has no path for a rule, the comparison uses the existing keys.
 
+Review declined: .hooks/ui_regress.py:72 .hooks/ui_faults.py:16 Older captures merged identical findings :: The old single finding cannot prove another element already held the same finding. A current capture of the base can prove each occurrence. Keeping the unmatched finding new preserves the issue's new-element rule.
+Review declined: .hooks/ui_proof.py:238 .hooks/ui_regress.py:62 The existing entry point now calls the comparison owner :: The public entry point keeps its existing consumers. Moving the comparison back into ui_proof.py would exceed the file-length limit.
+
 ## ux_reference
 
 N/A — the existing application screens stay the same.
