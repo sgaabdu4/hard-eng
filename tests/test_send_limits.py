@@ -1,6 +1,7 @@
 import json
 import subprocess
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -10,7 +11,7 @@ import debt_update
 import pytest
 from conftest import SOURCE, commit, configure, git
 from debt import stable_rules
-from debt_update import enable_adoption_send_limits
+from debt_update import enable_send_limits
 from gate_config import DEBT_FILE, Gate, Group, load_groups
 from hot_paths import CI_SEND_LIMIT, RULES, rules_skipping
 from project_files import KEPT, keeping
@@ -114,6 +115,50 @@ UNCAPPED = {
 }
 
 
+def write_scheduler_cases(
+    root: Path, suffix: str, source: Callable[[Path, str, bool], None]
+) -> None:
+    forms = dict(SCHEDULERS)
+    if suffix == "ts":
+        forms["satisfies"] = SCHEDULERS["scheduled"].replace(
+            "};", "} satisfies ExportedHandler<Env>;"
+        )
+    for name, scheduler in forms.items():
+        for label, guard in (("uncapped", ""), ("capped", CAP)):
+            file = root / f"{name}-{label}.{suffix}"
+            content = APPWRITE + scheduler.replace("BODY", guard + SEND)
+            source(file, content, not guard)
+    for name, (binding, send) in SDK_BINDINGS.items():
+        source(
+            root / f"{name}.{suffix}",
+            binding + forms["cron"].replace("BODY", send),
+            True,
+        )
+    for name, body in UNCAPPED.items():
+        source(
+            root / f"{name}.{suffix}",
+            APPWRITE + forms["cron"].replace("BODY", body),
+            True,
+        )
+    for name, scheduler in NEAR_MISSES.items():
+        source(root / f"{name}.{suffix}", APPWRITE + scheduler, False)
+    source(
+        root / f"unrelated-sdk.{suffix}",
+        APPWRITE.replace('"node-appwrite"', '"some-messaging-sdk"')
+        + forms["cron"].replace("BODY", SEND),
+        False,
+    )
+    mixed = (
+        "export default { async scheduled() {\n"
+        + SEND
+        + "\n}, async queue() {\n"
+        + CAP
+        + SEND
+        + "\n} };\n"
+    )
+    source(root / f"mixed-worker.{suffix}", APPWRITE + mixed, True)
+
+
 def send_limit_report(root: Path) -> Path:
     expected: set[tuple[str, int]] = set()
 
@@ -132,45 +177,7 @@ def send_limit_report(root: Path) -> Path:
             )
 
     for suffix in ("js", "ts"):
-        forms = dict(SCHEDULERS)
-        if suffix == "ts":
-            forms["satisfies"] = SCHEDULERS["scheduled"].replace(
-                "};", "} satisfies ExportedHandler<Env>;"
-            )
-        for name, scheduler in forms.items():
-            for label, guard in (("uncapped", ""), ("capped", CAP)):
-                file = root / f"{name}-{label}.{suffix}"
-                content = APPWRITE + scheduler.replace("BODY", guard + SEND)
-                source(file, content, not guard)
-        for name, (binding, send) in SDK_BINDINGS.items():
-            source(
-                root / f"{name}.{suffix}",
-                binding + forms["cron"].replace("BODY", send),
-                True,
-            )
-        for name, body in UNCAPPED.items():
-            source(
-                root / f"{name}.{suffix}",
-                APPWRITE + forms["cron"].replace("BODY", body),
-                True,
-            )
-        for name, scheduler in NEAR_MISSES.items():
-            source(root / f"{name}.{suffix}", APPWRITE + scheduler, False)
-        source(
-            root / f"unrelated-sdk.{suffix}",
-            APPWRITE.replace('"node-appwrite"', '"some-messaging-sdk"')
-            + forms["cron"].replace("BODY", SEND),
-            False,
-        )
-        mixed = (
-            "export default { async scheduled() {\n"
-            + SEND
-            + "\n}, async queue() {\n"
-            + CAP
-            + SEND
-            + "\n} };\n"
-        )
-        source(root / f"mixed-worker.{suffix}", APPWRITE + mixed, True)
+        write_scheduler_cases(root, suffix, source)
     uncapped = APPWRITE + SCHEDULERS["cron"].replace("BODY", SEND)
     for folder in ("tests", "dist"):
         (root / folder).mkdir()
@@ -261,10 +268,10 @@ def test_only_a_scan_with_send_limits_can_clear_its_debt(
         assert fixed == []
         assert recorded == {key: 1}
         monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(tmp_path))
-        enable_adoption_send_limits(tmp_path)
+        enable_send_limits(tmp_path)
         assert CI_SEND_LIMIT not in KEPT["references"]
         monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
-        enable_adoption_send_limits(tmp_path)
+        enable_send_limits(tmp_path)
         assert debt.judge(tmp_path, group, check, False, "") is True
         assert fixed == [debt.by_form(recorded)]
 

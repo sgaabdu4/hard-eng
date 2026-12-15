@@ -27,7 +27,7 @@ from project_files import git_file
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 
 
-def enable_adoption_send_limits(root: Path) -> None:
+def enable_send_limits(root: Path) -> None:
     from generated_marks import pre_push_snapshot
     from hot_paths import CI_SEND_LIMIT
     from project_files import KEPT
