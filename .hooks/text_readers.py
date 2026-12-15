@@ -163,6 +163,35 @@ def _underline(line: str) -> bool:
     )
 
 
+def _stays(
+    block: str, raw: str, line: str, ends: tuple[bool, bool], content: int
+) -> bool:
+    """Whether a line stays in the open block: a list keeps lines at its text column and lazy lines, but not a sibling item or a line after a gap, heading or form line; a quote, table or tag keeps all but a heading or break; indented code keeps indented lines. `ends` is (heading or break, gap or standalone line)."""
+    heading, breaks_list = ends
+    if block == "list":
+        if _columns(raw) >= content:
+            return True
+        sibling = line[0] in BLOCK_FIRSTS and _block_kind(line) == "list"
+        return not (sibling or breaks_list)
+    if block == "code":
+        return raw[:1] == "\t" or len(raw) - len(raw.lstrip(" ")) >= CODE_INDENT
+    return block == "tag" or (block == "other" and not heading)
+
+
+def _opened(raw: str, line: str, code: bool) -> tuple[str, int, str]:
+    """The block a line opens, a list item's text column, and a raw HTML block's closing tag; `closed` for a raw block that closes on its own line."""
+    kind = _block_kind(line) if line[0] in BLOCK_FIRSTS and not code else ""
+    if kind == "list":
+        wide = raw.expandtabs(4)
+        start = _columns(wide) + len(line.split(None, 1)[0])
+        return kind, start + max(_columns(wide[start:]), 1), ""
+    name = line[1:].lower().split(">", 1)[0].split(None, 1)[:1] if kind == "tag" else []
+    if name and name[0] in RAW_TAGS:
+        end = f"</{name[0]}>"
+        return ("closed" if end in line.lower() else "raw"), 0, end
+    return kind or ("code" if code else ""), 0, ""
+
+
 def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
     """Each paragraph of prose, joined, since a soft line break does not end a sentence. A heading, break or `own_line` line stands alone and ends any block; a quote, table or tag runs to the next blank line, a `<pre>`, `<script>`, `<style>` or `<textarea>` to its closing tag, indented code to the next shallower line, and a list on through blank lines while its lines are indented to the item's text."""
     paragraphs: list[str] = []
@@ -184,41 +213,18 @@ def _paragraphs(visible: str, own_line: Callable[[str], bool]) -> list[str]:
             gap = True
             continue
         after_gap, gap = gap, False
-        indent = len(raw) - len(raw.lstrip(" "))
-        indented = indent >= CODE_INDENT or raw[:1] == "\t"
+        indented = len(raw) - len(raw.lstrip(" ")) >= CODE_INDENT or raw[:1] == "\t"
         heading = line[0] in "#-*_" and _heading_or_break(line)
         single = heading or own_line(line)
-        if block == "list":
-            inside = _columns(raw) >= content
-            sibling = (
-                not inside and line[0] in BLOCK_FIRSTS and _block_kind(line) == "list"
-            )
-            if not sibling and (inside or not (after_gap or single)):
-                continue
-        if (
-            block == "tag"
-            or (block == "other" and not heading)
-            or (block == "code" and indented)
-        ):
+        if block and _stays(block, raw, line, (heading, after_gap or single), content):
             continue
         if lines and line[0] in "=-|:" and _underline(line):
             lines = []
             block = "other" if "|" in line else ""
             continue
-        code = indented and not lines
-        kind = _block_kind(line) if line[0] in BLOCK_FIRSTS and not code else ""
-        block = "" if single else kind or ("code" if code else "")
-        if block == "list":
-            wide = raw.expandtabs(4)
-            start = _columns(wide) + len(line.split(None, 1)[0])
-            content = start + max(_columns(wide[start:]), 1)
-        elif (
-            block == "tag"
-            and (name := line[1:].lower().split(">", 1)[0].split(None, 1)[:1])
-            and name[0] in RAW_TAGS
-        ):
-            raw_end = f"</{name[0]}>"
-            block = "closed" if raw_end in line.lower() else "raw"
+        block, content, raw_end = (
+            ("", 0, "") if single else _opened(raw, line, indented and not lines)
+        )
         if single or block:
             if lines:
                 paragraphs.append(" ".join(lines))
