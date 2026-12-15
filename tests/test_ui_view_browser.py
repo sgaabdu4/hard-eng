@@ -259,6 +259,10 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("fixed", ".bar{top:100%;bottom:auto;transform:translateY(-100%)}"),
         ("fixed", "html{scroll-snap-type:x mandatory;flex-direction:column-reverse}"),
         ("sticky", "body{display:flex;flex-direction:column}main,.bar{flex:none}"),
+        (
+            "sticky",
+            "body{display:flex;flex-direction:column;gap:48px}main{height:854px}main,.bar{flex:none}",
+        ),
         ("sticky", "main{transform:translateZ(0)}"),
     ],
     ids=[
@@ -272,6 +276,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "translated-bar",
         "horizontal-snap",
         "flex-column",
+        "flex-gap",
         "identity-transform",
     ],
 )
@@ -430,6 +435,17 @@ def test_scrolling_can_clear_text_past_a_raised_bar_action(
     assert found(record, "covered-text") == []
 
 
+def test_scrolling_can_clear_text_past_the_bar_surface(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        820,
+        style=".bar span{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}",
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
 def test_a_sticky_bar_that_releases_too_early_still_covers_the_text(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -458,8 +474,9 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "<details><summary>Filters</summary></details>",
         "<div role=tab tabindex=0>Filters</div>",
         "<div role=switch tabindex=0 aria-checked=false>Filters</div>",
+        "<div role=textbox contenteditable>Filters</div>",
     ],
-    ids=["disclosure", "tab", "switch"],
+    ids=["disclosure", "tab", "switch", "editable"],
 )
 def test_a_covered_control_still_counts_for_comparison(
     tmp_path: Path, site: str, browser: ModuleType, control: str
@@ -475,6 +492,16 @@ def test_the_bar_can_clear_text_without_clearing_empty_padding(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     page = bar_page(844, height=930, style="p{padding-bottom:16px}")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_the_bar_can_clear_an_inline_marker_without_clearing_empty_padding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        844, height=930, style='p{padding-bottom:16px}p::after{content:" *"}'
+    )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
 
@@ -497,6 +524,16 @@ def test_a_hidden_sibling_does_not_limit_sticky_bar_travel(
     )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
+
+
+def test_rendered_text_in_a_boxless_wrapper_stays_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(840, height=930).replace(
+        "Recent activity", "Recent<br><span style='display:contents'>activity</span>"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert len(found(record, "covered-text")) == 1
 
 
 def test_a_focusable_scroll_pane_can_clear_covered_text(
