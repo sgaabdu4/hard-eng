@@ -118,11 +118,7 @@ def every_group(groups: list[Group] | None) -> list[Group]:
 
 
 def prepare_command(
-    group: Group,
-    gate: Gate,
-    timeout: float,
-    groups: list[Group] | None = None,
-    ci_security: bool = False,
+    group: Group, gate: Gate, timeout: float, groups: list[Group] | None = None
 ) -> list[str]:
     from deno_setup import prepare_deno_command
     from hot_paths import pinned_scan, semgrep_options
@@ -136,9 +132,7 @@ def prepare_command(
     command = prepare_deno_command(
         directory, command, gate.get("role"), group, every_group(groups)
     )
-    command = semgrep_options(
-        ROOT, group, gate, command, every_group(groups), groups, ci_security
-    )
+    command = semgrep_options(ROOT, group, gate, command, every_group(groups), groups)
     command = pinned_scan(command)
     if not command:
         return []
@@ -213,7 +207,6 @@ def run_gate(
     groups: list[Group] | None = None,
     related_base: str | None = None,
     all_groups: list[Group] | None = None,
-    ci_security: bool = False,
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
@@ -247,9 +240,7 @@ def run_gate(
             return False
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
-        failed = run_limited_gate(
-            group, gate, limit, output_lock, groups, related_base, ci_security
-        )
+        failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
     if gate_config.cached_role(gate):
         from gate_cache import skipped
 
@@ -343,14 +334,10 @@ def after_run(
 
 
 def prepared_command(
-    group: Group,
-    gate: Gate,
-    timeout: float,
-    groups: list[Group] | None,
-    ci_security: bool = False,
+    group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> list[str]:
     """The command to run, after the settings its tool will read are judged."""
-    command = prepare_command(group, gate, timeout, groups, ci_security)
+    command = prepare_command(group, gate, timeout, groups)
     if command:
         from resolved_settings import judge_before_run
 
@@ -409,7 +396,6 @@ def run_limited_gate(
     output_lock: AbstractContextManager[object],
     groups: list[Group] | None = None,
     related_base: str | None = None,
-    ci_security: bool = False,
 ) -> bool:
     started = time.monotonic()
     result = None
@@ -418,7 +404,7 @@ def run_limited_gate(
         report_path = coverage_path = None
         directory = ROOT / group["path"]
         expected_sources: set[Path] = set()
-        command = prepared_command(group, gate, timeout, groups, ci_security)
+        command = prepared_command(group, gate, timeout, groups)
         if not command:
             reason = (
                 ": uv.lock locks no third-party package to scan"
@@ -640,9 +626,7 @@ def proven_elsewhere(
 
 
 @keeping("freshness")
-def run_gates(
-    groups: list[Group], timeout: float, related: str | None, ci_security: bool = False
-) -> bool | None:
+def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
     """Gate chains of separate packages overlap; None when dependency setup failed."""
     import gate_memory
     from compiler_twin import same_compiler
@@ -663,9 +647,7 @@ def run_gates(
     try:
         result = run_checks(
             [(group, gate) for group in groups for gate in group["checks"]],
-            lambda g, k: run_gate(
-                g, k, timeout, lock, groups, related, all_groups, ci_security
-            ),
+            lambda g, k: run_gate(g, k, timeout, lock, groups, related, all_groups),
             config["packages"],
             *gate_memory.scheduling(ROOT, related),
             None if RECORDING.is_set() else partial(same_compiler, ROOT),
@@ -701,7 +683,7 @@ def check(
     from reports import quick_groups
 
     try:
-        ci = require_ci_base(base, ROOT)
+        require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")
@@ -773,14 +755,8 @@ def check(
                     judge_settings(groups, timeout, config)
             related = base if related_tests else None
             started = time.time()
-            if ci and not quick:
-                from generated_marks import pre_push_snapshot
-
-                ran = run_gates(groups, timeout, related, not pre_push_snapshot(ROOT))
-            else:
-                ran = run_gates(groups, timeout, related)
             failed = (
-                (ran is not False)
+                (run_gates(groups, timeout, related) is not False)
                 | refused_at_end([*late, *rules[1]])
                 | judged_late(
                     partial(adopt, chosen=languages), FAILED_GATES, shard, ROOT, base
