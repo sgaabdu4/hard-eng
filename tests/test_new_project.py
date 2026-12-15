@@ -77,13 +77,9 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS["vite"] or command[:3] == [
-            "bun",
-            "x",
-            "--no-install",
-        ]:
-            (root / "package.json").write_text(json.dumps(scaffold))
-            (root / ".oxlintrc.json").write_text("{}")
+        if command[:4] == ["bun", "x", "--no-install", "create-vite"]:
+            (tmp_path / "package.json").write_text(json.dumps(scaffold))
+            (tmp_path / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
             identity = ["-c", "user.name=Fixture", "-c", "user.email=f@example.test"]
             subprocess.run(["git", *identity, *command[1:]], cwd=root, check=True)
@@ -150,16 +146,18 @@ def created(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS[stack] or command[:3] == [
-            "bun",
-            "x",
-            "--no-install",
-        ]:
+        scaffold = new_project.SCAFFOLDS[stack]
+        if command == scaffold or (
+            stack in WEB_SCAFFOLD_FILES
+            and command[:4]
+            == ["bun", "x", "--no-install", scaffold[2].rsplit("@", 1)[0]]
+        ):
+            destination = (target / command[4]).resolve() if target != root else root
             if inside is not None:
                 inside(target, env)
             for name, text in files.items():
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(text)
+                (destination / name).parent.mkdir(parents=True, exist_ok=True)
+                (destination / name).write_text(text)
 
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
@@ -193,10 +191,12 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         )
         assert started.splitlines() == ["install", f"--config={config}"]
 
-    ran = created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install)
+    ran = created(
+        tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack], inside=install
+    )
     assert ran[0] == ["bun", "install"]
     assert ran[1][:3] == ["bun", "x", "--no-install"]
-    assert ran[1][4] == str(tmp_path)
+    assert not Path(ran[1][4]).is_absolute()
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
@@ -229,8 +229,8 @@ def test_nextjs_moves_the_scaffold_to_the_installed_biome(
     ran = created(tmp_path, monkeypatch, "nextjs", files)
     upgrade = ran.index(UPGRADE)
     assert ran[upgrade + 1 : upgrade + 3] == [
-        ["bun", "x", "biome", "migrate", "--write"],
-        ["bun", "x", "biome", "format", "--write", "."],
+        ["bun", "x", "--no-install", "biome", "migrate", "--write"],
+        ["bun", "x", "--no-install", "biome", "format", "--write", "."],
     ]
     assert (tmp_path / "public/next.svg").read_text() == (
         '<svg viewBox="0 0 1 1"><title>next</title><path/></svg>'
@@ -379,9 +379,9 @@ def test_nextjs_scaffold_installs_nothing_before_the_age_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ran = created(tmp_path, monkeypatch, "nextjs", {"package.json": "{}"})
-    assert ran[0] == new_project.SCAFFOLDS["nextjs"]
-    assert "--skip-install" in ran[0]
-    assert ran[1] == UPGRADE
+    assert ran[1][:4] == ["bun", "x", "--no-install", "create-next-app"]
+    assert "--skip-install" in ran[1]
+    assert ran[2] == UPGRADE
 
 
 def test_opennext_replaces_the_vulnerable_glob_its_minifier_pins() -> None:
