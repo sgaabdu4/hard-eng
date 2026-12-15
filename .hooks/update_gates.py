@@ -179,12 +179,10 @@ def _dart_analyze(gate: Gate) -> bool:
 
 def semgrep_verdict_files() -> set[str]:
     """The hook modules that `reports` names to judge a Semgrep report, its log and its findings."""
-    import inspect
-
     import reports
 
     return {
-        f".hooks/{PurePosixPath(inspect.getsourcefile(table['semgrep']) or '').name}"
+        f".hooks/{table['semgrep'].__module__}.py"
         for table in (reports.SCANNERS, reports.FINDING_READERS, reports.SCANNER_LOGS)
     }
 
