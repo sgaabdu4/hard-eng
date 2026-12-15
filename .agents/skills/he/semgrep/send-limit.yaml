@@ -530,12 +530,12 @@ rules:
 
                       ...
 
-                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...};"
+                      export default {..., $METHOD($INPUT, $BINDINGS, $CTX, ...) { ... $CTX.waitUntil($RUN(...)); ... }, ...};"
                   - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
-                      const $WORKER = {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...};
+                      const $WORKER = {..., $METHOD($INPUT, $BINDINGS, $CTX, ...) { ... $CTX.waitUntil($RUN(...)); ... }, ...};
 
                       ...
 
@@ -544,12 +544,12 @@ rules:
 
                       ...
 
-                      export default {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...} satisfies ExportedHandler<$ENV>;"
+                      export default {..., $METHOD($INPUT, $BINDINGS, $CTX, ...) { ... $CTX.waitUntil($RUN(...)); ... }, ...} satisfies ExportedHandler<$ENV>;"
                   - pattern-inside: "async function $RUN(...) { ... }
 
                       ...
 
-                      const $WORKER = {..., $METHOD($EVENT, ...) { ... $EVENT.waitUntil($RUN($EVENT)); ... }, ...} satisfies ExportedHandler<$ENV>;
+                      const $WORKER = {..., $METHOD($INPUT, $BINDINGS, $CTX, ...) { ... $CTX.waitUntil($RUN(...)); ... }, ...} satisfies ExportedHandler<$ENV>;
 
                       ...
 

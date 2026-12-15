@@ -11,6 +11,7 @@ Journeys: N/A — the evaluation scanned source files and delivered no messages.
 ## Sources + coverage
 
 Sources: [Parent plan](../PLAN.md) and [send-limit ticket](../wayfinder/send-limit-check.md), both read in full.
+Cloudflare's module Worker APIs give the execution context as the third parameter of `scheduled(controller, env, ctx)` and `queue(batch, env, ctx)`. The scan follows `ctx.waitUntil(sendDigest(env))` from that parameter. [Scheduled handler](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/#syntax) · [Queue consumer](https://developers.cloudflare.com/queues/configuration/javascript-apis/#consumer)
 Reviewer: A second reader found 14 gaps in the Draft. The coordinator used them to set the timing limits and expand the candidate coverage. The coordinator later reopened the slice to repair the registry overhead while keeping the accepted detector.
 Deliverables: None
 
