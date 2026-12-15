@@ -223,6 +223,8 @@ def test_a_new_conflict_opens_a_refreshed_join_review(tmp_path: Path) -> None:
     prompt = challenge.prompt_for(root, develop, head)
     assert "This is a closing round" not in prompt
     assert "future.py" in prompt and "future = 2" in prompt
+    assert "Focus on the join edits and resolved paths in the prepared bundle" in prompt
+    assert "git diff --name-only" not in prompt
 
 
 @pytest.mark.parametrize("same_file", [False, True])
