@@ -50,6 +50,9 @@ NEAR_MISSES = {
     + "\n}, scheduled() {} };\n",
     "config-only": "export async function run() {\n" + SEND + "\n}\n",
     "indirect": SCHEDULERS["cron"].replace("BODY", 'await sendDigest("Ready");'),
+    "stored-count-helper": SCHEDULERS["cron"].replace(
+        "BODY", "if (await overLimit()) return;\n" + SEND
+    ),
 }
 SDK_BINDINGS = {
     "appwrite": (APPWRITE.replace('"node-appwrite"', '"appwrite"'), SEND),
@@ -75,6 +78,10 @@ SDK_BINDINGS = {
     "id-alias": (
         APPWRITE.replace("{ Client, ID,", "{ Client, ID as MessageID,"),
         SEND.replace("ID.unique()", "MessageID.unique()"),
+    ),
+    "precomputed-id": (
+        APPWRITE,
+        "const id = ID.unique();\n" + SEND.replace("ID.unique()", "id"),
     ),
     "object-shorthand": (
         APPWRITE,
@@ -130,12 +137,24 @@ def send_limit_report(root: Path) -> Path:
             )
         for name, scheduler in NEAR_MISSES.items():
             source(root / f"{name}.{suffix}", APPWRITE + scheduler, False)
+        mixed = (
+            "export default { async scheduled() {\n"
+            + SEND
+            + "\n}, async queue() {\n"
+            + CAP
+            + SEND
+            + "\n} };\n"
+        )
+        source(root / f"mixed-worker.{suffix}", APPWRITE + mixed, True)
     uncapped = APPWRITE + SCHEDULERS["cron"].replace("BODY", SEND)
     for folder in ("tests", "dist"):
         (root / folder).mkdir()
         source(root / folder / "jobs.ts", uncapped, False)
+    source(root / "generated.ts", uncapped, False)
     report = root / "send-limit.json"
-    pack = rules_skipping([], root, rule_file=RULES.with_name("send-limit.yaml"))
+    pack = rules_skipping(
+        ["/generated.ts"], root, rule_file=RULES.with_name("send-limit.yaml")
+    )
     command = managed_command(
         [
             "semgrep",
@@ -158,7 +177,7 @@ def send_limit_report(root: Path) -> Path:
         env=command_uv_env(command),
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=900,
         check=False,
     )
     assert run.returncode == 1, run.stdout + run.stderr
