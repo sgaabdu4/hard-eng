@@ -214,14 +214,50 @@ HIDE_SPIN = (
 )
 
 
+type Judge = Callable[[str, str, list[tuple[str, str, str]]], None]
+
+
+@pytest.fixture
+def judged(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> Judge:
+    """Check that a page's state findings are the expected ones and no state is left unreached."""
+
+    def judge(body: str, script: str, expected: list[tuple[str, str, str]]) -> None:
+        found, record = capture_plots(
+            tmp_path, browser, monkeypatch, (site, body.replace("BODY", ""), script)
+        )
+        assert found == expected
+        assert "states_not_reached" not in record
+
+    return judge
+
+
 @pytest.mark.parametrize(
-    ("body", "script", "expected"),
+    ("body", "script", "fault"),
     [
         (
             PLOTS,
             state_script(FETCH_ROWS, "data", NOTICE.format("No plots yet"), ""),
-            [("error", "failure-not-shown", "page")],
+            ("error", "failure-not-shown", "page"),
         ),
+        (
+            HEADER + MAIN.replace("BODY", BAR),
+            GROW + state_script(FETCH_ROWS, "data", BAR, FAILED_NOTICE),
+            ("empty", "empty-not-shown", "page"),
+        ),
+    ],
+    ids=["failure-keeps-the-held-view", "empty-keeps-a-growing-progress-bar"],
+)
+def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
+    judged: Judge, body: str, script: str, fault: tuple[str, str, str]
+) -> None:
+    judged(body, script, [fault])
+
+
+@pytest.mark.parametrize(
+    ("body", "script", "expected"),
+    [
         (
             PLOTS,
             state_script(
@@ -243,11 +279,6 @@ HIDE_SPIN = (
             PLOTS,
             state_script(FETCH_ROWS, "data", BONES, FAILED_NOTICE),
             [],
-        ),
-        (
-            HEADER + MAIN.replace("BODY", BAR),
-            GROW + state_script(FETCH_ROWS, "data", BAR, FAILED_NOTICE),
-            [("empty", "empty-not-shown", "page")],
         ),
         (
             HEADER + MAIN.replace("<div id=rows>", "<div id=rows aria-busy=true>"),
@@ -375,11 +406,9 @@ HIDE_SPIN = (
         (HEADER + MAIN.replace("BODY", "<plot-chart></plot-chart>"), SHADOW_CHART, []),
     ],
     ids=[
-        "failure-keeps-the-held-view",
         "failure-shows-an-icon-only-retry",
         "empty-list-keeps-the-held-text",
         "empty-keeps-the-skeleton",
-        "empty-keeps-a-growing-progress-bar",
         "empty-clears-its-only-busy-mark",
         "empty-list-under-an-always-shown-meter",
         "failure-keeps-a-chart-spinner-under-a-shared-meter",
@@ -399,20 +428,10 @@ HIDE_SPIN = (
         "failure-shows-its-message-in-place-of-a-placeholder-in-a-shadow-root",
     ],
 )
-def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    body: str,
-    script: str,
-    expected: list[tuple[str, str, str]],
+def test_a_page_with_the_held_text_is_judged_by_its_loading_view(
+    judged: Judge, body: str, script: str, expected: list[tuple[str, str, str]]
 ) -> None:
-    found, record = capture_plots(
-        tmp_path, browser, monkeypatch, (site, body.replace("BODY", ""), script)
-    )
-    assert found == expected
-    assert "states_not_reached" not in record
+    judged(body, script, expected)
 
 
 def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
