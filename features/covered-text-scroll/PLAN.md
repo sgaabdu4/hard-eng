@@ -50,6 +50,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Report raised paint behind other bar elements and ignore paint hidden by clipping or opacity. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover` and `tests/test_ui_view_browser.py::test_generated_content_without_visible_extension_does_not_keep_a_cover`.
 - [x] Detect click-through paint that meets the footer and use the visible bounds of scrollable text. Use `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_real_cover`, `tests/test_ui_view_browser.py::test_scrolling_can_clear_a_painted_strip_that_meets_the_footer` and `tests/test_ui_view_browser.py::test_the_bar_can_clear_the_visible_lines_of_clipped_text`.
 - [x] Check clipping wrappers, text in its own scroll box and clipped paint. Use `tests/test_ui_view_browser.py::test_the_bar_can_clear_text_inside_a_clipping_wrapper`, `tests/test_ui_view_browser.py::test_text_can_scroll_inside_its_own_box` and `tests/test_ui_view_browser.py::test_a_horizontally_clipped_strip_does_not_keep_centred_text_covered`.
+- [x] Respect footer order, root overflow, delegated clicks and independently positioned paint. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`, `tests/test_ui_view_browser.py::test_generated_content_can_keep_text_covered` and `tests/test_ui_view_browser.py::test_static_wrapper_does_not_clip_paint_positioned_against_the_bar`.
 
 ## Baseline + execution
 
