@@ -19,7 +19,7 @@ Deliverables: None.
 
 ## Repository context
 
-Owners: `new_project.py` starts the scaffolds and pins their dependencies. Bun reads `[install] minimumReleaseAge` in seconds from [bunfig.toml](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage). [Bun install](https://bun.com/docs/pm/cli/install#minimum-release-age) accepts an explicit config file and working directory.
+Owners: `new_project.py` starts the scaffolds and pins their dependencies. Bun reads `[install] minimumReleaseAge` in seconds from [bunfig.toml](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage). [Bun install](https://bun.com/docs/pm/cli/install#minimum-release-age) accepts an explicit config file and working directory. Web setup requires Bun 1.3.0 or later, starting with its [release-age support](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.0).
 Same cause: The earlier Next.js fix `b1ce4d884` helped by skipping the scaffold's install. The search of `setup.sh`, `setup.py`, `.hooks` and `new_project.py` found three web scaffold commands. The same setting covers Vite, Next.js and OpenNext.
 Single source: `.hooks/tool_setup.py` owns `RELEASE_AGE_SECONDS`. The scaffold and the generated project use this value. It also supplies the existing Hard Eng freshness cutoff.
 
@@ -45,7 +45,7 @@ Execution: One builder. Commit each failing test before the shared fix. Run inde
 
 ## Risks + recovery
 
-Scaffold tools can reject files in the destination. Run the project's Bun launcher from the project directory and tell Bun to install each pinned CLI in a temporary workspace. Give OpenNext's nested installs an explicit config. Revert the branch commits if project creation regresses.
+Scaffold tools can reject files in the destination. Run the project's Bun launcher from the project directory and tell Bun to install each pinned CLI in a temporary workspace. Run the installed CLI through Bun. Give OpenNext's nested installs an explicit config. Revert the branch commits if project creation regresses.
 
 ## ux_reference
 
@@ -54,11 +54,11 @@ N/A — dependency resolution has no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: Both new tests failed before the fix on all three web stacks. The review regressions also failed before their fixes. The focused suite passed 33 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for both the pinned CLI install and its child install. A real Bun launch from the project inherited the launcher's registry and installed into a different working directory with the release age intact. Ruff lint and focused types passed.
-E2E: Passed — Local OpenNext setup exited successfully with an npm launcher setting. Git tracked `bunfig.toml` with the configured age of 172800 seconds. The temporary project was removed. Live Vite and Next.js scaffolds also generated the config.
+Evidence: Both new tests failed before the fix on all three web stacks. The review regressions also failed before their fixes. The focused suite passed 34 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for both the pinned CLI install and its child install. Bun 1.2.23 lacks the age option. Bun 1.3.0 accepted the config, inherited the launcher's registry and locked the older release in a separate workspace. Ruff lint and focused types passed.
+E2E: Passed — Local OpenNext setup exited successfully with an npm launcher setting. Git tracked `bunfig.toml` with the configured age of 172800 seconds. Vite and Next.js completed setup with Node.js absent from PATH. The temporary projects were removed.
 Real service: Passed — npm and GitHub: OpenNext setup fetched its template and resolved dependencies with Bun. npm already served `@babel/helpers` 7.29.20, so the missing-release case was checked with the local registry fixture.
 AI calls: N/A — the scaffold change does not call AI services.
-Retro: The scaffold tests cover the missed release-age checks and the review findings about inherited settings, project-local launch and ignored config. The all-gates local attempt reached the 30-minute test limit at 50%. The repository's existing policy assigns the full suite to sharded CI.
+Retro: The scaffold tests cover the missed release-age checks, inherited settings, project-local launch and ignored config. The tests require the Bun launcher for web commands and reject Bun versions without release-age support. The all-gates local attempt reached the 30-minute test limit at 50%. The repository's existing policy assigns the full suite to sharded CI.
 
 Delivery target: PR
 Delivery: Pending — GitHub checks must run on the published branch.
