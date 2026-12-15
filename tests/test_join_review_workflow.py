@@ -240,6 +240,24 @@ def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
     assert "needs_fix = True" not in prompt
 
 
+def test_cut_join_amendment_identifies_the_reviewed_range(
+    closing_join: tuple[Path, Path],
+) -> None:
+    root, app = closing_join
+    original = app.read_text()
+    app.write_text(original + "earlier_edit = True\n" * 2400)
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    reviewed = git(root, "rev-parse", "HEAD")
+    _, scope = challenge.covered_point(root, None, reviewed)
+    record_challenge(root, reviewed, scope)
+    app.write_text(original + "current_edit = True\n")
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    prompt = prompt_from_join_review(root, reviewed, scope)
+    cut = next(line for line in prompt.splitlines() if line.startswith("[diff cut at "))
+    assert f"`git diff {reviewed[:12]} {head[:12]}`: app.py" in cut
+
+
 @pytest.fixture
 def closing_join(tmp_path: Path) -> tuple[Path, Path]:
     return find_join_error(tmp_path)
