@@ -15,7 +15,8 @@ from tool_setup import RELEASE_AGE_SECONDS
 
 import new_project
 
-UPGRADE = ["bun", "update", "--latest", "--exact"]
+FIXTURE_BUN = "/fixture/bin/bun"
+UPGRADE = [FIXTURE_BUN, "update", "--latest", "--exact"]
 WEB_SCAFFOLD_FILES = {
     "vite": {"package.json": "{}", ".oxlintrc.json": ""},
     "nextjs": {"package.json": "{}"},
@@ -24,7 +25,7 @@ WEB_SCAFFOLD_FILES = {
 
 
 def fixture_bun_launcher(_root: Path) -> tuple[str, str]:
-    return "/fixture/bin/bun", "1.4.3"
+    return FIXTURE_BUN, "1.4.3"
 
 
 def test_new_project_refuses_a_repository_that_holds_files(tmp_path: Path) -> None:
@@ -155,7 +156,7 @@ def created(
     ) -> None:
         ran.append(command)
         if before_install is not None and (
-            command[1:2] == ["install"] or command == UPGRADE
+            command[1:2] == ["install"] or command[1:] == UPGRADE[1:]
         ):
             before_install(target, command, env)
         scaffold = new_project.WEB_SCAFFOLDS.get(stack)
@@ -186,6 +187,9 @@ def test_web_scaffold_reads_the_release_age_before_installing(
 ) -> None:
     profile = tmp_path.parent / f"{tmp_path.name}-profile"
     profile.mkdir()
+    global_config = profile / ".bunfig.toml"
+    original = "[install]\nminimumReleaseAge = 604800\n"
+    global_config.write_text(original)
     monkeypatch.setenv("npm_config_user_agent", "npm/11.0.0")
     fake_bun = profile / "bun"
     fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -200,7 +204,8 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         assert target == tmp_path
         assert env is None
         config_path = target / "bunfig.toml"
-        if command != UPGRADE:
+        assert command[0] == str(fake_bun)
+        if command[1:] != UPGRADE[1:]:
             workspace = Path(command[2].removeprefix("--cwd="))
             assert workspace != tmp_path and workspace.is_absolute()
             config_path = workspace / "bunfig.toml"
@@ -240,21 +245,33 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         before_install=bootstrap,
     )
     assert ran[0][:2] == [str(fake_bun), "install"]
-    assert ran[1][0] == str(fake_bun)
-    assert ran[1][2] == "."
+    scaffold = ran[1]
+    if stack == "opennext":
+        assert Path(scaffold[0]).name == "bun"
+        assert scaffold[1:] == ["--version"]
+        scaffold = ran[2]
+    assert scaffold[0] == str(fake_bun)
+    assert scaffold[2] == "."
+    assert global_config.read_text() == original
 
 
 def test_bun_launcher_keeps_the_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = tmp_path / "tool-manager"
+    tools, project = tmp_path / "tools", tmp_path / "project"
+    tools.mkdir()
+    project.mkdir()
+    target = tools / "tool-manager"
     target.write_text('#!/bin/sh\nprintf "1.3.0\\n"\n')
     target.chmod(0o755)
-    launcher = tmp_path / "bun"
+    launcher = tools / "bun"
     launcher.symlink_to(target)
-    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "../tools")
 
-    assert new_project.bun_launcher(tmp_path) == (str(launcher), "1.3.0")
+    actual, version = new_project.bun_launcher(project)
+    assert Path(os.path.normpath(actual)) == launcher
+    assert version == "1.3.0"
 
 
 def test_web_scaffold_rejects_bun_without_release_age(
@@ -279,19 +296,15 @@ def test_opennext_rejects_a_nonexecutable_bun_shim(
     def run(
         _root: Path, command: list[str], *, env: Mapping[str, str] | None = None
     ) -> None:
+        if command[1:] == ["--version"]:
+            assert Path(command[0]).name == "bun"
+            raise PermissionError("execution denied")
         assert command[1] == "install", "Started OpenNext without its Bun shim"
-
-    def deny_exec(path: Path, mode: int) -> bool:
-        assert path.name == "bun"
-        assert mode == os.X_OK
-        return False
 
     monkeypatch.setattr(new_project, "run", run)
     monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
-    with monkeypatch.context() as filesystem:
-        filesystem.setattr(os, "access", deny_exec)
-        with pytest.raises(PermissionError, match="executable temporary directory"):
-            new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["opennext"])
+    with pytest.raises(PermissionError, match="executable temporary directory"):
+        new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["opennext"])
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
@@ -301,26 +314,6 @@ def test_new_web_project_keeps_the_release_age(
     created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack])
     config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
     assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
-
-
-def test_web_project_keeps_the_hard_eng_age_with_a_global_bun_setting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    profile = tmp_path.parent / f"{tmp_path.name}-profile"
-    profile.mkdir()
-    global_config = profile / ".bunfig.toml"
-    original = "[install]\nminimumReleaseAge = 604800\n"
-    global_config.write_text(original)
-    created(
-        tmp_path,
-        monkeypatch,
-        "opennext",
-        WEB_SCAFFOLD_FILES["opennext"],
-        profile=profile,
-    )
-    config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
-    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
-    assert global_config.read_text() == original
 
 
 def test_opennext_upgrades_next_like_every_other_package(
@@ -344,8 +337,8 @@ def test_nextjs_moves_the_scaffold_to_the_installed_biome(
     ran = created(tmp_path, monkeypatch, "nextjs", files)
     upgrade = ran.index(UPGRADE)
     assert ran[upgrade + 1 : upgrade + 3] == [
-        ["bun", "x", "biome", "migrate", "--write"],
-        ["bun", "x", "biome", "format", "--write", "."],
+        [FIXTURE_BUN, "x", "biome", "migrate", "--write"],
+        [FIXTURE_BUN, "x", "biome", "format", "--write", "."],
     ]
     assert (tmp_path / "public/next.svg").read_text() == (
         '<svg viewBox="0 0 1 1"><title>next</title><path/></svg>'
