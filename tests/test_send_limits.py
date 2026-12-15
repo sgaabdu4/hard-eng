@@ -1,13 +1,18 @@
 import json
 import subprocess
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
+import debt
+import debt_change
 import pytest
 from conftest import SOURCE, commit, configure, git
 from debt import stable_rules
-from gate_config import Group
-from hot_paths import RULES, rules_skipping
+from debt_update import enable_adoption_send_limits
+from gate_config import Gate, Group
+from hot_paths import CI_SEND_LIMIT, RULES, rules_skipping
+from project_files import KEPT, keeping
 from requirement_registry import RULE_PROOFS, registry_entries
 from tool_setup import command_uv_env, managed_command
 
@@ -175,6 +180,36 @@ def test_send_limit_is_a_registered_check() -> None:
         ".hooks/scan_findings.py::semgrep_findings",
         "tests/test_rule_proofs.py::uncapped_send",
     )
+
+
+def test_only_a_scan_with_send_limits_can_clear_its_debt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check: Gate = {
+        "name": "security",
+        "role": "security",
+        "command": ["semgrep", "scan"],
+    }
+    group: Group = {"path": ".", "checks": [check]}
+    key = f"src/jobs.ts:N agents.skills.he.semgrep.{RULE} HE-SEND-LIMIT: Read a stored send count"
+    recorded = Counter({key: 1})
+    monkeypatch.setattr(debt, "load", lambda _: {"./security": recorded})
+    monkeypatch.setattr(debt, "judge_keeps_gate", lambda *_: False)
+    fixed: list[Counter[str]] = []
+    monkeypatch.setattr(
+        debt_change, "fixed_line_problem", lambda *args: fixed.append(args[-1]) or True
+    )
+    with keeping("references"):
+        assert debt.judge(tmp_path, group, check, False, "") is False
+        assert fixed == []
+        assert recorded == {key: 1}
+        monkeypatch.setenv("HARD_ENG_ONE_COMMIT", str(tmp_path))
+        enable_adoption_send_limits(tmp_path)
+        assert CI_SEND_LIMIT not in KEPT["references"]
+        monkeypatch.delenv("HARD_ENG_ONE_COMMIT")
+        enable_adoption_send_limits(tmp_path)
+        assert debt.judge(tmp_path, group, check, False, "") is True
+        assert fixed == [debt.by_form(recorded)]
 
 
 @pytest.mark.parametrize("ci", ["GITHUB_ACTIONS", "GITLAB_CI"])

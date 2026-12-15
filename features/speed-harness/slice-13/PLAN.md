@@ -50,7 +50,7 @@ Authority: The coordinator reopened the slice and authorized fixing the registry
 - [x] Logic: Record the installed-tree finding counts and the forms left to review. → N/A — the installed-tree ticket and recorded counts give the review evidence.
 - [x] Logic: Limit installed proof analysis to project requirements and keep validating every referenced ID. → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`.
 - [ ] Logic: Report uncapped direct Appwrite email in visible schedulers and queue handlers. Pass guarded sends and declined shapes. Assert the exact normalized rule ID, file, and line. → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`.
-- [ ] Logic: Select the rule in the existing CI security scan, preserve update debt, and leave local hooks free of the rule. → `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan` and `tests/test_debt.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
+- [ ] Logic: Select the rule in the existing CI security scan, preserve update debt, and leave local hooks free of the rule. → `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
 - [ ] Logic: Measure every hook entry after the registry repair. Run two clean forced security scans per side in CI mode and record any retries. → N/A — native hook and CI timing evidence.
 
 ## Baseline + execution

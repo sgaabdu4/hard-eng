@@ -5,7 +5,6 @@ import re
 import shlex
 import sys
 import threading
-from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
@@ -14,8 +13,6 @@ import debt_change
 import pytest
 from conftest import commit, git
 from gate_config import Gate, Group
-from hot_paths import CI_SEND_LIMIT
-from project_files import KEPT, keeping
 from test_basic_mode import no_provisioning
 
 HINT = "  The debt file has no line numbers. Run the tool of this check on the files of this change to find the new ones."
@@ -33,32 +30,6 @@ FINDINGS = "import pathlib, sys; text = pathlib.Path('findings.txt').read_text()
 def run(runner: ModuleType, group: Group, check: Gate, findings: str) -> bool:
     (Path(runner.ROOT) / "findings.txt").write_text(findings)
     return runner.run_gate(group, check, 30, threading.Lock())
-
-
-def test_only_a_scan_with_send_limits_can_clear_its_debt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    check: Gate = {
-        "name": "security",
-        "role": "security",
-        "command": ["semgrep", "scan"],
-    }
-    group: Group = {"path": ".", "checks": [check]}
-    key = "src/jobs.ts:N agents.skills.he.semgrep.send-limit-code-scheduled-js HE-SEND-LIMIT: Read a stored send count"
-    recorded = Counter({key: 1})
-    monkeypatch.setattr(debt, "load", lambda _: {"./security": recorded})
-    monkeypatch.setattr(debt, "judge_keeps_gate", lambda *_: False)
-    fixed: list[Counter[str]] = []
-    monkeypatch.setattr(
-        debt_change, "fixed_line_problem", lambda *args: fixed.append(args[-1]) or True
-    )
-    with keeping("references"):
-        assert debt.judge(tmp_path, group, check, False, "") is False
-        assert fixed == []
-        assert recorded == {key: 1}
-        KEPT["references"][CI_SEND_LIMIT] = True
-        assert debt.judge(tmp_path, group, check, False, "") is True
-        assert fixed == [debt.by_form(recorded)]
 
 
 def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
