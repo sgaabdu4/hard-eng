@@ -171,7 +171,9 @@ def scaffold_web(root: Path, command: list[str]) -> None:
         run(
             root, [launcher, "install", f"--cwd={workspace}", f"--config={config_path}"]
         )
-        env = os.environ | {"npm_config_user_agent": f"bun/{bun_version}"}
+        env = os.environ.copy()
+        if name in {"create-vite", "create-cloudflare"}:
+            env["npm_config_user_agent"] = f"bun/{bun_version}"
         if name == "create-cloudflare":
             shim = workspace / "bun"
             path = env.get("PATH", os.defpath)
