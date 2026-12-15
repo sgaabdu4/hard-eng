@@ -4,9 +4,11 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 import requirement_registry
-from conftest import SOURCE, init
+from conftest import SOURCE, commit, init
 from requirement_registry import (
+    copied_requirements,
     registry_entries,
+    requirement_references,
     requirement_tests,
     validate_requirements,
 )
@@ -177,6 +179,26 @@ def test_installed_proof_checks_only_classify_project_references(
         ValueError, match=f"{diagnostic}:1 names unknown {HE}-UNKNOWN-RULE"
     ):
         validate_requirements(root)
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
+def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -> None:
+    paths = (".hooks/notes.md", ".agents/notes.md", ".claude/notes.md", "notes.md")
+    text = f"See {COVERAGE_ID}.\n\n{COVERAGE.splitlines()[2]}\n"
+    root = proven(tmp_path, **dict.fromkeys(paths, text))
+    commit(root, "Add registry references")
+    if installed:
+        (root / ".hooks/hard-eng-source.json").write_text("{}\n")
+    (root / ".hooks/new.md").write_text(text)
+    (root / "new.md").write_text(text)
+
+    all_paths = {*paths, ".hooks/new.md", "new.md"}
+    expected = {"notes.md", "new.md"} if installed else all_paths
+    references = {path for path, _, _ in requirement_references(root)}
+    assert references & all_paths == expected
+    assert set(copied_requirements(root, registry_entries(root)[0])) == {
+        f"{path} copies {COVERAGE_ID}; link the ID instead" for path in expected
+    }
 
 
 def test_project_rule_needs_its_own_test(tmp_path: Path) -> None:

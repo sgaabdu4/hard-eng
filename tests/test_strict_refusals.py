@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import whole_project
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, change, commit, configure, gate, git, init
 from debt_rules import never_recorded, rule_key
@@ -454,6 +455,37 @@ def test_a_named_markdown_file_passes(tmp_path: Path) -> None:
 
 
 OLD_BLOCK = "# written long ago\n# across two lines\nx = 1\n"
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
+def test_whole_project_scans_scope_installed_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    prefixes = (".hooks", ".agents", ".claude")
+    code = {f"{prefix}/old.py": OLD_BLOCK for prefix in prefixes}
+    mentions = {f"{prefix}/notes.md": f"See {prefix[1:]}.md.\n" for prefix in prefixes}
+    documents = {f"{prefix[1:]}.md": "Project document.\n" for prefix in prefixes}
+    marker = {".hooks/hard-eng-source.json": "{}\n"} if installed else {}
+    root = project(
+        tmp_path, {**code, **mentions, **documents, **marker, "setup.py": OLD_BLOCK}
+    )
+    opened: set[str] = set()
+    binary = whole_project.binary
+
+    def observe(name: str, data: bytes) -> bool:
+        opened.add(name)
+        return binary(name, data)
+
+    monkeypatch.setattr(whole_project, "binary", observe)
+    message = refusal(root)
+    assert "setup.py:1 holds a 2-line comment block" in message
+    assert opened & (code.keys() | mentions.keys()) == (
+        set() if installed else code.keys() | mentions.keys()
+    )
+    for prefix in (".hooks", ".claude"):
+        assert (f"{prefix}/old.py:1 holds a 2-line comment block" in message) != installed
+    for document in documents:
+        assert (f"{document}:1 is named by no other tracked file" in message) == installed
 
 
 def test_old_comment_blocks_in_untouched_files_fail(tmp_path: Path) -> None:
