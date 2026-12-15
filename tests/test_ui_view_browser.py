@@ -209,8 +209,12 @@ def test_bottom_bar_still_covers_text_in_the_last_band(
 def test_top_bar_still_covers_the_first_text(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
+    from ui_regress import view_of
+
     record = measure_page_text(tmp_path, site, browser, bar_page(8, edge="top"))
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+    view = view_of(record)
+    assert view is not None and not view.versioned_covers
 
 
 def test_rows_moved_under_a_scroll_clearable_bottom_bar_pass(
@@ -454,7 +458,7 @@ def test_the_view_still_reports_a_covered_button_with_a_text_label(
     assert keys(lines) == {"Save"}
 
 
-@pytest.mark.parametrize("wrapper", ["div", "footer"])
+@pytest.mark.parametrize("wrapper", ["div", "footer", "implicit-label"])
 def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     tmp_path: Path, site: str, browser: ModuleType, wrapper: str
 ) -> None:
@@ -462,10 +466,10 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
         856,
         style=".bar{background:none;box-shadow:0 -1px 8px #333}.bar button{width:100%;height:60px}",
     )
-    page = page.replace(
-        "<nav class=bar><span>Menu</span></nav>",
-        f"<{wrapper} class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></{wrapper}>",
-    )
+    control = f"<{wrapper} class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></{wrapper}>"
+    if wrapper == "implicit-label":
+        control = "<footer class=bar><label style='display:block;background:#fff;width:100%;height:60px;text-align:center'><input type=checkbox>Checkout</label></footer>"
+    page = page.replace("<nav class=bar><span>Menu</span></nav>", control)
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
@@ -755,6 +759,7 @@ def test_raised_bar_paint_keeps_a_real_cover(
         ".paint{opacity:0}",
         ".paint{background:none;border-inline:4px solid #222}",
         ".paint{clip-path:inset(24px 0 0)}",
+        ".paint{top:0;clip-path:inset(-24px 0 0)}",
     ],
 )
 def test_hidden_raised_child_paint_does_not_prevent_clearance(
@@ -840,7 +845,9 @@ def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
     assert "Recent activity" not in labels
 
 
-@pytest.mark.parametrize("layout", ["distributed", "padded", "calculated-gap"])
+@pytest.mark.parametrize(
+    "layout", ["distributed", "padded", "calculated-gap", "space-around"]
+)
 def test_sticky_bar_travel_uses_the_flex_content_box(
     tmp_path: Path, site: str, browser: ModuleType, layout: str
 ) -> None:
@@ -861,6 +868,13 @@ def test_sticky_bar_travel_uses_the_flex_content_box(
             style=flex
             + paint
             + "body{box-sizing:border-box;padding-bottom:200px;gap:4%}",
+        )
+    elif layout == "space-around":
+        page = bar_page(
+            760,
+            height=760,
+            position="sticky",
+            style=flex + paint + "body{justify-content:space-around}",
         )
     else:
         page = bar_page(
