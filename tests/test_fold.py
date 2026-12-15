@@ -155,6 +155,40 @@ def test_a_fold_that_adds_a_history_problem_is_refused(
     assert git(repository, "rev-parse", "HEAD") == head
 
 
+def test_a_fold_that_moves_the_regression_replay_parent_is_refused(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed = "src/cache.rs"
+    base = git(repository, "rev-parse", "HEAD")
+    branch = git(repository, "branch", "--show-current")
+    write(repository, PLAN, FIX_PLAN.format(fixed))
+    commit(repository, "plan first")
+    write(repository, "src/lib.rs", "#[test]\nfn drops_old() {}\n")
+    test = commit(repository, "regression test")
+    write(repository, "src/notes.txt", "present before the fix\n")
+    notes = commit(repository, "notes")
+    write(repository, fixed, "// fix\n")
+    fix = commit(repository, "fix")
+    round_robin(repository, 2, 2)
+    head = git(repository, "rev-parse", "HEAD")
+
+    git(repository, "switch", "-qc", "wrong-parent", test)
+    git(repository, "cherry-pick", "--no-commit", notes, fix)
+    commit(repository, "fix and notes")
+    git(repository, "cherry-pick", f"{fix}..{head}")
+    rewritten = git(repository, "rev-parse", "HEAD")
+    order_problem(repository, base)
+    git(repository, "switch", "-q", branch)
+
+    def built(root: Path, point: str, groups: object) -> str:
+        return rewritten
+
+    monkeypatch.setattr(fold_module, "_build", built)
+    with pytest.raises(ValueError, match="Regression replay tree"):
+        fold(repository, base, 5)
+    assert git(repository, "rev-parse", "HEAD") == head
+
+
 def test_the_command_line_takes_a_base_and_a_max(repository: Path) -> None:
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
@@ -208,18 +242,27 @@ def test_an_inline_regression_keeps_the_first_fix_and_its_parent_tree(
     base = git(repository, "rev-parse", "HEAD")
     write(repository, PLAN, FIX_PLAN.format(fixed))
     commit(repository, "plan first")
+    write(repository, "src/prep.txt", "before the inline test\n")
+    commit(repository, "prepare")
     rust_test = "#[test]\nfn drops_old() { assert_eq!(tax(), 2); }\n"
     write(repository, fixed, "fn tax() -> u32 { 1 }\n" + rust_test)
     commit(repository, "inline test")
-    write(repository, "src/notes.txt", "intervening change\n")
-    commit(repository, "notes")
+    after_test = git(repository, "rev-parse", "HEAD^{tree}")
+    round_robin(repository, 2, 2)
     before_fix = git(repository, "rev-parse", "HEAD^{tree}")
     write(repository, fixed, "fn tax() -> u32 { 2 }\n" + rust_test)
     commit(repository, "fix")
     order_problem(repository, base)
-    assert fold(repository, base, 3) == 0
+    assert fold(repository, base, 5) == 0
     order_problem(repository, base)
-    assert subjects(repository, base) == ["plan first", "inline test", "fix"]
+    assert subjects(repository, base) == [
+        "plan first",
+        "prepare",
+        "inline test",
+        "step 0",
+        "fix",
+    ]
+    assert git(repository, "rev-parse", "HEAD~2^{tree}") == after_test
     assert git(repository, "rev-parse", "HEAD~1^{tree}") == before_fix
 
 
