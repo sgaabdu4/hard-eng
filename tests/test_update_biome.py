@@ -397,6 +397,52 @@ def test_biome_lint_in_a_deno_package_does_not_take_over_formatting(
     assert not scopes
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_biome_update_formats_only_files_in_the_directory_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
+) -> None:
+    import update_gates
+
+    excluded = {
+        "vendor/lib.min.js": "var x=function(){return 1}\n",
+        "generated/product.ts": "export const generated=1;\n",
+    }
+    if broken:
+        excluded["unjudged.json"] = "// not valid JSON\n{}\n"
+    inputs = {
+        **excluded,
+        ".gitattributes": "generated/product.ts linguist-generated\n",
+        "biome.json": "{}\n",
+        "app.ts": "export const app=1;\n",
+    }
+    root = seed_repo(tmp_path, inputs).resolve()
+
+    def native(_command: list[str], directory: Path, paths: str | None = None) -> None:
+        if paths is None:
+            return
+        selected = [directory / name for name in paths.split("\0") if name]
+        for path in selected:
+            if path.name == "unjudged.json":
+                raise ValueError("Biome cannot parse unjudged.json")
+            path.write_text("formatted\n")
+
+    monkeypatch.setattr("tool_setup.provision_batch", Mock())
+    monkeypatch.setattr(update_gates, "run_formatter", native)
+    gate: Gate = {
+        "name": "format-lint",
+        "role": "format-lint",
+        "command": ["biome", "ci", "."],
+    }
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+    files = set(inputs)
+    scopes, configs = update_gates.biome_scopes(
+        root, {"packages": [group], "shared": []}, files
+    )
+    update_gates.run_biome_update(root, files, scopes, configs, "2.6.11")
+    assert (root / "app.ts").read_text() == "formatted\n"
+    assert {name: (root / name).read_text() for name in excluded} == excluded
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 def test_biome_formats_nested_configs_in_their_native_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standalone: bool
