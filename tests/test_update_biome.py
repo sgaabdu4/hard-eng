@@ -310,6 +310,17 @@ def test_biome_config_override_uses_the_exact_key_outside_the_general_patterns()
     assert not config_variable_hits("settings.yml", f"  MY_{key}: kept")
 
 
+def test_the_switch_off_reference_lists_the_biome_config_override() -> None:
+    source = Path(__file__).resolve().parents[1]
+    reference = source / ".agents/skills/he/references/switch-offs.md"
+    listed = next(
+        line
+        for line in reference.read_text().splitlines()
+        if "`GITLEAKS_CONFIG`" in line
+    )
+    assert "`BIOME_CONFIG_PATH`" in listed
+
+
 def test_biome_migrates_a_config_without_an_editor_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
