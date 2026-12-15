@@ -1,10 +1,12 @@
 """Create a new project from its stack's official scaffold plus Hard Eng's starter files."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 from tool_setup import RELEASE_AGE_SECONDS
@@ -78,8 +80,8 @@ EMPTY_REPOSITORY = (
 )
 
 
-def run(root: Path, command: list[str]) -> None:
-    subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, check=True)
+def run(root: Path, command: list[str], *, env: dict[str, str] | None = None) -> None:
+    subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, env=env, check=True)
 
 
 def merged_package(text: str, starter: dict[str, dict[str, str | None]]) -> str:
@@ -136,6 +138,14 @@ def titled_svgs(root: Path) -> None:
         if "<title>" not in text:
             start = text.index(">", text.index("<svg")) + 1
             path.write_text(f"{text[:start]}<title>{path.stem}</title>{text[start:]}")
+
+
+def scaffold_web(root: Path, command: list[str]) -> None:
+    config = f"[install]\nminimumReleaseAge = {RELEASE_AGE_SECONDS}\n"
+    with TemporaryDirectory() as folder:
+        (Path(folder) / ".bunfig.toml").write_text(config)
+        run(root, command, env=os.environ | {"XDG_CONFIG_HOME": folder})
+    (root / "bunfig.toml").write_text(config)
 
 
 def finish_web(root: Path) -> None:
@@ -252,7 +262,11 @@ def create(root: Path, stack: str) -> None:
 
 
 def build(root: Path, stack: str) -> None:
-    run(root, SCAFFOLDS[stack])
+    command = SCAFFOLDS[stack]
+    if command[0] == "bun":
+        scaffold_web(root, command)
+    else:
+        run(root, command)
     for name in REMOVED.get(stack, []):
         (root / name).unlink()
     for name in REPLACED_SCREEN.get(stack, []):
