@@ -452,6 +452,17 @@ def test_a_new_state_finding_is_not_matched_by_the_same_finding_of_another_state
     assert unrecorded(after, before) == after["findings"]
 
 
+def test_an_existing_state_finding_keeps_its_position_after_a_rename() -> None:
+    from ui_load_frames import state_only
+    from ui_proof import unrecorded
+
+    old = {"rule": "nested-card", "at": "Video", "element_path": "main > section"}
+    renamed = {**old, "at": "Full video"}
+    before = {"findings": [old, *state_only("error", [old], [old])]}
+    after = {"findings": [old, *state_only("error", [renamed], [old])]}
+    assert unrecorded(after, before) == []
+
+
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
 KEEP_SIGN_IN = (
     "if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1');"
