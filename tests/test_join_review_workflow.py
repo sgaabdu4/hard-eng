@@ -58,6 +58,35 @@ def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
     assert len(starts) == 1, starts
 
 
+def test_cached_feature_after_a_landed_hotfix_join_uses_one_git_start(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    root = project(tmp_path, base="develop")
+    git(root, "switch", "-qc", "develop")
+    (root / "dev.py").write_text("value = 1\n")
+    point = commit(root, "advance develop before the feature")
+    git(root, "switch", "-qc", "feature")
+    (root / "PLAN.md").write_text(completed_plan)
+    head = commit(root, "feature plan")
+    record_challenge(root, head, point)
+    git(root, "switch", "-q", "main")
+    (root / "hotfix.py").write_text("value = 2\n")
+    main = commit(root, "ship a hotfix")
+    git(root, "switch", "-q", "develop")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", main)
+    develop = git(root, "rev-parse", "HEAD")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-q", "feature")
+    assert git(root, "merge-base", head, develop) == point
+    policy = default_policy()
+    policy["base"] = "develop"
+    with counted_git() as starts:
+        push_text.enforce_push_challenge(
+            root, head, "refs/heads/feature", policy, develop
+        )
+    assert len(starts) == 1, starts
+
+
 def conflict_join(
     tmp_path: Path, name: str, original: bytes, retained: bytes
 ) -> tuple[Path, str]:
