@@ -33,6 +33,8 @@ Handoff: None
 Authority: Build authorized by the owner's goal of 14 Dec 2026 and the coordinator review of the same day: slice 7 is the baseline repair step and goes first; builder `dabb3e8d` starts after the pin PR. Per the baseline-repair rule, the plan stayed Draft during the build (the builder ran `check --plan-stage Draft --full` after each fix); the coordinator set the CI tests run as the rerun proof on 15 Dec 2026.
 Review declined: .hooks/update_gates.py:188 .hooks/reports.py:759 .hooks/debt.py:217 the verdict files miss the dispatch in `reports.py` and the fingerprint forms in `debt.py` :: `reports.py:759` only calls `validate_semgrep`, which lives in `semgrep_report.py` and is counted; `debt.py` forms the fingerprints of every gate, not of Semgrep, and the coordinator set this PR's scope to the modules that `reports` names for Semgrep; release keying of shared debt code is the later PR.
 Review declined: .hooks/update_gates.py:209 .hooks/scan_findings.py:65 a Trivy-only change in `scan_findings.py` marks each security gate as changed :: `changed` matches by file everywhere; an unchanged tree under unchanged Semgrep code and rules gives the findings the base already passed or recorded, so the wider match costs one rescan and lets no new finding into the debt file.
+Review declined: .hooks/gate_cache.py:263 a patched source distribution at the same version on a private mirror keeps the key :: uv builds the same source with other bytes each time, so no hash in the site folder can tell a patched source from a rebuild, and uv records no source hash (`uv_build.json` is empty); the relaxation covers only packages that uv marks as built there, every wheel keeps its RECORD hash, and the limit is listed under Risks.
+Review declined: tests/test_semgrep_cache_scan.py:117 each run reads its small report twice :: one helper owns the parse, and returning findings from `scan()` would reshape the other test's assertions without changing what either test proves.
 
 ## Acceptance + steps
 
@@ -57,6 +59,7 @@ Execution: builder `dabb3e8d` or a fresh builder on the `implementation` role, i
 ## Risks + recovery
 
 - A key that holds too well could reuse a result after a real rule change. Recovery: tests show that rule-file, Semgrep-version and pack changes still change the key.
+- A package that uv builds from source counts by name and version, so a patched source at the same version on a private mirror keeps the key. Recovery: a new version or a new Semgrep pin changes it; clearing the gate store forces a full scan.
 
 ## ux_reference
 
