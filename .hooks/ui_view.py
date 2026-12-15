@@ -33,10 +33,10 @@ const insideOf = (n) => {
   return viewInsides.get(n);
 };
 const pageScroller = document.scrollingElement;
-const VIEW_CONTROLS = CONTROLS + ",summary,[onclick],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
+const VIEW_CONTROLS = CONTROLS + ",summary,[onclick][tabindex],label[for],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox],[role=textbox],[role=spinbutton],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[contenteditable]:not([contenteditable=false])";
 const rootOverflow = getComputedStyle(document.documentElement);
 const isInnerScrollBox = (n) => n !== pageScroller && n !== document.documentElement
-  && (n !== document.body || rootOverflow.overflowY !== "visible" || rootOverflow.overflowX !== "visible");
+  && (n !== document.body || !bodyOverflowPropagates(rootOverflow));
 const stickyScroller = (el) => {
   for (let n = el.parentElement; n && isInnerScrollBox(n); n = n.parentElement) {
     const s = getComputedStyle(n);
@@ -78,14 +78,20 @@ const scrollCanClear = (el, scroller, mark, edge) => {
   }
   return true;
 };
+const inFlowBox = (el) => el.getClientRects().length && !/^(absolute|fixed)$/.test(getComputedStyle(el).position);
 const previousFlowBox = (el, parent) => {
   for (let n = el; n !== parent;) {
     if (!n.previousElementSibling) { n = n.parentElement; continue; }
     n = n.previousElementSibling;
     while (getComputedStyle(n).display === "contents" && n.lastElementChild) n = n.lastElementChild;
-    if (n.getClientRects().length && !/^(absolute|fixed)$/.test(getComputedStyle(n).position)) return n;
+    if (inFlowBox(n)) return n;
   }
   return null;
+};
+const flowChildren = (el) => [...el.children].flatMap((n) => getComputedStyle(n).display === "contents" ? flowChildren(n) : [n]);
+const previousFlexBox = (el, parent) => {
+  const order = flowChildren(parent).filter(inFlowBox).sort((a, b) => +getComputedStyle(a).order - +getComputedStyle(b).order);
+  return order[order.indexOf(el) - 1];
 };
 const columnGap = (el, gap) => {
   if (gap.endsWith("px")) return parseFloat(gap);
@@ -93,14 +99,15 @@ const columnGap = (el, gap) => {
   const height = el.computedStyleMap().get("height");
   return height?.unit === "px" ? height.value * parseFloat(gap) / 100 : 0;
 };
-const stickyTravel = (bar, top, style) => {
+const stickyTravel = memo((bar) => {
   let holder = bar.parentElement;
   while (getComputedStyle(holder).display === "contents") holder = holder.parentElement;
-  const previous = previousFlowBox(bar, holder);
-  if (!previous) return 0;
-  const siblingStyle = getComputedStyle(previous), parent = getComputedStyle(holder);
+  const parent = getComputedStyle(holder);
   const column = (parent.display === "flex" || parent.display === "inline-flex")
-    && parent.flexDirection === "column" && parent.writingMode === "horizontal-tb" && +siblingStyle.order <= +style.order;
+    && parent.flexDirection === "column" && parent.writingMode === "horizontal-tb";
+  const previous = column ? previousFlexBox(bar, holder) : previousFlowBox(bar, holder);
+  if (!previous) return 0;
+  const siblingStyle = getComputedStyle(previous);
   const shiftY = siblingStyle.translate.split(" ")[1] ?? "0px";
   const matrix = new DOMMatrix(siblingStyle.transform === "none" ? undefined : siblingStyle.transform);
   const matrixY = matrix.m42;
@@ -111,11 +118,11 @@ const stickyTravel = (bar, top, style) => {
     || !shiftY.endsWith("px")
     || siblingStyle.rotate !== "none" || siblingStyle.scale !== "none"
     || !matrix.isIdentity) return 0;
-  const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(style.marginTop) || 0;
+  const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(getComputedStyle(bar).marginTop) || 0;
   const margins = column ? before + after : Math.max(0, before, after) + Math.min(0, before, after);
   const gap = column ? columnGap(holder, parent.rowGap) : 0;
-  return Math.max(0, previous.getBoundingClientRect().bottom - matrixY - parseFloat(shiftY) + margins + gap - top);
-};
+  return Math.max(0, previous.getBoundingClientRect().bottom - matrixY - parseFloat(shiftY) + margins + gap - bar.getBoundingClientRect().top);
+});
 const scrollCanClearBar = (el, mark, anchor, edge, travel) => {
   const beforeRelease = mark.bottom - edge <= travel;
   for (let n = el; n && isInnerScrollBox(n); n = n.parentElement) {
@@ -133,10 +140,14 @@ const positionedPart = (part) => part.position === "absolute" || part.position =
 const partBounds = (el, box, part) => {
   if (part.position !== "absolute" || !part.top.endsWith("px") || !part.height.endsWith("px")
     || part.transform !== "none" || getComputedStyle(el).position === "static") return null;
-  const top = box.top + el.clientTop + parseFloat(part.top) + parseFloat(part.marginTop);
   const extra = part.boxSizing === "border-box" ? 0 : [part.paddingTop, part.paddingBottom, part.borderTopWidth, part.borderBottomWidth]
     .reduce((sum, length) => sum + parseFloat(length), 0);
-  return { top, bottom: top + parseFloat(part.height) + extra };
+  const height = parseFloat(part.height) + extra;
+  const offset = part.translate.split(" ")[1] ?? "0px";
+  if (!/^[-.\d]+(px|%)$/.test(offset)) return null;
+  const dy = offset.endsWith("%") ? parseFloat(offset) * height / 100 : parseFloat(offset);
+  const top = box.top + el.clientTop + parseFloat(part.top) + parseFloat(part.marginTop) + dy;
+  return { top, bottom: top + height };
 };
 const generatedBottom = (el, box, generated) => {
   const s = getComputedStyle(el);
@@ -211,8 +222,12 @@ const raisedBarPaint = memo((bar) => {
   };
   for (const n of [bar, ...bar.querySelectorAll("*")]) {
     if (!shownOf(n)) continue;
-    const box = n.getBoundingClientRect();
-    if (box.top < top && box.bottom >= top - 1 && coveringPaint(n, getComputedStyle(n))) add(box, n.parentElement);
+    const box = n.getBoundingClientRect(), style = getComputedStyle(n);
+    const filled = n.matches("img,video,canvas,svg") || style.backgroundImage !== "none" || rgb(style.backgroundColor)[3] >= 0.99;
+    if (box.top < top && box.bottom >= top - 1 && filled) {
+      const parent = style.position === "absolute" ? n.offsetParent : n.parentElement;
+      if (parent) add(box, parent);
+    }
     for (const part of generatedParts(n)) {
       if (part.backgroundImage === "none" && rgb(part.backgroundColor)[3] < 0.99) continue;
       const bound = partBounds(n, box, part);
@@ -242,7 +257,7 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const edge = raisedBarPaint(n).reduce((top, box) => x >= box.left && x <= box.right ? Math.min(top, box.top) : top, r.top);
     const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
     if (!onBar && !(barAction && pointIn(action.getBoundingClientRect(), x, y))) continue;
-    const travel = fixed ? Infinity : stickyTravel(n, r.top, s);
+    const travel = fixed ? Infinity : stickyTravel(n);
     return { bar: n, clears: scrollCanClearBar(el, textBounds(el, mark), scroller, edge, travel), raised: onBar && y < r.top };
   }
   return null;
@@ -270,7 +285,7 @@ for (const el of document.body.querySelectorAll("*")) {
   const cut = edges.findIndex(Boolean);
   const mark = (getComputedStyle(el).display.startsWith("inline") && el.getClientRects()[0]) || b;
   const x = (mark.left + mark.right) / 2, y = (mark.top + mark.bottom) / 2;
-  const barText = textKinds.has(el) && !el.closest(VIEW_CONTROLS);
+  const barText = textKinds.has(el) && !el.matches("[onclick]") && !el.closest(VIEW_CONTROLS);
   let cover = null, versionedCover = false;
   if (x > room.left && x < room.right && y > room.top && y < room.bottom) {
     let hit = document.elementFromPoint(x, y);
