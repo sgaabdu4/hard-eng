@@ -523,6 +523,32 @@ def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
     assert problem(root) == ""
 
 
+@pytest.mark.parametrize("has_base", [False, True])
+def test_manual_structural_findings_get_matching_state_capture_steps(
+    tmp_path: Path, has_base: bool
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    findings: list[dict[str, object]] = [
+        {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    ]
+    if has_base:
+        captures(
+            root,
+            "after-base",
+            every(WHOLE),
+            commit=base,
+            findings=findings,
+            steps=["click"],
+        )
+    captures(root, "after", every(WHOLE), findings=findings, steps=["click"])
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    message = old_finder(root, root, lambda: base)(record)
+    assert message and "both" in message and "browser capture --states" in message
+
+
 def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> None:
     from ui_proof import unrecorded
 
