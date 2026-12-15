@@ -161,6 +161,23 @@ def test_explicit_base_follows_a_refreshed_join(
         challenge.checked_review(root, head)
 
 
+def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
+    closing_join: tuple[Path, Path],
+) -> None:
+    root, app = closing_join
+    old = git(root, "rev-parse", "HEAD")
+    _, scope = challenge.covered_point(root, None, old)
+    record_challenge(root, old, scope)
+    app.write_text(app.read_text().replace("value_30 = 30", "new_edit = True"))
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    start, covers = challenge.covered_point(root, old, head)
+    assert (start, covers) == (old, scope)
+    prompt = challenge.prompt_for(root, old, head, branch=covers)
+    assert "+new_edit = True" in prompt
+    assert "needs_fix = True" not in prompt
+
+
 @pytest.fixture
 def closing_join(tmp_path: Path) -> tuple[Path, Path]:
     return find_join_error(tmp_path)
