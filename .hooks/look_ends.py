@@ -151,19 +151,16 @@ def untouched(
 ) -> bool:
     """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when the record `found` of the picture is given, recorded each of its findings (`ui_proof.unrecorded`); `base` holds the commits of `clean_commits`."""
     from ui_proof import unrecorded
-    from ui_regress import _same_screen
-
-    findings = (
-        cast(list[dict[str, object]], found.get("findings") or []) if found else []
-    )
-    positioned = any(item.get("element_path") for item in findings)
+    from ui_regress import same_finding_screen
 
     return any(
         record.get("sha256") == digest
         and record.get("dirty") is False
         and record.get("commit") in base
-        and not (found and positioned and not _same_screen(record, found))
-        and not (found and unrecorded(found, record))
+        and not (
+            found
+            and (not same_finding_screen(record, found) or unrecorded(found, record))
+        )
         for record in captures
     )
 

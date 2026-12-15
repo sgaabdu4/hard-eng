@@ -521,7 +521,10 @@ def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> Non
     assert unrecorded(current, legacy) == [finding]
 
 
-def test_an_identical_image_cannot_carry_findings_between_routes() -> None:
+@pytest.mark.parametrize("proof", ["look", "unchanged-pair"])
+def test_an_identical_image_cannot_carry_findings_between_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proof: str
+) -> None:
     from look_ends import untouched
 
     finding = {
@@ -530,15 +533,45 @@ def test_an_identical_image_cannot_carry_findings_between_routes() -> None:
         "element_path": "main > section",
         "state": "error",
     }
-    base = {
+    base: dict[str, object] = {
+        "image": "before-390.png",
         "sha256": "same image",
         "dirty": False,
         "commit": "base",
         "route": "/first",
         "findings": [finding],
     }
-    head = {"route": "/second", "findings": [{**finding, "at": "Another report"}]}
-    assert not untouched("same image", [base], {"base"}, head)
+    head: dict[str, object] = {
+        **base,
+        "image": "after-390.png",
+        "route": "/second",
+        "findings": [{**finding, "at": "Another report"}],
+    }
+    if proof == "look":
+        assert not untouched("same image", [base], {"base"}, head)
+    else:
+        import capture_fresh
+        from ui_proof import _unchanged_width_problem
+
+        monkeypatch.setattr(
+            capture_fresh, "capture_current", lambda *args, **kwargs: True
+        )
+        records: dict[str, tuple[Path, dict[str, object]]] = {
+            str(item["image"]): (tmp_path / str(item["image"]), item)
+            for item in (base, head)
+        }
+        problem = _unchanged_width_problem(
+            tmp_path,
+            records,
+            ["before", "after"],
+            390,
+            "head",
+            "base",
+            routes=["/first", "/second"],
+            allow_dirty_after=False,
+            min_mtime_ns=0,
+        )
+        assert problem and "same screen" in problem
 
 
 def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(

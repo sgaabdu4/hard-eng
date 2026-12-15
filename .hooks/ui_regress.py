@@ -215,6 +215,13 @@ def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool
     ) and _state_key(base) == _state_key(head)
 
 
+def same_finding_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
+    return _same_screen(base, head) or not any(
+        item.get("element_path")
+        for item in cast(list[dict[str, object]], head.get("findings") or [])
+    )
+
+
 def _mock_set(
     evidence: Path, plans: Mapping[str, str], items: Records
 ) -> tuple[str, list[dict[str, object]]]:
