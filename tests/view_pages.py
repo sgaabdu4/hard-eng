@@ -142,6 +142,7 @@ GENERATED_COVER_CASES = {
     "paint-on-static-child": '.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
     "paint-on-translated-child": '.bar span{width:100%;height:60px;translate:0 -24px}.bar span::before{content:"";position:absolute;top:0;inset-inline:0;height:24px;background:#fff}',
     "translated-paint": '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
+    "calculated-translate": '.bar::before{content:"";position:absolute;top:0;translate:0 calc(-100% + 1px);inset-inline:0;height:24px;background:#fff}',
     "transformed-paint": '.bar::before{content:"";position:absolute;top:0;transform:translateY(-100%);inset-inline:0;height:24px;background:#fff}',
     "scaled-paint": 'body{min-height:970px}.bar::before{content:"";position:absolute;top:-24px;scale:1 2;transform-origin:bottom;inset-inline:0;height:24px;background:#fff}',
     "matrix-scaled-paint": 'body{min-height:970px}.bar::before{content:"";position:absolute;top:-24px;transform:scaleY(2);transform-origin:bottom;inset-inline:0;height:24px;background:#fff}',
@@ -175,6 +176,7 @@ GENERATED_CLEAR_CASES = {
     "invisible-blurred-bar": "main{height:900px}.bar{background:none;backdrop-filter:blur(12px);opacity:0}",
     "lower-painted-toolbar": '.bar{height:100px;background:none}.bar::before{content:"";position:absolute;inset:auto 0 0;height:50px;background:#fff}',
     "static-marker-above-bar": 'html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}p::after{content:"Older";position:absolute;top:800px;left:0;height:16px}',
+    "marker-fixed-in-pane": 'html{overflow:hidden}main{height:900px;overflow:auto;transform:translateZ(0)}main::after{content:"";display:block;height:500px}p::after{content:"Older";position:fixed;top:880px;left:0;height:16px}',
     "sole-button-with-divider": '.bar{background:none;border-top:4px solid #222;box-sizing:border-box}.bar span{display:none}.bar::after{content:"";position:absolute;inset:0;pointer-events:none}p{translate:0 -26px}',
 }
 
@@ -271,6 +273,9 @@ PERMANENT_PAINT_PAGES = {
     ).replace("activity</p>", "activity<span class=status>Saved<br>Waiting</span></p>"),
     "invisible-hit-over-footer": bar_page(
         872, height=920, style=".bar span{opacity:0;position:absolute;inset:0}"
+    ),
+    "translucent-parent-and-footer": bar_page(
+        872, height=920, style="body,.bar{background:rgba(20,20,20,.5)}"
     ),
 }
 
