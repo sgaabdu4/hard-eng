@@ -1,87 +1,122 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Draft
+Status: Complete
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
 
-Add a narrow HE-SEND-LIMIT check for direct Appwrite email calls in visible JavaScript or TypeScript scheduler and queue handlers. Keep deployment, provider billing, and indirect sends under the existing guidance.
-Journeys: N/A — this is a static security gate. The fixtures are scanned as text and send no messages.
+HE-SEND-LIMIT stays guidance. The proposed direct Appwrite email check in JavaScript and TypeScript scheduler and queue handlers added 790,985 calls to pre-push against 111 calls of control noise. The existing guidance remains review-only, including whether code runs unattended in production and which requests a provider bills.
+Journeys: N/A — the evaluation scanned source files and delivered no messages.
 
 ## Sources + coverage
 
-Sources: [Parent plan](../PLAN.md), read in full; [send-limit ticket](../wayfinder/send-limit-check.md), read in full
-Reviewer: A second reader found 14 gaps in the Draft. The coordinator ruled on the scan gate, handler forms, SDK binding, guard, exclusions, and debt proof. This plan records those rulings. The expanded tests and rule are pending.
+Sources: [Parent plan](../PLAN.md) and [send-limit ticket](../wayfinder/send-limit-check.md), both read in full.
+Reviewer: A second reader found 14 gaps in the Draft. The coordinator used those findings to set the timing limits and expand the scratch candidate's coverage, then ruled that the call increase ends the detector work.
 Deliverables: None
 
-- Visible scheduler and queue handlers: In scope — An uncapped direct Appwrite email fails at the exact file and line
-- Stored counts and near misses: In scope — A guard passes when an `if` condition in the same handler holds an awaited call before the send and returns, throws, or skips the send.
-- HE-SEND-LIMIT: In scope — The registry marks HE-SEND-LIMIT checked and its proof names this check and fixture.
-- HE-DEBT-SHRINK-ONLY: In scope — An update runs the pack and records an old finding under its exact gate-debt key.
-- Scan cost: In scope — Measure scan cost before changing hooks.
+- Visible scheduler and queue handlers: In scope — Compare the direct Appwrite email candidate with base through the existing Semgrep invocation
+- Deployment, provider, and indirect sends: In scope — Record the installed-tree finding counts and the forms left to review
+- Registry, gate-debt, and update rollout: In scope — Close with the step plan alone in the branch delta
 
-The scheduler-in-code draft found 0 true and 0 false findings in 26 installed trees. Precision is unmeasured. The check guards future code.
+The scheduler-in-code draft found 0 true and 0 false findings in 26 installed trees. Precision is unmeasured. This pattern would guard future code.
 
 | Draft pattern | True | False | Disposition |
 | --- | ---: | ---: | --- |
-| JavaScript or TypeScript `Deno.cron` with three or four arguments, `scheduled` or `queue` listeners, and Workers default-export `scheduled` or `queue` methods | 0 | 0 | The coordinator approved the direct Appwrite email subset. Extended handler forms need fixture proof. The ticket has no separate precision estimate for any form. |
-| Appwrite `createPush` with `ID.unique()` | 0 | 3 | Decline. Two caps were in callers. One send was reached only from a person-started command. |
-| Appwrite `createEmail` with `ID.unique()` in a config-linked handler | 1 | 0 | Keep as guidance. The alarm hit required a cross-repository join. |
+| Scheduler in code, including `Deno.cron`, scheduled and queue listeners, and Workers scheduled and queue methods | 0 | 0 | Keep as guidance. The direct Appwrite email candidate exceeded the pre-push call limit. |
+| Appwrite `createPush` with `ID.unique()` | 0 | 3 | Decline. Two caps were in callers. One send was reached only by a person-started command. |
+| Appwrite `createEmail` with `ID.unique()` in a config-linked handler | 1 | 0 | Keep as guidance. The true hit required a cross-repository join. |
 | Generic `messages.create` as SMS | 0 | 1 | Decline. It matched a billed LLM call with a stored attempt cap. |
-| Other email, Appwrite SMS, other push, chat, direct provider URLs, and Python forms | 0 | 0 | Defer these unmeasured forms. The draft's Dart config forms also stay guidance. |
+| Appwrite SMS, other email and push SDKs, chat, direct provider URLs, and Python forms | 0 | 0 | Keep as guidance. The ticket measured no precision for these forms. |
 
-Appwrite config linked six of twelve schedules to source in the same tree. Supabase config linked zero of three jobs. The other recorded limits include caller-supplied IDs, a stored dedupe flag, injected senders, and provider URLs passed through constants.
+The ticket found indirect sends in two installed projects and attributed no draft-rule findings to them. Appwrite config linked six of twelve schedules to same-tree source. Supabase config linked zero of three jobs.
 
 ## Repository context
 
-Owners: [prepare_command](../../../.hooks/gate_runner.py) invokes [semgrep_options](../../../.hooks/hot_paths.py). The security path adds the shipped performance pack explicitly. It does not load sibling packs by discovery. Add `.agents/skills/he/semgrep/send-limit.yaml` beside it and wire it into the same Semgrep process with the existing source and generated-file scope. Preserve the existing language, package, report, and cache behavior. The pack message names HE-SEND-LIMIT. [scan_findings.semgrep_findings](../../../.hooks/scan_findings.py) prints the path, line, rule ID, and message from the JSON report. [requirement_registry](../../../.hooks/requirement_registry.py) classifies the entry by its `Proof:` line and requires a `RULE_PROOFS` row for a checked HE rule. The registry proof fixture uses the real check as [test_rule_proofs](../../../tests/test_rule_proofs.py) requires. A sibling pack also updates the explicit shipped-file expectation in [test_semgrep_rule_check](../../../tests/test_semgrep_rule_check.py).
-Same cause: N/A — this adds a new check for an existing guidance rule. The existing Semgrep gate and update debt already cover the reporting and recording paths.
-Single source: [requirements.md](../../../.agents/skills/he/references/requirements.md#he-send-limit) owns the requirement and guidance. The new pack owns matching and its diagnostic. Searched the existing [Semgrep packs](../../../.agents/skills/he/semgrep/) and the registry for an existing HE-SEND-LIMIT check. The current entry is guidance and no rule duplicates it.
+Owners: [prepare_command](../../../.hooks/gate_runner.py) invokes [semgrep_options](../../../.hooks/hot_paths.py) for the security gate. That path explicitly loads and rewrites the performance pack. The final trial appended a rule requiring the literal `createEmail` and used that same invocation. [scan_findings](../../../.hooks/scan_findings.py) would report the file, line, rule ID, and diagnostic. [requirement_registry](../../../.hooks/requirement_registry.py) reads `Proof:` lines and requires a registered proof for a checked HE rule.
+Same cause: N/A — this slice evaluated a proposed check and closed it at the existing speed limit.
+Single source: [requirements.md](../../../.agents/skills/he/references/requirements.md#he-send-limit) owns HE-SEND-LIMIT. The existing registry and Semgrep packs contain no checked HE-SEND-LIMIT rule.
 
-Rollout uses the existing release path. [scaffold_files](../../../.hooks/update.py) includes shipped skill files. [changed_gate_keys](../../../.hooks/update_gates.py) treats the Semgrep folder as an input to each security gate. [update-pr](../../../.hooks/update_pr.py) sees the waiting record and runs the candidate release's `adopt --update` before publishing. The security gate produces ordinary Semgrep gate debt in `hard-eng.debt.json`. [debt](../../../.hooks/debt.py) fingerprints the rule ID, path, and source text. A valid old finding is folded into the update instead of blocking it. CI [rescans](../../../.hooks/debt_update.py) and checks the record. Later `adopt` drops fixed lines, and the gate rejects any new finding beyond the record. An invalid scan still fails under the existing scanner checks.
+For a future check, [scaffold_files](../../../.hooks/update.py) would ship the pack and [changed_gate_keys](../../../.hooks/update_gates.py) would mark security as affected. [update-pr](../../../.hooks/update_pr.py) runs the candidate release's `adopt --update` before publishing. [debt](../../../.hooks/debt.py) records findings by rule ID, path, and source text. [debt_update](../../../.hooks/debt_update.py) rescans to verify the recorded debt. Under HE-DEBT-SHRINK-ONLY, existing findings become debt during adoption, fixes shrink the record, and a new finding beyond that record fails. An invalid scan still fails on its own.
 
 ## Decisions + authorization
 
-Blockers: The scan-cost trial exceeded the run spread on Hard Eng's tree. The coordinator must rule on the measured slowdown before build resumes. Slices 6, 9, and 11 must land before work starts in the shared files.
-Handoff: Approval
-Authority: The parent authorizes the slice in its own PR. The coordinator approved the direct Appwrite email scope and required the scan-cost gate before hook work. Rebase after slices 6, 9, and 11 land, before editing `.hooks/hot_paths.py`, `.hooks/requirement_registry.py`, or `requirements.md`.
+Blockers: None. The coordinator decided to close the slice with measured evidence and owns the parent update.
+Authority: The coordinator authorized a combined-rule timing trial, then local closure with the detector discarded. The agreed decision required head counts at or below base and CPU within the control band and the run spread.
 
 ## Acceptance + steps
 
-- [ ] Logic: Measure scan cost before changing hooks. Run two forced base scans and two forced head scans on Hard Eng's tree and on each of three installed trees using matched inputs and the pinned engine. Compare the CPU and wall-time delta against the run spread. Any slowdown beyond the spread or any timeout stops the slice and goes to the coordinator with the numbers. → N/A — the paired Semgrep timing run records the samples, matched targets and findings, and thresholds.
-- [ ] Logic: An uncapped direct Appwrite email fails at the exact file and line with the rule ID `send-limit-code-scheduled-js` and the HE-SEND-LIMIT diagnostic. Use one fixture per scheduler form with capped and uncapped cases in JavaScript and TypeScript. Include both cron signatures, inline and same-file named callbacks, scheduler and queue listeners, Workers methods and property arrows, a named object exported as default, a TypeScript `satisfies ExportedHandler<Env>` export, and same-file `waitUntil` calls. Ship `WorkerEntrypoint` and `self.addEventListener` only if pinned Semgrep finds the intended sends without false hits on their fixtures. Otherwise list those forms in guidance. A Workers `fetch` sibling stays clean and each scheduler method is judged on its own. → Expand `tests/test_send_limits.py::test_the_security_gate_reports_only_unbounded_unattended_email`.
-- [ ] Logic: Bind the send and fresh ID to the Appwrite SDK. Test bare, npm versioned and URL specifiers for `node-appwrite` or `appwrite`, plus `require`, a namespace import, an ID alias, a precomputed unique ID, and object shorthand. → Expand `tests/test_send_limits.py::test_the_security_gate_reports_only_unbounded_unattended_email`.
-- [ ] Logic: A guard passes when an `if` condition in the same handler holds an awaited call before the send and returns, throws, or skips the send. Test `await overLimit()` and an awaited Redis increment compared with a cap. An unrelated read, a read after the send, and a plain in-memory lookup each fail. The uncapped push and `messages.create` fixtures prove the declined shapes stay clean. Config-only, indirect, and provider-dependent sends stay guidance. → Expand `tests/test_send_limits.py::test_the_security_gate_reports_only_unbounded_unattended_email`.
-- [ ] Logic: The pack follows `performance.yaml` through the existing rewrite for test, fixture, generated and `dist/` exclusions. Hard Eng's test fixtures stay clean in its security scan. A tree with no JavaScript or TypeScript skips the pack. → Extend `tests/test_send_limits.py::test_the_security_gate_reports_only_unbounded_unattended_email` with scope cases and run `tests/test_semgrep_rule_check.py::test_semgrep_checks_each_shipped_rule_file_with_its_own_engine`.
-- [ ] Logic: The registry marks HE-SEND-LIMIT checked and its proof names this check and fixture. Deployment and provider guidance and the ticket dispositions are review-only. → `tests/test_send_limits.py::test_send_limit_has_a_registered_check`, `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`, and the rule-text review.
-- [ ] Logic: An update runs the pack and records an old finding under its exact gate-debt key. Run the pack through the `hard-eng-rules.` temp-copy path for a stable report ID. `adopt --update` records the finding, `judge_update` verifies it, later adoption drops a fixed finding, and an added finding fails. → Extend `tests/test_send_limits.py::test_a_send_limit_finding_can_be_recorded_as_gate_debt`. `tests/test_debt_update.py::test_update_pr_folds_the_new_release_scan_into_the_update_commit` covers publication ordering. The parent owns the sealed update dry run.
+- [x] Logic: Compare the direct Appwrite email candidate with base through the existing Semgrep invocation in the standard pre-push case that reaches security. Record the counts and CPU. Apply the agreed call limit and retain send-limit guidance when the candidate exceeds it. → N/A — measured by the native `hook_work.py` comparison below.
+- [x] Logic: Record two forced cold scans per side on Hard Eng and three installed trees. Keep the four target sets, timing spread, and findings comparable. → N/A — matched full-tree security scans below.
+- [x] Logic: Record the installed-tree finding counts and the forms left to review. List the protections covered by the retired red tests. Close with the step plan alone in the branch delta. → N/A — the ticket, original failing assertions, and final Git delta provide the proof.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Four focused starting cases passed in `python -m pytest -q`. They covered the existing shipped files, change detection for both bundled packs, and recording before update publication. The parent records its passed baseline. The slice's full baseline is pending.
-Execution: One implementation builder and a fresh verifier, as in the [parent](../PLAN.md). Await the coordinator's timing ruling. When the scan-cost gate and shared-file prerequisites pass, rebase, expand the red tests, add the pack, and wire the gate. Verify the scan and adoption before review. Run the Writing Great Skills Reader and both agent judge cases for changed rule text. Run the actual hook measurements and the parent gate comparison before `challenge`.
+Result: Passed
+Evidence: The scoped Draft check at the rebased parent passed both file and commit secret scans. The parent delta since develop contained documentation only, so no package check applied. The earlier full Draft check timed out at 1,800 s with pytest at 88%. Secrets-history flagged a fixture key on a ref outside that branch point's history. Its security gate passed in 13.595 s using the warm slice 7 cache, with 890 saved passes and seven scanned targets. Seven performance tests and four focused starting cases passed. The full check remained incomplete.
+Execution: The coordinator authorized scratch timing before hook work. The earlier extra-config trial breached the scan spread. The combined rule was then measured through the existing invocation with only its rules file changed. The call limit ended the evaluation. The slice dropped its red tests and fixtures.
 
 ## Risks + recovery
 
-- A name resembling a count could mask a bad send. Require a guard in the handler before the send. The fixtures distinguish that guard from a read with no comparison or a process-local count.
-- The draft used generic SDK method names and object methods that can also appear outside workers. Bind Appwrite calls to the SDK and require a visible scheduler form. A real false finding takes that pattern out of the blocking pack.
-- A sibling pack can ship without being loaded, or add scan time. Exercise the real security command and confirm the pack on a sealed copy. Record added gate time on matched inputs. Preserve HE-DEBT-SHRINK-ONLY and keep the parent rollout check pending until the sealed update is verified.
-- Identical send lines in one path can share a debt fingerprint. Existing gate debt represents that fingerprint with a count. Keep the existing format and test the exact recorded key.
+- Zero findings across the installed trees leave the precision of any future detector unmeasured. Start from a real use and measure against the installed baseline again.
+- The cold scan had substantial run-to-run variation. Installed 1 exceeded its base-only CPU spread. The pre-push call count gives the decisive comparison.
+- Identical send lines in one file can share a debt fingerprint. The existing format represents those lines as a count if a future check is adopted.
 
 ## ux_reference
 
-N/A — only the existing security gate and its finding text change.
+N/A — this evaluation has no screen or user-facing diagnostic change.
 
 ## Verification
 
-Result: Pending
-Evidence: `plans.plan_stage` returned `Draft` and the acceptance test references resolved. Before the reader's rulings, `python -m pytest -q --basetemp <scratch> tests/test_send_limits.py` exited 1 in 149.91 s. The four scanner cases failed at line 80 with no expected finding. The debt case failed at line 92 with no recorded finding. The registry case failed at line 98 with `guidance` instead of `check`. The debt case reproduced after its type fix. Ruff lint and format passed. Expanded red coverage is pending the timing ruling. Build must run the named tests, shipped-pack validation, and candidate scan. Compare cold and seeded warm gate times on matched inputs. Record the candidate findings and `hook_work.py` verdicts before build review.
-E2E: N/A — no app or channel journey changes. The tests run real Semgrep through the security command, and the parent provides the installed update dry run.
-Real service: N/A — the scanner reads fixture source and calls no delivery provider.
-AI calls: N/A — no AI or paid-media call changes.
-Retro: Pending — fill after the build proof.
+Result: Passed
+Evidence: The pinned Semgrep 1.187.0 scratch candidate found the exact 25 expected locations across 25 synthetic inputs with zero scan errors. The native timing comparison rejected the candidate under the agreed call threshold. The accepted result is retention of the existing guidance.
+E2E: N/A — this evaluation changes no app journey.
+Real service: N/A — the scanner reads source and calls no delivery provider.
+AI calls: N/A — the evaluation changes no AI or paid-media calls.
+Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation and require native hook counts before wiring a rule. The combined candidate breached the call limit with zero installed hits → keep guidance and retain the counts for future attempts.
 Delivery target: PR
-Delivery: Pending — the parent sets the PR destination. This handoff is local.
+Delivery: Local evidence for the coordinator's parent update. A standalone implementation PR is unnecessary.
 
-The pinned Semgrep 1.187.0 prototype trial used sealed, tracked JavaScript and TypeScript inputs with the same existing rules. Head added only the scratch email rule. Each sample started a fresh scanner process. On Hard Eng's 39 inputs, the two base runs used 6.394 and 6.260 s of CPU. The two head runs used 6.598 and 6.580 s. The mean increase was 0.262 s against a 0.134 s run spread. Base wall times were 22.429 and 20.239 s. Head wall times were 24.001 and 23.767 s, an increase of 2.550 s against a 2.190 s spread. Targets and findings matched. The first installed tree's first baseline took 497.775 s wall time and 229.947 s CPU for 1,245 targets. The remaining installed samples stopped after the Hard Eng threshold breach. This prototype predates the expanded reader scope.
+### Scan and hook measurements
+
+The first trial loaded the prototype as an extra config in the same Semgrep process. Hard Eng scanned 39 inputs with matching targets and findings. Base CPU was 6.394 and 6.260 s, and head CPU was 6.598 and 6.580 s. Mean CPU rose 0.262 s against a 0.134 s spread. Base wall was 22.429 and 20.239 s, and head wall was 24.001 and 23.767 s. Mean wall time rose 2.550 s against a 2.190 s spread. The first installed baseline ran for 497.775 s wall and 229.947 s CPU across 1,245 targets. The Hard Eng breach stopped the remaining samples.
+
+The combined candidate was appended to the performance rules and used a required `createEmail` pattern. Native security commands scanned each sealed tree twice per side with the slice 7 file cache bypassed. Target sets and existing findings matched. The only scan notices were four identical partial parses on Installed 3. There were zero candidate findings. The spread is the larger of the two within-side ranges. Installed 1's base-only CPU spread was 1.009 s.
+
+| Tree | Targets | CPU base / head samples (s) | CPU mean change / spread (s) | Wall base / head samples (s) | Wall mean change / spread (s) |
+| --- | ---: | --- | --- | --- | --- |
+| Hard Eng | 891 | 143.106, 183.530 / 152.570, 161.553 | −6.256 / 40.425 | 33.254, 45.475 / 33.797, 40.869 | −2.032 / 12.221 |
+| Installed 1 | 1,241 | 158.616, 159.625 / 144.651, 187.370 | +6.890 / 42.719 | 69.322, 48.317 / 37.748, 62.125 | −8.883 / 24.376 |
+| Installed 2 | 767 across two gates | 15.544, 23.661 / 15.557, 15.189 | −4.230 / 8.117 | 8.638, 12.401 / 8.330, 8.452 | −2.129 / 3.763 |
+| Installed 3 | 92 | 5.681, 6.410 / 5.771, 6.098 | −0.111 / 0.729 | 3.575, 4.036 / 3.620, 3.731 | −0.131 / 0.461 |
+
+The merged `hook_work.py` compared rules-only base and head in its standard local pre-push case. Base, head, and control exited 0 and each reached three gates including security. Counts were taken after one unmeasured run and CPU is the best of three per side in each run.
+
+| Pre-push count | Base | Head | Control | Noise |
+| --- | ---: | ---: | ---: | ---: |
+| Calls | 34,296,093 | 35,087,078 | 34,296,140 | 111 |
+| Imports | 2,016 | 2,016 | 2,016 | 0 |
+| File opens | 3,590 | 3,590 | 3,590 | 0 |
+| Process starts | 76 | 76 | 76 | 0 |
+| Git starts | 61 | 61 | 61 | 0 |
+| Regex compiles | 4,383 | 4,383 | 4,383 | 0 |
+| Gates | 3 | 3 | 3 | 0 |
+
+| Pre-push CPU (ms) | Base | Head | Control | Head − base | Control − base |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Run 1 | 12,684.8 | 11,871.8 | 12,024.4 | −813.0 | −660.4 |
+| Run 2 | 11,858.5 | 11,892.3 | 11,495.7 | +33.9 | −362.8 |
+
+The tool's CPU verdict was inside the control band. Head added 790,985 calls against 111 calls of noise, so the count verdict failed.
+
+### Retired red tests
+
+The six tests in the slice's proposed `tests/test_send_limits.py` failed at their intended assertions in 149.91 s. The detector, those tests, and their fixtures have no role in the guidance-only outcome.
+
+| Retired test | Assertion line | Protection it provided |
+| --- | ---: | --- |
+| `test_the_security_gate_reports_only_unbounded_unattended_email[deno-cron]` | 80 | Flag both cron argument forms and distinguish a stored-count guard from a process-local count. |
+| `test_the_security_gate_reports_only_unbounded_unattended_email[listeners]` | 80 | Flag scheduled and queue listener sends and leave the fetch listener clean. |
+| `test_the_security_gate_reports_only_unbounded_unattended_email[worker]` | 80 | Flag Workers scheduled and queue sends and pass the capped worker. |
+| `test_the_security_gate_reports_only_unbounded_unattended_email[near-misses]` | 80 | Require a finding from the positive control alongside clean out-of-scope sends. |
+| `test_a_send_limit_finding_can_be_recorded_as_gate_debt` | 92 | Record an emitted Semgrep finding as gate debt. |
+| `test_send_limit_has_a_registered_check` | 98 | Require a checked registry entry for HE-SEND-LIMIT. |
