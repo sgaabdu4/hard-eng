@@ -260,6 +260,28 @@ def bundle_start(root: Path, point: str, last: str, revision: str) -> str:
     return last if ok else point
 
 
+def _resolution_sections(
+    root: Path, revision: str, paths: tuple[str, ...], budget: int
+) -> list[str]:
+    if not paths:
+        return []
+    blobs = _batch_git_blobs(root, revision, set(paths))
+    parts = [
+        f"{name} at {revision[:12]}:\n{blobs.get(name, '[no file content]')}"
+        for name in paths
+    ]
+    note = "\n[Conflict excerpts cut. Read each resolved path at the reviewed head and its merge parents.]"
+    heading = "Conflict resolutions for " + ", ".join(paths) + ":\n"
+    return [
+        heading
+        + _clip_lines(
+            "\n\n".join(parts),
+            max(0, min(budget, CLOSING_EXCERPT_BYTES) - len(heading.encode())),
+            note,
+        )
+    ]
+
+
 def open_bundle(
     root: Path,
     start: str,
@@ -268,12 +290,13 @@ def open_bundle(
     budget: int = OPEN_DIFF_BYTES + PLANS_BYTES + COMMITS_BYTES,
     *,
     inherited: tuple[str, ...] | None = None,
+    conflicts: tuple[str, ...] = (),
 ) -> str:
     """Compact commits, changed plan Outcome/Acceptance, and bounded unified diff for an open review round."""
     if budget <= 0:
         return ""
-    sections: list[str] = []
-    used = 0
+    sections = _resolution_sections(root, revision, conflicts, budget)
+    used = sum(len(part.encode()) + 2 for part in sections)
 
     history = (
         (f"{start}..{revision}",)
@@ -393,6 +416,8 @@ def closing_bundle(
     revision: str,
     places: list[tuple[str, int]],
     budget: int = CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES,
+    *,
+    conflicts: tuple[str, ...] = (),
 ) -> str:
     """Fix diff since `last_commit` (excluding un-cited plans) plus numbered lines at `revision` around cited findings."""
     if budget <= 200:
@@ -408,8 +433,8 @@ def closing_bundle(
     )
     diff_base = last_commit if is_anc else point
     cited_files = {path for path, _ in places}
-    sections: list[str] = []
-    used = 0
+    sections = _resolution_sections(root, revision, conflicts, budget)
+    used = sum(len(part.encode()) + 2 for part in sections)
 
     raw = _git_output(
         root,

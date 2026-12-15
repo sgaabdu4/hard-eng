@@ -63,9 +63,10 @@ def review_cover(root: Path, revision: str, point: str | None) -> str | None:
     scope = join_review_scope(root, revision, point)
     if scope is None:
         return point
-    tree, tip = scope
-    prefix = JOIN_COVER if tree else JOIN_CONFLICT
-    return f"{prefix}{tree or point}:{point}:{tip}"
+    merged, tip = scope
+    prefix = JOIN_CONFLICT if merged.conflicted else JOIN_COVER
+    key = f"{prefix}{merged.tree or point}:{point}:{tip}"
+    return f"{key}:{json.dumps(merged.paths)}" if merged.paths else key
 
 
 def review_tree(cover: str | None) -> str:
@@ -78,7 +79,15 @@ def review_tree(cover: str | None) -> str:
 def inherited_tips(cover: str | None) -> tuple[str, ...]:
     if cover and cover.startswith(JOIN_COVER):
         parts = cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
-        return tuple(parts.split(":")[1:])
+        return tuple(parts.split(":", 3)[1:3])
+    return ()
+
+
+def conflict_paths(cover: str | None) -> tuple[str, ...]:
+    if cover and cover.startswith(JOIN_CONFLICT):
+        parts = cover.removeprefix(JOIN_CONFLICT).split(":", 3)
+        if len(parts) == 4:
+            return tuple(json.loads(parts[3]))
     return ()
 
 

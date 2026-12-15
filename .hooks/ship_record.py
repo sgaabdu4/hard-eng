@@ -5,13 +5,19 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
+
+
+class MergeTree(NamedTuple):
+    tree: str
+    conflicted: bool = False
+    paths: tuple[str, ...] = ()
 
 
 class Pull(Protocol):
@@ -253,31 +259,39 @@ def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
 
 def join_review_scope(
     root: Path, head: str, point: str | None
-) -> tuple[str, str] | None:
+) -> tuple[MergeTree, str] | None:
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
     merges = _join_merges(root, head, point, tip)
     return _replay_join(root, head, merges), tip
 
 
-def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> str:
+def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> MergeTree:
+    failed = MergeTree("", True)
     if merges is None:
-        return ""
+        return failed
     if not merges:
-        return head
+        return MergeTree(head)
     replayed: dict[str, str] = {}
+    paths: set[str] = set()
+    conflicted = False
     for merge, *parents in reversed(merges):
         if len(parents) != 2 or (actual := _merge_tree(root, parents)) is None:
-            return ""
+            return failed
         inputs = [replayed.get(parent, parent) for parent in parents]
-        tree = actual if inputs == parents else _merge_tree(root, inputs)
-        if tree is None or merge == head:
-            return tree or ""
+        simulated = actual if inputs == parents else _merge_tree(root, inputs)
+        if simulated is None:
+            return failed
+        conflicted |= actual.conflicted or simulated.conflicted
+        paths.update(actual.paths, simulated.paths)
+        tree = simulated.tree
+        if merge == head:
+            return MergeTree(tree, conflicted, tuple(sorted(paths)))
         if inputs != parents or _tree_of(root, merge) != tree:
             if not (replacement := _replayed_merge(root, tree, inputs)):
-                return ""
+                return failed
             replayed[merge] = replacement
-    return ""
+    return failed
 
 
 def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
@@ -304,22 +318,32 @@ def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
     return commit.stdout.strip() if commit.returncode == 0 else ""
 
 
-def _merge_tree(root: Path, parents: "Sequence[str]") -> str | None:
+def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
     joined = subprocess.run(
-        ["git", "merge-tree", "--write-tree", *parents],
+        [
+            "git",
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            "--name-only",
+            "--no-messages",
+            *parents,
+        ],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    tree = joined.stdout.partition("\n")[0]
-    return tree if tree and joined.returncode == 0 else None
+    tree, *paths = joined.stdout.rstrip("\0").split("\0")
+    if tree and joined.returncode in (0, 1):
+        return MergeTree(tree, joined.returncode == 1, tuple(paths))
+    return None
 
 
 def _unedited(root: Path, merge: str, *parents: str) -> bool:
     if len(parents) != 2 or (joined := _merge_tree(root, parents)) is None:
         return False
-    return joined == _tree_of(root, merge)
+    return not joined.conflicted and joined.tree == _tree_of(root, merge)
 
 
 def _tree_of(root: Path, merge: str) -> str:
