@@ -524,6 +524,33 @@ def test_a_block_that_touches_the_block_above(
     )
 
 
+def test_a_new_touching_neighbour_counts_as_a_new_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+
+    css = TOUCH_CSS + ".c2{border:1px solid #ccc;border-radius:8px;padding:16px}"
+    base, head = (
+        measure_html(tmp_path, site, browser, body, css, name=name)
+        for name, body in (
+            (
+                "base",
+                "<section class=c2>Billing</section><section class=c2 hidden>Invoice</section><section class=c2>Next</section>",
+            ),
+            (
+                "head",
+                "<section class=c2 hidden>Billing</section><section class=c2>Invoice</section><section class=c2>Continue</section>",
+            ),
+        )
+    )
+    assert found(base, "touching-blocks")
+    assert [
+        item["at"]
+        for item in unrecorded(head, base)
+        if item["rule"] == "touching-blocks"
+    ] == ["Continue"]
+
+
 @pytest.mark.parametrize(("gap", "count"), [("0", 1), ("24px", 0)])
 def test_a_page_with_no_spacing_scale_fails_only_a_touching_block(
     tmp_path: Path, site: str, browser: ModuleType, gap: str, count: int
