@@ -15,19 +15,22 @@ from tool_setup import RELEASE_AGE_SECONDS
 SOURCE = Path(__file__).resolve().parent
 SCAFFOLDS = {
     "flutter": ["flutter", "create", "--empty", "--project-name", "app", "."],
+    # uv 0.12 builds apps as packages; the starter needs a root main.py on the test path.
+    "python": ["uv", "init", "--quiet", "--app", "--no-package"],
+}
+WEB_SCAFFOLDS = {
     "nextjs": [
-        *("bun", "x", "create-next-app@16.4.0", ".", "--ts", "--app", "--use-bun"),
+        *("create-next-app@16.4.0", ".", "--ts", "--app", "--use-bun"),
         *("--biome", "--tailwind", "--no-src-dir", "--import-alias", "@/*"),
         *("--disable-git", "--no-agent-feedback", "--skip-install", "--yes"),
     ],
     "opennext": [
-        *("bun", "x", "create-cloudflare@2.73.3", "."),
+        "create-cloudflare@2.73.3",
+        ".",
         "--template=github:opennextjs/opennextjs-cloudflare/create-cloudflare/next#adb4f68c7c957be53412fba0c1d8266e81b27d28",
         *("--no-deploy", "--no-git", "--no-agents", "--no-auto-update"),
     ],
-    "vite": ["bun", "x", "create-vite@9.2.1", ".", "--template", "react-ts"],
-    # uv 0.12 builds apps as packages; the starter needs a root main.py on the test path.
-    "python": ["uv", "init", "--quiet", "--app", "--no-package"],
+    "vite": ["create-vite@9.2.1", ".", "--template", "react-ts"],
 }
 MERGED = {".gitignore", ".gitattributes"}
 ASIDE = "hard-eng-new-kept"
@@ -157,7 +160,7 @@ def bun_launcher(root: Path) -> tuple[str, str]:
 
 
 def scaffold_web(root: Path, command: list[str]) -> None:
-    _, _, package, *arguments = command
+    package, *arguments = command
     name, version = package.rsplit("@", 1)
     launcher, bun_version = bun_launcher(root)
     config = f"[install]\nminimumReleaseAge = {RELEASE_AGE_SECONDS}\n"
@@ -171,19 +174,24 @@ def scaffold_web(root: Path, command: list[str]) -> None:
         run(
             root, [launcher, "install", f"--cwd={workspace}", f"--config={config_path}"]
         )
-        env = os.environ.copy()
+        env = None
         if name in {"create-vite", "create-cloudflare"}:
-            env["npm_config_user_agent"] = f"bun/{bun_version}"
-        if name == "create-cloudflare":
-            shim = workspace / "bun"
-            path = env.get("PATH", os.defpath)
-            shim.write_text(
-                '#!/bin/sh\ncase "$1" in\n'
-                f'install|add) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
-                f'esac\nPATH={shlex.quote(path)} exec {shlex.quote(launcher)} "$@"\n'
-            )
-            shim.chmod(0o755)
-            env["PATH"] = os.pathsep.join((str(workspace), path))
+            env = os.environ | {"npm_config_user_agent": f"bun/{bun_version}"}
+            if name == "create-cloudflare":
+                shim = workspace / "bun"
+                path = env.get("PATH", os.defpath)
+                shim.write_text(
+                    '#!/bin/sh\ncase "$1" in\n'
+                    f'install|add) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
+                    f'esac\nPATH={shlex.quote(path)} exec {shlex.quote(launcher)} "$@"\n'
+                )
+                shim.chmod(0o755)
+                if not os.access(shim, os.X_OK):
+                    raise PermissionError(
+                        "OpenNext needs an executable temporary directory. "
+                        "Set TMPDIR to a directory that allows execution."
+                    )
+                env["PATH"] = os.pathsep.join((str(workspace), path))
         run(
             root,
             [launcher, str(workspace / "node_modules/.bin" / name), *arguments],
@@ -301,17 +309,16 @@ def create(root: Path, stack: str) -> None:
     finally:
         put_back(root, aside)
     run(root, ["git", "add", "--all"])
-    if SCAFFOLDS[stack][0] == "bun":
+    if stack in WEB_SCAFFOLDS:
         run(root, ["git", "add", "--force", "--", "bunfig.toml"])
     run(root, ["git", "commit", "--quiet", "-m", f"Create the {stack} project"])
 
 
 def build(root: Path, stack: str) -> None:
-    command = SCAFFOLDS[stack]
-    if command[0] == "bun":
-        scaffold_web(root, command)
+    if stack in WEB_SCAFFOLDS:
+        scaffold_web(root, WEB_SCAFFOLDS[stack])
     else:
-        run(root, command)
+        run(root, SCAFFOLDS[stack])
     for name in REMOVED.get(stack, []):
         (root / name).unlink()
     for name in REPLACED_SCREEN.get(stack, []):
