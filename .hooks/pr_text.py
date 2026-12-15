@@ -10,11 +10,9 @@ import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from gate_config import JsonObject, JsonValue
-from project_files import GIT_LISTING
-from source_scan import split_outside
+from project_files import GIT_LISTING, split_outside
 
 if TYPE_CHECKING:
     from shipping import _PullRequest
@@ -57,6 +55,11 @@ CODE_FENCE = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
+FORM_LABELS = ("Undo:", "Not checked:", "UI appearance:", "Before:", "After:")
+CLOSING_WORDS = frozenset(
+    ("close", "closes", "closed", "fix", "fixes", "fixed")
+    + ("resolve", "resolves", "resolved")
+)
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -109,6 +112,51 @@ def _size_problems(body: str) -> list[str]:
                 f"PR body line {number} has {len(line):,} characters "
                 f'(it starts "{line.strip()[:40]}"); the limit is {MAX_LINE_CHARACTERS}. '
                 "Split it into a list or short paragraphs, or move it into a <details> block"
+            )
+    return problems
+
+
+def _own_line(line: str) -> bool:
+    """A stripped form line, such as `Undo:`, or a line of closing references, such as `Closes #12, closes #13`."""
+    if line.startswith(FORM_LABELS):
+        return True
+    first, _, rest = line.partition(" ")
+    if first.rstrip(",.;").lower() not in CLOSING_WORDS:
+        return False
+    words = [word.rstrip(",.;").lower() for word in rest.split()]
+    return bool(words) and all(
+        word in CLOSING_WORDS or word == "and" or word.partition("#")[2].isdigit()
+        for word in words
+    )
+
+
+def _shown(tokens: list[str], slot: str) -> str:
+    return " ".join(token.lstrip(slot).replace(slot, " ") for token in tokens)
+
+
+def _prose_problems(body: str) -> list[str]:
+    """Name each prose sentence over the word limit and each paragraph over the sentence limit."""
+    from text_readers import (
+        PARAGRAPH_SENTENCES,
+        SENTENCE_WORDS,
+        SLOT,
+        markdown_prose,
+        sentence_spans,
+    )
+
+    problems: list[str] = []
+    for found in markdown_prose(_visible(body), _own_line):
+        spans = sentence_spans(found)
+        problems += [
+            f'PR body sentence has {count} words (it starts "{_shown(found[start : start + 6], SLOT)}"); '
+            f"the limit is {SENTENCE_WORDS}. Split it into shorter sentences or a list"
+            for count, start in spans
+            if count > SENTENCE_WORDS
+        ]
+        if len(spans) > PARAGRAPH_SENTENCES:
+            problems.append(
+                f'PR body paragraph has {len(spans)} sentences (it starts "{_shown(found[:6], SLOT)}"); '
+                f"the limit is {PARAGRAPH_SENTENCES}. Split it into shorter paragraphs or a list"
             )
     return problems
 
@@ -246,6 +294,11 @@ def body_problems(body: str) -> list[str]:
         )
     problems.extend(_size_problems(body))
     return problems
+
+
+def written_body_problems(body: str) -> list[str]:
+    """`body_problems` plus the sentence and paragraph limits, for a body sent now; CI and `ship ready` judge older bodies too, so they keep `body_problems`."""
+    return body_problems(body) + _prose_problems(body)
 
 
 def body_problem(body: str) -> str | None:
@@ -522,7 +575,7 @@ def local_body_problems(
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
-    problems = body_problems(body)
+    problems = written_body_problems(body)
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
@@ -791,6 +844,8 @@ def _ui_form_problems(
 
 
 def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
+    from urllib.parse import quote
+
     from shipping import gh
 
     endpoint = (
@@ -803,6 +858,8 @@ def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
 def _merge_base_ref(
     root: Path, owner: str, name: str, base_sha: str, head_sha: str
 ) -> str | None:
+    from urllib.parse import quote
+
     from shipping import gh
 
     if not head_sha:

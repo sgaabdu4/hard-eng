@@ -6,7 +6,7 @@ from pathlib import Path
 
 import plans
 from plan_runs import PERSON_QUOTE, skip_cases
-from source_scan import split_outside
+from project_files import split_outside
 
 SECTION = "Sources + coverage"
 STATUSES = ("In scope", "Later", "Proposal", "Open")

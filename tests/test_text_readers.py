@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import comments
 import pytest
@@ -115,7 +115,7 @@ def test_a_missing_tool_fails_closed_with_its_step(
         tmp_path, "src/a.tsx", "export const a = 1;\n", f"const a = {WALL};\n"
     )
     with monkeypatch.context() as patch:
-        patch.setattr(text_readers, "shutil", SimpleNamespace(which=no_bun))
+        patch.setattr(shutil, "which", no_bun)
         with pytest.raises(ValueError, match="needs Bun") as error:
             validate_suppressions(root, "HEAD")
     assert "oven-sh/setup-bun" in str(error.value)
@@ -129,11 +129,7 @@ def test_a_missing_tool_fails_closed_with_its_step(
     )
     with monkeypatch.context() as patch:
         patch.setattr(text_readers, "tool_folder", lambda: tmp_path / "empty-tools")
-        patch.setattr(
-            text_readers,
-            "shutil",
-            SimpleNamespace(which=no_bun, rmtree=shutil.rmtree),
-        )
+        patch.setattr(shutil, "which", no_bun)
         with pytest.raises(ValueError, match="needs the Dart SDK") as missing:
             validate_suppressions(flutter, "HEAD")
     assert "add the Dart SDK before the check" in str(missing.value)

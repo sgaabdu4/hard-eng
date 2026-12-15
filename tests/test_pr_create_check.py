@@ -316,6 +316,90 @@ def test_a_pr_tool_call_with_a_failing_body_is_refused() -> None:
     assert tool(update, repository="other/repo", body=FAILING) == ""
 
 
+LONG_SENTENCE = (
+    "The new check reads each sentence of the body and refuses any "
+    "that runs longer than the limit of twenty words.\n"
+)
+FIVE_SENTENCES = "One fact. Two facts here. Three now. Four more. Five end.\n"
+
+
+@pytest.mark.parametrize(
+    ("prose", "reason"),
+    [
+        (
+            LONG_SENTENCE,
+            (
+                'sentence has 21 words (it starts "The new check reads each sentence"); '
+                "the limit is 20"
+            ),
+        ),
+        (
+            FIVE_SENTENCES,
+            (
+                'paragraph has 5 sentences (it starts "One fact. Two facts here. Three"); '
+                "the limit is 4"
+            ),
+        ),
+    ],
+    ids=["sentence", "paragraph"],
+)
+def test_the_create_hook_refuses_a_sentence_over_twenty_words(
+    tmp_path: Path, prose: str, reason: str
+) -> None:
+    body = f"{PASSING}\n{prose}"
+    (tmp_path / "long.md").write_text(body)
+    for command in (
+        "gh pr create --title T --body-file long.md",
+        "gh pr edit 12 --body-file long.md",
+        "glab mr create --title T --description-file long.md",
+        "glab mr update 12 --description-file long.md",
+    ):
+        assert reason in bash(command, tmp_path), command
+    for name, tool_input in (
+        ("mcp__t3-code__pull_request_create", {"title": "T", "body": body}),
+        ("mcp__t3-code__pull_request_update", {"number": 12, "body": body}),
+    ):
+        assert reason in refusal({"tool_name": name, "tool_input": tool_input}), name
+
+
+def test_an_edit_that_sends_no_body_is_not_measured(tmp_path: Path) -> None:
+    for command in (
+        "gh pr edit 12 --title T",
+        "gh pr edit 12 --add-label docs",
+        "glab mr update 12 --title New",
+    ):
+        assert bash(command, tmp_path) == "", command
+    update = {"number": 12, "title": "New"}
+    tool: dict[str, object] = {
+        "tool_name": "mcp__t3-code__pull_request_update",
+        "tool_input": update,
+    }
+    assert refusal(tool) == ""
+
+
+def test_a_non_pr_command_loads_no_sentence_measure(tmp_path: Path) -> None:
+    (tmp_path / "long.md").write_text(f"{PASSING}\n{LONG_SENTENCE}")
+    script = f"""
+import sys
+sys.path.insert(0, {str(SOURCE / ".hooks")!r})
+import polling
+def run(command):
+    polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}, "cwd": {str(tmp_path)!r}}})
+    print(*(name in sys.modules for name in ("text_readers", "pr_text", "text_reader_programs")))
+run("git status")
+run("gh pr edit 12 --title T")
+run("gh pr create --title T --body-file long.md")
+"""
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.splitlines() == [
+        "False False False",
+        "False False False",
+        "True True False",
+    ]
+
+
 @pytest.mark.parametrize(
     ("command", "refused"),
     [
