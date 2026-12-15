@@ -290,6 +290,10 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
             "sticky",
             "html{height:1200px}body{display:flex;flex-direction:column;height:100%;gap:4%}main{height:854px}main,.bar{flex:none}",
         ),
+        (
+            "sticky",
+            "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:1;display:flex;flex-direction:column;gap:4%}main{height:854px}main,.bar{flex:none}",
+        ),
     ],
     ids=[
         "inner-pane",
@@ -317,6 +321,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "page-scroll-with-clipped-root-x",
         "delegated-click",
         "percentage-flex-height",
+        "percentage-flex-child",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -336,6 +341,10 @@ def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
         page = page.replace("</main><nav class=bar><span>Menu</span></nav>", "</main>")
     if ".delegated" in style:
         page = page.replace("<main>", "<main onclick='void 0'>")
+    if ".flex-shell" in style:
+        page = page.replace("<main>", "<div class=flex-shell><main>").replace(
+            "</nav>", "</nav></div>"
+        )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
 
@@ -843,6 +852,49 @@ def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
     record = measure_page_text(tmp_path, site, browser, page)
     labels = {item["at"] for item in found(record, "covered-text")}
     assert "Recent activity" not in labels
+
+
+def test_a_small_badge_does_not_turn_a_standalone_button_into_a_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style=".bar{background:none}.badge{position:absolute;top:0;left:0;background:#fff}.bar button{width:100%;height:60px}",
+    ).replace(
+        "<span>Menu</span>", "<div class=badge>Secure</div><button>Checkout</button>"
+    )
+    assert [
+        item["at"]
+        for item in found(
+            measure_page_text(tmp_path, site, browser, page), "covered-text"
+        )
+    ] == ["Recent activity"]
+
+
+def test_a_raised_tray_can_clear_text_beside_a_compact_footer(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        820,
+        style="p{width:360px}.bar{width:240px;margin-inline:auto}.bar span{position:absolute;left:-400px;top:-24px;width:960px;height:84px;background:#fff}",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_the_same_translucent_fill_can_extend_a_bar_cover(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style='.bar{background:rgba(0,0,0,.95)}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:rgba(0,0,0,.95)}',
+    )
+    assert [
+        item["at"]
+        for item in found(
+            measure_page_text(tmp_path, site, browser, page), "covered-text"
+        )
+    ] == ["Recent activity"]
 
 
 @pytest.mark.parametrize(
