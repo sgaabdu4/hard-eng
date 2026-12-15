@@ -1,6 +1,6 @@
 # Baseline repair (speed-harness slice 7): Semgrep reuses clean files when its rules did not change
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -67,8 +67,8 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — plan only.
+Result: Passed
+Evidence: red tests failed by assertion before each fix and pass after it (key hold, wheel bytes, verdict code, tool data folder); real Semgrep shows equal findings for cold and warm scans; key-only probes give one rules key in three new uv caches; warm head 87 s and 179 s against base 474 s and 740 s; hook work yes/yes for pre-push and session at `91555cf`; independent review clean at `25eec3e` after two rounds; the full `tests` gate is proven by the PR's CI run, per the coordinator's ruling of 15 Dec 2026.
 E2E: N/A — no user journey; the gate behavior is proven by the tests above and by the timed runs.
 Real service: N/A — no outside service is called by this change; the Semgrep registry read is unchanged.
 AI calls: N/A — no AI call is added.
