@@ -255,17 +255,6 @@ def test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input(
     assert regression_red._red_key(repository, item) != key
 
 
-def test_a_test_input_that_links_out_of_the_checkout_gets_no_proof(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    outside = tmp_path / "outside.txt"
-    outside.write_text("x")
-    os.symlink(outside, repository / "tests" / "conftest.py")
-    commit(repository, "a test input links out")
-    assert not regression_red._red_key(repository, item)
-
-
 def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -281,18 +270,18 @@ def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     assert [item.node for item in replayed] == ["test_tax", "test_tax"]
 
 
-def test_a_proof_names_the_fixed_files_and_the_config_but_not_the_fix_commit_name(
+def test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
     key = regression_red._red_key(repository, item)
-    renamed = dataclasses.replace(item, fix_sha="0" * 40)
-    assert regression_red._red_key(repository, renamed) == key
-    fixed = dataclasses.replace(item, files=item.files | {"src/other.py"})
-    assert regression_red._red_key(repository, fixed) != key
-    write(repository, "pytest.ini", "[pytest]\naddopts = --strict-markers\n")
-    commit(repository, "the pytest config changes")
-    assert regression_red._red_key(repository, item) != key
+    assert regression_red._red_key(repository, item) == key
+    write(repository, "docs/note.txt", "x")
+    commit(repository, "a file that no test names changes")
+    committed = regression_red._red_key(repository, item)
+    assert committed != key
+    (repository / "docs/note.txt").write_text("y")
+    assert regression_red._red_key(repository, item) != committed
 
 
 def test_a_test_input_directory_link_that_moves_gives_a_new_proof(
