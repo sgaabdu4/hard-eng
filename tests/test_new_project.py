@@ -23,7 +23,7 @@ WEB_SCAFFOLD_FILES = {
 }
 
 
-def fixture_bun_runtime(_root: Path) -> tuple[str, str]:
+def fixture_bun_launcher(_root: Path) -> tuple[str, str]:
     return shutil.which("bun") or "/bin/bun", "1.4.3"
 
 
@@ -85,7 +85,7 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
             subprocess.run(["git", *identity, *command[1:]], cwd=root, check=True)
 
     monkeypatch.setattr(new_project, "run", run)
-    monkeypatch.setattr(new_project, "bun_runtime", fixture_bun_runtime)
+    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
     new_project.create(tmp_path, "vite")
     manifest = json.loads((tmp_path / "package.json").read_text())
     assert "lint" not in manifest["scripts"]
@@ -147,7 +147,7 @@ def created(
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
-    monkeypatch.setattr(new_project, "bun_runtime", fixture_bun_runtime)
+    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
 
     def run(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
@@ -184,7 +184,9 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     fake_bun.chmod(0o755)
     monkeypatch.setenv("PATH", str(profile), prepend=":")
 
-    def bootstrap(target: Path, command: list[str], env: Mapping[str, str] | None) -> None:
+    def bootstrap(
+        target: Path, command: list[str], env: Mapping[str, str] | None
+    ) -> None:
         assert target == tmp_path
         assert env is None
         workspace = Path(command[2].removeprefix("--cwd="))

@@ -19,9 +19,9 @@ Deliverables: None.
 
 ## Repository context
 
-Owners: `new_project.py` starts the scaffolds and pins their dependencies. Bun reads `[install] minimumReleaseAge` from [bunfig.toml](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage). The [Bun config search](https://bun.com/docs/runtime/bunfig#global-vs-local) identifies the caller's global file. [Bun install](https://bun.com/docs/pm/cli/install#minimum-release-age) documents numeric seconds and duration strings.
+Owners: `new_project.py` starts the scaffolds and pins their dependencies. Bun reads `[install] minimumReleaseAge` in seconds from [bunfig.toml](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage). [Bun install](https://bun.com/docs/pm/cli/install#minimum-release-age) accepts an explicit config file and working directory.
 Same cause: The earlier Next.js fix `b1ce4d884` helped by skipping the scaffold's install. The search of `setup.sh`, `setup.py`, `.hooks` and `new_project.py` found three web scaffold commands. The same setting covers Vite, Next.js and OpenNext.
-Single source: `.hooks/tool_setup.py` owns `RELEASE_AGE_SECONDS`. The scaffold and the generated project use this floor. A stricter global Bun value carries forward through the same project config.
+Single source: `.hooks/tool_setup.py` owns `RELEASE_AGE_SECONDS`. The scaffold and the generated project use this value. It also supplies the existing Hard Eng freshness cutoff.
 
 ## Decisions + authorization
 
@@ -29,10 +29,12 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous implementation, test-first commits and a PR to `develop` for issue #1353 are authorized in the task brief.
 
+Review declined: new_project.py:149 Preserve the caller's stricter global release age in the generated project :: The task requires each install to use `RELEASE_AGE_SECONDS` and the new project to keep that setting. The same cutoff also keeps the project compatible with the existing Hard Eng freshness report and repair commands.
+
 ## Acceptance + steps
 
 - [x] Regression: Each web scaffold starts with Bun's minimum release age in effect. → `tests/test_new_project.py::test_web_scaffold_reads_the_release_age_before_installing` checks the pinned CLI install and what `new_project.py` passes to its Bun child.
-- [x] Each new web project keeps the minimum release age in `bunfig.toml`. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` reads the generated config. `tests/test_new_project.py::test_web_project_keeps_stricter_bun_release_age` proves the default floor and stricter values. `tests/test_new_project.py::test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold` verifies that Git commits it with a matching ignore rule.
+- [x] Each new web project keeps the minimum release age in `bunfig.toml`. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` reads the generated config. `tests/test_new_project.py::test_web_project_keeps_the_hard_eng_age_with_a_global_bun_setting` checks agreement with the Hard Eng cutoff. `tests/test_new_project.py::test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold` verifies that Git commits it with a matching ignore rule.
 - [x] OpenNext completes setup with the release-age config. → `tests/test_new_project.py::test_new_web_project_keeps_the_release_age` covers config persistence, and OpenNext completes `setup.sh --new opennext` from the local source. Check npm first and record whether the original Babel gap still exists.
 
 ## Baseline + execution
@@ -43,7 +45,7 @@ Execution: One builder. Commit each failing test before the shared fix. Run inde
 
 ## Risks + recovery
 
-Scaffold tools can reject files in the destination. Resolve Bun from the project and install each pinned CLI in a temporary workspace. Launch the CLI from the project directory and give OpenNext's nested Bun installs an explicit config. Revert the branch commits if project creation regresses.
+Scaffold tools can reject files in the destination. Run the project's Bun launcher from the project directory and tell Bun to install each pinned CLI in a temporary workspace. Give OpenNext's nested installs an explicit config. Revert the branch commits if project creation regresses.
 
 ## ux_reference
 
@@ -52,7 +54,7 @@ N/A — dependency resolution has no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: Both new tests failed before the fix on all three web stacks. The review regressions also failed before their fixes. The focused suite passed 35 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for both the pinned CLI install and its child install. The generated and native Bun settings agreed on 11 age inputs. A project-only Bun shim also passed live Vite scaffolding. Ruff format, lint and complexity checks passed.
+Evidence: Both new tests failed before the fix on all three web stacks. The review regressions also failed before their fixes. The focused suite passed 33 tests. With a local registry fixture, Bun reproduced the missing dependency without the age and chose the older version for both the pinned CLI install and its child install. A real Bun launch from the project inherited the launcher's registry and installed into a different working directory with the release age intact. Ruff lint and focused types passed.
 E2E: Passed — Local OpenNext setup exited successfully with an npm launcher setting. Git tracked `bunfig.toml` with the configured age of 172800 seconds. The temporary project was removed. Live Vite and Next.js scaffolds also generated the config.
 Real service: Passed — npm and GitHub: OpenNext setup fetched its template and resolved dependencies with Bun. npm already served `@babel/helpers` 7.29.20, so the missing-release case was checked with the local registry fixture.
 AI calls: N/A — the scaffold change does not call AI services.
