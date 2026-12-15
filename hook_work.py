@@ -608,9 +608,11 @@ def outcome_of(code: int, stdout: str, stderr: str) -> str:
     except ValueError:
         said = None
     blocked = isinstance(said, dict) and said.get("decision") == "block"
+    hook = said.get("hookSpecificOutput") if isinstance(said, dict) else None
+    denied = isinstance(hook, dict) and hook.get("permissionDecision") == "deny"
     if CRASH in stderr or CRASH in stdout:
         return f"{code} crash"
-    return f"{code} block" if blocked else str(code)
+    return f"{code} block" if blocked else f"{code} deny" if denied else str(code)
 
 
 class Clone(NamedTuple):
