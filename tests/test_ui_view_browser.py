@@ -537,6 +537,7 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "<div role=menuitem tabindex=0>Filters</div>",
         "<div role=option tabindex=0>Filters</div>",
         "<div role=spinbutton tabindex=0>Filters</div>",
+        "<label><input type=checkbox style='position:absolute;clip-path:inset(100%);width:1px;height:1px'>Filters</label>",
     ],
     ids=[
         "disclosure",
@@ -546,6 +547,7 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
         "menu-item",
         "listbox-option",
         "spinbutton",
+        "implicit-label",
     ],
 )
 def test_a_covered_control_still_counts_for_comparison(
@@ -639,6 +641,28 @@ def test_a_scrollport_must_be_able_to_clear_the_whole_line(
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
 
 
+def test_a_clipped_scrollport_needs_room_above_the_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        800,
+        style="html{overflow:hidden}.clip{height:70px;margin-top:30px;overflow:hidden}.pane{height:100px;overflow:auto;margin-top:-30px}.pane::after{content:'';display:block;height:240px}",
+    ).replace(
+        "<p>Recent activity</p>",
+        "<div class=clip><div class=pane><div style='height:56px'></div><span>Recent activity</span></div></div>",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+
+
+def test_propagated_body_overflow_keeps_the_last_line_covered(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        886, height=960, style="body{height:100vh;overflow-x:hidden}p{line-height:18px}"
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+
+
 @pytest.mark.parametrize(
     "style",
     [
@@ -678,6 +702,7 @@ def test_generated_content_can_keep_text_covered(
         'p{width:600px}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;width:120px;margin-inline:auto;height:24px;background:#fff}',
         'p{position:relative;overflow-x:clip}p::after{content:"More";position:absolute;top:100%;left:100%;width:80px;height:30px}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(24px 0 0)}',
+        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
         'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
     ],
     ids=[
@@ -689,6 +714,7 @@ def test_generated_content_can_keep_text_covered(
         "centred-paint",
         "clipped-generated-label",
         "own-painted-clip",
+        "collapsed-painted-clip",
         "own-note-clip",
     ],
 )
@@ -798,6 +824,20 @@ def test_a_transparent_bar_can_cover_text_with_click_through_paint(
     ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     findings = found(measure_page_text(tmp_path, site, browser, page), "covered-text")
     assert "Recent activity" in {item["at"] for item in findings}
+
+
+def test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style=".bar{background:none}.backdrop{position:absolute;inset:0;background:#fff}.bar button{position:relative;width:100%;height:60px}",
+    ).replace(
+        "<span>Menu</span>", "<div class=backdrop></div><button>Checkout</button>"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    labels = {item["at"] for item in found(record, "covered-text")}
+    assert "Recent activity" not in labels
 
 
 @pytest.mark.parametrize("layout", ["distributed", "padded", "calculated-gap"])
