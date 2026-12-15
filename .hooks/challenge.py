@@ -26,7 +26,6 @@ from plans import default_branch_point
 from process_group import run_in_group
 
 TIMEOUT_SECONDS = 1800
-JOIN_COVER = "join:"
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
 TASK = (
     "Adversarially review the change on this branch: `git diff {point} {revision}`. "
@@ -468,6 +467,8 @@ def earlier_reviews(
     root: Path, revision: str, common: Path | None = None, *, join: str = ""
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
+    from challenge_tree import JOIN_COVER
+
     common = common or common_dir(root)
     found: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
@@ -580,7 +581,6 @@ def prompt_for(
     common: Path | None = None,
     branch: str | None = None,
 ) -> str:
-    """The review prompt with the prepared bundle, earlier reviews, and plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
     from challenge_bundle import (
         closing_scope,
         history_block,
@@ -588,11 +588,12 @@ def prompt_for(
         open_bundle,
         open_head,
     )
-    from ship_record import join_review_tree
+    from challenge_tree import review_cover, review_tree
 
-    tree = join_review_tree(root, revision, branch or point)
+    branch = branch or review_cover(root, revision, point)
+    tree = review_tree(branch)
     reviews = earlier_reviews(
-        root, revision, common, join=JOIN_COVER + tree if tree else ""
+        root, revision, common, join=branch if tree and branch else ""
     )
     point = tree or point
     texts = changed_plan_texts(root, tree or branch or point, revision)
@@ -713,11 +714,15 @@ def covered_point(
     revision: str | None = None,
     common: Path | None = None,
 ) -> tuple[str | None, str | None]:
-    """The commit `base` names and the branch point that reviews up to it cover; None covers when no completed review reaches it."""
+    from challenge_tree import review_cover, review_tree
+
     point = default_branch_point(root)
+    cover = review_cover(root, revision, point) if revision else point
     if base is None:
         if point is None:
             return None, None
+        if tree := review_tree(cover):
+            return tree, cover
         from challenge_carry import clean_start
 
         return clean_start(root, point, revision, common)
@@ -726,14 +731,14 @@ def covered_point(
     except subprocess.CalledProcessError:
         return None, None
     if point is None or start == point:
-        return start, start
+        return start, cover or start
     path = store(root, start).with_suffix(".json")
     if not path.is_file():
         return start, None
     earlier = json.loads(path.read_text())
     complete = not earlier["outcome"].startswith("not done")
-    covers = complete and earlier.get("covers") == point
-    return start, (point if covers and not earlier.get("once") else None)
+    covers = complete and earlier.get("covers") == cover
+    return start, (cover if covers and not earlier.get("once") else None)
 
 
 def unavailable(outcome: str, reviewer: str) -> bool:
@@ -789,13 +794,6 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     return code
 
 
-def review_cover(root: Path, revision: str, point: str | None) -> str | None:
-    from ship_record import join_review_tree
-
-    tree = join_review_tree(root, revision, point)
-    return JOIN_COVER + tree if tree else point
-
-
 def save(
     root: Path,
     reviewed: tuple[str, str | None],
@@ -805,23 +803,21 @@ def save(
     via: str = "",
     common: Path | None = None,
 ) -> int:
-    """Store the review of a revision, keep an earlier completed one over a run that was not done, and say what to do with findings."""
+    from challenge_bundle import closing_scope
+    from challenge_tree import JOIN_COVER, review_cover, review_tree, tree_field
+
     revision, covers = reviewed
-    covers = review_cover(root, revision, covers)
     outcome, output = result
     done = not outcome.startswith("not done")
-    from challenge_bundle import closing_scope
-
     common = common or common_dir(root)
-    join = covers if covers and covers.startswith(JOIN_COVER) else ""
+    tree = review_tree(covers)
+    join = JOIN_COVER + tree if tree else ""
     reviews = earlier_reviews(root, revision, common, join=join) if done else []
     closing = closing_scope(root, reviews, revision)
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
-    from challenge_tree import tree_field
-
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())
         earlier = record["outcome"]
@@ -848,9 +844,7 @@ def save(
     if fresh:
         record["fresh"] = fresh
         size = size_verdict(
-            root,
-            revision=revision if join else None,
-            tree=join.removeprefix(JOIN_COVER) or None,
+            root, revision=revision if tree else None, tree=tree or None
         )
         if not size[0]:
             record["once"] = "yes"
@@ -938,6 +932,7 @@ def checked_review(
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
     from challenge_carry import carried
+    from challenge_tree import JOIN_COVER
     from ship_record import join_review_tree
 
     branch_start = default_branch_point(root) if point is None else point
