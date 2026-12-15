@@ -20,6 +20,7 @@ class View(NamedTuple):
     window: list[int]
     items: dict[tuple[str, int], tuple[Box, str, str | None]]
     counts: Counter[str]
+    bar_texts: set[tuple[str, int]]
 
 
 def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
@@ -43,6 +44,18 @@ def comparable_findings(
     return [item for item in findings if item.get("rule") != "covered-text"]
 
 
+def cover_rule_recovery(
+    base: Mapping[str, object],
+    head: Mapping[str, object],
+    findings: Sequence[Mapping[str, object]],
+) -> str:
+    if not same_cover_rule(base, head) and any(
+        item.get("rule") == "covered-text" for item in findings
+    ):
+        return COVER_RULE_UPGRADE
+    return ""
+
+
 def view_of(record: Mapping[str, object] | None) -> View | None:
     """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, None when the test cannot reach it)."""
     view = _view_data(record)
@@ -60,6 +73,11 @@ def view_of(record: Mapping[str, object] | None) -> View | None:
             for row in rows
         },
         Counter(str(row[0]) for row in rows),
+        {
+            (str(row[0]), cast(int, row[1]))
+            for row in rows
+            if len(row) > 8 and row[8] is True
+        },
     )
 
 
@@ -122,15 +140,7 @@ def worse_lines(
     if old is None or new is None or old.items == new.items:
         return []
     shown = view_of(mock)
-    text_covers = (
-        {
-            item.get("at")
-            for item in cast(list[dict[str, object]], head.get("findings") or [])
-            if item.get("rule") == "covered-text"
-        }
-        if shown is not None and not same_cover_rule(mock, head)
-        else set()
-    )
+    same_mock_rule = same_cover_rule(mock, head)
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
     lines: list[str] = []
     for key in new.items:
@@ -142,7 +152,7 @@ def worse_lines(
             for kind, text in _worse(old, new, key)
             if not (
                 _shown_in(shown, key, count, kind)
-                and (kind != "covered" or key[0] not in text_covers)
+                and (kind != "covered" or same_mock_rule or key not in new.bar_texts)
             )
         ]
     return lines
@@ -255,10 +265,8 @@ def old_finder(
         if found is None:
             return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
         missing = unrecorded(record, found)
-        if not same_cover_rule(found, record) and any(
-            item.get("rule") == "covered-text" for item in missing
-        ):
-            return f"The base capture uses a different cover rule. {COVER_RULE_UPGRADE}"
+        if recovery := cover_rule_recovery(found, record, missing):
+            return f"The base capture uses a different cover rule. {recovery}"
         return fix if missing else None
 
     return new_findings
