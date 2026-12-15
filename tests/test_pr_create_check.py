@@ -429,6 +429,25 @@ def test_this_repository_is_found_from_an_ssh_or_https_origin(
     assert not pr_create_check._this_repository(tmp_path, "owner/other")
 
 
+def test_a_named_pr_edit_accepts_the_session_repository_match(
+    bodies: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+
+    session = bodies / "session"
+    session.mkdir()
+
+    def match(root: Path, named: str) -> bool:
+        return root == session and named == "owner/project"
+
+    monkeypatch.setattr(pr_create_check, "_this_repository", match)
+    command = "gh pr edit 12 --repo owner/project --body-file failing.md"
+    problem = pr_create_check.pr_write_problem(
+        command, str(bodies), bodies, session=session
+    )
+    assert problem is not None and LABEL in problem
+
+
 @pytest.fixture
 def branch_on_develop(repository: Path) -> Path:
     policy = {**default_policy(), "base": "develop"}
@@ -533,8 +552,70 @@ def test_a_pr_from_a_named_head_is_measured_from_that_branch(
     assert tool is not None and "301 files" in tool
 
 
+@pytest.mark.parametrize("session_base", ["develop", "main"])
+def test_a_sibling_pr_checks_both_shipping_bases(
+    branch_on_develop: Path, session_base: str
+) -> None:
+    import pr_create_check
+
+    root = branch_on_develop
+    sibling = root.with_name("old-base")
+    git(root, "worktree", "add", "-qb", "old-policy", str(sibling))
+    sibling_base = "main" if session_base == "develop" else "develop"
+    for checkout, base in ((root, session_base), (sibling, sibling_base)):
+        policy = {**default_policy(), "base": base}
+        (checkout / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    (sibling / "body.md").write_text(PASSING)
+    for head in ("--head feature ", ""):
+        command = f"gh pr create --base main {head}--body-file body.md"
+        problem = pr_create_check.pr_write_problem(
+            command, str(sibling), sibling, session=root
+        )
+        assert problem is not None and "--base develop" in problem
+
+
 def _no_block_problem(*_arguments: object) -> None:
     return None
+
+
+def test_two_worktrees_with_the_same_shipping_base_compare_a_pr_once(
+    branch_on_develop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    import shipping
+
+    root = branch_on_develop
+    sibling = root.with_name("same-policy")
+    git(root, "worktree", "add", "-qb", "same-policy", str(sibling))
+    git(root, "update-ref", "refs/remotes/origin/nearby", "refs/remotes/origin/develop")
+    (sibling / "body.md").write_text(PASSING)
+    diffs: list[str] = []
+    policies: list[Path] = []
+    lines, read = pr_create_check._lines, shipping.kept_text
+
+    def git_lines(
+        cwd: str, *arguments: str, env: dict[str, str] | None = None
+    ) -> list[str] | None:
+        if arguments[0] == "diff":
+            diffs.append(arguments[-1])
+        return lines(cwd, *arguments, env=env)
+
+    def read_policy(path: Path) -> str:
+        policies.append(path.parent)
+        return read(path)
+
+    monkeypatch.setattr(pr_create_check, "_lines", git_lines)
+    monkeypatch.setattr(shipping, "kept_text", read_policy)
+    command = "gh pr create --base nearby --body-file body.md"
+    assert (
+        pr_create_check.pr_write_problem(command, str(sibling), sibling, session=root)
+        is None
+    )
+    assert set(policies) == {root, sibling}
+    assert diffs == [
+        "refs/remotes/origin/nearby...HEAD",
+        "refs/remotes/origin/develop...HEAD",
+    ]
 
 
 def _screen_change(
@@ -574,6 +655,34 @@ def test_the_create_hook_refuses_a_screen_change_without_pictures(
     (folder / "body.md").write_text(_VALID)
     edit = "gh pr edit 12 --body-file body.md"
     assert pr_create_check.pr_write_problem(edit, str(folder), root) is not None
+
+
+def test_a_sibling_screen_create_loads_its_policy_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    import shipping
+    from test_pr_text import _VALID
+
+    root, folder = _screen_change(tmp_path, monkeypatch)
+    session = tmp_path / "session"
+    git(root, "worktree", "add", "-qb", "session", str(session), "main")
+    pair = "Before: ![before](before.png)\n\nAfter: ![after](after.png)\n"
+    (folder / "body.md").write_text(_VALID + pair)
+    checked: list[Path] = []
+    read_text = shipping.kept_text
+
+    def read(path: Path) -> str:
+        checked.append(path.parent)
+        return read_text(path)
+
+    monkeypatch.setattr(shipping, "kept_text", read)
+    command = "gh pr create --body-file body.md --attach before.png --attach after.png"
+    assert (
+        pr_create_check.pr_write_problem(command, str(folder), root, session=session)
+        is None
+    )
+    assert checked.count(root) == 1
 
 
 def test_a_create_command_counts_a_local_picture_only_with_attach(

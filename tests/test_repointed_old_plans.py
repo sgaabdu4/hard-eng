@@ -385,6 +385,30 @@ def test_pr_text_local_body_file_excludes_repointed_historical_complete_plan_and
     assert "UI appearance: unchanged" in capsys.readouterr().err
 
 
+def test_a_sibling_pr_checks_the_shipping_base_as_well_as_its_explicit_base(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    old, repointed, _ = _historical_ui_plans(completed_plan)
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.tsx").write_text("export const App = () => <p>Old</p>;\n")
+    previous = commit(root, "Earlier shipping tip")
+    (root / NAME).parent.mkdir(parents=True)
+    (root / NAME).write_text(old)
+    explicit = commit(root, "Completed plan on local main")
+    git(root, "branch", "-f", "main", explicit)
+    git(root, "update-ref", "refs/remotes/origin/main", previous)
+    sibling = tmp_path / "sibling"
+    git(root, "worktree", "add", "-qb", "sibling", str(sibling))
+    (sibling / "src/App.tsx").write_text("export const App = () => <p>New</p>;\n")
+    (sibling / NAME).write_text(repointed)
+
+    problems = pr_text.local_body_problems(
+        sibling, _pr_body_with_look(), "main", None, guarded=True
+    )
+    assert any("ux_reference says N/A" in problem for problem in problems)
+
+
 def test_pr_text_remote_strict_guards_catch_edited_added_non_complete_missing_base_and_no_active_plan(
     tmp_path: Path,
     completed_plan: str,

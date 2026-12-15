@@ -215,45 +215,97 @@ def _option_values(words: list[str], option: str) -> list[str]:
     ]
 
 
-def _git(root: Path, *arguments: str) -> str:
+def _git(root: Path, *arguments: str, env: dict[str, str] | None = None) -> str:
+    command = ("git", *arguments)
+    protected_diff = env is not None and arguments[0] == "diff"
+    if env is not None:
+        from project_files import GIT_LISTING
+        from worktree_guard import guarded_diff_command
+
+        command = (
+            (*guarded_diff_command(), *arguments[1:])
+            if protected_diff
+            else (*GIT_LISTING, *arguments)
+        )
     done = subprocess.run(
-        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+        command,
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        errors="surrogateescape" if env is not None else None,
     )
+    if protected_diff and done.returncode:
+        raise ValueError(done.stderr.strip() or "Git could not compare the checkout")
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def _base(root: Path) -> str | None:
+def _base(root: Path, env: dict[str, str] | None = None) -> str | None:
     from plans import release_references
 
-    remotes = set(_git(root, "remote").split())
+    remotes = set(_git(root, "remote", env=env).split())
     return next(
         (
             ref
             for ref in release_references(root)
             if (not remotes or ref.partition("/")[0] in remotes)
-            and _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
+            and _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", env=env)
         ),
         None,
     )
 
 
-def _checkout_problem(root: Path, base: str) -> str | None:
+def _checkout_problem(
+    root: Path,
+    base: str,
+    env: dict[str, str] | None = None,
+    *,
+    allow_plan_edits: bool = True,
+    include_untracked: bool = True,
+) -> str | None:
     """The checkout must hold no commit that the base lacks, no tracked edit and no untracked code file, except in plan files, where the `Live data:` line is written."""
     from plans import is_plan_path
 
-    point = _git(root, "merge-base", base, "HEAD")
+    point = base if base == "HEAD" else _git(root, "merge-base", base, "HEAD", env=env)
     if not point:
         return f"the checkout shares no history with {base}"
-    untracked = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    untracked = (
+        _git(root, "ls-files", "-z", "--others", "--exclude-standard", env=env)
+        if include_untracked
+        else ""
+    )
+    try:
+        if env is not None:
+            from worktree_guard import guarded_diff_env
+
+            diff_env = guarded_diff_env(root)
+        else:
+            diff_env = None
+        modules = _submodule_modes(root, env) if env is not None else {}
+        output = (
+            ("--numstat", "--no-renames") if diff_env is not None else ("--name-only",)
+        )
+        tracked = _git(root, "diff", "-z", *output, point, env=diff_env)
+        if base == "HEAD" and not (tracked or untracked):
+            tracked = _git(root, "diff", "--cached", "-z", *output, point, env=diff_env)
+        if diff_env is not None:
+            tracked = "\0".join(
+                entry.split("\t", 2)[-1] for entry in tracked.split("\0")
+            )
+    except (OSError, ValueError) as error:
+        return f"the checkout could not be compared ({error})"
     changed = [
         name
-        for name in _git(root, "diff", "-z", "--name-only", point).split("\0")
+        for name in tracked.split("\0")
         + [
             name
             for name in untracked.split("\0")
-            if PurePosixPath(name).suffix in CODE_SUFFIXES
+            if not allow_plan_edits or PurePosixPath(name).suffix in CODE_SUFFIXES
         ]
-        if name and not is_plan_path(Path(name))
+        if name
+        and modules.get(name) != "all"
+        and (not allow_plan_edits or not is_plan_path(Path(name)))
     ]
     if changed:
         return (
@@ -262,11 +314,61 @@ def _checkout_problem(root: Path, base: str) -> str | None:
             f"untracked files stay after `git switch`). Then run from {base} itself (`git switch --detach {base}`): "
             "after a squash or rebase merge, the branch's own commits still count as unmerged"
         )
-    if _git(root, "rev-parse", base) != point:
+    if base != "HEAD" and _git(root, "rev-parse", base, env=env) != point:
         return (
             f"the checkout is behind {base}, so a script may run as an older version: pull first "
             f"(`git pull`, or `git switch --detach {base}`)"
         )
+    try:
+        return (
+            _submodule_checkout_problem(root, env, modules) if env is not None else None
+        )
+    except (OSError, ValueError) as error:
+        return f"the checkout could not be compared ({error})"
+
+
+def _submodule_modes(root: Path, env: dict[str, str]) -> dict[str, str]:
+    from submodules import submodule_names
+
+    gitlinks = [
+        record.partition("\t")[2]
+        for record in _git(root, "ls-files", "--stage", "-z", env=env).split("\0")
+        if record.startswith("160000 ")
+    ]
+    if not gitlinks:
+        return {}
+    names = submodule_names(root, env) if (root / ".gitmodules").is_file() else {}
+    default = _git(root, "config", "--get", "diff.ignoreSubmodules", env=env)
+    modes: dict[str, str] = {}
+    for name in gitlinks:
+        key = f"submodule.{names.get(name, name)}.ignore"
+        modes[name] = (
+            _git(root, "config", "--get", key, env=env)
+            or _git(root, "config", "--file", ".gitmodules", "--get", key, env=env)
+            or default
+        )
+    return modes
+
+
+def _submodule_checkout_problem(
+    root: Path, env: dict[str, str], modes: dict[str, str]
+) -> str | None:
+    for name, ignore in modes.items():
+        nested = root / name
+        if not (nested / ".git").exists():
+            continue
+        if not nested.resolve().is_relative_to(root.resolve()):
+            return f"submodule {name} resolves outside the checkout"
+        if ignore in ("dirty", "all"):
+            continue
+        if problem := _checkout_problem(
+            nested,
+            "HEAD",
+            env,
+            allow_plan_edits=False,
+            include_untracked=ignore != "untracked",
+        ):
+            return f"in submodule {name}, {problem}"
     return None
 
 
@@ -617,16 +719,22 @@ def _loads(words: list[str]) -> bool:
 
 
 def _plan_problem(text: str, cwd: Path, runs: list[list[str]]) -> str | None:
+    from command_guard import sibling_context
     from production_scan import lowered, production_tokens
 
-    top = _git(cwd, "rev-parse", "--show-toplevel")
+    env = None
+    if sibling_context(str(cwd)) is not None:
+        from worktree_guard import guarded_git_env
+
+        env = guarded_git_env()
+    top = _git(cwd, "rev-parse", "--show-toplevel", env=env)
     if not top:
         return "it runs outside any checkout"
     root = Path(top)
-    base = _base(root)
+    base = _base(root, env)
     if base is None:
         return "no base branch ref is found (with a remote, only its refs count: run `git fetch`)"
-    if problem := _checkout_problem(root, base):
+    if problem := _checkout_problem(root, base, env):
         return problem
     usable, other = _plan_items(root)
     places = (os.path.realpath(root).lower(), os.path.realpath(cwd).lower())
@@ -649,7 +757,7 @@ def _plan_problem(text: str, cwd: Path, runs: list[list[str]]) -> str | None:
             item
             for item in named
             if "/" in item
-            and not _git(root, "rev-parse", "-q", "--verify", f"{base}:{item}")
+            and not _git(root, "rev-parse", "-q", "--verify", f"{base}:{item}", env=env)
         ),
         None,
     ):
