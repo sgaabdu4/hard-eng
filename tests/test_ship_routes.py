@@ -863,8 +863,9 @@ def test_pre_push_reviews_a_join_that_restores_a_complete_plan(
         )
 
 
+@pytest.mark.parametrize("cached", [False, True])
 def test_small_complete_push_uses_no_extra_git_starts(
-    tmp_path: Path, completed_plan: str
+    tmp_path: Path, completed_plan: str, cached: bool
 ) -> None:
     root = project(tmp_path, base="develop")
     app = root / "app.py"
@@ -877,10 +878,12 @@ def test_small_complete_push_uses_no_extra_git_starts(
     app.write_text("value = 2\n")
     (root / "PLAN.md").write_text(completed_plan)
     revision = commit(root, "small change with a Complete plan")
+    if cached:
+        record_challenge(root, revision, point)
     policy = default_policy()
     policy["base"] = "develop"
     with counted_git() as starts:
         push_text.enforce_push_challenge(
             root, revision, "refs/heads/feature", policy, point
         )
-    assert len(starts) <= 4, starts
+    assert len(starts) <= (1 if cached else 4), starts
