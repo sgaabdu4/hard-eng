@@ -9,6 +9,7 @@ import challenge_host
 import push_text
 import pytest
 from conftest import commit, default_policy, fake_cli, git, record_challenge
+from test_challenge_host import ASKER, CODEX, session, token_in
 from test_gate_speed import counted_git
 from test_push_check import project
 from test_ship_routes import edited_join as edited_join
@@ -214,3 +215,24 @@ def test_a_local_review_can_read_a_binary_conflict(
     assert "Conflict resolutions for image.png" in prompt
     assert "Binary files /dev/null and b/image.png differ" in prompt
     assert "\0" not in prompt
+
+
+def test_a_cut_conflict_resolution_requires_acknowledgment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n" * 2000)
+    commit(root, "keep the large conflict file")
+    with (root / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(root, None, None) == 1
+    token = token_in(capsys.readouterr().out)
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(root, token) == 0
+    prompt = capsys.readouterr().out
+    assert "Conflict resolutions for app.py" in prompt
+    with pytest.raises(ValueError, match="the diff was cut"):
+        challenge_host.answer(root, token, "VERDICT: clean")
+    assert (
+        challenge_host.answer(root, token, f"{challenge.CUT_READ}\nVERDICT: clean") == 0
+    )
