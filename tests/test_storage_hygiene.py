@@ -1,6 +1,7 @@
 """Tests for O(1) shared tool storage, daily uvx cutoff, Dart cache isolation and tidy cache pruning."""
 
 import fcntl
+import importlib.util
 import json
 import os
 import shutil
@@ -97,13 +98,19 @@ def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.parametrize(
-    ("settings", "writable", "uses_shared_cache"),
+    ("settings", "writable", "network_disabled", "uses_shared_cache"),
     [
-        ({"CODEX_SANDBOX": "seatbelt"}, False, True),
-        ({"CODEX_SANDBOX": "seatbelt"}, True, False),
-        ({"CODEX_SANDBOX": "seatbelt", "UV_CACHE_DIR": "chosen-cache"}, False, False),
-        ({"CODEX_SANDBOX": "seatbelt", "CI": "true"}, False, False),
-        ({}, False, False),
+        ({"CODEX_SANDBOX": "seatbelt"}, False, True, True),
+        ({"CODEX_SANDBOX": "seatbelt"}, False, False, True),
+        ({"CODEX_SANDBOX": "seatbelt"}, True, True, False),
+        (
+            {"CODEX_SANDBOX": "seatbelt", "UV_CACHE_DIR": "chosen-cache"},
+            False,
+            True,
+            False,
+        ),
+        ({"CODEX_SANDBOX": "seatbelt", "CI": "true"}, False, True, False),
+        ({}, False, False, False),
     ],
 )
 def test_check_selects_a_writable_uv_cache_for_codex(
@@ -111,6 +118,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     monkeypatch: pytest.MonkeyPatch,
     settings: dict[str, str],
     writable: bool,
+    network_disabled: bool,
     uses_shared_cache: bool,
 ) -> None:
     monkeypatch.setattr(os, "environ", os.environ.copy())
@@ -121,8 +129,12 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     (archive / artifact).parent.mkdir(parents=True)
     (archive / artifact).write_text("cached package")
     monkeypatch.delenv("CODEX_SANDBOX", raising=False)
+    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
+    if network_disabled:
+        monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
+    launched: list[str] = []
 
     def cache_dir(_command: list[str], **_options: object) -> str:
         return str(normal)
@@ -130,11 +142,20 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     def can_write(_path: Path, _mode: int) -> bool:
         return writable
 
+    def missing_yaml(_name: str) -> None:
+        return None
+
+    def record_bootstrap(_program: str, command: list[str]) -> None:
+        launched.extend(command)
+
     monkeypatch.setattr(subprocess, "check_output", cache_dir)
     monkeypatch.setattr(os, "access", can_write)
+    monkeypatch.setattr(importlib.util, "find_spec", missing_yaml)
+    monkeypatch.setattr(os, "execvp", record_bootstrap)
 
     tool_setup.ensure_python_runtime()
 
+    assert ("--offline" in launched) == (uses_shared_cache and network_disabled)
     selected = os.environ.get("UV_CACHE_DIR")
     if uses_shared_cache:
         assert selected is not None
