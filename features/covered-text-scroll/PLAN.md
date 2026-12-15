@@ -55,6 +55,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Check the whole line when its own box scrolls, and preserve covers from standalone controls in semantic footers. Use `tests/test_ui_view_browser.py::test_a_scrollport_must_be_able_to_clear_the_whole_line` and `tests/test_ui_view_browser.py::test_a_transparent_positioning_wrapper_keeps_its_button_cover`.
 - [x] Require enough visible room above the bar, keep the last line's full bounds for page scrolling, and distinguish a bar backdrop from a sole control. Use `tests/test_ui_view_browser.py::test_a_clipped_scrollport_needs_room_above_the_bar`, `tests/test_ui_view_browser.py::test_propagated_body_overflow_keeps_the_last_line_covered` and `tests/test_ui_view_browser.py::test_scrolling_can_clear_a_bar_with_a_backdrop_and_one_control`.
 - [x] Preserve the backdrop bounds for raised and translucent footer paint. Use `tests/test_ui_view_browser.py::test_a_small_badge_does_not_turn_a_standalone_button_into_a_bar`, `tests/test_ui_view_browser.py::test_a_raised_tray_can_clear_text_beside_a_compact_footer` and `tests/test_ui_view_browser.py::test_the_same_translucent_fill_can_extend_a_bar_cover`.
+- [x] Keep detached surfaces outside the footer exception and account for clips on the visible scrollport and paint. Use `tests/test_ui_view_browser.py::test_a_detached_toast_keeps_its_cover_next_to_a_footer`, `tests/test_ui_view_browser.py::test_a_scrollport_own_clip_limits_clearance` and `tests/test_ui_view_browser.py::test_half_clipped_raised_paint_can_keep_text_covered`.
 
 ## Baseline + execution
 
@@ -86,7 +87,7 @@ Evidence: Four real-browser cases failed on the original code and passed with th
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.
-Retro: `tests/test_ui_view_browser.py` now checks transient and permanent covers, including independent scrolling boxes. `tests/test_ui_regress.py` catches mixed cover rules and head captures with a shared mock image. The plan and format checks caught field and test formatting, including the required delivery target.
+Retro: `tests/test_ui_view_browser.py` now checks transient and permanent covers, including independent scrolling boxes. `tests/test_ui_regress.py` catches mixed cover rules and head captures with a shared mock image. The test layout fixtures moved to `tests/view_pages.py` after the file-length check. The plan and format checks caught field and test formatting, including the required delivery target.
 
 Delivery target: PR
 Delivery: Pending — push and CI proof belong to the PR handoff.

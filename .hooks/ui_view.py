@@ -56,9 +56,8 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
   if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
   const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
-  const overflow = /^(absolute|fixed)$/.test(style.position) ? scroller.offsetParent : scroller.parentElement;
   const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
-    { top, bottom: top + scroller.clientHeight }, scroller.parentElement, document.body, overflow);
+    { top, bottom: top + scroller.clientHeight }, scroller, document.body);
   const visibleEdge = Math.min(edge, port.bottom), distance = mark.bottom - visibleEdge;
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
   if (visibleEdge - Math.max(0, port.top) < mark.height || Math.min(remaining, travel) < distance) return false;
@@ -98,6 +97,18 @@ const previousFlowBox = (el, parent) => {
 const flowChildren = (el) => [...el.children].flatMap((n) => getComputedStyle(n).display === "contents" ? flowChildren(n) : [n]);
 const flexOrder = (parent) => flowChildren(parent).filter(inFlowBox)
   .sort((a, b) => +getComputedStyle(a).order - +getComputedStyle(b).order);
+const adjoiningMargin = (previous, following) => {
+  let positive = Math.max(0, following), negative = Math.min(0, following);
+  for (let n = previous; n;) {
+    const s = getComputedStyle(n), margin = parseFloat(s.marginBottom) || 0;
+    positive = Math.max(positive, margin);
+    negative = Math.min(negative, margin);
+    if (s.display !== "block" || s.overflowY !== "visible" || parseFloat(s.paddingBottom)
+      || parseFloat(s.borderBottomWidth) || parseFloat(s.minHeight) || n.computedStyleMap().get("height")?.value !== "auto") break;
+    n = flowChildren(n).findLast(inFlowBox);
+  }
+  return positive + negative;
+};
 const columnGap = (el, gap) => {
   if (gap.endsWith("px")) return parseFloat(gap);
   const calculated = /^calc\(([-.\d]+)% ([+-]) ([.\d]+)px\)$/.exec(gap);
@@ -143,20 +154,18 @@ const stickyTravel = memo((bar) => {
     || !matrix) return 0;
   const barStyle = getComputedStyle(bar);
   const before = parseFloat(siblingStyle.marginBottom) || 0, after = parseFloat(barStyle.marginTop) || 0;
-  const margins = column ? before + after : Math.max(0, before, after) + Math.min(0, before, after);
+  const margins = column ? before + after : adjoiningMargin(previous, after);
   const gap = column ? columnGap(holder, parent.rowGap) : 0;
   const previousBottom = previous.getBoundingClientRect().bottom - matrix.y - parseFloat(shiftY);
   let flowTop = previousBottom + margins + gap;
-  if (column && items.at(-1) === bar && /^space-(between|around|evenly)$/.test(parent.justifyContent)) {
+  if (column && /^space-(between|around|evenly)$/.test(parent.justifyContent)) {
     const contentHeight = holder.clientHeight - parseFloat(parent.paddingTop) - parseFloat(parent.paddingBottom);
     const occupied = items.reduce((sum, item) => {
       const s = getComputedStyle(item);
       return sum + item.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
     }, gap * (items.length - 1));
-    const spaces = { "space-between": Infinity, "space-around": items.length * 2, "space-evenly": items.length + 1 };
-    const trailing = Math.max(0, contentHeight - occupied) / spaces[parent.justifyContent];
-    const end = holder.getBoundingClientRect().top + holder.clientTop + holder.clientHeight - parseFloat(parent.paddingBottom);
-    flowTop = Math.max(flowTop, end - trailing - bar.offsetHeight - parseFloat(barStyle.marginBottom));
+    const spaces = { "space-between": items.length - 1, "space-around": items.length, "space-evenly": items.length + 1 };
+    flowTop += Math.max(0, contentHeight - occupied) / spaces[parent.justifyContent];
   }
   return Math.max(0, flowTop - bar.getBoundingClientRect().top);
 });
@@ -171,7 +180,8 @@ const pointIn = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r
 const coveringPaint = (n, s) => n.matches("img,video,canvas,svg") || painted(n, s) || rgb(s.backgroundColor)[3] >= 0.99;
 const visibleFill = (n, s) => n.matches("img,video,canvas,svg") || s.backgroundImage !== "none" || opaque(s.backgroundColor);
 const generatedParts = (el) => ["::before", "::after"].map((part) => getComputedStyle(el, part))
-  .filter((s) => s.display !== "none" && s.visibility === "visible" && +s.opacity > 0 && s.content !== "none" && s.content !== "normal");
+  .filter((s) => s.display !== "none" && s.visibility === "visible" && +s.opacity > 0 && s.content !== "none" && s.content !== "normal"
+    && !s.scale.split(" ").some((value) => parseFloat(value) === 0));
 const generatedText = (el) => generatedParts(el).filter((s) => /^(["']).+\1$/.test(s.content));
 const positionedPart = (part) => part.position === "absolute" || part.position === "fixed";
 const partBounds = (el, part) => {
@@ -301,15 +311,16 @@ const textBounds = (el, fallback, moving) => {
   return bottom > top ? { bottom, height: bottom - top } : fallback;
 };
 const barPaint = memo((bar) => {
-  const { top, bottom } = bar.getBoundingClientRect();
+  const { top, bottom, left, right } = bar.getBoundingClientRect();
   const paint = [];
   const add = (box, parent, overflow, element) => {
     const clipped = clipBounds(box, parent, bar, overflow);
-    if (clipped.top <= bottom && clipped.bottom >= top - 1 && clipped.top < clipped.bottom && clipped.left < clipped.right)
+    if (clipped.top <= bottom && clipped.bottom >= top - 1 && clipped.left <= right + 1 && clipped.right >= left - 1
+      && clipped.top < clipped.bottom && clipped.left < clipped.right)
       paint.push({ ...clipped, element });
   };
   for (const n of [bar, ...bar.querySelectorAll("*")]) {
-    if (!shownOf(n)) continue;
+    if (!alive(n) || framed.has(n)) continue;
     const box = n.getBoundingClientRect(), style = getComputedStyle(n);
     if (n !== bar && visibleFill(n, style)) {
       const parent = style.position === "absolute" ? n.offsetParent : n.parentElement;
