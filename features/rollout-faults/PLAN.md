@@ -23,7 +23,7 @@ Deliverables: None
 
 Owners: `project_setup.strict_scanner_flags` upgrades older scanner gates on every setup and update; `project_setup.adapt_boundaries` adds or removes the Dart boundary gate; `debt.fingerprints` takes a gate's record from `PLACED_REPORTS` when the gate has a `fallow` or `dart-decimate` report, and from stdout lines when it has none.
 Same cause: any gate with no report records raw stdout lines, so a tool that prints log lines makes its record unstable. The gates Hard Eng sets up with no report: JavaScript `format-lint`, `focused-tests`, `typing-style` (Biome), `types` (tsc), `lockfile` (Bun); Python `format`, `lint`, `complexity`, `annotations` (Ruff), `types` (Pyrefly), `dead-code` (Vulture), `lockfile` (uv); Dart `format`, `types-lint` (dart analyze), `lockfile`, and the added `lint:boundaries` (dart-decimate); Deno `format`, `lint`, `types`, `typing-style`, `lockfile`; Swift `format-lint`; the added `shellcheck` gate. Of these tools only dart-decimate has a report reader in Hard Eng, so only the Dart boundary gate changes. A project's own command stays as it is, except a direct `fallow` gate, which is this fault.
-Single source: the report paths come from the gate name in `strict_scanner_flags`.
+Single source: `fallow_report.with_native_report` gives a gate its report and path from the gate name; `strict_scanner_flags` and `adapt_boundaries` both call it.
 
 ## Decisions + authorization
 
@@ -40,8 +40,8 @@ Authority: Autonomous — the coordinator's brief of 15 Dec 2026 under the owner
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the three tests on develop 467d95a42 with no fix.
+Result: Failed as expected
+Evidence: On the test commit's tree with no fix, the three tests fail by assertion: the direct gate's command has no `--format`; the two records differ by the `WARN Cache format upgraded` and `note: git churn analysis took` lines; the added Dart boundary gate has no report.
 Execution: The task owner, this session.
 
 ## Risks + recovery
