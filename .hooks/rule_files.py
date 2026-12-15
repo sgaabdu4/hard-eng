@@ -211,7 +211,7 @@ def size_hits(name: str, rule: Rule, sizes: dict[str, int]) -> list[str]:
 
 
 def is_rule_file(name: str) -> bool:
-    return PurePosixPath(name).name in RULE_FILE_NAMES and not name.startswith(UNOWNED)
+    return not name.startswith(UNOWNED) and PurePosixPath(name).name in RULE_FILE_NAMES
 
 
 def folder_link_hits(root: Path, names: list[str]) -> list[str]:
@@ -229,7 +229,7 @@ def folder_link_hits(root: Path, names: list[str]) -> list[str]:
 
 
 def is_linked(root: Path, name: str) -> bool:
-    return (root / name).is_symlink() and not name.startswith(UNOWNED)
+    return not name.startswith(UNOWNED) and (root / name).is_symlink()
 
 
 def rule_file_hits(root: Path, names: list[str]) -> list[str]:

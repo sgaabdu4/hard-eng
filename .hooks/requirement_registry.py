@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, UNOWNED
 from source_scan import (
     NOT_LINE_BREAK,
     blank_spans,
@@ -187,6 +187,12 @@ def registry_entries(
     return entries, errors
 
 
+def project_pathspec(root: Path) -> tuple[str, ...]:
+    if (root / SOURCE_FILE).is_file():
+        return tuple(f":(exclude,top){prefix}" for prefix in UNOWNED)
+    return ()
+
+
 def requirement_references(root: Path) -> list[tuple[str, int, str]]:
     """Each tracked or new file line that names a requirement ID: path, line, text."""
     try:
@@ -199,6 +205,8 @@ def requirement_references(root: Path) -> list[tuple[str, int, str]]:
             "-z",
             "-E",
             r"(HE|REQ)-[A-Z0-9]",
+            "--",
+            *project_pathspec(root),
         )
     except subprocess.CalledProcessError as error:
         if error.returncode == 1:
@@ -463,6 +471,7 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
         "--exclude-standard",
         "--",
         ":(icase)*.md",
+        *project_pathspec(root),
     ).split("\0")
     errors: list[str] = []
     for name in sorted(set(listed) - {""}):

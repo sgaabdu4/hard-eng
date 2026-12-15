@@ -446,7 +446,7 @@ def doc_hits(
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *symbol_hits,
         *starter_hits(names, texts, docs),
-        *script_hits(texts, docs),
+        *script_hits(texts, docs, ".hooks/hard-eng.py" in names),
     ]
 
 
@@ -575,7 +575,9 @@ def _hard_eng_hit(
     )
 
 
-def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
+def script_hits(
+    texts: dict[str, str], docs: list[str], has_hard_eng: bool
+) -> list[str]:
     """The package scripts, make targets and Hard Eng commands that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
     named = [
         (doc, number, command, name)
@@ -594,8 +596,7 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     ]
     he_commands = (
         hard_eng_commands()
-        if ".hooks/hard-eng.py" in texts
-        and any(command == "hard-eng.py" for _, _, command, _ in named)
+        if has_hard_eng and any(command == "hard-eng.py" for _, _, command, _ in named)
         else None
     )
     hits = []
@@ -818,15 +819,17 @@ def installed_skills(texts: dict[str, str]) -> set[str]:
 
 
 def skill_state(names: list[str], texts: dict[str, str]) -> tuple[set[str], set[str]]:
-    """The listed skill folders and, when both folders and the source record exist, the installed skill names."""
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
         if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
     }
     if not folders or SOURCE_FILE not in texts:
-        return folders, set()
-    return folders, installed_skills(texts)
+        return set(), set()
+    installed = installed_skills(texts)
+    return {
+        folder for folder in folders if folder.rsplit("/", 1)[-1] not in installed
+    }, installed
 
 
 def skill_hits(
@@ -834,16 +837,9 @@ def skill_hits(
     names: list[str],
     texts: dict[str, str],
     folders: set[str],
-    installed: set[str],
 ) -> list[str]:
     """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
-    if not folders or SOURCE_FILE not in texts:
-        return []
-    own = sorted(
-        name
-        for name in folders
-        if name.rsplit("/", 1)[-1] not in installed and f"{name}/SKILL.md" in texts
-    )
+    own = sorted(name for name in folders if f"{name}/SKILL.md" in texts)
     if not own:
         return []
     known = set(names)

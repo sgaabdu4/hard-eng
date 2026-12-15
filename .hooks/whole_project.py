@@ -30,10 +30,13 @@ from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
 from project_files import (
     GIT_LISTING,
+    MCP_FILES,
     NIGHTLY_CONFIGS,
     NIGHTLY_UNCONFIGURED,
+    SOURCE_FILE,
     UNOWNED,
     is_plugin_mcp_path,
+    project_names,
 )
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
@@ -178,12 +181,12 @@ def linked_settings(root: Path, names: list[str]) -> list[str]:
     found = [
         f"{name}:1 is a link, which hides the lines of this file from every check; make it a regular file"
         for name in names
-        if is_settings_name(name)
-        and not name.startswith(UNOWNED)
+        if not name.startswith(UNOWNED)
+        and is_settings_name(name)
         and (root / name).is_symlink()
     ]
     for name in names:
-        if (root / name).is_symlink() and not name.startswith(UNOWNED):
+        if not name.startswith(UNOWNED) and (root / name).is_symlink():
             found += linked_folder_hits(root, name, names)
     return found
 
@@ -702,6 +705,39 @@ def _mcp_drift_needed(
     )
 
 
+def scan_inputs(
+    root: Path, names: list[str]
+) -> tuple[dict[str, str], dict[str, str], set[str], set[str]]:
+    from doc_checks import skill_state
+
+    project = project_names(root, names)
+    texts = text_files(root, project)
+    if project is names:
+        folders, installed = skill_state(names, texts)
+        return texts, texts, folders, installed
+    settings = text_files(
+        root,
+        [
+            name
+            for name in names
+            if name == SOURCE_FILE
+            or (name in MCP_FILES and name not in texts)
+            or name.startswith(".agents/plugins/")
+        ],
+    )
+    folders, installed = skill_state(names, settings)
+    paths = tuple(f"{folder}/" for folder in folders)
+    skills = text_files(
+        root,
+        [
+            name
+            for name in names
+            if name.endswith(".md") and name.startswith(paths) and name not in texts
+        ],
+    )
+    return texts, texts | settings | skills, folders, installed
+
+
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,
@@ -715,7 +751,6 @@ def whole_kinds(
         SKILL_HEADER,
         doc_hits,
         skill_hits,
-        skill_state,
     )
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
@@ -725,8 +760,7 @@ def whole_kinds(
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
-    texts = text_files(root, names)
-    folders, installed = skill_state(names, texts)
+    texts, tooling, folders, installed = scan_inputs(root, names)
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
@@ -757,11 +791,13 @@ def whole_kinds(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
-                *long_reference_hits(texts, changed, added, removed, names, installed),
+                *long_reference_hits(
+                    tooling, changed, added, removed, names, installed
+                ),
             ],
         ),
         (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
-        (SKILL_HEADER, skill_hits(root, names, texts, folders, installed)),
+        (SKILL_HEADER, skill_hits(root, names, tooling, folders)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
@@ -804,16 +840,16 @@ def whole_kinds(
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
-    has_plugins = any(name[:16] == ".agents/plugins/" for name in texts)
+    has_plugins = any(name[:16] == ".agents/plugins/" for name in tooling)
     if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
-        if plugin_hits := agy_plugin_hits(root, texts):
+        if plugin_hits := agy_plugin_hits(root, tooling):
             kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
-    if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
+    if _mcp_drift_needed(tooling, changed, scan_all, has_plugins):
         from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(texts):
+        if drift_hits := mcp_drift_hits(tooling):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
