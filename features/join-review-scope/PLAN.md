@@ -61,7 +61,7 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: The local reviewer receives a binary resolution without raw file bytes → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
 - [x] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
 - [x] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
-- [x] Logic: A clean refresh can absorb an earlier edit and still judges a surviving edit → `tests/test_ship_routes.py::test_a_clean_refresh_absorbs_an_earlier_join_edit`
+- [x] Logic: A clean refresh keeps review when a real merge edited a path Git still disputes → `tests/test_ship_routes.py::test_a_clean_refresh_with_a_disputed_edit_keeps_its_review`
 - [x] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
 - [x] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
 - [x] Logic: The saved verdict requires acknowledgment when a cut round closes clean → `tests/test_join_review_workflow.py::test_cut_conflict_findings_cannot_become_clean_without_acknowledgment`
@@ -74,7 +74,7 @@ Execution: One builder. Commit the failing reproductions and the passing non-joi
 
 ## Risks + recovery
 
-Use Git's remerge diff to show each real merge resolution. For sizing, compare the final tree with Git's automatic merge of the inherited tips. Ignore a conflict that occurs only in that comparison when Git's real merge diffs show no edit to its path, or when the shipping tip already holds the final file. Real merge conflicts require review. Join review needs Git 2.38 or later. Revert the fix to restore the prior behavior.
+Use Git's remerge diff to show each real merge resolution. For sizing, compare the final tree with Git's automatic merge of the inherited tips. A tip-only conflict stays out when no real merge edited the path. If a real merge edited the disputed path, keep the review and show those hunks. A refresh that absorbed the whole edit can require an extra review in this rare case. This also catches a refresh that absorbed one hunk and dropped another. Real merge conflicts require review. Join review needs Git 2.38 or later. Revert the fix to restore the prior behavior.
 
 ## ux_reference
 
