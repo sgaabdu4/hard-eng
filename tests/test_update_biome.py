@@ -1,14 +1,19 @@
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import IO
 
+import debt
 import pytest
 import update
 from conftest import commit, git
-from gate_config import DEBT_FILE, Gate, Group
+from debt import Record
+from gate_config import DEBT_FILE, SOURCE_FILE, Gate, Group
 from test_basic_mode import no_provisioning
+from test_debt import adoptable
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
 from test_updates import select_release
@@ -152,3 +157,96 @@ def fake_update_biome(
     )
     binary.chmod(0o755)
     return binary
+
+
+@pytest.mark.parametrize("first", [".", "app"])
+def test_ci_records_the_same_biome_debt_when_its_scan_is_split(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    import gate_config
+
+    root = runner.ROOT
+    base = biome_scope_update(root)
+    groups = gate_config.config_groups(
+        gate_config.parse_config((root / "hard-eng.gates.json").read_text())
+    )
+    scan_groups(monkeypatch, groups)
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    monkeypatch.setattr(runner, "run_projects", biome_scan)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert runner.adopt(update=True) == 0
+    recorded = debt.load_record(root)
+    assert recorded is not None
+    assert set(recorded.gates) == {"app/format-lint"}
+    git(root, "add", DEBT_FILE)
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    debt.judge_later(root, base)
+    assert (
+        runner.run_gates(
+            [group for group in groups[:2] if group["path"] == first], 10, None
+        )
+        is False
+    )
+    assert not debt.judged_late(runner.adopt, runner.FAILED_GATES, None, root, base)
+
+
+def biome_scope_update(root: Path) -> str:
+    adoptable(root, "print('clean')", installed=True)
+    gate: Gate = {
+        "name": "format-lint",
+        "role": "format-lint",
+        "command": ["biome", "ci", ".", "--error-on-warnings"],
+    }
+    packages: list[Group] = [
+        {"path": ".", "language": "javascript", "checks": [gate], "depends_on": []},
+        {
+            "path": "app",
+            "language": "javascript",
+            "checks": [gate],
+            "depends_on": ["."],
+        },
+    ]
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": packages, "shared": []})
+    )
+    (root / "app").mkdir()
+    (root / "root.ts").write_text("export const root = true;\n")
+    (root / "app/child.ts").write_text("export const child=true;\n")
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    pins = root / ".hooks/tool_setup.py"
+    pins.write_text('TOOL_VERSIONS: dict[str, str] = {"biome": "2.6.10"}\n')
+    base = commit(root, "old pin")
+    git(root, "branch", "-M", "main")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    pins.write_text(pins.read_text().replace("2.6.10", "2.6.11"))
+    (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
+    commit(root, "Update Hard Eng")
+    return base
+
+
+def biome_scan(
+    _group: Group,
+    _gate: Gate,
+    command: list[str],
+    directory: Path,
+    _timeout: float,
+    _stdout: IO[str] | None,
+    log: IO[str],
+) -> subprocess.CompletedProcess[bytes]:
+    for file in ("child.ts", "app/child.ts"):
+        if file in command:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                log.write(
+                    f"::error title=format,file={directory / file}::File content differs from formatting output\n"
+                )
+                symbol = "×"
+            else:
+                symbol = "✖"
+            log.write(
+                f"{file} format ━━━━━\n  {symbol} File content differs from formatting output\n"
+            )
+            return subprocess.CompletedProcess(command, 1)
+    return subprocess.CompletedProcess(command, 0)
