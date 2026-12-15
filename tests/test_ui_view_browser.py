@@ -268,6 +268,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("sticky", ".footer-layout{display:contents}"),
         ("sticky", "main{translate:8px 0}"),
         ("sticky", "main{translate:0 8px}"),
+        ("sticky", "main{transform:translateY(8px)}"),
         ("sticky", "main{height:854px;margin-bottom:48px}"),
         ("fixed", "html{overflow-x:clip}body{height:900px;overflow-y:auto}"),
     ],
@@ -288,6 +289,7 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "boxless-footer",
         "horizontal-translation",
         "vertical-translation",
+        "vertical-transform",
         "positive-margin",
         "body-scroll-with-clipped-root-x",
     ],
@@ -538,11 +540,12 @@ def test_the_bar_can_clear_an_inline_marker_without_clearing_empty_padding(
     assert found(record, "covered-text") == []
 
 
+@pytest.mark.parametrize("overflow", ["hidden", "auto"])
 def test_the_bar_can_clear_the_visible_lines_of_clipped_text(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, overflow: str
 ) -> None:
     page = bar_page(
-        844, height=960, style="p{height:48px;overflow:hidden;line-height:24px}"
+        844, height=960, style=f"p{{height:48px;overflow:{overflow};line-height:24px}}"
     ).replace("Recent activity", "Recent<br>activity<br>older<br>activity")
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
@@ -581,10 +584,11 @@ def test_generated_content_can_keep_text_covered(
     "style",
     [
         'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+        'p{position:relative;overflow:hidden;padding-bottom:30px}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
         '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
     ],
-    ids=["clipped-note", "clipped-paint", "invisible-paint"],
+    ids=["clipped-note", "padded-clipped-note", "clipped-paint", "invisible-paint"],
 )
 def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     tmp_path: Path, site: str, browser: ModuleType, style: str
@@ -595,24 +599,48 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
     assert found(record, "covered-text") == []
 
 
-@pytest.mark.parametrize("pseudo", [False, True], ids=["behind-label", "outside-bar"])
+@pytest.mark.parametrize("paint", ["behind-label", "outside-bar", "click-through"])
 def test_raised_bar_paint_keeps_a_real_cover(
-    tmp_path: Path, site: str, browser: ModuleType, pseudo: bool
+    tmp_path: Path, site: str, browser: ModuleType, paint: str
 ) -> None:
-    if pseudo:
+    if paint == "outside-bar":
         page = bar_page(
             820,
             height=900,
             style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         )
     else:
+        events = "none" if paint == "click-through" else "auto"
         page = bar_page(
             856,
             height=940,
-            style=".paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}.bar span{position:relative}",
+            style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
         ).replace("<span>Menu", "<div class=paint></div><span>Menu")
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+@pytest.mark.parametrize("style", [".bar{overflow:hidden}", ".paint{opacity:0}"])
+def test_hidden_raised_child_paint_does_not_prevent_clearance(
+    tmp_path: Path, site: str, browser: ModuleType, style: str
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style=".paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}"
+        + style,
+    ).replace("<span>Menu", "<div class=paint></div><span>Menu")
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_scrolling_can_clear_a_painted_strip_that_meets_the_footer(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        820,
+        style=".bar span{position:absolute;bottom:100%;inset-inline:0;height:24px;background:#fff}",
+    )
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
 
 
 def test_the_bar_can_clear_text_without_clearing_its_empty_decoration(
