@@ -98,6 +98,50 @@ def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
     assert "--name works only with a url" in capsys.readouterr().err
 
 
+def test_replay_routes_remain_distinct_after_the_page_strips_its_filter(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+    from ui_regress import _same_screen
+
+    page(
+        tmp_path,
+        "orders.html",
+        (
+            "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
+            "<script>const orderFilter=new URLSearchParams(location.search).get('filter');"
+            "history.replaceState(null,'','/orders.html')</script>"
+            "<button id=show onclick=\"document.querySelector('h3').textContent=orderFilter\">Details</button>"
+            "<section class=card><h2>Orders</h2><div class=card><h3 id=late>Details</h3></div></section>"
+        ),
+    )
+    states = tmp_path / "states.json"
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": name,
+                    "url": f"{site}/orders.html?filter={name}",
+                    "steps": [["click", "#show"]],
+                }
+                for name in ("archived", "current")
+            ]
+        )
+    )
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    folder = tmp_path / ".hard-eng/browser"
+    base, head = (
+        json.loads((folder / f"{name}-1280.json").read_text())
+        for name in ("archived", "current")
+    )
+    assert base["route"] == head["route"] == "/orders.html"
+    assert base["replay"]["steps"] == head["replay"]["steps"]
+    assert not _same_screen(base, head)
+    assert [
+        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
+    ] == ["current"]
+
+
 @pytest.mark.parametrize(
     "url",
     [
