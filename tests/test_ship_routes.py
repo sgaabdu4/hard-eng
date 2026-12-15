@@ -851,8 +851,9 @@ def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> N
     assert challenge.checked_review(root, head, point=develop) is None
 
 
+@pytest.mark.parametrize("survives", [False, True])
 def test_a_clean_refresh_absorbs_an_earlier_join_edit(
-    review_join: tuple[Path, str],
+    review_join: tuple[Path, str], survives: bool
 ) -> None:
     root, develop = review_join
     app = root / "app.py"
@@ -869,8 +870,15 @@ def test_a_clean_refresh_absorbs_an_earlier_join_edit(
     set_join_tips(root, develop, main)
     git(root, "switch", "-q", "join/app")
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    if survives:
+        app.write_text("values = [\n" + "    4,\n" * 21 + "]\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
     head = git(root, "rev-parse", "HEAD")
-    assert challenge.checked_review(root, head, point=develop) is None
+    if survives:
+        with pytest.raises(ValueError, match="has no independent review"):
+            challenge.checked_review(root, head, point=develop)
+    else:
+        assert challenge.checked_review(root, head, point=develop) is None
 
 
 def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
