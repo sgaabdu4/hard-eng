@@ -9,6 +9,7 @@ from challenge import store
 
 EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
+JOIN_CONFLICT = JOIN_COVER + "conflict:"
 TREE = "^{tree}"
 CHUNK = 2000
 
@@ -60,13 +61,15 @@ def review_cover(root: Path, revision: str, point: str | None) -> str | None:
     from ship_record import join_review_tree
 
     tree = join_review_tree(root, revision, point)
-    return JOIN_COVER + tree if tree else point
+    if tree is None:
+        return point
+    return JOIN_COVER + tree if tree else JOIN_CONFLICT + (point or "")
 
 
 def review_tree(cover: str | None) -> str:
-    return (
-        cover.removeprefix(JOIN_COVER) if cover and cover.startswith(JOIN_COVER) else ""
-    )
+    if cover and cover.startswith(JOIN_COVER):
+        return cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
+    return ""
 
 
 def equal_tree_review(

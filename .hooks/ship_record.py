@@ -221,7 +221,16 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
 def _join_merges(root: Path, head: str, point: str, tip: str) -> list[list[str]] | None:
     span = point + ".." + head
     merges = subprocess.run(
-        ["git", "rev-list", "--merges", "--parents", span, "--not", tip],
+        [
+            "git",
+            "rev-list",
+            "--topo-order",
+            "--merges",
+            "--parents",
+            span,
+            "--not",
+            tip,
+        ],
         cwd=root,
         capture_output=True,
         text=True,
@@ -243,21 +252,54 @@ def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
 
 
 def join_review_tree(root: Path, head: str, point: str | None) -> str | None:
+    """The replayed tree, empty for a join that needs a full review, or None for other branches."""
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
     merges = _join_merges(root, head, point, tip)
     if merges is None:
-        return None
-    if len(merges) == 1 and len(merges[0]) == 3:
-        return _merge_tree(root, merges[0][1:], conflicts=True)
-    if not merges or joins_cleanly(root, head, point):
+        return ""
+    if not merges:
         return head
-    return _merge_tree(root, (point, tip), conflicts=True)
+    replayed: dict[str, str] = {}
+    for merge, *parents in reversed(merges):
+        if len(parents) != 2 or (actual := _merge_tree(root, parents)) is None:
+            return ""
+        inputs = [replayed.get(parent, parent) for parent in parents]
+        tree = actual if inputs == parents else _merge_tree(root, inputs)
+        if tree is None or merge == head:
+            return tree or ""
+        if inputs != parents or _tree_of(root, merge) != tree:
+            if not (replacement := _replayed_merge(root, tree, inputs)):
+                return ""
+            replayed[merge] = replacement
+    return ""
 
 
-def _merge_tree(
-    root: Path, parents: "Sequence[str]", *, conflicts: bool = False
-) -> str | None:
+def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
+    ancestry = [word for parent in parents for word in ("-p", parent)]
+    commit = subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Hard Eng",
+            "-c",
+            "user.email=review@example.invalid",
+            "commit-tree",
+            tree,
+            *ancestry,
+            "--no-gpg-sign",
+            "-m",
+            "Automatic join merge",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return commit.stdout.strip() if commit.returncode == 0 else ""
+
+
+def _merge_tree(root: Path, parents: "Sequence[str]") -> str | None:
     joined = subprocess.run(
         ["git", "merge-tree", "--write-tree", *parents],
         cwd=root,
@@ -265,23 +307,25 @@ def _merge_tree(
         text=True,
         check=False,
     )
-    status = joined.returncode
     tree = joined.stdout.partition("\n")[0]
-    return tree if tree and (status == 0 or (conflicts and status == 1)) else None
+    return tree if tree and joined.returncode == 0 else None
 
 
 def _unedited(root: Path, merge: str, *parents: str) -> bool:
     if len(parents) != 2 or (joined := _merge_tree(root, parents)) is None:
         return False
+    return joined == _tree_of(root, merge)
+
+
+def _tree_of(root: Path, merge: str) -> str:
     ref = merge + "^{tree}"
-    tree = subprocess.run(
+    return subprocess.run(
         ["git", "rev-parse", ref],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     ).stdout.strip()
-    return joined == tree
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:
