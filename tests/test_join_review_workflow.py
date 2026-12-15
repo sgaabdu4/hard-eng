@@ -293,3 +293,31 @@ def test_a_cut_conflict_resolution_requires_acknowledgment(
     assert (
         challenge_host.answer(root, token, f"{challenge.CUT_READ}\nVERDICT: clean") == 0
     )
+
+
+def test_cut_conflict_findings_cannot_become_clean_without_acknowledgment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n" * 2000)
+    old = commit(root, "resolve the large conflict")
+    _, scope = challenge.covered_point(root, None, old)
+    record_challenge(
+        root, old, scope, "findings", "app.py:1 fix the value\nVERDICT: findings"
+    )
+    app = root / "app.py"
+    app.write_text("marker = 1\n" + app.read_text())
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    token = request_join_review(root, monkeypatch, capsys)
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(root, token) == 0
+    assert "This is a closing round" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="the diff was cut"):
+        challenge_host.answer(root, token, "app.py:2 fix the value\nVERDICT: findings")
+    assert (
+        challenge_host.answer(
+            root,
+            token,
+            f"app.py:2 fix the value\n{challenge.CUT_READ}\nVERDICT: findings",
+        )
+        == 0
+    )
