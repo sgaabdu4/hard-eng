@@ -53,9 +53,9 @@ The rules skipped 4 Appwrite sends: 3 that take their message ID from the caller
 
 ### Conclusion for slice 13
 
-- Decline push and SMS, because they have false hits. In 2 of the 4 false hits, the real limit sits in the caller, and a third send is reached only from requests. So "no stored count in the same handler" is the wrong scope for code that a config schedule starts.
-- Keep config-scheduled sends as guidance only. The config link reaches half of the Appwrite schedules and no Supabase job, and the only true hit needed a cross-repository join.
-- The scheduler-in-code rule has an exact scope, because the handler is the scheduler's own callback. It had 0 hits in 26 repositories, so it has no measured precision and no current cost. Ship it only if the slice accepts an unmeasured pattern. Otherwise it waits for a first real use.
+- The CI security scan checks direct Appwrite email with fresh message IDs in recognized scheduled and queue handlers and same-file helpers passed to `waitUntil`. The scheduler-in-code draft found 0 true and 0 false findings in 26 installed trees. Seeded cases prove detection. Real-tree detection remains unmeasured.
+- Appwrite push had 0 true and 3 false findings. Generic `messages.create` had 0 true and 1 false. Other SDK shapes had 0 true and 0 false. Those forms stay review-only.
+- Config-linked email had 1 true and 0 false findings through a cross-repository join. The config link reaches half of the Appwrite schedules and no Supabase job. Other indirect sends appeared in two installed projects without a draft finding. Review covers these cases, production schedules and provider billing.
 
 Draft rules, as run:
 
