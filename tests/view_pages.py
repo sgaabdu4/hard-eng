@@ -126,6 +126,10 @@ BAR_LAYOUT_CASES = {
         "sticky",
         "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:0 0 1000px;display:flex;flex-direction:column;row-gap:5%}main{height:854px}main,.bar{flex:none}",
     ),
+    "calculated-flex-height": (
+        "sticky",
+        "body{height:1200px}.flex-shell{height:calc(100% - 64px);display:flex;flex-direction:column;row-gap:5%}main{height:854px}main,.bar{flex:none}",
+    ),
 }
 
 
@@ -170,6 +174,8 @@ GENERATED_CLEAR_CASES = {
     "own-note-clip": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
     "invisible-blurred-bar": "main{height:900px}.bar{background:none;backdrop-filter:blur(12px);opacity:0}",
     "lower-painted-toolbar": '.bar{height:100px;background:none}.bar::before{content:"";position:absolute;inset:auto 0 0;height:50px;background:#fff}',
+    "static-marker-above-bar": 'html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}p::after{content:"Older";position:absolute;top:800px;left:0;height:16px}',
+    "sole-button-with-divider": '.bar{background:none;border-top:4px solid #222;box-sizing:border-box}.bar span{display:none}.bar::after{content:"";position:absolute;inset:0;pointer-events:none}p{translate:0 -26px}',
 }
 
 
@@ -263,6 +269,9 @@ PERMANENT_PAINT_PAGES = {
         856,
         style='html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}.status{position:absolute;top:800px;left:0;line-height:25px}',
     ).replace("activity</p>", "activity<span class=status>Saved<br>Waiting</span></p>"),
+    "invisible-hit-over-footer": bar_page(
+        872, height=920, style=".bar span{opacity:0;position:absolute;inset:0}"
+    ),
 }
 
 
