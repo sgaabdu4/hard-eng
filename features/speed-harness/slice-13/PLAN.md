@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Ready
+Status: Complete
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -55,7 +55,7 @@ Authority: The coordinator authorized fixing registry and SessionStart overhead 
 - [x] Logic: Register HE-SEND-LIMIT with its check proof, select it in the existing CI security scan, and leave ordinary local checks and hooks free of the rule. → `tests/test_send_limits.py::test_send_limit_is_a_registered_check` and `tests/test_send_limits.py::test_only_ci_adds_the_send_limit_rule_to_the_security_scan`.
 - [x] Logic: Record existing findings through `adopt --update`. In CI, `judge_update` accepts the exact record, refuses a new finding, and verifies a smaller record after a fix. Local scans preserve unobserved send-limit debt. → `tests/test_send_limits.py::test_update_records_send_limit_debt_and_ci_verifies_exact_findings` and `tests/test_send_limits.py::test_only_a_scan_with_send_limits_can_clear_its_debt`.
 - [x] Logic: Filter irrelevant startup inputs before opening, building paths or checking file types. Keep source length, exact exception and config validation. → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`.
-- [ ] Logic: Measure every hook entry after the registry repair. Run two clean forced security scans per side in CI mode and record any retries. → N/A — native hook and CI timing evidence.
+- [x] Logic: Measure every hook entry after the registry and SessionStart repairs. Run two clean forced security scans per side in CI mode and record any retries. → `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before`, native hook and CI timing evidence.
 
 The seeded controls cover an unrelated SDK with the same method and a stable message ID. They also cover an interactive worker, a fetch listener, an unregistered handler, config-linked code, indirect sends, and the declined push and generic messaging calls. Guard cases cover an awaited predicate that returns, throws, continues a loop or wraps the send. A bare read, a post-send read and an in-memory lookup still leave a finding.
 
@@ -77,12 +77,12 @@ N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Pending
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1. Stop, pre-push and both guard paths passed the count and CPU limits. SessionStart exceeded its CPU band twice. Its repeat also had a higher raw minimum call count, within the benchmark's noise allowance. The rerun after the SessionStart repair is pending.
+Result: Passed
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. Stop, pre-push, and the sibling guard passed the default native benchmark. The two focused SessionStart runs and the guard repeat passed their count and CPU limits.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
-Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending.
+Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending. SessionStart checked file types for non-input metadata → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`. The Stop finding caught formatting, types, and stale test names → run the native quick check before timing the final tree.
 Delivery target: PR
 Delivery: Pending the coordinator's parent target.
 
@@ -233,3 +233,34 @@ The largest control gap was 21.5 ms. The second run exceeded it. The per-functio
 | `.hooks/project_files.py` | `sized_source`, including `endswith` | +2 |
 | Python `pathlib/__init__.py` | `Path.__new__`, `PurePath.__init__`, `__truediv__`, `_parse_path`, `_raw_path`, `_tail`, `name`, `with_segments` | +2, +7, +1, +3, +2, +1, +1, +1 |
 | Python `posixpath` | `_get_sep`, `join` | +2, +5 |
+
+### Hook comparison after the SessionStart repair
+
+The new regression failed on the assertion that SessionStart leaves the rule pack out of file-type checks. The oversized source and invalid exception were still rejected before the fix. The repair passed 81 focused file-length, gate, and basic-mode cases. Eight final send-limit cases passed with the expanded seeded controls. The pinned Python type check reported zero diagnostics.
+
+The default `hook_work.py --base origin/develop` used five counted samples per side and two timed rounds. Its strict counts matched per entry. Stop reached its quick gate and pre-push reached security and both secret gates.
+
+| Entry | Calls base / head / control | Call noise | Head − base |
+| --- | --- | ---: | ---: |
+| Stop | 942,528 / 928,780 / 942,528 | 16 | −13,748 |
+| Pre-push | 34,172,423 / 34,158,653 / 34,172,401 | 111 | −13,770 |
+| SessionStart | 197,909 / 194,029 / 197,837 | 294 | −3,880 |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | 0 |
+| Guard sibling | 8,529 / 8,529 / 8,529 | 0 | 0 |
+
+| Entry | Run 1 CPU base / head / control (ms) | Run 2 CPU base / head / control (ms) | CPU verdict |
+| --- | --- | --- | --- |
+| Stop | 4,755.6 / 4,720.3 / 4,709.5 | 4,822.3 / 5,091.4 / 5,042.9 | Inside control band |
+| Pre-push | 13,461.3 / 13,296.9 / 13,309.3 | 13,579.4 / 13,238.9 / 13,236.5 | Inside control band |
+| SessionStart | Discarded | Discarded | One base timing sample cleaned up an idle broker and differed from the counted run. |
+| Guard | 31.2 / 32.0 / 30.9 | 31.2 / 31.5 / 31.1 | Outside control band |
+| Guard sibling | 38.9 / 38.2 / 37.9 | 39.4 / 37.3 / 35.6 | Inside control band |
+
+The focused rerun used five counted samples per side and two rounds of 40 timed samples per side. All 258 SessionStart endings reported `Gates: ok.` The 258 guard endings exited normally. Both entries passed the call and CPU limits on the same base and head.
+
+| Entry | Calls base / head / control | Call noise | Round 1 CPU base / head / control (ms) | Round 2 CPU base / head / control (ms) |
+| --- | --- | ---: | --- | --- |
+| SessionStart | 197,075 / 193,253 / 197,095 | 160 | 266.1 / 279.2 / 287.5 | 281.6 / 279.7 / 277.3 |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | 29.1 / 30.1 / 29.8 | 30.9 / 29.6 / 29.7 |
+
+A second focused SessionStart run on the same base and head also passed. All 258 raw endings reported `Gates: ok.` It used 197,487 base, 193,561 head, and 197,467 control calls, with 206 calls of noise. CPU was 288.1 / 282.6 / 288.7 ms and 287.0 / 273.4 / 282.7 ms. The two clean comparisons saved 3,822 and 3,926 calls at head, with all strict counts equal.
