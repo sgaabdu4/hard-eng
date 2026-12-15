@@ -11,6 +11,7 @@ import whole_project
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, change, commit, configure, gate, git, init
 from debt_rules import never_recorded, rule_key
+from gate_config import repository_files
 from gitleaks_entries import validate_entries
 from requirement_registry import registry_entries
 from switch_off_forms import RETRY_FORMS, SWITCHES
@@ -463,8 +464,10 @@ def test_whole_project_scans_scope_installed_files(
 ) -> None:
     prefixes = (".hooks", ".agents", ".claude")
     code = {f"{prefix}/old.py": OLD_BLOCK for prefix in prefixes}
-    mentions = {f"{prefix}/notes.md": f"See {prefix[1:]}.md.\n" for prefix in prefixes}
-    documents = {f"{prefix[1:]}.md": "Project document.\n" for prefix in prefixes}
+    mentions = {
+        f"{prefix}/notes.md": f"See {prefix[1:]}-notes.md.\n" for prefix in prefixes
+    }
+    documents = {f"{prefix[1:]}-notes.md": "Project document.\n" for prefix in prefixes}
     marker = {".hooks/hard-eng-source.json": "{}\n"} if installed else {}
     root = project(
         tmp_path, {**code, **mentions, **documents, **marker, "setup.py": OLD_BLOCK}
@@ -482,10 +485,28 @@ def test_whole_project_scans_scope_installed_files(
     assert opened & (code.keys() | mentions.keys()) == (
         set() if installed else code.keys() | mentions.keys()
     )
+    assert {path.relative_to(root).as_posix() for path in repository_files(root)} & (
+        code.keys() | mentions.keys()
+    ) == (set() if installed else code.keys() | mentions.keys())
     for prefix in (".hooks", ".claude"):
-        assert (f"{prefix}/old.py:1 holds a 2-line comment block" in message) != installed
+        assert (
+            f"{prefix}/old.py:1 holds a 2-line comment block" in message
+        ) != installed
     for document in documents:
-        assert (f"{document}:1 is named by no other tracked file" in message) == installed
+        assert (
+            f"{document}:1 is named by no other tracked file" in message
+        ) == installed
+
+
+def test_the_installed_scan_still_checks_project_skills(tmp_path: Path) -> None:
+    files = {".hooks/hard-eng-source.json": '{"skills": ["bundled"]}\n'}
+    for name in ("bundled", "local"):
+        files[f".agents/skills/{name}/SKILL.md"] = (
+            f"---\nname: {name}\ndescription: A sample skill.\n---\n[Guide](guide.md)\n"
+        )
+    message = refusal(project(tmp_path, files))
+    assert ".agents/skills/local/SKILL.md:5 guide.md: missing file" in message
+    assert ".agents/skills/bundled/SKILL.md" not in message
 
 
 def test_old_comment_blocks_in_untouched_files_fail(tmp_path: Path) -> None:

@@ -234,11 +234,9 @@ def installed_paths(root: Path) -> list[str]:
 
 
 def project_names(root: Path, names: list[str]) -> list[str]:
-    """An install's listing leaves out its installed folders; Hard Eng's own tree has no install record."""
-    installed = tuple(installed_paths(root))
-    if not installed:
-        return names
-    return [name for name in names if not name.startswith(installed)]
+    if (root / SOURCE_FILE).is_file():
+        return [name for name in names if not name.startswith(UNOWNED)]
+    return names
 
 
 def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
