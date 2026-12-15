@@ -683,7 +683,7 @@ def check(
     from reports import quick_groups
 
     try:
-        require_ci_base(base, ROOT)
+        ci = require_ci_base(base, ROOT)
         base = push_base(ROOT, base)
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")
@@ -737,6 +737,14 @@ def check(
                 shard,
                 config["packages"],
             )
+            if ci and not quick:
+                from generated_marks import pre_push_snapshot
+
+                if not pre_push_snapshot(ROOT):
+                    for group in groups:
+                        for check_gate in group["checks"]:
+                            if check_gate.get("role") == "security":
+                                check_gate["ci_security"] = True
             timeout = timeout or gate_times.gate_budget(ROOT)
             plan_stage, late = change_size.deferred_stage(
                 ROOT, base, plan_stage, quick, verify_plan
