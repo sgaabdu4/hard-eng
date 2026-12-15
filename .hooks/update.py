@@ -328,7 +328,7 @@ def update_plan(
     *,
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
-    formatted: dict[str, str] | None = None,
+    formatted: set[str] | None = None,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
     try:
         planned = subprocess.run(
@@ -357,9 +357,9 @@ def update_plan(
         reason = refusal_reason(planned.stderr)
         raise ValueError(f"setup refused the update: {reason or 'no reason printed'}")
     plan = json.loads(planned.stdout)
-    modes = plan.get("formatted", {})
+    formatter_paths = set(plan.get("formatted", ()))
     if formatted is not None:
-        formatted.update(modes)
+        formatted.update(formatter_paths)
     collect_replaced(plan, replaced)
     hook = hook_chain.planned_hook(root, plan)
     changes: dict[str, str | None] = {
@@ -368,7 +368,7 @@ def update_plan(
         if not (root / name).is_file()
         or (
             (root / name).read_bytes().decode("utf-8")
-            if name in modes
+            if name in formatter_paths
             else (root / name).read_text()
         )
         != content
