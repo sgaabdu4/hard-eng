@@ -246,6 +246,58 @@ def unrun(run: list[Group]) -> list[Group]:
     return left
 
 
+def biome_scope(
+    root: Path, group: Group, selected: list[Group] | None, configured: list[Group]
+) -> list[Group]:
+    from debt import LATE, RAN
+    from project_files import keep
+
+    selected = selected or []
+    if group["path"] != ".":
+        return selected
+    if LATE and LATE[0][0] == root:
+        base = LATE[0][1]
+        remaining = keep(
+            "freshness",
+            ("biome_update_scope", str(root), base),
+            lambda: update_run(root, configured, base),
+        )
+        return [*selected, *remaining]
+    if not AFTER_RUN:
+        return selected
+
+    return [
+        *selected,
+        *(
+            {**group, "checks": checks}
+            for group in configured
+            if (
+                checks := [
+                    gate
+                    for gate in group["checks"]
+                    if f"{group['path']}/{gate['name']}" in RAN
+                ]
+            )
+        ),
+    ]
+
+
+def biome_lines(lines: list[str], command: list[str]) -> list[str]:
+    if any(
+        part.startswith("--reporter") and part != "--reporter=default"
+        for part in command
+    ):
+        return lines
+    icons = {"i ": "ℹ ", "× ": "✖ "}
+    return [
+        icons.get(line[:2], line[:2]) + line[2:]
+        for line in lines
+        if not line.startswith(
+            ("::error title=", "::warning title=", "::notice title=")
+        )
+    ]
+
+
 def flat(record: Record) -> Counter[tuple[str, str, str]]:
     return Counter(
         {

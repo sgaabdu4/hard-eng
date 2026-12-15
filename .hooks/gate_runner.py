@@ -138,12 +138,13 @@ def prepare_command(
         return []
     command = ignoring_settings(without_fixes(command))
     if command[0] == "biome" and "." in command:
+        from debt_update import biome_scope
         from project_setup import javascript_files
 
-        files = javascript_files(
-            ROOT / group["path"],
-            biome_children(ROOT, group, gate, groups or [], every_group(groups)),
-        )
+        configured = every_group(groups)
+        selected = biome_scope(ROOT, group, groups, configured)
+        excluded = biome_children(ROOT, group, gate, selected, configured)
+        files = javascript_files(directory, excluded)
         if not files:
             return []
         if gate.get("role") == "typing-style":
