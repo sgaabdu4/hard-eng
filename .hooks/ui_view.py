@@ -56,8 +56,9 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
   if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
   const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
+  const overflow = /^(absolute|fixed)$/.test(style.position) ? scroller.offsetParent : scroller.parentElement;
   const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
-    { top, bottom: top + scroller.clientHeight }, scroller.parentElement, document.body);
+    { top, bottom: top + scroller.clientHeight }, scroller.parentElement, document.body, overflow);
   const visibleEdge = Math.min(edge, port.bottom), distance = mark.bottom - visibleEdge;
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
   if (visibleEdge - Math.max(0, port.top) < mark.height || Math.min(remaining, travel) < distance) return false;
@@ -142,10 +143,19 @@ const stickyTravel = memo((bar) => {
   const margins = column ? before + after : Math.max(0, before, after) + Math.min(0, before, after);
   const gap = column ? columnGap(holder, parent.rowGap) : 0;
   const previousBottom = previous.getBoundingClientRect().bottom - matrix.y - parseFloat(shiftY);
-  const distributedTop = column && items.at(-1) === bar && parent.justifyContent === "space-between"
-    ? holder.getBoundingClientRect().top + holder.clientTop + holder.clientHeight - parseFloat(parent.paddingBottom) - bar.offsetHeight - parseFloat(barStyle.marginBottom)
-    : -Infinity;
-  return Math.max(0, Math.max(previousBottom + margins + gap, distributedTop) - bar.getBoundingClientRect().top);
+  let flowTop = previousBottom + margins + gap;
+  if (column && items.at(-1) === bar && /^space-(between|around|evenly)$/.test(parent.justifyContent)) {
+    const contentHeight = holder.clientHeight - parseFloat(parent.paddingTop) - parseFloat(parent.paddingBottom);
+    const occupied = items.reduce((sum, item) => {
+      const s = getComputedStyle(item);
+      return sum + item.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom);
+    }, gap * (items.length - 1));
+    const spaces = { "space-between": Infinity, "space-around": items.length * 2, "space-evenly": items.length + 1 };
+    const trailing = Math.max(0, contentHeight - occupied) / spaces[parent.justifyContent];
+    const end = holder.getBoundingClientRect().top + holder.clientTop + holder.clientHeight - parseFloat(parent.paddingBottom);
+    flowTop = Math.max(flowTop, end - trailing - bar.offsetHeight - parseFloat(barStyle.marginBottom));
+  }
+  return Math.max(0, flowTop - bar.getBoundingClientRect().top);
 });
 const scrollCanClearBar = (el, box, anchor, edge, travel) => {
   for (let n = el; n && isInnerScrollBox(n); n = n.parentElement) {
@@ -233,7 +243,7 @@ const insetPaint = (box, clip) => {
   if (!inset?.length || inset.length > 4 || !inset.every((part) => /^[-.\d]+(px|%)?$/.test(part)))
     return { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
   const [top, right = top, bottom = top, left = right] = inset;
-  const size = (edge, axis) => parseFloat(edge) * (edge.endsWith("%") ? axis / 100 : 1);
+  const size = (edge, axis) => Math.max(0, parseFloat(edge) * (edge.endsWith("%") ? axis / 100 : 1));
   return {
     top: box.top + size(top, box.height), bottom: box.bottom - size(bottom, box.height),
     left: box.left + size(left, box.width), right: box.right - size(right, box.width),
@@ -278,7 +288,11 @@ const textBounds = (el, fallback, moving) => {
     for (const r of range.getClientRects()) {
       if (r.width <= 0) continue;
       const clipped = clipBounds(r, node.parentElement, document.body, node.parentElement, moving);
-      if (clipped.top < clipped.bottom && clipped.left < clipped.right) { top = Math.min(top, clipped.top); bottom = Math.max(bottom, clipped.bottom); }
+      if (clipped.top < clipped.bottom && clipped.left < clipped.right) {
+        const inPane = moving !== pageScroller && moving.contains(node.parentElement);
+        top = Math.min(top, inPane ? r.top : clipped.top);
+        bottom = Math.max(bottom, inPane ? r.bottom : clipped.bottom);
+      }
     }
   }
   return bottom > top ? { bottom, height: bottom - top } : fallback;
@@ -307,6 +321,11 @@ const barPaint = memo((bar) => {
   }
   return paint;
 });
+const controlOf = (element) => {
+  const control = element.closest(VIEW_CONTROLS);
+  const label = control?.closest("label");
+  return label?.control === control ? label : control;
+};
 const bottomBarAt = (hit, el, mark, x, y) => {
   for (let n = hit; n && !n.contains(el); n = n.parentElement) {
     const s = getComputedStyle(n);
@@ -318,13 +337,13 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const r = n.getBoundingClientRect();
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
-    const action = hit.closest(VIEW_CONTROLS);
+    const action = controlOf(hit);
     const barAction = action && n.contains(action);
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     const surfaces = barPaint(n);
     if (barAction && s.backgroundImage === "none" && rgb(s.backgroundColor)[3] === 0
       && !surfaces.some((box) => !action.contains(box.element))
-      && [...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).length === 1) continue;
+      && new Set([...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).map(controlOf)).size === 1) continue;
     const paint = surfaces.filter((box) => x >= box.left && x <= box.right);
     const edge = paint.reduce((top, box) => Math.min(top, box.top), r.top);
     const onBar = x >= r.left && x <= r.right && y >= edge && y <= r.bottom;
@@ -375,7 +394,6 @@ for (const el of document.body.querySelectorAll("*")) {
     }
     if (layer && textKinds.has(el) && getComputedStyle(el).pointerEvents !== "none") {
       found.push({ rule: "covered-text", at: key, by: cover });
-      versionedCover ||= barText;
     }
   }
   viewItems.push([key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover, versionedCover]);
