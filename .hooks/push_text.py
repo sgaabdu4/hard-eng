@@ -222,6 +222,39 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
     return record.get("covers") == review_cover(root, revision, point)
 
 
+def _push_branch(
+    root: Path,
+    revision: str,
+    base: str,
+    resolve_base_tip: "Callable[[], str | None] | None",
+) -> tuple[str | None, bool]:
+    from challenge import git_text
+
+    for reference in (f"origin/{base}", base):
+        try:
+            history = git_text(
+                root,
+                "rev-list",
+                "--boundary",
+                "--parents",
+                revision,
+                "--not",
+                reference,
+            ).splitlines()
+        except (subprocess.CalledProcessError, OSError):
+            continue
+        if not history:
+            return None, False
+        boundary = [line[1:].split()[0] for line in history if line.startswith("-")]
+        if len(boundary) == 1:
+            has_merge = any(
+                line.count(" ") >= 2 for line in history if not line.startswith("-")
+            )
+            return boundary[0], has_merge
+        break
+    return branch_point(root, revision, base, resolve_base_tip), True
+
+
 def _edited_complete_plan(
     root: Path,
     point: str,
@@ -256,32 +289,30 @@ def enforce_push_challenge(
     ):
         return
     from challenge import checked_review
-    from change_size import _committed_change, size_verdict
+    from challenge_tree import review_cover, review_tree
+    from change_size import _committed_change
     from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
 
-    point = branch_point(root, revision, policy["base"], resolve_base_tip)
+    point, has_merge = _push_branch(root, revision, policy["base"], resolve_base_tip)
     if point is None or _has_clean_challenge(root, revision, point):
         return
-    status, counts = _committed_change(root, point, revision)
+    cover = review_cover(root, revision, point) if has_merge else point
+    comparison = review_tree(cover) or point
+    status, counts = _committed_change(root, comparison, revision)
     changed_plans, deleted_plans = _plan_diff_entries(status)
     if not changed_plans:
         return
     specs = [f"{revision}:{name}" for _, name in changed_plans]
-    texts = batch_git_texts(root, [revision, *specs])
-    deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
+    texts = batch_git_texts(root, specs)
+    deleted_blobs = _deleted_plan_blobs(root, comparison, changed_plans, deleted_plans)
     if not any(
-        _edited_complete_plan(root, point, texts.get(spec), kind, name, deleted_blobs)
+        _edited_complete_plan(
+            root, comparison, texts.get(spec), kind, name, deleted_blobs
+        )
         for (kind, name), spec in zip(changed_plans, specs, strict=True)
     ):
         return
-    verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
-    if (
-        verdict[0]
-        and (body := texts.get(revision))
-        and body.partition("\n\n")[0].count("\nparent ") < 2
-    ):
-        return
-    checked_review(root, revision, point=point, verdict=verdict)
+    checked_review(root, revision, point=point, cover=cover, diff=(status, counts))
 
 
 def runner_text(checkout: Path) -> str:
