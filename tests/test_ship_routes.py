@@ -571,7 +571,9 @@ def test_a_plan_only_join_amend_keeps_the_clean_review(
 ) -> None:
     root, old = edited_join
     _, covers = challenge.covered_point(root, None, old)
-    challenge.save(root, (old, covers), "codex", ("clean", "VERDICT: clean"))
+    challenge.save(
+        root, (old, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
     (root / "PLAN.md").write_text(completed_plan)
     git(root, "add", "PLAN.md")
     git(root, "commit", "-q", "--amend", "--no-edit")
@@ -589,7 +591,9 @@ def test_an_equal_tree_join_rewrite_keeps_the_clean_review(
 ) -> None:
     root, old = edited_join
     _, covers = challenge.covered_point(root, None, old)
-    challenge.save(root, (old, covers), "codex", ("clean", "VERDICT: clean"))
+    challenge.save(
+        root, (old, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
     git(root, "commit", "-q", "--amend", "--no-edit", "--date=2001-01-01T00:00:00Z")
     head = git(root, "rev-parse", "HEAD")
     assert head != old
@@ -643,7 +647,7 @@ def test_an_open_join_review_keeps_the_previous_round_focus(
 ) -> None:
     root, old = edited_join
     _, scope = challenge.covered_point(root, None, old)
-    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"))
+    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"), closing=[])
     head = refresh_edited_join(root)
     start, refreshed_scope = challenge.covered_point(root, None, head)
     assert refreshed_scope != scope
@@ -691,7 +695,7 @@ def test_a_second_join_review_with_findings_prints_the_round_guidance(
     root, old = edited_join
     _, covers = challenge.covered_point(root, None, old)
     first = ("findings", "app.py:2 handle an empty list\nVERDICT: findings")
-    challenge.save(root, (old, covers), "codex", first, via=via)
+    challenge.save(root, (old, covers), "codex", first, via=via, closing=[])
     if refreshed:
         head = refresh_edited_join(root)
     else:
@@ -702,7 +706,7 @@ def test_a_second_join_review_with_findings_prints_the_round_guidance(
     _, covers = challenge.covered_point(root, None, head)
     capsys.readouterr()
     second = ("findings", "extra.py:1 use the correct value\nVERDICT: findings")
-    challenge.save(root, (head, covers), "codex", second, via=via)
+    challenge.save(root, (head, covers), "codex", second, via=via, closing=[])
     if via:
         assert challenge_host.shown(root, head)
     assert (
@@ -744,7 +748,9 @@ def test_a_join_review_covers_only_the_hand_edit(
     ]
     assert "update installed files" not in prompt
     _, covers = challenge.covered_point(root, None, head)
-    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
+    challenge.save(
+        root, (head, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
     assert ship_status.reviewed(root, head)
 
 

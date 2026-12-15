@@ -796,17 +796,13 @@ def save(
     via: str = "",
     common: Path | None = None,
     *,
-    closing: list[str] | None = None,
+    closing: list[str],
 ) -> int:
-    from challenge_bundle import review_closing
     from challenge_tree import join_verdict, review_cover, tree_field
 
     revision, covers = reviewed
     outcome, output = result
     common = common or common_dir(root)
-    closing = (
-        review_closing(root, reviewed, outcome, common) if closing is None else closing
-    )
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)

@@ -197,7 +197,9 @@ def reviewed_then_one_more_commit(branch: Path) -> tuple[str, str]:
     big(branch)
     first = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (first, point), "codex", ("clean", "Looks right."))
+    challenge.save(
+        branch, (first, point), "codex", ("clean", "Looks right."), closing=[]
+    )
     (branch / "more.py").write_text("value = 4\n")
     commit(branch, "more")
     return first, point
@@ -233,7 +235,9 @@ def test_a_base_asks_for_a_review_also_when_one_is_finished(
 ) -> None:
     first, point = reviewed_then_one_more_commit(branch)
     revision = git(branch, "rev-parse", "HEAD")
-    challenge.save(branch, (revision, point), "codex", ("clean", "Looks right."))
+    challenge.save(
+        branch, (revision, point), "codex", ("clean", "Looks right."), closing=[]
+    )
     capsys.readouterr()
     session(monkeypatch, ASKER)
     assert challenge_host.ask(branch, None, None) == 0
@@ -247,7 +251,9 @@ def finished_review(branch: Path) -> tuple[str, str]:
     big(branch)
     revision = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (revision, point), "codex", ("clean", "Looks right."))
+    challenge.save(
+        branch, (revision, point), "codex", ("clean", "Looks right."), closing=[]
+    )
     return revision, point
 
 
@@ -289,7 +295,9 @@ def asked_again_from_a_base(
     """A head with a finished review of the whole branch, and an open request of the asking session for one more review from the first commit; the token of the request."""
     first, point = reviewed_then_one_more_commit(branch)
     revision = git(branch, "rev-parse", "HEAD")
-    challenge.save(branch, (revision, point), "codex", ("clean", "Looks right."))
+    challenge.save(
+        branch, (revision, point), "codex", ("clean", "Looks right."), closing=[]
+    )
     session(monkeypatch, ASKER)
     assert challenge_host.ask(branch, first, None) == 1
     return token_in(capsys.readouterr().out)
@@ -397,7 +405,9 @@ def test_a_finished_review_of_the_whole_branch_is_shown_and_not_asked_for_again(
     revision = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
     covers = point if covers_branch else None
-    challenge.save(branch, (revision, covers), "codex", ("clean", "Looks right."))
+    challenge.save(
+        branch, (revision, covers), "codex", ("clean", "Looks right."), closing=[]
+    )
     capsys.readouterr()
     session(monkeypatch, ASKER)
     assert challenge_host.ask(branch, None, None) == code

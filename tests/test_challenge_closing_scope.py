@@ -4,6 +4,7 @@ from pathlib import Path
 
 import challenge
 import pytest
+from challenge_bundle import checked_verdict
 from conftest import commit, git
 from test_gate_speed import counted_git, started
 
@@ -11,11 +12,19 @@ FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
 CLOSING = "This is a closing round."
 
 
+def save_checked_review(
+    root: Path, reviewed: tuple[str, str | None], text: str
+) -> None:
+    outcome, points = checked_verdict(root, "codex", reviewed, False, text)
+    assert not outcome.startswith("not done")
+    assert challenge.save(root, reviewed, "codex", (outcome, text), closing=points) == 0
+
+
 def reviewed_with_findings(branch: Path) -> str:
     (branch / "app.py").write_text("value = 2\n")
     head = commit(branch, "change")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("findings", FINDINGS))
+    save_checked_review(branch, (head, point), FINDINGS)
     return point
 
 
@@ -33,7 +42,7 @@ def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
     opened = git(branch, "rev-parse", "HEAD")
     (branch / "app.py").write_text("value = 3\n")
     fixed = commit(branch, "fix")
-    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "extra.py").write_text("value = 5\n")
     later = commit(branch, "new code")
     capsys.readouterr()
@@ -50,7 +59,7 @@ def test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_roun
     for value in range(3, 6):
         (branch / "app.py").write_text(f"value = {value}\n")
         fixed = commit(branch, "fix")
-        challenge.save(branch, (fixed, point), "codex", ("findings", long))
+        save_checked_review(branch, (fixed, point), long)
     (branch / "extra.py").write_text("value = 9\n")
     later = commit(branch, "new code")
     capsys.readouterr()
@@ -64,7 +73,7 @@ def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
     point = reviewed_with_findings(branch)
     (branch / "app.py").write_text("value = 3\n")
     fixed = commit(branch, "fix")
-    challenge.save(branch, (fixed, point), "codex", ("clean", "VERDICT: clean"))
+    save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "billing.py").write_text("value = 5\n")
     later = commit(branch, "new code")
     start, _ = challenge.covered_point(branch, None, later)
@@ -94,11 +103,8 @@ def test_ordinary_closing_review_shows_a_replaced_image_as_binary(branch: Path) 
     image.write_bytes(png + b"old")
     first = commit(branch, "add an image")
     point = git(branch, "merge-base", first, "main")
-    challenge.save(
-        branch,
-        (first, point),
-        "codex",
-        ("findings", "image.png:1 wrong image\nVERDICT: findings"),
+    save_checked_review(
+        branch, (first, point), "image.png:1 wrong image\nVERDICT: findings"
     )
     image.write_bytes(png + b"replacement")
     later = commit(branch, "replace the image")

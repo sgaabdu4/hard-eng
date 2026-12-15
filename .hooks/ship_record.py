@@ -12,15 +12,6 @@ if TYPE_CHECKING:
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
-REVIEW_DIFF_CONFIG = ("-c", "diff.noprefix=false", "-c", "core.quotePath=true")
-REVIEW_DIFF_FLAGS = (
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-)
 
 
 class MergeTree(NamedTuple):
@@ -262,11 +253,17 @@ def remerge_diff(root: Path, merge: str) -> str:
     result = subprocess.run(
         [
             "git",
-            *REVIEW_DIFF_CONFIG,
+            "-c",
+            "core.quotePath=true",
             "show",
             "--remerge-diff",
             "--format=",
-            *REVIEW_DIFF_FLAGS,
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             merge,
         ],
         cwd=root,
