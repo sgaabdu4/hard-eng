@@ -64,22 +64,23 @@ def findings_not_in_base(
 ) -> list[dict[str, object]]:
     before = comparable_findings(base, record)
     after = cast(list[dict[str, object]], record.get("findings") or [])
+    state = _state_key(record)
+    same_position_state = (
+        state == _state_key(base) and state[0] != "measured" and state[-1] is not None
+    )
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
-    if positioned:
-        state = _state_key(record)
-        if state == ("measured",) or state != _state_key(base):
-            positioned.clear()
-        else:
-            positioned.intersection_update(
-                _finding_scope(item) for item in after if item.get("element_path")
-            )
+    positioned.intersection_update(
+        _finding_scope(item) for item in after if item.get("element_path")
+    )
     held = Counter(_finding_key(item, positioned) for item in before)
     new = []
     for item in after:
-        if held[key := _finding_key(item, positioned)] > 0:
-            held[key] -= 1
-        else:
+        if (item.get("element_path") and not same_position_state) or not held[
+            key := _finding_key(item, positioned)
+        ]:
             new.append(item)
+        else:
+            held[key] -= 1
     return new
 
 
@@ -201,14 +202,23 @@ def worse_lines(
     return lines
 
 
-def _state_key(record: Mapping[str, object]) -> object:
+def _state_key(record: Mapping[str, object]) -> tuple[object, ...]:
     replay = record.get("replay")
     if isinstance(replay, dict):
+        from urllib.parse import urlsplit
+
+        url = replay.get("url")
+        start = (
+            urlsplit(url)._replace(scheme="", netloc="").geturl()
+            if isinstance(url, str)
+            else None
+        )
         if steps_hash := replay.get("steps_hash"):
-            return ("hash", steps_hash)
+            return ("hash", steps_hash, start)
         if steps := replay.get("steps"):
-            return ("steps", steps)
-        return ("plain",)
+            return ("steps", steps, start)
+        if start and start != record.get("route"):
+            return ("start", start)
     return ("measured",) if record.get("steps") else ("plain",)
 
 
