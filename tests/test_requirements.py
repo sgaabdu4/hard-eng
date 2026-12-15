@@ -183,19 +183,27 @@ def test_installed_proof_checks_only_classify_project_references(
 
 @pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
 def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -> None:
-    paths = (".hooks/notes.md", ".agents/notes.md", ".claude/notes.md", "notes.md")
+    owned = {".hooks/notes.md", ".agents/skills/bundled/notes.md", ".hooks/new.md"}
+    project_paths = {
+        "notes.md",
+        "new.md",
+        ".agents/skills/local/notes.md",
+        ".claude/rules/local.md",
+    }
+    paths = owned | project_paths
     text = f"See {COVERAGE_ID}.\n\n{COVERAGE.splitlines()[2]}\n"
-    root = proven(tmp_path, **dict.fromkeys(paths, text))
+    root = proven(tmp_path, **dict.fromkeys(paths - {".hooks/new.md", "new.md"}, text))
     commit(root, "Add registry references")
     if installed:
-        (root / ".hooks/hard-eng-source.json").write_text("{}\n")
+        (root / ".hooks/hard-eng-source.json").write_text(
+            '{"skills": ["he", "bundled"]}\n'
+        )
     (root / ".hooks/new.md").write_text(text)
     (root / "new.md").write_text(text)
 
-    all_paths = {*paths, ".hooks/new.md", "new.md"}
-    expected = {"notes.md", "new.md"} if installed else all_paths
+    expected = project_paths if installed else paths
     references = {path for path, _, _ in requirement_references(root)}
-    assert references & all_paths == expected
+    assert references & paths == expected
     assert set(copied_requirements(root, registry_entries(root)[0])) == {
         f"{path} copies {COVERAGE_ID}; link the ID instead" for path in expected
     }
