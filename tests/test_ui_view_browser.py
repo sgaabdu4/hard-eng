@@ -267,6 +267,8 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         ("sticky", ".layout{display:contents}"),
         ("sticky", ".footer-layout{display:contents}"),
         ("sticky", "main{translate:8px 0}"),
+        ("sticky", "main{translate:0 8px}"),
+        ("sticky", "main{height:854px;margin-bottom:48px}"),
         ("fixed", "html{overflow-x:clip}body{height:900px;overflow-y:auto}"),
     ],
     ids=[
@@ -285,6 +287,8 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "boxless-layout",
         "boxless-footer",
         "horizontal-translation",
+        "vertical-translation",
+        "positive-margin",
         "body-scroll-with-clipped-root-x",
     ],
 )
@@ -570,6 +574,44 @@ def test_generated_content_can_keep_text_covered(
     record = measure_page_text(
         tmp_path, site, browser, bar_page(856, height=940, style=style)
     )
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
+        '.bar{overflow:hidden}.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;opacity:0}',
+    ],
+    ids=["clipped-note", "clipped-paint", "invisible-paint"],
+)
+def test_generated_content_without_visible_extension_does_not_keep_a_cover(
+    tmp_path: Path, site: str, browser: ModuleType, style: str
+) -> None:
+    record = measure_page_text(
+        tmp_path, site, browser, bar_page(856, height=940, style=style)
+    )
+    assert found(record, "covered-text") == []
+
+
+@pytest.mark.parametrize("pseudo", [False, True], ids=["behind-label", "outside-bar"])
+def test_raised_bar_paint_keeps_a_real_cover(
+    tmp_path: Path, site: str, browser: ModuleType, pseudo: bool
+) -> None:
+    if pseudo:
+        page = bar_page(
+            820,
+            height=900,
+            style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        )
+    else:
+        page = bar_page(
+            856,
+            height=940,
+            style=".paint{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}.bar span{position:relative}",
+        ).replace("<span>Menu", "<div class=paint></div><span>Menu")
+    record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
 
