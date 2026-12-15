@@ -665,7 +665,7 @@ def covered_point(
     revision: str | None = None,
     common: Path | None = None,
 ) -> tuple[str | None, str | None]:
-    from challenge_tree import review_cover, review_tree
+    from challenge_tree import related_join_review, review_cover, review_tree
 
     point = default_branch_point(root)
     cover = review_cover(root, revision, point) if revision else point
@@ -687,9 +687,17 @@ def covered_point(
     if not path.is_file():
         return start, None
     earlier = json.loads(path.read_text())
-    complete = not earlier["outcome"].startswith("not done")
-    covers = complete and earlier.get("covers") == cover
-    return start, (cover if covers and not earlier.get("once") else None)
+    if earlier["outcome"].startswith("not done") or earlier.get("once"):
+        return start, None
+    previous = earlier.get("covers")
+    if previous == cover or (
+        revision
+        and cover
+        and isinstance(previous, str)
+        and related_join_review(root, revision, cover, start, previous)
+    ):
+        return start, cover
+    return start, None
 
 
 def unavailable(outcome: str, reviewer: str) -> bool:
