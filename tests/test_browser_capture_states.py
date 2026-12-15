@@ -145,7 +145,9 @@ def test_positional_findings_keep_the_replay_route_after_the_page_strips_its_fil
     if not click:
         from ui_regress import _base_steps
 
-        assert "?filter=current" in _base_steps("base", "current", head)
+        assert "?filter=current" in _base_steps(
+            "base", "current", head, positional=True
+        )
 
 
 @pytest.mark.parametrize(
@@ -347,6 +349,9 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     assert "browser measure" not in guide
     measured_guide = _base_steps("a" * 40, "dialog", shared)
     assert "browser measure" in measured_guide
+    assert "<url>/team" in _base_steps(
+        "base", "head", {**plain, "manual_start": "/home"}
+    )
 
 
 def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:

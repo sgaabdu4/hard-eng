@@ -4,7 +4,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from measure_pages import SCALE, found, measure_html
+from measure_pages import SCALE, found, measure_html, measure_page_text, repro_page
 
 BLOCK = SCALE.replace("  xl: 24px\n", "  xl: 24px\n  block: 32px\n")
 MEASURE = SCALE.replace("---\n# Design", "layout:\n  measure: 30\n---\n# Design")
@@ -294,9 +294,8 @@ def new_card_findings(
             browser,
             f"<section class=card><h2>Archive</h2>{body}</section>",
             css,
-            name=version,
         )
-        for version, body in (("base", before), ("head", after))
+        for body in (before, after)
     )
     assert found(first, "nested-card")
     assert found(last, "nested-card")
@@ -346,7 +345,8 @@ def test_swapping_labels_does_not_hide_a_new_structural_finding(
 
 
 @pytest.mark.parametrize(
-    ("action", "same_label"), [("click", False), ("click", True), ("hover", False)]
+    ("action", "same_label"),
+    [("click", False), ("click", True), ("hover", False), ("json-click", False)],
 )
 def test_manual_click_verbs_do_not_match_findings_between_tabs(
     tmp_path: Path, site: str, browser: ModuleType, action: str, same_label: bool
@@ -357,7 +357,7 @@ def test_manual_click_verbs_do_not_match_findings_between_tabs(
     before_at, after_at = (
         ("Details", "Details") if same_label else ("Archived plans", "Current plans")
     )
-    event = "onclick" if action == "click" else "onmouseover"
+    event = "onmouseover" if action == "hover" else "onclick"
     body = (
         f"<button id=\"archive\" {event}=\"document.querySelector('h3').textContent='{before_at}'\">Archive</button>"
         f"<button id=\"current\" {event}=\"document.querySelector('h3').textContent='{after_at}'\">Current</button>"
@@ -365,7 +365,16 @@ def test_manual_click_verbs_do_not_match_findings_between_tabs(
     )
     css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
     base, head = (
-        measure_html(tmp_path, site, browser, body, css, steps=[(action, tab)])
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            body,
+            css,
+            steps=[
+                ("--json", "click", tab) if action == "json-click" else (action, tab)
+            ],
+        )
         for tab in ("#archive", "#current")
     )
     assert base["route"] == head["route"]
@@ -383,6 +392,92 @@ def test_manual_click_verbs_do_not_match_findings_between_tabs(
     assert [
         item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
     ] == [after_at]
+
+
+@pytest.mark.parametrize(
+    "opening", ["click", "tab", "direct", "private", "state", "anchor", "scroll"]
+)
+def test_a_manual_navigation_needs_replay_for_positional_proof(
+    tmp_path: Path, site: str, browser: ModuleType, opening: str
+) -> None:
+    from ui_proof import unrecorded
+
+    body = (
+        "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
+        "<script>const tab=new URLSearchParams(location.search).get('tab');"
+        "if(tab){history.replaceState(null,'','/t.html');"
+        "document.addEventListener('DOMContentLoaded',()=>{document.querySelector('h3').textContent=tab})}"
+        "addEventListener('scroll',()=>{document.querySelector('h3').textContent='Current'})</script>"
+        '<a id="archive" href="?tab=Archive">Archive</a><a id="current" href="?tab=Current">Current</a>'
+        '<section class="card"><h2>Orders</h2><div class="card"><h3>Archive</h3></div></section>'
+        '<div style="height:1200px"></div>'
+    )
+    query = "&token=example" if opening == "private" else ""
+    if opening == "state":
+        from test_browser import plain_step, session
+
+        (tmp_path / "pages/t.html").write_text(repro_page(body))
+        state = tmp_path / "state.json"
+        state.write_text('{"cookies": [], "origins": []}')
+        name = session()
+        try:
+            plain_step(
+                tmp_path,
+                name,
+                "--state",
+                str(state),
+                "open",
+                f"{site}/t.html?tab=Archive",
+            )
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", name, "--name", "after"]
+                )
+                == 0
+            )
+            import json
+
+            record = json.loads(
+                next((tmp_path / ".hard-eng/browser").glob("after-*.json")).read_text()
+            )
+            assert record["manual_start"] == "/t.html?tab=Archive"
+        finally:
+            plain_step(tmp_path, name, "close")
+        return
+    records = []
+    for tab in ("Archive", "Current"):
+        entry = f"/t.html?tab={tab}{query}"
+        steps: list[tuple[str, ...]] = []
+        if opening == "click":
+            steps = [("click", f"#{tab.lower()}")]
+        elif opening == "tab":
+            steps = [("tab", "new", f"{site}{entry}")]
+        elif opening == "anchor":
+            steps = [("click", f"#{tab.lower()}"), ("open", f"{site}/t.html#results")]
+        elif opening == "scroll" and tab == "Current":
+            steps = [("scroll", "down", "200")]
+        records.append(
+            measure_page_text(
+                tmp_path,
+                site,
+                browser,
+                repro_page(body),
+                at=entry if opening in ("direct", "private") else "",
+                steps=steps,
+            )
+        )
+    base, head = records
+    assert (
+        base["route"]
+        == head["route"]
+        == ("/t.html#results" if opening == "anchor" else "/t.html")
+    )
+    if opening == "private":
+        assert base["manual_start"] == head["manual_start"] == ""
+    assert [item["at"] for item in found(base, "nested-card")] == ["Archive"]
+    assert [
+        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
+    ] == ["Current"]
 
 
 IMAGES = {

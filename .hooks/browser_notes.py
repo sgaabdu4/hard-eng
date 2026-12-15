@@ -32,6 +32,7 @@ FIND_LOCATORS = frozenset(
 )
 MAX_ACTIONS = 500
 PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
+START_FLAGS = frozenset({"--ignore-https-errors"})
 
 
 def session_step(argv: list[str]) -> tuple[str, list[str]] | None:
@@ -65,24 +66,20 @@ def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
     return None
 
 
-def action_mark(argv: list[str]) -> tuple[str, str] | None:
-    """The session and the verb of a step that commits input, read from `--session S <step>` only."""
-    if (found := session_step(argv)) is None:
-        return None
-    session, steps = found
+def _action_verb(steps: list[str]) -> str | None:
     match steps:
         case [verb, *_] if verb in INPUT_VERBS:
-            return session, verb
+            return verb
         case ["keyboard", kind, *_] if kind in KEYBOARD_INPUT:
-            return session, f"keyboard {kind}"
+            return f"keyboard {kind}"
         case ["mouse", kind, *_] if kind in MOUSE_INPUT:
-            return session, f"mouse {kind}"
+            return f"mouse {kind}"
         case ["find", locator, _, verb, *_] if (
             locator in FIND_LOCATORS and verb in INPUT_VERBS
         ):
-            return session, f"find {verb}"
+            return f"find {verb}"
         case ["find", "nth", _, _, verb, *_] if verb in INPUT_VERBS:
-            return session, f"find {verb}"
+            return f"find {verb}"
     return None
 
 
@@ -90,15 +87,61 @@ def actions_file(folder: Path, session: str) -> Path:
     return folder / f"actions-{session}.log"
 
 
+def _opened_route(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    from route_privacy import recorded_route
+
+    parts = urlsplit(url)
+    if (
+        parts.scheme not in ("http", "https")
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        return ""
+    route = parts._replace(scheme="", netloc="", path=parts.path or "/").geturl()
+    return route if recorded_route(route) == route else ""
+
+
+def position_file(folder: Path, session: str) -> Path:
+    return folder / f"position-{session}.txt"
+
+
+def _note_position(folder: Path, session: str, steps: list[str], stamp: int) -> None:
+    path = position_file(folder, session)
+    match steps:
+        case ["open", url, *_]:
+            path.write_text(f"{stamp} {_opened_route(url)}\n")
+        case ["tab", operation, *_] if operation != "list":
+            with path.open("a") as handle:
+                handle.write("tab\n")
+        case ["scroll" | "scrollintoview", *_] | ["mouse", "wheel", *_]:
+            with path.open("a") as handle:
+                handle.write("scroll\n")
+
+
 def record_action(folder: Path, argv: list[str]) -> None:
     """Note the time of a step that commits input; the page cannot write this file, and a failure here never touches the step."""
-    mark = action_mark(argv)
-    if mark is None:
-        return
     try:
-        with actions_file(folder, mark[0]).open("a") as handle:
-            handle.write(f"{time.time_ns() // 1_000_000} {mark[1]}\n")
-    except OSError:
+        normalized = [argument for argument in argv if argument not in PLAIN_FLAGS]
+        if (found := session_step(normalized)) is None:
+            return
+        session, steps = found
+        while steps:
+            flag = steps[0]
+            if flag == "--state":
+                steps = steps[2:]
+            elif flag.startswith("--state=") or flag in START_FLAGS:
+                steps = steps[1:]
+            else:
+                break
+        stamp = time.time_ns() // 1_000_000
+        if verb := _action_verb(steps):
+            with actions_file(folder, session).open("a") as handle:
+                handle.write(f"{stamp} {verb}\n")
+        else:
+            _note_position(folder, session, steps, stamp)
+    except (OSError, ValueError):
         return
 
 
@@ -121,6 +164,7 @@ def forget_session(folder: Path, session: str) -> None:
     """Drop what a closed or unopened session left: its init scripts and its pointer note."""
     route_file(folder, session).unlink(missing_ok=True)
     pointer_file(folder, session).unlink(missing_ok=True)
+    position_file(folder, session).unlink(missing_ok=True)
 
 
 def pointer_held(folder: Path, session: str) -> bool:
@@ -134,7 +178,6 @@ def pointer_held(folder: Path, session: str) -> bool:
 
 
 def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
-    """Each recorded action of a session as (time in ms since 1970, verb); lines that do not read are skipped."""
     if not SESSION_NAME.fullmatch(session):
         return []
     try:
@@ -147,6 +190,27 @@ def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
         if stamp.isdigit() and verb:
             found.append((int(stamp), verb))
     return found
+
+
+def session_position(
+    folder: Path, session: str, loaded_at: float
+) -> tuple[str, int, list[str]]:
+    if not SESSION_NAME.fullmatch(session):
+        return "", 0, []
+    try:
+        lines = position_file(folder, session).read_text().splitlines()
+    except OSError:
+        return "", 0, []
+    if not lines:
+        return "", 0, []
+    stamp, _, route = lines[0].partition(" ")
+    if not stamp.isdigit() or int(stamp) >= loaded_at:
+        return (
+            "",
+            0,
+            list(dict.fromkeys(verb for verb in lines if verb in ("tab", "scroll"))),
+        )
+    return route, int(stamp), list(dict.fromkeys(lines[1:]))
 
 
 def route_file(folder: Path, session: str) -> Path:

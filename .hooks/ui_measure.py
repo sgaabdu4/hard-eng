@@ -936,6 +936,8 @@ def write_record(
     steps: list[str] | None = None,
     settle_limit: bool = False,
     pointer_held: bool = False,
+    navigation_steps: list[str] | None = None,
+    manual_start: str | None = None,
 ) -> Path:
     from capture_fresh import engine_pins
     from route_privacy import recorded_route
@@ -962,6 +964,10 @@ def write_record(
         payload["settle_limit"] = True
     if pointer_held:
         payload["pointer_held"] = True
+    if navigation_steps:
+        payload["navigation_steps"] = navigation_steps
+    if manual_start is not None:
+        payload["manual_start"] = manual_start
     record = image.with_suffix(".json")
     record.write_text(json.dumps(payload, indent=2) + "\n")
     return record
