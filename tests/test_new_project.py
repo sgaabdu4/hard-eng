@@ -24,7 +24,7 @@ WEB_SCAFFOLD_FILES = {
 
 
 def fixture_bun_launcher(_root: Path) -> tuple[str, str]:
-    return shutil.which("bun") or "/bin/bun", "1.4.3"
+    return "/fixture/bin/bun", "1.4.3"
 
 
 def test_new_project_refuses_a_repository_that_holds_files(tmp_path: Path) -> None:
@@ -137,6 +137,7 @@ def created(
     inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
     *,
     profile: Path | None = None,
+    launcher: Callable[[Path], tuple[str, str]] = fixture_bun_launcher,
     before_install: Callable[[Path, list[str], Mapping[str, str] | None], None]
     | None = None,
 ) -> list[list[str]]:
@@ -147,7 +148,7 @@ def created(
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
-    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
+    monkeypatch.setattr(new_project, "bun_launcher", launcher)
 
     def run(
         target: Path, command: list[str], *, env: Mapping[str, str] | None = None
@@ -187,7 +188,9 @@ def test_web_scaffold_reads_the_release_age_before_installing(
     fake_bun = profile / "bun"
     fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
     fake_bun.chmod(0o755)
-    monkeypatch.setenv("PATH", str(profile), prepend=":")
+
+    def launcher(_root: Path) -> tuple[str, str]:
+        return str(fake_bun), "1.4.3"
 
     def bootstrap(
         target: Path, command: list[str], env: Mapping[str, str] | None
@@ -229,6 +232,7 @@ def test_web_scaffold_reads_the_release_age_before_installing(
         WEB_SCAFFOLD_FILES[stack],
         inside=install,
         profile=profile,
+        launcher=launcher,
         before_install=bootstrap,
     )
     assert ran[0][:2] == [str(fake_bun), "install"]
@@ -263,6 +267,27 @@ def test_web_scaffold_rejects_bun_without_release_age(
     monkeypatch.setattr(new_project, "run", forbid_install)
     with pytest.raises(ValueError, match=r"Bun 1\.3\.0 or later"):
         new_project.scaffold_web(tmp_path, new_project.SCAFFOLDS["nextjs"])
+
+
+def test_opennext_rejects_a_nonexecutable_bun_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(
+        _root: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
+        assert command[1] == "install", "Started OpenNext without its Bun shim"
+
+    def deny_exec(path: Path, mode: int) -> bool:
+        assert path.name == "bun"
+        assert mode == os.X_OK
+        return False
+
+    monkeypatch.setattr(new_project, "run", run)
+    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
+    with monkeypatch.context() as filesystem:
+        filesystem.setattr(os, "access", deny_exec)
+        with pytest.raises(PermissionError, match="executable temporary directory"):
+            new_project.scaffold_web(tmp_path, new_project.SCAFFOLDS["opennext"])
 
 
 @pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
