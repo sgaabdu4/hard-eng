@@ -27,6 +27,7 @@ from generated_marks import generated_sources
 from hook_chain import is_own
 from project_files import (
     INSTALL_LOCKS,
+    SANDBOX_UV_TOOLS,
     dependency_free,
     missing_lock_error,
     read_project_file,
@@ -900,13 +901,26 @@ def python_interpreter(directory: Path, timeout: float) -> str:
     )
     environment = dict(os.environ)
     environment.pop("VIRTUAL_ENV", None)
-    return subprocess.check_output(
-        command,
-        cwd=directory,
-        text=True,
-        timeout=timeout,
-        env=command_uv_env(command, environment, directory=directory),
-    ).strip()
+    environment = (
+        command_uv_env(command, environment, directory=directory) or environment
+    )
+    sandboxed = SANDBOX_UV_TOOLS in environment
+    try:
+        return subprocess.check_output(
+            command,
+            cwd=directory,
+            text=True,
+            timeout=timeout,
+            env=environment,
+            stderr=subprocess.PIPE if sandboxed else None,
+        ).strip()
+    except subprocess.CalledProcessError as error:
+        if sandboxed and error.stderr:
+            from sandbox_uv_cache import cache_failure_note
+
+            note = cache_failure_note(command, directory, environment, error.stderr)
+            raise ValueError(error.stderr.strip() + note) from error
+        raise
 
 
 def python_target(directory: Path, timeout: float) -> list[str]:

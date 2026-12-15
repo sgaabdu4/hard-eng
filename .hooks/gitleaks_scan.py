@@ -330,18 +330,28 @@ def run_current_files(
 ) -> subprocess.CompletedProcess[bytes]:
     """Scan current source inputs and return the native Gitleaks result."""
     rewritten = snapshot_command(command, repository.resolve())
+    environment = scan_environment()
+    if SANDBOX_UV_TOOLS in environment:
+        from tool_setup import command_uv_env
+
+        environment = (
+            command_uv_env(rewritten, environment, directory=repository) or environment
+        )
     with tempfile.TemporaryDirectory(prefix="hard-eng-gitleaks-") as temporary:
         snapshot = Path(temporary)
         copy_scan_tree(repository, snapshot)
-        return subprocess.run(
+        result = subprocess.run(
             rewritten,
             cwd=snapshot,
-            env=scan_environment(),
+            env=environment,
             check=False,
             timeout=timeout,
             stdout=stdout,
             stderr=stderr,
         )
+    if result.returncode and SANDBOX_UV_TOOLS in environment:
+        append_cache_hint(command, repository, environment, stderr)
+    return result
 
 
 def new_commits_command(
@@ -454,10 +464,21 @@ def run_gate_command(
             stderr.write("No GitHub workflows to audit: zizmor collected no inputs.\n")
             result.returncode = 0
     if result.returncode and SANDBOX_UV_TOOLS in environment:
-        from sandbox_uv_cache import fill_note
-
-        stderr.write(f"\n{fill_note(directory, environment)}\n")
+        append_cache_hint(command, directory, environment, stderr)
     return result
+
+
+def append_cache_hint(
+    command: list[str], directory: Path, environment: dict[str, str], stderr: IO[str]
+) -> None:
+    from sandbox_uv_cache import cache_failure_note
+
+    if not stderr.readable() or not stderr.seekable():
+        return
+    stderr.seek(0)
+    output = stderr.read()
+    if note := cache_failure_note(command, directory, environment, output):
+        stderr.write(f"{note}\n")
 
 
 def private_repository(directory: Path) -> bool:

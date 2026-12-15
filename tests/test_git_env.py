@@ -63,9 +63,9 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
         seen.update((name, os.environ.get(name)) for name in ("GIT_DIR", "GIT_PREFIX"))
         return 0
 
+    monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     monkeypatch.setenv("GIT_PREFIX", "sub/")
-    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setattr(ship_actions, "pre_push", record)
     monkeypatch.setattr(gate_runner, "check", record)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
@@ -92,7 +92,7 @@ def test_commit_secrets_bootstraps_python_in_codex(
         events.append(["secrets"])
         return 27
 
-    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
     monkeypatch.delenv("CI", raising=False)

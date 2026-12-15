@@ -115,17 +115,16 @@ def _populate_package_cache(normal: Path) -> tuple[Path, Path]:
 @pytest.mark.parametrize(
     ("settings", "writable", "network_disabled", "uses_shared_cache"),
     [
-        ({"CODEX_SANDBOX": "seatbelt"}, False, True, True),
-        ({"CODEX_SANDBOX": "seatbelt"}, False, False, False),
-        ({"CODEX_SANDBOX": "seatbelt"}, True, True, False),
+        ({}, False, True, True),
+        ({}, False, False, False),
+        ({}, True, True, False),
         (
-            {"CODEX_SANDBOX": "seatbelt", "UV_CACHE_DIR": "chosen-cache"},
+            {"UV_CACHE_DIR": "chosen-cache"},
             False,
             True,
             False,
         ),
-        ({"CODEX_SANDBOX": "seatbelt", "CI": "true"}, False, True, False),
-        ({}, False, False, False),
+        ({"CI": "true"}, False, True, False),
     ],
 )
 def test_check_selects_a_writable_uv_cache_for_codex(
@@ -144,7 +143,6 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     workspace = tmp_path / "project"
     normal = tmp_path / "normal-cache"
     artifact, git_head = _populate_package_cache(normal)
-    monkeypatch.delenv("CODEX_SANDBOX", raising=False)
     monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
     monkeypatch.delenv(SANDBOX_UV_CACHE, raising=False)
     monkeypatch.delenv(SANDBOX_UV_TOOLS, raising=False)
@@ -157,7 +155,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     def cache_dir(_command: list[str], **_options: object) -> str:
         return str(normal)
 
-    def can_write(_path: Path, _mode: int) -> bool:
+    def can_write(_path: Path) -> bool:
         return writable
 
     def missing_yaml(_name: str) -> None:
@@ -167,18 +165,16 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         launched.extend(command)
 
     monkeypatch.setattr(subprocess, "check_output", cache_dir)
-    monkeypatch.setattr(os, "access", can_write)
+    monkeypatch.setattr("sandbox_uv_cache.writable_parent", can_write)
     monkeypatch.setattr(importlib.util, "find_spec", missing_yaml)
     monkeypatch.setattr(os, "execvp", record_bootstrap)
 
-    if "CODEX_SANDBOX" in settings:
+    if network_disabled:
         start_check(workspace)
     else:
         tool_setup.ensure_python_runtime()
 
-    assert ("--offline" in launched) == (
-        network_disabled and "CODEX_SANDBOX" in settings and "CI" not in settings
-    )
+    assert ("--offline" in launched) == (network_disabled and "CI" not in settings)
     assert os.environ.get("UV_OFFLINE") == offline_before
     assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
     if uses_shared_cache:
@@ -236,6 +232,7 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     assert gate_seen == [expected, None]
 
     workspace_cache = tmp_path / ".hard-eng" / "sandbox-uv-cache" / "uv"
+    (tmp_path / "uv.toml").write_text('cache-dir = "configured"\n')
     monkeypatch.setenv(SANDBOX_UV_CACHE, str(workspace_cache))
     monkeypatch.setenv(SANDBOX_UV_TOOLS, str(workspace_cache.with_name("tools")))
     with tempfile.TemporaryFile(mode="w+") as log:
@@ -258,6 +255,23 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     monkeypatch.setenv("CI", "true")
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
+
+
+def test_cache_writability_checks_file_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox_uv_cache import writable_parent
+
+    def reports_access(_path: Path, _mode: int) -> bool:
+        return True
+
+    def rejects_creation(*, dir: Path) -> None:
+        assert dir == tmp_path
+        raise PermissionError("sandbox denied file creation")
+
+    monkeypatch.setattr(os, "access", reports_access)
+    monkeypatch.setattr(tempfile, "TemporaryFile", rejects_creation)
+    assert not writable_parent(tmp_path / "uv")
 
 
 def test_yaml_bootstrap_keeps_cached_source_writable_for_a_new_interpreter(
@@ -725,7 +739,7 @@ def test_provision_tools_skips_uv_when_already_provided_by_mise(
 
     seen: list[list[str]] = []
 
-    def fake_batch(batch: list[str], _timeout: float, *, offline: bool | None) -> None:
+    def fake_batch(batch: list[str], _timeout: float) -> None:
         seen.append(list(batch))
 
     monkeypatch.setattr(tool_setup, "provision_batch", fake_batch)

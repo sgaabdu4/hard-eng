@@ -8,6 +8,7 @@ from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import IO
 
 import gitleaks_scan
 import poetry_freshness
@@ -67,6 +68,7 @@ def sandbox_gate_cache(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
     monkeypatch.setenv(SANDBOX_UV_TOOLS, str(home / "tools"))
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
     return cache
 
 
@@ -113,7 +115,6 @@ def test_gate_children_keep_the_inherited_cache_and_local_overrides(
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
     monkeypatch.setenv("PATH", str(binary), prepend=os.pathsep)
-    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
     sandbox_gate_cache(tmp_path, monkeypatch)
@@ -164,10 +165,9 @@ def test_check_passes_the_cache_to_all_uv_descendants(
     for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name, raising=False)
-    can_write = os.access
 
-    def access(path: Path, mode: int) -> bool:
-        return path != ordinary / "uv" and can_write(path, mode)
+    def writable(path: Path) -> bool:
+        return path != ordinary / "uv"
 
     paths: list[str] = []
 
@@ -187,7 +187,7 @@ def test_check_passes_the_cache_to_all_uv_descendants(
                 assert result.returncode == 0, paths[-1]
         return 0
 
-    monkeypatch.setattr(os, "access", access)
+    monkeypatch.setattr("sandbox_uv_cache.writable_parent", writable)
     monkeypatch.setattr(gate_runner, "check", run_gates)
     monkeypatch.setattr("sys.argv", ["hard-eng.py", "check"])
 
@@ -227,6 +227,137 @@ def test_gate_that_changes_directory_to_a_blocked_cache_prints_a_fix(
     assert result.returncode != 0
     assert str(ordinary / "uv") in output
     assert "set cache-dir to a writable path in that package's uv.toml" in output
+
+
+def test_uv_workspace_member_keeps_the_root_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    member = tmp_path / "member"
+    member.mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv]\ncache-dir = "configured"\n[tool.uv.workspace]\nmembers = ["member"]\n'
+    )
+    (member / "pyproject.toml").write_text("[tool.uv]\noffline = true\n")
+
+    environment = tool_setup.command_uv_env(["uv", "run"], directory=member)
+
+    assert environment is not None and "UV_CACHE_DIR" not in environment
+
+
+def test_an_ordinary_gate_failure_has_no_uv_cache_advice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "tests",
+            ["sh", "-c", "echo 'assertion failed' >&2; exit 1"],
+            tmp_path,
+            30,
+            log,
+            log,
+        )
+        log.seek(0)
+        assert result.returncode == 1
+        assert log.read() == "assertion failed\n"
+
+
+def test_current_file_scan_gets_the_same_cache_as_other_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository(tmp_path)
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    command = [
+        "sh",
+        "-c",
+        'printf "%s" "$UV_CACHE_DIR"',
+        "scan",
+        "--report-path",
+        "report.sarif",
+    ]
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "secrets-files", command, tmp_path, 30, log, log
+        )
+        log.seek(0)
+        assert result.returncode == 0
+        assert log.read() == cache
+
+
+@pytest.mark.parametrize("probe_name", ["printed", "shown"])
+def test_ruff_cache_miss_names_the_pinned_tool_fill_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, probe_name: str
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    command = ["uvx", "--offline", "ruff@0.17.7"]
+
+    def cache_miss(
+        args: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args, 1, "", "Because ruff was not found in the cache and you require ruff."
+        )
+
+    monkeypatch.setattr(resolved_settings.subprocess, "run", cache_miss)
+    with pytest.raises(ValueError, match="uvx ruff@0.17.7 --version"):
+        getattr(resolved_settings, probe_name)(command, [], tmp_path, 30)
+
+
+def test_shard_probe_cache_miss_names_the_fill_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    command = ["uv", "run", "--no-sync", "pytest"]
+    gate: Gate = {"name": "tests", "command": command}
+    group: Group = {"path": ".", "checks": [gate]}
+
+    def cache_miss(
+        args: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args,
+            1,
+            "Because pytest was not found in the cache and you require pytest.",
+            "",
+        )
+
+    monkeypatch.setattr(shards, "run_in_group", cache_miss)
+    with pytest.raises(ValueError, match="uv sync --locked"):
+        shards.collected(tmp_path, group, gate, command, 30)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_gate_cache_miss_names_the_pinned_scanner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit: bool
+) -> None:
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+
+    def miss(
+        command: list[str], *, stderr: IO[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        stderr.write("Because ruff was not found in the cache and you require ruff.\n")
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(gitleaks_scan, "run_in_group", miss)
+    options = ["--cache-dir", "chosen"] if explicit else []
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "lint",
+            ["uvx", *options, "--offline", "ruff@0.17.7", "check"],
+            tmp_path,
+            30,
+            log,
+            log,
+        )
+        log.seek(0)
+        output = log.read()
+
+    assert result.returncode == 1
+    expected_cache = "chosen" if explicit else str(tool_setup.scanner_uv_cache())
+    assert f"UV_CACHE_DIR={expected_cache}" in output
+    assert "uvx ruff@0.17.7 --version" in output
 
 
 def test_sandbox_gate_probes_use_the_workspace_cache(
@@ -339,13 +470,16 @@ def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
     )
 
 
+@pytest.mark.parametrize("cache_in_checkout", ["live", "before"])
 def test_the_pre_fix_regression_uses_the_workspace_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_in_checkout: str
 ) -> None:
     root, before = tmp_path / "project", tmp_path / "before"
     for checkout in (root, before):
         (checkout / "tests").mkdir(parents=True)
     cache = sandbox_gate_cache(root, monkeypatch)
+    configured = root if cache_in_checkout == "live" else before
+    (configured / "uv.toml").write_text('cache-dir = "chosen"\n')
     gate: Gate = {
         "name": "tests",
         "role": "tests",
@@ -360,7 +494,9 @@ def test_the_pre_fix_regression_uses_the_workspace_cache(
     assert run is not None
     command, environment, _ = run
     assert "--offline" in command
-    assert environment["UV_CACHE_DIR"] == cache
+    assert environment.get("UV_CACHE_DIR") == (
+        cache if cache_in_checkout == "live" else None
+    )
 
 
 def test_unset_directories_use_the_runner_temp_paths(tmp_path: Path) -> None:

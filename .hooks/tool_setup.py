@@ -18,7 +18,7 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
-from project_files import SANDBOX_UV_TOOLS
+from project_files import SANDBOX_UV_TOOLS, parallel_map
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -388,14 +388,15 @@ def provision_tools(
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
     if selected:
-        provision_batch(selected, timeout, offline=offline)
+        if offline is None:
+            provision_batch(selected, timeout)
+        else:
+            provision_batch(selected, timeout, offline=offline)
     if quick_mode() if offline is None else offline:
         warm_scanner_cache(sorted(first & UVX_TOOLS), timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
-    from project_files import parallel_map
-
     shared = scanner_uv_env()
     cwd = Path.cwd() if SANDBOX_UV_TOOLS in shared else None
 

@@ -1,6 +1,6 @@
 # Run checks inside the Codex sandbox
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,6 +35,8 @@ Authority: The coordinator brief authorizes implementation and local verificatio
 Review declined: .hooks/tool_setup.py:184 Force offline mode for all uv gates :: The freshness gate calls `uv tree --outdated` and needs registry data. The offline option applies to the YAML restart. Gates keep their declared options.
 Review declined: .hooks/sandbox_uv_cache.py:40 Remove the cold-cache redirect :: The real Codex sandbox passed locked sync, no-sync run and offline run with an empty ordinary cache and an installed Python environment. uv needed a writable cache to start those gates.
 Review declined: .hooks/tool_setup.py:433 Restore the extra temporary path conversion :: The direct comparison saved five calls for the same path. The measured Stop count fell by fifteen calls after removing the conversion.
+Review declined: .hooks/sandbox_uv_cache.py:161 Remove the explicit uvx cache recovery :: Real uvx ignored the package's cache setting. The reported outer flag passed in Codex and the inner uv still read the package cache. The advice now appears only on a cache failure.
+Review declined: .hooks/sandbox_uv_cache.py:180 tests/test_tool_environment.py:203 Remove the directory-switch diagnostic and test :: The coordinator's 15 Dec 2026 ruling requires the config fix and a test for a gate that changes directories. The real sandbox fixture reproduced the failure and printed the fix.
 
 ## Acceptance + steps
 
@@ -62,12 +64,12 @@ N/A — command-line startup change.
 
 ## Verification
 
-Result: Pending
-Evidence: The cache selection, gate launch, warmup, and Linux marker tests failed by assertion before the fixes. Real uv agreed with cache selection on 12 inputs across versions 0.12.19 and 0.13.15. Each version tested the fallback, a local uv.toml, a local pyproject.toml, a parent uv.toml, competing local files, and an unrelated sibling configuration. The Codex `offline-journeys` rerun loaded PyYAML and reached a missing JavaScript gate group. The judge failed because the agent added neither the required `REQ-OFFLINE` entry nor an end-to-end test.
+Result: Passed
+Evidence: The cache selection, gate launch, warmup, Linux marker, write probe, and closing review tests failed by assertion before the fixes. Real uv agreed with cache selection on 16 inputs across versions 0.12.19 and 0.13.15. Inputs covered the fallback, local and parent settings, configuration precedence, unrelated siblings, workspace members, and exclusions. Both versions agreed on a cached PyYAML hit and an offline miss after removal. Cleaning and pruning each bootstrap cache left the ordinary cache intact. The Codex `offline-journeys` rerun loaded PyYAML and reached a missing JavaScript gate group. The judge failed because the agent added neither the required `REQ-OFFLINE` entry nor an end-to-end test.
 E2E: Passed — The installed fixture starts with cached PyYAML and passes its smoke gate. Real Codex reported cold caches for a locked Python gate and a Poetry tool, then passed each offline after its reported fill command ran outside the sandbox. A locked Git dependency installed and imported offline after its source disappeared when the writable cache had been filled. A cold cache with the source gone failed as recorded in #1367. For #1368, the reported `uvx --cache-dir` argument let the outer tool use the writable cache and the inner uv use the package cache. The stock sandbox still stops at the check lock until issue #1356 lands.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI call changes.
-Retro: The Python suite missed the sandbox cache failure. `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` now exercises cache selection. The full sandbox run checks uv initialization. Use the system temp directory for cleanup tests so the VM does not hold their files open. The new module keeps tool setup below the file-size limit. Typed test substitutes satisfy Pyrefly.
+Retro: The Python suite missed the sandbox cache failure. `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` exercises startup and keeps the gate cache separate from the seed. `tests/test_storage_hygiene.py::test_cache_writability_checks_file_creation` covers the gap between access checks and file creation. The gate environment tests cover workspace ownership, native scanner warmup, replay, and cache hints. The real sandbox run checks uv restart, tool initialization, and cache maintenance.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
