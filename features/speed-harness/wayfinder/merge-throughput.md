@@ -21,9 +21,10 @@ Decided as a Proposal in the plan: merges stay serial. A move to an organization
 - `gh` reads only. I took the 48 PRs merged into develop on 13 and 14 Dec, with every run of the main `Hard Eng` workflow on each PR's branch and the jobs of every attempt. The other required check, `canary`, is light and is not counted.
 - For each run, I took the fingerprint (`git patch-id --stable`) of the PR's diff from its merge base with develop. I classed each run against the run before it on the same PR:
   - "repeat": the same diff, or only plan files changed;
-  - "adapting to develop": every other changed file was also changed on develop in between;
+  - "overlap candidate": every other changed file was also changed on develop in between;
   - otherwise, an own change or a fix after a red run.
-- A repeat counts against develop only when the base advanced between the two runs. This count did not record each run's base, so a repeat after a plan-only fix on the same develop tip is not told apart. The 7 adapting runs are develop-driven by their own test, because develop changed their files in between. The 12 repeats count only toward the upper bound.
+- Base movement must be established to attribute a repeat to develop. The original count grouped 12 repeats and 7 overlap candidates as a possible upper bound. Patch review confirmed two green reruns on 14 Dec. The other five overlap candidates contribute only to the upper bound.
+- For each confirmed rerun, replaying the earlier head on the newer develop base reproduced the later tree outside `pyproject.toml`. The replay conflicted on `known_first_party`. The later tree kept develop's entries and added exactly the earlier head's entry, with identical content elsewhere in the file. See the [first run](https://github.com/sgaabdu4/hard-eng/actions/runs/49058020030) and [rerun](https://github.com/sgaabdu4/hard-eng/actions/runs/49228548030), and the [second run](https://github.com/sgaabdu4/hard-eng/actions/runs/49307128881) and [rerun](https://github.com/sgaabdu4/hard-eng/actions/runs/49313557224).
 - Billed minutes are 0: the repository is public and uses standard GitHub runners (the run timing API reports `total_ms: 0`). Cost below is runner minutes, the sum of job durations, and run wall time.
 
 **Measured.**
@@ -33,21 +34,22 @@ Decided as a Proposal in the plan: merges stay serial. A move to an organization
 | PRs merged | 25 | 23 | 48 |
 | CI runs (`Hard Eng`) | 64 | 54 | 118 (2.5 per PR) |
 | Green repeat runs (base advance not checked) | 8 | 4 | 12 |
-| Runs adapting only to develop changes | 2 | 5 | 7 |
-| Develop-driven runs, at most (repeats plus adapting) | 10 (16%) | 9 (17%) | 19 (16%) |
+| Overlap candidates | 2 | 5 | 7 |
+| Patch-confirmed green reruns | 0 | 2 | 2 |
+| Develop-driven runs, at most (repeats plus overlap candidates) | 10 (16%) | 9 (17%) | 19 (16%) |
 | Runner minutes, all / develop-driven at most | 3,244 / 561 | 3,054 / 468 | 6,299 / 1,029 |
 | Run wall minutes, develop-driven at most | 88 | 64 | 152 |
 | Multiplier at most, runs / runner minutes | 1.19x / 1.21x | 1.20x / 1.18x | 1.19x / 1.20x |
-| Multiplier at least, runs (adapting runs only) | 1.03x | 1.10x | 1.06x |
+| Multiplier at least, runs (patch-confirmed cases) | 1.00x | 1.04x | 1.02x |
 
-The runner minutes and wall minutes were not recorded apart for repeats and adapting runs, so they have no lower bound here.
+The original timing aggregates support an upper bound for runner minutes and wall minutes.
 
-- No PR had more than 2 develop-driven runs.
+- No PR had more than 2 candidate develop-driven runs.
 - At most 6 PRs had final code green and waited unmerged at the same time.
 - A green run takes 6.6 minutes at the median (9.5 at the 90th percentile).
 - The median gap between merges was 30 minutes on 13 Dec and 40 minutes on 14 Dec.
 
-So the busy-day multiplier in runs is between 1.06x and 1.19x: at most about 1.2x. Ready PRs were not each sent back on every merge: owners rebased once, when their slot came. The larger cost is wall time. Merges are serial, and each one waits for one PR's rebase, push and fresh run, so merges came 30 to 40 minutes apart while the CI itself takes about 7.
+The busy-day multiplier is between 1.02x and 1.19x in runs. Ready PRs generally rebased when their slot came. The larger cost is wall time. Merges came 30 to 40 minutes apart while a typical green CI run took about 7 minutes.
 
 **Options, from primary sources.**
 
@@ -57,7 +59,7 @@ So the busy-day multiplier in runs is between 1.06x and 1.19x: at most about 1.2
 4. **A tested train that moves develop by a direct ref update.** `ship` would rebase the ready PRs into one train, test its tip and then move develop to that tip. The project ships only through PR merges, and pre-push rejects a direct update to the base branch even when the tip is green. A `push` trigger for train branches does not change that. Declined.
 
 **Recommendation.** Keep serial merges. No option above removes the repeat rounds within the PR merge path without a move of the repository or an untested merge.
-- On these two days the develop-driven runs were at least 7 and at most 19 of 118 runs: 1.06x to 1.19x in runs, and at most about 1,000 runner minutes and 150 run wall minutes.
+- The two patch-confirmed reruns and the 19 candidates set the bounds at 1.02x to 1.19x in runs. The upper bound for time is about 1,000 runner minutes and 150 run wall minutes.
 - The larger cost is the 30-to-40-minute gap between serial merges. That gap is not measured apart here, because it also includes agent wait time.
 - The current slot rule holds repeats at or below 1.2x.
 
