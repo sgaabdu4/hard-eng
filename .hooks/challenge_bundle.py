@@ -410,7 +410,13 @@ def open_join_patches(
         inherited = (*inherited, last)
     if amended:
         parents = _git_output(
-            root, "show", "--no-patch", "--format=%P", amended, revision
+            root,
+            "show",
+            "--no-show-signature",
+            "--no-patch",
+            "--format=%P",
+            amended,
+            revision,
         )
         before, _, after = parents.strip().partition("\n")
         if before and before == after:
