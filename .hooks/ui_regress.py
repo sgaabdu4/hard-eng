@@ -90,11 +90,14 @@ def findings_not_in_base(
             _finding_scope(item) for item in after if item.get("element_path")
         )
     held = Counter(_finding_key(item, positioned) for item in before)
+    missed = base.get("states_not_reached")
     new = []
     for item in after:
         if held[key := _finding_key(item, positioned)] > 0:
             held[key] -= 1
-        elif not _legacy_state_copy(item, before, after, positioned):
+        elif (
+            isinstance(missed, list) and item.get("state") in missed
+        ) or not _legacy_state_copy(item, before, after, positioned):
             new.append(item)
     return new
 
