@@ -27,6 +27,26 @@ def link_uv_cache(
             continue
 
 
+def seed_uv_cache(source: Path, cache: Path) -> None:
+    if not source.is_dir():
+        return
+    for bucket in source.iterdir():
+        if bucket.name.startswith(("archive-", "files-")):
+            link_uv_cache(bucket, cache / bucket.name, descend=False)
+        elif bucket.name.startswith(("wheels-", "simple-", "sdists-", "flat-index-")):
+            link_uv_cache(bucket, cache / bucket.name, descend=True)
+        elif bucket.name.startswith("git-"):
+            for name in ("db", "checkouts"):
+                entries = bucket / name
+                if entries.is_dir():
+                    link_uv_cache(
+                        entries,
+                        cache / bucket.name / name,
+                        descend=False,
+                        git_entries=True,
+                    )
+
+
 def prepare_sandbox_uv_cache() -> tuple[str, ...]:
     if (
         sys.argv[1:2] != ["check"]
@@ -51,23 +71,6 @@ def prepare_sandbox_uv_cache() -> tuple[str, ...]:
 
     key = sha256(os.fsencode(source)).hexdigest()[:16]
     cache = shared_tool_folder() / "sandbox-uv-cache" / key / "uv"
-    if source.is_dir():
-        for bucket in source.iterdir():
-            if bucket.name.startswith(("archive-", "files-")):
-                link_uv_cache(bucket, cache / bucket.name, descend=False)
-            elif bucket.name.startswith(
-                ("wheels-", "simple-", "sdists-", "flat-index-")
-            ):
-                link_uv_cache(bucket, cache / bucket.name, descend=True)
-            elif bucket.name.startswith("git-"):
-                for name in ("db", "checkouts"):
-                    entries = bucket / name
-                    if entries.is_dir():
-                        link_uv_cache(
-                            entries,
-                            cache / bucket.name / name,
-                            descend=False,
-                            git_entries=True,
-                        )
+    seed_uv_cache(source, cache)
     os.environ[SANDBOX_UV_CACHE] = str(cache.parent)
     return (*offline, "--cache-dir", str(cache))
