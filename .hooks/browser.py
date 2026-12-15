@@ -588,7 +588,8 @@ def shoot_page(
 
     folder = output_folder(root)
     require_readable_document(tool, folder, session)
-    if not pointer_held(folder, session):
+    held_pointer = pointer_held(folder, session)
+    if not held_pointer:
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
     from ui_scale import design_scale
 
@@ -624,7 +625,9 @@ def shoot_page(
             verb
             for stamp, verb in session_actions(folder, session)
             if stamp > loaded_at
-        ][-MAX_NOTED_STEPS:]
+        ]
+        if held_pointer:
+            steps.append("hover")
         write_record(
             root,
             image,
@@ -635,7 +638,7 @@ def shoot_page(
             measured=measured,
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
-            steps=steps,
+            steps=steps[-MAX_NOTED_STEPS:],
             settle_limit=settle_limit,
         )
     except ValueError:

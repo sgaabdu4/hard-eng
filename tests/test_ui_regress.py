@@ -531,6 +531,7 @@ def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
         "unchanged",
         "unchanged-before",
         "unchanged-after",
+        "manual-fill",
     ],
 )
 def test_manual_structural_findings_get_matching_state_capture_steps(
@@ -543,7 +544,7 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
     findings: list[dict[str, object]] = [
         {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
     ]
-    if proof != "base-missing":
+    if proof not in ("base-missing", "manual-fill"):
         captures(
             root,
             "after-base",
@@ -552,7 +553,13 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
             findings=findings,
             steps=["click"],
         )
-    captures(root, "after", every(WHOLE), findings=findings, steps=["click"])
+    captures(
+        root,
+        "after",
+        every(WHOLE),
+        findings=findings,
+        steps=["fill" if proof == "manual-fill" else "click"],
+    )
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
     if proof.startswith("unchanged"):
         from ui_proof import _unchanged_findings_problem
@@ -571,6 +578,13 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
         message = _unchanged_findings_problem(before, record, 390)
     else:
         message = old_finder(root, root, lambda: base)(record)
+    if proof == "manual-fill":
+        assert (
+            message
+            and "can replay clicks and waits" in message
+            and "--states" not in message
+        )
+        return
     assert (
         message
         and "both" in message

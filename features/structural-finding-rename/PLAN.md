@@ -41,6 +41,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Keep positional findings from different replay start routes separate even when the landing route and action are identical. Preserve other findings' comparison by landing route and action. Use `tests/test_browser_capture_states.py::test_positional_findings_keep_the_replay_route_after_the_page_strips_its_filter`.
 - [x] Give matching replay capture steps when manual screen evidence cannot prove a structural finding. Use `tests/test_ui_regress.py::test_manual_structural_findings_get_matching_state_capture_steps`.
 - [x] Treat both spellings of a server's root URL as the same replay route. Use `tests/test_browser_capture_states.py::test_replay_root_url_spellings_keep_the_same_positional_finding`.
+- [x] Require matching state evidence after a hover or when a capture omits its replay URL. Use `tests/test_ui_faults_browser.py::test_manual_click_verbs_do_not_match_findings_between_tabs` and `tests/test_browser_capture_states.py::test_withheld_start_route_cannot_prove_a_positional_finding`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
 - [x] Keep a legacy state finding new when the older capture does not record the finding in that state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
 

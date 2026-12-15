@@ -361,6 +361,16 @@ def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
     assert unrecorded(head, base) == []
 
 
+def test_withheld_start_route_cannot_prove_a_positional_finding() -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    base = {"route": "/dashboard", "findings": [finding]}
+    steps: list[list[str]] = []
+    head = {**base, "replay": {"steps": steps}}
+    assert unrecorded(head, base) == [finding]
+
+
 def test_each_tool_step_runs_in_its_own_process_group(
     tmp_path: Path, browser: ModuleType
 ) -> None:
