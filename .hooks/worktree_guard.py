@@ -3,48 +3,37 @@
 import os
 import sys
 
-FLAGS = ("-P ", "-L ")
-ENDS = ("&&", ";", "")
-FAULTS = (
-    ImportError,
-    AttributeError,
-    NameError,
-    SyntaxError,
-    LookupError,
-    OSError,
-    ValueError,
-    TypeError,
-    RuntimeError,
-    EOFError,
-    ArithmeticError,
-    AssertionError,
-)
+ENDS = ("&&", ";", "\n")
+SPACES = " \t"
+WORD_ENDS = frozenset(" \t\n;&|<>()")
 
 
-def _leading_cd(command: str) -> tuple[str, str] | None:
-    """The folder and the rest of a command that starts with a plain, quoted or `-P` `cd`; None for any other form."""
-    rest = command[3:].lstrip()
-    for flag in FLAGS:
-        if rest.startswith(flag):
-            rest = rest[len(flag) :].lstrip()
+def _leading_cd(command: str, cwd: str) -> tuple[str, str] | None:
+    """Where the rest of a command that starts with a plain, quoted or `-P` `cd` runs, and that rest; None for any other form, or when the rest does not run."""
+    rest = command[3:].lstrip(SPACES)
+    physical = rest[:3] == "-P "
+    if physical:
+        rest = rest[3:].lstrip(SPACES)
     if rest[:1] in ("'", '"'):
         end = rest.find(rest[0], 1)
         if end < 0:
             return None
         folder, rest = rest[1:end], rest[end + 1 :]
     else:
-        word = rest.split(maxsplit=1)
-        if not word:
-            return None
-        folder = word[0]
-        rest = rest[len(folder) :]
-    rest = rest.lstrip()
-    end = next((mark for mark in ENDS if rest.startswith(mark)), None)
-    if not folder or any(mark in folder for mark in "$`\\") or end is None:
+        size = next(
+            (at for at, letter in enumerate(rest) if letter in WORD_ENDS), len(rest)
+        )
+        folder, rest = rest[:size], rest[size:]
+    rest = rest.lstrip(SPACES)
+    mark = next((mark for mark in ENDS if rest.startswith(mark)), "")
+    tail = rest[len(mark) :].strip() if mark else ""
+    if not folder or not tail or any(letter in folder for letter in "$`\\"):
         return None
-    if end == "" and rest:
-        return None
-    return os.path.expanduser(folder), rest[len(end) :].strip()
+    target = os.path.join(cwd, os.path.expanduser(folder))
+    target = os.path.realpath(target) if physical else os.path.normpath(target)
+    if os.path.isdir(target):
+        return target, tail
+    return None if mark == "&&" else (cwd, tail)
 
 
 def _top(folder: str) -> str | None:
@@ -85,6 +74,8 @@ def _common(root: str) -> str | None:
 def _member(root: str, common: str) -> bool:
     """Whether `root` is a worktree that the session repository registers, read from files alone."""
     marker = os.path.join(root, ".git")
+    if os.path.islink(marker):
+        return False
     if os.path.isdir(marker):
         return os.path.realpath(marker) == common
     gitdir = _gitdir(root)
@@ -155,9 +146,9 @@ def judge(
     """The answer of the guard of the worktree the command acts in, when that is another worktree of the session's repository; None otherwise."""
     folder, tail = cwd, command
     if command[:3] == "cd ":
-        if (found := _leading_cd(command)) is None:
+        if (found := _leading_cd(command, cwd)) is None:
             return None
-        folder, tail = os.path.join(cwd, found[0]), found[1]
+        folder, tail = found
     own_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     root = _top(folder)
     if root is None or root == own_root:
@@ -168,14 +159,22 @@ def judge(
     script = os.path.realpath(os.path.join(root, ".hooks", "polling.py"))
     if not script.startswith(root + os.sep) or not os.path.isfile(script):
         return None
-    try:
-        answer = _run(script, _payload(payload, tail, folder))
-    except FAULTS as error:
-        from command_guard import deny
+    import json
 
+    from command_guard import deny
+
+    def refusal(error: BaseException) -> dict[str, object]:
         return deny(
             f"Worktree guard in {root} failed: {type(error).__name__}: {error}. "
             "Repair that worktree's .hooks with file edits, then run the command again.",
             agy,
         )
+
+    previous = sys.excepthook
+    sys.excepthook = lambda _kind, error, _trace: print(json.dumps(refusal(error)))
+    try:
+        answer = _run(script, _payload(payload, tail, folder))
+    except SystemExit as error:
+        return refusal(error)
+    sys.excepthook = previous
     return answer if isinstance(answer, dict) else None
