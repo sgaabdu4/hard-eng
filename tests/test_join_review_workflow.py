@@ -1,12 +1,14 @@
 """Exercise review rounds and pre-push checks on refreshed and conflicted joins."""
 
+import json
 import subprocess
 from pathlib import Path
 
 import challenge
+import challenge_host
 import push_text
 import pytest
-from conftest import commit, default_policy, git, record_challenge
+from conftest import commit, default_policy, fake_cli, git, record_challenge
 from test_gate_speed import counted_git
 from test_push_check import project
 from test_ship_routes import edited_join as edited_join
@@ -197,3 +199,18 @@ def test_a_closing_join_round_includes_the_revised_merge_message(
     assert "join with a corrected integration" in prompt
     assert "join with an error" not in prompt
     assert "ship a hotfix" not in prompt
+
+
+def test_a_local_review_can_read_a_binary_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    png_header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+    root, _ = conflict_join(tmp_path, "image.png", png_header + b"a", png_header + b"b")
+    commit(root, "keep the image")
+    log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    monkeypatch.setenv("PATH", str(log.parent), prepend=":")
+    assert challenge_host.host_review(root, None, "claude", (True, "", "")) == 0
+    prompt = "\n".join(json.loads(log.read_text())["argv"])
+    assert "Conflict resolutions for image.png" in prompt
+    assert "Binary files /dev/null and b/image.png differ" in prompt
+    assert "\0" not in prompt
