@@ -73,6 +73,9 @@ NEAR_MISSES = {
     "stored-count-conditional-send": SCHEDULERS["cron"].replace(
         "BODY", "if (!(await overLimit())) {\n" + SEND + "\n}"
     ),
+    "reserved-send-slot": SCHEDULERS["queue"].replace(
+        "BODY", "if (await reserveSendSlot()) {\n" + SEND + "\n}"
+    ),
     "logged-return": SCHEDULERS["cron"].replace(
         "BODY", "if (await overLimit()) { logLimit(); return; }\n" + SEND
     ),
@@ -136,6 +139,12 @@ UNCAPPED = {
     "in-memory-guard": 'if (cache.get("daily") > 5) return;\n' + SEND,
     "conditional-return": "if (await overLimit()) { if (shouldReport) return; }\n"
     + SEND,
+    "send-after-failed-reservation": "if (await reserveSendSlot()) { logSlot(); } else {\n"
+    + SEND
+    + "\n}",
+    "send-after-rejected-count": "if (!(await overLimit())) { logSlot(); } else {\n"
+    + SEND
+    + "\n}",
 }
 
 
