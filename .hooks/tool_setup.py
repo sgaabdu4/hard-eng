@@ -18,7 +18,7 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
-from project_files import SANDBOX_UV_CACHE
+from project_files import SANDBOX_UV_TOOLS
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -168,16 +168,11 @@ def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
     return [*command, sys.executable, "python", *arguments]
 
 
-def ensure_python_runtime(*, sandbox_root: Path | None = None) -> None:
-    options: tuple[str, ...] = ()
+def ensure_python_runtime(*, options: tuple[str, ...] = ()) -> None:
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
     if importlib.util.find_spec("yaml") is None:
-        if sandbox_root is not None:
-            from sandbox_uv_cache import prepare_sandbox_uv_cache
-
-            options = prepare_sandbox_uv_cache(sandbox_root)
         os.environ[RESTARTED] = "1"
         try:
             os.execvp("uv", yaml_python(*sys.argv, options=options))
@@ -251,15 +246,18 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def command_uv_env(
-    command: list[str], base: Mapping[str, str] | None = None
+    command: list[str],
+    base: Mapping[str, str] | None = None,
+    *,
+    directory: Path | None = None,
 ) -> dict[str, str] | None:
+    environment = os.environ if base is None else base
+    if directory is not None and SANDBOX_UV_TOOLS in environment:
+        from sandbox_uv_cache import cache_environment
+
+        return cache_environment(command, directory, environment)
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
-    environment = os.environ if base is None else base
-    if command[:1] == ["uv"] and (cache := environment.get(SANDBOX_UV_CACHE)):
-        from sandbox_uv_cache import project_uv_environment
-
-        return project_uv_environment(environment, cache)
     return None if base is None else dict(base)
 
 

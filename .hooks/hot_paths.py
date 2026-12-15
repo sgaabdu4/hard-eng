@@ -50,7 +50,7 @@ def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, o
         result = subprocess.run(
             [*command, "--quiet", "--json", "--timeout", RULE_CLOCK, *targets],
             cwd=root,
-            env=command_uv_env(command),
+            env=command_uv_env(command, directory=root),
             capture_output=True,
             text=True,
             timeout=timeout,

@@ -1,5 +1,6 @@
 """A test run started with the caller's repository in GIT_DIR or another repo-locating variable never touches that repository (#930)."""
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -55,7 +56,6 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
 ) -> None:
     import gate_runner
     import ship_actions
-    import tool_setup
 
     seen: dict[str, str | None] = {}
 
@@ -63,15 +63,11 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
         seen.update((name, os.environ.get(name)) for name in ("GIT_DIR", "GIT_PREFIX"))
         return 0
 
-    def runtime(*, sandbox_root: Path | None = None) -> None:
-        assert sandbox_root == gate_runner.ROOT
-
     monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     monkeypatch.setenv("GIT_PREFIX", "sub/")
     monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
     monkeypatch.setattr(ship_actions, "pre_push", record)
     monkeypatch.setattr(gate_runner, "check", record)
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
     assert gate_runner.main() == 0
     assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}
@@ -82,22 +78,29 @@ def test_commit_secrets_bootstraps_python_in_codex(
 ) -> None:
     import gate_runner
     import push_text
-    import tool_setup
 
-    events: list[str] = []
+    events: list[list[str]] = []
 
-    def runtime(*, sandbox_root: Path | None = None) -> None:
-        assert sandbox_root == gate_runner.ROOT
-        events.append("runtime")
+    def no_yaml(_name: str) -> None:
+        return None
+
+    def restart(program: str, arguments: list[str]) -> None:
+        assert program == "uv"
+        events.append(arguments[:3])
 
     def check(_root: Path, _base: str | None) -> int:
-        events.append("secrets")
+        events.append(["secrets"])
         return 27
 
     monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("HARD_ENG_RESTARTED", "")
+    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
+    monkeypatch.setattr(os, "execvp", restart)
     monkeypatch.setattr(push_text, "commit_secrets_check", check)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
 
     assert gate_runner.main() == 27
-    assert events == ["runtime", "secrets"]
+    assert events == [["uv", "run", "--offline"], ["secrets"]]

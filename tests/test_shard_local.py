@@ -1,5 +1,7 @@
 """A plain local check of a gate with shards makes the refusals of a shard job."""
 
+import importlib.util
+import os
 import sys
 import threading
 from argparse import Namespace
@@ -11,7 +13,6 @@ from typing import cast
 import gate_config
 import pytest
 import test_shards
-import tool_setup
 from conftest import configure
 from gate_config import Gate, Group
 from test_shards import add_to_settings, log_lines, pytest_group, shard_gate
@@ -128,12 +129,17 @@ def test_only_a_merge_inside_the_workflow_skips_the_workflow_check(
 def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, actions: str, provided: bool
 ) -> None:
-    started: list[Path | None] = []
+    started: list[list[str]] = []
 
-    def runtime(*, sandbox_root: Path | None = None) -> None:
-        started.append(sandbox_root)
+    def no_yaml(_name: str) -> None:
+        return None
 
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
+    def restart(program: str, arguments: list[str]) -> None:
+        assert program == "uv"
+        started.append(arguments[:3])
+
+    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
+    monkeypatch.setattr(os, "execvp", restart)
 
     def checked(**_options: object) -> int:
         return 0
@@ -143,6 +149,10 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
 
     monkeypatch.setattr(runner, "check", checked)
     monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("HARD_ENG_RESTARTED", "")
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     arguments = Namespace(
         shard="merge",
@@ -157,7 +167,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     )
     monkeypatch.setattr(runner.ci_jobs, "language_filter", no_filter)
     assert runner.check_command(arguments) == 0
-    assert started == ([runner.ROOT] if provided else [])
+    assert started == ([["uv", "run", "--offline"]] if provided else [])
 
 
 @pytest.mark.parametrize(
