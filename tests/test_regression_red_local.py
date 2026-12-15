@@ -254,6 +254,15 @@ def test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input(
     assert regression_red._red_key(repository, item) != key
 
 
+def test_a_file_that_is_not_yet_in_git_changes_the_proof(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    key = regression_red._red_key(repository, item)
+    (repository / "pytest.ini").write_text("[pytest]\naddopts = --strict-markers\n")
+    assert regression_red._red_key(repository, item) != key
+
+
 def test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
