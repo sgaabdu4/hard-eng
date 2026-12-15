@@ -454,8 +454,9 @@ def test_an_independent_body_scroll_does_not_clear_viewport_positioned_text(
     [
         "<details><summary>Filters</summary></details>",
         "<div role=tab tabindex=0>Filters</div>",
+        "<div role=switch tabindex=0 aria-checked=false>Filters</div>",
     ],
-    ids=["disclosure", "tab"],
+    ids=["disclosure", "tab", "switch"],
 )
 def test_a_covered_control_still_counts_for_comparison(
     tmp_path: Path, site: str, browser: ModuleType, control: str
@@ -471,5 +472,25 @@ def test_the_bar_can_clear_text_without_clearing_empty_padding(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     page = bar_page(844, height=930, style="p{padding-bottom:16px}")
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_the_bar_can_clear_text_without_clearing_its_empty_decoration(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(844, height=930, style="p span{display:block;height:24px}").replace(
+        "Recent activity</p>", "Recent activity<span></span></p>"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_a_hidden_sibling_does_not_limit_sticky_bar_travel(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(856, position="sticky").replace(
+        "</main>", "</main><nav hidden>Desktop menu</nav>"
+    )
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
