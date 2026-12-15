@@ -212,30 +212,31 @@ def check_nightly_plan(
         check_nightly_repair(root, cfg, applicable, base, stage, changed)
 
 
+def installed_record(root: Path) -> dict[str, object] | None:
+    marker = root / SOURCE_FILE
+    return (json_record(marker) or {}) if marker.is_file() else None
+
+
+def installed_skills(record: dict[str, object]) -> set[str]:
+    names = record.get("skills")
+    if isinstance(names, list):
+        return {name for name in names if isinstance(name, str) and "/" not in name}
+    return set()
+
+
 def installed_paths(root: Path) -> list[str]:
     """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
-    marker = root / SOURCE_FILE
-    if not marker.is_file():
+    if (record := installed_record(root)) is None:
         return []
-    try:
-        record: object = json.loads(marker.read_text())
-    except (OSError, ValueError):
-        record = None
-    skills = record.get("skills") if isinstance(record, dict) else None
-    names: list[object] = skills if isinstance(skills, list) else []
     return [
         ".hooks/",
-        *(
-            f".agents/skills/{name}/"
-            for name in names
-            if isinstance(name, str) and "/" not in name
-        ),
+        *(f".agents/skills/{name}/" for name in sorted(installed_skills(record))),
     ]
 
 
 def project_names(root: Path, names: list[str]) -> list[str]:
-    if (root / SOURCE_FILE).is_file():
-        return [name for name in names if not name.startswith(UNOWNED)]
+    if installed := tuple(installed_paths(root)):
+        return [name for name in names if not name.startswith(installed)]
     return names
 
 

@@ -10,8 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
-from gate_config import SOURCE_FILE
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, installed_record, installed_skills
 from rule_files import (
     ELSEWHERE,
     dead_links,
@@ -804,29 +803,15 @@ def _field_failures(
     return failures
 
 
-def installed_skills(texts: dict[str, str]) -> set[str]:
-    """The skills that the source record says Hard Eng installed."""
-    try:
-        record = json.loads(texts.get(SOURCE_FILE, "{}"))
-    except ValueError:
-        return set()
-    listed = record.get("skills") if isinstance(record, dict) else None
-    return (
-        {name for name in listed if isinstance(name, str)}
-        if isinstance(listed, list)
-        else set()
-    )
-
-
-def skill_state(names: list[str], texts: dict[str, str]) -> tuple[set[str], set[str]]:
+def skill_state(root: Path, names: list[str]) -> tuple[set[str], set[str]]:
+    if (record := installed_record(root)) is None:
+        return set(), set()
+    installed = installed_skills(record)
     folders = {
         "/".join(name.split("/")[:3])
         for name in names
         if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
     }
-    if not folders or SOURCE_FILE not in texts:
-        return set(), set()
-    installed = installed_skills(texts)
     return {
         folder for folder in folders if folder.rsplit("/", 1)[-1] not in installed
     }, installed
