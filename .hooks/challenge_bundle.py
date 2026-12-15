@@ -6,7 +6,17 @@ import json
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from challenge import CUT_READ, FINDING_START, VERDICTS, store, undotted
+from challenge import (
+    CUT_READ,
+    FINDING_START,
+    HISTORY_BYTES,
+    REVIEW_BYTES,
+    VERDICTS,
+    clip,
+    newest_decisions,
+    store,
+    undotted,
+)
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
@@ -78,6 +88,23 @@ def closing_scope(
         if name and not name.endswith(".md") and not _is_test(PurePosixPath(name))
     }
     return points if listed.returncode == 0 and code <= cited else []
+
+
+def history_block(
+    reviews: list[tuple[str, str, str]], declined: list[str]
+) -> tuple[str, int, int]:
+    kept = 0
+    declined = newest_decisions(declined)
+    parts = ["Decisions recorded in the plans:", *declined] if declined else []
+    room = HISTORY_BYTES - len("\n".join(parts).encode())
+    for commit, reviewer, text in reviews:
+        part = f"Review by {reviewer} at {commit}:\n{clip(text, REVIEW_BYTES)}"
+        room -= len(part.encode()) + 1
+        if room < 0:
+            break
+        parts.append(part)
+        kept += 1
+    return "\n".join(parts), kept, len(declined)
 
 
 def _clip_lines(text: str, limit: int, note: str = "") -> str:
@@ -191,22 +218,45 @@ def _cut_note(
         names = found
 
 
+def _bundle_start(root: Path, point: str, last: str, revision: str) -> str:
+    if not last or last == point:
+        return point
+    ok = (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", last, revision],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    return last if ok else point
+
+
 def open_bundle(
     root: Path,
     start: str,
     revision: str,
     plan_texts: list[tuple[str, str]],
     budget: int = OPEN_DIFF_BYTES + PLANS_BYTES + COMMITS_BYTES,
+    *,
+    join: bool = False,
+    focus: str = "",
 ) -> str:
     """Compact commits, changed plan Outcome/Acceptance, and bounded unified diff for an open review round."""
     if budget <= 0:
         return ""
+    start = _bundle_start(root, start, focus, revision)
     sections: list[str] = []
     used = 0
 
-    commits = _git_output(
-        root, "log", "--format=%h %s%n%b", f"{start}..{revision}"
-    ).strip()
+    commits = (
+        ""
+        if join
+        else _git_output(
+            root, "log", "--format=%h %s%n%b", f"{start}..{revision}"
+        ).strip()
+    )
     if commits:
         compact = "\n".join(line for line in commits.splitlines() if line.strip())
         part = "Commits:\n" + _clip_lines(

@@ -19,6 +19,7 @@ from challenge import (
     git_text,
     host_for,
     prompt_for,
+    review_cover,
     save,
     say_fix,
     store,
@@ -158,9 +159,11 @@ def not_ready(
             f"them first, or run `{COMMAND} --local`"
         )
     from plan_texts import changed_plan_texts, decided_in
+    from ship_record import join_review_tree
 
     try:
-        decided_in(changed_plan_texts(root, start, "HEAD"))
+        tree = join_review_tree(root, "HEAD", covers or start)
+        decided_in(changed_plan_texts(root, tree or start, "HEAD"))
     except ValueError as error:
         return str(error)
     return ""
@@ -269,8 +272,10 @@ def request_for(
 def finished(root: Path, revision: str) -> dict[str, str]:
     """The completed review of this revision that covers the whole branch, or nothing."""
     done = store(root, revision).with_suffix(".json")
-    record = json.loads(done.read_text()) if done.is_file() else {}
-    point = default_branch_point(root)
+    if not done.is_file():
+        return {}
+    record = json.loads(done.read_text())
+    point = review_cover(root, revision, default_branch_point(root))
     whole = point is None or record.get("covers") == point
     complete = record and not record["outcome"].startswith("not done")
     spent = record.get("seen") and record.get("once")
@@ -301,7 +306,14 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str) -> bool:
     """Print the completed review of the whole branch at this revision, when there is one."""
-    if record := finished(root, revision) or carried(root, revision):
+    record = finished(root, revision)
+    if not record:
+        found = carried(root, revision)
+        if found and found.get("covers") == review_cover(
+            root, revision, default_branch_point(root)
+        ):
+            record = found
+    if record:
         announce(
             record["reviewer"],
             revision,

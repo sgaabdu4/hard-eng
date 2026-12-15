@@ -26,6 +26,7 @@ from plans import default_branch_point
 from process_group import run_in_group
 
 TIMEOUT_SECONDS = 1800
+JOIN_COVER = "join:"
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
 TASK = (
     "Adversarially review the change on this branch: `git diff {point} {revision}`. "
@@ -464,7 +465,7 @@ def branch_reflog(root: Path, ref: str = "") -> list[tuple[str, bool]]:
 
 
 def earlier_reviews(
-    root: Path, revision: str, common: Path | None = None
+    root: Path, revision: str, common: Path | None = None, *, join: str = ""
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
     common = common or common_dir(root)
@@ -481,12 +482,14 @@ def earlier_reviews(
             and known(root, commit)
         ):
             record = json.loads(path.read_text())
+            covered = str(record.get("covers") or "")
             text = Path(record.get("output", ""))
             if (
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
                 and not record.get("once")
+                and (covered == join if join else not covered.startswith(JOIN_COVER))
             ):
                 seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
@@ -570,39 +573,6 @@ def closed(text: str, points: list[str]) -> tuple[str, str]:
     return "\n".join(body) + "\n", "findings" if counted else "clean"
 
 
-def history_block(
-    reviews: list[tuple[str, str, str]], declined: list[str]
-) -> tuple[str, int, int]:
-    """Earlier text within the byte limits and how many reviews and decisions it holds."""
-    kept = 0
-    declined = newest_decisions(declined)
-    parts = ["Decisions recorded in the plans:", *declined] if declined else []
-    room = HISTORY_BYTES - len("\n".join(parts).encode())
-    for commit, reviewer, text in reviews:
-        part = f"Review by {reviewer} at {commit}:\n{clip(text, REVIEW_BYTES)}"
-        room -= len(part.encode()) + 1
-        if room < 0:
-            break
-        parts.append(part)
-        kept += 1
-    return "\n".join(parts), kept, len(declined)
-
-
-def _bundle_start(root: Path, point: str, last: str, revision: str) -> str:
-    if last == point:
-        return point
-    ok = (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", last, revision],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-    return last if ok else point
-
-
 def prompt_for(
     root: Path,
     point: str,
@@ -611,10 +581,21 @@ def prompt_for(
     branch: str | None = None,
 ) -> str:
     """The review prompt with the prepared bundle, earlier reviews, and plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
-    from challenge_bundle import closing_scope, not_extra, open_bundle, open_head
+    from challenge_bundle import (
+        closing_scope,
+        history_block,
+        not_extra,
+        open_bundle,
+        open_head,
+    )
+    from ship_record import join_review_tree
 
-    reviews = earlier_reviews(root, revision, common)
-    texts = changed_plan_texts(root, branch or point, revision)
+    tree = join_review_tree(root, revision, branch or point)
+    reviews = earlier_reviews(
+        root, revision, common, join=JOIN_COVER + tree if tree else ""
+    )
+    point = tree or point
+    texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_scope(root, reviews, revision):
         return closing_prompt(root, (point, revision), reviews[0], declined)
@@ -627,11 +608,9 @@ def prompt_for(
         whole = not reviews or (
             kept >= 1 and len(reviews[0][2].encode()) <= REVIEW_BYTES
         )
-        if reviews and whole:
+        if not tree and reviews and whole:
             last = open_head(root, reviews, common) or point
-        bundle = open_bundle(
-            root, _bundle_start(root, point, last, revision), revision, texts
-        )
+        bundle = open_bundle(root, point, revision, texts, join=bool(tree), focus=last)
         full_block = f"{block}\n\n{bundle}" if bundle else block
         prompt += HISTORY.format(
             nonce=nonce,
@@ -644,7 +623,7 @@ def prompt_for(
     else:
         kept = decided = 0
         whole = True
-        if bundle := open_bundle(root, point, revision, texts):
+        if bundle := open_bundle(root, point, revision, texts, join=bool(tree)):
             prompt += BUNDLE_INTRO.format(nonce=nonce, fence=fence, block=bundle)
     print(
         f"Earlier reviews passed: {kept}; plan decisions passed: {decided}; "
@@ -810,6 +789,13 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     return code
 
 
+def review_cover(root: Path, revision: str, point: str | None) -> str | None:
+    from ship_record import join_review_tree
+
+    tree = join_review_tree(root, revision, point)
+    return JOIN_COVER + tree if tree else point
+
+
 def save(
     root: Path,
     reviewed: tuple[str, str | None],
@@ -821,12 +807,14 @@ def save(
 ) -> int:
     """Store the review of a revision, keep an earlier completed one over a run that was not done, and say what to do with findings."""
     revision, covers = reviewed
+    covers = review_cover(root, revision, covers)
     outcome, output = result
     done = not outcome.startswith("not done")
     from challenge_bundle import closing_scope
 
     common = common or common_dir(root)
-    reviews = earlier_reviews(root, revision, common) if done else []
+    join = covers if covers and covers.startswith(JOIN_COVER) else ""
+    reviews = earlier_reviews(root, revision, common, join=join) if done else []
     closing = closing_scope(root, reviews, revision)
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
@@ -837,7 +825,7 @@ def save(
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())
         earlier = record["outcome"]
-        point = default_branch_point(root)
+        point = review_cover(root, revision, default_branch_point(root))
         if not earlier.startswith("not done") and (
             point is None or record.get("covers") == point
         ):
@@ -859,7 +847,12 @@ def save(
     model = ""
     if fresh:
         record["fresh"] = fresh
-        if not size_verdict(root)[0]:
+        size = size_verdict(
+            root,
+            revision=revision if join else None,
+            tree=join.removeprefix(JOIN_COVER) or None,
+        )
+        if not size[0]:
             record["once"] = "yes"
         if not via:
             model = role_config(
@@ -944,33 +937,40 @@ def checked_review(
     point: str | None = None,
     verdict: tuple[bool, str] | None = None,
 ) -> str | dict[str, str] | None:
-    """The stored review of a big change, or the line for one that was not done; a clean review carries as `challenge` would carry it; a clean join of the default branch needs none; raises when its review is missing."""
     from challenge_carry import carried
-    from ship_record import join_refusal
+    from ship_record import join_review_tree
 
+    branch_start = default_branch_point(root) if point is None else point
+    tree = join_review_tree(root, revision, branch_start)
+    if tree:
+        verdict = size_verdict(root, revision=revision, tree=tree)
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
-    branch_start = default_branch_point(root) if point is None else point
-    refuse = join_refusal(root, revision, branch_start)
     path = store(root, revision).with_suffix(".json")
-    if not path.is_file() and not (path.parent.is_dir() and carried(root, revision)):
-        return refuse(
+    if not path.is_file() and not (
+        not tree and path.parent.is_dir() and carried(root, revision)
+    ):
+        raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     record = json.loads(path.read_text())
-    if branch_start is not None and record.get("covers") != branch_start:
-        return refuse(
+    covers = JOIN_COVER + tree if tree else branch_start
+    if covers is not None and record.get("covers") != covers:
+        scope = "the join's edits" if tree else f"the whole branch from {branch_start}"
+        raise ValueError(
             f"This change is big ({reason}) and the review of revision {revision} does not "
-            f"cover the whole branch from {branch_start}. Run `python3 .hooks/hard-eng.py challenge` first."
+            f"cover {scope}. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     if record["outcome"].startswith("not done"):
         return f"independent review {record['outcome']}"
     if record["outcome"] == "findings" and (
-        open_findings := unanswered_findings(root, record, revision, point=branch_start)
+        open_findings := unanswered_findings(
+            root, record, revision, point=tree or branch_start
+        )
     ):
-        return refuse(
+        raise ValueError(
             f"The independent review of revision {revision} found problems that nothing answers: "
             f"{', '.join(open_findings)}. Reviewer output: {record['output']}. "
             "Answer each one in one of two ways, then run `python3 .hooks/hard-eng.py challenge` again: "

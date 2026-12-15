@@ -520,13 +520,11 @@ def size_verdict(
     point: str | None = None,
     packages: dict[str, Group] | None = None,
     diff: tuple[list[str], list[str]] | None = None,
+    tree: str | None = None,
 ) -> tuple[bool, str]:
-    """Whether the whole branch change, not just this session's, is small, and the first reason."""
-    base_point = (
-        point
-        or (merge_point(root) if revision is None else None)
-        or default_branch_point(root)
-    )
+    """Whether the change from the branch point or the join's automatic merge tree is small."""
+    base_point = tree or point or (merge_point(root) if revision is None else None)
+    base_point = base_point or default_branch_point(root)
     if base_point is None:
         return False, "the branch point with the default branch cannot be found"
     try:
@@ -539,20 +537,21 @@ def size_verdict(
     resolved_packages = (
         configured_packages(root, revision=revision) if packages is None else packages
     )
-    if revision is not None and (
-        big := _big_without_update(
-            root,
-            base_point,
-            status,
-            counts,
-            untracked,
-            names,
-            resolved_packages,
-            revision,
-        )
-    ):
-        return big
-    names -= update_written(root, base_point, names, revision=revision)
+    if tree is None:
+        if revision is not None and (
+            big := _big_without_update(
+                root,
+                base_point,
+                status,
+                counts,
+                untracked,
+                names,
+                resolved_packages,
+                revision,
+            )
+        ):
+            return big
+        names -= update_written(root, base_point, names, revision=revision)
     if not names:
         return True, "only files the verified Hard Eng update wrote"
     if revision is None and (drifted := drifted_submodules(root, base_point, names)):

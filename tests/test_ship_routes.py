@@ -502,11 +502,11 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         merge, cwd=root, capture_output=True, check=join != "resolved conflict"
     )
     if join == "resolved conflict":
-        (root / "develop.txt").write_text("develop work\nmain work\n")
+        (root / "develop.txt").write_text("develop work\nmain work\n" * 21)
         git(root, "add", "develop.txt")
         git(root, "commit", "-q", "--no-edit")
     if join == "edited merge":
-        (root / "app.py").write_text("x = 2\n")
+        (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
         git(root, "commit", "-qa", "--amend", "--no-edit")
     if join == "own commit":
         (root / "extra.py").write_text("y = 1\n")
@@ -558,12 +558,20 @@ def test_a_join_that_only_amends_debt_needs_no_review(
     assert challenge.checked_review(root, head, point=develop) is None
 
 
+@pytest.mark.parametrize("base_moved", [False, True])
 def test_a_join_review_covers_only_the_hand_edit(
-    review_join: tuple[Path, str],
+    review_join: tuple[Path, str], base_moved: bool
 ) -> None:
     root, develop = review_join
     (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
     git(root, "commit", "-qa", "--amend", "--no-edit")
+    if base_moved:
+        git(root, "switch", "-q", "develop")
+        (root / "develop.txt").write_text("develop moved\n")
+        develop = commit(root, "move the shipping base")
+        git(root, "update-ref", "refs/remotes/origin/develop", develop)
+        git(root, "switch", "-q", "join/main")
+        git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
     head = git(root, "rev-parse", "HEAD")
     with pytest.raises(ValueError, match="has no independent review"):
         challenge.checked_review(root, head, point=develop)
@@ -573,6 +581,8 @@ def test_a_join_review_covers_only_the_hand_edit(
         "diff --git a/app.py b/app.py"
     ]
     assert "update installed files" not in prompt
+    challenge.save(root, (head, develop), "codex", ("clean", "VERDICT: clean"))
+    assert ship_status.reviewed(root, head)
 
 
 def test_a_non_join_review_covers_the_whole_branch(
