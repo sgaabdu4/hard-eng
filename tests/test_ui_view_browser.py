@@ -15,6 +15,7 @@ from view_pages import (
     STICKY_TRAVEL_CASES,
     bar_page,
     chat,
+    fixed_button_pages,
     svg_paint_page,
 )
 
@@ -148,23 +149,17 @@ def test_an_inline_chart_that_the_list_cuts_fails(
     assert "Trend" in keys(lines)
 
 
+@pytest.mark.parametrize("scaled", [False, True])
 def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, scaled: bool
 ) -> None:
     from ui_regress import worse_lines
 
-    page = (
-        "<h1>Plan</h1><div class=panel style='height:{h}px'>"
-        "<button type=button class=go>Go</button></div>"
-    )
-    css = (
-        ".panel{position:relative;transform:translate(0);overflow:hidden;border:1px solid #9ca3af}"
-        ".go{position:fixed;top:96px;left:16px;min-width:88px;min-height:44px}.go:active{background:#e5e7eb}"
-    )
-    before = measure_html(tmp_path, site, browser, page.format(h=200), css, name="base")
-    after = measure_html(tmp_path, site, browser, page.format(h=120), css, name="head")
-    go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
-    assert " and cut by the box " in go
+    base, head, css = fixed_button_pages(scaled)
+    before = measure_html(tmp_path, site, browser, base, css, name="base")
+    after = measure_html(tmp_path, site, browser, head, css, name="head")
+    lines = [line for line in worse_lines(before, after) if line.startswith("Go ")]
+    assert any(" and cut by the box " in line for line in lines) == (not scaled)
 
 
 @pytest.mark.parametrize(
@@ -241,11 +236,12 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
 
 
 @pytest.mark.parametrize(
-    ("position", "style"), BAR_LAYOUT_CASES.values(), ids=list(BAR_LAYOUT_CASES)
+    ("layout", "case"), BAR_LAYOUT_CASES.items(), ids=list(BAR_LAYOUT_CASES)
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
-    tmp_path: Path, site: str, browser: ModuleType, position: str, style: str
+    tmp_path: Path, site: str, browser: ModuleType, layout: str, case: tuple[str, str]
 ) -> None:
+    position, style = case
     page = bar_page(856, position=position, style=style)
     if ".layout" in style:
         page = page.replace("<main>", "<div class=layout><main>").replace(
@@ -255,10 +251,10 @@ def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
         page = page.replace("<nav", "<div class=footer-layout><nav").replace(
             "</nav>", "</nav></div>"
         )
-    if ".dom-first" in style:
+    if layout == "footer-first-in-dom":
         page = page.replace("<main>", "<nav class=bar><span>Menu</span></nav><main>", 1)
         page = page.replace("</main><nav class=bar><span>Menu</span></nav>", "</main>")
-    if ".delegated" in style:
+    if layout == "delegated-click":
         page = page.replace("<main>", "<main onclick='void 0'>")
     if ".flex-shell" in style:
         page = page.replace("<main>", "<div class=flex-shell><main>").replace(

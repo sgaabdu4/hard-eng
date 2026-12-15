@@ -23,8 +23,8 @@ const insideOf = (n) => {
     const room = roomOf(n), s = getComputedStyle(n), cutX = s.overflowX !== "visible", cutY = s.overflowY !== "visible";
     if ((!cutX && !cutY) || s.display === "contents") viewInsides.set(n, room);
     else {
-      const b = n.getBoundingClientRect(), left = b.left + n.clientLeft, top = b.top + n.clientTop;
-      const own = [left, top, left + n.clientWidth, top + n.clientHeight], keep = [room.left, room.top, room.right, room.bottom];
+      const b = scaledBox(n), left = b.left + n.clientLeft * b.scaleX, top = b.top + n.clientTop * b.scaleY;
+      const own = [left, top, left + n.clientWidth * b.scaleX, top + n.clientHeight * b.scaleY], keep = [room.left, room.top, room.right, room.bottom];
       const by = [...room.by], of = [...room.of], who = name(n);
       [0, 1, 2, 3].forEach((i) => { if (i % 2 ? cutY : cutX) { const tighter = i < 2 ? own[i] > keep[i] : own[i] < keep[i]; if (tighter) { keep[i] = own[i]; by[i] = who; of[i] = n; } } });
       viewInsides.set(n, { left: keep[0], top: keep[1], right: keep[2], bottom: keep[3], by, of });
@@ -398,19 +398,18 @@ const textBounds = (el, fallback, moving) => {
   return { top, fragments, positionedOwners };
 };
 const barPaint = memo((bar) => {
-  const rect = bar.getBoundingClientRect(), { bottom, left, right } = rect;
+  const rect = scaledBox(bar);
   const style = getComputedStyle(bar), parent = bar.parentElement;
-  const bounds = style.clipPath === "none" ? rect : clippedPart(scaledBox(bar, rect), style);
+  const bounds = clippedPart(rect, style);
   const surface = clipBounds(bounds, parent, document.documentElement, style.position === "fixed" ? null : parent);
-  const paint = [];
+  const paint = new Set();
   const add = (box, parent, overflow, element, style, svg) => {
     const clip = clippedPart(box, style);
     const rects = visibleFill(element, style) ? [clip] : svg ? svgRects(element, clip) : borderRects(box, clip, style);
     for (const rect of rects) {
       const clipped = clipBounds(rect, parent, document.documentElement, overflow);
-      if (clipped.top <= bottom && clipped.left <= right + 1 && clipped.right >= left - 1
-        && clipped.top < clipped.bottom && clipped.left < clipped.right)
-        paint.push({ ...clipped, element });
+      if (clipped.top <= rect.bottom && clipped.top < clipped.bottom && clipped.left < clipped.right)
+        paint.add({ ...clipped, element });
     }
   };
   for (const n of [bar, ...bar.querySelectorAll("*")]) {
@@ -426,14 +425,20 @@ const barPaint = memo((bar) => {
       if (bound?.left !== undefined) add(bound, n, bound.owner, n, part, false);
     }
   }
-  const connected = [];
-  let edge = visibleFill(bar, style) ? surface.top : surface.bottom;
-  for (const box of paint.sort((a, b) => b.bottom - a.bottom)) {
-    if (box.bottom < edge - 1) break;
-    connected.push(box);
-    edge = Math.min(edge, box.top);
+  const anchor = visibleFill(bar, style) ? surface : { ...surface, top: surface.bottom };
+  const borders = borderRects(rect, surface, style)
+    .filter((box) => box.top < box.bottom && box.left < box.right)
+    .map((box) => ({ ...box, element: bar }));
+  const connected = [anchor, ...borders];
+  for (const joined of connected) {
+    for (const box of paint) {
+      if (box.bottom < joined.top - 1 || box.top > joined.bottom + 1
+        || box.right < joined.left - 1 || box.left > joined.right + 1) continue;
+      connected.push(box);
+      paint.delete(box);
+    }
   }
-  return { surface, paint: connected };
+  return { surface, paint: connected.slice(1) };
 });
 const overlapsColumn = (box, column) => box.left <= column.right && box.right >= column.left;
 const controlOf = (element) => element.closest(VIEW_CONTROLS);
