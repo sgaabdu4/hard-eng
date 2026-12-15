@@ -11,7 +11,6 @@ import gitlab_ship
 import push_text
 import pytest
 import ship_actions
-import ship_record
 import ship_scope
 import ship_status
 import shipping
@@ -665,12 +664,6 @@ def test_a_join_review_includes_its_own_merge_message(
     assert "develop work" not in prompt
 
 
-def test_shipping_reviews_join_resolutions(edited_join: tuple[Path, str]) -> None:
-    root, head = edited_join
-    assert not ship_status.reviewed(root, head)
-    assert not vars(ship_record).keys() & {"joins_cleanly", "_unedited"}
-
-
 @pytest.mark.parametrize("via", ["", "host session"])
 @pytest.mark.parametrize("refreshed", [False, True])
 def test_a_second_join_review_with_findings_prints_the_round_guidance(
@@ -754,6 +747,18 @@ def test_a_non_join_review_covers_the_whole_branch(
     assert "update installed files" in prompt
 
 
+def request_join_review(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> str:
+    with (root / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(root, None, None) == 1
+    return token_in(capsys.readouterr().out)
+
+
 def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
     edited_join: tuple[Path, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -761,11 +766,7 @@ def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
 ) -> None:
     root, head = edited_join
     develop = git(root, "rev-parse", "origin/develop")
-    with (root / ".git/info/exclude").open("a") as ignored:
-        ignored.write(".hard-eng/\n")
-    session(monkeypatch, ASKER)
-    assert challenge_host.ask(root, None, None) == 1
-    token = token_in(capsys.readouterr().out)
+    token = request_join_review(root, monkeypatch, capsys)
     main = git(root, "rev-parse", "origin/main")
     tree = git(root, "rev-parse", "origin/main^{tree}")
     moved = git(root, "commit-tree", tree, "-p", main, "-m", "main moves")

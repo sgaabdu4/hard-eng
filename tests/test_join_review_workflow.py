@@ -9,12 +9,10 @@ import challenge_host
 import push_text
 import pytest
 from conftest import commit, default_policy, fake_cli, git, record_challenge
-from test_challenge_host import ASKER, CODEX, session, token_in
+from test_challenge_host import CODEX, session
 from test_gate_speed import counted_git
 from test_push_check import project
-from test_ship_routes import edited_join as edited_join
-from test_ship_routes import refresh_edited_join, set_join_tips
-from test_ship_routes import review_join as review_join
+from test_ship_routes import refresh_edited_join, request_join_review, set_join_tips
 
 
 def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
@@ -120,9 +118,10 @@ def test_a_required_conflict_review_is_reusable(
 
 
 def test_explicit_base_follows_a_refreshed_join(
-    edited_join: tuple[Path, str],
+    closing_join: tuple[Path, Path],
 ) -> None:
-    root, old = edited_join
+    root, _ = closing_join
+    old = git(root, "rev-parse", "HEAD")
     _, scope = challenge.covered_point(root, None, old)
     record_challenge(root, old, scope)
     head = refresh_edited_join(root)
@@ -222,11 +221,7 @@ def test_a_cut_conflict_resolution_requires_acknowledgment(
 ) -> None:
     root, _ = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n" * 2000)
     commit(root, "keep the large conflict file")
-    with (root / ".git/info/exclude").open("a") as ignored:
-        ignored.write(".hard-eng/\n")
-    session(monkeypatch, ASKER)
-    assert challenge_host.ask(root, None, None) == 1
-    token = token_in(capsys.readouterr().out)
+    token = request_join_review(root, monkeypatch, capsys)
     session(monkeypatch, CODEX)
     assert challenge_host.task(root, token) == 0
     prompt = capsys.readouterr().out
