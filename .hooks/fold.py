@@ -103,7 +103,7 @@ def _row_barriers(root: Path, point: str, plans: list[list[OrderedRow]]) -> set[
     return barriers
 
 
-def _rules(root: Path, point: str) -> Rules:
+def _rules(root: Path, point: str, changes: list[Change]) -> Rules:
     from plan_order_full import _full_judged
     from plans import is_plan_capture, is_plan_path, plan_files, plan_folders
     from project_files import keeping
@@ -111,7 +111,8 @@ def _rules(root: Path, point: str) -> Rules:
     with keeping("listings"):
         folders = plan_folders(root)
         plans = {path.relative_to(root).as_posix() for path in plan_files(root)}
-        judged = _full_judged(root, plans)
+        touched = {path for change in changes for path in change.files}
+        judged = _full_judged(root, plans | touched)
     rows = [rows for group in (judged.fixes, judged.pins) for rows, _ in group.values()]
     return Rules(
         lambda name: is_plan_path(Path(name)) or is_plan_capture(name, folders),
@@ -247,7 +248,7 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
     if len(changes) <= limit:
         print(f"Hard Eng: the branch has {len(changes)} commits; nothing to fold.")
         return 0
-    groups = _join(changes, limit, _rules(root, point))
+    groups = _join(changes, limit, _rules(root, point, changes))
     if len(groups) > limit:
         print(
             f"Hard Eng: fold can bring the {len(changes)} commits only to {len(groups)}, "
