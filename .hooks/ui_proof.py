@@ -4,7 +4,6 @@ import fnmatch
 import hashlib
 import re
 import subprocess
-from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -236,23 +235,11 @@ def finding_rules(record: Mapping[str, object]) -> str:
     return ", ".join(sorted({str(item.get("rule")) for item in found}))
 
 
-def _finding_key(item: Mapping[str, object]) -> str:
-    """An axe finding is its rule, check, frames and page state, since its selector names classes that a class swap changes; a measure finding is its rule, element, frames and page state."""
-    return f"{item.get('rule')} {item.get('check') or item.get('at')} {item.get('frames')} {item.get('state')}"
-
-
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
     """The findings of `record` that the capture record `base` did not record: `base` records a key once for each time that it holds it, so a second element with the same key is new."""
-    from ui_regress import comparable_findings
+    from ui_regress import findings_not_in_base
 
-    held = Counter(map(_finding_key, comparable_findings(base, record)))
-    new = []
-    for item in cast(Findings, record.get("findings") or []):
-        if held[key := _finding_key(item)] > 0:
-            held[key] -= 1
-        else:
-            new.append(item)
-    return new
+    return findings_not_in_base(record, base)
 
 
 def _capture_stems(

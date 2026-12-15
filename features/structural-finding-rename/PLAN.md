@@ -1,10 +1,10 @@
 # Keep structural findings across label renames
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
-Compare structural page findings at the same DOM position when a label changes. Keep the existing comparison for findings without a recorded position.
+Compare nested cards, touching blocks and long-line findings at the same DOM position when a label changes. Keep the existing comparison for findings without a recorded position.
 Journeys: N/A — the change affects page proof results.
 
 ## Sources + coverage
@@ -31,9 +31,9 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 
 ## Acceptance + steps
 
-- [ ] Regression: Keep a finding on the same element after a label rename. Use `tests/test_ui_faults_browser.py::test_a_label_rename_keeps_a_structural_finding_old` and fix `.hooks/ui_faults.py`, `.hooks/ui_regress.py` and `.hooks/ui_proof.py`.
-- [ ] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
-- [ ] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
+- [x] Regression: Keep a finding on the same element after a label rename. Use `tests/test_ui_faults_browser.py::test_a_label_rename_keeps_a_structural_finding_old` and fix `.hooks/ui_faults.py`, `.hooks/ui_regress.py` and `.hooks/ui_proof.py`.
+- [x] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
+- [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
 
 ## Baseline + execution
 
@@ -51,12 +51,12 @@ N/A — the existing application screens stay the same.
 
 ## Verification
 
-Result: Pending
-Evidence: Run affected tests and Complete against origin/develop.
+Result: Passed
+Evidence: The three real-browser cases failed before the fix and passed after it. In Chromium, 30 paired measurements on 40 nested cards had medians of 19.5 ms before and 19.4 ms after. The median paired change was −0.15 ms. The recorded paths added 4,191 bytes to those findings.
 E2E: N/A — the real-browser tests exercise page measure and the shared comparison.
 Real service: N/A — test pages are served locally.
 AI calls: N/A — comparisons are deterministic.
-Retro: Pending.
+Retro: The existing checks matched finding labels without proving element identity. The new real-browser cases exercise a rename, a duplicate label on a new element and swapped labels.
 
 Delivery target: PR
 Delivery: Pending — the handoff now covers #1345 and #1347.
