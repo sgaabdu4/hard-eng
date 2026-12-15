@@ -30,11 +30,12 @@ rules:
           - patterns:
               - pattern-inside: 'import { ..., Messaging, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-inside: 'import { ..., ID, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
                   ...'
@@ -56,11 +57,12 @@ rules:
           - patterns:
               - pattern-inside: 'import { ..., Messaging, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-inside: 'import { ..., ID as $ID, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
                   ...'
@@ -82,11 +84,12 @@ rules:
           - patterns:
               - pattern-inside: 'import { ..., Messaging as $MESSAGING_TYPE, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
-                  ...
-
-                  const $MSG = new $MESSAGING_TYPE(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new $MESSAGING_TYPE(...);
+
+                      ..."
+                  - pattern: (new $MESSAGING_TYPE(...)).createEmail(...)
               - pattern-inside: 'import { ..., ID, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
                   ...'
@@ -108,11 +111,12 @@ rules:
           - patterns:
               - pattern-inside: 'import { ..., Messaging as $MESSAGING_TYPE, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
-                  ...
-
-                  const $MSG = new $MESSAGING_TYPE(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new $MESSAGING_TYPE(...);
+
+                      ..."
+                  - pattern: (new $MESSAGING_TYPE(...)).createEmail(...)
               - pattern-inside: 'import { ..., ID as $ID, ... } from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
                   ...'
@@ -134,11 +138,12 @@ rules:
           - patterns:
               - pattern-inside: 'import * as $SDK from "=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/";
 
-                  ...
-
-                  const $MSG = new $SDK.Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new $SDK.Messaging(...);
+
+                      ..."
+                  - pattern: (new $SDK.Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail($SDK.ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})"
@@ -157,11 +162,12 @@ rules:
           - patterns:
               - pattern-inside: 'const $SDK = require("=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/");
 
-                  ...
-
-                  const $MSG = new $SDK.Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new $SDK.Messaging(...);
+
+                      ..."
+                  - pattern: (new $SDK.Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail($SDK.ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: $SDK.ID.unique(), ...})"
@@ -180,11 +186,12 @@ rules:
           - patterns:
               - pattern-inside: 'const { ..., Messaging, ..., ID, ... } = require("=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/");
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
@@ -203,11 +210,12 @@ rules:
           - patterns:
               - pattern-inside: 'const { ..., ID, ..., Messaging, ... } = require("=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/");
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail(ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: ID.unique(), ...})"
@@ -226,11 +234,12 @@ rules:
           - patterns:
               - pattern-inside: 'const { ..., Messaging, ..., ID: $ID, ... } = require("=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/");
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
@@ -249,11 +258,12 @@ rules:
           - patterns:
               - pattern-inside: 'const { ..., ID: $ID, ..., Messaging, ... } = require("=~/(^|[:\/])(node-appwrite|appwrite)(@[^?#]+)?$/");
 
-                  ...
-
-                  const $MSG = new Messaging(...);
-
                   ...'
+              - pattern-either:
+                  - pattern-inside: "const $MSG = new Messaging(...);
+
+                      ..."
+                  - pattern: (new Messaging(...)).createEmail(...)
               - pattern-either:
                   - pattern: $MSG.createEmail($ID.unique(), ...)
                   - pattern: "$MSG.createEmail({..., messageId: $ID.unique(), ...})"
