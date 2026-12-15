@@ -165,6 +165,7 @@ def bar_page(
     position: str = "fixed",
     nested: bool = False,
     rows: str = "",
+    style: str = "",
 ) -> str:
     body = (
         f"<main><div style='height:{row}px'></div>{rows}<p>Recent activity</p></main>"
@@ -177,7 +178,7 @@ def bar_page(
     if nested:
         body = f"<section class=list>{body}</section>"
         css += ".list{margin:100px 24px;height:400px;overflow:auto}"
-    return repro_page(body, css)
+    return repro_page(body, css + style)
 
 
 @pytest.mark.parametrize(
@@ -237,3 +238,74 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
     )
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+@pytest.mark.parametrize(
+    ("position", "style"),
+    [
+        (
+            "fixed",
+            "html{overflow:hidden}main{height:900px;overflow:auto}"
+            "main::after{content:'';display:block;height:500px}",
+        ),
+        ("sticky", "html{overflow:hidden}body{height:900px;overflow:auto}"),
+        ("fixed", "p{position:sticky;top:64px}"),
+        ("fixed", ".bar{width:240px;margin-inline:auto}"),
+    ],
+    ids=["inner-pane", "scrolling-body", "sticky-heading", "compact-nav"],
+)
+def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
+    tmp_path: Path, site: str, browser: ModuleType, position: str, style: str
+) -> None:
+    page = bar_page(856, position=position, style=style)
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_an_open_tray_can_still_cover_text_above_the_bar_edge(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        872,
+        height=960,
+        style=".bar span{position:absolute;inset-inline:0;bottom:0;height:240px;background:#fff}",
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_a_fixed_bar_in_a_translated_panel_still_covers_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(856, style=".panel{translate:0 0;height:900px}")
+    page = page.replace("<main>", "<div class=panel><main>").replace(
+        "</nav>", "</nav></div>"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_a_fixed_corner_button_still_covers_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        style=".bar{inset-inline:auto 0;width:48px}p{width:48px;margin-left:auto}",
+    ).replace(
+        "<nav class=bar><span>Menu</span></nav>", "<button class=bar>Help</button>"
+    )
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_the_cover_of_an_image_still_counts_for_comparison(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before, after = (
+        bar_page(y).replace(
+            "<p>Recent activity</p>", "<svg aria-label=Chart width=80 height=24></svg>"
+        )
+        for y in (800, 856)
+    )
+    lines, _ = worse(tmp_path, site, browser, before, after)
+    assert keys(lines) == {"Chart"}
