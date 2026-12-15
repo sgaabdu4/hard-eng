@@ -210,23 +210,42 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
     }
 
 
-@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
-def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
-    repository: Path, name: str
-) -> None:
+def security_changed_by(
+    repository: Path, name: str, before: str, after: str
+) -> set[str]:
+    """The gates that a release changing only one Hard Eng file counts as changed, in a project from the Python template."""
     template = SOURCE / ".agents/skills/he/templates/hard-eng.python.json"
     (repository / "hard-eng.gates.json").write_text(template.read_text())
     (repository / ".hooks").mkdir()
     (repository / ".hooks/tool_setup.py").write_text(
         "TOOL_VERSIONS: dict[str, str] = {}\n"
     )
-    rules = repository / ".agents/skills/he/semgrep" / name
-    rules.parent.mkdir(parents=True)
-    rules.write_text("rules: []\n")
+    changed = repository / name
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text(before)
     base = commit(repository, "gates")
-    rules.write_text("rules: [one]\n")
+    changed.write_text(after)
     commit(repository, "release")
-    assert update_gates.changed_gate_keys(repository, base) == {"./security"}
+    return update_gates.changed_gate_keys(repository, base)
+
+
+@pytest.mark.parametrize("name", ["performance.yaml", "python.yaml"])
+def test_a_release_that_changes_only_hard_engs_semgrep_rules_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    rules = f".agents/skills/he/semgrep/{name}"
+    assert security_changed_by(repository, rules, "rules: []\n", "rules: [one]\n") == {
+        "./security"
+    }
+
+
+@pytest.mark.parametrize("name", ["semgrep_report.py", "scan_findings.py"])
+def test_a_release_that_changes_only_the_semgrep_verdict_code_changes_each_security_gate(
+    repository: Path, name: str
+) -> None:
+    assert security_changed_by(repository, f".hooks/{name}", "A = 1\n", "A = 2\n") == {
+        "./security"
+    }
 
 
 def recorded_update(
