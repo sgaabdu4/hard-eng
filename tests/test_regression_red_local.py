@@ -343,3 +343,33 @@ def test_the_checkout_is_read_once_for_all_the_rows_of_a_check(
     assert [args for args in reads if "--binary" in args] == [
         ("diff", "--binary", "HEAD")
     ]
+
+
+def test_a_check_with_no_python_row_reads_nothing_for_the_record(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _replayed, item = prove_a_row_once(repository, monkeypatch)
+    bun = dataclasses.replace(
+        item, group=cast(Group, {**item.group, "language": "javascript"})
+    )
+    group = _python_group()
+
+    def only_bun(*_args: object, **_kw: object) -> list[regression_red.Target]:
+        return [bun]
+
+    def nothing_fails(*_args: object, **_kw: object) -> list[str]:
+        return []
+
+    reads: list[tuple[str, ...]] = []
+    real = regression_red._git
+
+    def counting(root: Path, *args: str) -> object:
+        reads.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(regression_red, "_targets", only_bun)
+    monkeypatch.setattr(regression_red, "_run_group", nothing_fails)
+    monkeypatch.setattr(regression_red, "_git", counting)
+    left = [(group, group["checks"][0])]
+    regression_red.regression_red_problems(repository, base, [group], left=left)
+    assert reads == []
