@@ -48,14 +48,13 @@ The answer gives each metric (cold start, slow-frame share, peak memory, web INP
 | OpenNext | TBT | 12, 11, 12, 12, 12 ms | 12 ms | 1.5 ms | 12.5% |
 | OpenNext | INP (tap the main area; no control on the screen) | 32 ms each | 32 ms | 0 | 0% |
 
-**Dispositions (15 Dec 2026).** A scaffold number is not a ceiling for a real app. Each ceiling below would start at the project's own measured median, as slice 12 does for bytes.
+**Dispositions (15 Dec 2026).** A scaffold number is not a ceiling for a real app. A ceiling at a project's measured median, as slice 12 sets for bytes, would fail unchanged builds inside the measured spread, so no metric below gets a median ceiling yet.
 
-- **LCP: eligible for a blocking ceiling.**
-  - The spread is under 10% on all three scaffolds: 3.0%, 9.8% and 4.8%.
-  - The journey is a cold load of the start route with the Lighthouse mobile preset.
-  - Next.js is close to the limit, and its spread comes from the first run alone.
-  - Before it blocks, the same 5 runs must repeat on the CI runner and stay under 10%. This Mac is not the runner.
-  - The acceptance test is a run over the project's ceiling, which must fail.
+- **LCP: stays a report until unchanged runner measurements support a ceiling.**
+  - The spread is under 10% on all three scaffolds: 3.0%, 9.8% and 4.8%. The journey would be a cold load of the start route with the Lighthouse mobile preset.
+  - A spread under 10% is not enough for a per-run ceiling. Next.js gave 762 ms and 831 ms against its 758 ms median, so 2 of its 5 unchanged runs would fail a median ceiling.
+  - Next.js is close to the 10% limit, and its spread comes from the first run alone.
+  - Before LCP blocks, repeated runs of an unchanged build on the CI runner must show a ceiling that every unchanged run stays under. This Mac is not the runner.
 - **CLS: eligible to block on an absolute limit, not a relative one.**
   - All 15 runs gave 0, so the spread has no value.
   - A ceiling from the median would be 0, and any shift at all would fail it. Use the web.dev "good" limit of 0.1 instead, for the cold load of the start route.
@@ -76,7 +75,7 @@ The answer gives each metric (cold start, slow-frame share, peak memory, web INP
 
 ### Still open
 
-- Repeat the LCP runs on the CI runner before LCP blocks.
+- Repeat the LCP runs of an unchanged build on the CI runner. LCP stays a report until they support a ceiling.
 - Pick and connect the two real devices for the Flutter half.
 - Give INP a project journey with real work.
 

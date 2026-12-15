@@ -23,7 +23,7 @@ Machine: the maintainer's Mac. Rows below come from develop `94476739e` unless t
 
 | What | Command | Result |
 | --- | --- | --- |
-| Actions use, last 150 runs | `ci-usage` | 4,708 billed minutes; test shard medians 160 s to 328 s; shard 12 slowest (p90 402 s); `hard-eng-checks` median 66 s |
+| Actions use, last 150 runs | `ci-usage` | 0 billed minutes: standard runners on a public repository are free; 4,708 runner-weighted minutes from `ci-usage` (each job rounded up to whole minutes and multiplied by its runner's rate); test shard medians 160 s to 328 s; shard 12 slowest (p90 402 s); `hard-eng-checks` median 66 s |
 | Shard balance | median of the 12 shard medians | mean 223 s against the slowest 328 s |
 | Test weights | `shard-times`, refreshed copy | 499 files, 8,658 s; 64 files had no weight (scaled by size); 20 heaviest files 48% |
 | Browser test files (`tests/test_ui_*`, measured by `measure_pages`) | weight sum | about 27% of all test weight |
