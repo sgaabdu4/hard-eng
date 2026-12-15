@@ -231,9 +231,13 @@ def _push_branch(
         try:
             history = git_text(
                 root,
-                "rev-list",
+                "log",
                 "--boundary",
-                "--parents",
+                "--format=%m%H %P%x00%D",
+                "--decorate=full",
+                "--decorate-refs=refs/remotes/origin/*",
+                "--no-notes",
+                "--no-show-signature",
                 revision,
                 "--not",
                 reference,
@@ -242,14 +246,22 @@ def _push_branch(
             continue
         if not history:
             return None, False
-        boundary = [line[1:].split()[0] for line in history if line.startswith("-")]
+        boundary = [
+            line[1:].partition(" ")[0] for line in history if line.startswith("-")
+        ]
         if len(boundary) == 1:
-            has_merge = any(
-                line.count(" ") >= 2 for line in history if not line.startswith("-")
-            )
-            return boundary[0], has_merge
+            parents, _, refs = history[0].partition("\0")
+            return boundary[0], parents.count(" ") >= 2 or _at_default_tip(root, refs)
         break
     return branch_point(root, revision, base, resolve_base_tip), True
+
+
+def _at_default_tip(root: Path, refs: str) -> bool:
+    if not refs:
+        return False
+    from forge import release_branch
+
+    return f"refs/remotes/origin/{release_branch(root)}" in refs.split(", ")
 
 
 def _edited_complete_plan(

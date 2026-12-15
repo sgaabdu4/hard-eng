@@ -249,14 +249,6 @@ def _join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | No
     )
 
 
-def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` and each added merge holds Git's automatic merge."""
-    if point is None or (tip := join_tip(root, head, point)) is None:
-        return False
-    merges = _join_merges(root, head, point, tip)
-    return merges is not None and all(_unedited(root, *merge) for merge in merges)
-
-
 def join_review_scope(
     root: Path, head: str, point: str | None
 ) -> tuple[MergeTree, str] | None:
@@ -344,12 +336,6 @@ def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
     if tree and joined.returncode in (0, 1):
         return MergeTree(tree, joined.returncode == 1, tuple(paths))
     return None
-
-
-def _unedited(root: Path, merge: str, *parents: str) -> bool:
-    if len(parents) != 2 or (joined := _merge_tree(root, parents)) is None:
-        return False
-    return not joined.conflicted and joined.tree == _tree_of(root, merge)
 
 
 def _tree_of(root: Path, merge: str) -> str:
