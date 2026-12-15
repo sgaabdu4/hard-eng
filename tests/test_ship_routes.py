@@ -870,6 +870,9 @@ def test_a_clean_refresh_absorbs_an_earlier_join_edit(
     set_join_tips(root, develop, main)
     git(root, "switch", "-q", "join/app")
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    with pytest.raises(subprocess.CalledProcessError) as tip_merge:
+        git(root, "merge-tree", "--write-tree", develop, main)
+    assert tip_merge.value.returncode == 1
     if survives:
         app.write_text("values = [\n" + "    4,\n" * 21 + "]\n")
         git(root, "commit", "-qa", "--amend", "--no-edit")

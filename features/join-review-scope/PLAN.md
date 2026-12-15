@@ -60,11 +60,11 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: A closing review includes the revised merge message → `tests/test_join_review_workflow.py::test_a_closing_join_round_includes_the_revised_merge_message`
 - [x] Logic: The local reviewer receives a binary resolution without raw file bytes → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
 - [x] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
-- [ ] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
-- [ ] Logic: A clean refresh can absorb an earlier edit → `tests/test_ship_routes.py::test_a_clean_refresh_absorbs_an_earlier_join_edit`
-- [ ] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
-- [ ] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
-- [ ] Logic: The saved verdict requires acknowledgment when a cut round closes clean → `tests/test_join_review_workflow.py::test_cut_conflict_findings_cannot_become_clean_without_acknowledgment`
+- [x] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
+- [x] Logic: A clean refresh can absorb an earlier edit and still judges a surviving edit → `tests/test_ship_routes.py::test_a_clean_refresh_absorbs_an_earlier_join_edit`
+- [x] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
+- [x] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
+- [x] Logic: The saved verdict requires acknowledgment when a cut round closes clean → `tests/test_join_review_workflow.py::test_cut_conflict_findings_cannot_become_clean_without_acknowledgment`
 
 ## Baseline + execution
 
@@ -74,7 +74,7 @@ Execution: One builder. Commit the failing reproductions and the passing non-joi
 
 ## Risks + recovery
 
-Use the same comparison for sizing and review. Replay the join's actual merges when the shipping base advances. Keep the review requirement when Git reports a conflict. Revert the fix to restore the prior comparison.
+Use Git's remerge diff to show each real merge resolution. For sizing, compare the final tree with Git's automatic merge of the inherited tips. Ignore a conflict that occurs only in that comparison when Git's real merge diffs show no edit to its path, or when the shipping tip already holds the final file. Real merge conflicts require review. Join review needs Git 2.38 or later. Revert the fix to restore the prior behavior.
 
 ## ux_reference
 
@@ -83,7 +83,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The previous revision passed 490 focused tests, all four hook benchmarks and local Complete. Its independent review found seven cases listed above. The new revision needs fresh validation.
+Evidence: The native comparison passed 88 focused tests across join review, shipping and debt. Git's own output confirmed the conflict region, the binary-file marker and the carried hunks excluded by the bundle. In both tip-only conflict cases, the real refresh was clean. A remaining hand edit still required review. The final hook benchmarks are pending.
 E2E: N/A — local Git and review logic proved with disposable Git repositories.
 Real service: N/A — the comparison uses local Git.
 AI calls: N/A — the existing reviewer receives the join comparison and its own merge messages.

@@ -12,15 +12,6 @@ if TYPE_CHECKING:
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
-REPLAY_IDENTITY = {
-    role + field: value
-    for role in ("GIT_AUTHOR_", "GIT_COMMITTER_")
-    for field, value in (
-        ("DATE", "1970-01-01T00:00:00Z"),
-        ("NAME", "Hard Eng"),
-        ("EMAIL", "review@example.invalid"),
-    )
-}
 
 
 class MergeTree(NamedTuple):
@@ -285,68 +276,101 @@ def remerge_diff(root: Path, merge: str, *arguments: str) -> str:
     return result.stdout
 
 
+def diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
+    from comments import _diff_header_paths
+
+    lines = raw.splitlines(keepends=True)
+    stat_lines: list[str] = []
+    chunks: list[tuple[str, list[str]]] = []
+    for line in lines:
+        if line.startswith("diff --git "):
+            paths = _diff_header_paths(line.rstrip("\r\n"))
+            name = paths[-1] if paths else ""
+            chunks.append((name, [line]))
+        elif chunks:
+            chunks[-1][1].append(line)
+        else:
+            stat_lines.append(line)
+    return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
+
+
+class MergePatch(NamedTuple):
+    merge: str
+    path: str
+    text: str
+
+    @property
+    def conflicted(self) -> bool:
+        return any(
+            line.startswith("remerge CONFLICT") for line in self.text.splitlines()
+        )
+
+
+class JoinComparison(NamedTuple):
+    tree: str
+    tip: str
+    conflicts: tuple[str, ...] = ()
+    ignored: tuple[str, ...] = ()
+
+
+def merge_patches(
+    root: Path, head: str, inherited: tuple[str, ...]
+) -> list[MergePatch]:
+    merges = join_merges(root, head, *inherited)
+    if merges is None:
+        raise ValueError("Git could not list the join's merges for review.")
+    patches = []
+    for merge, *parents in merges:
+        if len(parents) != 2:
+            raise ValueError("Join review requires merges with two parents.")
+        _, entries = diff_sections(remerge_diff(root, merge).replace("\0", "\\0"))
+        patches.extend(MergePatch(merge, name, patch) for name, patch in entries)
+    return patches
+
+
 def join_review_scope(
     root: Path, head: str, point: str | None
-) -> tuple[MergeTree, str] | None:
+) -> JoinComparison | None:
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
-    merges = join_merges(root, head, point, tip)
-    return _replay_join(root, head, merges), tip
+    patches = merge_patches(root, head, (point, tip))
+    if not patches:
+        return JoinComparison(head, tip)
+    merged = _merge_tree(root, (point, tip))
+    if merged is None:
+        raise ValueError("Git could not compare the join's two inherited tips.")
+    conflicts = tuple(sorted({patch.path for patch in patches if patch.conflicted}))
+    ignored = _direct_conflicts_without_edits(root, head, point, merged.paths, patches)
+    return JoinComparison(merged.tree, tip, conflicts, ignored)
 
 
-def join_focus_tree(
-    root: Path, head: str, inherited: tuple[str, ...], reviewed: str
-) -> str:
-    return _replay_join(root, head, join_merges(root, head, *inherited, reviewed)).tree
-
-
-def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> MergeTree:
-    failed = MergeTree("", True)
-    if merges is None:
-        return failed
-    if not merges:
-        return MergeTree(head)
-    replayed: dict[str, str] = {}
-    paths: set[str] = set()
-    conflicted = False
-    for merge, *parents in reversed(merges):
-        if len(parents) != 2 or (actual := _merge_tree(root, parents)) is None:
-            return failed
-        inputs = [replayed.get(parent, parent) for parent in parents]
-        simulated = actual if inputs == parents else _merge_tree(root, inputs)
-        if simulated is None:
-            return failed
-        conflicted |= actual.conflicted or simulated.conflicted
-        paths.update(actual.paths, simulated.paths)
-        tree = simulated.tree
-        if merge == head:
-            return MergeTree(tree, conflicted, tuple(sorted(paths)))
-        if inputs != parents or tree_of(root, merge) != tree:
-            if not (replacement := _replayed_merge(root, tree, inputs)):
-                return failed
-            replayed[merge] = replacement
-    return failed
-
-
-def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
-    ancestry = [word for parent in parents for word in ("-p", parent)]
-    commit = subprocess.run(
+def _direct_conflicts_without_edits(
+    root: Path, head: str, point: str, paths: tuple[str, ...], patches: list[MergePatch]
+) -> tuple[str, ...]:
+    if not paths:
+        return ()
+    touched = {patch.path for patch in patches}
+    diff = subprocess.run(
         [
             "git",
-            "commit-tree",
-            tree,
-            *ancestry,
-            "--no-gpg-sign",
-            "-m",
-            "Automatic join merge",
+            "--literal-pathspecs",
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            point,
+            head,
+            "--",
+            *paths,
         ],
         cwd=root,
-        env={**os.environ, **REPLAY_IDENTITY},
         capture_output=True,
         text=True,
-        check=False,
-    )
-    return commit.stdout.strip() if commit.returncode == 0 else ""
+        check=True,
+    ).stdout
+    remaining = touched.intersection(diff.split("\0"))
+    return tuple(sorted(set(paths) - remaining))
 
 
 def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
