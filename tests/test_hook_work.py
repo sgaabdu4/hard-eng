@@ -18,6 +18,7 @@ import update
 from conftest import SOURCE, commit, git, init
 
 import hook_work
+import hook_work_case
 
 FAKE_WORK = """
 import json
@@ -44,8 +45,56 @@ def log(line):
             out.write(line + "\\n")
 
 
+def reach_gates(root, words):
+    if words[:1] not in (["stop"], ["pre-push"]) or os.environ.get("FAKE_SKIP_GATES"):
+        return
+    counted = "HOOK_WORK_OUT" in os.environ
+    if os.environ.get("FAKE_TIMED_SKIP") and not counted:
+        return
+    missed = os.environ.get("FAKE_MISS_ONCE")
+    if missed and counted and not Path(missed).exists():
+        Path(missed).touch()
+        return
+    if not (Path(root) / "marker.txt").is_file():
+        return
+    store = os.environ.get("FAKE_NEEDS_STORE")
+    if store:
+        import tempfile
+
+        if not (Path(tempfile.gettempdir()) / "hard-eng-tools" / store).is_file():
+            print("Install missing native tools")
+            return
+    import gate_runner
+
+    gate_runner.run_gates(() if os.environ.get("FAKE_ZERO_GATES") else ("security",))
+    failing = os.environ.get("FAKE_GATE_FAIL")
+    if os.environ.get("FAKE_GATE_FAIL_ON", VERSION) != VERSION:
+        failing = None
+    if os.environ.get("FAKE_TIMED_FAIL") and not counted:
+        failing = os.environ["FAKE_TIMED_FAIL"]
+    if failing and words[:1] == ["stop"]:
+        print(json.dumps({{"decision": "block", "reason": "Failed gates: " + failing + "\\nFix the findings, then run the check again."}}))
+        raise SystemExit(0)
+    if failing:
+        why = os.environ.get("FAKE_GATE_REASON")
+        print("FAIL " + failing + (": " + why + ";" if why else " (exit 1;") + " elapsed 0.1s; limit 600s per command) @ .")
+        raise SystemExit(1)
+    if words[:1] == ["pre-push"]:
+        print("PASS security (exit 0; elapsed 0.1s; limit 600s per command) @ .")
+        if os.environ.get("FAKE_PACKAGES"):
+            for package in ("apps/web", "apps/api")[0 if counted else 1 :]:
+                print("PASS tests (exit 0; elapsed 0.1s; limit 600s per command) @ " + package)
+
+
 def run(root, words, data):
+    if os.environ.get("FAKE_TIMED_EXIT") in ("1", *words[:1]) and "HOOK_WORK_OUT" not in os.environ:
+        return 1
+    started = os.environ.get("FAKE_START_LOG")
+    if started:
+        with open(started, "a") as out:
+            out.write(" ".join(words[:1]) + "\\n")
     work()
+    reach_gates(root, words)
     where = os.environ.get("FAKE_TMP_LOG")
     if where:
         import tempfile
@@ -97,12 +146,26 @@ def run(root, words, data):
     if words[:1] == ["pre-push"]:
         for line in data.splitlines():
             assert len(line.split()) == 4, line
+        if os.environ.get("FAKE_TIMED_LINE") and "HOOK_WORK_OUT" not in os.environ:
+            print("No changes since session base")
+        if os.environ.get("FAKE_RUN_TIME"):
+            print(f"Pre-push verification: {{os.getpid()}}.5s")
+        if os.environ.get("FAKE_OTHER_NUMBER"):
+            print(f"{{3 if 'HOOK_WORK_OUT' in os.environ else 4}} findings")
     if words[:1] == ["session"]:
-        return 0
+        return int(os.environ.get("FAKE_SESSION_EXIT", "0"))
     if EXIT:
         print("failing line one")
         print("failing last line")
     return EXIT
+"""
+FAKE_GATE_RUNNER = """def run_gate(name):
+    return name
+
+
+def run_gates(names):
+    for name in names:
+        run_gate(name)
 """
 FAKE_DISPATCHER = """import sys
 from pathlib import Path
@@ -124,6 +187,8 @@ import fakework
 json.load(sys.stdin)
 fakework.work()
 fakework.log("guard " + Path.cwd().name)
+if fakework.os.environ.get("FAKE_GUARD_DENY"):
+    print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny"}}))
 """
 ADDED_WORK = {
     "calls": "len('x')",
@@ -153,6 +218,7 @@ def write_hooks(
     )
     (hooks / "hard-eng.py").write_text(FAKE_DISPATCHER)
     (hooks / "polling.py").write_text(FAKE_GUARD)
+    (hooks / "gate_runner.py").write_text(FAKE_GATE_RUNNER)
     return commit(root, version)
 
 
@@ -211,6 +277,16 @@ def run_command(
 ) -> list[str]:
     assert hook_work.main(command_line(source, case, base, head, *words)) == 0
     return capsys.readouterr().out.splitlines()
+
+
+def entry_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], entry: str
+) -> list[str]:
+    """The output of one entry on the default fake hooks and case."""
+    source, base, head = hooks_repository(tmp_path)
+    return run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", entry
+    )
 
 
 def logged_run(
@@ -280,11 +356,11 @@ def counts_answer(head: dict[str, int]) -> str:
     counts = dict.fromkeys(hook_work.COUNTS, 10)
     held = {"base": [counts] * 2, "head": [head] * 2, "control": [counts] * 2}
     counted = {
-        side: [{**run, "exit": 0, "outcome": "0"} for run in runs]
+        side: [{**run, "exit": 0, "outcome": "0", "failed gates": ""} for run in runs]
         for side, runs in held.items()
     }
     bests = [{"base": 10.0, "head": 10.0, "control": 10.0}]
-    said = hook_work.verdict("x", counted, bests).split(";")[0]
+    said = hook_work.verdict("session", counted, bests, None).split(";")[0]
     return "yes" if said.endswith("yes") else "no"
 
 
@@ -310,6 +386,7 @@ def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
                 "calls": number,
                 "exit": 0,
                 "outcome": "0",
+                "failed gates": "",
             }
             for number in numbers
         ]
@@ -321,8 +398,12 @@ def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
         "head": runs(400, 410),
         "control": runs(100, 112),
     }
-    assert hook_work.verdict("x", inside, bests).split(";")[0].endswith("yes")
-    assert hook_work.verdict("x", outside, bests).split(";")[0].endswith("no")
+    assert (
+        hook_work.verdict("session", inside, bests, None).split(";")[0].endswith("yes")
+    )
+    assert (
+        hook_work.verdict("session", outside, bests, None).split(";")[0].endswith("no")
+    )
 
 
 def test_a_module_imported_twice_counts_once(
@@ -375,112 +456,6 @@ def test_work_in_a_child_python_process_is_counted(
     table = count_table(lines, "session")
     assert table["process starts"][1] == table["process starts"][0], lines
     assert table["imports"][1] == table["imports"][0] + 1, lines
-
-
-@pytest.mark.parametrize(("exit_code", "block"), [(1, False), (0, True)])
-def test_a_head_with_another_outcome_gets_no_verdict_and_its_last_line(
-    exit_code: int,
-    block: bool,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    source, base, head = hooks_repository(tmp_path, exit_code=exit_code, block=block)
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    assert verdicts(lines) == {}
-    assert any(
-        line.startswith("stop: no verdict, the outcomes differ") for line in lines
-    )
-    expected = "failing last line" if exit_code else "last reason line"
-    assert f"  head output ends: {expected}" in lines, lines
-
-
-def test_a_crash_of_the_head_shows_the_last_line_of_its_traceback(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, base, head = hooks_repository(tmp_path, "import no_such_module")
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
-    )
-    assert any(
-        line.startswith("  head output ends: ModuleNotFoundError") for line in lines
-    ), lines
-
-
-STOP_ONLY = "if __import__('sys').argv[1:2] == ['stop']: "
-TRACEBACK_REASON = "Traceback (most recent call last):\\nAttributeError: boom"
-
-
-@pytest.mark.parametrize(
-    ("body", "failing", "last_line"),
-    [
-        (STOP_ONLY + "raise RuntimeError('boom')", True, "RuntimeError: boom"),
-        (
-            STOP_ONLY + "print('CHECK progress'); raise RuntimeError('boom')",
-            True,
-            "RuntimeError: boom",
-        ),
-        (
-            f"global REASON; REASON = '{TRACEBACK_REASON}'",
-            False,
-            "AttributeError: boom",
-        ),
-    ],
-    ids=["exit-1", "progress-first", "block-reason"],
-)
-def test_a_head_that_crashes_where_the_base_ends_the_same_way_gets_no_verdict(
-    body: str,
-    failing: bool,
-    last_line: str,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    source, base, head = hooks_repository(
-        tmp_path,
-        body,
-        exit_code=int(failing),
-        block=not failing,
-        base_exit_code=int(failing),
-        base_block=not failing,
-    )
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
-    )
-    assert verdicts(lines) == {}, lines
-    assert any(
-        line.startswith("stop: no verdict, the outcomes differ") for line in lines
-    ), lines
-    assert f"  head output ends: {last_line}" in lines, lines
-
-
-def test_a_stop_that_finds_nothing_to_check_gets_no_verdict(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, base, _ = hooks_repository(tmp_path)
-    case = case_repository(tmp_path)
-    git(case, "rm", "-q", "marker.txt")
-    git(case, "commit", "-qm", "no change")
-    lines = run_command(capsys, source, case, base, base, "--entry", "stop")
-    assert any("the hook found nothing to check" in line for line in lines), lines
-    assert verdicts(lines) == {}
-
-
-def test_two_copies_of_the_base_that_disagree_give_no_verdict(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, base, head = hooks_repository(
-        tmp_path, CONTROL_NOISE, base_body=CONTROL_NOISE
-    )
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
-    )
-    assert any(
-        line.startswith(
-            "session: no verdict, two copies of the base disagree on imports"
-        )
-        for line in lines
-    ), lines
 
 
 def test_the_case_repository_is_left_as_it_was(
@@ -637,10 +612,7 @@ def test_uncommitted_hook_edits_are_not_measured(
 def test_every_entry_runs_on_all_sides_with_the_same_outcome(
     entry: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source, base, head = hooks_repository(tmp_path)
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", entry
-    )
+    lines = entry_lines(tmp_path, capsys, entry)
     assert verdicts(lines)[entry][0] == "yes", lines
     assert f"{entry}: exit codes base 0 head 0 control 0" in lines
 
@@ -668,10 +640,7 @@ def test_a_session_without_the_source_marker_says_that_the_update_start_was_not_
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    source, base, head = hooks_repository(tmp_path)
-    lines = run_command(
-        capsys, source, case_repository(tmp_path), base, head, "--entry", entry
-    )
+    lines = entry_lines(tmp_path, capsys, entry)
     said = [
         line
         for line in lines
@@ -752,7 +721,7 @@ def test_the_installed_hook_modules_keep_their_compiled_files_valid(
     (clone / "readme.txt").write_text("one\n")
     commit(clone, "one")
     hook_work.extract_tree(source, base, tree)
-    hook_work.install(clone, tree)
+    hook_work_case.install(clone, tree)
     script = clone / ".hooks/fakework.py"
     compiled = Path(importlib.util.cache_from_source(str(script)))
     stamp = int.from_bytes(compiled.read_bytes()[8:12], "little")
@@ -775,7 +744,7 @@ def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
     for skill in ("kept", "left"):
         (tree / ".agents/skills" / skill).mkdir(parents=True)
         (tree / ".agents/skills" / skill / "SKILL.md").write_text(f"# {skill}\n")
-    hook_work.build_clone(
+    hook_work_case.build_clone(
         case,
         tree,
         clone,
