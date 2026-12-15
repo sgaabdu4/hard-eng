@@ -101,7 +101,7 @@ for (const b of els) {
   const ue = info.get(up.el).b, de = info.get(down.el).b;
   if (Math.min(ue.right, de.right) - Math.max(ue.left, de.left) <= 1) continue;
   const gap = down.v - up.v;
-  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep(b) - 0.5)) reportAt(b, { rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
+  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep(b) - 0.5)) reportAt(b, { rule: "touching-blocks", at: gist(b), above: gist(a), above_path: pathOf(a), gap: px1(gap) });
 }
 const measureChars = (SCALE.measure || [])[0] || 80;
 const pageWidth = document.documentElement.clientWidth;
