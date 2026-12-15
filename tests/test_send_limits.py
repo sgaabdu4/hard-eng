@@ -27,6 +27,7 @@ SCHEDULERS = {
     "cron": 'Deno.cron("digest", "0 * * * *", async () => {\nBODY\n});\n',
     "cron-options": 'Deno.cron("digest", "0 * * * *", {}, async () => {\nBODY\n});\n',
     "cron-named": 'async function run() {\nBODY\n}\nDeno.cron("digest", "0 * * * *", run);\n',
+    "cron-inline-function": 'Deno.cron("digest", "0 * * * *", async function () {\nBODY\n});\n',
     "scheduled": "export default { async scheduled() {\nBODY\n} };\n",
     "queue": "export default { async queue() {\nBODY\n} };\n",
     "arrow": "export default { scheduled: async () => {\nBODY\n} };\n",
@@ -35,6 +36,7 @@ SCHEDULERS = {
     "entrypoint": "export default class extends WorkerEntrypoint { async scheduled() {\nBODY\n} }\n",
     "listener": 'addEventListener("queue", async () => {\nBODY\n});\n',
     "self-listener": 'self.addEventListener("scheduled", async () => {\nBODY\n});\n',
+    "queue-inline-function": 'self.addEventListener("queue", async function () {\nBODY\n});\n',
 }
 NEAR_MISSES = {
     "push": SCHEDULERS["cron"].replace(
@@ -49,6 +51,12 @@ NEAR_MISSES = {
     "interactive": "export default { async fetch() {\n"
     + SEND
     + "\n}, scheduled() {} };\n",
+    "interactive-arrow-async": "export default { scheduled: async () => {}, fetch: async () => {\n"
+    + SEND
+    + "\n} };\n",
+    "interactive-arrow-sync": "export default { scheduled: () => {}, fetch: () => {\n"
+    + SEND.removeprefix("await ")
+    + "\n} };\n",
     "interactive-listener": SCHEDULERS["listener"]
     .replace('"queue"', '"fetch"')
     .replace("BODY", SEND),

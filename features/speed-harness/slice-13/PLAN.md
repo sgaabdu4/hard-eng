@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Complete
+Status: Ready
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -44,6 +44,8 @@ Single source: [requirements.md](../../../.agents/skills/he/references/requireme
 
 Blockers: None
 Authority: The coordinator authorized fixing registry and SessionStart overhead at their owners. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
+Review declined: .agents/skills/he/semgrep/send-limit.yaml:480 .agents/skills/he/semgrep/send-limit.yaml:498 tests/test_send_limits.py:49 Worker fetch arrows may be read as scheduled or queue sends :: Pinned Semgrep leaves the `interactive-arrow-async` and `interactive-arrow-sync` sends clean in the exact-location proof.
+Review declined: .agents/skills/he/semgrep/send-limit.yaml:281 Inline function callbacks are missed :: Pinned Semgrep reports the exact uncapped `cron-inline-function` and `queue-inline-function` locations and leaves their capped counterparts clean.
 
 ## Acceptance + steps
 
@@ -77,8 +79,8 @@ N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Passed
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. After those fixes 77 focused tests and the plan and regression order checks passed. The final native hook comparisons passed their call and CPU limits on every entry.
+Result: Pending
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. After those fixes 77 focused tests and the plan and regression order checks passed. The native hook comparisons passed before the review fixes. The review fixes have red-first cases for inline construction, braced exits and a reservation branch. The revised rule is waiting for the Reader, judge cases and final verification.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
