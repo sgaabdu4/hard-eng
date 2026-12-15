@@ -1,4 +1,6 @@
-"""Two-pane chat screens for the base and head view tests: a list that scrolls in its own box between a header and a composer."""
+"""Page layouts for browser view comparisons and footer cover tests."""
+
+from measure_pages import repro_page
 
 ROW = "<li class=msg>Note {n}</li>"
 PICTURE = (
@@ -35,6 +37,99 @@ CHART = (
 )
 TOAST = "<p class=toast role=status>Saved</p>"
 TOAST_CSS = ".toast{position:fixed;right:0;bottom:0;width:1040px;padding:24px;background:#1d1d1f;color:#fff}"
+
+
+BAR_LAYOUT_CASES = {
+    "inner-pane": (
+        "fixed",
+        "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
+    ),
+    "sticky-over-pane": (
+        "sticky",
+        "html{overflow:hidden}main{height:900px;overflow:auto}main::after{content:'';display:block;height:500px}",
+    ),
+    "scrolling-body": (
+        "sticky",
+        "html{overflow:hidden}body{height:900px;overflow:auto}",
+    ),
+    "sticky-heading": ("fixed", "p{position:sticky;top:64px}"),
+    "compact-nav": ("fixed", ".bar{width:240px;margin-inline:auto}"),
+    "bottom-sticky-label": ("fixed", "p{position:sticky;bottom:0}"),
+    "transparent-wrapper": (
+        "fixed",
+        ".bar span{position:absolute;top:-2px;height:64px;inset-inline:0}",
+    ),
+    "translated-bar": (
+        "fixed",
+        ".bar{top:100%;bottom:auto;transform:translateY(-100%)}",
+    ),
+    "horizontal-snap": ("fixed", "html{scroll-snap-type:x mandatory}"),
+    "flex-column": (
+        "sticky",
+        "body{display:flex;flex-direction:column}main,.bar{flex:none}",
+    ),
+    "flex-gap": (
+        "sticky",
+        "body{display:flex;flex-direction:column;gap:48px}main{height:854px}main,.bar{flex:none}",
+    ),
+    "identity-transform": ("sticky", "main{transform:translateZ(0)}"),
+    "boxless-layout": ("sticky", ".layout{display:contents}"),
+    "boxless-footer": ("sticky", ".footer-layout{display:contents}"),
+    "horizontal-translation": ("sticky", "main{translate:8px 0}"),
+    "vertical-translation": ("sticky", "main{translate:0 8px}"),
+    "vertical-transform": ("sticky", "main{transform:translateY(8px)}"),
+    "positive-margin": ("sticky", "main{height:854px;margin-bottom:48px}"),
+    "body-scroll-with-clipped-root-x": (
+        "fixed",
+        "html{overflow-x:clip}body{height:900px;overflow-y:auto}",
+    ),
+    "boxless-overflow": ("sticky", ".footer-layout{display:contents;overflow:auto}"),
+    "percentage-flex-gap": (
+        "sticky",
+        "body{display:flex;flex-direction:column;height:1200px;gap:4%}main{height:854px}main,.bar{flex:none}",
+    ),
+    "footer-first-in-dom": (
+        "sticky",
+        "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}.dom-first{}",
+    ),
+    "page-scroll-with-clipped-root-x": (
+        "fixed",
+        "html{overflow-x:clip}body{overflow:hidden}",
+    ),
+    "delegated-click": ("fixed", ".delegated{}"),
+    "percentage-flex-height": (
+        "sticky",
+        "html{height:1200px}body{display:flex;flex-direction:column;height:100%;gap:4%}main{height:854px}main,.bar{flex:none}",
+    ),
+    "percentage-flex-child": (
+        "sticky",
+        "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:1;display:flex;flex-direction:column;gap:4%}main{height:854px}main,.bar{flex:none}",
+    ),
+}
+
+
+def bar_page(
+    row: int,
+    *,
+    height: int = 1400,
+    edge: str = "bottom",
+    position: str = "fixed",
+    nested: bool = False,
+    rows: str = "",
+    style: str = "",
+) -> str:
+    body = (
+        f"<main><div style='height:{row}px'></div>{rows}<p>Recent activity</p></main>"
+        "<nav class=bar><span>Menu</span></nav>"
+    )
+    css = (
+        f"main{{height:{height}px}}.bar{{position:{position};{edge}:0;"
+        "inset-inline:0;height:60px;background:#fff;z-index:1;display:grid;place-items:center}"
+    )
+    if nested:
+        body = f"<section class=list>{body}</section>"
+        css += ".list{margin:100px 24px;height:400px;overflow:auto}"
+    return repro_page(body, css + style)
 
 
 def chat(
