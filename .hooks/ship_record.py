@@ -253,12 +253,19 @@ def remerge_diff(root: Path, merge: str, *arguments: str) -> str:
     result = subprocess.run(
         [
             "git",
+            "-c",
+            "diff.noprefix=false",
+            "-c",
+            "core.quotePath=true",
             "show",
             "--remerge-diff",
             "--format=",
+            "--no-renames",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             *arguments,
             merge,
         ],
@@ -285,9 +292,9 @@ def diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     chunks: list[tuple[str, list[str]]] = []
     for line in lines:
         if line.startswith("diff --git "):
-            paths = _diff_header_paths(line.rstrip("\r\n"))
-            name = paths[-1] if paths else ""
-            chunks.append((name, [line]))
+            if not (paths := _diff_header_paths(line.rstrip("\r\n"))):
+                raise ValueError("Git returned an unrecognized diff path for review.")
+            chunks.append((paths[-1], [line]))
         elif chunks:
             chunks[-1][1].append(line)
         else:
