@@ -86,9 +86,10 @@ const scrollCanClear = (el, scroller, box, edgeFor, travel = Infinity) => {
   const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
   const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
     { top, bottom: top + scroller.clientHeight }, scroller, document.body);
-  const visibleEdge = Math.min(edgeFor(mark.columns), port.bottom), distance = mark.bottom - visibleEdge;
+  const distance = mark.fragments.reduce(
+    (shift, fragment) => Math.max(shift, fragment.bottom - Math.min(edgeFor(fragment), port.bottom)), 0);
   const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-  if (visibleEdge - Math.max(0, port.top) < mark.height || Math.min(remaining, travel) < distance) return false;
+  if (mark.top - distance < Math.max(0, port.top) || Math.min(remaining, travel) < distance) return false;
   return movesWithScroller(el, scroller, style, top, distance)
     && mark.positionedOwners.every((owner) => movesWithScroller(owner, scroller, style, top, distance));
 };
@@ -341,18 +342,20 @@ const svgRects = (svg, clip) => {
     const s = getComputedStyle(shape);
     return alive(shape) && +s.fillOpacity > 0 && (s.fill.startsWith("url(") || opaque(s.fill));
   }).map((shape) => {
-    const r = shape.getBoundingClientRect();
+    const r = clippedPart(scaledBox(shape), getComputedStyle(shape));
     return { left: Math.max(clip.left, r.left), right: Math.min(clip.right, r.right), top: Math.max(clip.top, r.top), bottom: Math.min(clip.bottom, r.bottom) };
   });
 };
 const textBounds = (el, fallback, moving) => {
   const range = document.createRange();
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  const positionedOwners = [], columns = [];
-  let top = Infinity, bottom = -Infinity;
+  const positionedOwners = [], fragments = [];
+  const unmeasured = { top: -Infinity, positionedOwners, fragments };
+  let top = Infinity;
   const add = (rect, start = rect.top, end = rect.bottom) => {
-    top = Math.min(top, start); bottom = Math.max(bottom, end);
-    columns.push([rect.left, rect.right]);
+    if (end <= start) return;
+    top = Math.min(top, start);
+    fragments.push({ left: rect.left, right: rect.right, bottom: end });
   };
   for (let node = el; node; node = walker.nextNode()) {
     if (node.nodeType === Node.ELEMENT_NODE) {
@@ -368,11 +371,11 @@ const textBounds = (el, fallback, moving) => {
       }
       for (const part of parts.filter(positionedPart)) {
         const box = partBounds(node, part);
-        if (!box) return { bottom: Infinity, height: Infinity, positionedOwners, columns };
+        if (!box) return unmeasured;
         const clipped = clipBounds(clippedPart(box, part), node, document.body, box.owner, moving);
         if (clipped.top >= clipped.bottom || clipped.left >= clipped.right) continue;
         if (!moving.contains(box.owner) || (part.position === "fixed" && box.owner === moving))
-          return { bottom: Infinity, height: Infinity, positionedOwners, columns };
+          return unmeasured;
         positionedOwners.push(box.owner);
         add(clipped);
       }
@@ -391,8 +394,8 @@ const textBounds = (el, fallback, moving) => {
       if (clipped.top < clipped.bottom && clipped.left < clipped.right) add(clipped, clipped.contentTop, clipped.contentBottom);
     }
   }
-  if (bottom > top) return { bottom, height: bottom - top, positionedOwners, columns };
-  return { bottom: fallback.bottom, height: fallback.height, positionedOwners, columns: [[fallback.left, fallback.right]] };
+  if (!fragments.length) add(fallback);
+  return { top, fragments, positionedOwners };
 };
 const barPaint = memo((bar) => {
   const rect = bar.getBoundingClientRect(), { bottom, left, right } = rect;
@@ -423,16 +426,16 @@ const barPaint = memo((bar) => {
       if (bound?.left !== undefined) add(bound, n, bound.owner, n, part, false);
     }
   }
-  return { surface, paint: paint.sort((a, b) => b.bottom - a.bottom) };
-});
-const overlapsColumn = (box, columns) => columns.some(([left, right]) => box.left <= right && box.right >= left);
-const paintTop = (paint, columns, edge) => {
-  for (const box of paint) {
+  const connected = [];
+  let edge = visibleFill(bar, style) ? surface.top : surface.bottom;
+  for (const box of paint.sort((a, b) => b.bottom - a.bottom)) {
     if (box.bottom < edge - 1) break;
-    if (overlapsColumn(box, columns)) edge = Math.min(edge, box.top);
+    connected.push(box);
+    edge = Math.min(edge, box.top);
   }
-  return edge;
-};
+  return { surface, paint: connected };
+});
+const overlapsColumn = (box, column) => box.left <= column.right && box.right >= column.left;
 const controlOf = (element) => element.closest(VIEW_CONTROLS);
 const associatedControl = (control) => control?.control ?? control;
 const bottomBarAt = (hit, el, mark, x, y) => {
@@ -458,10 +461,11 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     }
     const onSurface = pointIn(surface, x, y);
     const filled = visibleFill(n, s);
-    const edgeFor = (columns) => paintTop(paint, columns, filled && overlapsColumn(surface, columns) ? surface.top : surface.bottom);
-    const hitEdge = edgeFor([[x, x]]);
+    const edgeFor = (column) => paint.reduce(
+      (edge, box) => overlapsColumn(box, column) ? Math.min(edge, box.top) : edge,
+      filled && overlapsColumn(surface, column) ? surface.top : surface.bottom);
     const paintsHit = (onSurface && s.backdropFilter !== "none")
-      || paint.some((box) => box.top >= hitEdge && pointIn(box, x, y));
+      || paint.some((box) => pointIn(box, x, y));
     if (!onSurface && !paintsHit) continue;
     const travel = fixed ? Infinity : stickyTravel(n);
     return { bar: n, clears: scrollCanClearBar(el, mark, scroller, edgeFor, travel), paintsHit };

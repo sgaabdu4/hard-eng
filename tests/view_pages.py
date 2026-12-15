@@ -243,6 +243,24 @@ PERMANENT_PAINT_PAGES = {
 }
 
 
+def svg_paint_page(paint: str) -> str:
+    rectangles = (
+        "<rect width=1280 height=24 fill='#fff'/>"
+        if paint in ("svg", "svg-clipped")
+        else "<rect width=128 height=24 fill='#fff'/><rect x=1152 width=128 height=24 fill='#fff'/>"
+    )
+    return bar_page(
+        856,
+        height=940,
+        style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}"
+        + ("p{text-align:center}" if paint == "svg-sides" else "")
+        + ("svg rect{clip-path:inset(100% 0 0)}" if paint == "svg-clipped" else ""),
+    ).replace(
+        "<span>Menu",
+        f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
+    )
+
+
 def chat(
     *,
     stacked: bool = False,
