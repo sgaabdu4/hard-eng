@@ -8,6 +8,7 @@ from pathlib import Path
 from challenge import store
 
 EQUAL_TREE = "equal-tree"
+JOIN_COVER = "join:"
 TREE = "^{tree}"
 CHUNK = 2000
 
@@ -53,6 +54,19 @@ def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:
 def tree_field(root: Path, commit: str) -> dict[str, str]:
     """The `tree` entry of a review record of this commit; empty when git does not know the commit."""
     return {"tree": tree} if (tree := tree_of(root, commit)) else {}
+
+
+def review_cover(root: Path, revision: str, point: str | None) -> str | None:
+    from ship_record import join_review_tree
+
+    tree = join_review_tree(root, revision, point)
+    return JOIN_COVER + tree if tree else point
+
+
+def review_tree(cover: str | None) -> str:
+    return (
+        cover.removeprefix(JOIN_COVER) if cover and cover.startswith(JOIN_COVER) else ""
+    )
 
 
 def equal_tree_review(

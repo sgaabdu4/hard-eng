@@ -19,7 +19,6 @@ from challenge import (
     git_text,
     host_for,
     prompt_for,
-    review_cover,
     save,
     say_fix,
     store,
@@ -158,12 +157,11 @@ def not_ready(
             "checkout that stays as it is; commit them, remove them or have Git ignore "
             f"them first, or run `{COMMAND} --local`"
         )
+    from challenge_tree import review_tree
     from plan_texts import changed_plan_texts, decided_in
-    from ship_record import join_review_tree
 
     try:
-        tree = join_review_tree(root, "HEAD", covers or start)
-        decided_in(changed_plan_texts(root, tree or start, "HEAD"))
+        decided_in(changed_plan_texts(root, review_tree(covers) or start, "HEAD"))
     except ValueError as error:
         return str(error)
     return ""
@@ -274,6 +272,8 @@ def finished(root: Path, revision: str) -> dict[str, str]:
     done = store(root, revision).with_suffix(".json")
     if not done.is_file():
         return {}
+    from challenge_tree import review_cover
+
     record = json.loads(done.read_text())
     point = review_cover(root, revision, default_branch_point(root))
     whole = point is None or record.get("covers") == point
@@ -306,6 +306,8 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str) -> bool:
     """Print the completed review of the whole branch at this revision, when there is one."""
+    from challenge_tree import review_cover
+
     record = finished(root, revision)
     if not record:
         found = carried(root, revision)
@@ -347,7 +349,7 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
     mine = own_request(root, revision, base)
     if base is None and not mine and shown(root, revision):
         return 0
-    point = asked_point(mine) if mine else covered_point(root, base)
+    point = asked_point(mine) if mine else covered_point(root, base, revision)
     if problem := not_ready(root, base, point):
         print(
             f"{not_accepted(root)}Independent review at {revision}: not started: {problem}"
@@ -398,15 +400,15 @@ def task(root: Path, token: str) -> int:
     mine = session_marks()
     if problem := task_problem(root, asked, mine):
         raise refusal(problem)
-    revision, start = str(asked["revision"]), asked["start"]
-    branch = default_branch_point(root)
-    point = (start if isinstance(start, str) else None) or branch
+    revision = str(asked["revision"])
+    start, covers = asked_point(asked)
+    point = start or covers or default_branch_point(root)
     if point is None:
         raise refusal("the branch point cannot be found")
     from challenge_bundle import CUT_MARK
 
     with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision, branch=branch)
+        prompt = prompt_for(root, point, revision, branch=covers or point)
     taken = json.dumps(
         {
             **asked,

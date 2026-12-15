@@ -581,7 +581,8 @@ def test_a_join_review_covers_only_the_hand_edit(
         "diff --git a/app.py b/app.py"
     ]
     assert "update installed files" not in prompt
-    challenge.save(root, (head, develop), "codex", ("clean", "VERDICT: clean"))
+    _, covers = challenge.covered_point(root, None, head)
+    challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
     assert ship_status.reviewed(root, head)
 
 
