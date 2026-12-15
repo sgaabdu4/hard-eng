@@ -49,6 +49,33 @@ def passed(key: tuple[Path, str] | None) -> bool:
     return key is not None and key[0].is_file()
 
 
+def scoped(root: Path, key: tuple[Path, str] | None) -> tuple[Path, str] | None:
+    """The key of a pass that judged only the commits that this CI target's shipping-base ref lacked; None outside such a run or when no such pass is kept."""
+    from ship_record import ci_target_branch, shipped_scope
+
+    if (
+        key is None
+        or not ci_target_branch()
+        or not any(key[0].parent.glob(key[1] + "-*"))
+    ):
+        return None
+    scope = shipped_scope(root)
+    return _scoped(key, "\0".join(scope)) if scope else None
+
+
+def kept(root: Path, key: tuple[Path, str] | None) -> tuple[Path, str] | None:
+    """The key to keep this run's pass under: a pass that used the filter is kept under its target and ref."""
+    from project_files import KEPT
+
+    scope = KEPT.get("references", {}).get(("filtered", str(root)))
+    return _scoped(key, scope) if key is not None and isinstance(scope, str) else key
+
+
+def _scoped(key: tuple[Path, str], scope: str) -> tuple[Path, str]:
+    name = f"{key[1]}-{hashlib.sha256(scope.encode()).hexdigest()[:16]}"
+    return key[0].with_name(name), name
+
+
 def remember(key: tuple[Path, str] | None) -> None:
     """Keep only passing runs: a failure can turn into a pass with no new commit, such as a `look` record made later."""
     if key is None:

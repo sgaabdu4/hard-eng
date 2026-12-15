@@ -103,7 +103,7 @@ def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     )
 
 
-def _ci_target_branch() -> str:
+def ci_target_branch() -> str:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         if event == "pull_request":
@@ -119,12 +119,58 @@ def _ci_target_branch() -> str:
     return ""
 
 
+def _ci_repository() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return os.environ.get("GITHUB_REPOSITORY", "")
+    return ""
+
+
+def _policy_commit(target: str) -> str:
+    """The commit whose policy is in force for this GitHub Actions event: the target's tip for a PR, the commit before the push for a push; empty when the run names none."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        return "refs/remotes/origin/" + target
+    try:
+        before = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["before"]
+    except (KeyError, OSError, TypeError, ValueError):
+        return ""
+    return before if isinstance(before, str) else ""
+
+
+def shipped_scope(root: Path) -> tuple[str, str] | None:
+    """The CI target and the commit of the base repository's shipping-base ref, named by the policy in force for the CI event, so neither the head nor a push picks it; None, so the whole range is judged, outside GitHub Actions, when origin is not the run's base repository, when the target is the shipping base, or when a ref or the policy is missing."""
+    from project_files import keep
+
+    return keep("references", ("shipped scope", str(root)), lambda: _scope(root))
+
+
+def _scope(root: Path) -> tuple[str, str] | None:
+    from debt_change import committed_base
+    from forge import is_github_host, parse_remote_url, remote_origin_url
+
+    target, named = ci_target_branch(), _ci_repository()
+    if not target or not named:
+        return None
+    parsed = parse_remote_url(remote_origin_url(root))
+    if (
+        parsed is None
+        or not is_github_host(parsed[1])
+        or parsed[2].lower() != named.lower()
+    ):
+        return None
+    policy = _policy_commit(target)
+    base = committed_base(root, policy) if policy else ""
+    if not base or base == target:
+        return None
+    tip = _remote_tip(root, base)
+    return (target, tip) if tip else None
+
+
 def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
     """Whether `(base, head)` targets a shipping base other than `default`, never `default` itself."""
     from debt_change import committed_base
     from project_files import keep
 
-    ci_target = _ci_target_branch()
+    ci_target = ci_target_branch()
     if ci_target == default:
         return False
     named = keep(

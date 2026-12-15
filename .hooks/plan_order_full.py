@@ -208,21 +208,33 @@ def _late_ordered(
     ), None
 
 
+def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int | None]:
+    return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
+
+
 def row_order_problems(
     branch: Branch, plan: str, rows: list[OrderedRow], kind: str
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    added = {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate."""
+    added = _added(branch, rows)
+    again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for row in rows:
+        judged = branch
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
+        late = problem is not None and added[(row[0], row[2])] is not None
+        if late and (fresh := branch.unshipped()) is not branch:
+            judged = fresh
+            again = _added(fresh, rows) if again is None else again
+            problem, changed_at = _late_ordered(fresh, plan, row, again, kind)
         if problem:
             problems.append(problem)
         elif kind == "regression" and changed_at is not None:
             p, leaf, n, files = row
             candidates.append(
                 plan_order.RegressionCandidate(
-                    p, leaf, n, files, branch.commits[changed_at].sha
+                    p, leaf, n, files, judged.commits[changed_at].sha
                 )
             )
     return problems, candidates

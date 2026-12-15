@@ -857,7 +857,7 @@ def judged_stage(
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
-    from branch_cache import passed, remember, state_key
+    from branch_cache import kept, passed, remember, scoped, state_key
 
     with keeping("references", "listings"):
         point = base or judged_point(root)
@@ -866,11 +866,11 @@ def judged_stage(
             changed_files(root, point)
             key = state_key(root, point, plan_files(root))
         jobs = [lambda: _validated(root, base, stage)]
-        if not passed(key):
+        if not (passed(key) or passed(scoped(root, key))):
             jobs += _history(root, point)
         reached = cast(str, parallel_map(lambda job: job(), jobs)[0])
         if len(jobs) > 1:
-            remember(key)
+            remember(kept(root, key))
         return reached
 
 
