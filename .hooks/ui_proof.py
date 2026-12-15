@@ -236,7 +236,6 @@ def finding_rules(record: Mapping[str, object]) -> str:
 
 
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
-    """The findings of `record` that the capture record `base` did not record: `base` records a key once for each time that it holds it, so a second element with the same key is new."""
     from ui_regress import findings_not_in_base
 
     return findings_not_in_base(record, base)
@@ -328,13 +327,16 @@ def _unchanged_width_problem(
 def _unchanged_findings_problem(
     before: Mapping[str, object], after: Mapping[str, object], width: int
 ) -> str | None:
-    from ui_regress import COVER_RULE_UPGRADE, same_cover_rule, same_finding_screen
+    import ui_regress
 
-    if not same_cover_rule(before, after):
-        return f"the unchanged pair uses different cover rules at {width} px. {COVER_RULE_UPGRADE}"
-    if not same_finding_screen(before, after):
+    if not ui_regress.same_cover_rule(before, after):
+        return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
+    new = unrecorded(after, before)
+    if recovery := ui_regress.position_replay_recovery(after, new, base=before):
+        return recovery
+    if not ui_regress.same_finding_screen(before, after):
         return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
-    if new := unrecorded(after, before):
+    if new:
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
