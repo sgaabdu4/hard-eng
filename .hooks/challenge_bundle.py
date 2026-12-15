@@ -477,6 +477,19 @@ def _commit_section(root: Path, history: tuple[str, ...], budget: int) -> str:
     return label + _clip_lines(compact, room)
 
 
+def _plan_summaries(texts: list[tuple[str, str]], room: int) -> tuple[str, set[str]]:
+    summarized: set[str] = set()
+    parts = []
+    for name, text in texts:
+        summary = _plan_summary(name, text)
+        size = len(summary.encode()) + (2 if parts else 0)
+        if summary and size <= room:
+            summarized.add(name)
+            parts.append(summary)
+            room -= size
+    return "\n\n".join(parts), summarized
+
+
 def open_bundle(
     root: Path,
     start: str,
@@ -502,17 +515,12 @@ def open_bundle(
         sections.append(part)
         used += len(part.encode()) + 2
 
-    summarized: set[str] = set()
-    plan_parts: list[str] = []
-    for name, text in plan_texts:
-        if summary := _plan_summary(name, text):
-            summarized.add(name)
-            plan_parts.append(summary)
-    if plan_parts and budget - used > 200:
-        plan_room = min(PLANS_BYTES, budget - used)
-        part = "Changed plans (Outcome + Acceptance):\n" + _clip_lines(
-            "\n\n".join(plan_parts), plan_room
-        )
+    label = "Changed plans (Outcome + Acceptance):\n"
+    summary, summarized = _plan_summaries(
+        plan_texts, min(PLANS_BYTES, budget - used - len(label))
+    )
+    if summary:
+        part = label + summary
         sections.append(part)
         used += len(part.encode()) + 2
     if rules := _rules_part(root, plan_texts):
