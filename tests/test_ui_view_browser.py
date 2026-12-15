@@ -4,7 +4,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
-from measure_pages import measure_html, measure_page_text
+import pytest
+from measure_pages import found, measure_html, measure_page_text, repro_page
 from view_pages import chat
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
@@ -154,3 +155,71 @@ def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
     after = measure_html(tmp_path, site, browser, page.format(h=120), css, name="head")
     go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
     assert " and cut by the box " in go
+
+
+def bar_page(
+    row: int,
+    *,
+    height: int = 1400,
+    edge: str = "bottom",
+    position: str = "fixed",
+    nested: bool = False,
+    rows: str = "",
+) -> str:
+    body = (
+        f"<main><div style='height:{row}px'></div>{rows}<p>Recent activity</p></main>"
+        "<nav class=bar><span>Menu</span></nav>"
+    )
+    css = (
+        f"main{{height:{height}px}}.bar{{position:{position};{edge}:0;"
+        "inset-inline:0;height:60px;background:#fff;z-index:1;display:grid;place-items:center}"
+    )
+    if nested:
+        body = f"<section class=list>{body}</section>"
+        css += ".list{margin:100px 24px;height:400px;overflow:auto}"
+    return repro_page(body, css)
+
+
+@pytest.mark.parametrize(
+    ("position", "nested", "row"),
+    [("fixed", False, 856), ("sticky", False, 856), ("sticky", True, 356)],
+    ids=["fixed", "sticky", "inner-sticky"],
+)
+def test_scrolling_can_clear_text_under_a_bottom_bar(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    position: str,
+    nested: bool,
+    row: int,
+) -> None:
+    page = bar_page(row, position=position, nested=nested)
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "covered-text") == []
+
+
+def test_bottom_bar_still_covers_text_in_the_last_band(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = measure_page_text(tmp_path, site, browser, bar_page(872, height=920))
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_top_bar_still_covers_the_first_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = measure_page_text(tmp_path, site, browser, bar_page(8, edge="top"))
+    assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+
+
+def test_rows_moved_under_a_scroll_clearable_bottom_bar_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines, _ = worse(
+        tmp_path,
+        site,
+        browser,
+        bar_page(800),
+        bar_page(800, rows="<p style='height:64px'>Earlier activity</p>"),
+    )
+    assert lines == []
