@@ -467,26 +467,25 @@ def test_an_existing_state_finding_keeps_its_position_after_a_rename() -> None:
     assert unrecorded(after, before) == []
 
 
-def test_an_older_capture_can_match_an_unchanged_finding_in_every_state() -> None:
+@pytest.mark.parametrize("attempt", ["reached", "missed", "unmeasured"])
+def test_a_legacy_state_match_needs_evidence_from_that_state(attempt: str) -> None:
     from ui_load_frames import state_only
     from ui_proof import unrecorded
 
     old: dict[str, object] = {"rule": "nested-card", "at": "Video"}
     current: dict[str, object] = {**old, "element_path": "main > section"}
-    before = {"findings": [old]}
-    after = {"findings": [current, *state_only("loading", [current], [current])]}
-    assert unrecorded(after, before) == []
-
-
-def test_a_state_the_base_could_not_reach_keeps_its_new_finding() -> None:
-    from ui_load_frames import state_only
-    from ui_proof import unrecorded
-
-    old: dict[str, object] = {"rule": "nested-card", "at": "Video"}
-    current: dict[str, object] = {**old, "element_path": "main > section"}
-    before = {"findings": [old], "states_not_reached": ["error"]}
+    before: dict[str, object] = {"findings": [old]}
+    if attempt == "reached":
+        before["findings"] = [
+            old,
+            {"rule": "text-size", "at": "Reload", "state": "error"},
+        ]
+    if attempt == "missed":
+        before["states_not_reached"] = ["error"]
     error = state_only("error", [current], [current])
-    assert unrecorded({"findings": [current, *error]}, before) == error
+    assert unrecorded({"findings": [current, *error]}, before) == (
+        [] if attempt == "reached" else error
+    )
 
 
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
