@@ -29,10 +29,9 @@ if TYPE_CHECKING:
 
 SOURCE = Path(__file__).resolve().parents[1]
 WORKFLOW_TEMPLATE = SOURCE / ".github/hard-eng.yml"
-# Local fixture commands must not inherit the hosting workflow's event, gate store or cache flags.
-_HOST_ENV = ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH")
-_CACHE_ENV = ("HARD_ENG_GATE_STORE", "MISE_CACHE_HIT", "NATIVE_CACHE_HIT")
-for _name in (*_HOST_ENV, *_CACHE_ENV, "HARD_ENG_NATIVE_DATA_DIR"):
+# Local fixture commands must not inherit the hosting workflow's event, branches, gate store or cache flags.
+_HOST_ENV = "GITHUB_ACTIONS GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_BASE_REF GITHUB_HEAD_REF GITHUB_REF GITHUB_REF_NAME GITLAB_CI CI_MERGE_REQUEST_IID CI_MERGE_REQUEST_TARGET_BRANCH_NAME CI_COMMIT_BRANCH GITHUB_REPOSITORY HARD_ENG_GATE_STORE MISE_CACHE_HIT NATIVE_CACHE_HIT HARD_ENG_NATIVE_DATA_DIR"
+for _name in _HOST_ENV.split():
     os.environ.pop(_name, None)
 SEAL = Path(tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-"))
 atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
