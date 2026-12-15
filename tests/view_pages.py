@@ -122,6 +122,10 @@ BAR_LAYOUT_CASES = {
         "sticky",
         "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:1;display:flex;flex-direction:column;gap:4%}main{height:854px}main,.bar{flex:none}",
     ),
+    "definite-flex-basis": (
+        "sticky",
+        "body{display:flex;flex-direction:column;height:1200px}.flex-shell{flex:0 0 1000px;display:flex;flex-direction:column;row-gap:5%}main{height:854px}main,.bar{flex:none}",
+    ),
 }
 
 
@@ -217,6 +221,23 @@ def bar_page(
         body = f"<section class=list>{body}</section>"
         css += ".list{margin:100px 24px;height:400px;overflow:auto}"
     return repro_page(body, css + style)
+
+
+PERMANENT_PAINT_PAGES = {
+    "anchored-marker": bar_page(
+        856,
+        style='html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}p::after{content:"Disclaimer";position:absolute;top:884px;left:0;height:16px}',
+    ),
+    "blurred-bar": bar_page(
+        872, height=920, style=".bar{background:none;backdrop-filter:blur(12px)}"
+    ),
+    "inline-badge": bar_page(
+        856,
+        position="sticky",
+        style=RAISED_PAINT
+        + "body{min-height:1000px}main{height:auto}.badge{display:inline-block;width:1px;height:1px;margin-bottom:32px;vertical-align:top}",
+    ).replace("activity</p>", "activity<span class=badge></span></p>"),
+}
 
 
 def chat(
