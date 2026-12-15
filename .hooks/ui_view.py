@@ -4,7 +4,7 @@ VIEW_RULES = {"covered-text": "Widths", "clipped-menu": "Widths"}
 _VIEW_JS = r"""const viewPort = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, by: ["", "", "", ""], of: [null, null, null, null] };
 const viewRooms = new Map(), viewInsides = new Map();
 const pageBox = (n) => n === document.body || n === document.documentElement;
-const holdsFixed = (t) => t.transform !== "none" || t.filter !== "none" || t.perspective !== "none" || /paint|layout|strict|content/.test(t.contain) || /transform|filter|perspective/.test(t.willChange);
+const holdsFixed = (t) => [t.transform, t.translate, t.scale, t.rotate, t.filter, t.perspective].some((value) => value !== "none") || /paint|layout|strict|content/.test(t.contain) || /transform|filter|perspective/.test(t.willChange);
 const holderOf = (el, s) => {
   if (s.position !== "absolute" && s.position !== "fixed") return el.parentElement;
   let n = el.parentElement;
@@ -45,6 +45,13 @@ const stickyScroller = (el) => {
   return pageScroller;
 };
 const scrollerTop = (scroller) => scroller === pageScroller ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
+const movesTextUp = (scroller) => {
+  for (let n = scroller; n; n = n.parentElement) {
+    const s = getComputedStyle(n), [x, y = x] = s.scale.split(" ");
+    if (parseFloat(y) <= 0 || s.rotate !== "none" || (s.transform !== "none" && new DOMMatrixReadOnly(s.transform).m22 <= 0)) return false;
+  }
+  return true;
+};
 const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
   const style = getComputedStyle(scroller);
   const scrollable = scroller === pageScroller ? pageScrolls() : scrollsY(scroller, style);
@@ -54,7 +61,7 @@ const scrollCanClear = (el, scroller, box, edge, travel = Infinity) => {
     && style.flexDirection === (verticalWriting ? "row-reverse" : "column-reverse");
   const snap = style.scrollSnapType.split(" ", 1)[0];
   if (reverse || snap === "y" || snap === "both" || snap === (verticalWriting ? "inline" : "block")) return false;
-  if (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1) return false;
+  if (!movesTextUp(scroller) || (scroller !== pageScroller && Math.abs(scroller.getBoundingClientRect().height - scroller.offsetHeight) > 1)) return false;
   const mark = textBounds(el, box, scroller), top = scrollerTop(scroller);
   const port = scroller === pageScroller ? { top, bottom: innerHeight } : clipBounds(
     { top, bottom: top + scroller.clientHeight }, scroller, document.body);
@@ -124,9 +131,9 @@ const columnGap = (el, gap) => {
     const parent = n.parentElement && getComputedStyle(n.parentElement);
     const flexSized = height?.value === "auto" && parent && /^(inline-)?flex$/.test(parent.display)
       && +getComputedStyle(n).flexGrow > 0;
-    if (height?.unit !== "percent" && !flexSized) return 0;
+    if (height?.unit !== "percent" && !flexSized) return pixels;
   }
-  return 0;
+  return pixels;
 };
 const matrixShift = (transform) => {
   const matrix = new DOMMatrix(transform === "none" ? undefined : transform);
@@ -352,6 +359,7 @@ const bottomBarAt = (hit, el, mark, x, y) => {
     const landmark = n.matches("nav,footer,[role=navigation],[role=contentinfo],[role=toolbar]");
     if (r.width <= r.height || (!landmark && r.width * 2 < scroller.clientWidth)) continue;
     const action = controlOf(hit);
+    if (action?.contains(n)) continue;
     const barAction = action && n.contains(action);
     if (Math.abs(r.bottom - scrollerTop(scroller) - scroller.clientHeight) > 1) continue;
     const surfaces = barPaint(n);
@@ -361,9 +369,10 @@ const bottomBarAt = (hit, el, mark, x, y) => {
       && !surfaces.some(backdrop)
       && new Set([...n.querySelectorAll(VIEW_CONTROLS)].filter(shownOf).map(controlOf)).size === 1) continue;
     const paint = surfaces.filter((box) => x >= box.left && x <= box.right);
-    const edge = paint.reduce((top, box) => Math.min(top, box.top), r.top);
+    const surface = clippedPart(r, s);
+    const edge = paint.reduce((top, box) => Math.min(top, box.top), surface.top);
     const raised = paint.some((box) => pointIn(box, x, y));
-    if (!pointIn(r, x, y) && !raised) continue;
+    if (!pointIn(surface, x, y) && !raised) continue;
     const travel = fixed ? Infinity : stickyTravel(n);
     return { bar: n, clears: scrollCanClearBar(el, mark, scroller, edge, travel), raised };
   }
