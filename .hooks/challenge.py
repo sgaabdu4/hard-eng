@@ -513,7 +513,6 @@ def prompt_for(
     from challenge_bundle import (
         BUNDLE_INTRO,
         HISTORY,
-        bundle_comparison,
         bundle_start,
         closing_prompt,
         closing_scope,
@@ -521,10 +520,10 @@ def prompt_for(
         not_extra,
         open_bundle,
         open_head,
+        open_join_patches,
     )
     from challenge_tree import (
         JOIN_CONFLICT,
-        conflict_paths,
         inherited_tips,
         review_cover,
         review_tree,
@@ -534,22 +533,20 @@ def prompt_for(
         branch = review_cover(root, revision, point)
         point = review_tree(branch) or point
     tree = review_tree(branch)
-    conflicts = conflict_paths(branch)
     inherited = inherited_tips(branch) if tree else None
     reviews = earlier_reviews(
         root, revision, common, join=branch if tree and branch else ""
     )
     texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
-    closing, focus = closing_scope(root, reviews, revision, branch)
+    closing, patches = closing_scope(root, reviews, revision, branch)
     if closing:
         return closing_prompt(
             root,
             (point, revision),
             reviews[0],
             declined,
-            conflicts,
-            focus=focus,
+            patches=patches,
             inherited=inherited,
         )
     prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
@@ -570,15 +567,17 @@ def prompt_for(
         )
         if reviews and whole and (not tree or point == tree):
             last = bundle_start(root, point, open_head(root, reviews, common), revision)
-    focus, inherited = bundle_comparison(root, (point, revision), last, tree, inherited)
+    inherited, patches = open_join_patches(
+        root, (point, revision), last, tree, inherited
+    )
     bundle = open_bundle(
-        root, focus, revision, texts, inherited=inherited, conflicts=conflicts
+        root, last, revision, texts, inherited=inherited, patches=patches
     )
     if reviews or declined:
         full_block = f"{block}\n\n{bundle}" if bundle else block
         prompt += HISTORY.format(
             nonce=nonce,
-            last=focus,
+            last=last,
             revision=revision,
             point=tree or point,
             fence=fence,

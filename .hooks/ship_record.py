@@ -237,7 +237,7 @@ def join_history(head: str, *inherited: str) -> tuple[str, ...]:
     return "--merges", head, "--not", *inherited
 
 
-def _join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | None:
+def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | None:
     merges = subprocess.run(
         [
             "git",
@@ -258,19 +258,46 @@ def _join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | No
     )
 
 
+def remerge_diff(root: Path, merge: str, *arguments: str) -> str:
+    result = subprocess.run(
+        [
+            "git",
+            "show",
+            "--remerge-diff",
+            "--format=",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            *arguments,
+            merge,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if result.returncode == 129:
+        raise ValueError(
+            "Join review needs Git 2.38 or newer for remerge diffs and merge-tree."
+        )
+    result.check_returncode()
+    return result.stdout
+
+
 def join_review_scope(
     root: Path, head: str, point: str | None
 ) -> tuple[MergeTree, str] | None:
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
-    merges = _join_merges(root, head, point, tip)
+    merges = join_merges(root, head, point, tip)
     return _replay_join(root, head, merges), tip
 
 
 def join_focus_tree(
     root: Path, head: str, inherited: tuple[str, ...], reviewed: str
 ) -> str:
-    return _replay_join(root, head, _join_merges(root, head, *inherited, reviewed)).tree
+    return _replay_join(root, head, join_merges(root, head, *inherited, reviewed)).tree
 
 
 def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> MergeTree:
@@ -338,6 +365,10 @@ def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
         text=True,
         check=False,
     )
+    if joined.returncode == 129:
+        raise ValueError(
+            "Join review needs Git 2.38 or newer for remerge diffs and merge-tree."
+        )
     tree, *paths = joined.stdout.rstrip("\0").split("\0")
     if tree and joined.returncode in (0, 1):
         return MergeTree(tree, joined.returncode == 1, tuple(paths))

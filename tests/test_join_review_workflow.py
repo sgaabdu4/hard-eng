@@ -73,10 +73,14 @@ def conflict_join(
     main = commit(root, "edit the file on main")
     set_join_tips(root, develop, main)
     git(root, "switch", "-qc", "join/main", develop)
-    with pytest.raises(subprocess.CalledProcessError) as stopped:
-        git(root, "merge", "--no-ff", "--no-edit", main)
-    assert stopped.value.returncode == 1
+    expect_merge_conflict(root, main)
     return root, develop
+
+
+def expect_merge_conflict(root: Path, tip: str) -> None:
+    with pytest.raises(subprocess.CalledProcessError) as stopped:
+        git(root, "merge", "--no-ff", "--no-edit", tip)
+    assert stopped.value.returncode == 1
 
 
 def test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan(
@@ -193,9 +197,7 @@ def test_a_new_conflict_opens_a_refreshed_join_review(tmp_path: Path) -> None:
     develop = commit(root, "edit the file main deleted")
     git(root, "update-ref", "refs/remotes/origin/develop", develop)
     git(root, "switch", "-q", "join/main")
-    with pytest.raises(subprocess.CalledProcessError) as stopped:
-        git(root, "merge", "--no-ff", "--no-edit", develop)
-    assert stopped.value.returncode == 1
+    expect_merge_conflict(root, develop)
     app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
     head = commit(root, "keep develop's edit and fix the old finding")
     prompt = challenge.prompt_for(root, develop, head)
@@ -264,7 +266,11 @@ def test_a_local_review_can_read_a_binary_conflict(
     assert challenge_host.host_review(root, None, "claude", (True, "", "")) == 0
     prompt = "\n".join(json.loads(log.read_text())["argv"])
     assert "Conflict resolutions for image.png" in prompt
-    assert "Binary files /dev/null and b/image.png differ" in prompt
+    assert (
+        "Binary files a/image.png and b/image.png differ"
+        if closing
+        else "Binary files /dev/null and b/image.png differ"
+    ) in prompt
     assert "\0" not in prompt
 
 
@@ -284,9 +290,7 @@ def test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file(
     main = commit(root, "change the value and append unrelated work")
     set_join_tips(root, develop, main)
     git(root, "switch", "-qc", "join/main", develop)
-    with pytest.raises(subprocess.CalledProcessError) as stopped:
-        git(root, "merge", "--no-ff", "--no-edit", main)
-    assert stopped.value.returncode == 1
+    expect_merge_conflict(root, main)
     app.write_text(original.replace("value = 1", "value = 2") + "carried_hunk = True\n")
     head = commit(root, "keep develop's choice of value")
     prompt = challenge.prompt_for(root, develop, head)
@@ -321,7 +325,7 @@ def test_cut_conflict_findings_cannot_become_clean_without_acknowledgment(
         root, old, scope, "findings", "app.py:1 fix the value\nVERDICT: findings"
     )
     app = root / "app.py"
-    app.write_text("marker = 1\n" + app.read_text())
+    app.write_text("marker = 1\n" + "value = 3\n" * 2000)
     git(root, "commit", "-qa", "--amend", "--no-edit")
     token = request_join_review(root, monkeypatch, capsys)
     session(monkeypatch, CODEX)
