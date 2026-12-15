@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 from agent_hooks import POLL_COMMAND
-from conftest import SOURCE
+from conftest import SOURCE, default_policy
+from test_pr_create_check import PASSING
 
 import hook_work
 
@@ -102,6 +103,37 @@ def reason(done: subprocess.CompletedProcess[str]) -> str:
         return ""
     said = json.loads(done.stdout)
     return str(said["hookSpecificOutput"]["permissionDecisionReason"])
+
+
+def test_a_sibling_command_does_not_load_its_hook(session: Path) -> None:
+    sibling = worktree(session, "sibling", "def decision(payload):\n    return None\n")
+    intercept = (
+        "import runpy\n"
+        "def _record_load(*args, **kwargs):\n"
+        "    sys.stderr.write('loaded sibling hook')\n"
+        "    return {'decision': lambda payload: None}\n"
+        "runpy.run_path = _record_load\n"
+    )
+    done = run_guard(session, "git log -1", sibling, intercept)
+    assert reason(done) == ""
+    assert done.stderr == ""
+
+
+def test_a_sibling_pr_is_checked_against_its_own_project_files(session: Path) -> None:
+    sibling = worktree(session, "sibling-pr")
+    (sibling / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {"shipping": {**default_policy(), "base": "main", "ui_paths": ["src/**"]}}
+        )
+    )
+    (sibling / "src").mkdir()
+    (sibling / "src/App.ts").write_text("export const visible = true;\n")
+    (sibling / "body.md").write_text(PASSING)
+    command = "gh pr create --base main --head sibling-pr --body-file body.md"
+
+    assert reason(run_guard(session, command, sibling)).startswith(
+        "PR text refused: UI changes require distinct Before and After"
+    )
 
 
 @pytest.mark.parametrize(
