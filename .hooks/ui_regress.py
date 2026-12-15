@@ -226,6 +226,10 @@ def _same_position_state(
     if state[0] == "measured" or state != _state_key(base):
         return False
     before, after = _replay_route(base), _replay_route(head)
+    if (isinstance(base.get("replay"), dict) and before is None) or (
+        isinstance(head.get("replay"), dict) and after is None
+    ):
+        return False
     if state[0] == "plain":
         if before is None and after is None:
             return True
@@ -251,14 +255,23 @@ def position_replay_recovery(
         if capture is None:
             continue
         state = _state_key(capture)
-        if state[0] != "plain" and (
-            state[0] == "measured" or _replay_route(capture) is None
+        if state[0] != "measured" and (
+            not isinstance(capture.get("replay"), dict)
+            or _replay_route(capture) is not None
         ):
+            continue
+        steps = cast(list[str], capture.get("steps") or [])
+        if any(verb not in ("click", "find click", "wait") for verb in steps):
             return (
-                "If the base has the same structural findings, recapture both revisions with "
-                "`python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` using the same starting route and steps. "
-                "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
+                "A states file can replay clicks and waits. If the base has the same structural findings, "
+                "capture both revisions from a matching URL that opens this state or reaches it with clicks and waits. "
+                "Otherwise, fix the screen and capture it again."
             )
+        return (
+            "If the base has the same structural findings, recapture both revisions with "
+            "`python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` using the same starting route and steps. "
+            "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
+        )
     return ""
 
 

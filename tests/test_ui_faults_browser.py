@@ -345,28 +345,29 @@ def test_swapping_labels_does_not_hide_a_new_structural_finding(
     assert new_card_findings(tmp_path, site, browser, before, after) == ["Video"]
 
 
-@pytest.mark.parametrize("same_label", [False, True])
+@pytest.mark.parametrize(
+    ("action", "same_label"), [("click", False), ("click", True), ("hover", False)]
+)
 def test_manual_click_verbs_do_not_match_findings_between_tabs(
-    tmp_path: Path, site: str, browser: ModuleType, same_label: bool
+    tmp_path: Path, site: str, browser: ModuleType, action: str, same_label: bool
 ) -> None:
     from ui_proof import unrecorded
 
     before_at, after_at = (
         ("Details", "Details") if same_label else ("Archived plans", "Current plans")
     )
+    event = "onclick" if action == "click" else "onmouseover"
     body = (
-        f"<button id=\"archive\" onclick=\"document.querySelector('h3').textContent='{before_at}'\">Archive</button>"
-        f"<button id=\"current\" onclick=\"document.querySelector('h3').textContent='{after_at}'\">Current</button>"
+        f"<button id=\"archive\" {event}=\"document.querySelector('h3').textContent='{before_at}'\">Archive</button>"
+        f"<button id=\"current\" {event}=\"document.querySelector('h3').textContent='{after_at}'\">Current</button>"
         "<section class=card><h2>Plans</h2><div class=card><h3 id=title>Plans</h3></div></section>"
     )
     css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
     base, head = (
-        measure_html(tmp_path, site, browser, body, css, steps=[("click", tab)])
+        measure_html(tmp_path, site, browser, body, css, steps=[(action, tab)])
         for tab in ("#archive", "#current")
     )
-    assert base["route"] == head["route"] and base["steps"] == head["steps"] == [
-        "click"
-    ]
+    assert base["route"] == head["route"] and base["steps"] == head["steps"] == [action]
     assert [item["at"] for item in found(base, "nested-card")] == [before_at]
     assert [item["at"] for item in found(head, "nested-card")] == [after_at]
     assert [
