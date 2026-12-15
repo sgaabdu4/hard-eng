@@ -383,6 +383,31 @@ def test_online_uv_gate_cache_miss_warms_gate_only_dependencies(
     assert "uv run --no-sync --with deptry" in output
 
 
+def test_cold_poetry_virtualenv_has_its_own_fill_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    command = ["uvx", "--cache-dir", cache, "poetry@2.5.3", "run", "uv", "cache", "dir"]
+
+    def miss(
+        args: list[str], *, stderr: IO[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        stderr.write("Creating virtualenv in pypoetry/virtualenvs\n")
+        stderr.write(
+            "virtualenv: error: argument dest: the destination is not write-able\n"
+        )
+        return subprocess.CompletedProcess(args, 2)
+
+    monkeypatch.setattr(gitleaks_scan, "run_in_group", miss)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        result = gitleaks_scan.run_gate_command(
+            "tests", command, tmp_path, 30, log, log
+        )
+        log.seek(0)
+        assert result.returncode == 2
+        assert "uvx poetry@2.5.3 env use python" in log.read()
+
+
 def test_sandbox_gate_probes_use_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
