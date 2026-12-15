@@ -273,11 +273,12 @@ def biome_scope(
 
 
 def biome_lines(lines: list[str], command: list[str], directory: Path) -> list[str]:
-    from update_gates import biome_command
+    from update_gates import biome_arguments, biome_command
 
     words, _ = biome_command(command, directory)
-    if not words or any(
-        part.startswith("--reporter") and part != "--reporter=default" for part in words
+    if (
+        not words
+        or biome_arguments(words[2:])[0].get("--reporter", "default") != "default"
     ):
         return lines
     icons = {"i ": "ℹ ", "× ": "✖ "}
@@ -298,9 +299,9 @@ def biome_elapsed(line: str) -> bool:
     return bool(
         marker
         and verb in {"Checked", "Formatted"}
-        and count.isdecimal()
+        and (count.isdecimal() or count == "N")
         and unit in {"file", "files"}
-        and duration[:1].isdecimal()
+        and (duration[:1].isdecimal() or duration.startswith("N"))
     )
 
 

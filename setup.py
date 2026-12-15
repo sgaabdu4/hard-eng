@@ -748,7 +748,7 @@ def plan_install(
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
     *,
-    formatted: dict[str, str] | None = None,
+    formatted: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], Path, str, list[str]]:
     from agent_hooks import configure_instructions, integrated_services
     from gate_config import json_file, parse_config, repository_files
@@ -950,7 +950,7 @@ if __name__ == "__main__":
         args = parser.parse_args()
         if args.plan:
             replaced: dict[str, str] = {}
-            formatted: dict[str, str] = {}
+            formatted: set[str] = set()
             changes, links, hook, launcher, retired = plan_install(
                 args.repository.resolve(),
                 args.previous_source,
@@ -980,7 +980,7 @@ if __name__ == "__main__":
             if replaced:
                 payload["replaced"] = replaced
             if formatted:
-                payload["formatted"] = formatted
+                payload["formatted"] = sorted(formatted)
             print(json.dumps(payload))
         else:
             if args.take_update:
