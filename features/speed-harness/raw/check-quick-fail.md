@@ -1,6 +1,6 @@
 # check-quick-fail.out
 
-Raw output; ANSI color codes removed.
+Raw output; ANSI color codes removed. The Python path is shown as `<python>`; the byte counts in the baseline are from the output before that change.
 
 ```text
 Secret history scan covers commits since 4fd4182.
@@ -8,7 +8,7 @@ Checking every package: .hooks/zz_baseline_fault.py changes how every package is
 Size: big, because it adds, deletes or renames the file .hooks/zz_baseline_fault.py; a plan is needed.
 CHECK ./dependencies-locked
 OUTPUT ./dependencies-locked
-Using CPython 3.15.3 interpreter at: /opt/homebrew/opt/python@3.15/bin/python3.15
+Using CPython 3.15.3 interpreter at: <python>
 Creating virtual environment at: .venv
 Resolved 13 packages in 24ms
 Installed 11 packages in 58ms
