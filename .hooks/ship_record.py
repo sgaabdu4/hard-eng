@@ -12,6 +12,15 @@ if TYPE_CHECKING:
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
+REPLAY_IDENTITY = {
+    role + field: value
+    for role in ("GIT_AUTHOR_", "GIT_COMMITTER_")
+    for field, value in (
+        ("DATE", "1970-01-01T00:00:00Z"),
+        ("NAME", "Hard Eng"),
+        ("EMAIL", "review@example.invalid"),
+    )
+}
 
 
 class MergeTree(NamedTuple):
@@ -297,10 +306,6 @@ def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
     commit = subprocess.run(
         [
             "git",
-            "-c",
-            "user.name=Hard Eng",
-            "-c",
-            "user.email=review@example.invalid",
             "commit-tree",
             tree,
             *ancestry,
@@ -309,6 +314,7 @@ def _replayed_merge(root: Path, tree: str, parents: "Sequence[str]") -> str:
             "Automatic join merge",
         ],
         cwd=root,
+        env={**os.environ, **REPLAY_IDENTITY},
         capture_output=True,
         text=True,
         check=False,
