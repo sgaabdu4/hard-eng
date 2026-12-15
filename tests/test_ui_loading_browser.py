@@ -456,8 +456,12 @@ def test_an_existing_state_finding_keeps_its_position_after_a_rename() -> None:
     from ui_load_frames import state_only
     from ui_proof import unrecorded
 
-    old = {"rule": "nested-card", "at": "Video", "element_path": "main > section"}
-    renamed = {**old, "at": "Full video"}
+    old: dict[str, object] = {
+        "rule": "nested-card",
+        "at": "Video",
+        "element_path": "main > section",
+    }
+    renamed: dict[str, object] = {**old, "at": "Full video"}
     before = {"findings": [old, *state_only("error", [old], [old])]}
     after = {"findings": [old, *state_only("error", [renamed], [old])]}
     assert unrecorded(after, before) == []
