@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+import challenge
 import push_text
 import pytest
 from conftest import commit, default_policy, git, record_challenge
@@ -76,3 +77,38 @@ def test_pre_push_reviews_a_join_that_keeps_a_conflicted_complete_plan(
         push_text.enforce_push_challenge(
             root, head, "refs/heads/join/main", policy, develop
         )
+
+
+@pytest.mark.parametrize("next_round", ["guidance", "carry", "same tree"])
+def test_a_required_conflict_review_is_reusable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], next_round: str
+) -> None:
+    root, develop = conflict_join(tmp_path, "app.py", b"value = 1\n", b"value = 2\n")
+    if next_round != "same tree":
+        (root / "extra.py").write_text("extra = 1\n")
+    old = commit(root, "resolve the conflict")
+    _, cover = challenge.covered_point(root, None, old)
+    first = (
+        ("findings", "app.py:1 check the value\nVERDICT: findings")
+        if next_round == "guidance"
+        else ("clean", "VERDICT: clean")
+    )
+    challenge.save(root, (old, cover), "codex", first, "other reviewer unavailable")
+    if next_round == "guidance":
+        (root / "extra.py").write_text("extra = 2\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
+        head = git(root, "rev-parse", "HEAD")
+        _, cover = challenge.covered_point(root, None, head)
+        challenge.save(
+            root, (head, cover), "codex", first, "other reviewer unavailable"
+        )
+        assert (
+            "This change has had 2 review rounds with findings."
+            in capsys.readouterr().out
+        )
+    else:
+        git(root, "commit", "-q", "--amend", "--no-edit", "--date=2001-01-01T00:00:00Z")
+        head = git(root, "rev-parse", "HEAD")
+        record = challenge.checked_review(root, head, point=develop)
+        assert isinstance(record, dict) and record.get("carried_from") == old
+        assert record.get("once") == "yes"
