@@ -115,6 +115,7 @@ def reason(done: subprocess.CompletedProcess[str]) -> str:
         ("cd {folder}; ", f"echo {RULE}", True),
         ("cd {folder}&& ", f"echo {RULE}", True),
         ("cd {folder}\n", f"echo {RULE}", True),
+        ("cd {folder} # from the task worktree\n", f"echo {RULE}", True),
         ("cd {folder} && ", "notes --body-file body.md", True),
     ],
 )
