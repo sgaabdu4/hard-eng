@@ -40,6 +40,11 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [ ] Logic: Refreshing a debt-only join judges its actual merges → `tests/test_ship_routes.py::test_a_refreshed_debt_only_join_keeps_its_review_waiver`
 - [ ] Logic: Pre-push rejects a whole-branch review when the join scope differs → `tests/test_ship_routes.py::test_pre_push_refuses_a_whole_branch_record_for_an_edited_join`
 - [ ] Logic: A small push beside a Complete plan starts no extra Git processes → `tests/test_pre_push_challenge_and_speed.py::test_small_complete_push_uses_no_extra_git_starts`
+- [ ] Regression: A plan-only amend keeps a clean review of the same join scope → `tests/test_ship_routes.py::test_a_plan_only_join_amend_keeps_the_clean_review` for `.hooks/challenge_carry.py` and `.hooks/challenge_host.py`
+- [ ] Regression: An explicit reviewed base focuses the review on the next join edit → `tests/test_ship_routes.py::test_a_join_review_uses_an_explicit_reviewed_base`
+- [ ] Regression: An open round focuses on commits since the previous join review when it is an ancestor → `tests/test_ship_routes.py::test_an_open_join_review_keeps_the_previous_round_focus`
+- [ ] Regression: The prompt includes the join's own merge messages → `tests/test_ship_routes.py::test_a_join_review_includes_its_own_merge_message`
+- [ ] Regression: The second findings round on a join asks whether the work is needed → `tests/test_ship_routes.py::test_a_second_join_review_with_findings_prints_the_round_guidance`
 
 ## Baseline + execution
 
@@ -49,7 +54,7 @@ Execution: One builder. Commit the failing reproductions and the passing non-joi
 
 ## Risks + recovery
 
-Use the same comparison for sizing and review. If the shipping base advances and the join merges it again, compare the automatic merge of the two branch tips to keep the earlier hand edits in scope. If Git cannot provide an automatic merge tree, use the ordinary review. Revert the fix to restore the prior comparison.
+Use the same comparison for sizing and review. Replay the join's actual merges when the shipping base advances. Keep the review requirement when Git reports a conflict. Revert the fix to restore the prior comparison.
 
 ## ux_reference
 

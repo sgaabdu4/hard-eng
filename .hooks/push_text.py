@@ -210,26 +210,29 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    return (
-        isinstance(record, dict)
-        and record.get("outcome") == "clean"
-        and record.get("covers") == point
-        and isinstance(record.get("reviewer"), str)
-    )
+    if (
+        not isinstance(record, dict)
+        or record.get("revision") != revision
+        or record.get("outcome") != "clean"
+        or not isinstance(record.get("reviewer"), str)
+    ):
+        return False
+    from challenge_tree import review_cover
+
+    return record.get("covers") == review_cover(root, revision, point)
 
 
 def _edited_complete_plan(
     root: Path,
     point: str,
-    revision: str,
+    after: str | None,
     kind: str,
     name: str,
     deleted_blobs: "Sequence[str]",
 ) -> bool:
-    from plan_texts import _blob_text, _is_unedited_plan
+    from plan_texts import _is_unedited_plan
     from plans import plan_status
 
-    after = _blob_text(root, revision, name)
     if after is None or plan_status(after) != "Complete":
         return False
     return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
@@ -254,20 +257,30 @@ def enforce_push_challenge(
         return
     from challenge import checked_review
     from change_size import _committed_change, size_verdict
-    from plan_texts import _deleted_plan_blobs, _plan_diff_entries
+    from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
 
     point = branch_point(root, revision, policy["base"], resolve_base_tip)
     if point is None or _has_clean_challenge(root, revision, point):
         return
     status, counts = _committed_change(root, point, revision)
     changed_plans, deleted_plans = _plan_diff_entries(status)
+    if not changed_plans:
+        return
+    specs = [f"{revision}:{name}" for _, name in changed_plans]
+    texts = batch_git_texts(root, [revision, *specs])
     deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
-    if not changed_plans or not any(
-        _edited_complete_plan(root, point, revision, kind, name, deleted_blobs)
-        for kind, name in changed_plans
+    if not any(
+        _edited_complete_plan(root, point, texts.get(spec), kind, name, deleted_blobs)
+        for (kind, name), spec in zip(changed_plans, specs, strict=True)
     ):
         return
     verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
+    if (
+        verdict[0]
+        and (body := texts.get(revision))
+        and body.partition("\n\n")[0].count("\nparent ") < 2
+    ):
+        return
     checked_review(root, revision, point=point, verdict=verdict)
 
 
