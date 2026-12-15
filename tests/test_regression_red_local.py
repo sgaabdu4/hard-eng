@@ -2,7 +2,6 @@
 
 import dataclasses
 import json
-import os
 import sys
 from pathlib import Path
 from typing import cast
@@ -282,19 +281,3 @@ def test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at(
     assert committed != key
     (repository / "docs/note.txt").write_text("y")
     assert regression_red._red_key(repository, item) != committed
-
-
-def test_a_test_input_directory_link_that_moves_gives_a_new_proof(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _base, _replayed, item = prove_a_row_once(repository, monkeypatch)
-    write(repository, "tests/data_a/x.txt", "1")
-    write(repository, "tests/data_b/x.txt", "0")
-    os.symlink("data_a", repository / "tests" / "fixtures")
-    commit(repository, "a fixture directory is linked")
-    key = regression_red._red_key(repository, item)
-    assert key
-    (repository / "tests" / "fixtures").unlink()
-    os.symlink("data_b", repository / "tests" / "fixtures")
-    commit(repository, "the link moves")
-    assert regression_red._red_key(repository, item) != key

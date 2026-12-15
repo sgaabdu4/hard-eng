@@ -61,7 +61,6 @@ NARROW_FLAGS = (
 
 RECORD = "regression-red.json"
 RECORD_LIMIT = 500
-PYTEST_CONFIGS = ("pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 
 
 @dataclass(frozen=True)
@@ -783,44 +782,20 @@ def _run_group(
 
 
 def _red_key(root: Path, item: Target) -> str:
-    """Names one red result of a python test: the pre-fix tree, the test, the fixed files, and the path, mode and blob (or link) of every test input and pytest config laid over that tree; empty when git cannot say or an input links out of the checkout."""
+    """Names one red result of a python test: the pre-fix tree, the fix, the test, and the head tree with its uncommitted changes, which hold every input of the replay; empty when git cannot say."""
     if item.group.get("language") != "python":
         return ""
-    tree = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}")
-    _, changed, tracked = _overlay_plan(root, item.pre_fix, [item])
-    package = Path(item.group["path"])
-    named = {item.path, *(r for s, r in changed if s != "D"), *tracked}
-    named |= {str(package / config) for config in PYTEST_CONFIGS}
-    inside = root.resolve()
-    held: list[str] = []
-    regular: list[str] = []
-    for rel in sorted(named):
-        path = root / rel
-        if not (path.is_symlink() or path.is_file()):
-            continue
-        if not path.resolve().is_relative_to(inside):
-            return ""
-        if path.is_symlink():
-            held.append(f"{rel}>{os.readlink(path)}")
-        else:
-            regular.append(rel)
-    blobs = _git(root, "hash-object", "--", *regular)
-    if tree.returncode or blobs.returncode or not regular:
+    trees = _git(root, "rev-parse", f"{item.pre_fix}^{{tree}}", "HEAD^{tree}")
+    drift = _git(root, "diff", "--binary", "HEAD")
+    if trees.returncode or drift.returncode:
         return ""
-    held += [
-        f"{rel}:{(root / rel).stat().st_mode & 0o111}:{blob}"
-        for rel, blob in zip(regular, blobs.stdout.split(), strict=True)
-    ]
-    inline = _blob_at(root, item.fix_sha, item.path) if item.path in item.files else ""
     parts = [
-        tree.stdout.strip(),
+        *trees.stdout.split(),
+        item.fix_sha,
         f"{item.path}::{item.node}",
         item.group["path"],
         " ".join(item.gate["command"]),
-        *sorted(item.files),
-        hashlib.sha256((inline or "").encode()).hexdigest(),
-        *held,
-        *(rel for status, rel in changed if status == "D"),
+        hashlib.sha256(drift.stdout.encode()).hexdigest(),
     ]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()
 

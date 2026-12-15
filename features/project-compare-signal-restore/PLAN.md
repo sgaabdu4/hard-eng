@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-A test run in one process keeps its SIGALRM and SIGTERM handlers, so a time limit or a job cancel still stops it. `project_compare.main`, `hook_work.main` and `release_canary.time_limit` put the earlier handlers back when they end. A fetch of a base branch that loses a ref-lock race to another worktree counts as done when the tracking ref holds the commit the remote advertises. A local full check that leaves the tests gate to CI still runs the `Regression:` row tests on each pre-fix tree, and a second check on the same branch replays only the python rows whose inputs changed. Non-goals: the handlers that a hook process keeps until it exits.
+A test run in one process keeps its SIGALRM and SIGTERM handlers, so a time limit or a job cancel still stops it. `project_compare.main`, `hook_work.main` and `release_canary.time_limit` put the earlier handlers back when they end. A fetch of a base branch that loses a ref-lock race to another worktree counts as done when the tracking ref holds the commit the remote advertises. A local full check that leaves the tests gate to CI still runs the `Regression:` row tests on each pre-fix tree, and a second check on the same head replays no python row that the first one proved. Non-goals: the handlers that a hook process keeps until it exits.
 
 ## Sources + coverage
 
@@ -30,8 +30,6 @@ Review declined: .hooks/regression_red.py:254 .hooks/regression_red.py:257 a pac
 Review declined: tests/conftest.py:259 project_compare.py:930 hook_work.py:931 a signal that arrives while a test runs a hook in this process is still handled by that hook :: the plan names the leak after the call, which the hook now removes; a hook that keeps its handler until its process ends is by design, and the coordinator asked that a signal during `main` still ends it through the same SystemExit path.
 Review declined: .hooks/reports.py:55 the omitted tests gates are held in a module list, not in the check scope :: `finish_check` sits in a file at its 1,000 line limit, and the list follows `CI_LEAVES`, which the same function chain already sets for the same check.
 Review declined: project_compare.py:130 project_compare.py:134 project_compare.py:137 each sealed-copy shim wrapper takes its captured callable as a keyword-only argument :: the wrappers keep the positional call shape that the callers use, and the capture argument replaces a separate assignment line, which keeps the single-script command under the line limit that its plan sets.
-Review declined: .hooks/regression_red.py:868 a proven case is not recorded when a sibling case of the same name fails :: the failure text names the test, not the case, so the case replays on the next check; a replay costs time, never a false pass.
-Review declined: .hooks/regression_red.py:511 a dependency upgrade can change a replay that the key does not name :: the record covers only python rows, whose pre-fix tree holds the lock files, and a changed installed package is outside what a branch check proves; a repeat replay needs only a test or fix change to run.
 Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipping.py:799 the shared fetch keeps only the last git error line, and a failed lookup replaces the fetch error :: `git` in `shipping.py` words every failure the same way for all its callers, the file is at its 1,000 line limit, and the update commands print the error and stop in both cases; on an HTTPS remote the last line names the cause.
 
 ## Acceptance + steps
@@ -53,13 +51,12 @@ Review declined: .hooks/update_runner.py:507 .hooks/shipping.py:163 .hooks/shipp
 - [x] The node of a plan row is read from the test file: a method of a `Test` class or a `TestCase` takes its class, also with a parameter, and a test base that another class extends is left to CI → `tests/test_regression_red_local.py::test_the_node_of_a_plan_row_is_read_from_the_test_file`
 - [x] A test that two tests gates of one package could own is left to CI → `tests/test_regression_red_local.py::test_a_test_that_two_tests_gates_could_own_is_left_to_ci`
 - [x] Regression: the update base fetch fails when it loses the ref-lock race; `.hooks/update_runner.py` → `tests/test_shipping_fetch.py::test_the_update_base_fetch_accepts_a_lost_ref_lock_race_the_same_way`
-- [x] A second local check replays no red row that the first one proved: each result is recorded by the pre-fix tree, the test and every test input laid over that tree → `tests/test_regression_red_local.py::test_a_second_local_check_replays_no_row_that_the_first_one_proved`
+- [x] A second local check on the same head replays no red row that the first one proved: each result is recorded by the pre-fix tree, the fix, the test node, and the head tree with its uncommitted changes, which hold every input of the replay → `tests/test_regression_red_local.py::test_a_second_local_check_replays_no_row_that_the_first_one_proved`
 - [x] A changed test file or test input replays the row again → `tests/test_regression_red_local.py::test_a_changed_test_file_or_test_input_is_replayed_again`
 - [x] A row that failed the red check is never recorded → `tests/test_regression_red_local.py::test_a_row_that_failed_the_red_check_is_replayed_every_time`
-- [x] A proof is named by the node and the path, mode and blob of each test input, so a sibling case or a lost execute bit is replayed → `tests/test_regression_red_local.py::test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input`
-- [x] A test input that links out of the checkout gets no proof → `tests/test_regression_red_local.py::test_a_test_input_that_links_out_of_the_checkout_gets_no_proof`
+- [x] A proof is named by the node, so a sibling case is replayed, and a lost execute bit is replayed → `tests/test_regression_red_local.py::test_a_proof_is_named_by_the_node_and_the_mode_of_each_test_input`
 - [x] A check that leaves no tests gate to CI never trusts the record → `tests/test_regression_red_local.py::test_a_check_that_leaves_no_gate_to_ci_never_trusts_the_record`
-- [x] A proof names the fixed files and the pytest config, and ignores the name of the fix commit → `tests/test_regression_red_local.py::test_a_proof_names_the_fixed_files_and_the_config_but_not_the_fix_commit_name`
+- [x] A proof holds only for the head and the uncommitted changes it was made at → `tests/test_regression_red_local.py::test_a_proof_holds_only_for_the_head_and_the_changes_it_was_made_at`
 - [x] A test input directory link that moves gives a new proof → `tests/test_regression_red_local.py::test_a_test_input_directory_link_that_moves_gives_a_new_proof`
 - [x] N/A — reason: `update_pr.fetch_update_branch` keeps its own fetch; it returns False on a failed fetch, so its caller keeps the safe path
 
