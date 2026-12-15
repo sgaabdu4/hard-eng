@@ -178,6 +178,15 @@ BADGE_NOTICE = (
     + '<svg width=24 height=24><path d="M2 2h20v20H2z"></path></svg></div>'
     + NOTICE.format("No plots yet")
 )
+SHADOW_CHART = (
+    "customElements.define('plot-chart', class extends HTMLElement { connectedCallback() {"
+    " if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML ="
+    " '<div id=box style=\"width:240px;height:120px;margin:24px;background:#e5e5e5\"></div>'; } });"
+    " const box = () => document.querySelector('plot-chart').shadowRoot.getElementById('box');"
+    " const put = (text) => { box().style.background = 'none'; box().textContent = text; };"
+    " fetch('/rows.json').then((reply) => reply.json())"
+    ".then((rows) => put(rows.join(', ')), () => put('Could not load plots'));"
+)
 ROWS_OR_KEEP = (
     "fetch('/rows.json').then((reply) => reply.json()).then((rows) => { if (rows.length) "
     + SHOW
@@ -360,6 +369,7 @@ HIDE_SPIN = (
         ),
         (HEADER + MAIN.replace("BODY", CLEAR_BOX), BARS, []),
         (HEADER + MAIN.replace("BODY", BADGE_NOTICE), ROWS_OR_KEEP, []),
+        (HEADER + MAIN.replace("BODY", "<plot-chart></plot-chart>"), SHADOW_CHART, []),
     ],
     ids=[
         "failure-keeps-the-held-view",
@@ -383,6 +393,7 @@ HIDE_SPIN = (
         "empty-with-the-held-text-and-no-loading-view",
         "failure-keeps-a-clear-box-that-only-held-space-for-the-chart",
         "empty-keeps-a-first-view-notice-with-a-painted-icon-in-a-badge",
+        "failure-shows-its-message-in-place-of-a-placeholder-in-a-shadow-root",
     ],
 )
 def test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached(
@@ -542,9 +553,9 @@ def slow_rows(
 @pytest.mark.parametrize(
     ("empty", "body", "expected"),
     [
-        (NOTICE.format("No plots yet"), False, []),
+        (SMALL.format("No plots yet"), False, [("empty", "text-size", "No plots yet")]),
         (BONES, False, []),
-        (NOTICE.format("No plots yet"), True, []),
+        (SMALL.format("No plots yet"), True, [("empty", "text-size", "No plots yet")]),
     ],
     ids=[
         "then-shows-its-notice",
@@ -592,7 +603,7 @@ def test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit(
         ),
     )
     assert found == []
-    assert record["states_not_reached"] == ["error"]
+    assert record["states_not_reached"] == ["error", "empty"]
 
 
 ROOT = "document.getElementById('root')"
