@@ -58,18 +58,28 @@ def tree_field(root: Path, commit: str) -> dict[str, str]:
 
 
 def review_cover(root: Path, revision: str, point: str | None) -> str | None:
-    from ship_record import join_review_tree
+    from ship_record import join_review_scope
 
-    tree = join_review_tree(root, revision, point)
-    if tree is None:
+    scope = join_review_scope(root, revision, point)
+    if scope is None:
         return point
-    return JOIN_COVER + tree if tree else JOIN_CONFLICT + (point or "")
+    tree, tip = scope
+    prefix = JOIN_COVER if tree else JOIN_CONFLICT
+    return f"{prefix}{tree or point}:{point}:{tip}"
 
 
 def review_tree(cover: str | None) -> str:
     if cover and cover.startswith(JOIN_COVER):
-        return cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
+        parts = cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
+        return parts.partition(":")[0]
     return ""
+
+
+def inherited_tips(cover: str | None) -> tuple[str, ...]:
+    if cover and cover.startswith(JOIN_COVER):
+        parts = cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
+        return tuple(parts.split(":")[1:])
+    return ()
 
 
 def equal_tree_review(

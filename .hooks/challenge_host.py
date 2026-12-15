@@ -306,15 +306,7 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str) -> bool:
     """Print the completed review of the whole branch at this revision, when there is one."""
-    from challenge_tree import review_cover
-
-    record = finished(root, revision)
-    if not record:
-        found = carried(root, revision)
-        if found and found.get("covers") == review_cover(
-            root, revision, default_branch_point(root)
-        ):
-            record = found
+    record = finished(root, revision) or carried(root, revision)
     if record:
         announce(
             record["reviewer"],
@@ -329,7 +321,7 @@ def shown(root: Path, revision: str) -> bool:
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
             print(note)
-        say_fix(root, revision, record["outcome"])
+        say_fix(root, revision, record["outcome"], record.get("covers"))
     return bool(record)
 
 

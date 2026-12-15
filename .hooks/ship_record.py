@@ -218,18 +218,18 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     return tip
 
 
+def join_history(head: str, *inherited: str) -> tuple[str, ...]:
+    return "--merges", head, "--not", *inherited
+
+
 def _join_merges(root: Path, head: str, point: str, tip: str) -> list[list[str]] | None:
-    span = point + ".." + head
     merges = subprocess.run(
         [
             "git",
             "rev-list",
             "--topo-order",
-            "--merges",
             "--parents",
-            span,
-            "--not",
-            tip,
+            *join_history(head, point, tip),
         ],
         cwd=root,
         capture_output=True,
@@ -251,11 +251,16 @@ def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
     return merges is not None and all(_unedited(root, *merge) for merge in merges)
 
 
-def join_review_tree(root: Path, head: str, point: str | None) -> str | None:
-    """The replayed tree, empty for a join that needs a full review, or None for other branches."""
+def join_review_scope(
+    root: Path, head: str, point: str | None
+) -> tuple[str, str] | None:
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
     merges = _join_merges(root, head, point, tip)
+    return _replay_join(root, head, merges), tip
+
+
+def _replay_join(root: Path, head: str, merges: list[list[str]] | None) -> str:
     if merges is None:
         return ""
     if not merges:
