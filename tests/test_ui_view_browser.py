@@ -280,6 +280,12 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
             "sticky",
             "body{display:flex;flex-direction:column;height:1200px;gap:4%}main{height:854px}main,.bar{flex:none}",
         ),
+        (
+            "sticky",
+            "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}.dom-first{}",
+        ),
+        ("fixed", "html{overflow-x:clip}body{overflow:hidden}"),
+        ("fixed", ".delegated{}"),
     ],
     ids=[
         "inner-pane",
@@ -304,6 +310,9 @@ def test_inner_bottom_bar_still_covers_text_anchored_outside_the_scroll_box(
         "boxless-overflow",
         "ordered-flex-footer",
         "percentage-flex-gap",
+        "footer-first-in-dom",
+        "page-scroll-with-clipped-root-x",
+        "delegated-click",
     ],
 )
 def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
@@ -318,6 +327,11 @@ def test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts(
         page = page.replace("<nav", "<div class=footer-layout><nav").replace(
             "</nav>", "</nav></div>"
         )
+    if ".dom-first" in style:
+        page = page.replace("<main>", "<nav class=bar><span>Menu</span></nav><main>", 1)
+        page = page.replace("</main><nav class=bar><span>Menu</span></nav>", "</main>")
+    if ".delegated" in style:
+        page = page.replace("<main>", "<main onclick='void 0'>")
     record = measure_page_text(tmp_path, site, browser, page)
     assert found(record, "covered-text") == []
 
@@ -617,8 +631,14 @@ def test_text_can_scroll_inside_its_own_box(
         'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
         '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
         '.bar span{position:absolute;inset:0}.bar span::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        '.bar::before{content:"";position:absolute;top:0;translate:0 -100%;inset-inline:0;height:24px;background:#fff}',
     ],
-    ids=["positioned-note", "raised-bar-paint", "raised-child-paint"],
+    ids=[
+        "positioned-note",
+        "raised-bar-paint",
+        "raised-child-paint",
+        "translated-paint",
+    ],
 )
 def test_generated_content_can_keep_text_covered(
     tmp_path: Path, site: str, browser: ModuleType, style: str
@@ -669,7 +689,14 @@ def test_raised_bar_paint_keeps_a_real_cover(
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
 
 
-@pytest.mark.parametrize("style", [".bar{overflow:hidden}", ".paint{opacity:0}"])
+@pytest.mark.parametrize(
+    "style",
+    [
+        ".bar{overflow:hidden}",
+        ".paint{opacity:0}",
+        ".paint{background:none;border-inline:4px solid #222}",
+    ],
+)
 def test_hidden_raised_child_paint_does_not_prevent_clearance(
     tmp_path: Path, site: str, browser: ModuleType, style: str
 ) -> None:
@@ -693,6 +720,18 @@ def test_a_horizontally_clipped_strip_does_not_keep_centred_text_covered(
         style=".wrap{position:absolute;left:0;top:-24px;width:120px;height:84px;overflow:hidden}.strip{width:1280px;height:84px;background:#fff}",
     ).replace("<span>Menu", "<div class=wrap><div class=strip></div></div><span>Menu")
     assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+
+
+def test_static_wrapper_does_not_clip_paint_positioned_against_the_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = bar_page(
+        856,
+        height=940,
+        style=".wrap{overflow:hidden}.strip{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff}",
+    ).replace("<span>Menu", "<div class=wrap><div class=strip></div></div><span>Menu")
+    findings = found(measure_page_text(tmp_path, site, browser, page), "covered-text")
+    assert "Recent activity" in {item["at"] for item in findings}
 
 
 def test_scrolling_can_clear_a_painted_strip_that_meets_the_footer(
