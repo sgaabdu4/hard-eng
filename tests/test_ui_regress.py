@@ -521,6 +521,26 @@ def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> Non
     assert unrecorded(current, legacy) == [finding]
 
 
+def test_an_identical_image_cannot_carry_findings_between_routes() -> None:
+    from look_ends import untouched
+
+    finding = {
+        "rule": "nested-card",
+        "at": "Report",
+        "element_path": "main > section",
+        "state": "error",
+    }
+    base = {
+        "sha256": "same image",
+        "dirty": False,
+        "commit": "base",
+        "route": "/first",
+        "findings": [finding],
+    }
+    head = {"route": "/second", "findings": [{**finding, "at": "Another report"}]}
+    assert not untouched("same image", [base], {"base"}, head)
+
+
 def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
