@@ -36,7 +36,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
 - [x] Keep a finding old when the label changes an anchor ID at the same DOM position. Use `tests/test_ui_faults_browser.py::test_a_rename_that_changes_the_heading_anchor_keeps_the_old_finding`.
 - [x] Report a new touching neighbour on the same lower block. Use `tests/test_ui_faults_browser.py::test_a_new_touching_neighbour_counts_as_a_new_finding`.
-- [x] Keep a finding new when only another route has a matching position and an identical loaded image. Use `tests/test_ui_regress.py::test_an_identical_image_cannot_carry_findings_between_routes`.
+- [x] Keep a finding new when only another route has a matching position and an identical loaded image, in both the picture shortcut and the unchanged-pair check. Use `tests/test_ui_regress.py::test_an_identical_image_cannot_carry_findings_between_routes`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
 - [x] Keep a legacy state finding new when the older capture does not record the finding in that state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
 

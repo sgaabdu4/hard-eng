@@ -295,7 +295,7 @@ def _unchanged_width_problem(
     min_mtime_ns: int,
 ) -> str | None:
     from capture_fresh import capture_current
-    from ui_regress import COVER_RULE_UPGRADE, same_cover_rule
+    from ui_regress import COVER_RULE_UPGRADE, same_cover_rule, same_finding_screen
 
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
@@ -325,6 +325,8 @@ def _unchanged_width_problem(
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
     if not same_cover_rule(before, after):
         return f"the unchanged pair uses different cover rules at {width} px. {COVER_RULE_UPGRADE}"
+    if not same_finding_screen(before, after):
+        return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
     if new := unrecorded(after, before):
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
