@@ -1,0 +1,62 @@
+# Keep structural findings across label renames
+
+Status: Ready
+
+## Outcome + scope
+
+Compare structural page findings at the same DOM position when a label changes. Keep the existing comparison for findings without a recorded position.
+Journeys: N/A — the change affects page proof results.
+
+## Sources + coverage
+
+Sources: [Issue #1347](https://github.com/sgaabdu4/hard-eng/issues/1347), read in full.
+Reviewer: N/A — one short issue.
+Deliverables: None
+
+- Label rename: In scope — Keep a finding on the same element after a label rename.
+- New element: In scope — Report a finding on a new element.
+- Identity: In scope — Report a new finding when two elements swap labels.
+
+## Repository context
+
+Owners: [ui_faults.py](../../.hooks/ui_faults.py) emits structural findings. [ui_shape.py](../../.hooks/ui_shape.py) supplies the DOM path. [ui_proof.py](../../.hooks/ui_proof.py) compares findings through [ui_regress.py](../../.hooks/ui_regress.py).
+Same cause: #1184 and #1188 added view facts and page faults. The old-finding comparison keyed the finding by its display label. View facts omit containers such as the card that emits the finding. Searched the look, regression and unchanged-capture callers. They share the finding comparison.
+Single source: The existing path helper supplies positions. The shared comparison owns finding identity and consumption.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
+
+## Acceptance + steps
+
+- [ ] Regression: Keep a finding on the same element after a label rename. Use `tests/test_ui_faults_browser.py::test_a_label_rename_keeps_a_structural_finding_old` and fix `.hooks/ui_faults.py`, `.hooks/ui_regress.py` and `.hooks/ui_proof.py`.
+- [ ] Report a finding on a new element. Use `tests/test_ui_faults_browser.py::test_a_new_nested_card_with_the_same_label_is_new`.
+- [ ] Report a new finding when two elements swap labels. Use `tests/test_ui_faults_browser.py::test_swapping_labels_does_not_hide_a_new_structural_finding`.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: At the starting revision, the Complete check against origin/develop passed. The two affected baseline suites passed 104 tests. The branch-order check needs the planned repro in the test file before it can validate Ready on this branch.
+Execution: One builder. Reproduce with the existing real-browser tests. Measure DOM-path cost in the browser and review through challenge.
+
+## Risks + recovery
+
+A DOM path identifies a position in the tree. When a capture has no path for a rule, the comparison uses the existing keys.
+
+## ux_reference
+
+N/A — the existing application screens stay the same.
+
+## Verification
+
+Result: Pending
+Evidence: Run affected tests and Complete against origin/develop.
+E2E: N/A — the real-browser tests exercise page measure and the shared comparison.
+Real service: N/A — test pages are served locally.
+AI calls: N/A — comparisons are deterministic.
+Retro: Pending.
+
+Delivery target: PR
+Delivery: Pending — the handoff now covers #1345 and #1347.
