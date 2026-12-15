@@ -541,8 +541,11 @@ def prompt_for(
     )
     texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
-    if closing_scope(root, reviews, revision):
-        return closing_prompt(root, (point, revision), reviews[0], declined, conflicts)
+    closing, focus = closing_scope(root, reviews, revision, branch)
+    if closing:
+        return closing_prompt(
+            root, (point, revision), reviews[0], declined, conflicts, focus=focus
+        )
     prompt = PROMPT.format(point=point, revision=revision) + not_extra(root, texts)
     if branch and branch.startswith(JOIN_CONFLICT):
         prompt += (
@@ -772,7 +775,7 @@ def save(
     tree = review_tree(covers)
     join = (covers or "") if tree else ""
     reviews = earlier_reviews(root, revision, common, join=join) if done else []
-    closing = closing_scope(root, reviews, revision)
+    closing, _ = closing_scope(root, reviews, revision, covers)
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision, common=common)

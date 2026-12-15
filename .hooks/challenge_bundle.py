@@ -24,6 +24,7 @@ from challenge import (
     undotted,
 )
 from challenge_carry import SUBMODULES, _batch_git_blobs
+from challenge_tree import inherited_tips, review_tree
 from comments import _diff_header_paths
 from plans import SECTION_HEADING, _is_test, is_plan_path
 from ship_record import join_focus_tree, join_history
@@ -115,6 +116,8 @@ def closing_prompt(
     last: tuple[str, str, str],
     declined: list[str],
     conflicts: tuple[str, ...] = (),
+    *,
+    focus: str | None = None,
 ) -> str:
     """The prompt of a closing round, with the last review, plan decisions, and compact closing bundle fenced in; prints what it passed."""
     commit, reviewer, text = last
@@ -136,8 +139,7 @@ def closing_prompt(
     )
     if bundle := closing_bundle(
         root,
-        span[0],
-        commit,
+        focus or bundle_start(root, span[0], commit, span[1]),
         span[1],
         _cited_places(root, points),
         budget=room,
@@ -155,13 +157,20 @@ def closing_prompt(
 
 
 def closing_scope(
-    root: Path, reviews: list[tuple[str, str, str]], revision: str
-) -> list[str]:
+    root: Path, reviews: list[tuple[str, str, str]], revision: str, cover: str | None
+) -> tuple[list[str], str | None]:
     """The points of a closing round, which may only report them again: the last review's, when every code file changed since it is one it cited. Other code, or a change Git cannot read, needs an open round (#1093)."""
     if not (points := closing_points(reviews)):
-        return []
+        return [], None
+    last = reviews[0][0]
+    tree = review_tree(cover)
+    focus = (
+        bundle_comparison(root, (tree, revision), last, tree, inherited_tips(cover))[0]
+        if tree
+        else None
+    )
     listed = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", "-z", reviews[0][0], revision],
+        ["git", "diff", "--name-only", "--no-renames", "-z", focus or last, revision],
         cwd=root,
         capture_output=True,
         text=True,
@@ -173,7 +182,7 @@ def closing_scope(
         for name in listed.stdout.split("\0")
         if name and not name.endswith(".md") and not _is_test(PurePosixPath(name))
     }
-    return points if listed.returncode == 0 and code <= cited else []
+    return (points if listed.returncode == 0 and code <= cited else []), focus
 
 
 def history_block(
@@ -487,27 +496,16 @@ def _cited_excerpts(
 
 def closing_bundle(
     root: Path,
-    point: str,
-    last_commit: str,
+    diff_base: str,
     revision: str,
     places: list[tuple[str, int]],
     budget: int = CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES,
     *,
     conflicts: tuple[str, ...] = (),
 ) -> str:
-    """Fix diff since `last_commit` (excluding un-cited plans) plus numbered lines at `revision` around cited findings."""
+    """Fix diff and numbered lines at `revision` around cited findings."""
     if budget <= 200:
         return ""
-    is_anc = (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", last_commit, revision],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-    diff_base = last_commit if is_anc else point
     cited_files = {path for path, _ in places}
     sections = _resolution_sections(root, revision, conflicts, budget)
     used = sum(len(part.encode()) + 2 for part in sections)
