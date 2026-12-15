@@ -884,7 +884,10 @@ def check_command(args: "Namespace") -> int:
     from tool_setup import ensure_python_runtime
 
     if not ci_jobs.merging_in_workflow(args.shard):
-        ensure_python_runtime()
+        if not args.commit_secrets and "CODEX_SANDBOX" in os.environ:
+            ensure_python_runtime(sandbox_root=ROOT)
+        else:
+            ensure_python_runtime()
     exit_when_stopped()
     if args.commit_secrets:
         from push_text import commit_secrets_check

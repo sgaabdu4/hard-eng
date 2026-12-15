@@ -402,12 +402,14 @@ def run_gate_command(
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
-    if command[:1] == ["uvx"] or (
-        "CODEX_SANDBOX" in environment and command[:1] == ["uv"]
-    ):
-        from tool_setup import command_uv_env
+    if "CODEX_SANDBOX" in environment:
+        from sandbox_uv_cache import sandbox_uv_command
 
-        environment = command_uv_env(command, environment) or environment
+        command, environment = sandbox_uv_command(command, environment)
+    elif command[:1] == ["uvx"]:
+        from tool_setup import scanner_uv_env
+
+        environment = scanner_uv_env(environment)
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":

@@ -30,12 +30,13 @@ Authority: The coordinator brief authorizes implementation and local verificatio
 
 Review declined: .hooks/tool_setup.py:184 Force offline mode for all uv gates :: The freshness gate calls `uv tree --outdated` and needs registry data. The offline option applies to the YAML restart. Gates keep their declared options.
 Review declined: .hooks/sandbox_uv_cache.py:40 Remove the cold-cache redirect :: The real Codex sandbox passed locked sync, no-sync run and offline run with an empty ordinary cache and an installed Python environment. uv needed a writable cache to start those gates.
+Review declined: .hooks/tool_setup.py:433 Restore the extra temporary path conversion :: The direct comparison saved five calls for the same path. The measured Stop count fell by fifteen calls after removing the conversion.
 
 ## Acceptance + steps
 
 - [x] Run the installed check and its gates with PyYAML cached only in the normal uv cache and the fixture's Git folder writable. N/A — the real Codex sandbox runs before and after the fix are recorded under Verification.
 - [x] Logic: Keep the caller's explicit uv cache and the existing CI cache settings. Prove the selection in `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex`.
-- [x] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the cache fix in `.hooks/tool_setup.py`, `.hooks/sandbox_uv_cache.py`, `.hooks/gitleaks_scan.py`, and `.hooks/regression_commands.py`.
+- [x] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the cache fix in `.hooks/tool_setup.py`, `.hooks/sandbox_uv_cache.py`, `.hooks/gate_runner.py`, `.hooks/gitleaks_scan.py`, and `.hooks/regression_commands.py`.
 
 ## Baseline + execution
 

@@ -168,16 +168,16 @@ def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
     return [*command, sys.executable, "python", *arguments]
 
 
-def ensure_python_runtime() -> None:
+def ensure_python_runtime(*, sandbox_root: Path | None = None) -> None:
     """Run the installed CLI with its YAML dependency without changing host Python."""
     options: tuple[str, ...] = ()
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
-    elif "CODEX_SANDBOX" in os.environ:
+    elif sandbox_root is not None:
         from sandbox_uv_cache import prepare_sandbox_uv_cache
 
-        options = prepare_sandbox_uv_cache()
+        options = prepare_sandbox_uv_cache(sandbox_root)
     if importlib.util.find_spec("yaml") is None:
         os.environ[RESTARTED] = "1"
         try:
@@ -254,11 +254,9 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 def command_uv_env(
     command: list[str], base: Mapping[str, str] | None = None
 ) -> dict[str, str] | None:
+    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
-    environment = os.environ if base is None else base
-    if command[:1] == ["uv"] and (cache := environment.get(SANDBOX_UV_CACHE)):
-        return {**environment, "XDG_CACHE_HOME": cache}
     return None if base is None else dict(base)
 
 
@@ -431,6 +429,7 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
 
 
 def shared_tool_folder() -> Path:
+    """The tool folder that every checkout on this machine shares."""
     runner_temp = os.environ.get("RUNNER_TEMP")
     return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 
