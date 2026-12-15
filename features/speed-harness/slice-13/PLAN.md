@@ -5,7 +5,7 @@ Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
 
-Promote HE-SEND-LIMIT to a check for direct Appwrite email sends in visible scheduled and queue handlers. Use the existing CI security scan. Keep indirect sends, deployment schedules, and provider billing under review.
+Promote HE-SEND-LIMIT to a check for direct Appwrite email sends in visible scheduled and queue handlers and their same-file `waitUntil` helpers. Use the existing CI security scan. Keep other indirect sends, deployment schedules, and provider billing under review.
 Journeys: N/A — the evaluation scanned source files and delivered no messages.
 
 ## Sources + coverage
@@ -46,6 +46,7 @@ Blockers: None
 Authority: The coordinator authorized fixing registry and SessionStart overhead at their owners. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
 Review declined: .agents/skills/he/semgrep/send-limit.yaml:480 .agents/skills/he/semgrep/send-limit.yaml:498 tests/test_send_limits.py:49 Worker fetch arrows may be read as scheduled or queue sends :: Pinned Semgrep leaves the `interactive-arrow-async` and `interactive-arrow-sync` sends clean in the exact-location proof.
 Review declined: .agents/skills/he/semgrep/send-limit.yaml:281 Inline function callbacks are missed :: Pinned Semgrep reports the exact uncapped `cron-inline-function` and `queue-inline-function` locations and leaves their capped counterparts clean.
+Review declined: .agents/skills/he/semgrep/send-limit.yaml:514 tests/test_send_limits.py:34 Remove same-file `waitUntil` helper tracing :: The coordinator ruled on 15 Dec 2026 that the required helper path stays checked. The pinned `wait-until` fixture reports the uncapped location and passes its capped counterpart.
 
 ## Acceptance + steps
 
