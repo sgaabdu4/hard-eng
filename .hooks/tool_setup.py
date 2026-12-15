@@ -244,10 +244,7 @@ def scanner_uv_cache() -> Path:
 def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """Point managed uvx scanners at Hard Eng's prunable cache outside CI; a relative cache is the check's own, not each package's."""
     environment = dict(os.environ if base is None else base)
-    if "CI" not in environment and (
-        "UV_CACHE_DIR" not in environment
-        or environment.get(SANDBOX_UV_CACHE) == environment["UV_CACHE_DIR"]
-    ):
+    if "CI" not in environment and "UV_CACHE_DIR" not in environment:
         environment["UV_CACHE_DIR"] = str(scanner_uv_cache())
     elif cache := environment.get("UV_CACHE_DIR"):
         environment["UV_CACHE_DIR"] = str(Path(cache).absolute())
@@ -257,9 +254,11 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 def command_uv_env(
     command: list[str], base: Mapping[str, str] | None = None
 ) -> dict[str, str] | None:
-    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
+    environment = os.environ if base is None else base
+    if command[:1] == ["uv"] and (cache := environment.get(SANDBOX_UV_CACHE)):
+        return {**environment, "XDG_CACHE_HOME": cache}
     return None if base is None else dict(base)
 
 
