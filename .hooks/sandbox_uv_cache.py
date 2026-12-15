@@ -4,10 +4,14 @@ from collections.abc import Mapping
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
+from threading import Lock
 
-from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_SOURCE
+from gate_config import Group
+from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_FOLDER, SANDBOX_UV_SOURCE
 from regression_shell import shell_segments, split_env_prefix
 from tool_setup import command_uv_env, scanner_uv_cache
+
+SEED_LOCK = Lock()
 
 
 def link_uv_cache(
@@ -99,7 +103,10 @@ def seed_yaml_cache(source: Path, cache: Path) -> None:
 
 def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
     for link in package.rglob("*"):
-        if not link.is_symlink() or not (entry := link.resolve()).is_relative_to(source):
+        if not link.is_symlink():
+            continue
+        entry = link.resolve()
+        if not entry.is_relative_to(source):
             continue
         stored = entry.relative_to(source)
         if not stored.parts or not stored.parts[0].startswith("archive-"):
@@ -113,7 +120,7 @@ def link_yaml_archives(package: Path, source: Path, cache: Path) -> None:
 
 
 @cache
-def seed_project_uv_cache(source: str, home: str) -> None:
+def seeded_cache(source: str, home: str) -> None:
     seed_uv_cache(Path(source), Path(home) / "uv")
 
 
@@ -121,11 +128,14 @@ def project_uv_environment(
     environment: Mapping[str, str], cache_home: str
 ) -> dict[str, str]:
     if source := environment.get(SANDBOX_UV_SOURCE):
-        seed_project_uv_cache(source, cache_home)
+        with SEED_LOCK:
+            seeded_cache(source, cache_home)
     return {**environment, "XDG_CACHE_HOME": cache_home}
 
 
-def prepare_sandbox_uv_cache(workspace: Path) -> tuple[str, ...]:
+def prepare_sandbox_uv_cache(
+    workspace: Path, *, bootstrap: bool = True
+) -> tuple[str, ...]:
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") != "1" or "CI" in os.environ:
         return ()
     offline = ("--offline",)
@@ -143,13 +153,23 @@ def prepare_sandbox_uv_cache(workspace: Path) -> tuple[str, ...]:
         return offline
 
     key = sha256(os.fsencode(source)).hexdigest()[:16]
-    cache = (workspace / ".hard-eng" / "sandbox-uv-cache" / key / "uv").resolve()
+    cache = (workspace / ".hard-eng" / SANDBOX_UV_FOLDER / key / "uv").resolve()
     if not cache.is_relative_to(workspace):
         return offline
-    seed_yaml_cache(source, cache)
+    if bootstrap:
+        seed_yaml_cache(source, cache)
     os.environ[SANDBOX_UV_CACHE] = str(cache.parent)
     os.environ[SANDBOX_UV_SOURCE] = str(source)
     return (*offline, "--cache-dir", str(cache))
+
+
+def prepare_project_cache(workspace: Path, groups: list[Group]) -> None:
+    if SANDBOX_UV_CACHE not in os.environ and any(
+        group.get("language") == "python"
+        or any(uses_project_uv(gate["command"]) for gate in group["checks"])
+        for group in groups
+    ):
+        prepare_sandbox_uv_cache(workspace, bootstrap=False)
 
 
 def uses_project_uv(command: list[str]) -> bool:

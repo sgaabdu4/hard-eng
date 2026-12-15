@@ -751,7 +751,9 @@ def check(
             before_gates(groups, quick, base)
             stop_keeping("listings", "records")
             if shard != "merge":
-                provision_tools(ROOT, groups, timeout)
+                from python_setup import provision_check_tools
+
+                provision_check_tools(ROOT, groups, timeout, provision_tools)
                 if not quick and not part:
                     judge_settings(groups, timeout, config)
             related = base if related_tests else None
@@ -884,10 +886,8 @@ def check_command(args: "Namespace") -> int:
     from tool_setup import ensure_python_runtime
 
     if not ci_jobs.merging_in_workflow(args.shard):
-        if not args.commit_secrets and "CODEX_SANDBOX" in os.environ:
-            ensure_python_runtime(sandbox_root=ROOT)
-        else:
-            ensure_python_runtime()
+        workspace = ROOT if "CODEX_SANDBOX" in os.environ else None
+        ensure_python_runtime(sandbox_root=workspace)
     exit_when_stopped()
     if args.commit_secrets:
         from push_text import commit_secrets_check

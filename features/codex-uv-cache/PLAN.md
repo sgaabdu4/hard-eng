@@ -31,6 +31,7 @@ Authority: The coordinator brief authorizes implementation and local verificatio
 Review declined: .hooks/tool_setup.py:184 Force offline mode for all uv gates :: The freshness gate calls `uv tree --outdated` and needs registry data. The offline option applies to the YAML restart. Gates keep their declared options.
 Review declined: .hooks/sandbox_uv_cache.py:40 Remove the cold-cache redirect :: The real Codex sandbox passed locked sync, no-sync run and offline run with an empty ordinary cache and an installed Python environment. uv needed a writable cache to start those gates.
 Review declined: .hooks/tool_setup.py:433 Restore the extra temporary path conversion :: The direct comparison saved five calls for the same path. The measured Stop count fell by fifteen calls after removing the conversion.
+Review declined: .hooks/sandbox_uv_cache.py:186 .hooks/sandbox_uv_cache.py:193 tests/test_tool_environment.py:70 Remove the Poetry launcher support :: The generated gate starts with Poetry, which `managed_command` converts to `uvx poetry@<pin>` before launch. The real offline fixture requires the scanner cache for the outer command and the package cache for the inner uv.
 
 ## Acceptance + steps
 

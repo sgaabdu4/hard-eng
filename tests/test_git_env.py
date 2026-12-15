@@ -75,3 +75,24 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
     assert gate_runner.main() == 0
     assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}
+
+
+def test_commit_secrets_bootstraps_python_in_codex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gate_runner
+    import push_text
+    import tool_setup
+
+    def runtime(*, sandbox_root: Path | None = None) -> None:
+        assert sandbox_root == gate_runner.ROOT
+
+    def check(_root: Path, _base: str | None) -> int:
+        return 27
+
+    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", runtime)
+    monkeypatch.setattr(push_text, "commit_secrets_check", check)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
+
+    assert gate_runner.main() == 27

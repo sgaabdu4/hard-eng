@@ -147,6 +147,7 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 SANDBOX_UV_SOURCE = "HARD_ENG_SANDBOX_UV_SOURCE"
+SANDBOX_UV_FOLDER = "sandbox-uv-cache"
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}

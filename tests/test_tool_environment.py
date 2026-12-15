@@ -170,6 +170,71 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
     assert len(calls) == 5
 
 
+def test_poetry_shard_keeps_its_environment_and_selects_the_inner_uv_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tool_setup import SANDBOX_UV_CACHE
+
+    cache = str(tmp_path / "uv-cache")
+    monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
+    (tmp_path / "test_fixture.py").touch()
+    command = ["poetry", "run", "uv", "run", "pytest"]
+
+    def collect(
+        command: list[str], *, env: dict[str, str] | None, **_options: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command[:4] == ["poetry", "run", "env", f"XDG_CACHE_HOME={cache}"]
+        assert command[4:6] == ["uv", "run"]
+        assert env is not None
+        assert env.get("XDG_CACHE_HOME") == os.environ.get("XDG_CACHE_HOME")
+        return subprocess.CompletedProcess(command, 0, "test_fixture.py: 1", "")
+
+    monkeypatch.setattr(shards, "run_in_group", collect)
+    gate: Gate = {"name": "tests", "command": command}
+    group: Group = {"path": ".", "checks": [gate]}
+
+    assert shards.collected(tmp_path, group, gate, command, 30) == (
+        tmp_path,
+        {"test_fixture.py": 0},
+    )
+
+
+def test_codex_selects_the_gate_cache_after_uv_is_provisioned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import python_setup
+
+    normal = tmp_path / "ordinary"
+    normal.mkdir()
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setenv("CODEX_SANDBOX", "seatbelt")
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE):
+        monkeypatch.delenv(name, raising=False)
+    ready = False
+
+    def provision(_root: Path, _groups: list[Group], _timeout: float) -> None:
+        nonlocal ready
+        ready = True
+
+    def cache_dir(command: list[str], **_options: object) -> str:
+        assert ready and command == ["uv", "cache", "dir"]
+        return str(normal)
+
+    def can_write(path: Path, _mode: int) -> bool:
+        return path != normal
+
+    monkeypatch.setattr(os, "access", can_write)
+    monkeypatch.setattr(subprocess, "check_output", cache_dir)
+    gate: Gate = {"name": "locked", "command": ["uv", "sync", "--locked"]}
+    group: Group = {"path": ".", "language": "python", "checks": [gate]}
+
+    python_setup.provision_check_tools(tmp_path, [group], 30, provision)
+
+    selected = os.environ.get(SANDBOX_UV_CACHE)
+    assert selected is not None and Path(selected).is_relative_to(tmp_path)
+
+
 def test_the_pre_fix_regression_uses_the_workspace_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
