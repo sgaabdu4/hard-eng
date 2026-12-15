@@ -1,6 +1,6 @@
 # Run checks inside the Codex sandbox
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -30,9 +30,9 @@ Authority: The coordinator brief authorizes implementation and local verificatio
 
 ## Acceptance + steps
 
-- [ ] Run the installed check and its gates with PyYAML cached only in the normal uv cache and the fixture's Git folder writable. N/A — the real Codex sandbox runs before and after the fix are recorded under Verification.
-- [ ] Logic: Keep the caller's explicit uv cache and the existing CI cache settings. Prove the selection in `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex`.
-- [ ] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the cache fix in `.hooks/tool_setup.py` and `.hooks/sandbox_uv_cache.py`.
+- [x] Run the installed check and its gates with PyYAML cached only in the normal uv cache and the fixture's Git folder writable. N/A — the real Codex sandbox runs before and after the fix are recorded under Verification.
+- [x] Logic: Keep the caller's explicit uv cache and the existing CI cache settings. Prove the selection in `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex`.
+- [x] Regression: `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` fails before the cache fix in `.hooks/tool_setup.py` and `.hooks/sandbox_uv_cache.py`.
 
 ## Baseline + execution
 
@@ -51,12 +51,12 @@ N/A — command-line startup change.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending implementation.
-E2E: Required — Run an installed fixture with Codex Seatbelt and network off.
+Result: Passed
+Evidence: The cache selection test failed by assertion before the fix. All 41 storage, tool environment, and Poetry gate tests passed with distinct test storage under the system temp directory. Real uv agreed on four inputs across versions 0.12.19 and 0.13.15, covering cached PyYAML and an offline cache miss for each version. Sandbox cache prune and clean left the ordinary cache unchanged. The Codex `offline-journeys` case loaded PyYAML and reached a missing JavaScript gate group. The judge failed because the agent added neither the required `REQ-OFFLINE` entry nor an end-to-end test.
+E2E: Passed — The installed fixture passed locked sync, no-sync run, and offline run under real Codex Seatbelt with network off and only its Git directory added to writable roots. A fresh temp cache loaded PyYAML from the ordinary uv cache. The stock sandbox still stops at the check lock until issue #1356 lands.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI call changes.
-Retro: Pending.
+Retro: The Python suite missed the sandbox cache failure. `tests/test_storage_hygiene.py::test_check_selects_a_writable_uv_cache_for_codex` now exercises cache selection. The full sandbox run checks uv initialization. Use the system temp directory for cleanup tests so the VM does not hold their files open. The new module keeps tool setup below the file-size limit. Typed test substitutes satisfy Pyrefly.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

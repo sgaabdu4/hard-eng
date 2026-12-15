@@ -150,6 +150,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
+SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 VISIBLE_TEMP = Path("/tmp")
 HELD: list[IO[str]] = []
 NOT_INSTALLED = (
@@ -163,17 +164,8 @@ def quick_mode() -> bool:
 
 
 def yaml_python(*arguments: str) -> list[str]:
-    return [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "pyyaml",
-        "--python",
-        sys.executable,
-        "python",
-        *arguments,
-    ]
+    command = ["uv", "run", "--no-project", "--with", "pyyaml", "--python"]
+    return [*command, sys.executable, "python", *arguments]
 
 
 def ensure_python_runtime() -> None:
@@ -181,6 +173,10 @@ def ensure_python_runtime() -> None:
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
+    elif "CODEX_SANDBOX" in os.environ:
+        from sandbox_uv_cache import prepare_sandbox_uv_cache
+
+        prepare_sandbox_uv_cache()
     if importlib.util.find_spec("yaml") is None:
         os.environ[RESTARTED] = "1"
         try:
@@ -247,7 +243,10 @@ def scanner_uv_cache() -> Path:
 def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """Point managed uvx scanners at Hard Eng's prunable cache outside CI; a relative cache is the check's own, not each package's."""
     environment = dict(os.environ if base is None else base)
-    if "CI" not in environment and "UV_CACHE_DIR" not in environment:
+    if "CI" not in environment and (
+        "UV_CACHE_DIR" not in environment
+        or environment.get(SANDBOX_UV_CACHE) == environment["UV_CACHE_DIR"]
+    ):
         environment["UV_CACHE_DIR"] = str(scanner_uv_cache())
     elif cache := environment.get("UV_CACHE_DIR"):
         environment["UV_CACHE_DIR"] = str(Path(cache).absolute())
