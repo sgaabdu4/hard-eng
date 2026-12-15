@@ -296,6 +296,20 @@ def test_biome_config_override_cannot_be_set_by_a_gate() -> None:
         )
 
 
+def test_biome_config_override_uses_the_exact_key_outside_the_general_patterns() -> (
+    None
+):
+    from gitleaks_scan import TOOL_VARIABLES, config_variable_hits, scan_environment
+
+    key = "BIOME_CONFIG_PATH"
+    assert TOOL_VARIABLES.fullmatch(key) is None
+    assert scan_environment({key: "other.json", f"MY_{key}": "kept"}) == {
+        f"MY_{key}": "kept"
+    }
+    assert config_variable_hits("settings.yml", f'  "{key}": other.json')
+    assert not config_variable_hits("settings.yml", f"  MY_{key}: kept")
+
+
 def test_biome_migrates_a_config_without_an_editor_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
