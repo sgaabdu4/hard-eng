@@ -17,6 +17,24 @@ from whole_project import validate_whole_project
 HEADER = "HE-LIVING-DOCS"
 
 
+def test_a_removed_recipe_flag_still_exists_on_installed_hard_eng(
+    tmp_path: Path,
+) -> None:
+    root = project(
+        tmp_path,
+        {
+            "README.md": "# App\n\nRun `python3 .hooks/hard-eng.py check --plan-stage Complete`.\n",
+            "Makefile": "verify:\n\tpython3 .hooks/hard-eng.py check --plan-stage Complete\n",
+            ".hooks/hard-eng.py": "",
+            ".hooks/gate_runner.py": 'parser.add_argument("--plan-stage")\n',
+            ".hooks/hard-eng-source.json": '{"files":[".hooks/hard-eng.py",".hooks/gate_runner.py"]}\n',
+        },
+    )
+    base = git(root, "rev-parse", "HEAD").strip()
+    (root / "Makefile").write_text("verify:\n\tpython3 .hooks/hard-eng.py check\n")
+    validate_rules(root, base, full=True)
+
+
 def test_a_core_doc_that_links_a_missing_file_fails_check(tmp_path: Path) -> None:
     """HE-LIVING-DOCS: a core doc that links a file the project lacks fails, old links too."""
     files = {

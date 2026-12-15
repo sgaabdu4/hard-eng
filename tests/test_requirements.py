@@ -1,5 +1,6 @@
 """Each rule has one registry definition that code, tests and docs reference by ID."""
 
+import json
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -183,12 +184,17 @@ def test_installed_proof_checks_only_classify_project_references(
 
 @pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
 def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -> None:
-    owned = {".hooks/notes.md", ".agents/skills/bundled/notes.md", ".hooks/new.md"}
+    owned = {
+        ".hooks/installed.py",
+        ".agents/skills/bundled/notes.md",
+        ".claude/rules/model-roles.md",
+    }
     project_paths = {
         "notes.md",
         "new.md",
         ".agents/skills/local/notes.md",
         ".claude/rules/local.md",
+        ".hooks/new.md",
     }
     paths = owned | project_paths
     text = f"See {COVERAGE_ID}.\n\n{COVERAGE.splitlines()[2]}\n"
@@ -196,7 +202,7 @@ def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -
     commit(root, "Add registry references")
     if installed:
         (root / ".hooks/hard-eng-source.json").write_text(
-            '{"skills": ["he", "bundled"]}\n'
+            json.dumps({"skills": ["he", "bundled"], "files": sorted(owned)})
         )
     (root / ".hooks/new.md").write_text(text)
     (root / "new.md").write_text(text)
@@ -205,7 +211,9 @@ def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -
     references = {path for path, _, _ in requirement_references(root)}
     assert references & paths == expected
     assert set(copied_requirements(root, registry_entries(root)[0])) == {
-        f"{path} copies {COVERAGE_ID}; link the ID instead" for path in expected
+        f"{path} copies {COVERAGE_ID}; link the ID instead"
+        for path in expected
+        if path.endswith(".md")
     }
 
 
