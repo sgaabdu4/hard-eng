@@ -544,7 +544,9 @@ def open_bundle(
     part = (
         _open_diff_section(root, start, revision, summarized, room)
         if patches is None
-        else _join_patch_text(root, patches, room)
+        else _join_patch_text(
+            root, [patch for patch in patches if patch.path not in summarized], room
+        )
     )
     if part:
         sections.append(part)
