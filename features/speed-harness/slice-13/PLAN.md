@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Ready
+Status: Draft
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -13,6 +13,8 @@ Journeys: N/A — the evaluation scanned source files and delivered no messages.
 Sources: [Parent plan](../PLAN.md) and [send-limit ticket](../wayfinder/send-limit-check.md), both read in full.
 Reviewer: A second reader found 14 gaps in the Draft. The coordinator used them to set the timing limits and expand the candidate coverage. The coordinator later reopened the slice to repair the registry overhead while keeping the accepted detector.
 Deliverables: None
+
+The Writing Great Skills Reader flagged two ambiguous phrases in the requirement. The revised text names recognized handlers and distinguishes the awaited branch from the stored limit that review must verify. The Codex case read the text. The Claude case and the rubric judge could not run because the local Claude CLI was signed out.
 
 - Visible scheduler and queue handlers: In scope — Report uncapped direct Appwrite email in visible schedulers and queue handlers
 - Deployment, provider, and indirect sends: In scope — Record the installed-tree finding counts and the forms left to review
@@ -40,7 +42,8 @@ Single source: [requirements.md](../../../.agents/skills/he/references/requireme
 
 ## Decisions + authorization
 
-Blockers: None. The coordinator owns the parent update and will provide the target before any push.
+Handoff: Clarification
+Blockers: SessionStart exceeded the CPU control band twice and its repeat had 149 more calls than base within 230 calls of noise. The profiler traced stable added work to the file-length input scan. The coordinator asked to stop on a count increase. Does this slice first need a repair at that scan's owner?
 Authority: The coordinator reopened the slice and authorized fixing the registry overhead at its owner. Keep the accepted detector and prove hook counts and clean CI timing before delivery.
 
 ## Acceptance + steps
@@ -73,7 +76,7 @@ N/A — the check reports terminal diagnostics and changes no screen.
 ## Verification
 
 Result: Pending
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The sealed installed CI timing below used two clean forced runs per side. The final hook comparison is pending.
+Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The sealed installed CI timing below used two clean forced runs per side. Stop, pre-push and both guard paths passed the count and CPU limits. SessionStart exceeded its CPU band twice. Its repeat also had a higher raw minimum call count, within the benchmark's noise allowance.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
@@ -190,3 +193,41 @@ The matched timing used the existing JavaScript security gate from a sealed inst
 | --- | --- | --- | ---: | ---: |
 | Gate wall | 97.410, 138.588 | 113.000, 130.312 | +3.657 | 41.178 |
 | Runner CPU | 12.640, 13.438 | 13.333, 13.885 | +0.570 | 0.798 |
+
+### Hook comparison after registry repair
+
+The standard `hook_work.py` case compared the current develop with the installed slice files. Two later test-only commits and the parent ticket correction left the installed hook inputs identical. Counts are the minimum of three samples per side. The table lists two uninstrumented CPU runs per side after a warm-up. Cold CI timing used a separate empty slice 7 cache in every sample.
+
+| Entry | Calls base / head / control | Call noise | Head − base | Count verdict |
+| --- | --- | ---: | ---: | --- |
+| Stop | 941,494 / 927,746 / 941,494 | 8 | −13,748 | Passed |
+| Pre-push | 34,169,914 / 34,156,156 / 34,169,890 | 46 | −13,758 | Passed |
+| SessionStart | 197,995 / 197,926 / 197,937 | 134 | −69 | Passed |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | 0 | Passed |
+| Guard sibling | 8,529 / 8,529 / 8,529 | 0 | 0 | Passed |
+
+Imports, file opens, process starts, Git starts, and regex compiles matched across all sides for each entry. All raw endings were read. Stop passed its quick gate. Pre-push passed security and both secret gates. SessionStart reported `Gates: ok.` on every side. Both guards exited normally.
+
+| Entry | Run 1 CPU base / head / control (ms) | Run 2 CPU base / head / control (ms) | CPU verdict |
+| --- | --- | --- | --- |
+| Stop | 4,918.8 / 5,067.8 / 4,997.3 | 5,252.9 / 5,197.6 / 5,163.4 | Inside control band |
+| Pre-push | 13,987.1 / 13,905.4 / 14,334.5 | 14,027.9 / 14,084.8 / 14,315.7 | Inside control band |
+| SessionStart | 332.4 / 319.0 / 328.7 | 323.2 / 343.7 / 313.1 | Outside control band |
+| Guard | 35.7 / 36.1 / 32.5 | 34.1 / 33.8 / 38.1 | Inside control band |
+| Guard sibling | 42.7 / 40.8 / 45.9 | 40.3 / 39.7 / 41.9 | Inside control band |
+
+SessionStart's second timed run added 20.5 ms against a 15.6 ms band. The repeat used the tool's default five counted runs and the best of 40 timed samples per side in each of two runs. Its minimum calls were 197,427 base, 197,576 head, and 197,475 control. The 149-call increase was within the tool's 230-call noise allowance. Strict counts stayed equal. All 258 repeat endings reported `Gates: ok.` Both measurements omit the network update.
+
+| SessionStart repeat | CPU base / head / control (ms) | Head − base (ms) |
+| --- | --- | ---: |
+| Run 1 | 292.3 / 300.7 / 307.0 | +8.4 |
+| Run 2 | 278.7 / 301.0 / 300.2 | +22.3 |
+
+The largest control gap was 21.5 ms. The second run exceeded it. The per-function profile found the same 29 added file-listing calls in both samples. SessionStart lists the installed pack before it rejects YAML as an input to the handwritten source-size limit. The other changes in call counts varied with the live process table and subprocess polling, including between the two copies of base.
+
+| File | Functions | Repeated increase |
+| --- | --- | ---: |
+| `.hooks/gate_config.py` | `regular_file`, including `lstat` | +2 |
+| `.hooks/project_files.py` | `sized_source`, including `endswith` | +2 |
+| Python `pathlib/__init__.py` | `Path.__new__`, `PurePath.__init__`, `__truediv__`, `_parse_path`, `_raw_path`, `_tail`, `name`, `with_segments` | +2, +7, +1, +3, +2, +1, +1, +1 |
+| Python `posixpath` | `_get_sep`, `join` | +2, +5 |
