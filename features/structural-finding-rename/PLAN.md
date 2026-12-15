@@ -39,6 +39,7 @@ Authority: Autonomous. Add #1347 to the local #1345 branch in its own commits.
 - [x] Keep a finding new when only another route has a matching position and an identical loaded image, in both the picture shortcut and the unchanged-pair check. Use `tests/test_ui_regress.py::test_an_identical_image_cannot_carry_findings_between_routes`.
 - [x] Keep findings from different tabs new when manual interaction records contain only the same click verb. Use `tests/test_ui_faults_browser.py::test_manual_click_verbs_do_not_match_findings_between_tabs`.
 - [x] Keep findings from different replay start routes separate even when the landing route and action are identical. Use `tests/test_browser_capture_states.py::test_replay_routes_remain_distinct_after_the_page_strips_its_filter`.
+- [x] Give matching replay capture steps when manual screen evidence cannot prove a structural finding. Use `tests/test_ui_regress.py::test_manual_structural_findings_get_matching_state_capture_steps`.
 - [x] Regression: Keep a state finding at the same position after a rename. Use `tests/test_ui_loading_browser.py::test_an_existing_state_finding_keeps_its_position_after_a_rename` and fix `.hooks/ui_load_frames.py`.
 - [x] Keep a legacy state finding new when the older capture does not record the finding in that state. Use `tests/test_ui_loading_browser.py::test_a_legacy_state_match_needs_evidence_from_that_state`.
 

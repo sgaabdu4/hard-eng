@@ -65,9 +65,7 @@ def findings_not_in_base(
     before = comparable_findings(base, record)
     after = cast(list[dict[str, object]], record.get("findings") or [])
     state = _state_key(record)
-    same_position_state = (
-        state == _state_key(base) and state[0] != "measured" and state[-1] is not None
-    )
+    same_position_state = state == _state_key(base) and _supports_position_match(state)
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
     positioned.intersection_update(
         _finding_scope(item) for item in after if item.get("element_path")
@@ -204,7 +202,9 @@ def worse_lines(
 
 def _state_key(record: Mapping[str, object]) -> tuple[object, ...]:
     replay = record.get("replay")
-    if isinstance(replay, dict):
+    if isinstance(replay, dict) and (
+        steps := replay.get("steps_hash") or replay.get("steps")
+    ):
         from urllib.parse import urlsplit
 
         url = replay.get("url")
@@ -213,13 +213,12 @@ def _state_key(record: Mapping[str, object]) -> tuple[object, ...]:
             if isinstance(url, str)
             else None
         )
-        if steps_hash := replay.get("steps_hash"):
-            return ("hash", steps_hash, start)
-        if steps := replay.get("steps"):
-            return ("steps", steps, start)
-        if start and start != record.get("route"):
-            return ("start", start)
+        return ("hash" if replay.get("steps_hash") else "steps", steps, start)
     return ("measured",) if record.get("steps") else ("plain",)
+
+
+def _supports_position_match(state: tuple[object, ...]) -> bool:
+    return state[0] != "measured" and state[-1] is not None
 
 
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
@@ -320,6 +319,15 @@ def old_finder(
 
         if not (base := point()):
             return fix
+        if not _supports_position_match(_state_key(record)) and any(
+            item.get("element_path")
+            for item in cast(list[dict[str, object]], record.get("findings") or [])
+        ):
+            return (
+                "If the base has the same structural findings, recapture both revisions with "
+                "`python3 .hooks/hard-eng.py browser capture --states <file>` using the same starting route and steps. "
+                "Use a starting URL that the replay record can retain. Otherwise, fix the screen and capture it again."
+            )
         items = browser_record_files(evidence)
         held = keep(
             "records",
@@ -357,7 +365,7 @@ def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         take = (
             "run `python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` "
-            f"using a states file entry named {name} with the same steps, "
+            f"using a states file entry named {name} with the same starting route and steps, "
             "with `--state <file>` when the page needs a sign-in"
         )
     elif head.get("steps") or head.get("viewport_height") not in (None, 900):
