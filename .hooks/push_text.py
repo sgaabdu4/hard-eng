@@ -385,12 +385,14 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
         counted[0] = change_size.branch_commits(root, target or base)
 
     worker = Thread(target=count_commits)
-    worker.start()
     with keeping("references", "listings", "records"):
-        budget = gate_budget(root)
-        judged = push_text_checks(root, base)
-        scanned = commit_secret_scan(root, base, budget)
-    worker.join()
+        worker.start()
+        try:
+            budget = gate_budget(root)
+            judged = push_text_checks(root, base)
+            scanned = commit_secret_scan(root, base, budget)
+        finally:
+            worker.join()
     count = counted[0]
     refusal = None if count is None else change_size.commits_problem(count)
     if refusal:
