@@ -290,7 +290,14 @@ def test_a_mock_of_another_route_does_not_pass_a_cut(
 
 
 @pytest.mark.parametrize(
-    "case", ["shared-digest", "renamed-copy", "named-record-changed"]
+    "case",
+    [
+        "shared-digest",
+        "renamed-copy",
+        "renamed-same-set",
+        "renamed-ambiguous",
+        "named-record-changed",
+    ],
 )
 def test_only_the_approved_mock_set_matches_the_plan_image(
     tmp_path: Path,
@@ -310,14 +317,21 @@ def test_only_the_approved_mock_set_matches_the_plan_image(
                 "mock-390",
                 "retaken mobile" if case == "named-record-changed" else digest,
             ),
-            ("mock-1280", "mock desktop"),
-            ("after-390", "after mobile" if case == "renamed-copy" else digest),
+            ("mock-1280", digest if case == "renamed-same-set" else "mock desktop"),
+            (
+                "after-390",
+                "after mobile"
+                if case in ("renamed-copy", "renamed-same-set")
+                else digest,
+            ),
             ("after-1280", "after desktop"),
         )
     ]
     _, records = _mock_set(tmp_path, plans, items)
     assert [record["image"] for record in records] == (
-        [] if case == "named-record-changed" else ["mock-390.png", "mock-1280.png"]
+        []
+        if case in ("named-record-changed", "renamed-ambiguous")
+        else ["mock-390.png", "mock-1280.png"]
     )
 
 
