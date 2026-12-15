@@ -50,21 +50,21 @@ The answer gives each metric (cold start, slow-frame share, peak memory, web INP
 
 **Dispositions (15 Dec 2026).** A scaffold number is not a ceiling for a real app. A ceiling at a project's measured median, as slice 12 sets for bytes, would fail unchanged builds inside the measured spread, so no metric below gets a median ceiling yet.
 
-- **LCP: stays a report until unchanged runner measurements support a ceiling.**
-  - The spread is under 10% on all three scaffolds: 3.0%, 9.8% and 4.8%. The journey would be a cold load of the start route with the Lighthouse mobile preset.
-  - A spread under 10% is not enough for a per-run ceiling. Next.js gave 762 ms and 831 ms against its 758 ms median, so 2 of its 5 unchanged runs would fail a median ceiling.
-  - Next.js is close to the 10% limit, and its spread comes from the first run alone.
-  - Before LCP blocks, repeated runs of an unchanged build on the CI runner must show a ceiling that every unchanged run stays under. This Mac is not the runner.
+- **LCP: blocks on the web.dev "good" limit of 2.5 s, as CLS blocks on 0.1.** The journey is a cold load of the start route with the Lighthouse mobile preset.
+  - The spread is under 10% on all three scaffolds: 3.0%, 9.8% and 4.8%.
+  - A median ceiling would not be stable. Next.js gave 762 ms and 831 ms against its 758 ms median, so 2 of its 5 unchanged runs would fail it. Its spread comes from the first run alone.
+  - The absolute limit is far above every measured run (the highest is 1,394 ms), so unchanged builds stay under it.
+  - A tighter relative ceiling needs repeated runs of an unchanged build on the CI runner. This Mac is not the runner.
 - **CLS: eligible to block on an absolute limit, not a relative one.**
   - All 15 runs gave 0, so the spread has no value.
   - A ceiling from the median would be 0, and any shift at all would fail it. Use the web.dev "good" limit of 0.1 instead, for the cold load of the start route.
 - **TBT: stays a report.** Spreads were 103% and 12.5%; on Vite every run was 0, so the spread has no value. It is a modelled load metric, and web.dev calls it "a reasonable proxy metric for INP, but it's not a substitute".
-- **INP (the main-thread case): stays a report.**
+- **INP (the main-thread case): blocks on the web.dev "good" limit of 200 ms, on each project journey that taps a control with a handler.** A start screen with no control owes no INP journey. A relative ceiling stays out, for the reasons below.
   - Every run on every scaffold gave 32 ms. The same 32 ms came from a tap on static text with no handler.
   - So the value is the frame floor under a 4x slowdown, not the cost of the journey.
   - Event Timing durations are "rounded to the nearest 8ms". One step is 25% of a 32 ms median, so the 0% spread is not proof of a stable number.
   - The two Next.js scaffolds have no control on their start screen. Only Vite has a journey: one counter button.
-  - An INP ceiling needs a project's own main journey with real work behind it. It stays a report until such a journey exists and gives a spread under 10% with a median well above the 8 ms step.
+  - A relative INP ceiling needs a project's own main journey with real work behind it, a spread under 10% and a median well above the 8 ms step. The absolute 200 ms limit needs none of these: it is more than 6 times the 32 ms floor.
 
 ### Flutter half: blocked
 
@@ -75,9 +75,9 @@ The answer gives each metric (cold start, slow-frame share, peak memory, web INP
 
 ### Still open
 
-- Repeat the LCP runs of an unchanged build on the CI runner. LCP stays a report until they support a ceiling.
+- Repeat the LCP runs of an unchanged build on the CI runner, to decide whether a tighter relative ceiling is stable. The absolute limit blocks meanwhile.
 - Pick and connect the two real devices for the Flutter half.
-- Give INP a project journey with real work.
+- The Vite scaffold's counter button proves the INP check; each project names its own control journeys.
 
 Sources:
 - [Lighthouse throttling](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md)
