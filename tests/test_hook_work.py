@@ -510,6 +510,7 @@ def test_the_case_repository_is_left_as_it_was(
         ("stop", "stop claude"),
         ("pre-push", "pre-push"),
         ("guard", "guard"),
+        ("guard-sibling", "guard"),
     ],
 )
 def test_each_entry_runs_the_command_line_of_the_hook_settings(
@@ -632,7 +633,7 @@ def test_uncommitted_hook_edits_are_not_measured(
     assert verdicts(lines)["session"][0] == "yes", lines
 
 
-@pytest.mark.parametrize("entry", ["stop", "pre-push", "session", "guard"])
+@pytest.mark.parametrize("entry", sorted(hook_work.ENTRIES))
 def test_every_entry_runs_on_all_sides_with_the_same_outcome(
     entry: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
