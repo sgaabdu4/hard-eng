@@ -107,13 +107,13 @@ BAR_LAYOUT_CASES = {
     ),
     "footer-first-in-dom": (
         "sticky",
-        "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}.dom-first{}",
+        "body{display:flex;flex-direction:column}main,.bar{flex:none}.bar{order:1}",
     ),
     "page-scroll-with-clipped-root-x": (
         "fixed",
         "html{overflow-x:clip}body{overflow:hidden}",
     ),
-    "delegated-click": ("fixed", ".delegated{}"),
+    "delegated-click": ("fixed", ""),
     "percentage-flex-height": (
         "sticky",
         "html{height:1200px}body{display:flex;flex-direction:column;height:100%;gap:4%}main{height:854px}main,.bar{flex:none}",
@@ -240,6 +240,15 @@ PERMANENT_PAINT_PAGES = {
         style=RAISED_PAINT
         + "body{min-height:1000px}main{height:auto}.badge{display:inline-block;width:1px;height:1px;margin-bottom:32px;vertical-align:top}",
     ).replace("activity</p>", "activity<span class=badge></span></p>"),
+    "detached-left-toast": bar_page(
+        800,
+        style="p{width:400px}.bar{width:240px;margin-inline:auto}.bar span,.rail{position:absolute;background:#fff}.bar span{left:-520px;top:-60px;width:560px;height:40px}.rail{left:120px;top:-80px;width:480px;height:80px}",
+    ).replace("<span>Menu", "<div class=rail></div><span>Menu"),
+    "footer-divider": bar_page(
+        832,
+        height=906,
+        style=".bar{background:none;box-sizing:border-box;border-top:8px solid #222}",
+    ),
 }
 
 
@@ -258,6 +267,22 @@ def svg_paint_page(paint: str) -> str:
     ).replace(
         "<span>Menu",
         f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
+    )
+
+
+def fixed_button_pages(scaled: bool) -> tuple[str, str, str]:
+    page = "<h1>Plan</h1><div class=panel style='height:{height}px'><button type=button class=go style='top:{top}px'>Go</button></div>"
+    css = ".panel{position:relative;overflow:hidden}.go{position:fixed;left:16px;width:88px;height:24px}.go:active{background:#e5e7eb}"
+    if scaled:
+        return (
+            page.format(height=100, top=20),
+            page.format(height=100, top=60),
+            css + ".panel{scale:2;transform-origin:top left}",
+        )
+    return (
+        page.format(height=200, top=96),
+        page.format(height=112, top=96),
+        css + ".panel{transform:translate(0)}",
     )
 
 
