@@ -620,3 +620,68 @@ def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
     challenge.save(root, (head, covers), "codex", ("clean", "VERDICT: clean"))
     with pytest.raises(ValueError, match="does not cover the whole branch"):
         challenge.checked_review(root, head, point=develop)
+
+
+
+def set_join_tips(root: Path, develop: str, main: str) -> None:
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
+def test_a_modify_delete_resolution_keeps_its_review(tmp_path: Path) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("value = 1\n")
+    commit(root, "seed a source file")
+    git(root, "switch", "-qc", "develop")
+    app.write_text("value = 2\n")
+    develop = commit(root, "edit on develop")
+    git(root, "switch", "-q", "main")
+    app.unlink()
+    main = commit(root, "delete on main")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    merge = subprocess.run(
+        ["git", "merge", "--no-ff", "--no-edit", main],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    assert merge.returncode == 1
+    head = commit(root, "resolve by keeping the edit")
+    assert git(root, "diff", "--name-only", develop, head) == ""
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+
+
+def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> None:
+    root = project(tmp_path, base="develop")
+    gates = root / "hard-eng.gates.json"
+    policy = json.loads(gates.read_text())
+    debt = root / "hard-eng.debt.json"
+    debt.write_text('{"count": 1}\n')
+    commit(root, "seed debt")
+    policy["shipping"]["ci_seconds"] = 500
+    git(root, "switch", "-qc", "develop")
+    gates.write_text(json.dumps(policy))
+    develop = commit(root, "change setting on develop")
+    git(root, "switch", "-q", "main")
+    gates.write_text(json.dumps(policy))
+    main = commit(root, "make the same change on main")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    debt.write_text('{"count": 0}\n')
+    git(root, "add", debt.name)
+    git(root, "commit", "-qm", "join and shrink debt")
+    git(root, "switch", "-q", "develop")
+    policy["shipping"]["ci_seconds"] = 600
+    gates.write_text(json.dumps(policy))
+    develop = commit(root, "change the setting again")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    head = git(root, "rev-parse", "HEAD")
+    assert challenge.checked_review(root, head, point=develop) is None
