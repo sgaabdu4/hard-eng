@@ -615,13 +615,16 @@ def test_a_join_review_uses_an_explicit_reviewed_base(
     (root / "extra.py").write_text("extra = 1\n")
     git(root, "add", "extra.py")
     git(root, "commit", "-q", "--amend", "--no-edit")
+    prompt = prompt_from_join_review(root, old, scope)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+
+
+def prompt_from_join_review(root: Path, old: str, scope: str | None) -> str:
     head = git(root, "rev-parse", "HEAD")
     start, covers = challenge.covered_point(root, old, head)
     assert (start, covers) == (old, scope)
-
-    prompt = challenge.prompt_for(root, old, head, branch=covers)
-    assert "diff --git a/extra.py b/extra.py" in prompt
-    assert "diff --git a/app.py b/app.py" not in prompt
+    return challenge.prompt_for(root, old, head, branch=covers)
 
 
 def refresh_edited_join(root: Path) -> str:
@@ -664,7 +667,9 @@ def test_a_join_review_includes_its_own_merge_message(
     assert "develop work" not in prompt
 
 
-def test_join_review_lists_both_paths_of_a_rename(review_join: tuple[Path, str]) -> None:
+def test_join_review_lists_both_paths_of_a_rename(
+    review_join: tuple[Path, str],
+) -> None:
     root, develop = review_join
     git(root, "config", "diff.renames", "true")
     git(root, "mv", "app.py", "moved.py")

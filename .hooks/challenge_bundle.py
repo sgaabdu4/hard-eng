@@ -99,9 +99,7 @@ def checked_verdict(
     common: Path | None = None,
 ) -> tuple[str, list[str]]:
     outcome = verdict_of(reviewer, cut, output)
-    if outcome.startswith("not done"):
-        return outcome, []
-    points = review_closing(root, reviewed, common)
+    points = review_closing(root, reviewed, outcome, common)
     if cut and outcome == "findings" and points:
         normalized, _ = closed(output, points)
         final = verdict_of(reviewer, cut, normalized)
@@ -111,8 +109,13 @@ def checked_verdict(
 
 
 def review_closing(
-    root: Path, reviewed: tuple[str, str | None], common: Path | None = None
+    root: Path,
+    reviewed: tuple[str, str | None],
+    outcome: str,
+    common: Path | None = None,
 ) -> list[str]:
+    if outcome.startswith("not done"):
+        return []
     revision, covers = reviewed
     join = (covers or "") if review_tree(covers) else ""
     reviews = earlier_reviews(root, revision, common, join=join)
