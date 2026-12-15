@@ -281,6 +281,60 @@ def test_a_card_inside_a_card(
     assert len(hits(tmp_path, site, browser, "nested-card", body, css)) == count
 
 
+def new_card_findings(
+    tmp_path: Path, site: str, browser: ModuleType, before: str, after: str
+) -> list[object]:
+    from ui_proof import unrecorded
+
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    first, last = (
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<section class=card><h2>Archive</h2>{body}</section>",
+            css,
+            name=version,
+        )
+        for version, body in (("base", before), ("head", after))
+    )
+    assert found(first, "nested-card")
+    assert found(last, "nested-card")
+    return [
+        item["at"] for item in unrecorded(last, first) if item["rule"] == "nested-card"
+    ]
+
+
+def fault_card(label: str) -> str:
+    return f"<div class=card><h3>{label}</h3></div>"
+
+
+def test_a_label_rename_keeps_a_structural_finding_old(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert (
+        new_card_findings(
+            tmp_path, site, browser, fault_card("Video"), fault_card("Full video")
+        )
+        == []
+    )
+
+
+def test_a_new_nested_card_with_the_same_label_is_new(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    card = fault_card("Video")
+    assert new_card_findings(tmp_path, site, browser, card, card + card) == ["Video"]
+
+
+def test_swapping_labels_does_not_hide_a_new_structural_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before = fault_card("Video") + "<div><h3>Audio</h3></div>"
+    after = "<div><h3>Audio</h3></div>" + fault_card("Video")
+    assert new_card_findings(tmp_path, site, browser, before, after) == ["Video"]
+
+
 IMAGES = {
     "a-failed-load": ("<img alt=Chart src='/missing.png' width=120 height=80>", 1),
     "an-empty-source": ("<img alt=Chart src='' width=120 height=80>", 1),
