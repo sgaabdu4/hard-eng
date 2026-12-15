@@ -59,7 +59,7 @@ Authority: Autonomous, within the issue implementation brief and its local branc
 - [x] Check the contained body's scroll box, relative flow offsets, explicit control labels and SVG paint. Use `tests/test_ui_view_browser.py::test_scrolling_can_clear_text_beneath_the_bar_in_other_layouts`, `tests/test_ui_view_browser.py::test_a_transparent_positioning_wrapper_keeps_its_button_cover` and `tests/test_ui_view_browser.py::test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column`.
 - [x] Keep covers in inverted scrollports and use the clipped edge of a footer. Use `tests/test_ui_view_browser.py::test_an_inverted_scrollport_does_not_clear_a_cover_in_the_wrong_direction` and `tests/test_ui_view_browser.py::test_scrolling_can_clear_the_visible_edge_of_a_clipped_footer`.
 - [x] Prefer a compatible base recapture and require a compatible mock for a text cover. Use `tests/test_ui_regress.py::test_a_compatible_base_recapture_takes_priority_over_the_named_base` and `tests/test_ui_view_browser.py::test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar`.
-- [x] Use the visible footer paint under ancestor clips and calculate sticky travel with collapsed margins and clamped flex gaps. Use `tests/test_ui_view_browser.py::test_a_host_can_clip_raised_footer_paint` and `tests/test_ui_view_browser.py::test_sticky_bar_travel_uses_the_flex_content_box`.
+- [x] Use the visible footer paint under ancestor clips and calculate sticky travel with collapsed margins and bounded flex gaps. Use `tests/test_ui_view_browser.py::test_a_host_can_clip_footer_paint` and `tests/test_ui_view_browser.py::test_sticky_bar_travel_uses_the_flex_content_box`.
 
 ## Baseline + execution
 
@@ -69,7 +69,7 @@ Execution: One builder. Reproduce with the existing browser test runner before e
 
 ## Risks + recovery
 
-The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar and any raised surface covering the point. A preceding in-flow box bounds the travel of a sticky bar before it releases. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Vertical scroll snap, reverse flow along the scroll axis, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance. Generated text can require clearance of the whole element when the browser exposes no separate box for it. For SVG artwork with strokes or nonrectangular shapes, the check uses the SVG bounds.
+The check examines covers hit in the measured view. One scroll box must move the whole measured text box above the bar and any raised surface covering the point. A preceding in-flow box bounds the travel of a sticky bar before it releases. It recognises horizontal landmarks and unlabelled strips at least half as wide as the scroll box. Fixed bars with a local containing block keep the existing result. Vertical scroll snap, reverse flow along the scroll axis, scaled scroll boxes and active bottom-pinned text keep the cover because the remaining scroll distance alone cannot prove clearance. Generated text can require clearance of the whole element when the browser exposes no separate box for it. The paint estimate uses rectangles. It handles inset clips and positive axis-aligned scales. SVG artwork with strokes or nonrectangular shapes uses the SVG bounds.
 
 Review declined: .hooks/ui_view.py:61 The edge check excludes an inset bottom bar :: The issue specifies a bar at the window edge. An inset overlay leaves a visible gap and is outside the edge rule.
 Review declined: .hooks/ui_view.py:81 A full-width standalone checkout button keeps its cover :: The exception is for bars. A standalone control remains a control at any width.
@@ -87,7 +87,7 @@ N/A — the existing pages and controls stay the same.
 ## Verification
 
 Result: Passed
-Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. The two broad runs passed 1,574 tests in 50 affected files. Seven follow-up cases failed before the compatible capture and scaled paint fixes, then passed with nearby cases in an 11-test run. The last nine review cases failed before the sticky and paint corrections, then passed in a 52-test run. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
+Evidence: Four real-browser cases failed on the original code and passed with the fix. The top bar and last-band cases passed both times. A broad run passed 1,735 tests across 54 affected files. After the first geometry follow-up, 637 tests in 11 directly affected files passed. Six new cases failed before the final clipping, transform and flex corrections, then passed in a 59-test run. See [the related finding-key fix](../structural-finding-rename/PLAN.md).
 E2E: N/A — the existing real-browser command tests exercise the changed measurement and comparison contract.
 Real service: N/A — the browser fixtures are served locally and no outside app service is called.
 AI calls: N/A — the measurement and comparison are deterministic.
