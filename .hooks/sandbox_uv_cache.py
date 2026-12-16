@@ -429,6 +429,18 @@ def clear_inherited_uv_cache() -> None:
             os.environ.pop(setting)
 
 
+def yaml_cache_options(workspace: Path, source: Path, cache: Path) -> tuple[str, ...]:
+    cwd = Path.cwd().resolve()
+    configured = project_cache_setting(cwd, workspace)
+    project = (cwd / configured).resolve() if configured is not None else source
+    if project == source and writable_parent(source):
+        return "--cache-dir", str(source)
+    seed_yaml_cache(source, cache)
+    if project not in {source, cache}:
+        seed_yaml_cache(project, cache)
+    return "--link-mode", "copy", "--cache-dir", str(cache)
+
+
 def prepare_sandbox_uv_cache(
     workspace: Path, *, bootstrap: bool = True
 ) -> tuple[str, ...]:
@@ -447,14 +459,12 @@ def prepare_sandbox_uv_cache(
     source = uv_cache_directory()
     if source is None:
         return offline
-    if writable_parent(source):
-        return (*offline, "--cache-dir", str(source)) if bootstrap else offline
 
     cache = (home / ("bootstrap" if bootstrap else "uv")).resolve()
     if not cache.is_relative_to(workspace):
         return offline
     if bootstrap:
-        seed_yaml_cache(source, cache)
-        return (*offline, "--link-mode", "copy", "--cache-dir", str(cache))
-    os.environ[SANDBOX_UV_CACHE] = str(cache)
+        return (*offline, *yaml_cache_options(workspace, source, cache))
+    if not writable_parent(source):
+        os.environ[SANDBOX_UV_CACHE] = str(cache)
     return offline
