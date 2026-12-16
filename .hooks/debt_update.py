@@ -348,6 +348,15 @@ def kept_and_started(
     )
 
 
+def cleared_record(
+    actual: Record | None, kind: str, start: Record, scanned: set[str], only: bool
+) -> bool:
+    """The update removed the record and its fresh scan covered every base gate and rule, as `adopt` removes a record with no lines."""
+    return actual is None and (
+        kind == "env" or (start.gates.keys() <= scanned and not (only and start.rules))
+    )
+
+
 def _join_diff(
     current: Record, fresh: Record, ran: list[Group], only: bool
 ) -> tuple[int, int]:
@@ -546,7 +555,9 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif actual is not None and not kept_and_started(
+        elif not cleared_record(
+            actual, kind, start, gate_keys(run[1]) - trusted, only
+        ) and not kept_and_started(
             current, fresh, start, None if kind == "env" else hop
         ):
             problems.append(
