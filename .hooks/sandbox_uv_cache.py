@@ -25,13 +25,16 @@ UV_PYTHON_POLICY = frozenset(
 UV_SHORT_VALUES = frozenset({"-C", "-P", "-f", "-i", "-p", "-w"})
 
 
-def start_check(workspace: Path) -> None:
+def start_check(workspace: Path, *, bootstrap_only: bool = False) -> None:
     from tool_setup import ensure_python_runtime
 
     missing = importlib.util.find_spec("yaml") is None
-    ensure_python_runtime(
-        options=prepare_sandbox_uv_cache(workspace, bootstrap=missing)
+    options = (
+        prepare_sandbox_uv_cache(workspace, bootstrap=missing)
+        if missing or not bootstrap_only
+        else ()
     )
+    ensure_python_runtime(options=options)
 
 
 def link_uv_cache(
