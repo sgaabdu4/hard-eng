@@ -98,10 +98,10 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
 
 
 @pytest.mark.parametrize(
-    ("replacement", "textconv"), [(True, False), (False, False), (True, True)]
+    "change", ["replacement", "deletion", "textconv", "mode", "text"]
 )
 def test_ordinary_closing_review_shows_a_changed_image_as_binary(
-    branch: Path, replacement: bool, textconv: bool
+    branch: Path, change: str
 ) -> None:
     image = branch / "image.png"
     png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
@@ -111,19 +111,25 @@ def test_ordinary_closing_review_shows_a_changed_image_as_binary(
     save_checked_review(
         branch, (first, point), "image.png:1 wrong image\nVERDICT: findings"
     )
-    if textconv:
+    if change == "textconv":
         (branch / ".git/info/attributes").write_text("image.png diff=preview\n")
         git(branch, "config", "diff.preview.textconv", "true")
-    if replacement:
-        image.write_bytes(png + b"replacement")
-    else:
+    if change == "deletion":
         image.unlink()
+    elif change == "mode":
+        image.chmod(0o755)
+        git(branch, "update-index", "--chmod=+x", image.name)
+    elif change == "text":
+        image.write_text("text wrapper\n")
+    else:
+        image.write_bytes(png + b"replacement")
     later = commit(branch, "change the image")
     with counted_git() as starts:
         prompt = challenge.prompt_for(branch, point, later)
     assert CLOSING in prompt
-    assert "Binary files " in prompt
-    assert ("image.png (binary file" in prompt) is replacement
+    assert ("Binary files " in prompt) is (change != "mode")
+    assert ("image.png (binary file" in prompt) is (change not in {"deletion", "text"})
+    assert ("1: text wrapper" in prompt) is (change == "text")
     assert "IHDR" not in prompt
     assert started(starts, "hash-object") == 0, starts
     assert started(starts, "--numstat") == 0, starts
