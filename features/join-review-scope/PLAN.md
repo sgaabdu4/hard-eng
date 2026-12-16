@@ -19,7 +19,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/ship_record.py` owns join detection and the automatic merge. `.hooks/change_size.py` owns sizing. `.hooks/challenge.py` enforces reviews. `.hooks/challenge_bundle.py` builds the bundle. `.hooks/challenge_tree.py` stores the comparison scope.
-Same cause: #1206 waived review for clean joins only. #1228 preserved the review for hand edits and addressed a separate plan check. Searched the pre-push guard, ship status, ship ready and both challenge entry points. They use the shared review check or prompt. The tests gate missed a changed binary file in ordinary closing excerpts. The new case failed on develop. Ordinary excerpts use the existing patch metadata and join excerpts use Git's scoped binary check.
+Same cause: #1206 waived review for clean joins only. #1228 preserved the review for hand edits and addressed a separate plan check. Searched the pre-push guard, ship status, ship ready and both challenge entry points. They use the shared review check or prompt. The tests gate missed binary replacements, mode-only fixes, text conversion and forced color in ordinary closing reviews. The new cases failed on develop. Ordinary excerpts classify the current blob in the batched read. Join excerpts use Git's scoped binary check.
 Single source: Keep the existing join route in `ship_record` and small-change rule in `change_size.size_verdict`. Review enforcement and bundle preparation share the automatic merge scope.
 
 ## Decisions + authorization
@@ -62,6 +62,9 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: Cut conflict excerpts require the existing acknowledgment → `tests/test_join_review_workflow.py::test_a_cut_conflict_resolution_requires_acknowledgment`
 - [x] Logic: A new conflict resolution opens a refreshed join review → `tests/test_join_review_workflow.py::test_a_new_conflict_opens_a_refreshed_join_review`
 - [x] Logic: A clean refresh keeps review when a real merge edited a path Git still disputes → `tests/test_ship_routes.py::test_a_clean_refresh_with_a_disputed_edit_keeps_its_review`
+- [x] Logic: A refresh keeps the review when Git recognizes a rename on the incoming side → `tests/test_join_review_workflow.py::test_a_rename_after_a_join_keeps_review_for_its_disputed_edit`
+- [x] Logic: A long plan shows a bounded summary and a cut notice naming the plan → `tests/test_join_review_workflow.py::test_open_join_bundle_uses_summaries_for_changed_plans`
+- [x] Logic: A focused amendment shows edits with Git text conversion disabled and NULs escaped → `tests/test_join_review_workflow.py::test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file`
 - [x] Logic: A closing local review can cite a binary resolution → `tests/test_join_review_workflow.py::test_a_local_review_can_read_a_binary_conflict`
 - [x] Logic: An ordinary closing review names a changed binary without reading its bytes into the prompt or starting a binary probe → `tests/test_challenge_closing_scope.py::test_ordinary_closing_review_shows_a_changed_image_as_binary`
 - [x] Logic: A conflict bundle leaves out the carried hunk in the same file → `tests/test_join_review_workflow.py::test_a_conflict_bundle_omits_a_carried_hunk_in_the_same_file`
@@ -90,5 +93,5 @@ Real service: N/A — the comparison uses local Git.
 AI calls: N/A — the existing reviewer receives the join comparison and its own merge messages.
 Retro: The listed tests catch the review scope faults at the tests gate. The plan-order check caught the late plan commit. The rebuilt history puts the plan first. The file-length check caught the test file that grew on develop. The counted regression now sits with the shipping tests. The full-suite retry's relative Python import path affected the update fixture. Focused and develop runs used the normal test environment. Session startup was outside the first CPU control range. A trace showed no calls to changed files, and a rerun with the same sample counts passed. The deleted symbol test checked that the old review helpers had been removed. Shipping-gate tests replace it by asserting that clean joins pass and edited or conflicted joins require a review.
 
-Delivery target: PR
+Delivery target: Merge
 Delivery: Pending — required remote proof.

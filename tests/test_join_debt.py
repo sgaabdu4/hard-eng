@@ -1,6 +1,5 @@
 """#1286: pure joins of the default branch into the shipping base keep schedules and handle lines already fixed on the base without weakening HE-DEBT-SHRINK-ONLY."""
 
-import builtins
 import json
 import os
 import subprocess
@@ -816,21 +815,18 @@ def test_landed_push_distinguishes_direct_join_retries_from_feature_merges(
     develop, main = setup_join_repo(project, develop_todos=8)
     synthetic_ci_merge(project, develop, main)
     landed_join = git(project, "rev-parse", "HEAD")
-
     git(project, "switch", "-q", "main")
     (project / "hotfix2.py").write_text("hotfix = 2\n")
     update_origin(project, "main", commit(project, "main moves ahead after join"))
     git(project, "switch", "-q", "--detach", landed_join)
-    with (
-        mock.patch.dict(os.environ, ci_env(tmp_path, "github", push=True), clear=False),
-        mock.patch.object(
-            builtins, "__import__", wraps=builtins.__import__
-        ) as imported,
+    with mock.patch.dict(
+        os.environ, ci_env(tmp_path, "github", push=True), clear=False
     ):
-        debt.require_shrink(project, develop, full=True)
+        with mock.patch("builtins.__import__", wraps=__import__) as seen:
+            debt.require_shrink(project, develop, full=True)
+        assert all(call.args[0] != "challenge_tree" for call in seen.call_args_list)
         assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is False
         assert rule_blocks(project, develop) == []
-    assert "challenge_tree" not in {call.args[0] for call in imported.call_args_list}
 
     git(project, "switch", "-q", "develop")
     git(project, "merge", "-q", "--ff-only", landed_join)
