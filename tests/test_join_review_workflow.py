@@ -344,7 +344,7 @@ def test_explicit_base_follows_a_refreshed_join(
         challenge.checked_review(root, head)
 
 
-@pytest.mark.parametrize("setup", ["plain", "signed", "textconv"])
+@pytest.mark.parametrize("setup", ["plain", "signed", "textconv", "nul"])
 def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
     closing_join: tuple[Path, Path], tmp_path: Path, setup: str
 ) -> None:
@@ -352,6 +352,8 @@ def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
     if setup == "textconv":
         (root / ".git/info/attributes").write_text("app.py diff=preview\n")
         git(root, "config", "diff.preview.textconv", "true")
+    if setup == "nul":
+        (root / ".git/info/attributes").write_text("app.py diff\n")
     if setup == "signed":
         key = tmp_path / "review-signing-key"
         subprocess.run(
@@ -369,11 +371,15 @@ def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
     old = git(root, "rev-parse", "HEAD")
     _, scope = challenge.covered_point(root, None, old)
     record_challenge(root, old, scope)
-    app.write_text(app.read_text().replace("value_30 = 30", "new_edit = True"))
+    amendment = "new_edit = True" + ("\0" if setup == "nul" else "")
+    app.write_text(app.read_text().replace("value_30 = 30", amendment))
     git(root, "commit", "-qa", "--amend", "--no-edit")
     prompt = prompt_from_join_review(root, old, scope)
     assert "+new_edit = True" in prompt
     assert "needs_fix = True" not in prompt
+    assert "\0" not in prompt
+    if setup == "nul":
+        assert "+new_edit = True\\0" in prompt
 
 
 def test_cut_join_amendment_identifies_the_reviewed_range(
