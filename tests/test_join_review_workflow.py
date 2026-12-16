@@ -66,6 +66,37 @@ def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
     assert len(starts) == 1, starts
 
 
+def test_ordinary_push_stops_reading_plans_after_the_first_edited_complete_plan(
+    tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path, base="develop")
+    point = git(root, "rev-parse", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/develop", point)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    git(root, "switch", "-qc", "feature")
+    for name in ("first", "second"):
+        plan = root / "features" / name / "PLAN.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(completed_plan)
+    head = commit(root, "complete two plans")
+    run = subprocess.run
+    read = []
+
+    def track_plan_reads(command, **options):
+        if command[:2] == ["git", "cat-file"]:
+            requests = options.get("input", b"").decode().splitlines() or command[2:]
+            read.extend(
+                spec.partition(":")[2] for spec in requests if spec.endswith("/PLAN.md")
+            )
+        return run(command, **options)
+
+    monkeypatch.setattr(subprocess, "run", track_plan_reads)
+    policy = default_policy()
+    policy["base"] = "develop"
+    push_text.enforce_push_challenge(root, head, "refs/heads/feature", policy, point)
+    assert read == ["features/first/PLAN.md"]
+
+
 @pytest.mark.parametrize("incoming", ["develop", "older develop", "main"])
 def test_a_refreshed_feature_accepts_its_cached_review_with_one_git_start(
     tmp_path: Path, completed_plan: str, incoming: str
