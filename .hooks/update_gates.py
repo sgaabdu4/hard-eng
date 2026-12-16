@@ -259,7 +259,9 @@ def configured_biome_scopes(
                 and options.get("--formatter-enabled") != "false"
             ):
                 home = directory.relative_to(root)
-                targets = [home / arg for arg in paths if arg != "."]
+                targets = (
+                    [home / arg for arg in paths if arg != "."] if paths else [home]
+                )
                 flags = tuple(
                     f"{flag}={value}"
                     for flag, value in options.items()
@@ -283,7 +285,7 @@ def configured_biome_scopes(
                     if Path(name).is_relative_to(home)
                     and any(Path(name).is_relative_to(path) for path in targets)
                 )
-                if not paths or "." in paths:
+                if "." in paths:
                     excluded = biome_children(root, group, gate, groups, groups)
                     selected.update(tracked_biome_sources(root, home, files, excluded))
     return scopes, configs
