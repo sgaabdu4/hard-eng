@@ -504,6 +504,8 @@ def uv_script_extras(script: str, options: list[str]) -> str:
 
 
 def normalize_uv_short_values(options: list[str]) -> list[str]:
+    if not options:
+        return options
     value_flags = uv_value_flags()
     args = iter(options)
     result: list[str] = []
