@@ -565,7 +565,7 @@ def push_copies(root: Path) -> Path:
 
 def copies_folder(root: Path, environment: dict[str, str]) -> Path:
     """The folder for a new copy, after removing the copies whose owner ended."""
-    from tool_setup import temporary_root
+    from project_files import temporary_root
 
     folder = push_copies(temporary_root())
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)

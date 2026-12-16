@@ -294,11 +294,7 @@ def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
 
 def poetry_venv(root_pkg: Path) -> Path | None:
     cmd = managed_command(["poetry", "env", "info", "--path"], root_pkg)
-    environment = git_env()
-    if SANDBOX_UV_TOOLS in environment:
-        environment = (
-            command_uv_env(cmd, environment, directory=root_pkg) or environment
-        )
+    environment = command_uv_env(cmd, git_env(), directory=root_pkg)
     done = subprocess.run(
         cmd,
         cwd=root_pkg,
@@ -863,7 +859,7 @@ def _python_command(
             prefix, exec_cwd, env, replay=(root.resolve(), tree.resolve())
         )
     else:
-        env.update(command_uv_env(prefix) or {})
+        env = command_uv_env(prefix, env) or env
     venv = _resolve_python_venv(
         root,
         root_pkg,

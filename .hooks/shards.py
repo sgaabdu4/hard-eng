@@ -463,7 +463,7 @@ def collected(
     from project_files import SANDBOX_UV_TOOLS
 
     environment = None
-    if SANDBOX_UV_TOOLS in os.environ:
+    if listing[:1] == ["uvx"] or SANDBOX_UV_TOOLS in os.environ:
         from tool_setup import command_uv_env
 
         environment = command_uv_env(listing, directory=directory)

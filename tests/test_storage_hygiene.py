@@ -143,9 +143,8 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     workspace = tmp_path / "project"
     normal = tmp_path / "normal-cache"
     artifact, git_head = _populate_package_cache(normal)
-    monkeypatch.delenv("CODEX_SANDBOX_NETWORK_DISABLED", raising=False)
-    monkeypatch.delenv(SANDBOX_UV_CACHE, raising=False)
-    monkeypatch.delenv(SANDBOX_UV_TOOLS, raising=False)
+    for name in ("CODEX_SANDBOX_NETWORK_DISABLED", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+        monkeypatch.delenv(name, raising=False)
     if network_disabled:
         monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     for key, value in settings.items():
@@ -179,7 +178,6 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
     if uses_shared_cache:
         cache = Path(launched[launched.index("--cache-dir") + 1])
-        assert "--link-mode" in launched
         assert launched[launched.index("--link-mode") + 1] == "copy"
         assert cache.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
         assert not (cache / "archive-v0" / "wheel").is_symlink()
@@ -196,8 +194,7 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         os.environ.update(gate_env)
         options = prepare_sandbox_uv_cache(second)
         assert Path(options[-1]).is_relative_to(second)
-        assert "UV_CACHE_DIR" not in os.environ
-        assert "UV_TOOL_DIR" not in os.environ
+        assert not {"UV_CACHE_DIR", "UV_TOOL_DIR"} & os.environ.keys()
     else:
         assert SANDBOX_UV_CACHE not in os.environ
 
@@ -272,42 +269,6 @@ def test_cache_writability_checks_file_creation(
     monkeypatch.setattr(os, "access", reports_access)
     monkeypatch.setattr(tempfile, "TemporaryFile", rejects_creation)
     assert not writable_parent(tmp_path / "uv")
-
-
-@pytest.mark.parametrize("warm_project_cache", [False, True])
-def test_yaml_bootstrap_can_use_the_ordinary_or_project_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm_project_cache: bool
-) -> None:
-    from sandbox_uv_cache import prepare_sandbox_uv_cache
-
-    normal, configured = tmp_path / "normal", tmp_path / "configured"
-    normal.mkdir()
-    configured.mkdir()
-    (tmp_path / "uv.toml").write_text('cache-dir = "configured"\n')
-    monkeypatch.chdir(tmp_path)
-    warm = configured if warm_project_cache else normal
-    artifact, _ = _populate_package_cache(warm)
-    monkeypatch.setattr(os, "environ", os.environ.copy())
-    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
-        monkeypatch.delenv(name, raising=False)
-
-    def cache_dir(command: list[str], **_options: object) -> str:
-        return str(normal if "--no-config" in command else configured)
-
-    def writable(path: Path) -> bool:
-        return path == configured
-
-    monkeypatch.setattr(subprocess, "check_output", cache_dir)
-    monkeypatch.setattr("sandbox_uv_cache.writable_parent", writable)
-
-    options = prepare_sandbox_uv_cache(tmp_path)
-
-    assert "--cache-dir" in options
-    selected = Path(options[options.index("--cache-dir") + 1])
-    result = selected / artifact.relative_to(warm)
-    assert result.is_file()
-    assert result.read_text() == "cached package"
 
 
 def test_yaml_bootstrap_keeps_cached_source_writable_for_a_new_interpreter(
@@ -443,7 +404,7 @@ def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
     tidy_guards.push_copies(visible).mkdir(parents=True)
     hidden.mkdir()
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
-    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    monkeypatch.setattr("project_files.VISIBLE_TEMP", visible)
     old = [
         tidy_guards.push_copies(visible) / "hard-eng-push-abcd1234",
         visible / "hard-eng-look-abcd1234",

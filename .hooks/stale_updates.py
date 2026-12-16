@@ -82,7 +82,7 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
 
 def sweep_temporary() -> None:
     """Directories a killed Hard Eng process left behind; none of its runs lasts a day."""
-    from tool_setup import temporary_root
+    from project_files import temporary_root
 
     roots = {Path(tempfile.gettempdir()), temporary_root()}
     for folder in (*roots, *map(push_copies, roots)):

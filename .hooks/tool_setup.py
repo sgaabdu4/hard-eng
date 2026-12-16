@@ -18,7 +18,12 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
-from project_files import SANDBOX_UV_TOOLS, parallel_map
+from project_files import (
+    SANDBOX_UV_TOOLS,
+    parallel_map,
+    persistent_tool_folder,
+    shared_tool_folder,
+)
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -151,7 +156,6 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
-VISIBLE_TEMP = Path("/tmp")
 HELD: list[IO[str]] = []
 NOT_INSTALLED = (
     "Tools are not installed yet and cannot be fetched now: {error}. "
@@ -231,7 +235,6 @@ def release_cutoff(now: datetime | None = None) -> str:
 
 
 def scanner_uv_cache() -> Path:
-    """Dedicated uv cache for Hard Eng's managed uvx scanners."""
     return shared_tool_folder() / "uv-cache"
 
 
@@ -350,8 +353,10 @@ def _group_executables(root: Path, groups: list[Group]) -> tuple[set[str], set[s
     commands = [
         uvx_scanner(
             package_script_invocation(
-                managed_scanner_command(gate["command"], root / group["path"]),
-                root / group["path"],
+                managed_scanner_command(
+                    gate["command"], directory := root / group["path"]
+                ),
+                directory,
             )[0]
         )
         for group in groups
@@ -383,7 +388,13 @@ def provision_tools(
     *,
     offline: bool | None = None,
 ) -> None:
-    first, executables = _group_executables(root, groups)
+    targets = None
+    if SANDBOX_UV_TOOLS in os.environ:
+        from sandbox_uv_cache import gate_tool_inventory
+
+        first, executables, targets = gate_tool_inventory(root, groups)
+    else:
+        first, executables = _group_executables(root, groups)
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
@@ -393,61 +404,57 @@ def provision_tools(
         provision_batch(selected, timeout)
     quick = quick_mode() if offline is None else offline
     if quick and (names := sorted(first & UVX_TOOLS)):
-        if SANDBOX_UV_TOOLS in os.environ:
+        if targets is not None:
             from sandbox_uv_cache import warm_gate_tools
 
-            warm_gate_tools(root, groups, timeout)
+            warm_gate_tools(targets, timeout)
         else:
             warm_scanner_cache(names, timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
     environment = scanner_uv_env()
-    stamps = (
-        Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
+    cache = environment.get("UV_CACHE_DIR")
+    stamps = (Path(cache) if cache else scanner_uv_cache()) / "hard-eng-warmed"
+    parallel_map(
+        lambda name: warm_tool_version(
+            f"{name}@{TOOL_VERSIONS[name]}", environment, timeout, stamps
+        ),
+        names,
     )
 
-    def warm(name: str) -> None:
-        tool = f"{name}@{TOOL_VERSIONS[name]}"
-        stamp = stamps / tool
-        if stamp.exists():
-            return
-        for flags in (("--offline",), ()):
-            try:
-                subprocess.run(
-                    ["uvx", *flags, tool, "--version"],
-                    capture_output=True,
-                    timeout=timeout,
-                    check=True,
-                    env=environment,
-                )
-            except (subprocess.SubprocessError, OSError):
-                continue
-            stamps.mkdir(parents=True, exist_ok=True)
+
+def warm_tool_version(
+    tool: str,
+    environment: dict[str, str],
+    timeout: float,
+    stamps: Path | None,
+    directory: Path | None = None,
+) -> None:
+    stamp = stamps / tool if stamps is not None else None
+    if stamp is not None and stamp.exists():
+        return
+    for flags in (("--offline",),) if directory is not None else (("--offline",), ()):
+        try:
+            subprocess.run(
+                ["uvx", *flags, tool, "--version"],
+                cwd=directory,
+                capture_output=True,
+                timeout=timeout,
+                check=True,
+                env=environment,
+            )
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if stamp is not None:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
-            return
-        raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
+        return
+    if directory is not None:
+        from sandbox_uv_cache import fill_note
 
-    parallel_map(warm, names)
-
-
-def shared_tool_folder() -> Path:
-    runner_temp = os.environ.get("RUNNER_TEMP")
-    return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
-
-
-def persistent_tool_folder() -> Path:
-    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
-    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
-        return Path(custom)
-    if runner_temp := os.environ.get("RUNNER_TEMP"):
-        temp = Path(runner_temp).resolve()
-        for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
-            if (val := os.environ.get(key)) and not Path(val).resolve().is_relative_to(
-                temp
-            ):
-                return Path(val) / "hard-eng"
-    return shared_tool_folder()
+        raise ValueError(fill_note(directory, environment, tool=tool))
+    raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
 
 def lost_scanner_note(output: str) -> str:
@@ -505,13 +512,6 @@ def provision_batch(
         return
     print("Prepare native tools: " + ", ".join(batch), flush=True)
     provision_pinned(batch, storage, environment, timeout, launchers)
-
-
-def temporary_root() -> Path:
-    """Biome skips its React rules for files below a hidden folder, so avoid one."""
-    root = Path(tempfile.gettempdir())
-    hidden = any(part.startswith(".") for part in root.resolve().parts)
-    return VISIBLE_TEMP if hidden else root
 
 
 def _flock(handle: IO[str], exclusive: bool = False, nonblock: bool = False) -> bool:

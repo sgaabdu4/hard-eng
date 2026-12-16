@@ -148,6 +148,7 @@ GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 SANDBOX_UV_TOOLS = "HARD_ENG_SANDBOX_UV_TOOLS"
 SANDBOX_UV_FOLDER = "sandbox-uv-cache"
+VISIBLE_TEMP = Path("/tmp")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
@@ -714,6 +715,34 @@ def workspace_matches(relative: str, members: list[str]) -> bool:
 
 SIZED_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
 SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
+
+
+def temporary_root() -> Path:
+    """Biome skips its React rules for files below a hidden folder, so avoid one."""
+    import tempfile
+
+    root = Path(tempfile.gettempdir())
+    hidden = any(part.startswith(".") for part in root.resolve().parts)
+    return VISIBLE_TEMP if hidden else root
+
+
+def shared_tool_folder() -> Path:
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
+
+
+def persistent_tool_folder() -> Path:
+    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
+    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
+        return Path(custom)
+    if runner_temp := os.environ.get("RUNNER_TEMP"):
+        temp = Path(runner_temp).resolve()
+        for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
+            if (val := os.environ.get(key)) and not Path(val).resolve().is_relative_to(
+                temp
+            ):
+                return Path(val) / "hard-eng"
+    return shared_tool_folder()
 
 
 def sized_source(name: str) -> bool:
