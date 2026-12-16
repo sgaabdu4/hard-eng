@@ -129,36 +129,39 @@ def sync_script(directory: Path, path: str) -> str | None:
     return None
 
 
-def source_failure(directory: Path, stale: list[Stale]) -> str:
-    """Each stale pin with its target, then the repair sentence; it is automatic only when it has a command and no pin is off its branch."""
+def source_failure(directory: Path, parts: list[tuple[list[Stale], bool]]) -> str:
+    """Each stale pin with its target, then one repair sentence for each part, by whether the merge base holds its pins; it is automatic only when each part has a command and no pin is off its branch."""
+    from dependency_bump import repair_step
+
     items: list[str] = []
-    commands: list[str] = []
-    scripts: list[str] = []
+    steps: list[str] = []
     manual = False
-    for path, pinned, target in stale:
-        item = f"{path} {pinned} → {target}"
-        if not COMMIT.fullmatch(target):
-            manual = True
-        elif SUBMODULE_PATH.fullmatch(path):
-            commands.append(
-                f"git submodule update --init -- {path} && git -C {path} checkout --quiet {target}"
-            )
-        elif (script := sync_script(directory, path)) is not None:
-            commands.append(f"python3 .hooks/source_pins.py pin {path} {target}")
-            scripts.append(script)
-        else:
-            manual = True
-            skill = PurePosixPath(path).parts[2]
-            item += (
-                f" (no sync script at .agents/skills/{skill}/scripts/sync-official.*)"
-            )
-        items.append(item)
-    if manual or not commands:
-        step = "Move each pin to its target by hand, then rerun."
-    else:
+    for stale, on_base in parts:
+        commands: list[str] = []
+        scripts: list[str] = []
+        for path, pinned, target in stale:
+            item = f"{path} {pinned} → {target}"
+            if not COMMIT.fullmatch(target):
+                manual = True
+            elif SUBMODULE_PATH.fullmatch(path):
+                commands.append(
+                    f"git submodule update --init -- {path} && git -C {path} checkout --quiet {target}"
+                )
+            elif (script := sync_script(directory, path)) is not None:
+                commands.append(f"python3 .hooks/source_pins.py pin {path} {target}")
+                scripts.append(script)
+            else:
+                manual = True
+                skill = PurePosixPath(path).parts[2]
+                item += f" (no sync script at .agents/skills/{skill}/scripts/sync-official.*)"
+            items.append(item)
         ordered = dict.fromkeys([*commands, *scripts])
         quoted = ", then ".join(f"`{command}`" for command in ordered)
-        step = f"Run {quoted} in a separate PR first (baseline repair)."
+        steps += [repair_step(f"Run {quoted}", on_base)] * bool(commands)
+        manual = manual or not commands
+    step = " ".join(steps)
+    if manual:
+        step = "Move each pin to its target by hand, then rerun."
     return "; ".join(items) + f". {step}"
 
 

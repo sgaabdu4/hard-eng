@@ -145,7 +145,10 @@ def test_deno_all_inline_entrypoints_in_repair_and_audit_jsr_scope_note(
     )
 
     step = deno_setup.deno_freshness_step(
-        repo, ["deno", "outdated", "--latest"], [("npm:is-number", "6.0.0", "7.0.0")]
+        repo,
+        ["deno", "outdated", "--latest"],
+        [("npm:is-number", "6.0.0", "7.0.0")],
+        True,
     )
     assert "--entrypoint d.ts" in step
 
