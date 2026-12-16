@@ -610,10 +610,10 @@ def _ui_evidence(
     plan: Path | None,
     merged: str | None,
 ) -> None:
-    from ui_proof import ui_evidence
+    from local_ui_proof import shown_ui_evidence
 
     try:
-        ui_evidence(
+        shown_ui_evidence(
             root, pull, files, policy["ui_paths"], plan, check_attachment, merged
         )
     except ValueError as error:

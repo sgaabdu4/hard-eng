@@ -414,8 +414,10 @@ def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
         run_formatter(command, directory, paths)
 
 
-def format_only(root: Path, point: str, names: list[str]) -> set[str]:
-    """The names whose file equals their text at `point` after the project's Biome format gates, run in a worktree of HEAD; none when Biome cannot run, so every file stays visible."""
+def format_only(
+    root: Path, point: str, names: list[str], head: str | None = None
+) -> set[str]:
+    """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`; none when Biome cannot run, so every file stays visible."""
     from contextlib import redirect_stdout
 
     from tool_setup import package_spec, provision_batch
@@ -425,6 +427,15 @@ def format_only(root: Path, point: str, names: list[str]) -> set[str]:
         bases = blob_texts(root, point, names)
         if not bases:
             return set()
+        heads = (
+            blob_texts(root, head, names)
+            if head
+            else {
+                name: (root / name).read_bytes()
+                for name in bases
+                if (root / name).is_file()
+            }
+        )
         config = parse_config(
             (root / "hard-eng.gates.json").read_text(),
             require_impact_review=False,
@@ -432,7 +443,7 @@ def format_only(root: Path, point: str, names: list[str]) -> set[str]:
         )
         with redirect_stdout(sys.stderr):
             provision_batch([package_spec("biome")], 30, offline=True)
-        with candidate_worktree(root, "HEAD", hooks=False) as tree:
+        with candidate_worktree(root, head or "HEAD", hooks=False) as tree:
             for name, data in bases.items():
                 (tree / name).parent.mkdir(parents=True, exist_ok=True)
                 (tree / name).write_bytes(data)
@@ -450,8 +461,7 @@ def format_only(root: Path, point: str, names: list[str]) -> set[str]:
             return {
                 name
                 for name in bases
-                if (root / name).is_file()
-                and (tree / name).read_bytes() == (root / name).read_bytes()
+                if name in heads and (tree / name).read_bytes() == heads[name]
             }
     except (OSError, TypeError, ValueError, subprocess.SubprocessError):
         return set()

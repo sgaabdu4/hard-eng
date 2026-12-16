@@ -676,8 +676,8 @@ def _verify_gitlab_files(
     files: list[dict[str, JsonValue]] | None,
     merged_sha: str | None,
 ) -> None:
+    from local_ui_proof import shown_ui_evidence
     from ship_scope import deferred_problem, plan_in
-    from ui_proof import ui_evidence
 
     if stage == "delivered" and (
         problem := deferred_problem(resolved_root, resolved_plan, pull.base_ref)
@@ -708,7 +708,7 @@ def _verify_gitlab_files(
     if not policy["ui_paths"]:
         return
     try:
-        ui_evidence(
+        shown_ui_evidence(
             resolved_root,
             pull,
             files,
