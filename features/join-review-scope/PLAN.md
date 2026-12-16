@@ -1,6 +1,6 @@
 # Review a join's own edits
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,7 +35,7 @@ Authority: The coordinator requested the fix, the test commits and local checks.
 - [x] Logic: A branch with independent commits keeps a whole-branch bundle → `tests/test_ship_routes.py::test_a_non_join_review_covers_the_whole_branch`
 - [x] Logic: A clean join still needs no review → `tests/test_ship_routes.py::test_a_clean_join_of_the_default_branch_needs_no_review`
 - [x] Regression: A review keeps its original scope if the default branch advances while the review runs → `tests/test_ship_routes.py::test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves` for `.hooks/challenge_tree.py`
-- [ ] Logic: All hook entries stay within the base counts and timing range → N/A — the hook-work benchmark measures the real hook commands directly.
+- [x] Logic: All hook entries stay within the base counts and timing range → N/A — the hook-work benchmark measures the real hook commands directly.
 - [x] Logic: Keeping the modified file in a modify/delete conflict still requires review → `tests/test_ship_routes.py::test_a_modify_delete_resolution_keeps_its_review`
 - [x] Logic: Refreshing a debt-only join judges its actual merges → `tests/test_ship_routes.py::test_a_refreshed_debt_only_join_keeps_its_review_waiver`
 - [x] Logic: Pre-push rejects a whole-branch review when the join scope differs → `tests/test_ship_routes.py::test_pre_push_refuses_a_whole_branch_record_for_an_edited_join`
@@ -86,8 +86,8 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The native comparison passed 88 focused tests across join review, shipping and debt. Git's own output confirmed the conflict region, the binary-file marker and the carried hunks excluded by the bundle. In both tip-only conflict cases, the real refresh was clean. A remaining hand edit still required review. The final hook benchmarks are pending.
+Result: Passed
+Evidence: The rebased branch passed 4,741 tests across 128 caller and scan test files. Git's own output confirmed the conflict region, the binary-file marker and the carried hunks excluded by the bundle. In both tip-only conflict cases, the real refresh was clean. A remaining hand edit still required review. All five default hook entries passed their work counts and timing checks against develop. Pre-push added 34 calls within a control variation of 2,816. Both sides used 63 Git starts and 78 process starts. The independent review of the rebased code was clean.
 E2E: N/A — local Git and review logic proved with disposable Git repositories.
 Real service: N/A — the comparison uses local Git.
 AI calls: N/A — the existing reviewer receives the join comparison and its own merge messages.
