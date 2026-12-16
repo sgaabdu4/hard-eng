@@ -170,3 +170,68 @@ def test_the_base_text_is_formatted_with_the_heads_formatter_config(
     )
     assert git(root, "show", "origin/main:biome.json") == OLD_CONFIG.strip()
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def format_only_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, head_app: str = FORMATTED_APP
+) -> tuple[Path, Path]:
+    clear_ci(monkeypatch)
+    calls = fake_biome(tmp_path, monkeypatch)
+    root = reformat_repo(tmp_path, {"src/App.tsx": BASE_APP}, {"src/App.tsx": head_app})
+    return root, calls
+
+
+def test_the_challenge_start_asks_for_no_look_on_a_format_only_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import challenge_host
+
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    challenge_host.look_notice(root, None)
+    assert "Look still has to pass" not in capsys.readouterr().out
+
+
+def test_a_text_change_in_a_reformat_still_asks_for_look_at_the_challenge_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import challenge_host
+
+    edited = FORMATTED_APP.replace("Old {tone}", "Olds {tone}")
+    root, _ = format_only_branch(tmp_path, monkeypatch, edited)
+    assert "src/App.tsx" in challenge_host.look_first(root, None)
+
+
+def test_ship_status_lists_no_look_step_on_a_format_only_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ship_status
+
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    assert "look" not in ship_status.steps_left(root, git(root, "rev-parse", "HEAD"))
+
+
+def test_look_prepare_asks_for_no_route_on_a_format_only_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_prepare
+
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="no visible UI change needs a capture"):
+        look_prepare._evidence(root)
+
+
+def test_every_reader_reuses_one_formatter_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import challenge_host
+    import ship_status
+    import ui_needs
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    assert challenge_host.look_first(root, None) == ""
+    assert "look" not in ship_status.steps_left(root, git(root, "rev-parse", "HEAD"))
+    assert ui_needs.head_evidence(root) is None
+    assert len(calls.read_text().splitlines()) == 1
