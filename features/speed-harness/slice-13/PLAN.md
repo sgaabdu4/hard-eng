@@ -1,6 +1,6 @@
 # Slice 13 — Send limits in visible scheduled handlers
 
-Status: Ready
+Status: Complete
 Parent: features/speed-harness/PLAN.md
 
 ## Outcome + scope
@@ -15,7 +15,7 @@ Cloudflare's module Worker APIs give the execution context as the third paramete
 Reviewer: A second reader found 14 gaps in the Draft. The coordinator used them to set the timing limits and expand the candidate coverage. The coordinator later reopened the slice to repair the registry overhead while keeping the accepted detector.
 Deliverables: None
 
-The Writing Great Skills Reader flagged two ambiguous phrases in the requirement. The revised text names recognized handlers and distinguishes the awaited branch from the stored limit that review must verify. The Codex case read the text. The Claude case and the rubric judge could not run because the local Claude CLI was signed out.
+The Writing Great Skills Reader clarified the recognized handlers, the awaited branch and the stored limit that review must verify. The safety sentence now appears within the first text read after the requirement heading. Claude and Codex each reported `PASS send-limit-rule-reader #1` on the final rule text. Claude's native delta review ended with `VERDICT: clean`.
 
 - Visible scheduler and queue handlers: In scope — Report uncapped direct Appwrite email in visible schedulers and queue handlers
 - Deployment, provider, and indirect sends: In scope — Record the installed-tree finding counts and the forms left to review
@@ -81,14 +81,14 @@ N/A — the check reports terminal diagnostics and changes no screen.
 
 ## Verification
 
-Result: Pending
-Evidence: The native rule-proof case and seven send-limit tests passed with the pinned Semgrep 1.187.0. They checked exact findings, exclusions, CI selection and the update debt record. The installed-proof test failed on both red cases and passed after the registry repair, with 26 registry tests passing. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. The local Complete check found two complexity violations, corrected by sharing the existing CI activation function and separating fixture generation from scan assertions. After those fixes 77 focused tests and the plan and regression order checks passed. The native hook comparisons passed before the review fixes. The review fixes have red-first cases for inline construction, braced exits and a reservation branch. The revised rule is waiting for the Reader, judge cases and final verification.
+Result: Passed
+Evidence: The exact native rule proof passed with pinned Semgrep 1.187.0. Fifty focused send-limit, skill-link and requirement tests passed. The fixtures cover exact findings, exclusions, CI selection and update debt. Red-first cases cover inline construction, braced exits, a reservation branch and the third-parameter `waitUntil` receiver. The installed-proof test failed on both red cases and passed after the registry repair. The coordinator accepted the paired clean installed CI timing. Hard Eng's own 600 s security timeout is an HE-SLOWNESS-BUG owned by Slice 1, outside this slice. The earlier local Complete attempt found two complexity violations. Sharing CI activation and separating fixture generation from scan assertions fixed those violations, and 77 focused tests and the plan and regression order checks passed. The default hook comparison passed at every entry. The final rule-text move passed the native registry, Codex skill-size test, Biome, both model checks and a clean Claude delta review.
 E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
-Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending. SessionStart checked file types for non-input metadata → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`. The Stop finding caught formatting, types, and stale test names → run the native quick check before timing the final tree.
+Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending. SessionStart checked file types for non-input metadata → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`. Stop caught formatting, types and stale test names → run the native quick check before timing the final tree. The seeded `waitUntil` call used the wrong receiver → use Cloudflare's module signatures in the exact-location proof. The reference repeated canonical wording → link to HE-SEND-LIMIT and run the native registry. A judge read stopped before the safety sentence → put the sentence next to the definitions.
 Delivery target: PR
-Delivery: Pending the coordinator's parent target.
+Delivery: The coordinator owns push and PR creation. The PR CI check verifies the security gate on the combined branch.
 
 ### Scan and hook measurements
 
@@ -287,3 +287,15 @@ The final Stop and pre-push repeat used one counted run and the best of three ti
 | --- | --- | ---: | --- | --- |
 | Stop | 942,528 / 928,780 / 942,528 | 0 | 4,984.2 / 4,404.9 / 4,694.1 | 4,677.2 / 4,515.5 / 4,551.5 |
 | Pre-push | 34,172,476 / 34,158,701 / 34,172,401 | 75 | 12,971.5 / 13,017.7 / 12,900.5 | 13,247.7 / 13,295.7 / 13,064.2 |
+
+### Default-sample hook confirmation after review fixes
+
+The default comparison after the inline constructor, braced guard and reservation fixes passed the call and CPU limits on every entry. Imports, file opens, process starts and regex compiles matched per entry. All 846 raw endings matched their expected outcomes. The later `waitUntil` receiver change is in the CI-only Semgrep pack and passed the exact scanner proof.
+
+| Entry | Calls base / head / control | Call noise | Round 1 CPU base / head / control (ms) | Round 2 CPU base / head / control (ms) |
+| --- | --- | ---: | --- | --- |
+| Stop | 942,524 / 928,783 / 942,524 | 29 | 4,902.1 / 4,789.8 / 4,833.2 | 4,926.2 / 4,793.5 / 5,043.8 |
+| Pre-push | 34,172,397 / 34,158,688 / 34,172,406 | 99 | 13,408.9 / 13,311.1 / 13,186.6 | 12,998.5 / 13,231.4 / 12,828.4 |
+| SessionStart | 197,431 / 193,509 / 197,391 | 196 | 294.1 / 294.8 / 296.7 | 304.0 / 299.4 / 303.2 |
+| Guard | 4,899 / 4,899 / 4,899 | 0 | 27.7 / 30.5 / 30.5 | 28.5 / 31.0 / 30.3 |
+| Guard sibling | 8,529 / 8,529 / 8,529 | 0 | 41.8 / 40.8 / 41.2 | 39.5 / 38.9 / 38.1 |
