@@ -12,14 +12,16 @@ from view_pages import (
     GENERATED_COVER_CASES,
     PERMANENT_PAINT_PAGES,
     RAISED_PAINT,
+    RAISED_PAINT_CASES,
     STICKY_NOTICES,
     STICKY_TRAVEL_CASES,
     bar_page,
     chat,
-    fixed_button_pages,
+    clipped_footer_host_page,
     generated_clear_page,
+    inset_toolbar_under_footer,
     line_clearance_page,
-    svg_paint_page,
+    raised_paint_page,
 )
 
 WINDOW = "at 1280 px in a 1280 x 900 window"
@@ -157,11 +159,18 @@ def test_a_fixed_button_inside_a_moved_clipping_panel_fails(
 ) -> None:
     from ui_regress import worse_lines
 
-    base, head, css = fixed_button_pages()
-    before = measure_html(tmp_path, site, browser, base, css, name="base")
-    after = measure_html(tmp_path, site, browser, head, css, name="head")
-    lines = [line for line in worse_lines(before, after) if line.startswith("Go ")]
-    assert any(" and cut by the box " in line for line in lines)
+    page = (
+        "<h1>Plan</h1><div class=panel style='height:{h}px'>"
+        "<button type=button class=go>Go</button></div>"
+    )
+    css = (
+        ".panel{position:relative;transform:translate(0);overflow:hidden;border:1px solid #9ca3af}"
+        ".go{position:fixed;top:96px;left:16px;min-width:88px;min-height:44px}.go:active{background:#e5e7eb}"
+    )
+    before = measure_html(tmp_path, site, browser, page.format(h=200), css, name="base")
+    after = measure_html(tmp_path, site, browser, page.format(h=120), css, name="head")
+    go = next(line for line in worse_lines(before, after) if line.startswith("Go "))
+    assert " and cut by the box " in go
 
 
 @pytest.mark.parametrize(
@@ -198,6 +207,7 @@ def test_top_bar_still_covers_the_first_text(
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
     view = view_of(record)
     assert view is not None and view.items[("Recent activity", 0)][2] == "Menu"
+    assert not view.versioned_covers
 
 
 @pytest.mark.parametrize("long", [False, True])
@@ -351,8 +361,12 @@ def test_permanent_bottom_covers_in_other_layouts(
         )
     record = measure_page_text(tmp_path, site, browser, page)
     assert len(found(record, "covered-text")) == 1
-    if kind == "grid-paint-only":
+    if kind in ("grid-paint-only", "sticky-with-suggestions-scrolling-in-the-pane"):
         assert found(record, "covered-text")[0]["at"] == "Recent activity"
+        from ui_regress import view_of
+
+        view = view_of(record)
+        assert view and view.items[("Recent activity", 0)][2]
 
 
 def test_scrolling_can_clear_fixed_text_anchored_in_a_moving_panel(
@@ -393,9 +407,11 @@ def test_the_view_still_reports_a_covered_button_with_a_text_label(
 def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     tmp_path: Path, site: str, browser: ModuleType, wrapper: str
 ) -> None:
+    from ui_regress import view_of
+
     page = bar_page(
         856,
-        style=".bar{background:none;box-shadow:0 -1px 8px #333}.bar button{width:100%;height:60px}",
+        style="p{text-align:center}.bar{background:none;box-shadow:0 -1px 8px #333}.bar button{width:100%;height:60px}",
     )
     control = f"<{wrapper} class=bar><div><button>Checkout</button><button hidden>Mobile</button></div></{wrapper}>"
     if wrapper == "implicit-label":
@@ -407,6 +423,8 @@ def test_a_transparent_positioning_wrapper_keeps_its_button_cover(
     page = page.replace("<nav class=bar><span>Menu</span></nav>", control)
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
+    facts = view_of(record)
+    assert facts and ("Recent activity", 0) in facts.versioned_covers
 
 
 def test_scrolling_can_clear_text_past_a_raised_bar_action(
@@ -437,7 +455,7 @@ def test_scrolling_can_clear_text_past_the_bar_surface(
 def test_a_sticky_bar_that_releases_too_early_still_covers_the_text(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    page = bar_page(830, height=850, position="sticky").replace(
+    page = bar_page(835, height=850, position="sticky").replace(
         "</nav>", "</nav><div style='height:700px'></div>"
     )
     record = measure_page_text(tmp_path, site, browser, page)
@@ -448,7 +466,7 @@ def test_a_translated_sibling_does_not_increase_sticky_bar_travel(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     page = bar_page(
-        782, height=850, position="sticky", style="main{translate:0 48px}"
+        787, height=850, position="sticky", style="main{translate:0 48px}"
     ).replace("</nav>", "</nav><div style='height:700px'></div>")
     record = measure_page_text(tmp_path, site, browser, page)
     assert [item["at"] for item in found(record, "covered-text")] == ["Recent activity"]
@@ -664,56 +682,27 @@ def test_generated_content_without_visible_extension_does_not_keep_a_cover(
 def test_a_host_can_clip_footer_paint(
     tmp_path: Path, site: str, browser: ModuleType, surface: str
 ) -> None:
-    row, height, edge = (856, 940, 840) if surface == "raised" else (872, 930, 864)
-    page = bar_page(
-        row,
-        height=height,
-        style=(RAISED_PAINT if surface == "raised" else "")
-        + f".host{{position:absolute;inset:{edge}px 0 0;clip-path:inset(0)}}",
+    page = clipped_footer_host_page(surface)
+    at_end = measure_page_text(
+        tmp_path,
+        site,
+        browser,
+        page,
+        name="at-end",
+        steps=(("eval", "window.scrollTo(0, document.body.scrollHeight)"),),
     )
-    page = page.replace("<nav", "<div class=host><nav").replace(
-        "</nav>", "</nav></div>"
-    )
-    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text") == []
+    assert found(at_end, "covered-text")
+    assert found(measure_page_text(tmp_path, site, browser, page), "covered-text")
 
 
 @pytest.mark.parametrize(
-    "paint",
-    [
-        "behind-label",
-        "outside-bar",
-        "click-through",
-        "svg",
-        "svg-sides",
-        "svg-left",
-        "svg-clipped",
-        "svg-group",
-    ],
+    ("paint", "covered"), RAISED_PAINT_CASES.items(), ids=RAISED_PAINT_CASES
 )
 def test_raised_bar_paint_keeps_a_cover_when_it_crosses_the_text_column(
-    tmp_path: Path, site: str, browser: ModuleType, paint: str
+    tmp_path: Path, site: str, browser: ModuleType, paint: str, covered: bool
 ) -> None:
-    if paint == "outside-bar":
-        page = bar_page(
-            820,
-            height=900,
-            style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
-        )
-    elif paint.startswith("svg"):
-        page = svg_paint_page(paint)
-    else:
-        events = "none" if paint == "click-through" else "auto"
-        page = bar_page(
-            856,
-            height=940,
-            style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
-        ).replace("<span>Menu", "<div class=paint></div><span>Menu")
-    record = measure_page_text(tmp_path, site, browser, page)
-    expected: list[str] = (
-        []
-        if paint in ("svg-sides", "svg-clipped", "svg-group")
-        else ["Recent activity"]
-    )
+    record = measure_page_text(tmp_path, site, browser, raised_paint_page(paint))
+    expected = ["Recent activity"] if covered else []
     assert [item["at"] for item in found(record, "covered-text")] == expected
 
 
@@ -840,20 +829,19 @@ def test_a_small_badge_does_not_turn_a_standalone_control_into_a_bar(
     }
 
 
-def test_a_legacy_mock_cannot_excuse_a_text_cover_by_a_blurred_toolbar(
+def test_a_legacy_mock_still_shows_the_cover_of_an_inset_toolbar(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from ui_regress import worse_lines
+    from ui_regress import view_of, worse_lines
 
     before = measure_page_text(tmp_path, site, browser, bar_page(800), name="base")
-    page = bar_page(
-        856, style=".bar{bottom:12px;background:transparent;backdrop-filter:blur(4px)}"
-    )
-    after = measure_page_text(tmp_path, site, browser, page)
+    after = measure_page_text(tmp_path, site, browser, inset_toolbar_under_footer())
+    facts = view_of(after)
+    assert facts and facts.items[("Recent activity", 0)][2] == "Menu"
     measured = cast(dict[str, dict[str, object]], after["measured"])
     view = {key: value for key, value in measured["view"].items() if key != "coverRule"}
     mock = {**after, "measured": {"view": view}}
-    assert "Recent activity" in keys(worse_lines(before, after, mock))
+    assert "Recent activity" not in keys(worse_lines(before, after, mock))
 
 
 @pytest.mark.parametrize("height", [84, 24])

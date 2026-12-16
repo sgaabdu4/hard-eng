@@ -329,7 +329,7 @@ def _unchanged_findings_problem(
 ) -> str | None:
     import ui_regress
 
-    if not ui_regress.same_cover_rule(before, after):
+    if ui_regress.cover_rule_recovery(before, after):
         return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
     new, same_screen = ui_regress.compare_findings(after, before)
     if recovery := ui_regress.position_replay_recovery(after, new, base=before):

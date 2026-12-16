@@ -155,7 +155,31 @@ GENERATED_COVER_CASES = {
 }
 
 
+TRAILING_STRIP = (
+    ".bar{display:block;background:none}.bar span{display:block;height:12px}"
+    '.bar::after{content:"";display:block;width:100%;height:48px;background:#fff}'
+)
 GENERATED_CLEAR_CASES = {
+    "clipped-trailing-strip": "main{height:900px}"
+    + TRAILING_STRIP
+    + ".bar::after{clip-path:inset(100%)}",
+    "hidden-trailing-strip": "main{height:900px}" + TRAILING_STRIP + ".bar{opacity:0}",
+    "hidden-generated-label": 'main{height:900px}p{text-align:center}.bar{display:block;background:none;opacity:0;text-align:center;padding-top:18px}.bar::before{content:"Menu";display:block}.bar span{visibility:hidden}',
+    "legacy-clip-on-footer": "main{height:930px}p{translate:0 16px}.bar{clip:rect(24px,auto,auto,0px)}.bar span{visibility:hidden}",
+    "legacy-clip-on-footer-child": "main{height:930px}p{translate:0 16px}.bar{background:none}.bar span{position:absolute;inset:0;background:#fff;clip:rect(24px,auto,auto,0px);color:transparent}",
+    "legacy-clip-on-footer-part": 'main{height:930px}p{translate:0 16px}.bar{background:none}.bar span{visibility:hidden}.bar::after{content:"";position:absolute;inset:0;background:#fff;clip:rect(24px,auto,auto,0px)}',
+    "legacy-clip-on-footer-shadow": "main{height:930px}p{translate:0 16px}.bar{clip:rect(24px,auto,auto,0px);box-shadow:0 -24px #fff}.bar span{visibility:hidden}",
+    "invisible-fixed-control": "main{height:900px}.bar.direct{opacity:0;width:100%;height:60px;background:#fff}",
+    "native-input-label-outside-text": "main{height:900px}input.bar.direct{width:100%;border:0;background:none;color:#111;text-align:right}",
+    "fixed-control-border-outside-text": "main{height:900px}.bar.direct{width:100%;height:60px;border:0;border-right:24px solid #111;background:transparent;color:transparent}",
+    "sole-control-border-outside-text": "main{height:900px}.bar{background:none}.bar button{width:100%;height:60px;border:0;border-right:24px solid #111;background:transparent;color:transparent}",
+    "clipped-footer-label": 'main{height:900px}p{text-align:center}.bar{display:block;background:none;text-align:center;padding-top:18px}.bar::before{content:"Menu";display:block;clip-path:inset(100%)}.bar span{visibility:hidden}',
+    "standalone-paint-in-another-column": "main{height:900px}.bar{background:none;text-align:right}.bar button,.bar.direct{width:100%;height:60px;text-align:right;background:linear-gradient(#333,#333) right top/24px 24px no-repeat transparent;border:0;color:#111}",
+    "fixed-control-paint-in-another-column": "main{height:900px}.bar.direct{width:100%;height:60px;text-align:right;background:linear-gradient(#333,#333) right top/24px 24px no-repeat transparent;border:0;color:#111}",
+    "right-aligned-generated-label": 'main{height:900px}.bar{display:block;background:none;text-align:right}.bar::before{content:"Menu";display:block}.bar span{visibility:hidden}',
+    "paint-next-to-text": 'main{height:900px}p{margin-left:128px}.bar{background:none}.bar::before{content:"";position:absolute;inset:0 auto 0 0;width:128px;background:#111}',
+    "wordmark-background-clip": "main{height:900px}.bar{display:block;text-align:center;background:linear-gradient(#111,#111);background-clip:text;color:transparent}.bar span{color:transparent}",
+    "layered-background": "main{height:930px}.bar{box-sizing:border-box;border-top:24px solid transparent;background-color:#fff;background-image:linear-gradient(#333,#333),none;background-size:20px 10px,auto;background-repeat:no-repeat;background-position:right top;background-origin:border-box;background-clip:border-box,padding-box}",
     "scaled-bar-paint": 'main{height:970px}.bar{height:120px;scale:1 .5;transform-origin:bottom}.bar::before{content:"";position:absolute;top:-48px;inset-inline:0;height:48px;background:#fff}',
     "clipped-note": 'p{position:relative;overflow:hidden}p::after{content:"More";position:absolute;top:100%;left:0;height:30px}',
     "moving-fixed-note": 'p{transform:translateZ(0)}p::after{content:"More";position:fixed;top:0;left:0;height:24px}',
@@ -172,6 +196,8 @@ GENERATED_CLEAR_CASES = {
     "own-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:inset(24px 0 0)}',
     "collapsed-painted-clip": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;clip-path:circle(0px at center)}',
     "collapsed-painted-scale": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;scale:0}',
+    "collapsed-painted-transform": '.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff;transform:scale(0)}',
+    "calculated-background-position": ".bar{background-color:transparent;background-image:linear-gradient(#111,#111);background-size:20px 24px;background-repeat:no-repeat;background-position:calc(100% - 16px) 0}",
     "own-note-clip": 'p{position:relative}p::after{content:"More";position:absolute;top:100%;left:0;width:80px;height:30px;clip-path:inset(100% 0 0)}',
     "invisible-blurred-bar": "main{height:900px}.bar{background:none;backdrop-filter:blur(12px);opacity:0}",
     "lower-painted-toolbar": '.bar{height:100px;background:none}.bar::before{content:"";position:absolute;inset:auto 0 0;height:50px;background:#fff}',
@@ -188,6 +214,7 @@ GENERATED_CLEAR_CASES = {
     "paint-outside-line": "main{height:900px}.bar{background:none}.bar span{position:absolute;inset:0 0 0 40%;background:#fff}",
     "notice-outside-line": "main{height:900px}.bar{background:none}.bar [role=status]{position:absolute;inset:0 0 0 40%;background:#fff;pointer-events:none}",
     "sole-button-with-divider": '.bar{background:none;border-top:4px solid #222;box-sizing:border-box}.bar span{display:none}.bar::after{content:"";position:absolute;inset:0;pointer-events:none}p{translate:0 -26px}',
+    "ghost-button-with-inset-divider": ".bar{background:none;box-shadow:inset 0 32px #222}.bar button{width:100%;height:60px;background:none;border:0;text-align:right}",
 }
 
 
@@ -230,17 +257,65 @@ STICKY_TRAVEL_CASES = {
         880,
         "body{min-height:1100px;line-height:80px}p,.bar span{line-height:24px}.bar::before{top:-64px;height:64px}",
     ),
+    "tall-inline-notice": (
+        856,
+        880,
+        "body{min-height:1100px;line-height:80px}a,p,.bar span{line-height:24px}.bar::before{top:-64px;height:64px}",
+    ),
+    "tall-inline-block-notice": (
+        856,
+        880,
+        "body{min-height:1100px;line-height:80px}a,p,.bar span{line-height:24px}a{display:inline-block}.bar::before{top:-64px;height:64px}",
+    ),
+    "padded-inline-block-notice": (
+        856,
+        880,
+        "body{min-height:1100px;line-height:80px}a,p,.bar span{line-height:24px}a{display:inline-block;padding-bottom:30px}.bar::before{top:-64px;height:64px}",
+    ),
+    "thumbnail-inline-notice": (
+        856,
+        880,
+        "body{min-height:1100px;line-height:24px}body>i{display:inline-block;width:32px;height:80px;vertical-align:middle}.bar::before{top:-64px;height:64px}",
+    ),
+    "trailing-generated-spacer": (
+        856,
+        920,
+        "body{min-height:1040px;display:flex;flex-direction:column}main,.bar{flex:none}body::after{content:'';height:30px;flex:none}",
+    ),
+    "translated-percent": (856, 920, "body{min-height:1040px}main{translate:0 1%}"),
     "independent-tray": (
         856,
         890,
         'body{min-height:1050px}.bar::before{display:none}.bar::after{content:"";position:fixed;bottom:60px;inset-inline:0;height:24px;background:#fff}',
     ),
 }
+
+
+def clipped_footer_host_page(surface: str) -> str:
+    row, height, edge = (856, 940, 840) if surface == "raised" else (872, 930, 864)
+    page = bar_page(
+        row,
+        height=height,
+        style=(RAISED_PAINT if surface == "raised" else "")
+        + f".host{{position:absolute;inset:{edge}px 0 0;clip-path:inset(0)}}",
+    )
+    return page.replace("<nav", "<div class=host><nav").replace(
+        "</nav>", "</nav></div>"
+    )
+
+
 STICKY_NOTICES = {
     "trailing-notice": ("</nav>", "</nav><aside>Privacy</aside>"),
     "preceding-text-notice": ("</main>", "</main>Privacy"),
     "normal-line-notice": ("</main>", "</main>Privacy"),
     "tall-line-notice": ("</main>", "</main>Privacy"),
+    "tall-inline-notice": ("</main>", "</main><a href=#privacy>Privacy</a>"),
+    "tall-inline-block-notice": ("</main>", "</main><a href=#privacy>Privacy</a>"),
+    "padded-inline-block-notice": ("</main>", "</main><a href=#privacy>Privacy</a>"),
+    "thumbnail-inline-notice": (
+        "</main>",
+        "</main><i></i><a href=#privacy>Privacy</a>",
+    ),
 }
 
 
@@ -269,6 +344,26 @@ def bar_page(
 
 
 PERMANENT_PAINT_PAGES = {
+    "native-submit-label": bar_page(
+        860,
+        height=900,
+        style="p{text-align:center}input.bar{width:100%;border:0;background:none;color:#111}",
+    ).replace(
+        "<nav class=bar><span>Menu</span></nav>",
+        "<input class=bar type=submit value=Checkout>",
+    ),
+    "native-default-submit-label": bar_page(
+        860,
+        height=900,
+        style="p{text-align:center}input.bar{width:100%;border:0;background:none;color:#111}",
+    ).replace(
+        "<nav class=bar><span>Menu</span></nav>", "<input class=bar type=submit>"
+    ),
+    "translated-text-note": bar_page(
+        856,
+        height=978,
+        style='p::after{content:"Details";display:block;translate:0 24px}',
+    ),
     "anchored-marker": bar_page(
         856,
         style='html{overflow:hidden}body{position:relative;height:900px}main{height:900px;overflow:auto}main::after{content:"";display:block;height:500px}p::after{content:"Disclaimer";position:absolute;top:884px;left:0;height:16px}',
@@ -358,6 +453,80 @@ PERMANENT_PAINT_PAGES = {
     "raised-rotated-paint": bar_page(
         856, height=940, style=RAISED_PAINT + ".bar::before{rotate:1deg}"
     ),
+    "scaled-svg-clip": bar_page(
+        820,
+        height=930,
+        style=".bar svg{position:absolute;top:-84px;inset-inline:0;width:100%;height:168px;transform:scaleY(.5);transform-origin:top}.bar rect{clip-path:inset(80px 0 0)}",
+    ).replace(
+        "<span>Menu",
+        "<svg aria-hidden=true><rect width='100%' height='100%' fill='#fff'/></svg><span>Menu",
+    ),
+    "outer-scaled-svg-clip": bar_page(
+        820,
+        height=930,
+        style=".bar svg{position:absolute;top:-84px;inset-inline:0;width:100%;height:168px;transform:scaleY(.5);transform-origin:top;clip-path:inset(80px 0 0)}",
+    ).replace(
+        "<span>Menu",
+        "<svg aria-hidden=true><rect width='100%' height='100%' fill='#fff'/></svg><span>Menu",
+    ),
+    "svg-view-box-clip": bar_page(
+        820,
+        height=920,
+        style=".bar svg{position:absolute;top:-48px;inset-inline:0;width:100%;height:48px}.bar rect{clip-path:inset(24px 0 0) view-box}",
+    ).replace(
+        "<span>Menu",
+        "<svg aria-hidden=true><rect y='24' width='100%' height='24' fill='#fff'/></svg><span>Menu",
+    ),
+    "scaled-svg-group-clip": bar_page(
+        820,
+        height=930,
+        style=".bar svg{position:absolute;top:-84px;inset-inline:0;width:100%;height:168px}.bar g{transform:scaleY(.5);clip-path:inset(80px 0 0) fill-box}.bar span{position:relative;z-index:1}",
+    ).replace(
+        "<span>Menu",
+        "<svg aria-hidden=true><g><rect width='100%' height='100%' fill='#fff'/></g></svg><span>Menu",
+    ),
+    "overflowing-svg": bar_page(
+        856,
+        height=950,
+        style=".bar svg{position:absolute;top:0;inset-inline:0;width:100%;height:60px;overflow:visible}.bar span{position:relative;z-index:1}",
+    ).replace(
+        "<span>Menu",
+        "<svg aria-hidden=true><rect y='-36' width='100%' height='36' fill='#fff'/></svg><span>Menu",
+    ),
+    "sticky-in-fixed-drawer": bar_page(
+        856,
+        height=880,
+        position="sticky",
+        style=RAISED_PAINT
+        + ".drawer{position:fixed;inset:0;overflow:auto}.drawer aside{height:60px}",
+    )
+    .replace("<main>", "<div class=drawer><main>")
+    .replace("</nav>", "</nav><aside></aside></div>"),
+    "sticky-with-suggestions-scrolling-in-the-pane": bar_page(
+        356,
+        position="sticky",
+        nested=True,
+        style=".list{transform:translateZ(0)}.bar span{visibility:hidden}.bar .suggestions{position:fixed;inset:340px 0 auto;height:60px;background:#fff}",
+    ).replace("<span>Menu", "<div class=suggestions></div><span>Menu"),
+    "sticky-in-moving-clip": bar_page(
+        861,
+        height=900,
+        position="sticky",
+        style=RAISED_PAINT + ".host{min-height:960px;clip-path:inset(850px 0 0)}",
+    )
+    .replace("<main>", "<div class=host><main>")
+    .replace("</nav>", "</nav></div>"),
+    "sticky-in-moving-overflow-clip": bar_page(
+        856,
+        height=900,
+        position="sticky",
+        style=RAISED_PAINT
+        + "main{position:absolute;inset:0 0 auto}.host{height:120px;margin-top:830px;overflow:clip}.content{height:180px}.lead{height:100px}",
+    )
+    .replace(
+        "</main>", "</main><div class=host><div class=content><div class=lead></div>"
+    )
+    .replace("</nav>", "</nav></div></div>"),
     "raised-clip-margin": bar_page(
         856,
         height=940,
@@ -378,12 +547,81 @@ PERMANENT_PAINT_PAGES = {
     "full-width-status": bar_page(856).replace(
         "<nav class=bar>", '<nav class=bar role="status">'
     ),
+    "transparent-link-paint": bar_page(
+        856,
+        height=900,
+        style=".bar{background:none}.bar a{position:absolute;top:18px;left:0;color:#111}.bar a:last-child{left:auto;right:0}",
+    ).replace(
+        "<span>Menu</span>", "<a href=#orders>Checkout</a><a href=#help>Help</a>"
+    ),
+    "transparent-control-label": bar_page(
+        856,
+        height=900,
+        style=".bar{background:none}.bar button{width:100%;height:60px;text-align:left;background:none;border:0;color:#111}",
+    ).replace("<span>Menu</span>", "<button>Checkout</button>"),
+    "control-with-clipped-help": bar_page(
+        856,
+        style=".bar{background:none}.bar button{width:100%;height:60px;background:#fff}.bar a{position:absolute;clip-path:inset(100%)}",
+    ).replace("<span>Menu</span>", "<button>Checkout</button><a href=#help>Help</a>"),
+    "control-with-offscreen-help": bar_page(
+        856,
+        style=".bar{background:none}.bar button{width:100%;height:60px;background:#fff}.bar a{position:absolute;translate:0 100px}",
+    ).replace("<span>Menu</span>", "<button>Checkout</button><a href=#help>Help</a>"),
+    "trailing-block-paint": bar_page(
+        856,
+        height=900,
+        style=TRAILING_STRIP,
+    ),
+    "control-with-ancestor-clipped-help": bar_page(
+        856,
+        style=".bar{background:none}.bar button{width:100%;height:60px;background:#fff}.bar a{position:absolute;top:-60px}.host{position:absolute;inset:0;clip-path:inset(840px 0 0)}",
+    ).replace(
+        "<nav class=bar><span>Menu</span></nav>",
+        "<div class=host><nav class=bar><button>Checkout</button><a href=#help>Help</a></nav></div>",
+    ),
+    "control-with-legacy-clipped-help": bar_page(
+        856,
+        style=".bar{background:none}.bar button{width:100%;height:60px;background:#fff}.bar a{position:absolute;clip:rect(0,0,0,0)}",
+    ).replace("<span>Menu</span>", "<button>Checkout</button><a href=#help>Help</a>"),
+    "generated-image-paint": bar_page(
+        856,
+        height=950,
+        style='.bar::before{content:url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");position:absolute;top:-24px;left:0;width:80px;height:24px}',
+    ),
+    "centred-generated-label": bar_page(
+        856,
+        height=900,
+        style='p{text-align:center}.bar{display:block;background:none;text-align:center;padding-top:18px}.bar::before{content:"Menu";display:block}.bar span{display:none}',
+    ),
+    "generated-divider": bar_page(
+        856,
+        height=900,
+        style='.bar{display:block;background:none}.bar::before{content:"";display:block;width:100%;height:40px;background:#111}.bar span{display:none}',
+    ),
+    "inert-label-paint": bar_page(
+        856,
+        height=900,
+        style=".bar{background:none}.bar span{position:absolute;top:18px;left:0}",
+    ).replace("<span>Menu</span>", "<span inert>Checkout</span>"),
+    "raised-label": bar_page(
+        856,
+        height=950,
+        style='.bar::before{content:"Badge";position:absolute;left:0;top:-24px;width:80px;height:24px;color:#111}',
+    ),
+    "translated-label": bar_page(
+        856,
+        height=950,
+        style='.bar{display:block}.bar::before{content:"Badge";display:block;translate:0 -24px;width:80px;height:24px;color:#111}',
+    ),
     "click-through-status": bar_page(
         856,
         style=".notice{position:absolute;inset:0;background:#222;color:#fff;pointer-events:none}",
     ).replace("<span>Menu</span>", '<span role="status" class="notice">Saved</span>'),
     "opaque-wrapper-sole-button": bar_page(
         856, style=".bar button{width:100%;height:60px;background:#fff}"
+    ).replace("<span>Menu</span>", "<button>Checkout</button>"),
+    "transparent-sole-button": bar_page(
+        856, style=".bar button{width:100%;height:60px;background:transparent;border:0}"
     ).replace("<span>Menu</span>", "<button>Checkout</button>"),
     "shield-over-sole-button": bar_page(
         856,
@@ -424,6 +662,25 @@ PERMANENT_PAINT_PAGES = {
 }
 
 
+RAISED_PAINT_CASES = {
+    "behind-label": True,
+    "outside-bar": True,
+    "click-through": True,
+    "svg": True,
+    "svg-sides": False,
+    "svg-left": True,
+    "svg-clipped": False,
+    "svg-group": False,
+    "svg-use": False,
+    "svg-use-centre": True,
+    "svg-use-centre-unfilled": False,
+    "svg-use-centre-styled": True,
+    "svg-stroke-clipped": False,
+    "svg-use-centre-clipped": False,
+    "svg-use-centre-inherited": False,
+}
+
+
 def svg_paint_page(paint: str) -> str:
     rectangles = (
         "<rect width=1280 height=24 fill='#fff'/>"
@@ -431,39 +688,80 @@ def svg_paint_page(paint: str) -> str:
         else "<rect width=128 height=24 fill='#fff'/><rect x=1152 width=128 height=24 fill='#fff'/>"
     )
     if paint == "svg-group":
-        rectangles = (
-            f'<g>{rectangles}<path style="display:none" d="M0 0L1280 24Z"/></g>'
-        )
+        rectangles = f'<g>{rectangles}<path fill="none" d="M0 0L1280 24Z"/><path fill="#fff" d="M0 0H128V24Z"/></g>'
+    if paint.startswith("svg-use"):
+        x = 576 if paint.startswith("svg-use-centre") else 0
+        fill = "none" if paint.endswith("-unfilled") else "#fff"
+        rectangles = f'<defs><rect id="mark" width="128" height="24" fill="{fill}"/></defs><use href="#mark" x="{x}"/>'
+    if paint == "svg-use-centre-styled":
+        rectangles = '<defs><rect id="mark" width="128" height="24"/></defs><use href="#mark" x="576" fill="none"/>'
+    if paint == "svg-use-centre-inherited":
+        rectangles = '<defs><rect class="mark" id="mark" width="128" height="24" fill="#fff"/></defs><use href="#mark" x="576" fill="none"/>'
+    if paint == "svg-stroke-clipped":
+        rectangles = '<rect width="1280" height="24" fill="none" stroke="#fff" stroke-width="6"/>'
     return bar_page(
         856,
         height=940,
         style=".bar svg{position:absolute;top:-24px;inset-inline:0;width:100%;height:24px}"
-        + ("p{text-align:center}" if paint in ("svg-sides", "svg-group") else "")
-        + ("svg rect{clip-path:inset(100% 0 0)}" if paint == "svg-clipped" else ""),
+        + (
+            "p{text-align:center}"
+            if paint in ("svg-sides", "svg-group") or paint.startswith("svg-use")
+            else ""
+        )
+        + ("svg rect{clip-path:inset(100% 0 0)}" if paint.endswith("-clipped") else "")
+        + ("svg, #mark{fill:#fff}" if paint == "svg-use-centre-styled" else "")
+        + (
+            "svg{fill:#fff}#mark{fill:inherit}.mark{fill:#fff}"
+            if paint == "svg-use-centre-inherited"
+            else ""
+        ),
     ).replace(
         "<span>Menu",
         f"<svg aria-hidden=true viewBox='0 0 1280 24'>{rectangles}</svg><span>Menu",
     )
 
 
-def fixed_button_pages() -> tuple[str, str, str]:
-    page = (
-        "<h1>Plan</h1><div class=panel style='height:{height}px'>"
-        "<button type=button class=go>Go</button></div>"
-    )
-    css = (
-        ".panel{position:relative;transform:translate(0);overflow:hidden;border:1px solid #9ca3af}"
-        ".go{position:fixed;top:96px;left:16px;min-width:88px;min-height:44px}.go:active{background:#e5e7eb}"
-    )
-    return (
-        page.format(height=200),
-        page.format(height=120),
-        css,
-    )
+def raised_paint_page(paint: str) -> str:
+    if paint == "outside-bar":
+        return bar_page(
+            820,
+            height=900,
+            style='.bar::before{content:"";position:absolute;top:-24px;inset-inline:0;height:24px;background:#fff}',
+        )
+    if paint.startswith("svg"):
+        return svg_paint_page(paint)
+    events = "none" if paint == "click-through" else "auto"
+    return bar_page(
+        856,
+        height=940,
+        style=f".paint{{position:absolute;top:-24px;inset-inline:0;height:84px;background:#fff;pointer-events:{events}}}.bar span{{position:relative}}",
+    ).replace("<span>Menu", "<div class=paint></div><span>Menu")
+
+
+def inset_toolbar_under_footer() -> str:
+    return bar_page(
+        856,
+        style=".bar{bottom:12px;background:transparent;backdrop-filter:blur(4px)}"
+        ".footer{position:fixed;inset:auto 0 0;height:60px;background:#eee;z-index:2}",
+    ).replace("</nav>", '</nav><nav class=footer aria-label="Footer"></nav>')
 
 
 def generated_clear_page(style: str) -> str:
     page = bar_page(856, height=940, style=style)
+    if ".bar.direct" in style:
+        if "input.bar.direct" in style:
+            return page.replace(
+                "<nav class=bar><span>Menu</span></nav>",
+                "<input class='bar direct' type=submit value=Checkout>",
+            )
+        if ".bar button" in style:
+            return page.replace("<span>Menu</span>", "<button>Checkout</button>")
+        return page.replace(
+            "<nav class=bar><span>Menu</span></nav>",
+            "<button class='bar direct'>Checkout</button>",
+        )
+    if ".bar button{" in style:
+        return page.replace("<span>Menu</span>", "<button>Checkout</button>")
     if ".bar span{display:none}" in style:
         return page.replace(
             "</nav>", "<button style='justify-self:end'>Help</button></nav>"
