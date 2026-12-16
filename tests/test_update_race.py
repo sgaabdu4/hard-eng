@@ -441,9 +441,9 @@ def test_update_does_not_report_ready_after_a_successful_hook_leaves_edits(
     assert (update_checkout / note).read_text() == "Release file\nHook edit\n"
 
 
-def test_a_failed_hook_with_edits_leaves_the_update_available_for_retry(
-    repository: Path, update_checkout: Path
-) -> None:
+def land_with_a_refusing_hook(
+    repository: Path, update_checkout: Path, edited: str
+) -> tuple[str, str, Exception]:
     import update_checkout as checkout_state
 
     start = git(update_checkout, "rev-parse", "HEAD")
@@ -452,15 +452,26 @@ def test_a_failed_hook_with_edits_leaves_the_update_available_for_retry(
     install_hook(
         repository,
         "post-checkout",
-        "echo 'Keep the hook edit' > note.txt\necho 'project checkout refused'\nexit 1\n",
+        f"echo 'Keep the hook edit' > {edited}\necho 'project checkout refused'\nexit 1\n",
     )
 
     with pytest.raises(
         checkout_state.UpdateWorktreeBlocked, match="project checkout refused"
-    ):
+    ) as refusal:
         checkout_state.land_prepared_update(
             repository, update_checkout, candidate, start
         )
+    return start, candidate, refusal.value
+
+
+def test_a_failed_hook_with_edits_leaves_the_update_available_for_retry(
+    repository: Path, update_checkout: Path
+) -> None:
+    import update_checkout as checkout_state
+
+    start, candidate, _ = land_with_a_refusing_hook(
+        repository, update_checkout, "note.txt"
+    )
 
     assert (update_checkout / "note.txt").read_text() == "Keep the hook edit\n"
     assert git(repository, "rev-parse", update_runner.UPDATE_REF) == start
@@ -476,27 +487,13 @@ def test_the_failed_hook_recovery_command_saves_an_overlapping_edit(
 ) -> None:
     import update_checkout as checkout_state
 
-    start = git(update_checkout, "rev-parse", "HEAD")
-    (repository / "updated.txt").write_text("Prepared update\n")
-    candidate = commit(repository, "Prepare the release")
-    install_hook(
-        repository,
-        "post-checkout",
-        "echo 'Keep the hook edit' > updated.txt\necho 'project checkout refused'\nexit 1\n",
+    start, candidate, refusal = land_with_a_refusing_hook(
+        repository, update_checkout, "updated.txt"
     )
-
-    with pytest.raises(
-        checkout_state.UpdateWorktreeBlocked, match="project checkout refused"
-    ) as refusal:
-        checkout_state.land_prepared_update(
-            repository, update_checkout, candidate, start
-        )
 
     assert (update_checkout / "updated.txt").read_text() == "Keep the hook edit\n"
     assert git(repository, "rev-parse", update_runner.UPDATE_REF) == start
-    recovery = next(
-        step for step in str(refusal.value).split("`") if " switch " in step
-    )
+    recovery = next(step for step in str(refusal).split("`") if " switch " in step)
     with pytest.raises(checkout_state.UpdateWorktreeBlocked, match="restore"):
         checkout_state.read_update_checkout(repository)
     attempt = subprocess.run(
