@@ -19,10 +19,12 @@ from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from hook_chain import SETUP_COMMAND
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
-from test_debt_schedule import made_up_release
+from test_debt_schedule import made_up_release, project, updated
 from test_debt_update import answers
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
+
+__all__ = ["project"]
 
 
 @pytest.fixture(autouse=True)
@@ -665,3 +667,61 @@ def biome_scan(
             )
             return subprocess.CompletedProcess(command, 1)
     return subprocess.CompletedProcess(command, 0)
+
+
+def judge_cleared_split(root: Path, keys: list[str], job: str) -> int:
+    import debt_update
+    from ci_jobs import LanguageFilter
+    from update_gates import PIN_FILE
+
+    web: Group = {
+        "path": "web",
+        "language": "javascript",
+        "checks": [{"name": "format", "command": ["biome", "ci", "."]}],
+    }
+    app: Group = {
+        "path": "app",
+        "language": "swift",
+        "checks": [{"name": "lint", "command": ["swiftlint"]}],
+    }
+    shared: list[Gate] = []
+    config = {"version": 1, "shared": shared, "packages": [web, app]}
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
+    (root / "app/blog/[slug]/page2.py").write_text("value0 = 0\n")
+    pins = 'TOOL_VERSIONS: dict[str, str] = {"biome": "%s"}\n'
+    (root / PIN_FILE).write_text(pins % "2.6.10")
+    record = {
+        "version": 1,
+        "schedules": [{"total": len(keys), "prs": 0}],
+        "gates": {key: {"web/a.ts format": 1} for key in keys},
+        "rules": {"HE-COMMENT-LINES": {"web/a.ts:N holds a TODO marker": 1}},
+    }
+    (root / DEBT_FILE).write_text(json.dumps(record))
+    base = commit(root, "Biome findings on the base")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    updated(root, "b" * 40)
+    (root / PIN_FILE).write_text(pins % "2.6.11")
+    (root / DEBT_FILE).unlink()
+    commit(root, "Update Hard Eng")
+    assert first_record_kind(root, base) == "sole"
+    languages, ran = {
+        "linux": (LanguageFilter(skip=("swift",)), web),
+        "apple": (LanguageFilter(only=("swift",)), app),
+    }[job]
+    run = ([web, app], [ran])
+    return debt_update.judge_update(root, base, run, (set(), {}), languages)
+
+
+@pytest.mark.parametrize("job", ["linux", "apple"])
+def test_each_language_job_accepts_an_update_that_clears_every_old_finding(
+    project: Path, job: str
+) -> None:
+    assert judge_cleared_split(project, ["web/format"], job) == 0
+
+
+@pytest.mark.parametrize("job", ["linux", "apple"])
+def test_a_removed_record_with_a_gate_no_job_scans_is_refused(
+    project: Path, job: str
+) -> None:
+    with pytest.raises(ValueError, match="keeps each schedule"):
+        judge_cleared_split(project, ["web/format", "app/retired"], job)
