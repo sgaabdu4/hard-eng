@@ -67,4 +67,4 @@ The default hook measurements compared `b9fca5b43` and `3f38946d`. Stop went fro
 The follow-up review found that removing a workflow's use of `--no-merge` falsely flagged a project doc while installed code still defined the flag. The regression reproduced that finding. The doc check now consults the remaining listed source and config files when a project doc names an apparently removed flag. Both regression cases passed, including the refusal for a flag absent from all listed files. The focused documentation suite passed all 40 tests.
 
 Delivery target: Merge
-Delivery: Pending — push and CI review before merge into develop.
+Delivery: Pending — PR checks and merge on develop.
