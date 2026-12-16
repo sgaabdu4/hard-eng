@@ -235,3 +235,82 @@ def test_every_reader_reuses_one_formatter_run(
     assert "look" not in ship_status.steps_left(root, git(root, "rev-parse", "HEAD"))
     assert ui_needs.head_evidence(root) is None
     assert len(calls.read_text().splitlines()) == 1
+
+
+def test_mock_first_skips_a_format_only_reformat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plan_order import order_problem
+
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    order_problem(root, git(root, "rev-parse", "origin/main"))
+
+
+def test_mock_first_still_judges_a_reformat_with_changed_jsx_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plan_order import order_problem
+
+    edited = FORMATTED_APP.replace("Old {tone}", "Olds {tone}")
+    root, _ = format_only_branch(tmp_path, monkeypatch, edited)
+    with pytest.raises(ValueError, match="mock first .*src/App.tsx"):
+        order_problem(root, git(root, "rev-parse", "origin/main"))
+
+
+def local_body(root: Path) -> list[str]:
+    from pr_text import local_body_problems
+    from test_pr_text import _VALID
+
+    return local_body_problems(root, _VALID, "origin/main", None)
+
+
+def test_local_pr_text_asks_no_screen_evidence_for_a_format_only_reformat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    assert local_body(root) == []
+
+
+def test_local_pr_text_still_asks_screen_evidence_for_changed_jsx_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edited = FORMATTED_APP.replace("Old {tone}", "Olds {tone}")
+    root, _ = format_only_branch(tmp_path, monkeypatch, edited)
+    assert local_body(root)
+
+
+def ship_evidence(root: Path) -> None:
+    from types import SimpleNamespace
+
+    from pr_text import _attach_local_patches, _local_changed_files
+    from ship_scope import _ui_evidence
+    from test_pr_text import _VALID
+
+    base = git(root, "rev-parse", "origin/main")
+    files = _local_changed_files(root, base)
+    _attach_local_patches(root, base, files, ["src/**"])
+    pull = SimpleNamespace(
+        body=_VALID,
+        head_sha=git(root, "rev-parse", "HEAD"),
+        base_ref="main",
+        base_sha=base,
+    )
+    _ui_evidence(root, pull, files, {"ui_paths": ["src/**"]}, root / "PLAN.md", None)
+
+
+def test_ship_asks_no_screen_evidence_for_a_format_only_reformat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    ship_evidence(root)
+
+
+def test_ship_still_asks_screen_evidence_for_changed_jsx_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shipping import ShippingError
+
+    edited = FORMATTED_APP.replace("Old {tone}", "Olds {tone}")
+    root, _ = format_only_branch(tmp_path, monkeypatch, edited)
+    with pytest.raises(ShippingError):
+        ship_evidence(root)
