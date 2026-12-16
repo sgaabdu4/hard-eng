@@ -976,7 +976,6 @@ def main() -> int:
 
 
 def run() -> None:
-    """Run the command line; print one `Hard Eng:` line and exit 1 on an error."""
     try:
         # ssh under `git push` shares this pipe and leaves it non-blocking.
         for stream in (sys.stdout, sys.stderr):
