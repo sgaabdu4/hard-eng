@@ -10,6 +10,7 @@ from types import ModuleType
 
 import debt
 import debt_change
+import gate_times
 import pytest
 from conftest import commit, git
 from gate_config import Gate, Group
@@ -379,7 +380,7 @@ def test_adoption_restarts_with_pyyaml_like_the_check(
 
     monkeypatch.setattr(importlib.util, "find_spec", without_yaml)
     monkeypatch.setattr(os, "execvp", restart)
-    monkeypatch.setattr(runner, "check_lock", adopting)
+    monkeypatch.setattr(gate_times, "check_lock", adopting)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "adopt"])
     with pytest.raises(Restarted) as restarted:
         runner.main()
