@@ -440,6 +440,12 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
                 "--fork-strategy",
                 "--exclude-newer",
                 "--exclude-newer-package",
+                "--no-binary-package",
+                "--no-build-package",
+                "--no-build-isolation-package",
+                "--config-setting",
+                "-C",
+                "--config-settings-package",
                 "--extra",
                 "--group",
             }
@@ -449,6 +455,9 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
                 "--no-config",
                 "--no-index",
                 "--system-certs",
+                "--no-binary",
+                "--no-build",
+                "--no-build-isolation",
                 "--all-groups",
                 "--all-extras",
             }
@@ -460,27 +469,49 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
             ["uv", "sync", "--script", script, *location, *lock, "--no-offline"]
         )
         if with_packages:
-            extras = [
-                word
-                for word in options
-                if word
-                not in UV_SCRIPT_FLAGS | {"--locked", "--frozen", "--no-project"}
-            ]
-            warm = shlex.join(
-                [
-                    "uv",
-                    "run",
-                    "--no-project",
-                    *extras,
-                    "--no-offline",
-                    "python",
-                    "-c",
-                    "pass",
-                ]
-            )
+            warm = uv_script_extras(script, options)
             return shlex.join(["sh", "-c", f"{script_sync} && {warm}"])
         return script_sync
     return shlex.join(["uv", "sync", "--locked", *location, "--no-offline"])
+
+
+def uv_script_extras(script: str, options: list[str]) -> str:
+    from regression_shell import keep_flags
+
+    extras = [
+        word
+        for word in options
+        if word not in UV_SCRIPT_FLAGS | {"--locked", "--frozen", "--no-project"}
+    ]
+    warm = ["uv", "run", "--no-project", *extras, "--no-offline"]
+    if keep_flags(options, frozenset({"--python", "-p"})):
+        return shlex.join([*warm, "python", "-c", "pass"])
+    discovery = keep_flags(
+        options,
+        frozenset({"--directory", "--project", "--cache-dir", "--config-file"}),
+        frozenset({"--no-config"}),
+    )
+    interpreter = shlex.join(["uv", "python", "find", "--script", script, *discovery])
+    return f'interpreter=$({interpreter}) && {shlex.join(warm)} --python "$interpreter" python -c pass'
+
+
+def normalize_uv_short_values(
+    options: list[str], value_flags: frozenset[str]
+) -> list[str]:
+    args = iter(options)
+    result: list[str] = []
+    for argument in args:
+        if (
+            len(argument) > 2
+            and argument[:2] in value_flags
+            and not argument.startswith("--")
+        ):
+            result.extend((argument[:2], argument[2:].removeprefix("=")))
+        else:
+            result.append(argument)
+            if argument in value_flags and (value := next(args, None)) is not None:
+                result.append(value)
+    return result
 
 
 def uv_arguments(command: list[str]) -> tuple[str, list[str], list[str]]:
@@ -531,7 +562,10 @@ def uv_arguments(command: list[str]) -> tuple[str, list[str], list[str]]:
         if subcommand == "run"
         else len(command)
     )
-    return subcommand, command[1:index] + command[index + 1 : limit], command[limit:]
+    options = normalize_uv_short_values(
+        command[1:index] + command[index + 1 : limit], value_flags
+    )
+    return subcommand, options, command[limit:]
 
 
 def probe_output(

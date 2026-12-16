@@ -438,6 +438,19 @@ if (state / "down").exists() or ("--offline" in arguments and not (state / tool)
             ["--script", "-i", "https://example.invalid/simple/"],
             "uv sync --script check.py -i https://example.invalid/simple/",
         ),
+        (
+            "check.py",
+            True,
+            ["-ihttps://example.invalid/simple/"],
+            "check.py -i https://example.invalid/simple/",
+        ),
+        (
+            "check.py",
+            True,
+            ["--no-binary-package", "lxml"],
+            "check.py --no-binary-package lxml",
+        ),
+        ("check.py", True, ["--with", "numpy"], "uv python find --script check.py"),
     ],
 )
 def test_uv_recovery_uses_the_scripts_inline_metadata(
