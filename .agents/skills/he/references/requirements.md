@@ -203,6 +203,8 @@ Proof: check
 
 Unattended code is code that can run again without a person starting each run: a timed job, queue worker, webhook handler, alarm or retry that continues after the person's request ends. A send is a message to a person (email, SMS, chat, push, page or new issue) or a call the provider bills or counts against a quota.
 
+A CI pass does not prove a send is safe.
+
 Unattended code that can send has a limit: a maximum number of sends for each period. A send that answers one outside event, such as one receipt for each payment, can use one send for each event ID instead of the maximum. This is allowed only when the ID stays the same each time the code runs again for the same event. The count lives outside the run, so the limit holds also when each run fails. An alarm sends one time for a fault, not one time for each failed run. It sends again only after the fault clears or after a set wait, and never more than the maximum for each period. For a change to unattended code or to what starts it, follow the failure path to each send, also to a send in code that the change did not touch.
 
 Test data and staging data cause no real send through an account that a production app uses. They never reach a real person whom the user or the project's rules did not name as a test recipient. Use the capture mode or the sandbox mode of the provider, or an account that no production app shares. A message to a made-up address still counts against the limit of the account that sends it.
@@ -212,8 +214,6 @@ An agent that sends messages itself, not through unattended code, also stays und
 The [CI-only send-limit scan](send-limit.md) covers a narrow shape of Appwrite email sends.
 
 Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
-
-A CI pass does not prove a send is safe.
 
 Proof: check
 
