@@ -87,8 +87,8 @@ E2E: N/A — this evaluation changes no app journey.
 Real service: N/A — the scanner reads source and calls no delivery provider.
 AI calls: N/A — the evaluation changes no AI or paid-media calls.
 Retro: Extra-config timing breached the spread → compare the candidate in the existing invocation. Profiling traced the CI-only overhead to irrelevant proof classification → `tests/test_requirements.py::test_installed_proof_checks_only_classify_project_references`. The session summary missed a refused configuration → inspect every raw hook ending. SessionStart checked file types for non-input metadata → `tests/test_line_counts.py::test_session_skips_scan_rules_before_checking_file_types`. Stop caught formatting, types and stale test names → run the native quick check before timing the final tree. The seeded `waitUntil` call used the wrong receiver → use Cloudflare's module signatures in the exact-location proof. The reference repeated canonical wording → link to HE-SEND-LIMIT and run the native registry. A judge read stopped before the safety sentence → put the sentence next to the definitions.
-Delivery target: PR
-Delivery: The coordinator owns push and PR creation. The PR CI check verifies the security gate on the combined branch.
+Delivery target: Merge
+Delivery: Pending — PR checks and merge on develop. The PR CI check verifies the security gate on the combined branch.
 
 ### Scan and hook measurements
 
