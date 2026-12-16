@@ -344,12 +344,15 @@ def test_explicit_base_follows_a_refreshed_join(
         challenge.checked_review(root, head)
 
 
-@pytest.mark.parametrize("signed", [False, True])
+@pytest.mark.parametrize("setup", ["plain", "signed", "textconv"])
 def test_explicit_base_focuses_a_new_hunk_in_a_reviewed_join_file(
-    closing_join: tuple[Path, Path], tmp_path: Path, signed: bool
+    closing_join: tuple[Path, Path], tmp_path: Path, setup: str
 ) -> None:
     root, app = closing_join
-    if signed:
+    if setup == "textconv":
+        (root / ".git/info/attributes").write_text("app.py diff=preview\n")
+        git(root, "config", "diff.preview.textconv", "true")
+    if setup == "signed":
         key = tmp_path / "review-signing-key"
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True
