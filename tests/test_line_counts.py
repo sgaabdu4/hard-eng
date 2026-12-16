@@ -20,6 +20,7 @@ from conftest import (
     count_hook_calls,
     gate,
     git,
+    hook_files,
     init,
 )
 from gate_config import listed_names, load_groups, regular_files, validate_file_sizes
@@ -157,6 +158,18 @@ def test_session_skips_scan_rules_before_checking_file_types(
     assert load_groups(repository, starting=True)[0]["checks"][0]["name"] == "suite"
     assert {repository / ".hooks/big.py", chart} <= checked
     assert pack not in checked
+
+
+def test_installed_hooks_fit_the_project_file_limit(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    init(root)
+    hooks = root / ".hooks"
+    hooks.mkdir()
+    for source in hook_files():
+        shutil.copyfile(source, hooks / source.name)
+    commit(root, "Install hooks")
+
+    validate_file_sizes(root, {})
 
 
 def test_an_edit_is_counted_again(repository: Path) -> None:
