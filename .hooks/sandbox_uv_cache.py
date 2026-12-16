@@ -156,13 +156,12 @@ def cache_setting(settings: Mapping[str, object] | None) -> str | None:
 
 
 def uv_directories(
-    command: list[str], directory: Path, environment: Mapping[str, str]
+    subcommand: str, options: list[str], directory: Path, environment: Mapping[str, str]
 ) -> tuple[Path, Path]:
-    if not command or Path(command[0]).name != "uv":
+    if not subcommand:
         return directory, directory
     from shards import option_value
 
-    _, options = uv_flags(command)
     change = option_value(options, "--directory") or environment.get("UV_WORKING_DIR")
     if change:
         directory = (directory / change).resolve()
@@ -189,13 +188,12 @@ def cache_environment(
     if shared := scanner_cache_for(command):
         resolved["UV_CACHE_DIR"] = shared
     elif (cache := environment.get(SANDBOX_UV_CACHE)) or replay:
-        cwd, project = uv_directories(command, directory.resolve(), environment)
-        workspace = replay[1] if replay else Path(tools).parents[2]
-        configured = (
-            None
-            if skips_uv_config(command, environment)
-            else project_cache_setting(project, workspace)
+        subcommand, options = uv_flags(command)
+        cwd, project = uv_directories(
+            subcommand, options, directory.resolve(), environment
         )
+        workspace = replay[1] if replay else Path(tools).parents[2]
+        configured = gate_cache_setting(options, cwd, project, workspace, environment)
         if configured is None and cache:
             resolved["UV_CACHE_DIR"] = cache
         elif configured and replay and cwd.is_relative_to(replay[1]):
@@ -206,10 +204,31 @@ def cache_environment(
     return resolved
 
 
-def skips_uv_config(command: list[str], environment: Mapping[str, str]) -> bool:
-    return "--no-config" in uv_flags(command)[1] or environment.get(
-        "UV_NO_CONFIG", ""
-    ).lower() in {"1", "true"}
+def gate_cache_setting(
+    flags: list[str],
+    cwd: Path,
+    project: Path,
+    workspace: Path,
+    environment: Mapping[str, str],
+) -> str | None:
+    from shards import option_value
+
+    explicit = option_value(flags, "--config-file") or environment.get("UV_CONFIG_FILE")
+    if explicit:
+        path = cwd / explicit
+        return (
+            cache_setting(tomllib.loads(path.read_text())) if path.is_file() else None
+        )
+    if "--no-config" in flags or environment.get("UV_NO_CONFIG", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+        "y",
+        "t",
+    }:
+        return None
+    return project_cache_setting(project, workspace)
 
 
 def scanner_cache_for(command: list[str]) -> str | None:
@@ -329,44 +348,48 @@ def cache_failure_note(
 
 
 def poetry_uv(command: list[str], tool: str | None) -> int:
-    if tool and tool.partition("@")[0] == "poetry":
-        start = command.index(tool) + 1
-    elif command[:1] == ["poetry"]:
-        start = 1
-    else:
+    if not tool or tool.partition("@")[0] != "poetry":
         return 0
+    start = command.index(tool) + 1
     return start + 1 if command[start : start + 2] == ["run", "uv"] else 0
 
 
 def uv_project_fill(options: list[str], subcommand: str) -> str:
     from regression_shell import keep_flags
 
+    options = [
+        word for word in options if word not in {"--offline", "--no-offline", "--"}
+    ]
+    if subcommand == "run" and any(
+        word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
+        for word in options
+    ):
+        return shlex.join(
+            ["uv", "run", *options, "--no-offline", "python", "-c", "pass"]
+        )
     location = keep_flags(
         options,
-        frozenset({"--directory", "--project", "--python", "-p", "--cache-dir"}),
-        frozenset({"--no-config"}),
+        frozenset(
+            {
+                "--directory",
+                "--project",
+                "--python",
+                "-p",
+                "--cache-dir",
+                "--config-file",
+                "--index",
+                "--default-index",
+                "--index-url",
+                "--extra-index-url",
+                "--find-links",
+                "-f",
+                "--extra",
+                "--group",
+            }
+        ),
+        frozenset({"--no-config", "--all-groups", "--all-extras"}),
     )
-    extra = keep_flags(
-        options, frozenset({"--with", "--with-editable", "--with-requirements"})
-    )
-    if subcommand == "run" and extra:
-        context = keep_flags(
-            options, frozenset(), frozenset({"--active", "--no-project"})
-        )
-        return shlex.join(
-            [
-                "uv",
-                "run",
-                "--no-sync",
-                *location,
-                *extra,
-                *context,
-                "python",
-                "-c",
-                "pass",
-            ]
-        )
-    return shlex.join(["uv", "sync", "--locked", *location])
+    return shlex.join(["uv", "sync", "--locked", *location, "--no-offline"])
 
 
 def uv_flags(command: list[str]) -> tuple[str, list[str]]:
@@ -374,10 +397,20 @@ def uv_flags(command: list[str]) -> tuple[str, list[str]]:
         return "", []
     from doc_checks import UV_VALUE_FLAGS, _skip_flags
 
-    index = _skip_flags(command, 1, UV_VALUE_FLAGS)
+    value_flags = UV_VALUE_FLAGS | {
+        "--config-file",
+        "--index",
+        "--default-index",
+        "--extra-index-url",
+        "--find-links",
+        "-f",
+        "--config-setting",
+        "-C",
+    }
+    index = _skip_flags(command, 1, value_flags)
     subcommand = command[index] if index < len(command) else ""
     limit = (
-        _skip_flags(command, index + 1, UV_VALUE_FLAGS)
+        _skip_flags(command, index + 1, value_flags)
         if subcommand == "run"
         else len(command)
     )
@@ -406,7 +439,7 @@ def probe_output(
 def fill_prefix(
     directory: Path, environment: Mapping[str, str], *, tools: bool = False
 ) -> str:
-    fill = f"cd {shlex.quote(str(directory))} && "
+    fill = f"cd {shlex.quote(str(directory))} && UV_OFFLINE=false "
     if cache := environment.get("UV_CACHE_DIR"):
         fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
     if tools:
