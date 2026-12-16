@@ -620,14 +620,11 @@ def fill_note(
     project_fill: str = "uv sync --locked",
     poetry_venv: bool = False,
 ) -> str:
-    from tool_setup import TOOL_VERSIONS
-
     fill = fill_prefix(directory, environment)
     fallback = (
         environment.get(SANDBOX_UV_CACHE) if "UV_CACHE_DIR" not in environment else None
     )
     option = f"--cache-dir {shlex.quote(fallback)} " if fallback else ""
-    poetry = f"uvx {option}poetry@{TOOL_VERSIONS['poetry']} --version"
     config_help = (
         f"uvx uses a separate cache from the project. Add {option.strip()} to uvx in the gate.\n"
         if fallback
@@ -649,8 +646,6 @@ def fill_note(
     return (
         "If uv needs a cached package, run outside the sandbox:\n"
         f"  {fill}{project_fill}\n"
-        f"For a missing Poetry tool, run:\n"
-        f"  {command}{poetry}\n{config_help}"
         "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
         "to a writable path in that package's uv.toml or launch from its gate directory."
     )
