@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import local_ui_proof
@@ -388,6 +389,20 @@ def test_an_older_mock_still_shows_an_image_cover() -> None:
         {"measured": {"view": covered}},
     )
     assert len(lines) == 1 and lines[0].startswith("Save ")
+
+
+def test_a_bottom_button_uses_current_cover_evidence(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from measure_pages import measure_page_text
+    from ui_regress import view_of
+    from view_pages import bar_page
+
+    page = bar_page(856).replace(
+        "<nav class=bar><span>Menu</span></nav>", "<button class=bar>Checkout</button>"
+    )
+    view = view_of(measure_page_text(tmp_path, site, browser, page))
+    assert view and ("Recent activity", 0) in view.versioned_covers
 
 
 def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(

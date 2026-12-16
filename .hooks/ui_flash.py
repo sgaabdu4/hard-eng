@@ -131,22 +131,30 @@ const activePrefix = (sel) => {
 };
 const pressing = [];
 const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).flatMap(activePrefixes)); };
-const walkRules = (list, host, skip) => {
-  for (const rule of list) {
-    try {
-      if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, host, skip || mediaOut(rule.media));
-      else if (rule.selectorText !== undefined) {
-        const full = host ? nestedIn(rule.selectorText, host) : rule.selectorText;
-        if (!skip) pressWith([...rule.style], full);
-        walkRules(rule.cssRules || [], full, skip);
-      } else if (typeof CSSNestedDeclarations !== "undefined" && rule instanceof CSSNestedDeclarations) {
-        if (host && !skip) pressWith([...rule.style], host);
-      } else if (rule.cssRules) walkRules(rule.cssRules, host, skip || (rule.media !== undefined && mediaOut(rule.media)));
-    } catch { continue; }
+const stylesheetDeclarations = memo((root) => {
+  const entries = [];
+  const walkRules = (list, host, conditions) => {
+    for (const rule of list) {
+      try {
+        const nested = rule.media || rule instanceof CSSSupportsRule ? [...conditions, rule] : conditions;
+        if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, host, nested);
+        else if (rule.selectorText !== undefined) {
+          const selector = host ? nestedIn(rule.selectorText, host) : rule.selectorText;
+          entries.push({ selector, style: rule.style, conditions });
+          walkRules(rule.cssRules || [], selector, conditions);
+        } else if (typeof CSSNestedDeclarations !== "undefined" && rule instanceof CSSNestedDeclarations) {
+          if (host) entries.push({ selector: host, style: rule.style, conditions });
+        } else if (rule.cssRules) walkRules(rule.cssRules, host, nested);
+      } catch { continue; }
+    }
+  };
+  for (const sheet of [...(root.styleSheets || []), ...(root.adoptedStyleSheets || [])]) {
+    try { if (!sheet.disabled) walkRules(sheet.cssRules, "", [sheet]); } catch { continue; }
   }
-};
-for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
-  try { if (!sheet.disabled) walkRules(sheet.cssRules, "", mediaOut(sheet.media)); } catch { continue; }
+  return entries;
+});
+for (const { selector, style, conditions } of stylesheetDeclarations(document)) {
+  if (!conditions.some((rule) => mediaOut(rule.media))) pressWith([...style], selector);
 }
 const pressed = pressing
   .map((sel) => sel.replace(/:active(?![-\w])/g, ":is(*)"))

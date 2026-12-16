@@ -430,6 +430,14 @@ SCROLLS = {
         "cut-scroll-area",
         NONE,
     ),
+    "a-cut-scroll-area-with-root-x-clipped-and-body-hidden": (
+        (
+            "<style>html{overflow-x:clip}body{overflow:hidden}</style>"
+            "<section style='height:950px;overflow:auto'><p style='height:1100px'>Recent activity</p></section>"
+        ),
+        "cut-scroll-area",
+        EVERY,
+    ),
     "a-menu-list-that-scrolls-inside-a-scrolling-pane": (
         (
             "<div style='height:400px;overflow-y:auto'><section style='height:600px'>Summary</section>"
