@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import FrameType, ModuleType
 from unittest.mock import Mock, patch
@@ -475,11 +475,12 @@ def tool_setup_reached_names() -> set[str]:
     return used
 
 
-def capture_threads() -> int:
-    """Threads other than the page server's handlers, which the shared browser's open connections keep alive."""
-    return sum(
-        "process_request_thread" not in thread.name for thread in threading.enumerate()
-    )
+def capture_threads(seen: Collection[threading.Thread] = ()) -> set[threading.Thread]:
+    return {
+        thread
+        for thread in threading.enumerate()
+        if thread not in seen and "process_request_thread" not in thread.name
+    }
 
 
 def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
@@ -500,7 +501,7 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
             assert browser.browser_command(root, [*arguments, "--name", "shot"]) == 0
 
     reached = reached_hook_files(capture_with_a_query)
-    assert capture_threads() == threads
+    assert not capture_threads(threads)
     extras = IMAGE_NEUTRAL_HOOK_FILES | ENGINE_PIN_HOOK_FILES
     extras.add(".hooks/project_files.py")
     expected = set(capture_fresh.TAKING_FILES) | extras | {".hooks/capture_fresh.py"}

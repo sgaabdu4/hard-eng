@@ -65,6 +65,7 @@ CODEBASE_MEMORY = {
 
 import gate_config
 import process_group
+import runner_fixture
 import source_trees
 import stale_updates
 import text_readers
@@ -520,14 +521,7 @@ def copy_product_docs(target: Path) -> None:
         (target / name).write_text(text)
 
 
-@pytest.fixture
-def runner(tmp_path: Path, completed_plan: str) -> ModuleType:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    module = load_module("runner", SOURCE / ".hooks/gate_runner.py")
-    module.__dict__["ROOT"] = tmp_path
-    (tmp_path / "PLAN.md").write_text(completed_plan)
-    copy_product_docs(tmp_path)
-    return module
+runner = pytest.fixture(runner_fixture.isolated_runner)
 
 
 def use_installed_mise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
