@@ -906,10 +906,20 @@ def test_a_clean_refresh_with_a_disputed_edit_keeps_its_review(
         challenge.checked_review(root, head, point=develop)
 
 
+@pytest.mark.parametrize("ci_fallback", [False, True])
 def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
-    review_join: tuple[Path, str], completed_plan: str
+    review_join: tuple[Path, str],
+    completed_plan: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ci_fallback: bool,
 ) -> None:
     root, develop = review_join
+    if ci_fallback:
+        git(root, "update-ref", "--no-deref", "refs/remotes/origin/HEAD", develop)
+        event = tmp_path / "event.json"
+        event.write_text(json.dumps({"repository": {"default_branch": "main"}}))
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
     (root / "PLAN.md").write_text(completed_plan)
     git(root, "add", "app.py", "PLAN.md")
