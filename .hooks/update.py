@@ -32,7 +32,7 @@ from release_history import (
     recorded_revisions,
 )
 from submodules import update_submodules
-from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
+from update_gates import BYTE_PLAN, PLAN_SECONDS, formatter_pin_changed, validate_gates
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -49,7 +49,7 @@ from update_runner import (
 
 UPSTREAM = "sgaabdu4/hard-eng"
 REPOSITORY = f"https://github.com/{UPSTREAM}.git"
-PLAN_TIMEOUT = "setup refused the update: its plan step ran past 60 seconds"
+PLAN_TIMEOUT = "setup refused the update: its plan step ran past {:g} seconds"
 
 
 def github_token() -> str | None:
@@ -329,7 +329,11 @@ def update_plan(
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
     formatted: set[str] | None = None,
+    timeout: float = 60,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
+    environment = {**(hook_chain.plan_env(env, chained) or os.environ), BYTE_PLAN: "1"}
+    if timeout != 60:
+        environment[PLAN_SECONDS] = f"{timeout:g}"
     try:
         planned = subprocess.run(
             [
@@ -343,14 +347,14 @@ def update_plan(
                 *(["--take-update"] if take_update else []),
             ],
             cwd=root,
-            env={**(hook_chain.plan_env(env, chained) or os.environ), BYTE_PLAN: "1"},
+            env=environment,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired as error:
-        raise ValueError(PLAN_TIMEOUT) from error
+        raise ValueError(PLAN_TIMEOUT.format(timeout)) from error
     before, _, pending = planned.stderr.partition("CI setup pending:")
     tell_once(before + pending.partition("\n")[2])
     if planned.returncode != 0:

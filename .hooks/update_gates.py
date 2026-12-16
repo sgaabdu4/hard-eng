@@ -34,6 +34,7 @@ for gate in gates:
 PIN_FILE = ".hooks/tool_setup.py"
 BIOME_SCHEMA = "https://biomejs.dev/schemas/"
 BYTE_PLAN = "HARD_ENG_BYTE_PLAN"
+PLAN_SECONDS = "HARD_ENG_PLAN_SECONDS"
 BIOME_CONFIGS = ("biome.json", "biome.jsonc")
 
 
@@ -626,6 +627,13 @@ def plan_formatter_update(
         ) from error
 
 
+def formatter_deadline(started: float) -> float:
+    """The formatter ends 15 s before the plan limit that the caller set: 45 s of the installer's own 60 s plan."""
+    import os
+
+    return started + float(os.environ.get(PLAN_SECONDS) or 60) - 15
+
+
 def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
     import signal
     import time
@@ -739,6 +747,7 @@ def base_plan(
     """What the release's setup writes when it updates the tree of the base commit."""
     import tempfile
 
+    from gate_times import gate_budget
     from hook_chain import hooks_path_env, own_hooks_env
     from update import update_plan
 
@@ -756,7 +765,13 @@ def base_plan(
             env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
             formatted: set[str] = set()
             changes = update_plan(
-                tree, *sources, env, replace=True, chained=True, formatted=formatted
+                tree,
+                *sources,
+                env,
+                replace=True,
+                chained=True,
+                formatted=formatted,
+                timeout=gate_budget(root),
             )[0]
             return changes, staged_formatter_files(tree, changes, formatted)
         finally:
