@@ -606,12 +606,13 @@ def biome_scopes(
             {name for name in selected if in_biome_folder(name, children)}
         )
     configured_homes = {home for home, _, _ in scopes}
+    unclaimed = files - set().union(*scopes.values())
     for home in native - configured_homes:
         children = deno | {
             child for child in native if child != home and child.is_relative_to(home)
         }
         selected = tracked_biome_sources(
-            root, home, files, tuple(root / path for path in children)
+            root, home, unclaimed, tuple(root / path for path in children)
         )
         if selected:
             scopes[(home, "", ())] = selected
