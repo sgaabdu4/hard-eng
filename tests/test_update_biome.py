@@ -318,7 +318,7 @@ def test_the_switch_off_reference_distinguishes_refused_and_removed_variables() 
         for line in reference.read_text().splitlines()
         if "`GITLEAKS_CONFIG`" in line
     )
-    refused, _, removed = listed.partition("(every gate runs with ")
+    refused, _, removed = listed.partition("(Hard Eng removes ")
     assert "`BIOME_CONFIG_PATH`" in refused
     assert "`CARGO_HOME`" in refused
     assert "`XDG_CONFIG_HOME`" in removed.partition(")")[0]
