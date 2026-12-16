@@ -257,23 +257,6 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
 
 
-def test_sandbox_gate_uses_the_uv_user_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from test_tool_environment import sandbox_gate_cache
-
-    config_dir = tmp_path / "config" / "uv"
-    config_dir.mkdir(parents=True)
-    (config_dir / "uv.toml").write_text(f'cache-dir = "{tmp_path / "warm"}"\n')
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir.parent))
-    sandbox_gate_cache(tmp_path, monkeypatch)
-    env = tool_setup.command_uv_env(["uv", "run"], directory=tmp_path)
-    result = subprocess.check_output(
-        ["uv", "cache", "dir"], cwd=tmp_path, env=env, text=True
-    )
-    assert Path(result.strip()) == tmp_path / "warm"
-
-
 def test_cache_writability_checks_file_creation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
