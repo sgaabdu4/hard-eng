@@ -391,6 +391,14 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
 
 
+def diff_point(root: Path, base: str | None) -> str:
+    if base and not ALL_ZERO_OBJECT_ID.fullmatch(base):
+        return base
+    from plans import default_branch_point
+
+    return default_branch_point(root) or "HEAD"
+
+
 def local_visible_context(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> VisibleContext | None:
@@ -401,18 +409,13 @@ def local_visible_context(
     if policy is None:
         return None
     patterns, base_branch = policy
+    point = None
     if changed_names is not None:
         changed = changed_names
-        point = base
     else:
         from gate_config import changed_files
-        from plans import default_branch_point
 
-        point = (
-            base
-            if base and not ALL_ZERO_OBJECT_ID.fullmatch(base)
-            else default_branch_point(root) or "HEAD"
-        )
+        point = diff_point(root, base)
         changed = changed_files(root, point) or set()
     candidates = sorted(
         name
@@ -424,10 +427,7 @@ def local_visible_context(
     head = (_git_stdout(root, "rev-parse", "--verify", "--quiet", "HEAD") or "").strip()
     if not head:
         return None
-    if not point or ALL_ZERO_OBJECT_ID.fullmatch(point):
-        from plans import default_branch_point
-
-        point = default_branch_point(root) or "HEAD"
+    point = point or diff_point(root, base)
     from gate_config import generated_sources
 
     visible = visible_files(_local_changes(root, point, candidates), root)
@@ -465,13 +465,25 @@ def _unchanged_plans_problem(
 def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
-    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path."""
+    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path. Only a found problem runs the formatter, and files that it alone changed are judged again as not visible."""
     context = local_visible_context(root, base, changed_names)
     if context is None:
         return None
     from ui_needs import needs_problem
 
-    return needs_problem(root, base, context)
+    problem = needs_problem(root, base, context)
+    if problem is None:
+        return None
+    from update_gates import format_only
+
+    head, branch, patterns, changed, visible, candidates = context
+    formatted = format_only(root, diff_point(root, base), visible)
+    if not formatted:
+        return problem
+    shown = [name for name in visible if name not in formatted]
+    if not shown:
+        return None
+    return needs_problem(root, base, (head, branch, patterns, changed, shown, candidates))
 
 
 def validate_local_ui_proof(
