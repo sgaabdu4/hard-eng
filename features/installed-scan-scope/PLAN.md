@@ -45,7 +45,7 @@ Execution: Run and commit the failing assertions first. Consolidate the prefix d
 
 ## Risks + recovery
 
-Keep the full list for project link targets. The scans exclude exact installed file names. Older install records identify only installed skills, so the new scans keep all other files in scope until setup writes the file list.
+Keep the full list for project link targets and for flags that a project doc names after a branch removes a use. The scans exclude exact installed file names. Older install records identify only installed skills, so the new scans keep all other files in scope until setup writes the file list.
 
 ## ux_reference
 
@@ -63,6 +63,8 @@ Retro: The existing tests missed reads of installed files. The regression cases 
 The second review found that the shortcut still hid custom hook files and missed installed Claude rules. The installer now records exact files. Regression tests cover custom hooks, same-name Codex skills, CLI flag references, and environment scans. Six cases failed before the correction. All nine passed after it, and a broader run passed 192 focused tests. The Writing Great Skills Reader's two clarity findings were addressed.
 
 The default hook measurements compared `b9fca5b43` and `3f38946d`. Stop went from 934,934 calls to 912,101 and opened 277 fewer files. Pre-push went from 34,165,459 calls to 33,356,676 and opened 885 fewer files. Every entry passed both count and CPU checks. Session did not start the network-dependent updater. The subsequent rebase brought in #1343's benchmark and cache changes.
+
+The follow-up review found that removing a workflow's use of `--no-merge` falsely flagged a project doc while installed code still defined the flag. The regression reproduced that finding. The doc check now consults the remaining listed source and config files when a project doc names an apparently removed flag. Both regression cases passed, including the refusal for a flag absent from all listed files. The focused documentation suite passed all 40 tests.
 
 Delivery target: Merge
 Delivery: Pending — push and CI review before merge into develop.
