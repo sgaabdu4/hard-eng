@@ -1,6 +1,7 @@
 """A capture goes stale when a pin of the browser engine moves, and stays current when any other pin or part of the tool setup changes."""
 
 import json
+import threading
 from pathlib import Path
 
 import capture_fresh
@@ -8,7 +9,34 @@ import pytest
 import tool_setup
 import ui_measure
 from conftest import commit
-from test_capture_freshness import after_problem, change, ui_repo, write_capture
+from test_capture_freshness import (
+    after_problem,
+    capture_threads,
+    change,
+    ui_repo,
+    write_capture,
+)
+
+
+def test_capture_thread_check_detects_a_thread_that_replaces_another() -> None:
+    retire = threading.Event()
+    finish = threading.Event()
+    before = threading.Thread(target=retire.wait, name="capture-worker")
+    after = threading.Thread(target=finish.wait, name="capture-worker")
+    before.start()
+    try:
+        seen = capture_threads()
+        retire.set()
+        before.join(timeout=5)
+        assert not before.is_alive()
+        after.start()
+        assert capture_threads(seen) == {after}
+    finally:
+        retire.set()
+        finish.set()
+        before.join(timeout=5)
+        if after.ident is not None:
+            after.join(timeout=5)
 
 
 def captured(tmp_path: Path) -> Path:
