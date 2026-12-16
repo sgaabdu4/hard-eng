@@ -458,10 +458,11 @@ def format_only(root: Path, point: str, names: list[str]) -> set[str]:
 
 
 def blob_texts(root: Path, point: str, names: list[str]) -> dict[str, bytes]:
+    request = "".join(f"{point}:{name}\n" for name in names).encode()
     output = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
-        input="".join(f"{point}:{name}\n" for name in names).encode(),
+        input=request,
         capture_output=True,
         check=True,
         timeout=30,

@@ -483,7 +483,9 @@ def local_ui_proof_problem(
     shown = [name for name in visible if name not in formatted]
     if not shown:
         return None
-    return needs_problem(root, base, (head, branch, patterns, changed, shown, candidates))
+    return needs_problem(
+        root, base, (head, branch, patterns, changed, shown, candidates)
+    )
 
 
 def validate_local_ui_proof(
