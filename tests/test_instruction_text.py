@@ -15,7 +15,6 @@ from project_files import (
     gate_input_names,
     instruction_name,
     keeping,
-    official_inventory_pin,
 )
 from source_pins import pin
 from whole_project import unnamed_markdown
@@ -196,7 +195,15 @@ def test_official_copy_checks_follow_the_pin(
     if state != "missing-record":
         digest = sha256(pinned.encode()).hexdigest()
         source["files"] = {"css/grid.md": f"sha256:{digest}"}
-        source["inventory_pin"] = official_inventory_pin(source)
+        inventory_pins = {
+            "missing-repo": "sha256:3b7e36e4132264e5e28df05f03de5180e98ef8663fd8982b29ab7e8c70b8730c",
+            "missing-path": "sha256:eb82a90932fb6f6ed8bfea623892ce661c53ad7c48fbd6b8463042f04719f2ec",
+            "missing-commit": "sha256:5911995f703dfa3a9f7237aba90dbe0c690cbed151319161b2d122fcffe1cfd4",
+        }
+        source["inventory_pin"] = inventory_pins.get(
+            state,
+            "sha256:dd0b9a277fdb456672a36d4f1c4d14d7e66d3dd50e299df23b97cf6b15a90817",
+        )
     if state == "stale-drop":
         source["drop"] = ["css/grid.md"]
     (tmp_path / record).write_text(json.dumps(source))

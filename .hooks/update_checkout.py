@@ -24,10 +24,13 @@ class RemovedUpdateSubmodule(UpdateWorktreeBlocked):
         )
 
 
-def update_checkout(root: Path) -> tuple[Path | None, bool]:
+def update_checkout(
+    root: Path, registration: list[dict[str, str]] | None = None
+) -> tuple[Path | None, bool]:
     from ship_actions import worktrees
 
-    for index, fields in enumerate(worktrees(root)):
+    entries = worktrees(root) if registration is None else registration
+    for index, fields in enumerate(entries):
         if fields.get("branch") == f"refs/heads/{UPDATE_BRANCH}":
             folder = Path(fields["worktree"])
             if folder.is_dir() and registered_update_checkout(root, folder):
@@ -88,11 +91,17 @@ def refuse_running_checkout(root: Path, worktree: Path, primary: bool) -> None:
 def read_update_checkout(
     root: Path,
 ) -> tuple[Path | None, bool, UpdateWorktreeBlocked | None]:
+    from ship_actions import worktrees
+
+    registration = worktrees(root)
     try:
-        checkout, primary = update_checkout(root)
+        checkout, primary = update_checkout(root, registration)
     except UpdateWorktreeBlocked as error:
         return None, False, error
-    if checkout is None and (pending := pending_reattachment(root)) is not None:
+    if (
+        checkout is None
+        and (pending := pending_reattachment(root, registration)) is not None
+    ):
         raise UpdateWorktreeBlocked(reattachment_step(pending))
     return checkout, primary, None
 
@@ -356,9 +365,14 @@ def reattachment_step(worktree: Path) -> str:
     return f"Run `{attach}` to restore the update checkout."
 
 
-def pending_reattachment(root: Path) -> Path | None:
-    from ship_actions import worktrees
-
+def pending_reattachment(root: Path, registration: list[dict[str, str]]) -> Path | None:
+    detached = {
+        fields["worktree"]: fields["HEAD"]
+        for fields in registration
+        if "detached" in fields
+    }
+    if not detached:
+        return None
     action = query(None, root, "reflog", "show", "-1", "--format=%gs", UPDATE_REF) or ""
     if not action.startswith(RESTORED_UPDATE + " "):
         return None
@@ -366,14 +380,7 @@ def pending_reattachment(root: Path) -> Path | None:
         folder, commit = shlex.split(action.removeprefix(RESTORED_UPDATE + " "))
     except ValueError:
         return None
-    if any(
-        "detached" in entry
-        and entry.get("HEAD") == commit
-        and entry["worktree"] == folder
-        for entry in worktrees(root)
-    ):
-        return Path(folder)
-    return None
+    return Path(folder) if detached.get(folder) == commit else None
 
 
 def protect_restoration(worktree: Path, old: str, new: str) -> list[PinChanges]:
