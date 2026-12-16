@@ -35,7 +35,7 @@ from python_setup import leave_out_tests, require_import_contract, validate_pyre
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
 
 if TYPE_CHECKING:
-    from argparse import ArgumentParser, Namespace
+    from argparse import Namespace
 
 ROOT = Path(__file__).resolve().parents[1]
 FAILED_GATES: list[str] = []
@@ -914,13 +914,6 @@ def _direct(name: str, argv: list[str]) -> int:
     return command(ROOT, argv)
 
 
-def add_check_options(checks: "ArgumentParser") -> None:
-    ci_jobs.add_shard_option(ci_jobs.add_language_filters(checks))
-    checks.add_argument("--base", help="Git base; unknown impact runs all checks")
-    checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
-    ci_jobs.add_scope_options(checks)
-
-
 def main() -> int:
     import argparse
 
@@ -934,7 +927,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    add_check_options(commands.add_parser("check", help="Run applicable native checks"))
+    checks = commands.add_parser("check", help="Run applicable native checks")
+    ci_jobs.add_shard_option(ci_jobs.add_language_filters(checks))
+    checks.add_argument("--base", help="Git base; unknown impact runs all checks")
+    checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
+    ci_jobs.add_scope_options(checks)
     if sys.argv[1:2] != ["check"]:
         impacts = commands.add_parser(
             "impact",

@@ -1,6 +1,6 @@
 """HE-LIVING-DOCS: extract CLI flags, exported symbols and config keys removed by a branch diff and flag core docs that still name them."""
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
 from source_scan import JAVASCRIPT
@@ -511,26 +511,16 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     return sorted(found)
 
 
-def installed_check_flags() -> set[str]:
-    from argparse import ArgumentParser
-
-    from gate_runner import add_check_options
-
-    parser = ArgumentParser(add_help=False)
-    add_check_options(parser)
-    return set(_cli_flags(parser.format_help()))
-
-
 def removed_symbol_hits(
+    root: Path,
+    listed: list[str],
     texts: dict[str, str],
     docs: list[str],
     removed: dict[str, list[tuple[int, str]]],
     renames: dict[str, str] | None = None,
-    *,
-    installed: bool = False,
 ) -> list[str]:
     """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
-    from doc_checks import doc_lines, named_commands
+    from doc_checks import doc_lines
 
     flags, names, scoped = _extract_candidates(removed, renames)
     if not flags and not names and not scoped:
@@ -538,25 +528,26 @@ def removed_symbol_hits(
     gone_flags, gone_names = _filter_still_present(texts, flags, names, scoped)
     if not gone_flags and not gone_names:
         return []
-    hits: list[str] = []
-    check_flags: set[str] | None = None
-    for doc in docs:
-        for number, line in doc_lines(texts[doc]):
-            matches = _doc_matches(line, gone_flags, gone_names)
-            if (
-                installed
-                and gone_flags.intersection(matches)
-                and any(
-                    command == "hard-eng.py" and name == "check"
-                    for span in line.split("`")[1::2]
-                    for command, name in named_commands(span)
-                )
-            ):
-                if check_flags is None:
-                    check_flags = installed_check_flags()
-                matches = [item for item in matches if item not in check_flags]
-            for item in matches:
-                hits.append(
-                    f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
-                )
-    return hits
+    matches = [
+        (doc, number, item)
+        for doc in docs
+        for number, line in doc_lines(texts[doc])
+        for item in _doc_matches(line, gone_flags, gone_names)
+    ]
+    named_flags = gone_flags.intersection(item for _, _, item in matches)
+    present_flags: set[str] = set()
+    if named_flags:
+        from whole_project import text_files
+
+        unread = [
+            name for name in listed if name not in texts and _is_source_or_config(name)
+        ]
+        still_gone, _ = _filter_still_present(
+            text_files(root, unread), named_flags, set(), set()
+        )
+        present_flags = named_flags - still_gone
+    return [
+        f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
+        for doc, number, item in matches
+        if item not in present_flags
+    ]

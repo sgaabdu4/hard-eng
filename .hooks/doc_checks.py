@@ -440,13 +440,7 @@ def doc_hits(
     if removed and docs:
         from doc_symbols import removed_symbol_hits
 
-        symbol_hits = removed_symbol_hits(
-            texts,
-            docs,
-            removed,
-            renames,
-            installed=has_hard_eng and SOURCE_FILE in names,
-        )
+        symbol_hits = removed_symbol_hits(root, names, texts, docs, removed, renames)
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
