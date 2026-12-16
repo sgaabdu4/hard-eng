@@ -641,10 +641,16 @@ def repair_text(
 
 
 def failure_text(
-    tool: str, gate: Gate, path: Path, directory: Path, stale: list[Stale]
+    tool: str,
+    gate: Gate,
+    path: Path,
+    directory: Path,
+    stale: list[Stale],
+    failing: set[str],
 ) -> str:
-    """Each stale dependency with its target, then the steps that repair them: first the pins this branch added or moved, then those the merge base holds."""
+    """Each due dependency with its target, then the steps that repair them: first the pins this branch added or moved, then those the merge base holds; when no failing pin is on the merge base, every pin is repaired in this PR."""
     held = base_pins(tool, directory, stale)
+    held = held if held & failing else set()
     parts = [
         (part, on_base)
         for on_base in (False, True)
@@ -707,7 +713,9 @@ def validate_freshness(
     if stale:
         from dependency_bump import OUTDATED, repair_commands
 
-        message = OUTDATED + failure_text(tool, gate, path, directory, due)
+        message = OUTDATED + failure_text(
+            tool, gate, path, directory, due, {item[0] for item in stale}
+        )
         hint = BUMP_HINT if repair_commands(message) else ""
         raise ValueError(message + HOLD_HINT + hint)
     print(f"Every direct dependency is on its newest release {words[1]}")
