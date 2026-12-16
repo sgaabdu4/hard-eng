@@ -59,5 +59,5 @@ Real service: N/A — the implementation uses the existing native tool provision
 AI calls: N/A — the update and debt judge are deterministic.
 Retro: `tests/test_update_biome.py::test_an_update_migrates_and_formats_before_recording_biome_debt` covers the pin move, cleared debt and complete replay. `tests/test_update_biome.py::test_ci_records_the_same_biome_debt_when_its_scan_is_split` covers the record mismatch. `tests/test_update_biome.py::test_biome_update_formats_only_files_in_the_directory_gate` covers untouched vendor and generated files and an out-of-scope parse error. Keep exact variable rules out of the general regex when a string check suffices, and keep the list in the switch-off reference in step with gate validation. `tests/test_line_counts.py::test_installed_hooks_fit_the_project_file_limit` applies the installed project's file limit to the shipped hooks.
 
-Delivery target: PR
-Delivery: Pending — required remote proof.
+Delivery target: Merge
+Delivery: Pending — PR checks and merge on develop.
