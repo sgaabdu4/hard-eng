@@ -48,7 +48,7 @@ ALWAYS_LOADED = {
     ".agents/skills/research/SKILL.md": 3016,
     ".agents/skills/security-review/SKILL.md": 3144,
     ".agents/skills/supabase-backend/SKILL.md": 4104,
-    ".agents/skills/trello-coordinator/SKILL.md": 5057,
+    ".agents/skills/trello-coordinator/SKILL.md": 5061,
     ".agents/skills/visual-artifact/SKILL.md": 3518,
     ".agents/skills/writing-great-skills/SKILL.md": 2832,
 }
