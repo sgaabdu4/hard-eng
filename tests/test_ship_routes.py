@@ -939,8 +939,9 @@ def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
         )
 
 
+@pytest.mark.parametrize("first_push", [False, True])
 def test_pre_push_reviews_a_join_that_restores_a_complete_plan(
-    tmp_path: Path, completed_plan: str
+    tmp_path: Path, completed_plan: str, first_push: bool
 ) -> None:
     root = project(tmp_path, base="develop")
     plan = root / "PLAN.md"
@@ -960,7 +961,12 @@ def test_pre_push_reviews_a_join_that_restores_a_complete_plan(
     policy["base"] = "develop"
     with pytest.raises(ValueError, match="has no independent review"):
         push_text.enforce_push_challenge(
-            root, head, "refs/heads/join/main", policy, develop
+            root,
+            head,
+            "refs/heads/join/main",
+            policy,
+            develop,
+            first_push_tip=develop if first_push else None,
         )
 
 

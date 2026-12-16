@@ -692,8 +692,19 @@ def check_pushes(root: Path) -> int:
         if set(revision) == {"0"}:
             continue
         resolve_tip = partial(_cached_remote_base, root, policy["base"], remote_tips)
+        first_push_tip = (
+            remote_tips.get(policy["base"]) if set(fields[3]) == {"0"} else None
+        )
         try:
-            enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
+            enforce_push_challenge(
+                root,
+                revision,
+                fields[2],
+                policy,
+                base,
+                resolve_tip,
+                first_push_tip=first_push_tip,
+            )
         except ValueError as error:
             raise ValueError(with_look_problem(root, revision, base, error)) from error
         passed, earlier = spared(root, revision, base)

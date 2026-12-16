@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import challenge
 import challenge_host
@@ -81,13 +82,14 @@ def test_a_first_ordinary_push_reads_merge_bases_without_detailed_history(
     head = commit(root, "small edit")
     policy = default_policy()
     policy["base"] = "develop"
-    policy["pre_push_mutation_checks"] = False
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
-    monkeypatch.setattr(ship_actions, "pushed_policy", lambda *_: policy)
-    monkeypatch.setattr(ship_actions, "remote_base", lambda *_: point)
-    monkeypatch.setattr(ship_actions, "spared", lambda *_: (True, False))
-    monkeypatch.setattr(ship_actions, "base_leaves_checks_to_ci", lambda *_: True)
+    monkeypatch.setattr(ship_actions, "pushed_policy", Mock(return_value=policy))
+    monkeypatch.setattr(ship_actions, "remote_base", Mock(return_value=point))
+    monkeypatch.setattr(ship_actions, "spared", Mock(return_value=(True, False)))
+    monkeypatch.setattr(
+        ship_actions, "base_leaves_checks_to_ci", Mock(return_value=True)
+    )
     ref = "refs/heads/feature"
     monkeypatch.setattr(sys, "stdin", io.StringIO(f"{ref} {head} {ref} {'0' * 40}\n"))
     with counted_git() as starts:
@@ -109,21 +111,18 @@ def test_ordinary_push_stops_reading_plans_after_the_first_edited_complete_plan(
         plan.parent.mkdir(parents=True)
         plan.write_text(completed_plan)
     head = commit(root, "complete two plans")
-    run = subprocess.run
-    read = []
-
-    def track_plan_reads(command, **options):
-        if command[:2] == ["git", "cat-file"]:
-            requests = options.get("input", b"").decode().splitlines() or command[2:]
-            read.extend(
-                spec.partition(":")[2] for spec in requests if spec.endswith("/PLAN.md")
-            )
-        return run(command, **options)
-
-    monkeypatch.setattr(subprocess, "run", track_plan_reads)
+    run = Mock(wraps=subprocess.run)
+    monkeypatch.setattr(subprocess, "run", run)
     policy = default_policy()
     policy["base"] = "develop"
     push_text.enforce_push_challenge(root, head, "refs/heads/feature", policy, point)
+    read = [
+        spec.partition(":")[2]
+        for call in run.call_args_list
+        if (command := call.args[0])[:2] == ["git", "cat-file"]
+        for spec in call.kwargs.get("input", b"").decode().splitlines() or command[2:]
+        if spec.endswith("/PLAN.md")
+    ]
     assert read == ["features/first/PLAN.md"]
 
 
