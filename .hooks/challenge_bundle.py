@@ -675,6 +675,7 @@ def closing_bundle(
             "--no-ext-diff",
             "--no-textconv",
             "--no-renames",
+            "--no-color",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             SUBMODULES,
