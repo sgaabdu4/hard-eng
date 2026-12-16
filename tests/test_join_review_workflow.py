@@ -42,14 +42,19 @@ def test_loading_shipping_metadata_keeps_the_develop_call_budget() -> None:
     assert calls <= 9, calls
 
 
-def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def ordinary_push_branch(tmp_path: Path) -> tuple[Path, str]:
     root = project(tmp_path, base="develop")
     point = git(root, "rev-parse", "HEAD")
     git(root, "update-ref", "refs/remotes/origin/develop", point)
     git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
     git(root, "switch", "-qc", "feature")
+    return root, point
+
+
+def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, point = ordinary_push_branch(tmp_path)
     (root / "app.py").write_text("value = 2\n")
     head = commit(root, "small edit")
     git(root, "update-ref", "refs/remotes/origin/feature", head)
@@ -84,11 +89,7 @@ def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
 def test_a_first_ordinary_push_reads_merge_bases_without_detailed_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = project(tmp_path, base="develop")
-    point = git(root, "rev-parse", "HEAD")
-    git(root, "update-ref", "refs/remotes/origin/develop", point)
-    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
-    git(root, "switch", "-qc", "feature")
+    root, point = ordinary_push_branch(tmp_path)
     (root / "app.py").write_text("value = 2\n")
     head = commit(root, "small edit")
     policy = default_policy()
@@ -112,11 +113,7 @@ def test_a_first_ordinary_push_reads_merge_bases_without_detailed_history(
 def test_ordinary_push_stops_reading_plans_after_the_first_edited_complete_plan(
     tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = project(tmp_path, base="develop")
-    point = git(root, "rev-parse", "HEAD")
-    git(root, "update-ref", "refs/remotes/origin/develop", point)
-    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
-    git(root, "switch", "-qc", "feature")
+    root, point = ordinary_push_branch(tmp_path)
     for name in ("first", "second"):
         plan = root / "features" / name / "PLAN.md"
         plan.parent.mkdir(parents=True)
