@@ -1,11 +1,15 @@
 """Each rule has one registry definition that code, tests and docs reference by ID."""
 
-from pathlib import Path
+import json
+from pathlib import Path, PurePosixPath
 
 import pytest
-from conftest import SOURCE, init
+import requirement_registry
+from conftest import SOURCE, commit, init
 from requirement_registry import (
+    copied_requirements,
     registry_entries,
+    requirement_references,
     requirement_tests,
     validate_requirements,
 )
@@ -138,6 +142,79 @@ def test_installed_project_does_not_need_hard_eng_tests(
 ) -> None:
     files = {REGISTRY: COVERAGE + STYLE, "AGENTS.md": f"Coverage: {COVERAGE_ID}.\n"}
     validate_requirements(project(tmp_path, {**files, **installed}))
+
+
+@pytest.mark.parametrize("with_project_rule", [False, True])
+def test_installed_proof_checks_only_classify_project_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_project_rule: bool
+) -> None:
+    rule = f"{REQ}-PAY-LIMIT"
+    diagnostic = ".agents/skills/he/semgrep/coverage.yaml"
+    files = {
+        REGISTRY: COVERAGE,
+        diagnostic: f"message: {COVERAGE_ID}\n",
+    }
+    if with_project_rule:
+        files.update(
+            {
+                "docs/requirements.md": f"## {rule}\n\nPayments stop at the limit.\n\nProof: check\n",
+                "src/pay.py": f'raise ValueError("{COVERAGE_ID}, {rule}")\n',
+                "tests/test_pay.py": f'def test_payment_limit() -> None:\n    """{rule}: reject a payment over the limit."""\n',
+            }
+        )
+    root = project(tmp_path, files)
+    classify = requirement_registry._is_test
+    classified: list[str] = []
+
+    def record(path: PurePosixPath) -> bool:
+        classified.append(path.as_posix())
+        return classify(path)
+
+    monkeypatch.setattr(requirement_registry, "_is_test", record)
+    validate_requirements(root)
+    assert set(classified) == (
+        {"src/pay.py", "tests/test_pay.py"} if with_project_rule else set()
+    )
+    (root / diagnostic).write_text(f"message: {HE}-UNKNOWN-RULE\n")
+    with pytest.raises(
+        ValueError, match=f"{diagnostic}:1 names unknown {HE}-UNKNOWN-RULE"
+    ):
+        validate_requirements(root)
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
+def test_registry_scans_scope_installed_files(tmp_path: Path, installed: bool) -> None:
+    owned = {
+        ".hooks/installed.py",
+        ".agents/skills/bundled/notes.md",
+        ".claude/rules/model-roles.md",
+    }
+    project_paths = {
+        "notes.md",
+        "new.md",
+        ".agents/skills/local/notes.md",
+        ".claude/rules/local.md",
+        ".hooks/new.md",
+    }
+    paths = owned | project_paths
+    text = f"See {COVERAGE_ID}.\n\n{COVERAGE.splitlines()[2]}\n"
+    root = proven(tmp_path, **dict.fromkeys(paths - {".hooks/new.md", "new.md"}, text))
+    commit(root, "Add registry references")
+    if installed:
+        (root / ".hooks/hard-eng-source.json").write_text(
+            json.dumps({"skills": ["he", "bundled"], "files": sorted(owned)})
+        )
+    (root / ".hooks/new.md").write_text(text)
+    (root / "new.md").write_text(text)
+
+    expected = project_paths if installed else paths
+    references = {path for path, _, _ in requirement_references(root)}
+    assert references & paths == expected
+    assert set(copied_requirements(root, registry_entries(root)[0])) == {
+        f"{path} copies {COVERAGE_ID}; link the ID instead"
+        for path in expected
+        if path.endswith(".md")
+    }
 
 
 def test_project_rule_needs_its_own_test(tmp_path: Path) -> None:

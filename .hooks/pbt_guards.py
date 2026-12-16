@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
 from generated_marks import GENERATED_KEYS, generated_sources, hidden_by_exact_marks
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, UNOWNED
 from source_scan import (
     JAVASCRIPT,
     NOT_LINE_BREAK,
@@ -23,8 +23,6 @@ from source_scan import (
     newline_offsets,
     without_literals,
 )
-
-UNOWNED = (".hooks/", ".agents/", ".claude/")
 
 PBT_FAST_WORDS = (
     ("max_examples", "stateful_step_count", "phases", "suppress_health_check")

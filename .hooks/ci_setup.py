@@ -4,9 +4,7 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import forge
@@ -26,7 +24,9 @@ from gate_config import GateConfig, Group, json_file
 from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
+from update_gates import base_plan
 
+GATES_FILE = "hard-eng.gates.json"
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
 BUN_X_MISE_LAUNCHER = re.compile(r"bun x \S+ mise")
 BASE_ARGUMENT = re.compile(r"--base(?:\s|=)\S+")
@@ -674,7 +674,12 @@ def setup_installed(
 
 
 def setup_written(
-    root: Path, base: str, names: set[str], sources: tuple[Path, Path]
+    root: Path,
+    base: str,
+    names: set[str],
+    sources: tuple[Path, Path],
+    *,
+    formatter: bool = False,
 ) -> set[str]:
     """The changed paths the release's setup writes exactly when it updates the base tree."""
     from hook_chain import matches_planned, tracked_hooks_path
@@ -683,43 +688,30 @@ def setup_written(
 
     hooks = tracked_hooks_path(root, base, names)
     key = ("base_plan", str(root), base, *map(str, sources), hooks or "")
-    planned = keep("references", key, lambda: base_plan(root, base, sources, hooks))
-    return {
-        name
-        for name in names
-        if name in planned
-        and contained(root, root / name)
-        and matches_planned(root / name, planned[name])
-    }
+    planned, staged = keep(
+        "references", key, lambda: base_plan(root, base, sources, hooks)
+    )
+    formatted = set(staged) if formatter else set()
+    if formatted:
+        from update_runner import tree_entries
 
-
-def base_plan(
-    root: Path, base: str, sources: tuple[Path, Path], hooks_path: str | None = None
-) -> dict[str, str | None]:
-    """What the release's setup writes when it updates the tree of the base commit."""
-    from hook_chain import hooks_path_env, own_hooks_env
-    from update import update_plan
-
-    with tempfile.TemporaryDirectory(prefix="hard-eng-workflow-check-") as temporary:
-        tree = Path(temporary) / "base"
-        git = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
-        subprocess.run(
-            [*git, "add", "--quiet", "--detach", str(tree), base],
-            cwd=root,
-            stdout=sys.stderr,
-            check=True,
-            timeout=120,
+        head = tree_entries(
+            root,
+            ["git", "--literal-pathspecs", "ls-tree", "-r", "HEAD"],
+            2,
+            sorted(formatted),
         )
-        try:
-            env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
-            return update_plan(tree, *sources, env, replace=True, chained=True)[0]
-        finally:
-            subprocess.run(
-                [*git, "remove", "--force", str(tree)],
-                cwd=root,
-                check=False,
-                timeout=60,
+        if not formatted <= names or head != staged:
+            raise ValueError(
+                "the committed Biome output differs from the verified setup plan"
             )
+    return formatted | {
+        n
+        for n in names - formatted
+        if n in planned
+        and contained(root, root / n)
+        and matches_planned(root / n, planned[n])
+    }
 
 
 def migrate_project_workflows(
@@ -930,10 +922,10 @@ def add_workflow_checks(config: GateConfig) -> None:
         )
 
 
-def require_ci_base(base: str | None, root: Path) -> None:
+def require_ci_base(base: str | None, root: Path, *, ci_gates: bool = False) -> None:
     if forge.is_gitlab_only():
-        return gitlab_ci.require_gitlab_ci_base(base, root)
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+        gitlab_ci.require_gitlab_ci_base(base, root)
+    elif os.environ.get("GITHUB_ACTIONS") == "true":
         gitlab_ci.require_ci_checkout(
             root,
             "GITHUB_SHA",
@@ -941,17 +933,20 @@ def require_ci_base(base: str | None, root: Path) -> None:
             "GITHUB_REPOSITORY",
             "remove `ref:` from the checkout step and any step that moves HEAD before the check",
         )
-    if (
-        os.environ.get("GITHUB_ACTIONS") == "true"
-        and os.environ.get("GITHUB_EVENT_NAME")
-        in {"push", "pull_request", "pull_request_target"}
-        and (base is None or not base.strip())
-    ):
-        raise ValueError(
-            "GitHub push/PR checks require --base with the comparison commit; "
-            "pass github.event.pull_request.base.sha || github.event.before. "
-            "Manual full checks may omit --base."
-        )
+        event = os.environ.get("GITHUB_EVENT_NAME")
+        needs_base = event in {"push", "pull_request", "pull_request_target"}
+        if needs_base and not (base or "").strip():
+            raise ValueError(
+                "GitHub push/PR checks require --base with the comparison commit; "
+                "pass github.event.pull_request.base.sha || github.event.before. "
+                "Manual full checks may omit --base."
+            )
+    else:
+        return
+    if ci_gates:
+        from debt_update import enable_send_limits
+
+        enable_send_limits(root)
 
 
 def push_base(root: Path, base: str | None) -> str | None:
@@ -964,9 +959,6 @@ def push_base(root: Path, base: str | None) -> str | None:
     ):
         return base
     return gitlab_ci.resolve_push_base(root, base)
-
-
-GATES_FILE = "hard-eng.gates.json"
 
 
 def configure_github_ci(

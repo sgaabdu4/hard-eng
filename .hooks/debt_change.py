@@ -178,14 +178,15 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
         return None
     from forge import release_branch
     from plans import _git_output
-    from ship_record import _joins_other_base, _remote_tip, _unedited
+    from ship_record import _joins_other_base, _merge_tree, _remote_tip, tree_of
 
     parents = _head_parents(root)
     if len(parents) != 2:
         return None
-    ref = f"{base}^{{commit}}"
     try:
-        base_sha = _git_output(root, "rev-parse", "--verify", ref).strip()
+        base_sha = _git_output(
+            root, "rev-parse", "--verify", f"{base}^{{commit}}"
+        ).strip()
     except subprocess.CalledProcessError:
         return None
     if parents[0] != base_sha:
@@ -195,16 +196,15 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
     if tip is None or not _joins_other_base(root, "HEAD", base, default, tip):
         return None
     try:
-        line = set(
-            _git_output(
-                root, "rev-list", "--first-parent", f"{base_sha}..{tip}"
-            ).split()
-        )
+        line = _git_output(root, "rev-list", "--first-parent", f"{base_sha}..{tip}")
     except subprocess.CalledProcessError:
         return None
-    if parents[1] not in line or not _unedited(root, "HEAD", parents[0], parents[1]):
-        return None
-    return parents[1]
+    merged = _merge_tree(root, parents) if parents[1] in line.split() else None
+    if merged is not None:
+        tree, conflicted, _ = merged
+        if not conflicted and tree == tree_of(root, "HEAD"):
+            return parents[1]
+    return None
 
 
 def join_target(root: Path, base: str | None) -> str | None:
@@ -695,9 +695,9 @@ def committed_names(root: Path, base: str) -> set[str]:
 
     def read() -> set[str]:
         diff = _git_output(
-            root, "diff", "--name-only", "--no-renames", base, "HEAD", "--"
+            root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"
         )
-        return set(diff.splitlines()) - {DEBT_FILE}
+        return set(diff.split("\0")) - {"", DEBT_FILE}
 
     return keep("references", ("committed_names", str(root), base), read)
 

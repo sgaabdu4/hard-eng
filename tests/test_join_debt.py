@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
+import challenge
 import debt
 import debt_change
 import debt_update
@@ -182,7 +183,7 @@ def test_sync_join_into_base_without_debt_file_keeps_schedules_and_drops_fixed_l
         == 0
     )
     assert ship_record.is_join(project, JoinPull(head), "main")
-    assert ship_record.joins_cleanly(project, head, develop) is (fixed == "none")
+    assert challenge.checked_review(project, head, point=develop) is None
 
 
 def step_branch_prs(
@@ -486,9 +487,11 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
     assert debt.judge(project, GROUP, LINT, True, lint_out) is False
     assert rule_blocks(project, "origin/develop") == []
     assert ship_record.is_join(project, JoinPull(head), "main")
-    assert ship_record.joins_cleanly(project, head, develop) is (
-        scenario == "main-reset-equal-total"
-    )
+    if merged.returncode:
+        with pytest.raises(ValueError, match="has no independent review"):
+            challenge.checked_review(project, head, point=develop)
+    else:
+        assert challenge.checked_review(project, head, point=develop) is None
 
     if scenario in ("independent-same", "independent-shrunk"):
         cap = 12 if scenario == "independent-shrunk" else 13
@@ -672,12 +675,13 @@ def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
         )
 
     (project / debt.DEBT_FILE).write_text(kept)
-    (project / "develop.txt").write_text("hand edited merge\n")
-    git(project, "add", "develop.txt", debt.DEBT_FILE)
+    (project / "src/hand_edit.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    git(project, "add", "src/hand_edit.py", debt.DEBT_FILE)
     git(project, "commit", "-q", "--amend", "--no-edit")
-    assert not ship_record.joins_cleanly(
-        project, git(project, "rev-parse", "HEAD"), develop
-    )
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(
+            project, git(project, "rev-parse", "HEAD"), point=develop
+        )
 
     synthetic_ci_merge(project, develop, main)
     with mock.patch.dict(os.environ, ci_env(tmp_path, "github"), clear=False):
@@ -782,8 +786,11 @@ def test_join_preserves_foreign_waiting_mark_on_direct_pr(
         debt.require_shrink(project, "origin/develop", full=True)
     with pytest.raises(ValueError, match="waits for a PR into main"):
         debt_update.judge_update(project, "origin/develop", ([], []), (set(), {}))
-    assert not ship_record.joins_cleanly(
-        project, git(project, "rev-parse", "HEAD"), develop
+    assert (
+        challenge.checked_review(
+            project, git(project, "rev-parse", "HEAD"), point=develop
+        )
+        is None
     )
 
     git(project, "switch", "-qc", "develop-marked", develop)
@@ -808,7 +815,6 @@ def test_landed_push_distinguishes_direct_join_retries_from_feature_merges(
     develop, main = setup_join_repo(project, develop_todos=8)
     synthetic_ci_merge(project, develop, main)
     landed_join = git(project, "rev-parse", "HEAD")
-
     git(project, "switch", "-q", "main")
     (project / "hotfix2.py").write_text("hotfix = 2\n")
     update_origin(project, "main", commit(project, "main moves ahead after join"))
@@ -816,7 +822,9 @@ def test_landed_push_distinguishes_direct_join_retries_from_feature_merges(
     with mock.patch.dict(
         os.environ, ci_env(tmp_path, "github", push=True), clear=False
     ):
-        debt.require_shrink(project, develop, full=True)
+        with mock.patch("builtins.__import__", wraps=__import__) as seen:
+            debt.require_shrink(project, develop, full=True)
+        assert all(call.args[0] != "challenge_tree" for call in seen.call_args_list)
         assert debt.judge(project, GROUP, LINT, True, ONE_LINT) is False
         assert rule_blocks(project, develop) == []
 

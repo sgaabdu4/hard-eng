@@ -71,13 +71,14 @@ def verified_update_files(
     from local_edits import setup_may_write
     from source_trees import tell_unproven
     from update import maybe_installed, update_since, update_wrote
+    from update_gates import formatter_pin_changed
 
     resolved = found if found is not None else update_since(root, base)
     if not names or resolved is None:
         return None
     own = {n for n in names if not (maybe_installed(n) or setup_may_write(n))}
     cleaned = deleted_path_edits(root, base, own, names) if own else set()
-    if own - cleaned:
+    if own - cleaned and not formatter_pin_changed(root, base, names):
         return None
     rest = names - cleaned
     try:

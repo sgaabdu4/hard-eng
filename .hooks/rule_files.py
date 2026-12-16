@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 from urllib.parse import unquote
 
-from comments import UNOWNED
+from project_files import UNOWNED
 from whole_project import linked_folder_files
 
 RULE_FILE_NAMES = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md")
@@ -211,7 +211,7 @@ def size_hits(name: str, rule: Rule, sizes: dict[str, int]) -> list[str]:
 
 
 def is_rule_file(name: str) -> bool:
-    return PurePosixPath(name).name in RULE_FILE_NAMES and not name.startswith(UNOWNED)
+    return not name.startswith(UNOWNED) and PurePosixPath(name).name in RULE_FILE_NAMES
 
 
 def folder_link_hits(root: Path, names: list[str]) -> list[str]:
@@ -229,7 +229,7 @@ def folder_link_hits(root: Path, names: list[str]) -> list[str]:
 
 
 def is_linked(root: Path, name: str) -> bool:
-    return (root / name).is_symlink() and not name.startswith(UNOWNED)
+    return not name.startswith(UNOWNED) and (root / name).is_symlink()
 
 
 def rule_file_hits(root: Path, names: list[str]) -> list[str]:
@@ -526,7 +526,6 @@ def long_reference_hits(
     added: dict[str, list[tuple[int, str]]] | None,
     removed: dict[str, list[tuple[int, str]]] | None,
     names: list[str],
-    installed_names: set[str],
 ) -> list[str]:
     """Full-check ratchet: the count of prose lines over 600 characters in a changed non-installed skill reference never grows."""
     if not changed or added is None:
@@ -539,13 +538,8 @@ def long_reference_hits(
     ]
     if not candidates:
         return []
-    installed = tuple(
-        f".agents/skills/{skill}/" for skill in installed_names if "/" not in skill
-    )
     hits: list[str] = []
     for name in candidates:
-        if name.startswith(installed):
-            continue
         new_long = [
             (number, line)
             for number, line in prose_lines(texts[name])

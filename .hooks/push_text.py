@@ -200,7 +200,7 @@ def branch_point(
     return None
 
 
-def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
+def _has_clean_challenge(root: Path, revision: str, cover: str) -> bool:
     from challenge import store
 
     path = store(root, revision).with_suffix(".json")
@@ -212,27 +212,171 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
         return False
     return (
         isinstance(record, dict)
+        and record.get("revision") == revision
         and record.get("outcome") == "clean"
-        and record.get("covers") == point
         and isinstance(record.get("reviewer"), str)
+        and record.get("covers") == cover
     )
+
+
+def _first_push_is_ordinary(root: Path, revision: str, point: str, tip: str) -> bool:
+    """A known shipping merge base that is also the sole base with the default tip rules out a join."""
+    from challenge import git_text
+
+    if "GITHUB_EVENT_PATH" in os.environ or "CI_DEFAULT_BRANCH" in os.environ:
+        return False
+    try:
+        combined = git_text(root, "merge-base", "--all", revision, tip, "origin/HEAD")
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    return combined == point
+
+
+def _push_branch(
+    root: Path,
+    revision: str,
+    base: str,
+    resolve_base_tip: "Callable[[], str | None] | None",
+    first_push: tuple[str, str] | None,
+) -> tuple[str | None, bool]:
+    from challenge import git_text
+
+    if first_push and _first_push_is_ordinary(root, revision, *first_push):
+        point = first_push[0]
+        return (None if point == revision else point), False
+    for reference in (f"origin/{base}", base):
+        try:
+            history = git_text(
+                root,
+                "log",
+                "--boundary",
+                "--left-right",
+                "--format=%m%H %P%x00%D",
+                "--decorate=full",
+                "--decorate-refs=refs/remotes/origin/*",
+                f"--decorate-refs=refs/heads/{base}",
+                "--no-notes",
+                "--no-show-signature",
+                f"{revision}...{reference}",
+            )
+        except (subprocess.CalledProcessError, OSError):
+            continue
+        history = "\n" + history + "\n"
+        if "\n<" not in history:
+            return None, False
+        if point := _boundary_point(history, reference):
+            return point, _may_join(history, root, revision)
+        break
+    return branch_point(root, revision, base, resolve_base_tip), True
+
+
+def _boundary_point(history: str, reference: str) -> str | None:
+    previous, marker, last = history.rpartition("\n-")
+    if marker and "\n-" not in previous:
+        return last.partition(" ")[0]
+    rows = history.splitlines()
+    boundary = [line for line in rows if line.startswith("-")]
+    ref = (
+        "refs/remotes/" if reference.startswith("origin/") else "refs/heads/"
+    ) + reference
+    for line in boundary:
+        commit, _, refs = line.partition("\0")
+        if ref in refs.split(", "):
+            return commit[1:].partition(" ")[0]
+    boundary_commits = {line[1:].partition(" ")[0] for line in boundary}
+    for side in ("<", ">"):
+        common = boundary_commits.intersection(
+            parent
+            for line in rows
+            if line.startswith(side)
+            for parent in line.partition("\0")[0].split()[1:]
+        )
+        if len(common) == 1:
+            return next(iter(common))
+    return None
+
+
+def _default_outside_push(history: str) -> bool:
+    before, symbol, after = history.rpartition("refs/remotes/origin/HEAD")
+    return (
+        bool(symbol)
+        and before.endswith(("\0", ", "))
+        and after.startswith(("\n", ", "))
+        and not before.startswith("<", before.rfind("\n") + 1)
+        and "GITHUB_EVENT_PATH" not in os.environ
+        and "CI_DEFAULT_BRANCH" not in os.environ
+    )
+
+
+def _may_join(history: str, root: Path, revision: str) -> bool:
+    if _default_outside_push(history):
+        return False
+    left = [part.partition("\n")[0].split("\0", 1) for part in history.split("\n<")[1:]]
+    if not any("refs/remotes/origin/" in refs for _, refs in left):
+        return False
+    from forge import release_branch
+
+    default = f"refs/remotes/origin/{release_branch(root)}"
+    graph: dict[str, list[str]] = {}
+    tip = ""
+    for commit, refs in left:
+        head, *parents = commit.split()
+        graph[head] = parents
+        if default in refs.split(", "):
+            tip = head
+    if not tip or tip == revision:
+        return bool(tip)
+    return _inherits_all_work(tip, graph)
+
+
+def _inherits_all_work(tip: str, graph: dict[str, list[str]]) -> bool:
+    stack = [tip]
+    seen: set[str] = set()
+    while stack:
+        commit = stack.pop()
+        if commit not in seen:
+            seen.add(commit)
+            stack.extend(graph.get(commit, ()))
+    return all(len(parents) >= 2 or commit in seen for commit, parents in graph.items())
 
 
 def _edited_complete_plan(
     root: Path,
     point: str,
-    revision: str,
-    kind: str,
+    after: str | None,
+    kind: str | None,
     name: str,
     deleted_blobs: "Sequence[str]",
 ) -> bool:
-    from plan_texts import _blob_text, _is_unedited_plan
+    from plan_texts import _is_unedited_plan
     from plans import plan_status
 
-    after = _blob_text(root, revision, name)
     if after is None or plan_status(after) != "Complete":
         return False
-    return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
+    return kind is None or not _is_unedited_plan(
+        root, point, kind, name, after, deleted_blobs
+    )
+
+
+def _complete_push_plan(
+    root: Path, span: tuple[str, str], status: list[str], conflicts: tuple[str, ...]
+) -> bool:
+    from plan_texts import _blob_text, _deleted_plan_blobs, _plan_diff_entries
+    from plans import is_plan_path
+
+    point, revision = span
+    changed, deleted = _plan_diff_entries(status)
+    if not changed and not conflicts:
+        return False
+    candidates: dict[str, str | None] = {name: kind for kind, name in changed}
+    candidates.update((name, None) for name in conflicts if is_plan_path(Path(name)))
+    deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
+    return any(
+        _edited_complete_plan(
+            root, point, _blob_text(root, revision, name), kind, name, deleted_blobs
+        )
+        for name, kind in candidates.items()
+    )
 
 
 def enforce_push_challenge(
@@ -242,6 +386,8 @@ def enforce_push_challenge(
     policy: "ShippingPolicy",
     base: str | None,
     resolve_base_tip: "Callable[[], str | None] | None" = None,
+    *,
+    first_push_tip: str | None = None,
 ) -> None:
     """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
     if (
@@ -253,24 +399,33 @@ def enforce_push_challenge(
     ):
         return
     from challenge import checked_review
-    from change_size import _committed_change, size_verdict
-    from plan_texts import _deleted_plan_blobs, _plan_diff_entries
+    from change_size import _committed_change
 
-    point = branch_point(root, revision, policy["base"], resolve_base_tip)
-    if point is None or _has_clean_challenge(root, revision, point):
+    first_push = (base, first_push_tip) if first_push_tip else None
+    point, has_merge = _push_branch(
+        root, revision, policy["base"], resolve_base_tip, first_push
+    )
+    if point is None:
         return
-    status, counts = _committed_change(root, point, revision)
-    changed_plans, deleted_plans = _plan_diff_entries(status)
-    deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
-    if not changed_plans or not any(
-        _edited_complete_plan(root, point, revision, kind, name, deleted_blobs)
-        for kind, name in changed_plans
-    ):
+    cover = comparison = point
+    conflicts: tuple[str, ...] = ()
+    if has_merge:
+        from challenge_tree import conflict_paths, review_cover, review_tree
+
+        cover = review_cover(root, revision, point) or point
+        comparison = review_tree(cover) or point
+        conflicts = conflict_paths(cover)
+    if _has_clean_challenge(root, revision, cover):
         return
-    verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
-    if verdict[0]:
+    if cover != point:
+        from challenge_tree import join_diff
+
+        status, counts = join_diff(root, comparison, revision, cover)
+    else:
+        status, counts = _committed_change(root, comparison, revision)
+    if not _complete_push_plan(root, (comparison, revision), status, conflicts):
         return
-    checked_review(root, revision, point=point, verdict=verdict)
+    checked_review(root, revision, point=point, cover=cover, diff=(status, counts))
 
 
 def runner_text(checkout: Path) -> str:
@@ -385,12 +540,14 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
         counted[0] = change_size.branch_commits(root, target or base)
 
     worker = Thread(target=count_commits)
-    worker.start()
     with keeping("references", "listings", "records"):
-        budget = gate_budget(root)
-        judged = push_text_checks(root, base)
-        scanned = commit_secret_scan(root, base, budget)
-    worker.join()
+        worker.start()
+        try:
+            budget = gate_budget(root)
+            judged = push_text_checks(root, base)
+            scanned = commit_secret_scan(root, base, budget)
+        finally:
+            worker.join()
     count = counted[0]
     refusal = None if count is None else change_size.commits_problem(count)
     if refusal:

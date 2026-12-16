@@ -146,6 +146,7 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
+UNOWNED = (".hooks/", ".agents/", ".claude/")
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
@@ -211,36 +212,62 @@ def check_nightly_plan(
         check_nightly_repair(root, cfg, applicable, base, stage, changed)
 
 
+def installed_record(root: Path) -> dict[str, object] | None:
+    marker = root / SOURCE_FILE
+    return (json_record(marker) or {}) if marker.is_file() else None
+
+
+def installed_skill_folders(record: dict[str, object]) -> tuple[str, ...]:
+    names = record.get("skills")
+    if isinstance(names, list):
+        return tuple(
+            sorted(
+                f".agents/skills/{name}/"
+                for name in names
+                if isinstance(name, str) and "/" not in name
+            )
+        )
+    return ()
+
+
 def installed_paths(root: Path) -> list[str]:
     """Folders Hard Eng installed at the repository root, as its install record lists them; an older record lists no skills."""
-    marker = root / SOURCE_FILE
-    if not marker.is_file():
+    if (record := installed_record(root)) is None:
         return []
-    try:
-        record: object = json.loads(marker.read_text())
-    except (OSError, ValueError):
-        record = None
-    skills = record.get("skills") if isinstance(record, dict) else None
-    names: list[object] = skills if isinstance(skills, list) else []
+    return [".hooks/", *installed_skill_folders(record)]
+
+
+def scan_exclusions(
+    root: Path, *, legacy_hooks: bool = False
+) -> tuple[set[str], tuple[str, ...]]:
+    if (record := installed_record(root)) is None:
+        return set(), ()
+    files = record.get("files")
+    if isinstance(files, list):
+        return {
+            SOURCE_FILE,
+            *(
+                name
+                for name in files
+                if isinstance(name, str) and name.startswith(UNOWNED)
+            ),
+        }, ()
+    skills = installed_skill_folders(record)
+    return {SOURCE_FILE}, (".hooks/", *skills) if legacy_hooks else skills
+
+
+def project_names(
+    root: Path, names: list[str], *, legacy_hooks: bool = True
+) -> list[str]:
+    files, folders = scan_exclusions(root, legacy_hooks=legacy_hooks)
+    if not files and not folders:
+        return names
     return [
-        ".hooks/",
-        *(
-            f".agents/skills/{name}/"
-            for name in names
-            if isinstance(name, str) and "/" not in name
-        ),
+        name for name in names if name not in files and not name.startswith(folders)
     ]
 
 
-def project_names(root: Path, names: list[str]) -> list[str]:
-    """An install's listing leaves out its installed folders; Hard Eng's own tree has no install record."""
-    installed = tuple(installed_paths(root))
-    if not installed:
-        return names
-    return [name for name in names if not name.startswith(installed)]
-
-
-def unofficial_names(root: Path, names: list[str]) -> list[str]:
+def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
     kept: list[str] = []
     start = 0
     end = len(names)
@@ -263,7 +290,18 @@ def unofficial_names(root: Path, names: list[str]) -> list[str]:
             high += 1
         kept += names[start:low]
         start = high
-    return kept + names[start:]
+    kept += names[start:]
+    if not starting:
+        return kept
+    return [
+        name
+        for name in kept
+        if not name.endswith((".md", ".yaml", ".yml"))
+        or name.startswith(".github/workflows/")
+        or (filename := name.rpartition("/")[2]) in PACKAGE_MANIFESTS
+        or filename == "Chart.yaml"
+        or "." not in filename.lstrip(".")
+    ]
 
 
 def is_gitlab_ci() -> bool:
@@ -331,15 +369,7 @@ def json_record(path: Path) -> dict[str, object] | None:
 
 def kept_text(path: Path) -> str:
     """Read a UTF-8 file once while `records` is open."""
-    if "records" not in KEPT:
-        return path.read_text()
-    store = KEPT["records"]
-    key = ("text", str(path))
-    if key in store and isinstance(text := store[key], str):
-        return text
-    text = path.read_text()
-    store[key] = text
-    return text
+    return keep("records", ("text", str(path)), path.read_text)
 
 
 def tell_once(text: str) -> None:

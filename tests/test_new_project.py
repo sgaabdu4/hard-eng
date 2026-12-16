@@ -1,18 +1,31 @@
 """`setup.sh --new STACK`: official scaffold, Hard Eng starter files, exact pins, one commit."""
 
 import json
+import os
 import shutil
 import subprocess
+import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import doc_checks
 import pytest
 from conftest import git
+from tool_setup import RELEASE_AGE_SECONDS
 
 import new_project
 
-UPGRADE = ["bun", "update", "--latest", "--exact", "--minimum-release-age=172800"]
+FIXTURE_BUN = "/fixture/bin/bun"
+UPGRADE = [FIXTURE_BUN, "update", "--latest", "--exact"]
+WEB_SCAFFOLD_FILES = {
+    "vite": {"package.json": "{}", ".oxlintrc.json": ""},
+    "nextjs": {"package.json": "{}"},
+    "opennext": {"package.json": "{}", "eslint.config.mjs": ""},
+}
+
+
+def fixture_bun_launcher(_root: Path) -> tuple[str, str]:
+    return FIXTURE_BUN, "1.4.3"
 
 
 def test_new_project_refuses_a_repository_that_holds_files(tmp_path: Path) -> None:
@@ -58,17 +71,21 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
         "devDependencies": {"oxlint": "^1.81.0", "vite": "^8.3.0"},
     }
     ran: list[list[str]] = []
+    (tmp_path / ".gitignore").write_text("bunfig.toml\n")
 
-    def run(root: Path, command: list[str]) -> None:
+    def run(
+        root: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS["vite"]:
-            (root / "package.json").write_text(json.dumps(scaffold))
-            (root / ".oxlintrc.json").write_text("{}")
+        if len(command) > 1 and Path(command[1]).name == "create-vite":
+            (tmp_path / "package.json").write_text(json.dumps(scaffold))
+            (tmp_path / ".oxlintrc.json").write_text("{}")
         elif command[0] == "git":
             identity = ["-c", "user.name=Fixture", "-c", "user.email=f@example.test"]
             subprocess.run(["git", *identity, *command[1:]], cwd=root, check=True)
 
     monkeypatch.setattr(new_project, "run", run)
+    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
     new_project.create(tmp_path, "vite")
     manifest = json.loads((tmp_path / "package.json").read_text())
     assert "lint" not in manifest["scripts"]
@@ -80,7 +97,9 @@ def test_vite_starter_replaces_oxlint_and_pins_after_the_scaffold(
     assert manifest["devDependencies"]["fallow"] == "latest"
     assert not (tmp_path / ".oxlintrc.json").exists()
     assert (tmp_path / "tests/app.test.tsx").is_file()
-    assert ran[1] == UPGRADE
+    assert UPGRADE in ran
+    config = tomllib.loads(git(tmp_path, "show", "HEAD:bunfig.toml"))
+    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
     status = subprocess.run(
         ["git", "status", "--porcelain"],
         cwd=tmp_path,
@@ -116,26 +135,194 @@ def created(
     stack: str,
     files: dict[str, str],
     existing: Mapping[str, str | bytes] | None = None,
-    inside: Callable[[Path], None] | None = None,
+    inside: Callable[[Path, Mapping[str, str] | None], None] | None = None,
+    *,
+    launcher: Callable[[Path], tuple[str, str]] = fixture_bun_launcher,
+    before_install: Callable[[Path, list[str], Mapping[str, str] | None], None]
+    | None = None,
 ) -> list[list[str]]:
     """Create the stack with a fake scaffold that writes these files; the commands run."""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     for name, text in (existing or {}).items():
         (root / name).write_bytes(text if isinstance(text, bytes) else text.encode())
     ran: list[list[str]] = []
+    monkeypatch.setattr(new_project, "bun_launcher", launcher)
 
-    def run(target: Path, command: list[str]) -> None:
+    def run(
+        target: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
         ran.append(command)
-        if command == new_project.SCAFFOLDS[stack]:
-            if inside is not None:
-                inside(target)
-            for name, text in files.items():
-                (target / name).parent.mkdir(parents=True, exist_ok=True)
-                (target / name).write_text(text)
+        if before_install is not None and (
+            command[1:2] == ["install"] or command[1:] == UPGRADE[1:]
+        ):
+            before_install(target, command, env)
+        scaffold = new_project.WEB_SCAFFOLDS.get(stack)
+        workspace = target
+        if scaffold is None:
+            if command != new_project.SCAFFOLDS[stack]:
+                return
+        else:
+            name = scaffold[0].rsplit("@", 1)[0]
+            if len(command) < 2 or Path(command[1]).name != name:
+                return
+            workspace = Path(command[1]).parents[2]
+        assert target == root
+        if inside is not None:
+            inside(workspace, env)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
 
     monkeypatch.setattr(new_project, "run", run)
     new_project.create(root, stack)
     return ran
+
+
+@pytest.mark.parametrize("stack", WEB_SCAFFOLD_FILES)
+def test_web_scaffold_reads_the_release_age_before_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
+) -> None:
+    profile = tmp_path.parent / f"{tmp_path.name}-profile"
+    profile.mkdir()
+    global_config = profile / ".bunfig.toml"
+    original = "[install]\nminimumReleaseAge = 604800\n"
+    global_config.write_text(original)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(profile))
+    monkeypatch.setenv("npm_config_user_agent", "npm/11.0.0")
+    fake_bun = profile / "bun"
+    fake_bun.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    fake_bun.chmod(0o755)
+
+    def launcher(_root: Path) -> tuple[str, str]:
+        return str(fake_bun), "1.4.3"
+
+    def bootstrap(
+        target: Path, command: list[str], env: Mapping[str, str] | None
+    ) -> None:
+        assert target == tmp_path
+        assert env is None
+        config_path = target / "bunfig.toml"
+        assert command[0] == str(fake_bun)
+        if command[1:] != UPGRADE[1:]:
+            workspace = Path(command[2].removeprefix("--cwd="))
+            assert workspace != tmp_path and workspace.is_absolute()
+            config_path = workspace / "bunfig.toml"
+            assert command[3] == f"--config={config_path}"
+        config = tomllib.loads(config_path.read_text())
+        assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
+
+    def install(workspace: Path, env: Mapping[str, str] | None) -> None:
+        assert not (tmp_path / "bunfig.toml").exists()
+        config = workspace / "bunfig.toml"
+        assert tomllib.loads(config.read_text())["install"]["minimumReleaseAge"] == (
+            RELEASE_AGE_SECONDS
+        )
+        if stack == "nextjs":
+            assert env is None
+            return
+        assert env is not None
+        assert env["XDG_CONFIG_HOME"] == str(profile)
+        assert env["npm_config_user_agent"] == "bun/1.4.3"
+        if stack == "opennext":
+            for action in ("install", "add"):
+                started = subprocess.check_output(
+                    ["bun", action], cwd=tmp_path, env=dict(env), text=True
+                )
+                assert started.splitlines() == [action, f"--config={config}"]
+        else:
+            assert env["PATH"] == os.environ["PATH"]
+
+    ran = created(
+        tmp_path,
+        monkeypatch,
+        stack,
+        WEB_SCAFFOLD_FILES[stack],
+        inside=install,
+        launcher=launcher,
+        before_install=bootstrap,
+    )
+    assert ran[0][:2] == [str(fake_bun), "install"]
+    scaffold = ran[1]
+    if stack == "opennext":
+        assert Path(scaffold[0]).name == "bun"
+        assert scaffold[1:] == ["--version"]
+        scaffold = ran[2]
+    assert scaffold[0] == str(fake_bun)
+    assert scaffold[2] == "."
+    assert global_config.read_text() == original
+
+
+@pytest.mark.parametrize("reported", ["1.3.0", "1.4.0-canary.1", "1.4.0-1"])
+def test_bun_launcher_keeps_the_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
+) -> None:
+    tools, project = tmp_path / "tools", tmp_path / "project"
+    tools.mkdir()
+    project.mkdir()
+    target = tools / "tool-manager"
+    target.write_text(f'#!/bin/sh\nprintf "%s\\n" "{reported}"\n')
+    target.chmod(0o755)
+    launcher = tools / "bun"
+    launcher.symlink_to(target)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "../tools")
+
+    actual, version = new_project.bun_launcher(project)
+    assert Path(os.path.normpath(actual)) == launcher
+    assert version == reported
+
+
+def test_web_setup_reports_missing_bun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(
+        FileNotFoundError, match=r"Bun was not found on PATH.*Bun 1\.3\.0 or later"
+    ):
+        new_project.bun_launcher(tmp_path)
+
+
+@pytest.mark.parametrize("reported", ["1.2.23", "1.3.0-canary.1", "1.3.0-1"])
+def test_web_scaffold_rejects_bun_without_release_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reported: str
+) -> None:
+    launcher = tmp_path / "bun"
+    launcher.write_text(f'#!/bin/sh\nprintf "%s\\n" "{reported}"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+    def forbid_install(_root: Path, command: list[str]) -> None:
+        pytest.fail(f"Started {command[1]} with Bun {reported}")
+
+    monkeypatch.setattr(new_project, "run", forbid_install)
+    with pytest.raises(ValueError, match=r"Bun 1\.3\.0 or later"):
+        new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["nextjs"])
+
+
+def test_opennext_rejects_a_nonexecutable_bun_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run(
+        _root: Path, command: list[str], *, env: Mapping[str, str] | None = None
+    ) -> None:
+        if command[1:] == ["--version"]:
+            assert Path(command[0]).name == "bun"
+            raise PermissionError("execution denied")
+        assert command[1] == "install", "Started OpenNext without its Bun shim"
+
+    monkeypatch.setattr(new_project, "run", run)
+    monkeypatch.setattr(new_project, "bun_launcher", fixture_bun_launcher)
+    with pytest.raises(PermissionError, match="executable temporary directory"):
+        new_project.scaffold_web(tmp_path, new_project.WEB_SCAFFOLDS["opennext"])
+
+
+@pytest.mark.parametrize("stack", ("nextjs", "opennext"))
+def test_new_web_project_keeps_the_release_age(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str
+) -> None:
+    created(tmp_path, monkeypatch, stack, WEB_SCAFFOLD_FILES[stack])
+    config = tomllib.loads((tmp_path / "bunfig.toml").read_text())
+    assert config["install"]["minimumReleaseAge"] == RELEASE_AGE_SECONDS
 
 
 def test_opennext_upgrades_next_like_every_other_package(
@@ -159,8 +346,8 @@ def test_nextjs_moves_the_scaffold_to_the_installed_biome(
     ran = created(tmp_path, monkeypatch, "nextjs", files)
     upgrade = ran.index(UPGRADE)
     assert ran[upgrade + 1 : upgrade + 3] == [
-        ["bun", "x", "biome", "migrate", "--write"],
-        ["bun", "x", "biome", "format", "--write", "."],
+        [FIXTURE_BUN, "x", "biome", "migrate", "--write"],
+        [FIXTURE_BUN, "x", "biome", "format", "--write", "."],
     ]
     assert (tmp_path / "public/next.svg").read_text() == (
         '<svg viewBox="0 0 1 1"><title>next</title><path/></svg>'
@@ -230,8 +417,8 @@ def test_kept_files_wait_in_the_git_folder_during_the_scaffold(
 ) -> None:
     waiting: list[list[str]] = []
 
-    def look(target: Path) -> None:
-        folder = target / ".git" / new_project.ASIDE
+    def look(_target: Path, _env: Mapping[str, str] | None) -> None:
+        folder = tmp_path / ".git" / new_project.ASIDE
         waiting.append(sorted(path.name for path in folder.iterdir()))
 
     created(
@@ -309,9 +496,9 @@ def test_nextjs_scaffold_installs_nothing_before_the_age_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ran = created(tmp_path, monkeypatch, "nextjs", {"package.json": "{}"})
-    assert ran[0] == new_project.SCAFFOLDS["nextjs"]
-    assert "--skip-install" in ran[0]
-    assert ran[1] == UPGRADE
+    assert Path(ran[1][1]).name == "create-next-app"
+    assert "--skip-install" in ran[1]
+    assert ran[2] == UPGRADE
 
 
 def test_opennext_replaces_the_vulnerable_glob_its_minifier_pins() -> None:

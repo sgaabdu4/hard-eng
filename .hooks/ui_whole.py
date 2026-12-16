@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from flutter_screens import flutter_packages
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from project_files import UNOWNED
 from ui_audit_rules import whole_design_findings
 from ui_exempt import STRING, code_of, exemption, image_parts, pdf_scripts
 from ui_library import (
@@ -31,7 +32,6 @@ from ui_raw import (
 from ui_rules import (
     DART_COLOUR,
     SWIFT_COLOUR,
-    UNOWNED,
     is_theme_path,
 )
 from ui_scale import DESIGN_NAME, length_px

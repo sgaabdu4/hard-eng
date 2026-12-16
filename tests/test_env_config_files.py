@@ -9,8 +9,35 @@ from pathlib import Path
 import env_config
 import env_config_parity as parity
 import env_config_values as values
+import pytest
 import secret_text
-from test_env_config import SENTRY_DSN
+import whole_project
+from test_env_config import SENTRY_DSN, _commit_all, _make_clean_hosted_repo, _write
+
+
+def test_env_config_reads_project_files_beside_installed_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_clean_hosted_repo(tmp_path)
+    installed = ".hooks/bundled.py"
+    local = ".hooks/local.py"
+    _write(tmp_path, ".hooks/hard-eng-source.json", json.dumps({"files": [installed]}))
+    for name in (installed, local):
+        _write(tmp_path, name, "value = 1\n")
+    _commit_all(tmp_path)
+    opened: set[str] = set()
+    binary = whole_project.binary
+
+    def record_read(name: str, data: bytes) -> bool:
+        opened.add(name)
+        return binary(name, data)
+
+    monkeypatch.setattr(whole_project, "binary", record_read)
+    env_config.env_config_quick_check(tmp_path, {}, {"environments/production.json"})
+    assert opened & {installed, local} == {local}
+    opened.clear()
+    assert env_config.env_config_command(tmp_path) == 0
+    assert opened & {installed, local} == {local}
 
 
 def _jwt_sample() -> str:

@@ -390,11 +390,13 @@ def test_installed_hard_eng_skills_are_not_checked_again(tmp_path: Path) -> None
     project_skill(root, ".agents/skills", "he", "No frontmatter.\n[gone](lost.md)\n")
     (root / ".claude/skills").mkdir(parents=True)
     (root / ".claude/skills/he").symlink_to("../../.agents/skills/he")
+    project_skill(root, ".codex/skills", "he", FRONT.format("he") + "[x](codex.md)\n")
     project_skill(root, ".agents/skills", "mine", FRONT.format("mine") + "[x](y.md)\n")
     message = full_check_refusal(root)
     assert ".agents/skills/mine/SKILL.md:5 y.md: missing file" in message
     assert "lost.md" not in message
-    assert "skills/he" not in message
+    assert ".agents/skills/he" not in message
+    assert ".codex/skills/he/SKILL.md:5 codex.md: missing file" in message
     (root / ".hooks/hard-eng-source.json").unlink()
     validate_whole_project(root)
 

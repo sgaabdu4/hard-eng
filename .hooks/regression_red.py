@@ -791,9 +791,9 @@ def regression_red_problems(
     return problems
 
 
-def _load_full_cache(path: Path) -> list[RegressionCandidate] | None:
+def _load_full_cache(key: tuple[Path, str]) -> list[RegressionCandidate] | None:
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(key[0].with_name(key[1] + ".full").read_text())
     except (OSError, ValueError):
         return None
     if not isinstance(raw, list):
@@ -806,7 +806,10 @@ def _load_full_cache(path: Path) -> list[RegressionCandidate] | None:
     ]
 
 
-def _save_full_cache(path: Path, candidates: Sequence[RegressionCandidate]) -> None:
+def _save_full_cache(
+    key: tuple[Path, str], candidates: Sequence[RegressionCandidate]
+) -> None:
+    path = key[0].with_name(key[1] + ".full")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = [[c.path, c.leaf, c.node, sorted(c.files), c.fix_sha] for c in candidates]
     path.write_text(json.dumps(rows) + "\n")
@@ -820,15 +823,15 @@ def _full_order_candidates(
     held = KEPT.get("references", {}).get(("regression_targets", str(root), point))
     if isinstance(held, list):
         return [c for c in held if isinstance(c, RegressionCandidate)], None
-    from branch_cache import passed, state_key
+    from branch_cache import kept, passed, scoped, state_key
     from plan_order import order_problem
     from plans import plan_files
     from project_files import keeping
 
-    key = state_key(root, point, plan_files(root))
-    full_path = key[0].with_name(key[1] + ".full") if key is not None else None
-    if full_path is not None and passed(key):
-        if (cached := _load_full_cache(full_path)) is not None:
+    plain = state_key(root, point, plan_files(root))
+    key = plain if passed(plain) else scoped(root, plain)
+    if key is not None and passed(key):
+        if (cached := _load_full_cache(key)) is not None:
             return cached, None
         try:
             with keeping("references"):
@@ -836,6 +839,7 @@ def _full_order_candidates(
                 loaded = KEPT.get("references", {}).get(
                     ("regression_targets", str(root), point)
                 )
+                held = kept(root, plain)
         except ValueError as error:
             return None, str(error)
         cands = (
@@ -843,7 +847,8 @@ def _full_order_candidates(
             if isinstance(loaded, list)
             else []
         )
-        _save_full_cache(full_path, cands)
+        if held is not None:
+            _save_full_cache(held, cands)
         return cands, None
     return [], None
 

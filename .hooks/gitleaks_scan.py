@@ -15,6 +15,7 @@ from project_files import GIT_LISTING
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 
+BIOME_CONFIG = "BIOME_CONFIG_PATH"
 TOOL_VARIABLES = re.compile(
     r"GITLEAKS_CONFIG(?:_TOML)?|FALLOW_\w+|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|SHELLCHECK_OPTS"
     r"|CARGO_HOME|RUFF_(?!CACHE_DIR\b|NO_CACHE\b)\w+"
@@ -23,21 +24,42 @@ CONFIG_ASSIGNMENT = re.compile(rf"\b(?:{TOOL_VARIABLES.pattern})[\"']?\s*[:=]")
 
 
 def scan_environment(base: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of a gate run, without the variables that change what a judged tool reports: the Gitleaks config, every `FALLOW_` variable (a newer release may read more), a Cargo alias, the Clippy config folder, `SHELLCHECK_OPTS`, `CARGO_HOME` (Cargo reads an alias from its config file), `XDG_CONFIG_HOME` (ShellCheck reads a `shellcheckrc` there) and the Ruff variables other than its two cache ones."""
+    """The environment of a gate run, without the variables that change what a judged tool reports: `BIOME_CONFIG_PATH`, the Gitleaks config, every `FALLOW_` variable (a newer release may read more), a Cargo alias, the Clippy config folder, `SHELLCHECK_OPTS`, `CARGO_HOME` (Cargo reads an alias from its config file), `XDG_CONFIG_HOME` (ShellCheck reads a `shellcheckrc` there) and the Ruff variables other than its two cache ones."""
     return {
         key: value
         for key, value in (os.environ if base is None else base).items()
-        if not TOOL_VARIABLES.fullmatch(key) and key != "XDG_CONFIG_HOME"
+        if not TOOL_VARIABLES.fullmatch(key)
+        and key != "XDG_CONFIG_HOME"
+        and key != BIOME_CONFIG
     }
 
 
+def sets_biome_config(text: str) -> bool:
+    before, key, after = text.partition(BIOME_CONFIG)
+    while key:
+        word_boundary = not before or not (before[-1].isalnum() or before.endswith("_"))
+        if word_boundary and after.lstrip(" \t\"'").startswith(("=", ":")):
+            return True
+        before, key, after = after.partition(BIOME_CONFIG)
+    return False
+
+
 def config_variable_hits(name: str, text: str) -> list[str]:
-    return [
-        f"{name}:{number} sets {match[0].rstrip(':= "\'')}, which swaps a scanner config or changes what Fallow reports"
+    found = [
+        f"{name}:{number} sets {match[0].rstrip(':= "\'')}, which changes a checked tool's config or diagnostics"
         for number, line in enumerate(text.splitlines(), 1)
         if not line.lstrip().startswith("#")
         and (match := CONFIG_ASSIGNMENT.search(line))
     ]
+    if BIOME_CONFIG in text:
+        found.extend(
+            f"{name}:{number} sets {BIOME_CONFIG}; use a tracked Biome config or --config-path"
+            for number, line in enumerate(text.splitlines(), 1)
+            if BIOME_CONFIG in line
+            and not line.lstrip().startswith("#")
+            and sets_biome_config(line)
+        )
+    return found
 
 
 def validate_config_variables(command: list[str]) -> None:
@@ -46,10 +68,11 @@ def validate_config_variables(command: list[str]) -> None:
         for word in command
         for piece in word.split()
         if CONFIG_ASSIGNMENT.match(piece)
+        or (BIOME_CONFIG in piece and sets_biome_config(piece))
     ]
     if found:
         raise ValueError(
-            "HE-NO-SWITCH-OFF: A gate must not set the variables that swap the Gitleaks config or change what Fallow reports: "
+            "HE-NO-SWITCH-OFF: A gate must not set variables that change a checked tool's config or diagnostics: "
             + ", ".join(found)
         )
 

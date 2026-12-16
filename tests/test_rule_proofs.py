@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import SOURCE, commit, git, init
 from requirement_registry import RULE_PROOFS, registry_entries
+from test_send_limits import send_limit_report
 from test_untrusted_input import UNTRUSTED, fake_tsc
 
 Arguments = tuple[object, ...]
@@ -28,6 +29,10 @@ def project(tmp_path: Path, files: dict[str, str]) -> Path:
 def registry_without_test(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     rule = f"## {REQ}-APP-TOTALS\n\nThe cart total adds tax to every line.\n\nProof: check\n"
     return (project(tmp_path, {"docs/requirements.md": rule}),)
+
+
+def uncapped_send(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    return (send_limit_report(tmp_path),)
 
 
 def low_coverage(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
@@ -180,6 +185,7 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
     builder.__name__: builder
     for builder in (
         registry_without_test,
+        uncapped_send,
         low_coverage,
         long_file,
         no_performance_suite,
@@ -207,6 +213,7 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
 
 EXPECTED: dict[str, tuple[str, str]] = {
     "registry_without_test": ("has no test naming it", "add a test"),
+    "uncapped_send": ("cron-uncapped.ts:", "Read a stored send count"),
     "low_coverage": ("Line coverage is below 70%", "Add tests"),
     "long_file": ("big.py: 1001 lines", "Split the file"),
     "no_performance_suite": (
@@ -282,7 +289,13 @@ def unproven(rule: str, check: str, fixture: str, arguments: Arguments) -> str |
     )
 
 
-@pytest.mark.parametrize("rule", sorted(RULE_PROOFS))
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(rule, marks=pytest.mark.scan) if rule == "HE-SEND-LIMIT" else rule
+        for rule in sorted(RULE_PROOFS)
+    ],
+)
 def test_each_checked_rule_check_fails_its_fixture(
     rule: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

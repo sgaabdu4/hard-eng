@@ -382,31 +382,11 @@ def _batch_git_specs(
     root: Path, specs: list[tuple[str, str]]
 ) -> dict[tuple[str, str], str]:
     """Read multiple `(rev, path)` blobs in a single `git cat-file --batch` call."""
-    if not specs:
-        return {}
-    payload = "".join(f"{rev}:{name}\n" for rev, name in specs).encode()
-    proc = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=root,
-        input=payload,
-        capture_output=True,
-        check=True,
-    )
-    out = proc.stdout
-    pos = 0
-    blobs: dict[tuple[str, str], str] = {}
-    for spec in specs:
-        nl = out.find(b"\n", pos)
-        if nl < 0:
-            break
-        header = out[pos:nl].decode(errors="replace")
-        pos = nl + 1
-        parts = header.split()
-        if len(parts) >= 3 and parts[1] == "blob":
-            size = int(parts[2])
-            blobs[spec] = out[pos : pos + size].decode(errors="replace")
-            pos += size + 1
-    return blobs
+    from plan_texts import batch_git_texts
+
+    expressions = {f"{rev}:{name}": (rev, name) for rev, name in specs}
+    texts = batch_git_texts(root, list(expressions))
+    return {expressions[spec]: text for spec, text in texts.items()}
 
 
 def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
@@ -920,13 +900,15 @@ def _carry_clean(
     head: str,
     record: dict[str, str],
 ) -> dict[str, str]:
+    from challenge_tree import review_tree
+
     if old == point:
         if record.get("once") and (
             len(set(git_text(root, "rev-parse", f"{head}^", f"{revision}^").split()))
             > 1
         ):
             git_text(root, "merge-base", "--is-ancestor", head, revision)
-        if _plan_or_doc_only(root, head, revision, point):
+        if _plan_or_doc_only(root, head, revision, review_tree(point) or point):
             return carry_to(root, record, revision, point, head, reason="plan-only")
         return {}
     git_text(root, "merge-base", "--is-ancestor", old, point)
@@ -952,14 +934,19 @@ def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
     return carry_to(root, record, revision, point, source, reason=EQUAL_TREE)
 
 
-def carried(root: Path, revision: str) -> dict[str, str]:
+def carried(root: Path, revision: str, *, covers: str | None = None) -> dict[str, str]:
     """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code; a review that counts for its run only carries across plan/docs-only commits alone."""
+    from challenge_tree import review_cover, review_tree
+
     head, record = last_completed_review(root, revision, once=True)
-    point = default_branch_point(root)
+    point = covers or review_cover(root, revision, default_branch_point(root))
     old = record.get("covers")
     if not point:
         return {}
-    if record.get("once") and (record["outcome"], old) != ("clean", point):
+    if (record.get("once") or review_tree(point)) and (record.get("outcome"), old) != (
+        "clean",
+        point,
+    ):
         head = ""
     if not (head and isinstance(old, str)):
         return _carry_equal_tree(root, revision, point)

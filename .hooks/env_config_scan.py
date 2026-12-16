@@ -8,7 +8,6 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from comments import UNOWNED
 from env_config_names import ENV_DIR
 from env_config_parity import safe_owner_pattern
 from env_config_reads import env_read_lines, string_literals
@@ -25,7 +24,7 @@ from env_config_values import (
 )
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from project_files import PACKAGE_MANIFESTS
+from project_files import PACKAGE_MANIFESTS, UNOWNED
 from secret_text import GOOGLE_API_KEY_RE, PUBLIC_API_QUALIFIERS, key_words
 
 SOURCE_SUFFIXES = (

@@ -157,10 +157,11 @@ def not_ready(
             "checkout that stays as it is; commit them, remove them or have Git ignore "
             f"them first, or run `{COMMAND} --local`"
         )
+    from challenge_tree import review_tree
     from plan_texts import changed_plan_texts, decided_in
 
     try:
-        decided_in(changed_plan_texts(root, start, "HEAD"))
+        decided_in(changed_plan_texts(root, review_tree(covers) or start, "HEAD"))
     except ValueError as error:
         return str(error)
     return ""
@@ -269,8 +270,12 @@ def request_for(
 def finished(root: Path, revision: str) -> dict[str, str]:
     """The completed review of this revision that covers the whole branch, or nothing."""
     done = store(root, revision).with_suffix(".json")
-    record = json.loads(done.read_text()) if done.is_file() else {}
-    point = default_branch_point(root)
+    if not done.is_file():
+        return {}
+    from challenge_tree import review_cover
+
+    record = json.loads(done.read_text())
+    point = review_cover(root, revision, default_branch_point(root))
     whole = point is None or record.get("covers") == point
     complete = record and not record["outcome"].startswith("not done")
     spent = record.get("seen") and record.get("once")
@@ -301,7 +306,8 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str) -> bool:
     """Print the completed review of the whole branch at this revision, when there is one."""
-    if record := finished(root, revision) or carried(root, revision):
+    record = finished(root, revision) or carried(root, revision)
+    if record:
         announce(
             record["reviewer"],
             revision,
@@ -315,7 +321,7 @@ def shown(root: Path, revision: str) -> bool:
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
             print(note)
-        say_fix(root, revision, record["outcome"])
+        say_fix(root, revision, record["outcome"], record.get("covers"))
     return bool(record)
 
 
@@ -335,7 +341,7 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
     mine = own_request(root, revision, base)
     if base is None and not mine and shown(root, revision):
         return 0
-    point = asked_point(mine) if mine else covered_point(root, base)
+    point = asked_point(mine) if mine else covered_point(root, base, revision)
     if problem := not_ready(root, base, point):
         print(
             f"{not_accepted(root)}Independent review at {revision}: not started: {problem}"
@@ -386,15 +392,15 @@ def task(root: Path, token: str) -> int:
     mine = session_marks()
     if problem := task_problem(root, asked, mine):
         raise refusal(problem)
-    revision, start = str(asked["revision"]), asked["start"]
-    branch = default_branch_point(root)
-    point = (start if isinstance(start, str) else None) or branch
+    revision = str(asked["revision"])
+    start, covers = asked_point(asked)
+    point = start or covers or default_branch_point(root)
     if point is None:
         raise refusal("the branch point cannot be found")
     from challenge_bundle import CUT_MARK
 
     with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision, branch=branch)
+        prompt = prompt_for(root, point, revision, branch=covers or point)
     taken = json.dumps(
         {
             **asked,
@@ -469,9 +475,13 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    from challenge_bundle import verdict_of
+    from challenge_bundle import checked_verdict
 
-    outcome = verdict_of("the review", asked.get("cut") is True, text)
+    covers = asked["covers"] if isinstance(asked["covers"], str) else None
+    reviewed = (str(asked["revision"]), covers)
+    outcome, closing = checked_verdict(
+        root, "the review", reviewed, asked.get("cut") is True, text
+    )
     if outcome.endswith("no exact VERDICT line"):
         raise ValueError(
             "challenge: the last line of the review is no exact VERDICT line; hand "
@@ -487,14 +497,14 @@ def answer(root: Path, token: str, text: str) -> int:
         review_mark(root, value).unlink(missing_ok=True)
     theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
     reviewer = reviewer_of(mine, theirs)
-    covers = asked["covers"] if isinstance(asked["covers"], str) else None
     code = save(
         root,
-        (str(asked["revision"]), covers),
+        reviewed,
         reviewer,
         (outcome, text),
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
+        closing=closing,
     )
     if isinstance(taken := asked.get("taken"), float):
         from ship_status import record_step

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from comments import UNOWNED
+from project_files import UNOWNED
 
 PY_MANIFEST_NAMES = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
 PY_PACKAGING_TOOLS = frozenset({"setuptools", "poetry", "flit", "pdm", "maturin"})

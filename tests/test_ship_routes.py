@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import challenge
+import challenge_host
 import gitlab_ship
 import push_text
 import pytest
@@ -15,7 +16,9 @@ import ship_status
 import shipping
 from conftest import SOURCE, commit, default_policy, git, record_challenge
 from gate_config import JsonValue
+from test_challenge_host import ASKER, CODEX, session, token_in
 from test_dependency_versions import uv_lock
+from test_gate_speed import counted_git
 from test_push_check import project
 from test_shipping import (
     _PR_URL,
@@ -472,6 +475,7 @@ def test_the_delivered_stage_needs_no_plan_for_a_merged_join_but_asks_for_one_ot
         "fast forward",
         "findings record",
         "edited merge",
+        "inherited plan",
         "own commit",
         "resolved conflict",
     ],
@@ -502,11 +506,16 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
         merge, cwd=root, capture_output=True, check=join != "resolved conflict"
     )
     if join == "resolved conflict":
-        (root / "develop.txt").write_text("develop work\nmain work\n")
+        (root / "develop.txt").write_text("develop work\nmain work\n" * 21)
         git(root, "add", "develop.txt")
         git(root, "commit", "-q", "--no-edit")
-    if join == "edited merge":
-        (root / "app.py").write_text("x = 2\n")
+    if join in ("edited merge", "inherited plan"):
+        (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
+    if join in ("edited merge", "resolved conflict"):
+        (root / "features/hotfix/PLAN.md").write_text(
+            completed_plan + "\nJoin evidence.\n"
+        )
         git(root, "commit", "-qa", "--amend", "--no-edit")
     if join == "own commit":
         (root / "extra.py").write_text("y = 1\n")
@@ -518,11 +527,470 @@ def test_a_clean_join_of_the_default_branch_needs_no_review(
     if join == "findings record":
         found = "app.py:1 leaks a handle\nVERDICT: findings\n"
         record_challenge(root, head, develop, "findings", found)
-    if join in ("clean", "fast forward", "findings record"):
+    if join in ("clean", "fast forward", "findings record", "inherited plan"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
-        assert challenge.shipping_note(root, head) is None
-        assert ship_status.reviewed(root, head)
+        assert ship_status.reviewed(root, head) is (join != "inherited plan")
         return
     with pytest.raises(ValueError, match="has no independent review"):
         push_text.enforce_push_challenge(root, head, target, policy, develop)
     assert not ship_status.reviewed(root, head)
+
+
+@pytest.fixture
+def review_join(tmp_path: Path) -> tuple[Path, str]:
+    root = project(tmp_path, base="develop")
+    (root / "app.py").write_text("value = 1\n")
+    (root / "hard-eng.debt.json").write_text('{"version": 1}\n')
+    commit(root, "installed project")
+    git(root, "switch", "-qc", "develop")
+    (root / "develop.txt").write_text("develop work\n")
+    develop = commit(root, "develop work")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "main")
+    (root / ".hooks/hard-eng.py").write_text("print('updated')\n")
+    main = commit(root, "update installed files")
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-edit", main)
+    return root, develop
+
+
+@pytest.fixture
+def edited_join(review_join: tuple[Path, str]) -> tuple[Path, str]:
+    root, _ = review_join
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    git(root, "commit", "-qa", "--amend", "-m", "join with an app edit")
+    return root, git(root, "rev-parse", "HEAD")
+
+
+def test_a_plan_only_join_amend_keeps_the_clean_review(
+    edited_join: tuple[Path, str],
+    completed_plan: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    challenge.save(
+        root, (old, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
+    (root / "PLAN.md").write_text(completed_plan)
+    git(root, "add", "PLAN.md")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+
+    assert ship_status.reviewed(root, head)
+    capsys.readouterr()
+    assert challenge_host.shown(root, head)
+    assert f"Carried from the clean review at {old}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("scope_changed", [False, True])
+def test_an_equal_tree_join_rewrite_keeps_the_clean_review(
+    edited_join: tuple[Path, str], scope_changed: bool
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    challenge.save(
+        root, (old, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
+    git(root, "commit", "-q", "--amend", "--no-edit", "--date=2001-01-01T00:00:00Z")
+    head = git(root, "rev-parse", "HEAD")
+    assert head != old
+    assert git(root, "rev-parse", f"{old}^{{tree}}") == git(
+        root, "rev-parse", "HEAD^{tree}"
+    )
+    if scope_changed:
+        tip = git(root, "rev-parse", "origin/main")
+        tree = git(root, "rev-parse", "origin/main^{tree}")
+        moved = git(root, "commit-tree", tree, "-p", tip, "-m", "advance main")
+        git(root, "update-ref", "refs/remotes/origin/main", moved)
+        assert not ship_status.reviewed(root, head)
+    else:
+        assert ship_status.reviewed(root, head)
+
+
+def test_a_join_review_uses_an_explicit_reviewed_base(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, old = edited_join
+    _, scope = challenge.covered_point(root, None, old)
+    record_challenge(root, old, scope)
+    (root / "extra.py").write_text("extra = 1\n")
+    git(root, "add", "extra.py")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    prompt = prompt_from_join_review(root, old, scope)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+
+
+def prompt_from_join_review(root: Path, old: str, scope: str | None) -> str:
+    head = git(root, "rev-parse", "HEAD")
+    start, covers = challenge.covered_point(root, old, head)
+    assert (start, covers) == (old, scope)
+    return challenge.prompt_for(root, old, head, branch=covers)
+
+
+def refresh_edited_join(root: Path) -> str:
+    git(root, "switch", "-q", "develop")
+    (root / "develop.txt").write_text("newly carried develop work\n")
+    develop = commit(root, "advance develop")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
+    (root / "extra.py").write_text("extra = 1\n")
+    return commit(root, "refresh the join and add an edit")
+
+
+def test_an_open_join_review_keeps_the_previous_round_focus(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, old = edited_join
+    _, scope = challenge.covered_point(root, None, old)
+    challenge.save(root, (old, scope), "codex", ("clean", "VERDICT: clean"), closing=[])
+    head = refresh_edited_join(root)
+    start, refreshed_scope = challenge.covered_point(root, None, head)
+    assert refreshed_scope != scope
+    assert start is not None
+    prompt = challenge.prompt_for(root, start, head, branch=refreshed_scope)
+    assert "diff --git a/extra.py b/extra.py" in prompt
+    assert "diff --git a/app.py b/app.py" not in prompt
+    assert "newly carried develop work" not in prompt
+    assert "refresh the join and add an edit" in prompt
+    assert "join with an app edit" not in prompt
+
+
+def test_a_join_review_includes_its_own_merge_message(
+    edited_join: tuple[Path, str],
+) -> None:
+    root, head = edited_join
+    develop = git(root, "rev-parse", "origin/develop")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "join with an app edit" in prompt
+    assert "update installed files" not in prompt
+    assert "develop work" not in prompt
+
+
+def test_join_review_lists_both_paths_of_a_rename(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    git(root, "config", "diff.renames", "true")
+    git(root, "mv", "app.py", "moved.py")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "diff --git a/moved.py b/moved.py" in prompt
+
+
+@pytest.mark.parametrize("via", ["", "host session"])
+@pytest.mark.parametrize("refreshed", [False, True])
+def test_a_second_join_review_with_findings_prints_the_round_guidance(
+    edited_join: tuple[Path, str],
+    capsys: pytest.CaptureFixture[str],
+    via: str,
+    refreshed: bool,
+) -> None:
+    root, old = edited_join
+    _, covers = challenge.covered_point(root, None, old)
+    first = ("findings", "app.py:2 handle an empty list\nVERDICT: findings")
+    challenge.save(root, (old, covers), "codex", first, via=via, closing=[])
+    if refreshed:
+        head = refresh_edited_join(root)
+    else:
+        (root / "extra.py").write_text("extra = 1\n")
+        git(root, "add", "extra.py")
+        git(root, "commit", "-q", "--amend", "--no-edit")
+        head = git(root, "rev-parse", "HEAD")
+    _, covers = challenge.covered_point(root, None, head)
+    capsys.readouterr()
+    second = ("findings", "extra.py:1 use the correct value\nVERDICT: findings")
+    challenge.save(root, (head, covers), "codex", second, via=via, closing=[])
+    if via:
+        assert challenge_host.shown(root, head)
+    assert (
+        "This change has had 2 review rounds with findings." in capsys.readouterr().out
+    )
+
+
+def test_a_join_that_only_amends_debt_needs_no_review(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "hard-eng.debt.json").write_text('{"version": 1, "schedules": []}\n')
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    assert challenge.checked_review(root, head, point=develop) is None
+
+
+@pytest.mark.parametrize("base_moved", [False, True])
+def test_a_join_review_covers_only_the_hand_edit(
+    review_join: tuple[Path, str], base_moved: bool
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    git(root, "commit", "-qa", "--amend", "--no-edit")
+    if base_moved:
+        git(root, "switch", "-q", "develop")
+        (root / "develop.txt").write_text("develop moved\n")
+        develop = commit(root, "move the shipping base")
+        git(root, "update-ref", "refs/remotes/origin/develop", develop)
+        git(root, "switch", "-q", "join/main")
+        git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    head = git(root, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+    prompt = challenge.prompt_for(root, develop, head)
+    assert [line for line in prompt.splitlines() if line.startswith("diff --git ")] == [
+        "diff --git a/app.py b/app.py"
+    ]
+    assert "update installed files" not in prompt
+    _, covers = challenge.covered_point(root, None, head)
+    challenge.save(
+        root, (head, covers), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
+    assert ship_status.reviewed(root, head)
+
+
+def test_a_non_join_review_covers_the_whole_branch(
+    review_join: tuple[Path, str],
+) -> None:
+    root, develop = review_join
+    (root / "app.py").write_text("value = 2\n")
+    head = commit(root, "change the app")
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" in prompt
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "update installed files" in prompt
+
+
+def request_join_review(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> str:
+    with (root / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(root, None, None) == 1
+    return token_in(capsys.readouterr().out)
+
+
+def test_a_join_review_still_covers_only_its_edits_if_the_default_tip_moves(
+    edited_join: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, head = edited_join
+    develop = git(root, "rev-parse", "origin/develop")
+    token = request_join_review(root, monkeypatch, capsys)
+    main = git(root, "rev-parse", "origin/main")
+    tree = git(root, "rev-parse", "origin/main^{tree}")
+    moved = git(root, "commit-tree", tree, "-p", main, "-m", "main moves")
+    git(root, "update-ref", "refs/remotes/origin/main", moved)
+
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(root, token) == 0
+    prompt = capsys.readouterr().out
+    assert "diff --git a/app.py b/app.py" in prompt
+    assert "diff --git a/.hooks/hard-eng.py b/.hooks/hard-eng.py" not in prompt
+    assert "join with an app edit" in prompt
+    assert "update installed files" not in prompt
+    assert challenge_host.answer(root, token, "VERDICT: clean") == 0
+    with pytest.raises(ValueError, match="does not cover the whole branch"):
+        challenge.checked_review(root, head, point=develop)
+
+
+def set_join_tips(root: Path, develop: str, main: str) -> None:
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+
+def test_a_modify_delete_resolution_keeps_its_review(tmp_path: Path) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("value = 1\n")
+    commit(root, "seed a source file")
+    git(root, "switch", "-qc", "develop")
+    app.write_text("value = 2\n")
+    develop = commit(root, "edit on develop")
+    git(root, "switch", "-q", "main")
+    app.unlink()
+    (root / "hotfix.py").write_text("carried_hotfix = 1\n")
+    main = commit(root, "delete on main")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    merge = subprocess.run(
+        ["git", "merge", "--no-ff", "--no-edit", main],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    assert merge.returncode == 1
+    head = commit(root, "resolve by keeping the edit")
+    assert git(root, "diff", "--name-only", develop, head) == "hotfix.py"
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+    prompt = challenge.prompt_for(root, develop, head)
+    assert "app.py" in prompt and "value = 2" in prompt
+    assert "carried_hotfix" not in prompt
+
+
+def test_a_refreshed_debt_only_join_keeps_its_review_waiver(tmp_path: Path) -> None:
+    root = project(tmp_path, base="develop")
+    gates = root / "hard-eng.gates.json"
+    policy = json.loads(gates.read_text())
+    debt = root / "hard-eng.debt.json"
+    debt.write_text('{"count": 1}\n')
+    commit(root, "seed debt")
+    policy["shipping"]["ci_seconds"] = 500
+    git(root, "switch", "-qc", "develop")
+    gates.write_text(json.dumps(policy))
+    develop = commit(root, "change setting on develop")
+    git(root, "switch", "-q", "main")
+    gates.write_text(json.dumps(policy))
+    main = commit(root, "make the same change on main")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    debt.write_text('{"count": 0}\n')
+    git(root, "add", debt.name)
+    git(root, "commit", "-qm", "join and shrink debt")
+    git(root, "switch", "-q", "develop")
+    policy["shipping"]["ci_seconds"] = 600
+    gates.write_text(json.dumps(policy))
+    develop = commit(root, "change the setting again")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    head = git(root, "rev-parse", "HEAD")
+    assert challenge.checked_review(root, head, point=develop) is None
+
+
+@pytest.mark.parametrize("edit", ["absorbed", "surviving", "dropped block"])
+def test_a_clean_refresh_with_a_disputed_edit_keeps_its_review(
+    review_join: tuple[Path, str], edit: str
+) -> None:
+    root, develop = review_join
+    app = root / "app.py"
+    git(root, "switch", "-q", "main")
+    block = "\n\n" + "other_value = 4\n" * 30 if edit == "dropped block" else ""
+    app.write_text("value = 2\n" + block)
+    main = commit(root, "change app on main")
+    git(root, "switch", "-qc", "join/app", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    app.write_text("value = 3\n")
+    commit(root, "edit app while joining main")
+    git(root, "switch", "-q", "develop")
+    app.write_text("value = 3\n")
+    develop = commit(root, "choose the same app value on develop")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-q", "join/app")
+    git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
+    with pytest.raises(subprocess.CalledProcessError) as tip_merge:
+        git(root, "merge-tree", "--write-tree", develop, main)
+    assert tip_merge.value.returncode == 1
+    if edit == "surviving":
+        app.write_text("values = [\n" + "    4,\n" * 21 + "]\n")
+        git(root, "commit", "-qa", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    if edit != "surviving":
+        assert git(root, "diff", develop, head, "--", app.name) == ""
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.checked_review(root, head, point=develop)
+
+
+@pytest.mark.parametrize("ci_fallback", [False, True])
+def test_pre_push_refuses_a_whole_branch_record_for_an_edited_join(
+    review_join: tuple[Path, str],
+    completed_plan: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ci_fallback: bool,
+) -> None:
+    root, develop = review_join
+    if ci_fallback:
+        git(root, "update-ref", "--no-deref", "refs/remotes/origin/HEAD", develop)
+        event = tmp_path / "event.json"
+        event.write_text(json.dumps({"repository": {"default_branch": "main"}}))
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    git(root, "add", "app.py", "PLAN.md")
+    git(root, "commit", "-q", "--amend", "--no-edit")
+    head = git(root, "rev-parse", "HEAD")
+    main = git(root, "rev-parse", "origin/main")
+    git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    _, covers = challenge.covered_point(root, None, head)
+    assert covers == develop
+    record_challenge(root, head, covers)
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    policy = default_policy()
+    policy["base"] = "develop"
+    with pytest.raises(ValueError, match="does not cover the join's edits"):
+        push_text.enforce_push_challenge(
+            root, head, "refs/heads/join/main", policy, develop
+        )
+
+
+@pytest.mark.parametrize("first_push", [False, True])
+def test_pre_push_reviews_a_join_that_restores_a_complete_plan(
+    tmp_path: Path, completed_plan: str, first_push: bool
+) -> None:
+    root = project(tmp_path, base="develop")
+    plan = root / "PLAN.md"
+    plan.write_text(completed_plan)
+    develop = commit(root, "complete a plan")
+    git(root, "branch", "develop")
+    plan.write_text(completed_plan + "\nNew evidence on main.\n")
+    main = commit(root, "update plan evidence")
+    set_join_tips(root, develop, main)
+    git(root, "switch", "-qc", "join/main", develop)
+    git(root, "merge", "-q", "--no-ff", "--no-commit", main)
+    plan.write_text(completed_plan)
+    (root / "app.py").write_text("values = [\n" + "    2,\n" * 21 + "]\n")
+    head = commit(root, "restore the plan and edit the integration")
+    assert git(root, "diff", "--name-only", develop, head) == "app.py"
+    policy = default_policy()
+    policy["base"] = "develop"
+    with pytest.raises(ValueError, match="has no independent review"):
+        push_text.enforce_push_challenge(
+            root,
+            head,
+            "refs/heads/join/main",
+            policy,
+            develop,
+            first_push_tip=develop if first_push else None,
+        )
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_small_complete_push_uses_no_extra_git_starts(
+    tmp_path: Path, completed_plan: str, cached: bool
+) -> None:
+    root = project(tmp_path, base="develop")
+    app = root / "app.py"
+    app.write_text("value = 1\n")
+    point = commit(root, "seed a source file")
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    main = git(root, "commit-tree", tree, "-p", point, "-m", "existing main work")
+    set_join_tips(root, point, main)
+    git(root, "switch", "-qc", "feature")
+    app.write_text("value = 2\n")
+    (root / "PLAN.md").write_text(completed_plan)
+    revision = commit(root, "small change with a Complete plan")
+    if cached:
+        record_challenge(root, revision, point)
+    policy = default_policy()
+    policy["base"] = "develop"
+    with counted_git() as starts:
+        push_text.enforce_push_challenge(
+            root, revision, "refs/heads/feature", policy, point
+        )
+    assert len(starts) <= (1 if cached else 4), starts

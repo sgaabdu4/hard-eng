@@ -452,7 +452,9 @@ def test_property_tests_are_recognized_as_real_tests(tmp_path: Path) -> None:
 def test_hard_eng_self_check_has_zero_pbt_or_formal_findings() -> None:
     """Running pbt_guards on Hard Eng itself produces zero findings and zero formal-prover detections."""
     texts = whole_project.text_files(SOURCE)
-    owned = [name for name in texts if not name.startswith(pbt_guards.UNOWNED)]
+    from project_files import UNOWNED
+
+    owned = [name for name in texts if not name.startswith(UNOWNED)]
     pbt_hits = [
         hit
         for name in owned

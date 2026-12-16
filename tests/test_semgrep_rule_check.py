@@ -130,13 +130,14 @@ def test_a_later_adoption_keeps_the_recorded_findings_of_a_scan_it_could_not_jud
     assert json.loads(file.read_text())["gates"] == {"./security": recorded}
 
 
-def test_the_shipped_rule_files_are_the_four_known_ones() -> None:
+def test_the_shipped_rule_files_are_the_known_ones() -> None:
     names = [path.relative_to(SOURCE).as_posix() for path in SHIPPED_RULES]
     assert names == [
         ".agents/skills/he/security/dart.yaml",
         ".agents/skills/he/security/swift.yaml",
         ".agents/skills/he/semgrep/performance.yaml",
         ".agents/skills/he/semgrep/python.yaml",
+        ".agents/skills/he/semgrep/send-limit.yaml",
     ]
     assert all("rules" in yaml.safe_load(path.read_text()) for path in SHIPPED_RULES)
 

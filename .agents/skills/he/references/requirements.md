@@ -40,7 +40,7 @@ Proof: check
 
 ## HE-COMMENT-LINES
 
-A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges every changed source file. The full check judges every tracked source file and every new one that Git does not ignore, old code too, and the change that installs Hard Eng gets no exemption. Only generated output and `.agents/` are exempt. Fix each case at its cause, then remove the comment; never suppress it.
+A source file holds no comment block longer than one line, and no comment holds a `TODO`, `FIXME`, `HACK` or `XXX` marker (the same words inside a string do not count). The changed-file check judges changed source files. The full check judges every tracked source file and every new source file that Git does not ignore. Both checks skip generated output and `.agents/`. In an installed project, the full check also skips files named by the install record. Fix each case at its cause, then remove the comment; never suppress it.
 
 Write no comment by default; add a why-line only for a constraint that names, types or tests cannot carry. In the full check, an added comment that holds any of the constraint phrases `do not remove`, `do not change`, `keep in sync`, `must match` or `must stay` also fails; prove the constraint with a type, test or lint, then delete the comment.
 
@@ -203,17 +203,19 @@ Proof: check
 
 Unattended code is code that can run again without a person starting each run: a timed job, queue worker, webhook handler, alarm or retry that continues after the person's request ends. A send is a message to a person (email, SMS, chat, push, page or new issue) or a call the provider bills or counts against a quota.
 
+A CI pass does not prove a send is safe.
+
 Unattended code that can send has a limit: a maximum number of sends for each period. A send that answers one outside event, such as one receipt for each payment, can use one send for each event ID instead of the maximum. This is allowed only when the ID stays the same each time the code runs again for the same event. The count lives outside the run, so the limit holds also when each run fails. An alarm sends one time for a fault, not one time for each failed run. It sends again only after the fault clears or after a set wait, and never more than the maximum for each period. For a change to unattended code or to what starts it, follow the failure path to each send, also to a send in code that the change did not touch.
 
 Test data and staging data cause no real send through an account that a production app uses. They never reach a real person whom the user or the project's rules did not name as a test recipient. Use the capture mode or the sandbox mode of the provider, or an account that no production app shares. A message to a made-up address still counts against the limit of the account that sends it.
 
 An agent that sends messages itself, not through unattended code, also stays under the send limit of the project and of the provider. Send a message to more than one person only through the project's own send path, never through a desktop or personal message app. A live row is a row in a deployed project that real users or other people use. Test records that your own run made in a test project are not live rows. Change more than one live row only with `python3 .hooks/hard-eng.py live-change`, in the [steps](integrations.md#live-rows). Never change live rows with a script that clicks through a screen.
 
-No check because: whether code runs unattended and which call reaches a person depend on the deploy and the provider.
+The [CI-only send-limit scan](send-limit.md) covers a narrow shape of Appwrite email sends.
 
 Example: a retry worker emails an alert on every failed tick instead of capping sends per period or deduplicating by fault.
 
-Proof: guidance
+Proof: check
 
 ## HE-SLOWNESS-BUG
 

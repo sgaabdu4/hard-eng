@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import tomllib
 from copy import deepcopy
 from pathlib import Path
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from gate_config import Gate, GateConfig, Group, JsonObject
 
 SOURCE = Path(__file__).resolve().parent
+STARTED = time.monotonic()
 sys.path[:0] = [str(SOURCE / ".hooks"), str(SOURCE)]
 
 
@@ -745,6 +747,8 @@ def plan_install(
     replace: bool = False,
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
+    *,
+    formatted: set[str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str], Path, str, list[str]]:
     from agent_hooks import configure_instructions, integrated_services
     from gate_config import json_file, parse_config, repository_files
@@ -756,6 +760,7 @@ def plan_install(
     services = integrated_services(root, files := repository_files(root))
     unused = {skill for skill, name in STACK_SKILLS.items() if name not in services}
     changes = scaffold_changes(root, previous, unused, replace, take_update, replaced)
+    scaffold = tuple(changes)
     retired += configure_instructions(root, SOURCE, previous, changes)
     retired += configure_hooks(root, changes)
     from update import local_settings, old_generation
@@ -764,7 +769,7 @@ def plan_install(
     retired += old_generation(root, changes)
     retired += configure_mcp(root, changes, services, files)
     configure_ignores(root, changes)
-    install_record(SOURCE, root, unused, changes)
+    install_record(SOURCE, root, unused, changes, scaffold)
     generated = (
         retired_config(root)
         if (root / "hard-eng.gates.json").exists()
@@ -815,6 +820,17 @@ def plan_install(
         (root / "hard-eng.gates.json").read_text()
     ):
         changes["hard-eng.gates.json"] = json_file(root, config)
+    from update_gates import BYTE_PLAN, plan_formatter_update
+
+    plan_formatter_update(
+        root,
+        previous,
+        changes,
+        config,
+        formatted=formatted,
+        legacy=formatted is not None and not os.environ.get(BYTE_PLAN),
+        deadline=STARTED + 45 if formatted is not None else None,
+    )
     hook, launcher = prepare_hook(root)
     links = prepare_skill_links(root, unused)
     validate_destinations(root, changes, hook)
@@ -934,12 +950,14 @@ if __name__ == "__main__":
         args = parser.parse_args()
         if args.plan:
             replaced: dict[str, str] = {}
+            formatted: set[str] = set()
             changes, links, hook, launcher, retired = plan_install(
                 args.repository.resolve(),
                 args.previous_source,
                 args.replace_scaffold,
                 args.take_update,
                 replaced,
+                formatted=formatted,
             )
             hook_plan = {
                 "path": os.path.relpath(hook, args.repository.resolve()),
@@ -961,6 +979,8 @@ if __name__ == "__main__":
             }
             if replaced:
                 payload["replaced"] = replaced
+            if formatted:
+                payload["formatted"] = sorted(formatted)
             print(json.dumps(payload))
         else:
             if args.take_update:

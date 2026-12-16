@@ -1,30 +1,37 @@
 """Create a new project from its stack's official scaffold plus Hard Eng's starter files."""
 
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
+from freshness import newer
 from tool_setup import RELEASE_AGE_SECONDS
 
 SOURCE = Path(__file__).resolve().parent
 SCAFFOLDS = {
     "flutter": ["flutter", "create", "--empty", "--project-name", "app", "."],
+    # uv 0.12 builds apps as packages; the starter needs a root main.py on the test path.
+    "python": ["uv", "init", "--quiet", "--app", "--no-package"],
+}
+WEB_SCAFFOLDS = {
     "nextjs": [
-        *("bun", "x", "create-next-app@16.4.0", ".", "--ts", "--app", "--use-bun"),
+        *("create-next-app@16.4.0", ".", "--ts", "--app", "--use-bun"),
         *("--biome", "--tailwind", "--no-src-dir", "--import-alias", "@/*"),
         *("--disable-git", "--no-agent-feedback", "--skip-install", "--yes"),
     ],
     "opennext": [
-        *("bun", "x", "create-cloudflare@2.73.3", "."),
+        "create-cloudflare@2.73.3",
+        ".",
         "--template=github:opennextjs/opennextjs-cloudflare/create-cloudflare/next#adb4f68c7c957be53412fba0c1d8266e81b27d28",
         *("--no-deploy", "--no-git", "--no-agents", "--no-auto-update"),
     ],
-    "vite": ["bun", "x", "create-vite@9.2.1", ".", "--template", "react-ts"],
-    # uv 0.12 builds apps as packages; the starter needs a root main.py on the test path.
-    "python": ["uv", "init", "--quiet", "--app", "--no-package"],
+    "vite": ["create-vite@9.2.1", ".", "--template", "react-ts"],
 }
 MERGED = {".gitignore", ".gitattributes"}
 ASIDE = "hard-eng-new-kept"
@@ -66,6 +73,9 @@ TEMPLATE_COMMENT = re.compile(r"^[ \t]*//.*\n", re.MULTILINE)
 ANY_CONSTRAINT = re.compile(r"^(  ([a-z0-9_]+)): any$", re.MULTILINE)
 SDK_CONSTRAINT = re.compile(r"^  sdk: (\S+)$", re.MULTILINE)
 GENERATED = {"opennext": [["bun", "run", "cf-typegen"]]}
+BUN_RELEASE = re.compile(
+    r"([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+)
 EMPTY_REPOSITORY = (
     "No supported project manifest found. New project: ask the user which type to create "
     "(Python, Flutter, Next.js, OpenNext on Cloudflare or React + Vite) unless their request says. "
@@ -78,8 +88,8 @@ EMPTY_REPOSITORY = (
 )
 
 
-def run(root: Path, command: list[str]) -> None:
-    subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, check=True)
+def run(root: Path, command: list[str], *, env: dict[str, str] | None = None) -> None:
+    subprocess.run(command, cwd=root, stdin=subprocess.DEVNULL, env=env, check=True)
 
 
 def merged_package(text: str, starter: dict[str, dict[str, str | None]]) -> str:
@@ -138,14 +148,76 @@ def titled_svgs(root: Path) -> None:
             path.write_text(f"{text[:start]}<title>{path.stem}</title>{text[start:]}")
 
 
-def finish_web(root: Path) -> None:
-    age = f"--minimum-release-age={RELEASE_AGE_SECONDS}"
-    run(root, ["bun", "update", "--latest", "--exact", age])
+def bun_launcher(root: Path) -> tuple[str, str]:
+    directory = root.absolute()
+    path = os.pathsep.join(str(directory / part) for part in os.get_exec_path())
+    launcher = shutil.which("bun", path=path)
+    if launcher is None:
+        raise FileNotFoundError(
+            "Bun was not found on PATH. Web setup needs Bun 1.3.0 or later."
+        )
+    version = subprocess.check_output(
+        [launcher, "--version"], cwd=root, text=True
+    ).strip()
+    release = BUN_RELEASE.fullmatch(version)
+    if release is not None:
+        ordered_release = f"{release[1]}-pre" if release[2] else release[1]
+        if not newer("1.3.0", ordered_release):
+            return launcher, version
+    raise ValueError(f"Web setup needs Bun 1.3.0 or later. Found Bun {version}.")
+
+
+def scaffold_web(root: Path, command: list[str]) -> str:
+    package, *arguments = command
+    name, version = package.rsplit("@", 1)
+    launcher, bun_version = bun_launcher(root)
+    config = f"[install]\nminimumReleaseAge = {RELEASE_AGE_SECONDS}\n"
+    with TemporaryDirectory() as folder:
+        workspace = Path(folder).resolve()
+        config_path = workspace / "bunfig.toml"
+        config_path.write_text(config)
+        (workspace / "package.json").write_text(
+            json.dumps({"dependencies": {name: version}})
+        )
+        run(
+            root, [launcher, "install", f"--cwd={workspace}", f"--config={config_path}"]
+        )
+        env = None
+        if name in {"create-vite", "create-cloudflare"}:
+            env = os.environ | {"npm_config_user_agent": f"bun/{bun_version}"}
+            if name == "create-cloudflare":
+                shim = workspace / "bun"
+                path = env.get("PATH", os.defpath)
+                shim.write_text(
+                    '#!/bin/sh\ncase "$1" in\n'
+                    f'install|add) set -- "$@" --config={shlex.quote(str(config_path))} ;;\n'
+                    f'esac\nPATH={shlex.quote(path)} exec {shlex.quote(launcher)} "$@"\n'
+                )
+                shim.chmod(0o755)
+                try:
+                    run(root, [str(shim), "--version"], env=env)
+                except PermissionError as error:
+                    raise PermissionError(
+                        "OpenNext needs an executable temporary directory. "
+                        "Set TMPDIR to a directory that allows execution."
+                    ) from error
+                env["PATH"] = os.pathsep.join((str(workspace), path))
+        run(
+            root,
+            [launcher, str(workspace / "node_modules/.bin" / name), *arguments],
+            env=env,
+        )
+    (root / "bunfig.toml").write_text(config)
+    return launcher
+
+
+def finish_web(root: Path, launcher: str) -> None:
+    run(root, [launcher, "update", "--latest", "--exact"])
     if (root / "biome.json").is_file():
         titled_svgs(root)
         # The scaffold's config targets the Biome it shipped; the update installs a newer one.
-        run(root, ["bun", "x", "biome", "migrate", "--write"])
-        run(root, ["bun", "x", "biome", "format", "--write", "."])
+        run(root, [launcher, "x", "biome", "migrate", "--write"])
+        run(root, [launcher, "x", "biome", "format", "--write", "."])
 
 
 def drop_template_comments(root: Path) -> None:
@@ -248,11 +320,17 @@ def create(root: Path, stack: str) -> None:
     finally:
         put_back(root, aside)
     run(root, ["git", "add", "--all"])
+    if stack in WEB_SCAFFOLDS:
+        run(root, ["git", "add", "--force", "--", "bunfig.toml"])
     run(root, ["git", "commit", "--quiet", "-m", f"Create the {stack} project"])
 
 
 def build(root: Path, stack: str) -> None:
-    run(root, SCAFFOLDS[stack])
+    launcher = None
+    if stack in WEB_SCAFFOLDS:
+        launcher = scaffold_web(root, WEB_SCAFFOLDS[stack])
+    else:
+        run(root, SCAFFOLDS[stack])
     for name in REMOVED.get(stack, []):
         (root / name).unlink()
     for name in REPLACED_SCREEN.get(stack, []):
@@ -276,7 +354,7 @@ def build(root: Path, stack: str) -> None:
             ],
         )
         run(root, ["uv", "lock", "--quiet"])
-    else:
-        finish_web(root)
+    elif launcher is not None:
+        finish_web(root, launcher)
     for command in GENERATED.get(stack, []):
         run(root, command)

@@ -23,6 +23,7 @@ from project_files import (
     KEPT,
     SOURCE_FILE,
     biome_formatters,
+    gate_input_names,
     group_locks,
     json_text,
     keep,
@@ -32,7 +33,6 @@ from project_files import (
     read_project_file,
     refuse_ignored_locks,
     sized_source,
-    unofficial_names,
 )
 
 type JsonValue = (
@@ -943,7 +943,7 @@ def load_groups(
     elif (records := KEPT.get("records")) is not None:
         records[("policy", str(root))] = None
     raw = project_names(root, listed_names(root))
-    listed, names = regular_files(root, unofficial_names(root, raw))
+    listed, names = regular_files(root, gate_input_names(root, raw, starting=starting))
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
         return checked_groups(

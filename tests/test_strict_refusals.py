@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import whole_project
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, change, commit, configure, gate, git, init
 from debt_rules import never_recorded, rule_key
@@ -454,6 +455,57 @@ def test_a_named_markdown_file_passes(tmp_path: Path) -> None:
 
 
 OLD_BLOCK = "# written long ago\n# across two lines\nx = 1\n"
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["installed", "source"])
+def test_whole_project_scans_scope_installed_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    owned = {
+        ".hooks/old.py": OLD_BLOCK,
+        ".claude/rules/model-roles.md": "See hook-notes.md.\n",
+        ".agents/skills/bundled/notes.md": "See bundled-notes.md.\n",
+    }
+    local = {
+        ".hooks/lint-project.sh": OLD_BLOCK.replace("x = 1", "echo ready"),
+        ".claude/hooks/own.sh": OLD_BLOCK.replace("x = 1", "echo ready"),
+        ".agents/skills/local/notes.md": "See local-notes.md.\n",
+    }
+    documents = dict.fromkeys(
+        ("hook-notes.md", "bundled-notes.md", "local-notes.md"), "Project document.\n"
+    )
+    marker = (
+        {
+            ".hooks/hard-eng-source.json": json.dumps(
+                {"skills": ["bundled"], "files": sorted(owned)}
+            )
+        }
+        if installed
+        else {}
+    )
+    root = project(
+        tmp_path, {**owned, **local, **documents, **marker, "setup.py": OLD_BLOCK}
+    )
+    opened: set[str] = set()
+    binary = whole_project.binary
+
+    def observe(name: str, data: bytes) -> bool:
+        opened.add(name)
+        return binary(name, data)
+
+    monkeypatch.setattr(whole_project, "binary", observe)
+    message = refusal(root)
+    assert "setup.py:1 holds a 2-line comment block" in message
+    assert ".claude/hooks/own.sh:1 holds a 2-line comment block" in message
+    expected = local.keys() if installed else owned.keys() | local.keys()
+    assert opened & (owned.keys() | local.keys()) == expected
+    assert ".hooks/lint-project.sh:1 holds a 2-line comment block" in message
+    assert (".hooks/old.py:1 holds a 2-line comment block" in message) != installed
+    assert "local-notes.md:1 is named by no other tracked file" not in message
+    for document in ("hook-notes.md", "bundled-notes.md"):
+        assert (
+            f"{document}:1 is named by no other tracked file" in message
+        ) == installed
 
 
 def test_old_comment_blocks_in_untouched_files_fail(tmp_path: Path) -> None:

@@ -96,6 +96,38 @@ def seal_folders(tmp_path: Path) -> list[Path]:
     return sorted((tmp_path / "temporary").glob("hard-eng-seal-*"))
 
 
+def test_a_test_reads_no_target_branch_from_the_ci_run_around_it(
+    tmp_path: Path,
+) -> None:
+    names = (
+        "GITHUB_BASE_REF",
+        "GITHUB_HEAD_REF",
+        "GITHUB_REF",
+        "GITHUB_REF_NAME",
+        "GITLAB_CI",
+        "CI_MERGE_REQUEST_IID",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+        "CI_COMMIT_BRANCH",
+        "GITHUB_REPOSITORY",
+    )
+    listed = "import os, sys, conftest\nprint(*(n for n in sys.argv[1:] if os.environ.get(n) is not None))"
+    child = subprocess.run(
+        [sys.executable, "-c", listed, *names],
+        env={
+            **os.environ,
+            **dict.fromkeys(names, "main"),
+            "TMPDIR": str(tmp_path),
+            "PYTHONPATH": str(TESTS),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert child.returncode == 0, child.stderr
+    assert child.stdout.split() == []
+
+
 def test_a_seal_folder_name_carries_the_owner_process_id() -> None:
     assert re.fullmatch(
         rf"hard-eng-seal-{os.getpid()}-[a-z0-9_]{{8}}", conftest.SEAL.name

@@ -286,6 +286,7 @@ def test_private_multiline_import_and_qualified_toml_boundaries(tmp_path: Path) 
 
 def test_importing_and_running_doc_symbols_on_ordinary_edit_compiles_no_regex(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """HE-LIVING-DOCS: loading doc_symbols and scanning a top-level declaration edit compiles zero regexes."""
     import importlib
@@ -306,6 +307,8 @@ def test_importing_and_running_doc_symbols_on_ordinary_edit_compiles_no_regex(
     monkeypatch.setattr(re, "compile", spy_compile)
     importlib.reload(doc_symbols)
     hits = doc_symbols.removed_symbol_hits(
+        tmp_path,
+        ["README.md", "app.py"],
         {"README.md": "# App\n", "app.py": "def keep(x: int) -> int:\n    return x\n"},
         ["README.md"],
         {"app.py": [(1, "def keep() -> int:"), (2, "    return 1")]},

@@ -8,7 +8,7 @@ import pytest
 import rule_files
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, commit, git, init
-from project_files import instruction_name
+from project_files import SOURCE_FILE, instruction_name, keeping
 
 FENCE = "```"
 FAILS = [
@@ -440,7 +440,6 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
             {ref: [(3, renamed.read_text().splitlines()[2])]},
             {ref: [(3, new_prose)]},
             [".agents/skills/s/SKILL.md", ref],
-            set(),
         )
         == []
     )
@@ -450,14 +449,12 @@ def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_re
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HE-LEAN-RULE-FILES: a project skill whose SKILL.md is a symlink is still checked and whole_kinds parses the install record at most once."""
-    import doc_checks
-
     new_prose = "rule " * 130
     root = instruction_repo(
         tmp_path,
         "# Rules\n",
         {
-            ".hooks/hard-eng-source.json": '{"skills": ["installed"]}\n',
+            SOURCE_FILE: '{"skills": ["installed"]}\n',
             ".agents/skills/shared/SKILL.md": (
                 "---\nname: shared\ndescription: Shared skill.\n---\n\nSee [guide](references/guide.md).\n"
             ),
@@ -474,19 +471,20 @@ def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_re
     (root / ".claude/skills/shared/references/guide.md").write_text(
         f"# Guide\n\n{new_prose}\n"
     )
-    parses = 0
-    real_installed = doc_checks.installed_skills
+    reads = 0
+    read_text = Path.read_text
 
-    def count_installed(texts: dict[str, str]) -> set[str]:
-        nonlocal parses
-        parses += 1
-        return real_installed(texts)
+    def count_record_read(path: Path, *args: str, **kwargs: str) -> str:
+        nonlocal reads
+        if path == root / SOURCE_FILE:
+            reads += 1
+        return read_text(path, *args, **kwargs)
 
-    monkeypatch.setattr(doc_checks, "installed_skills", count_installed)
-    with pytest.raises(ValueError) as refused:
+    monkeypatch.setattr(Path, "read_text", count_record_read)
+    with keeping("records"), pytest.raises(ValueError) as refused:
         validate_rules(root, base, full=True)
     assert ".claude/skills/shared/references/guide.md:3:" in str(refused.value)
-    assert parses == 1, parses
+    assert reads == 1, reads
 
 
 def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> None:
@@ -504,6 +502,5 @@ def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> No
         {official: [(3, long_line)], own: [(3, long_line)]},
         {},
         [*texts, ".agents/skills/e2e/references/official/guide/SOURCE.json"],
-        set(),
     )
     assert [hit.partition(":")[0] for hit in hits] == [own], hits

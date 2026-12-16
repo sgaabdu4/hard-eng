@@ -10,9 +10,8 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from comments import UNOWNED
 from generated_marks import generated_sources
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, UNOWNED
 from python_dead_code_ast import DEAD_CODE_HEADER, dead_code_hits
 from python_setup import entry_point_names
 from scope_check import SOURCE_FOLDERS, installed_files

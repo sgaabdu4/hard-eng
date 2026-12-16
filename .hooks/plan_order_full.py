@@ -165,6 +165,20 @@ def first_change(
     return None
 
 
+def row_first_change(
+    branch: Branch,
+    path: str,
+    files: frozenset[str],
+    tests: dict[tuple[str, str], int | None],
+) -> int | None:
+    by_commit: dict[int, set[str]] = {}
+    if path in files:
+        for (where, item), idx in tests.items():
+            if where == path and idx is not None:
+                by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
+    return first_change(branch, path, files, by_commit)
+
+
 def _late_ordered(
     branch: Branch,
     plan: str,
@@ -174,12 +188,7 @@ def _late_ordered(
 ) -> tuple[str | None, int | None]:
     path, name, node, files = row
     added = tests[(path, node)]
-    by_commit: dict[int, set[str]] = {}
-    if path in files:
-        for (where, item), idx in tests.items():
-            if where == path and idx is not None:
-                by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
-    changed_at = first_change(branch, path, files, by_commit)
+    changed_at = row_first_change(branch, path, files, tests)
     if changed_at is None:
         return None, None
     if added is None:
@@ -199,21 +208,33 @@ def _late_ordered(
     ), None
 
 
+def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int | None]:
+    return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
+
+
 def row_order_problems(
     branch: Branch, plan: str, rows: list[OrderedRow], kind: str
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    added = {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate."""
+    added = _added(branch, rows)
+    again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for row in rows:
+        judged = branch
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
+        late = problem is not None and added[(row[0], row[2])] is not None
+        if late and (fresh := branch.unshipped()) is not branch:
+            judged = fresh
+            again = _added(fresh, rows) if again is None else again
+            problem, changed_at = _late_ordered(fresh, plan, row, again, kind)
         if problem:
             problems.append(problem)
         elif kind == "regression" and changed_at is not None:
             p, leaf, n, files = row
             candidates.append(
                 plan_order.RegressionCandidate(
-                    p, leaf, n, files, branch.commits[changed_at].sha
+                    p, leaf, n, files, judged.commits[changed_at].sha
                 )
             )
     return problems, candidates
@@ -224,9 +245,11 @@ def full_regression_first(
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
-    for plan, (rows, bad) in fixes.items():
-        if bad or not rows:
-            if not plan_order._older_than_rule(branch, plan):
+    missing = {plan for plan, (rows, bad) in fixes.items() if bad or not rows}
+    exempt = plan_order.old_fix_plans(branch, missing)
+    for plan, (rows, _) in fixes.items():
+        if plan in missing:
+            if plan not in exempt:
                 problems.append(
                     f"{plan}: the Same cause line names a fix, so it needs an "
                     f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
@@ -273,15 +296,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         found[name] = [
             (p, node) for rest in rows for p, _, node in row_references(rest)
         ]
-        cause = next(
-            (
-                ln.removeprefix("Same cause:").strip()
-                for ln in sections.get("Repository context", "").splitlines()
-                if ln.startswith("Same cause:")
-            ),
-            "N/A",
-        )
-        if not cause.startswith("N/A"):
+        if not plan_order.same_cause(sections).startswith("N/A"):
             fixes[name] = full_ordered_rows(sections, "Regression:")
         if (
             "Pin:" in sections.get("Acceptance + steps", "")

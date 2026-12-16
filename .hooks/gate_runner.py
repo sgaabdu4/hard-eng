@@ -138,12 +138,13 @@ def prepare_command(
         return []
     command = ignoring_settings(without_fixes(command))
     if command[0] == "biome" and "." in command:
+        from debt_update import biome_scope
         from project_setup import javascript_files
 
-        files = javascript_files(
-            ROOT / group["path"],
-            biome_children(ROOT, group, gate, groups or [], every_group(groups)),
-        )
+        configured = every_group(groups)
+        selected = biome_scope(ROOT, group, gate, groups, configured)
+        excluded = biome_children(ROOT, group, gate, selected, configured)
+        files = javascript_files(directory, excluded)
         if not files:
             return []
         if gate.get("role") == "typing-style":
@@ -683,7 +684,7 @@ def check(
     from reports import quick_groups
 
     try:
-        require_ci_base(base, ROOT)
+        require_ci_base(base, ROOT, ci_gates=not quick)
         base = push_base(ROOT, base)
         config = gate_config.parse_config(
             gate_config.kept_text(ROOT / "hard-eng.gates.json")
@@ -783,7 +784,7 @@ def check(
 def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
     """The quick check scans the changed sources for backend query names and dropped replies, which the full check scans in the whole-project pass; only the full check reads the test projects of the changed plans."""
     if quick:
-        from comments import UNOWNED
+        from project_files import UNOWNED
         from source_scan import reply_candidates
 
         if own := reply_candidates(ROOT, sorted(changed), UNOWNED):

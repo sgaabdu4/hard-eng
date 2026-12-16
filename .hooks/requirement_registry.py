@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, scan_exclusions
 from source_scan import (
     NOT_LINE_BREAK,
     blank_spans,
@@ -48,6 +48,10 @@ CALL_TEST_SUFFIXES = frozenset(
 NO_CHECK = "No check because:"
 EXAMPLE = "Example:"
 RULE_PROOFS = {
+    "HE-SEND-LIMIT": (
+        ".hooks/scan_findings.py::semgrep_findings",
+        "tests/test_rule_proofs.py::uncapped_send",
+    ),
     "HE-REQUIREMENT-REGISTRY": (
         ".hooks/requirement_registry.py::validate_requirements",
         "tests/test_rule_proofs.py::registry_without_test",
@@ -183,6 +187,11 @@ def registry_entries(
     return entries, errors
 
 
+def project_pathspec(root: Path) -> tuple[str, ...]:
+    files, folders = scan_exclusions(root)
+    return tuple(f":(exclude,top,literal){name}" for name in (*sorted(files), *folders))
+
+
 def requirement_references(root: Path) -> list[tuple[str, int, str]]:
     """Each tracked or new file line that names a requirement ID: path, line, text."""
     try:
@@ -195,6 +204,8 @@ def requirement_references(root: Path) -> list[tuple[str, int, str]]:
             "-z",
             "-E",
             r"(HE|REQ)-[A-Z0-9]",
+            "--",
+            *project_pathspec(root),
         )
     except subprocess.CalledProcessError as error:
         if error.returncode == 1:
@@ -362,6 +373,15 @@ def unproven_requirements(
     bodies: dict[str, str],
 ) -> list[str]:
     installed = (root / SOURCE_FILE).is_file() or not (root / "setup.py").is_file()
+    if installed:
+        entries = {
+            requirement: entry
+            for requirement, entry in entries.items()
+            if requirement.startswith("REQ-")
+        }
+        if not entries:
+            return []
+        references = [reference for reference in references if "REQ-" in reference[2]]
     tests = requirement_tests(root, references)
     enforced: set[str] = set()
     linked: set[str] = set()
@@ -374,8 +394,6 @@ def unproven_requirements(
             enforced |= named
     errors = []
     for requirement, (proof, _) in entries.items():
-        if installed and requirement.startswith("HE-"):
-            continue
         if proof == "check" and requirement not in tests:
             errors.append(
                 f"{requirement} has no test naming it; add a test whose name or docstring cites it"
@@ -452,6 +470,7 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
         "--exclude-standard",
         "--",
         ":(icase)*.md",
+        *project_pathspec(root),
     ).split("\0")
     errors: list[str] = []
     for name in sorted(set(listed) - {""}):

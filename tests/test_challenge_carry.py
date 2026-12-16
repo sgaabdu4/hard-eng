@@ -57,7 +57,7 @@ def reviewed(branch: Path, outcome: str = "clean") -> str:
     big(branch)
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", (outcome, REVIEW))
+    challenge.save(branch, (head, point), "codex", (outcome, REVIEW), closing=[])
     return head
 
 
@@ -163,7 +163,7 @@ def rebase_after_clean(
     write_parts(branch, branch_files)
     head = commit(branch, "branch change")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
     on_main(branch, base_move, "base change")
     git(branch, "rebase", "-q", "main")
     return git(branch, "rev-parse", "HEAD")
@@ -392,7 +392,9 @@ def test_a_review_does_not_carry_after_a_newer_review_with_findings(
     assert carries(branch, monkeypatch, capsys)
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("findings", "x.py:1 wrong"))
+    challenge.save(
+        branch, (head, point), "codex", ("findings", "x.py:1 wrong"), closing=[]
+    )
     moved(branch, {".hooks/other.py": "x = 1\n"})
     assert not carries(branch, monkeypatch, capsys)
 
@@ -511,7 +513,7 @@ def test_nested_markdown_in_javascript_package_and_plan_symlink_do_not_carry(
 
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
     (branch / "docs").mkdir(exist_ok=True)
     (branch / "docs/link.md").symlink_to("../extra.py")
     commit(branch, "symlink doc")
@@ -539,7 +541,7 @@ def test_all_findings_answered_by_plan_lines_settle_clean_in_code(
         "features/x/PLAN.md:5 `worth fixing` second action hidden\n"
         "VERDICT: findings"
     )
-    challenge.save(branch, (first, point), "codex", ("findings", findings))
+    challenge.save(branch, (first, point), "codex", ("findings", findings), closing=[])
     write_parts(
         branch,
         {
@@ -650,7 +652,7 @@ def test_unanswered_finding_or_code_change_does_not_settle_in_code(
     big(branch)
     first = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (first, point), "codex", ("findings", findings))
+    challenge.save(branch, (first, point), "codex", ("findings", findings), closing=[])
     write_parts(branch, edits)
     commit(branch, "answer attempt")
     assert not carries(branch, monkeypatch, capsys)
@@ -737,7 +739,7 @@ def test_plan_or_doc_only_does_not_carry_when_branch_linked_a_doc_after_branch_p
     write_parts(branch, {linker: f"See [rule]({rel_link}).\n", doc: "v1\n"})
     first = commit(branch, "add linked doc")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (first, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (first, point), "codex", ("clean", REVIEW), closing=[])
     write_parts(branch, {doc: "v2\n"})
     commit(branch, "edit linked doc")
     assert not carries(branch, monkeypatch, capsys)
@@ -888,7 +890,7 @@ def test_a_clean_review_of_a_long_branch_carries_across_many_unrelated_base_comm
         commit(branch, f"part {number}")
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
     for number in range(10):
         on_main(
             branch,
@@ -913,7 +915,7 @@ def test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of
     write_parts(branch, {"shared.py": lines.replace("line0 = 0", "line0 = 100")})
     head = commit(branch, "edit the top")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
     on_main(branch, {"shared.py": lines.replace("line29 = 29", "line29 = 290")}, "end")
     git(branch, "rebase", "-q", "main")
     assert not carries(branch, monkeypatch, capsys)
@@ -927,7 +929,7 @@ def test_a_review_does_not_carry_when_a_rebase_resolved_a_conflict_in_a_file_of_
     write_parts(branch, {"shared.py": "value = 2\nother = 1\n"})
     head = commit(branch, "edit value")
     point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW), closing=[])
     on_main(branch, {"shared.py": "value = 3\nother = 1\n"}, "base edit")
     stopped = subprocess.run(
         ["git", "rebase", "main"],

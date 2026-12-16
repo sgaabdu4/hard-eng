@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from backend_queries import backend_query_hits
 from changed_scans import scan_refusal
-from comments import UNOWNED
 from conftest import init
+from project_files import UNOWNED
 from source_scan import reply_candidates
 from whole_project import validate_whole_project
 

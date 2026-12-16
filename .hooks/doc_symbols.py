@@ -1,6 +1,6 @@
 """HE-LIVING-DOCS: extract CLI flags, exported symbols and config keys removed by a branch diff and flag core docs that still name them."""
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from plans import _is_test as is_test_path
 from source_scan import JAVASCRIPT
@@ -512,6 +512,8 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
 
 
 def removed_symbol_hits(
+    root: Path,
+    listed: list[str],
     texts: dict[str, str],
     docs: list[str],
     removed: dict[str, list[tuple[int, str]]],
@@ -526,11 +528,26 @@ def removed_symbol_hits(
     gone_flags, gone_names = _filter_still_present(texts, flags, names, scoped)
     if not gone_flags and not gone_names:
         return []
-    hits: list[str] = []
-    for doc in docs:
-        for number, line in doc_lines(texts[doc]):
-            for item in _doc_matches(line, gone_flags, gone_names):
-                hits.append(
-                    f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
-                )
-    return hits
+    matches = [
+        (doc, number, item)
+        for doc in docs
+        for number, line in doc_lines(texts[doc])
+        for item in _doc_matches(line, gone_flags, gone_names)
+    ]
+    named_flags = gone_flags.intersection(item for _, _, item in matches)
+    present_flags: set[str] = set()
+    if named_flags:
+        from whole_project import text_files
+
+        unread = [
+            name for name in listed if name not in texts and _is_source_or_config(name)
+        ]
+        still_gone, _ = _filter_still_present(
+            text_files(root, unread), named_flags, set(), set()
+        )
+        present_flags = named_flags - still_gone
+    return [
+        f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
+        for doc, number, item in matches
+        if item not in present_flags
+    ]

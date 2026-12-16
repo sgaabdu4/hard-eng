@@ -16,7 +16,7 @@ from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from plans import default_branch_point, design_edit_refusals
-from project_files import GIT_LISTING, instruction_lint
+from project_files import GIT_LISTING, UNOWNED, instruction_lint
 from source_scan import (
     HASH,
     JAVASCRIPT,
@@ -309,7 +309,6 @@ RAW_OFF = {
 }
 RETRY_WORDS = ("retry", "Retry", "retries", "rerun", "flaky")
 SCAN_IGNORES = {".gitleaksignore", ".semgrepignore", ".gitleaks.toml"}
-UNOWNED = (".hooks/", ".agents/", ".claude/")
 
 
 def disabled_traits(text: str) -> set[int]:

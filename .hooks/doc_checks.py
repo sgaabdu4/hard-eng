@@ -10,8 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
-from gate_config import SOURCE_FILE
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, SOURCE_FILE
 from rule_files import (
     ELSEWHERE,
     dead_links,
@@ -436,17 +435,18 @@ def doc_hits(
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
+    has_hard_eng = ".hooks/hard-eng.py" in names
     symbol_hits: list[str] = []
     if removed and docs:
         from doc_symbols import removed_symbol_hits
 
-        symbol_hits = removed_symbol_hits(texts, docs, removed, renames)
+        symbol_hits = removed_symbol_hits(root, names, texts, docs, removed, renames)
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *symbol_hits,
         *starter_hits(names, texts, docs),
-        *script_hits(texts, docs),
+        *script_hits(texts, docs, has_hard_eng),
     ]
 
 
@@ -575,7 +575,9 @@ def _hard_eng_hit(
     )
 
 
-def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
+def script_hits(
+    texts: dict[str, str], docs: list[str], has_hard_eng: bool
+) -> list[str]:
     """The package scripts, make targets and Hard Eng commands that a core doc names in backticks and no manifest at, above or below its folder holds; with no such manifest, a stated limit, there is no finding."""
     named = [
         (doc, number, command, name)
@@ -594,8 +596,7 @@ def script_hits(texts: dict[str, str], docs: list[str]) -> list[str]:
     ]
     he_commands = (
         hard_eng_commands()
-        if ".hooks/hard-eng.py" in texts
-        and any(command == "hard-eng.py" for _, _, command, _ in named)
+        if has_hard_eng and any(command == "hard-eng.py" for _, _, command, _ in named)
         else None
     )
     hits = []
@@ -803,46 +804,20 @@ def _field_failures(
     return failures
 
 
-def installed_skills(texts: dict[str, str]) -> set[str]:
-    """The skills that the source record says Hard Eng installed."""
-    try:
-        record = json.loads(texts.get(SOURCE_FILE, "{}"))
-    except ValueError:
-        return set()
-    listed = record.get("skills") if isinstance(record, dict) else None
-    return (
-        {name for name in listed if isinstance(name, str)}
-        if isinstance(listed, list)
-        else set()
-    )
-
-
-def skill_state(names: list[str], texts: dict[str, str]) -> tuple[set[str], set[str]]:
-    """The listed skill folders and, when both folders and the source record exist, the installed skill names."""
-    folders = {
-        "/".join(name.split("/")[:3])
-        for name in names
-        if name.startswith(SKILL_ROOTS) and name.count("/") >= 3
-    }
-    if not folders or SOURCE_FILE not in texts:
-        return folders, set()
-    return folders, installed_skills(texts)
-
-
 def skill_hits(
     root: Path,
     names: list[str],
     texts: dict[str, str],
-    folders: set[str],
-    installed: set[str],
 ) -> list[str]:
     """The dead links and unreadable frontmatter of the project's own skills: listed folders below the three skill roots that the source record does not name. With no record, the checkout is Hard Eng itself, whose tests check its skills."""
-    if not folders or SOURCE_FILE not in texts:
+    if SOURCE_FILE not in names:
         return []
     own = sorted(
-        name
-        for name in folders
-        if name.rsplit("/", 1)[-1] not in installed and f"{name}/SKILL.md" in texts
+        name.removesuffix("/SKILL.md")
+        for name in texts
+        if name.startswith(SKILL_ROOTS)
+        and name.endswith("/SKILL.md")
+        and name.count("/") == 3
     )
     if not own:
         return []

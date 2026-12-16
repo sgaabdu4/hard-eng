@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from env_config_names import ENV_DIR, PRODUCTION
+from project_files import project_names
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -663,7 +664,11 @@ def _scan_env_state(
     from whole_project import listed_names, text_files
 
     all_names = listed_names(root) if names is None else names
-    all_texts = text_files(root, all_names) if texts is None else texts
+    all_texts = (
+        text_files(root, project_names(root, all_names, legacy_hooks=False))
+        if texts is None
+        else texts
+    )
     active, declared, owners, early = activation_state(root, all_names)
     if early:
         return _empty_env_state(early, all_names, all_texts, declared, {})
@@ -945,7 +950,7 @@ def env_config_command(root: Path) -> int:
     from whole_project import listed_names, text_files
 
     names = listed_names(root)
-    texts = text_files(root, names)
+    texts = text_files(root, project_names(root, names, legacy_hooks=False))
     active, _, _, early = activation_state(root, names, strict_policy_file=True)
     if early:
         print(

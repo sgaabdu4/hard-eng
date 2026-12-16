@@ -520,13 +520,11 @@ def size_verdict(
     point: str | None = None,
     packages: dict[str, Group] | None = None,
     diff: tuple[list[str], list[str]] | None = None,
+    tree: str | None = None,
 ) -> tuple[bool, str]:
-    """Whether the whole branch change, not just this session's, is small, and the first reason."""
-    base_point = (
-        point
-        or (merge_point(root) if revision is None else None)
-        or default_branch_point(root)
-    )
+    """Whether the change from the branch point or the join's automatic merge tree is small."""
+    base_point = tree or point or (merge_point(root) if revision is None else None)
+    base_point = base_point or default_branch_point(root)
     if base_point is None:
         return False, "the branch point with the default branch cannot be found"
     try:
@@ -539,20 +537,21 @@ def size_verdict(
     resolved_packages = (
         configured_packages(root, revision=revision) if packages is None else packages
     )
-    if revision is not None and (
-        big := _big_without_update(
-            root,
-            base_point,
-            status,
-            counts,
-            untracked,
-            names,
-            resolved_packages,
-            revision,
-        )
-    ):
-        return big
-    names -= update_written(root, base_point, names, revision=revision)
+    if tree is None:
+        if revision is not None and (
+            big := _big_without_update(
+                root,
+                base_point,
+                status,
+                counts,
+                untracked,
+                names,
+                resolved_packages,
+                revision,
+            )
+        ):
+            return big
+        names -= update_written(root, base_point, names, revision=revision)
     if not names:
         return True, "only files the verified Hard Eng update wrote"
     if revision is None and (drifted := drifted_submodules(root, base_point, names)):
@@ -857,7 +856,7 @@ def judged_stage(
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
-    from branch_cache import passed, remember, state_key
+    from branch_cache import kept, passed, remember, scoped, state_key
 
     with keeping("references", "listings"):
         point = base or judged_point(root)
@@ -866,11 +865,11 @@ def judged_stage(
             changed_files(root, point)
             key = state_key(root, point, plan_files(root))
         jobs = [lambda: _validated(root, base, stage)]
-        if not passed(key):
+        if not (passed(key) or passed(scoped(root, key))):
             jobs += _history(root, point)
         reached = cast(str, parallel_map(lambda job: job(), jobs)[0])
         if len(jobs) > 1:
-            remember(key)
+            remember(kept(root, key))
         return reached
 
 

@@ -1,5 +1,6 @@
 """The debt record a Hard Eng update carries: which gates the release changed, and whether the update PR holds exactly what a fresh scan finds."""
 
+import json
 import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -19,11 +20,67 @@ from gate_config import (
     DEBT_FILE,
     SOURCE_FILE,
     WAITING_HEAD,
+    Gate,
     Group,
 )
 from project_files import git_file
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+
+
+def updated_debt(root: Path, changes: dict[str, str]) -> None:
+    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`."""
+    try:
+        old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+        new = json.loads(changes[SOURCE_FILE]).get("revision")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return
+    if not isinstance(old, str) or not isinstance(new, str) or old == new:
+        return
+    from debt_change import marked_branch
+
+    before = load_record(root) or Record({}, {}, [])
+    mark = Record(before.gates, before.rules, before.schedules, marked_branch(root))
+    changes[DEBT_FILE] = mark.text()
+
+
+def enable_send_limits(root: Path) -> None:
+    from generated_marks import pre_push_snapshot
+    from hot_paths import CI_SEND_LIMIT
+    from project_files import KEPT
+
+    if "references" in KEPT and not pre_push_snapshot(root):
+        KEPT["references"][CI_SEND_LIMIT] = True
+
+
+def unscanned_send_limits(lines: Counter[str]) -> Counter[str]:
+    from hot_paths import CI_SEND_LIMIT
+    from project_files import KEPT
+
+    if CI_SEND_LIMIT in KEPT.get("references", {}):
+        return Counter()
+    return Counter(
+        {
+            line: count
+            for line, count in lines.items()
+            if ".skills.he.semgrep.send-limit-code-scheduled-js " in line
+        }
+    )
+
+
+def fixed_gate_problem(
+    root: Path, group: Group, gate: Gate, key: str, fixed: Counter[str]
+) -> bool:
+    from debt import judge_keeps_gate
+    from debt_change import fixed_line_problem
+
+    if gate.get("role") == "security":
+        fixed = fixed - unscanned_send_limits(fixed)
+    return (
+        bool(fixed)
+        and not judge_keeps_gate(root, key)
+        and fixed_line_problem(root, group, gate, fixed)
+    )
 
 
 def marked_update(root: Path, base: str) -> str | None:
@@ -206,6 +263,65 @@ def unrun(run: list[Group]) -> list[Group]:
     return left
 
 
+def biome_scope(
+    root: Path,
+    group: Group,
+    gate: Gate,
+    selected: list[Group] | None,
+    configured: list[Group],
+) -> list[Group]:
+    from debt import LATE
+    from project_files import keep
+
+    selected = selected or []
+    if group["path"] != "." or not LATE or LATE[0][0] != root:
+        return selected
+    base = LATE[0][1]
+    coverage = keep(
+        "freshness",
+        ("biome_update_scope", str(root), base),
+        lambda: update_run(root, configured, base),
+    )
+    return (
+        coverage
+        if any(g["path"] == "." and gate in g["checks"] for g in coverage)
+        else selected
+    )
+
+
+def biome_lines(root: Path, group: Group, gate: Gate, lines: list[str]) -> list[str]:
+    from update_gates import biome_arguments, biome_command
+
+    words, _ = biome_command(gate["command"], root / group["path"])
+    if (
+        not words
+        or biome_arguments(words[2:])[0].get("--reporter", "default") != "default"
+    ):
+        return lines
+    icons = {"i ": "ℹ ", "× ": "✖ "}
+    return [
+        icons.get(line[:2], line[:2]) + line[2:]
+        for line in lines
+        if not biome_elapsed(line)
+        and not line.startswith(
+            ("::error title=", "::warning title=", "::notice title=")
+        )
+    ]
+
+
+def biome_elapsed(line: str) -> bool:
+    prefix, marker, duration = line.partition(" in ")
+    verb, _, rest = prefix.partition(" ")
+    count, _, unit = rest.partition(" ")
+    return bool(
+        marker
+        and verb in {"Checked", "Formatted"}
+        and (count.isdecimal() or count == "N")
+        and unit in {"file", "files"}
+        and (duration[:1].isdecimal() or duration.startswith("N"))
+    )
+
+
 def flat(record: Record) -> Counter[tuple[str, str, str]]:
     return Counter(
         {
@@ -230,6 +346,13 @@ def kept_and_started(
         and all(total and not prs for total, prs in new)
         and sum(total for total, _ in new) == sum(growth(fresh, start).values())
     )
+
+
+def cleared_record(
+    actual: Record | None, kind: str, start: Record, covered: set[str]
+) -> bool:
+    """The update removed the record and each base gate ran in this job or belongs to another language job, as `adopt` removes a record with no lines; the job without a language list judges the rule lines."""
+    return actual is None and (kind == "env" or start.gates.keys() <= covered)
 
 
 def _join_diff(
@@ -419,6 +542,9 @@ def judge_update(
         fresh.gates = kept | {
             k: current.gates[k] for k in trusted & current.gates.keys()
         }
+        for key in (mine - trusted) & current.gates.keys():
+            if unseen := unscanned_send_limits(current.gates[key]):
+                fresh.gates[key] = fresh.gates.get(key, Counter()) | unseen
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
         extra = (flat(current) - flat(fresh)).total()
@@ -427,7 +553,12 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif not (actual is None and kind == "env") and not kept_and_started(
+        elif not cleared_record(
+            actual,
+            kind,
+            start,
+            (gate_keys(run[1]) - trusted) | (gate_keys(run[0]) - mine),
+        ) and not kept_and_started(
             current, fresh, start, None if kind == "env" else hop
         ):
             problems.append(

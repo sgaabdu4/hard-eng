@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Sequence
+
+    from challenge_tree import JoinComparison, MergePatch
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
@@ -103,7 +105,7 @@ def _adds_only(root: Path, head: str, tip: str, base_tip: str) -> bool:
     )
 
 
-def _ci_target_branch() -> str:
+def ci_target_branch() -> str:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         event = os.environ.get("GITHUB_EVENT_NAME", "")
         if event == "pull_request":
@@ -119,12 +121,58 @@ def _ci_target_branch() -> str:
     return ""
 
 
+def _ci_repository() -> str:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return os.environ.get("GITHUB_REPOSITORY", "")
+    return ""
+
+
+def _policy_commit(target: str) -> str:
+    """The commit whose policy is in force for this GitHub Actions event: the target's tip for a PR, the commit before the push for a push; empty when the run names none."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        return "refs/remotes/origin/" + target
+    try:
+        before = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["before"]
+    except (KeyError, OSError, TypeError, ValueError):
+        return ""
+    return before if isinstance(before, str) else ""
+
+
+def shipped_scope(root: Path) -> tuple[str, str] | None:
+    """The CI target and the commit of the base repository's shipping-base ref, named by the policy in force for the CI event, so neither the head nor a push picks it; None, so the whole range is judged, outside GitHub Actions, when origin is not the run's base repository, when the target is the shipping base, or when a ref or the policy is missing."""
+    from project_files import keep
+
+    return keep("references", ("shipped scope", str(root)), lambda: _scope(root))
+
+
+def _scope(root: Path) -> tuple[str, str] | None:
+    from debt_change import committed_base
+    from forge import is_github_host, parse_remote_url, remote_origin_url
+
+    target, named = ci_target_branch(), _ci_repository()
+    if not target or not named:
+        return None
+    parsed = parse_remote_url(remote_origin_url(root))
+    if (
+        parsed is None
+        or not is_github_host(parsed[1])
+        or parsed[2].lower() != named.lower()
+    ):
+        return None
+    policy = _policy_commit(target)
+    base = committed_base(root, policy) if policy else ""
+    if not base or base == target:
+        return None
+    tip = _remote_tip(root, base)
+    return (target, tip) if tip else None
+
+
 def _joins_other_base(root: Path, head: str, base: str, default: str, tip: str) -> bool:
     """Whether `(base, head)` targets a shipping base other than `default`, never `default` itself."""
     from debt_change import committed_base
     from project_files import keep
 
-    ci_target = _ci_target_branch()
+    ci_target = ci_target_branch()
     if ci_target == default:
         return False
     named = keep(
@@ -172,54 +220,208 @@ def join_tip(root: Path, head: str, base: str, merging: str = "") -> str | None:
     return tip
 
 
-def joins_cleanly(root: Path, head: str, point: str | None) -> bool:
-    """`head` joins the default branch into the base at `point` with no hand-made change: it adds only default-branch commits, and each merge it adds holds git's own merge of its parents."""
-    if point is None or (tip := join_tip(root, head, point)) is None:
-        return False
-    span = point + ".." + head
+def join_history(head: str, *inherited: str) -> tuple[str, ...]:
+    return "--merges", head, "--not", *inherited
+
+
+def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]]:
     merges = subprocess.run(
-        ["git", "rev-list", "--merges", "--parents", span, "--not", tip],
+        [
+            "git",
+            "rev-list",
+            "--topo-order",
+            "--parents",
+            *join_history(head, *inherited),
+        ],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    return merges.returncode == 0 and all(
-        _unedited(root, *line.split()) for line in merges.stdout.splitlines()
+    if merges.returncode != 0:
+        raise ValueError("Git could not list the join's merges for review.")
+    return [line.split() for line in merges.stdout.splitlines()]
+
+
+def remerge_diff(root: Path, merge: str) -> str:
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.quotePath=true",
+            "show",
+            "--remerge-diff",
+            "--format=",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            merge,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if result.returncode == 129:
+        raise ValueError(
+            "Join review needs Git 2.38 or newer for remerge diffs and merge-tree."
+        )
+    result.check_returncode()
+    return result.stdout
+
+
+def diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
+    from comments import _diff_header_paths
+
+    lines = raw.splitlines(keepends=True)
+    stat_lines: list[str] = []
+    chunks: list[tuple[str, list[str]]] = []
+    for line in lines:
+        if line.startswith("diff --git "):
+            if not (paths := _diff_header_paths(line.rstrip("\r\n"))):
+                raise ValueError("Git returned an unrecognized diff path for review.")
+            chunks.append((paths[-1], [line]))
+        elif chunks:
+            chunks[-1][1].append(line)
+        else:
+            stat_lines.append(line)
+    return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
+
+
+def merge_patches(root: Path, merges: "Sequence[Sequence[str]]") -> "list[MergePatch]":
+    from challenge_tree import MergePatch
+
+    patches = []
+    for merge, *parents in merges:
+        if len(parents) != 2:
+            raise ValueError("Join review requires merges with two parents.")
+        _, entries = diff_sections(remerge_diff(root, merge).replace("\0", "\\0"))
+        patches.extend(MergePatch(merge, name, patch) for name, patch in entries)
+    return patches
+
+
+def _refresh_paths(
+    root: Path, paths: set[str], bases: list[str], incoming: str
+) -> set[str]:
+    carried: set[str] = set()
+    for base in bases:
+        names = subprocess.run(
+            [
+                "git",
+                "diff",
+                "-M",
+                "--diff-filter=R",
+                "--name-status",
+                "-z",
+                base,
+                incoming,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=True,
+        ).stdout.split("\0")
+        renamed = dict(zip(names[1::3], names[2::3], strict=True))
+        carried.update(renamed.get(path, path) for path in paths)
+    return carried
+
+
+def _renamed_conflicts(
+    root: Path,
+    head: str,
+    disputed: set[str],
+    merges: list[list[str]],
+    patches: "list[MergePatch]",
+) -> set[str]:
+    if not disputed:
+        return set()
+    edits: dict[str, set[str]] = {}
+    for patch in patches:
+        edits.setdefault(patch.merge, set()).add(patch.path)
+    for merge, left, right in reversed(merges):
+        left_edits, right_edits = edits.get(left), edits.get(right)
+        if not (left_edits or right_edits):
+            continue
+        bases = subprocess.check_output(
+            ["git", "merge-base", "--all", left, right], cwd=root, text=True
+        ).splitlines()
+        paths = edits.setdefault(merge, set())
+        if left_edits:
+            paths.update(_refresh_paths(root, left_edits, bases, right))
+        if right_edits:
+            paths.update(_refresh_paths(root, right_edits, bases, left))
+    return disputed.intersection(edits.get(head, ()))
+
+
+def join_review_scope(
+    root: Path, head: str, point: str | None
+) -> "JoinComparison | None":
+    if point is None or (tip := join_tip(root, head, point)) is None:
+        return None
+    from challenge_tree import JoinComparison
+
+    merges = join_merges(root, head, point, tip)
+    patches = merge_patches(root, merges)
+    if not patches:
+        return JoinComparison(head, tip)
+    merged = _merge_tree(root, (point, tip))
+    if merged is None:
+        raise ValueError("Git could not compare the join's two inherited tips.")
+    tree, _, paths = merged
+    disputed = set(paths)
+    conflicts = {
+        patch.path for patch in patches if patch.conflicted or patch.path in disputed
+    }
+    conflicts |= _renamed_conflicts(root, head, disputed - conflicts, merges, patches)
+    return JoinComparison(
+        tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
     )
 
 
-def join_refusal(root: Path, head: str, point: str | None) -> "Callable[[str], None]":
-    """A refusal that raises its message unless `head` joins the default branch cleanly, so the join test runs only where a review would be asked for."""
-
-    def refuse(message: str) -> None:
-        if not joins_cleanly(root, head, point):
-            raise ValueError(message)
-
-    return refuse
-
-
-def _unedited(root: Path, merge: str, *parents: str) -> bool:
+def _merge_tree(
+    root: Path, parents: "Sequence[str]"
+) -> tuple[str, bool, tuple[str, ...]] | None:
     joined = subprocess.run(
-        ["git", "merge-tree", "--write-tree", *parents],
+        [
+            "git",
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            "--name-only",
+            "--no-messages",
+            *parents,
+        ],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    ref = merge + "^{tree}"
-    tree = subprocess.run(
-        ["git", "rev-parse", ref],
+    if joined.returncode == 129:
+        raise ValueError(
+            "Join review needs Git 2.38 or newer for remerge diffs and merge-tree."
+        )
+    tree, *paths = joined.stdout.rstrip("\0").split("\0")
+    if tree and joined.returncode in (0, 1):
+        return tree, joined.returncode == 1, tuple(paths)
+    return None
+
+
+def tree_of(root: Path, commit: str) -> str:
+    """The tree id of a commit, or empty if Git cannot resolve it."""
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", commit + "^{tree}"],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
-    return (
-        len(parents) == 2
-        and joined.returncode == 0
-        and joined.stdout.split()[:1] == [tree]
     )
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def route(root: Path, pull: Pull, base: str, before: str | None = None) -> str | None:
