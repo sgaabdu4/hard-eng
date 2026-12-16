@@ -211,12 +211,12 @@ def test_gate_that_changes_directory_to_a_blocked_cache_prints_a_fix(
     (tmp_path / "configured" / "uv.toml").write_text('cache-dir = "chosen"\n')
     monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
     sandbox_gate_cache(tmp_path, monkeypatch)
+    monkeypatch.setattr("sandbox_uv_cache.uv_value_flags", None)
     command = [
         "sh",
         "-c",
         "cd ../plain && exec uv run --offline --no-project python -c pass",
     ]
-
     with tempfile.TemporaryFile(mode="w+") as log:
         result = gitleaks_scan.run_gate_command(
             "tests", command, tmp_path / "configured", 30, log, log
