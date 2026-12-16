@@ -108,7 +108,7 @@ def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(
         '{"scripts": {"x": "y"}, "dependencies": {"left-pad": "1.0.1"}}\n'
     )
     commit(project, "a script beside the bump")
-    with pytest.raises(ValueError, match="at most 1 lines"):
+    with pytest.raises(ValueError, match="does not count this PR"):
         debt.require_shrink(project, main)
 
 

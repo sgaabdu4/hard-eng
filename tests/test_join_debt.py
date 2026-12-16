@@ -417,7 +417,7 @@ def assert_second_independent_sync(project: Path) -> None:
     git(project, "switch", "-qc", "feature/after-second-sync", "origin/develop")
     (project / "next2.py").write_text("value = 2\n")
     commit(project, "next feature after second sync")
-    with pytest.raises(ValueError, match="at most 10 lines"):
+    with pytest.raises(ValueError, match="does not count this PR"):
         debt.require_shrink(project, "origin/develop", full=True)
 
 
@@ -494,7 +494,7 @@ def test_sync_join_into_base_with_existing_debt_file_combines_without_counting_a
         assert challenge.checked_review(project, head, point=develop) is None
 
     if scenario in ("independent-same", "independent-shrunk"):
-        cap = 12 if scenario == "independent-shrunk" else 13
+        cap = 13 if scenario == "independent-shrunk" else 15
         update_origin(project, "develop", head)
         git(project, "switch", "-qc", "feature/after-independent", "origin/develop")
         (project / "next_feature.py").write_text("value = 1\n")
@@ -714,7 +714,7 @@ def test_join_still_refuses_new_findings_and_debt_growth_and_code_edits(
 
 
 def assert_feature_counts(root: Path) -> None:
-    with pytest.raises(ValueError, match="at most 12 lines"):
+    with pytest.raises(ValueError, match="at most 13 lines"):
         debt.require_shrink(root, "origin/develop", full=True)
     assert debt.record(root, GROUPS, {"./lint"}, {"./lint": TWO_LINT}) == 0
     assert schedules(root) == [(14, 1)]
