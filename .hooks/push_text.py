@@ -258,10 +258,11 @@ def _push_branch(
                 "--no-notes",
                 "--no-show-signature",
                 f"{revision}...{reference}",
-            ).splitlines()
+            )
         except (subprocess.CalledProcessError, OSError):
             continue
-        if not any(line.startswith("<") for line in history):
+        history = "\n" + history + "\n"
+        if "\n<" not in history:
             return None, False
         if point := _boundary_point(history, reference):
             return point, _may_join(history, root, revision)
@@ -269,10 +270,12 @@ def _push_branch(
     return branch_point(root, revision, base, resolve_base_tip), True
 
 
-def _boundary_point(history: list[str], reference: str) -> str | None:
-    boundary = [line for line in history if line.startswith("-")]
-    if len(boundary) == 1:
-        return boundary[0][1:].partition(" ")[0]
+def _boundary_point(history: str, reference: str) -> str | None:
+    previous, marker, last = history.rpartition("\n-")
+    if marker and "\n-" not in previous:
+        return last.partition(" ")[0]
+    rows = history.splitlines()
+    boundary = [line for line in rows if line.startswith("-")]
     ref = (
         "refs/remotes/" if reference.startswith("origin/") else "refs/heads/"
     ) + reference
@@ -284,7 +287,7 @@ def _boundary_point(history: list[str], reference: str) -> str | None:
     for side in ("<", ">"):
         common = boundary_commits.intersection(
             parent
-            for line in history
+            for line in rows
             if line.startswith(side)
             for parent in line.partition("\0")[0].split()[1:]
         )
@@ -293,35 +296,34 @@ def _boundary_point(history: list[str], reference: str) -> str | None:
     return None
 
 
-def _may_join(history: list[str], root: Path, revision: str) -> bool:
-    if not any(
-        "refs/remotes/origin/" in line.partition("\0")[2]
-        for line in history
-        if line.startswith("<")
-    ):
-        return False
-    if (
-        "GITHUB_EVENT_PATH" not in os.environ
+def _default_outside_push(history: str) -> bool:
+    before, symbol, after = history.rpartition("refs/remotes/origin/HEAD")
+    return (
+        bool(symbol)
+        and before.endswith(("\0", ", "))
+        and after.startswith(("\n", ", "))
+        and not before.startswith("<", before.rfind("\n") + 1)
+        and "GITHUB_EVENT_PATH" not in os.environ
         and "CI_DEFAULT_BRANCH" not in os.environ
-        and any(
-            "refs/remotes/origin/HEAD" in line.partition("\0")[2].split(", ")
-            for line in history
-            if not line.startswith("<")
-        )
-    ):
+    )
+
+
+def _may_join(history: str, root: Path, revision: str) -> bool:
+    if _default_outside_push(history):
+        return False
+    left = [part.partition("\n")[0].split("\0", 1) for part in history.split("\n<")[1:]]
+    if not any("refs/remotes/origin/" in refs for _, refs in left):
         return False
     from forge import release_branch
 
     default = f"refs/remotes/origin/{release_branch(root)}"
     graph: dict[str, list[str]] = {}
     tip = ""
-    for line in history:
-        if line.startswith("<"):
-            commit, _, refs = line.partition("\0")
-            head, *parents = commit[1:].split()
-            graph[head] = parents
-            if default in refs.split(", "):
-                tip = head
+    for commit, refs in left:
+        head, *parents = commit.split()
+        graph[head] = parents
+        if default in refs.split(", "):
+            tip = head
     if not tip or tip == revision:
         return bool(tip)
     return _inherits_all_work(tip, graph)
