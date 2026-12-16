@@ -39,6 +39,8 @@ Review declined: .hooks/tool_setup.py:433 Restore the extra temporary path conve
 Review declined: .hooks/sandbox_uv_cache.py:161 Remove the explicit uvx cache recovery :: Real uvx ignored the package's cache setting. The reported outer flag passed in Codex and the inner uv still read the package cache. The advice now appears only on a cache failure.
 Review declined: .hooks/sandbox_uv_cache.py:180 tests/test_tool_environment.py:203 Remove the directory-switch diagnostic and test :: The coordinator's 15 Dec 2026 ruling requires the config fix and a test for a gate that changes directories. The real sandbox fixture reproduced the failure and printed the fix.
 Review declined: .hooks/sandbox_uv_cache.py:158 .hooks/sandbox_uv_cache.py:324 .hooks/sandbox_uv_cache.py:310 Treat uv -C as a directory option :: Real uv 0.12.19 and 0.13.15 both rejected the directory operand and identified -C as --config-setting. The supported --directory option already has native coverage.
+Review declined: tests/test_tool_environment.py:344 Remove the tool-only recovery assertion :: The gate-runner test detects the earlier regression where a pinned scanner built and discarded a project command before printing its hint.
+Review declined: tests/test_tool_environment.py:465 Remove the script dependency assertion :: The gate-runner test checks that both the script and gate-only dependency fills reach stderr. A sync-only hint passed the original substring check.
 
 ## Acceptance + steps
 
