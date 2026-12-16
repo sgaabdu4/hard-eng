@@ -414,6 +414,71 @@ def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
         run_formatter(command, directory, paths)
 
 
+def format_only(root: Path, point: str, names: list[str]) -> set[str]:
+    """The names whose file equals their text at `point` after the project's Biome format gates, run in a worktree of HEAD; none when Biome cannot run, so every file stays visible."""
+    from contextlib import redirect_stdout
+
+    from tool_setup import package_spec, provision_batch
+    from update_runner import candidate_worktree
+
+    try:
+        bases = blob_texts(root, point, names)
+        if not bases:
+            return set()
+        config = parse_config(
+            (root / "hard-eng.gates.json").read_text(),
+            require_impact_review=False,
+            root=root,
+        )
+        with redirect_stdout(sys.stderr):
+            provision_batch([package_spec("biome")], 30, offline=True)
+        with candidate_worktree(root, "HEAD", hooks=False) as tree:
+            for name, data in bases.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_bytes(data)
+            configs = subprocess.check_output(
+                ["git", "ls-files", "-z", "--"]
+                + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
+                cwd=tree,
+                text=True,
+                timeout=30,
+            )
+            scopes, _ = biome_scopes(
+                tree, config, {*bases, *filter(None, configs.split("\0"))}
+            )
+            format_biome_scopes(tree, scopes)
+            return {
+                name
+                for name in bases
+                if (root / name).is_file()
+                and (tree / name).read_bytes() == (root / name).read_bytes()
+            }
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return set()
+
+
+def blob_texts(root: Path, point: str, names: list[str]) -> dict[str, bytes]:
+    output = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input="".join(f"{point}:{name}\n" for name in names).encode(),
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
+    texts: dict[str, bytes] = {}
+    at = 0
+    for name in names:
+        end = output.index(b"\n", at)
+        header = output[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            texts[name] = output[at : at + size]
+            at += size + 1
+    return texts
+
+
 def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
     ordered = sorted(configs, key=lambda name: (name.count("/"), name))
     before = {name: (root / name).read_text() for name in ordered}
