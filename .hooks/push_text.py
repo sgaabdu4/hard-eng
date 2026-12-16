@@ -219,14 +219,31 @@ def _has_clean_challenge(root: Path, revision: str, cover: str) -> bool:
     )
 
 
+def _first_push_is_ordinary(root: Path, revision: str, point: str, tip: str) -> bool:
+    """A known shipping merge base that is also the sole base with the default tip rules out a join."""
+    from challenge import git_text
+
+    if "GITHUB_EVENT_PATH" in os.environ or "CI_DEFAULT_BRANCH" in os.environ:
+        return False
+    try:
+        combined = git_text(root, "merge-base", "--all", revision, tip, "origin/HEAD")
+    except (subprocess.CalledProcessError, OSError):
+        return False
+    return combined == point
+
+
 def _push_branch(
     root: Path,
     revision: str,
     base: str,
     resolve_base_tip: "Callable[[], str | None] | None",
+    first_push: tuple[str, str] | None,
 ) -> tuple[str | None, bool]:
     from challenge import git_text
 
+    if first_push and _first_push_is_ordinary(root, revision, *first_push):
+        point = first_push[0]
+        return (None if point == revision else point), False
     for reference in (f"origin/{base}", base):
         try:
             history = git_text(
@@ -367,6 +384,8 @@ def enforce_push_challenge(
     policy: "ShippingPolicy",
     base: str | None,
     resolve_base_tip: "Callable[[], str | None] | None" = None,
+    *,
+    first_push_tip: str | None = None,
 ) -> None:
     """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
     if (
@@ -380,7 +399,10 @@ def enforce_push_challenge(
     from challenge import checked_review
     from change_size import _committed_change
 
-    point, has_merge = _push_branch(root, revision, policy["base"], resolve_base_tip)
+    first_push = (base, first_push_tip) if first_push_tip else None
+    point, has_merge = _push_branch(
+        root, revision, policy["base"], resolve_base_tip, first_push
+    )
     if point is None:
         return
     cover = comparison = point
