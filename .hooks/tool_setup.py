@@ -18,6 +18,7 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
+from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -65,12 +66,12 @@ TOOL_VERSIONS: dict[str, str] = {
     "bun": "1.4.5",
     "dart-decimate": "0.0.82",
     "deno": "2.9.9",
-    "fallow": "3.57.0",
+    "fallow": "3.58.0",
     "gitleaks": "8.30.1",
     "jscpd": "5.4.3",
     "k6": "2.4.0",
     "lhci": "0.17.0",
-    "mcp-server-appwrite": "2.17.0",
+    "mcp-server-appwrite": "3.0.1",
     "mise": "2026.12.7",
     "osv-scanner": "2.7.1",
     "poetry": "2.5.3",
@@ -150,7 +151,6 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
 RESTARTED = "HARD_ENG_RESTARTED"
-VISIBLE_TEMP = Path("/tmp")
 HELD: list[IO[str]] = []
 NOT_INSTALLED = (
     "Tools are not installed yet and cannot be fetched now: {error}. "
@@ -162,29 +162,19 @@ def quick_mode() -> bool:
     return "--quick" in sys.argv
 
 
-def yaml_python(*arguments: str) -> list[str]:
-    return [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "pyyaml",
-        "--python",
-        sys.executable,
-        "python",
-        *arguments,
-    ]
+def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
+    command = ["uv", "run", *options, "--no-project", "--with", "pyyaml", "--python"]
+    return [*command, sys.executable, "python", *arguments]
 
 
-def ensure_python_runtime() -> None:
-    """Run the installed CLI with its YAML dependency without changing host Python."""
+def ensure_python_runtime(*, options: tuple[str, ...] = ()) -> None:
     if os.environ.pop(RESTARTED, None):
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
     if importlib.util.find_spec("yaml") is None:
         os.environ[RESTARTED] = "1"
         try:
-            os.execvp("uv", yaml_python(*sys.argv))
+            os.execvp("uv", yaml_python(*sys.argv, options=options))
         except FileNotFoundError as error:
             raise FileNotFoundError(
                 "uv is not on PATH; Hard Eng needs it. Install uv, then run again."
@@ -240,7 +230,6 @@ def release_cutoff(now: datetime | None = None) -> str:
 
 
 def scanner_uv_cache() -> Path:
-    """Dedicated uv cache for Hard Eng's managed uvx scanners."""
     return shared_tool_folder() / "uv-cache"
 
 
@@ -255,9 +244,16 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def command_uv_env(
-    command: list[str], base: Mapping[str, str] | None = None
+    command: list[str],
+    base: Mapping[str, str] | None = None,
+    *,
+    directory: Path | None = None,
 ) -> dict[str, str] | None:
-    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
+    environment = os.environ if base is None else base
+    if directory is not None and SANDBOX_UV_TOOLS in environment:
+        from sandbox_uv_cache import cache_environment
+
+        return cache_environment(command, directory, environment)
     if command[:1] == ["uvx"]:
         return scanner_uv_env(base)
     return None if base is None else dict(base)
@@ -349,16 +345,14 @@ def _uv_from_mise() -> bool:
 
 
 def _group_executables(root: Path, groups: list[Group]) -> tuple[set[str], set[str]]:
-    commands = [
-        uvx_scanner(
-            package_script_invocation(
-                managed_scanner_command(gate["command"], root / group["path"]),
-                root / group["path"],
-            )[0]
-        )
-        for group in groups
-        for gate in group["checks"]
-    ]
+    commands = []
+    for group in groups:
+        directory = root / group["path"]
+        for gate in group["checks"]:
+            command = managed_scanner_command(gate["command"], directory)
+            commands.append(
+                uvx_scanner(package_script_invocation(command, directory)[0])
+            )
     first = {command[0] for command in commands}
     executables = set(first)
     if executables & UVX_TOOLS:
@@ -385,59 +379,71 @@ def provision_tools(
     *,
     offline: bool | None = None,
 ) -> None:
-    first, executables = _group_executables(root, groups)
+    targets = None
+    quick = quick_mode() if offline is None else offline
+    if quick and SANDBOX_UV_TOOLS in os.environ:
+        from sandbox_uv_cache import gate_tool_inventory
+
+        first, executables, targets = gate_tool_inventory(root, groups)
+    else:
+        first, executables = _group_executables(root, groups)
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
     selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
-    if selected:
-        if offline is None:
-            provision_batch(selected, timeout)
-        else:
-            provision_batch(selected, timeout, offline=offline)
-    if quick_mode() if offline is None else offline:
-        warm_scanner_cache(sorted(first & UVX_TOOLS), timeout)
+    if selected and offline is not None:
+        provision_batch(selected, timeout, offline=offline)
+    elif selected:
+        provision_batch(selected, timeout)
+    if targets is not None:
+        from sandbox_uv_cache import warm_gate_tools
+
+        warm_gate_tools(targets, timeout)
+    elif quick and (names := sorted(first & UVX_TOOLS)):
+        warm_scanner_cache(names, timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
-    """A quick check runs scanners offline, so each new pin gets one online install first."""
-    from project_files import parallel_map
-
     environment = scanner_uv_env()
-    stamps = (
-        Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
+    cache = environment.get("UV_CACHE_DIR")
+    stamps = (Path(cache) if cache else scanner_uv_cache()) / "hard-eng-warmed"
+    parallel_map(
+        lambda name: warm_tool_version(
+            f"{name}@{TOOL_VERSIONS[name]}", environment, timeout, stamps
+        ),
+        names,
     )
 
-    def warm(name: str) -> None:
-        tool = f"{name}@{TOOL_VERSIONS[name]}"
-        stamp = stamps / tool
-        if stamp.exists():
-            return
-        for flags in (("--offline",), ()):
-            try:
-                subprocess.run(
-                    ["uvx", *flags, tool, "--version"],
-                    capture_output=True,
-                    timeout=timeout,
-                    check=True,
-                    env=environment,
-                )
-            except (subprocess.SubprocessError, OSError):
-                continue
-            stamps.mkdir(parents=True, exist_ok=True)
+
+def warm_tool_version(
+    tool: str,
+    environment: dict[str, str],
+    timeout: float,
+    stamps: Path | None,
+    directory: Path | None = None,
+) -> None:
+    stamp = stamps / tool if stamps is not None else None
+    if stamp is not None and stamp.exists():
+        return
+    for flags in (("--offline",),) if directory is not None else (("--offline",), ()):
+        try:
+            subprocess.run(
+                ["uvx", *flags, tool, "--version"],
+                cwd=directory,
+                capture_output=True,
+                timeout=timeout,
+                check=True,
+                env=environment,
+            )
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if stamp is not None:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
-            return
-        raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
-
-    parallel_map(warm, names)
-
-
-def shared_tool_folder() -> Path:
-    """The tool folder that every checkout on this machine shares."""
-    return Path(os.environ.get("RUNNER_TEMP") or temporary_root()) / "hard-eng-tools"
+        return
+    raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
 
 def persistent_tool_folder() -> Path:
-    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
     if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
         return Path(custom)
     if runner_temp := os.environ.get("RUNNER_TEMP"):
@@ -505,13 +511,6 @@ def provision_batch(
         return
     print("Prepare native tools: " + ", ".join(batch), flush=True)
     provision_pinned(batch, storage, environment, timeout, launchers)
-
-
-def temporary_root() -> Path:
-    """Biome skips its React rules for files below a hidden folder, so avoid one."""
-    root = Path(tempfile.gettempdir())
-    hidden = any(part.startswith(".") for part in root.resolve().parts)
-    return VISIBLE_TEMP if hidden else root
 
 
 def _flock(handle: IO[str], exclusive: bool = False, nonblock: bool = False) -> bool:

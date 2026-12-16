@@ -145,6 +145,10 @@ JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
+SANDBOX_UV_TOOLS = "HARD_ENG_SANDBOX_UV_TOOLS"
+SANDBOX_UV_FOLDER = "sandbox-uv-cache"
+VISIBLE_TEMP = Path("/tmp")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
@@ -711,6 +715,20 @@ def workspace_matches(relative: str, members: list[str]) -> bool:
 
 SIZED_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
 SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
+
+
+def temporary_root() -> Path:
+    """Biome skips its React rules for files below a hidden folder, so avoid one."""
+    import tempfile
+
+    root = Path(tempfile.gettempdir())
+    hidden = any(part.startswith(".") for part in root.resolve().parts)
+    return VISIBLE_TEMP if hidden else root
+
+
+def shared_tool_folder() -> Path:
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 
 
 def sized_source(name: str) -> bool:

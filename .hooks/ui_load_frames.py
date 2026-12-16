@@ -424,13 +424,18 @@ def add_states(
 def state_only(
     state: str, found: list[Finding], loaded: list[Finding]
 ) -> list[Finding]:
-    """The findings of a state page beyond the same findings of the loaded page, one for each extra copy, marked with their state."""
-    seen = Counter(json.dumps(item, sort_keys=True) for item in loaded)
+    """The state page's position-backed findings and its extra findings beyond the loaded page, marked with the state."""
+    seen = Counter(
+        json.dumps(item, sort_keys=True)
+        for item in loaded
+        if not item.get("element_path")
+    )
     extra: list[Finding] = []
     for item in found:
-        key = json.dumps(item, sort_keys=True)
-        if seen[key]:
-            seen[key] -= 1
-        else:
-            extra.append({**item, "state": state})
+        if not item.get("element_path"):
+            key = json.dumps(item, sort_keys=True)
+            if seen[key]:
+                seen[key] -= 1
+                continue
+        extra.append({**item, "state": state})
     return extra

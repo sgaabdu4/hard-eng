@@ -21,6 +21,7 @@ import pytest
 import ship_actions
 import shipping
 from conftest import SOURCE, add_origin, commit, hook_files, init
+from project_files import SANDBOX_UV_FOLDER
 from shipping import PendingCheck, Shipment, ShippingError, ShippingPolicy, git
 from test_shipping import _PR_URL, _native, _ready_fixture
 
@@ -36,6 +37,13 @@ def test_cleanup_removes_only_squash_merged_task(
     root, shipment = delivered_worktree
     assert shipment.head_sha != shipment.merged_sha
     (root / "unrelated.txt").write_text("keep coordinator work")
+    name = git(shipment.root, "rev-parse", "--git-path", "info/exclude").strip()
+    exclude = shipment.root / name
+    with exclude.open("a") as exclusions:
+        exclusions.write("\n.hard-eng/\n")
+    sandbox_cache = shipment.root / ".hard-eng" / SANDBOX_UV_FOLDER
+    sandbox_cache.mkdir(parents=True)
+    (sandbox_cache / "cache-entry").touch()
     ship_actions.cleanup(root, shipment)
     assert not shipment.root.exists()
     assert git(root, "branch", "--list", shipment.branch).strip() == ""

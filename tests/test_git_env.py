@@ -1,5 +1,6 @@
 """A test run started with the caller's repository in GIT_DIR or another repo-locating variable never touches that repository (#930)."""
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -55,7 +56,6 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
 ) -> None:
     import gate_runner
     import ship_actions
-    import tool_setup
 
     seen: dict[str, str | None] = {}
 
@@ -63,11 +63,91 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
         seen.update((name, os.environ.get(name)) for name in ("GIT_DIR", "GIT_PREFIX"))
         return 0
 
+    monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     monkeypatch.setenv("GIT_PREFIX", "sub/")
     monkeypatch.setattr(ship_actions, "pre_push", record)
     monkeypatch.setattr(gate_runner, "check", record)
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: None)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
     assert gate_runner.main() == 0
     assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}
+
+
+def capture_yaml_bootstrap(
+    monkeypatch: pytest.MonkeyPatch, *, prefix_length: int | None = None
+) -> list[list[str]]:
+    events: list[list[str]] = []
+
+    def no_yaml(_name: str) -> None:
+        return None
+
+    def restart(program: str, arguments: list[str]) -> None:
+        assert program == "uv"
+        events.append(arguments[:prefix_length])
+
+    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
+    monkeypatch.setattr(os, "execvp", restart)
+    return events
+
+
+def capture_codex_yaml_bootstrap(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("HARD_ENG_RESTARTED", "")
+    return capture_yaml_bootstrap(monkeypatch, prefix_length=3)
+
+
+def test_commit_secrets_bootstraps_python_in_codex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gate_runner
+    import push_text
+
+    events = capture_codex_yaml_bootstrap(monkeypatch)
+
+    def check(_root: Path, _base: str | None) -> int:
+        events.append(["secrets"])
+        return 27
+
+    monkeypatch.setattr(push_text, "commit_secrets_check", check)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
+
+    assert gate_runner.main() == 27
+    assert events == [["uv", "run", "--offline"], ["secrets"]]
+
+
+def test_commit_secrets_with_yaml_skips_uv_cache_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gate_runner
+    import push_text
+
+    def check(_root: Path, _base: str | None) -> int:
+        return 27
+
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setattr("sandbox_uv_cache.prepare_sandbox_uv_cache", None)
+    monkeypatch.setattr(push_text, "commit_secrets_check", check)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
+
+    assert gate_runner.main() == 27
+
+
+def test_sandbox_gate_uses_the_uv_user_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_tool_environment import sandbox_gate_cache
+    from tool_setup import command_uv_env
+
+    config_dir = tmp_path / "config" / "uv"
+    config_dir.mkdir(parents=True)
+    (config_dir / "uv.toml").write_text(f'cache-dir = "{tmp_path / "warm"}"\n')
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir.parent))
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    env = command_uv_env(["uv", "run"], directory=tmp_path)
+    result = subprocess.check_output(
+        ["uv", "cache", "dir"], cwd=tmp_path, env=env, text=True
+    )
+    assert Path(result.strip()) == tmp_path / "warm"

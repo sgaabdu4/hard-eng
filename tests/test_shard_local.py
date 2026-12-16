@@ -11,9 +11,9 @@ from typing import cast
 import gate_config
 import pytest
 import test_shards
-import tool_setup
 from conftest import configure
 from gate_config import Gate, Group
+from test_git_env import capture_codex_yaml_bootstrap
 from test_shards import add_to_settings, log_lines, pytest_group, shard_gate
 
 shard_project = test_shards.shard_project
@@ -128,10 +128,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_workflow_check(
 def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, actions: str, provided: bool
 ) -> None:
-    started: list[str] = []
-    monkeypatch.setattr(
-        tool_setup, "ensure_python_runtime", lambda: started.append("runtime")
-    )
+    started = capture_codex_yaml_bootstrap(monkeypatch)
 
     def checked(**_options: object) -> int:
         return 0
@@ -154,7 +151,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     )
     monkeypatch.setattr(runner.ci_jobs, "language_filter", no_filter)
     assert runner.check_command(arguments) == 0
-    assert bool(started) is provided
+    assert started == ([["uv", "run", "--offline"]] if provided else [])
 
 
 @pytest.mark.parametrize(

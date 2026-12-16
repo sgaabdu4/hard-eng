@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlparse
 from gate_config import Gate, Group
 from gitleaks_scan import ROLE_ENVIRONMENT
 from process_group import GIT_ENV_STRIP
+from project_files import SANDBOX_UV_TOOLS
 from regression_js_dart import (
     DART_FILE_FLAGS,
     bun_command,
@@ -293,10 +294,21 @@ def _ensure_uv_no_sync(prefix: list[str]) -> list[str]:
 
 def poetry_venv(root_pkg: Path) -> Path | None:
     cmd = managed_command(["poetry", "env", "info", "--path"], root_pkg)
+    environment = command_uv_env(cmd, git_env(), directory=root_pkg)
     done = subprocess.run(
-        cmd, cwd=root_pkg, env=git_env(), capture_output=True, text=True, check=False
+        cmd,
+        cwd=root_pkg,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if done.returncode != 0:
+        if environment and "UV_TOOL_DIR" in environment:
+            from sandbox_uv_cache import cache_failure_note
+
+            if note := cache_failure_note(cmd, root_pkg, environment, done.stderr):
+                raise ValueError(done.stderr.strip() + note)
         return None
     found = Path(done.stdout.strip())
     return found if found.is_dir() else None
@@ -840,7 +852,21 @@ def _python_command(
     eff_cwd = _uv_exec_dir(tokens[: idx + 1], exec_cwd, shell_lookup, tree)
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
-    env.update(command_uv_env(prefix) or {})
+    if SANDBOX_UV_TOOLS in env:
+        from sandbox_uv_cache import cache_environment, replay_cache_options
+
+        prefix = replay_cache_options(
+            prefix,
+            live_cwd,
+            env,
+            {**test_env(), **live_env},
+            shell_cache=keep_shell and "UV_CACHE_DIR" in live_env,
+        )
+        env = cache_environment(
+            prefix, exec_cwd, env, replay=(root.resolve(), tree.resolve())
+        )
+    else:
+        env = command_uv_env(prefix, env) or env
     venv = _resolve_python_venv(
         root,
         root_pkg,

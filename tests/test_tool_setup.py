@@ -422,6 +422,58 @@ if (state / "down").exists() or ("--offline" in arguments and not (state / tool)
 """
 
 
+@pytest.mark.parametrize(
+    "cache_in_checkout", ["live", "before", "env", "flag", "attached", "shell-env"]
+)
+def test_the_pre_fix_regression_uses_the_workspace_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_in_checkout: str
+) -> None:
+    from gate_config import Gate, Group
+    from regression_commands import build_run
+    from test_tool_environment import sandbox_gate_cache
+
+    root, before = tmp_path / "project", tmp_path / "before"
+    for checkout in (root, before):
+        (checkout / "tests").mkdir(parents=True)
+    cache = sandbox_gate_cache(root, monkeypatch)
+    if cache_in_checkout in {"live", "before"}:
+        configured = root if cache_in_checkout == "live" else before
+        (configured / "uv.toml").write_text('cache-dir = "chosen"\n')
+    if cache_in_checkout == "env":
+        monkeypatch.setenv("UV_CACHE_DIR", "chosen")
+    flag = {"flag": "--cache-dir chosen ", "attached": "--cache-dir=chosen "}.get(
+        cache_in_checkout, ""
+    )
+    assignment = (
+        'UV_CACHE_DIR="${CACHE_PATH:-chosen}" '
+        if cache_in_checkout == "shell-env"
+        else ""
+    )
+    gate: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["sh", "-c", f"{assignment}uv run --no-sync {flag}pytest tests"],
+    }
+    group: Group = {"path": ".", "language": "python", "checks": [gate]}
+
+    run = build_run(
+        root, before, group, gate, "tests/test_a.py", "test_case", "test_case"
+    )
+
+    assert run is not None
+    command, environment, directory = run
+    expected = cache if cache_in_checkout == "live" else str(root / "chosen")
+    if cache_in_checkout == "shell-env":
+        assert f"--cache-dir={expected}" in command[2]
+        return
+    assert "--offline" in command
+    cache_flags = [word for word in command if word.startswith("--cache-dir=")]
+    actual = subprocess.check_output(
+        ["uv", "cache", "dir", *cache_flags], cwd=directory, env=environment, text=True
+    ).strip()
+    assert actual == expected
+
+
 def test_a_new_pin_is_installed_online_once_before_quick_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -793,7 +845,7 @@ def test_push_copies_and_tools_stay_out_of_a_hidden_temporary_folder(
     for directory in (hidden, visible):
         directory.mkdir(parents=True)
     monkeypatch.setattr(tool_setup.tempfile, "gettempdir", lambda: str(hidden))
-    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    monkeypatch.setattr("project_files.VISIBLE_TEMP", visible)
     monkeypatch.setattr(tool_setup, "HELD", [])
     for name in ("RUNNER_TEMP", "BUN_INSTALL_CACHE_DIR", *ISOLATED_TOOL_ENV):
         monkeypatch.delenv(name, raising=False)

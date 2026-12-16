@@ -590,3 +590,11 @@ def test_press_style_reads_active_rules_as_a_phone_does(
         "Sheet wide",
         "Import wide",
     }
+
+
+def test_press_and_svg_have_one_stylesheet_rule_walk() -> None:
+    from ui_flash import PRESS_STYLE_JS
+    from ui_view_svg import SVG_PAINT_JS
+
+    assert "sheet.cssRules" in PRESS_STYLE_JS
+    assert ".cssRules" not in SVG_PAINT_JS

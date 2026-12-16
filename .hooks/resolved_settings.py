@@ -35,17 +35,33 @@ from scope_check import (
 from tool_setup import command_uv_env, managed_command
 
 
-def printed(
+def ruff_probe(
     prefix: list[str], arguments: list[str], directory: Path, timeout: float
-) -> str:
+) -> subprocess.CompletedProcess[str]:
+    command = [*prefix, *arguments]
+    environment = command_uv_env(prefix, directory=directory)
     done = subprocess.run(
-        [*prefix, "check", "--show-settings", *arguments],
+        command,
         cwd=directory,
-        env=command_uv_env(prefix),
+        env=environment,
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
+    )
+    if done.returncode and environment and "UV_TOOL_DIR" in environment:
+        from sandbox_uv_cache import cache_failure_note
+
+        if note := cache_failure_note(command, directory, environment, done.stderr):
+            raise ValueError(done.stderr.strip() + note)
+    return done
+
+
+def printed(
+    prefix: list[str], arguments: list[str], directory: Path, timeout: float
+) -> str:
+    done = ruff_probe(
+        prefix, ["check", "--show-settings", *arguments], directory, timeout
     )
     if done.returncode:
         raise ValueError(
@@ -58,15 +74,7 @@ def shown(
     prefix: list[str], arguments: list[str], directory: Path, timeout: float
 ) -> set[str]:
     """The files that ruff checks for this gate, relative to the gate folder."""
-    done = subprocess.run(
-        [*prefix, "check", "--show-files", *arguments],
-        cwd=directory,
-        env=command_uv_env(prefix),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    done = ruff_probe(prefix, ["check", "--show-files", *arguments], directory, timeout)
     if done.returncode:
         raise ValueError(
             f"HE-NO-SWITCH-OFF: ruff could not list the files of this gate: {done.stderr.strip()}"
@@ -256,14 +264,7 @@ def own_binary_hits(
     prefix: list[str], directory: Path, gate: Gate, timeout: float
 ) -> list[str]:
     """`uv run` runs the file the project environment holds under the tool's name: it must be a file that the ruff package installed, not a workspace member's script or a copy."""
-    done = subprocess.run(
-        [*prefix, "python", "-c", OWN_BINARY, "ruff"],
-        cwd=directory,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    done = ruff_probe(prefix, ["python", "-c", OWN_BINARY, "ruff"], directory, timeout)
     if done.stdout.strip() == "ok":
         return []
     return [

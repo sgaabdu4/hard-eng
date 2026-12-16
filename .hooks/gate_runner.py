@@ -884,7 +884,12 @@ def check_command(args: "Namespace") -> int:
     from tool_setup import ensure_python_runtime
 
     if not ci_jobs.merging_in_workflow(args.shard):
-        ensure_python_runtime()
+        if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1":
+            from sandbox_uv_cache import start_check
+
+            start_check(ROOT, bootstrap_only=args.commit_secrets)
+        else:
+            ensure_python_runtime()
     exit_when_stopped()
     if args.commit_secrets:
         from push_text import commit_secrets_check
@@ -971,7 +976,6 @@ def main() -> int:
 
 
 def run() -> None:
-    """Run the command line; print one `Hard Eng:` line and exit 1 on an error."""
     try:
         # ssh under `git push` shares this pipe and leaves it non-blocking.
         for stream in (sys.stdout, sys.stderr):

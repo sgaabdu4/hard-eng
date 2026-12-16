@@ -4,7 +4,6 @@ import fnmatch
 import hashlib
 import re
 import subprocess
-from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -236,21 +235,10 @@ def finding_rules(record: Mapping[str, object]) -> str:
     return ", ".join(sorted({str(item.get("rule")) for item in found}))
 
 
-def _finding_key(item: Mapping[str, object]) -> str:
-    """An axe finding is its rule, check, frames and page state, since its selector names classes that a class swap changes; a measure finding is its rule, element, frames and page state."""
-    return f"{item.get('rule')} {item.get('check') or item.get('at')} {item.get('frames')} {item.get('state')}"
-
-
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
-    """The findings of `record` that the capture record `base` did not record: `base` records a key once for each time that it holds it, so a second element with the same key is new."""
-    held = Counter(map(_finding_key, cast(Findings, base.get("findings") or [])))
-    new = []
-    for item in cast(Findings, record.get("findings") or []):
-        if held[key := _finding_key(item)] > 0:
-            held[key] -= 1
-        else:
-            new.append(item)
-    return new
+    from ui_regress import compare_findings
+
+    return compare_findings(record, base)[0]
 
 
 def _capture_stems(
@@ -333,7 +321,22 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    if new := unrecorded(after, before):
+    return _unchanged_findings_problem(before, after, width)
+
+
+def _unchanged_findings_problem(
+    before: Mapping[str, object], after: Mapping[str, object], width: int
+) -> str | None:
+    import ui_regress
+
+    if ui_regress.cover_rule_recovery(before, after):
+        return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
+    new, same_screen = ui_regress.compare_findings(after, before)
+    if recovery := ui_regress.position_replay_recovery(after, new, base=before):
+        return recovery
+    if not same_screen:
+        return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
+    if new:
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 

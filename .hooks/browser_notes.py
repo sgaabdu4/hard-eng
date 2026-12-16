@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 ROUTE_FLAG = "--init-script"
+BROWSER_ARGS = "AGENT_BROWSER_ARGS"
 SESSION_NAME = re.compile(r"[\w-]+")
 INPUT_VERBS = frozenset(
     {
@@ -31,25 +32,103 @@ FIND_LOCATORS = frozenset(
     {"role", "text", "label", "placeholder", "alt", "title", "testid", "first", "last"}
 )
 MAX_ACTIONS = 500
-PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
+VALUE_OPTIONS = frozenset(
+    [
+        "--profile",
+        "--restore-save",
+        "--restore-check-url",
+        "--restore-check-text",
+        "--restore-check-fn",
+        "--session-name",
+        "--state",
+        "--headers",
+        "--namespace",
+        "--executable-path",
+        "--extension",
+        "--enable",
+        "--args",
+        "--user-agent",
+        "--proxy",
+        "--proxy-bypass",
+        "--ca-cert",
+        "--hide-scrollbars",
+        "--provider",
+        "-p",
+        "--device",
+        "--screenshot-dir",
+        "--screenshot-quality",
+        "--screenshot-format",
+        "--input-mode",
+        "--cdp",
+        "--cdp-headers",
+        "--color-scheme",
+        "--download-path",
+        "--max-output",
+        "--allowed-domains",
+        "--capture",
+        "--action-policy",
+        "--confirm-actions",
+        "--idle-timeout",
+        "--engine",
+        "--model",
+        "--config",
+    ]
+)
+SWITCH_OPTIONS = frozenset(
+    [
+        "--ignore-https-errors",
+        "--no-ca-cert",
+        "--use-system-ca",
+        "--allow-file-access",
+        "--json",
+        "--annotate",
+        "--headed",
+        "--webgpu",
+        "--no-webmcp",
+        "--auto-connect",
+        "--no-auto-connect",
+        "--pin-tab",
+        "--no-pin-tab",
+        "--content-boundaries",
+        "--confirm-interactive",
+        "--no-auto-dialog",
+        "--relaunch",
+        "-v",
+        "--verbose",
+        "-q",
+        "--quiet",
+        "--debug",
+    ]
+)
 
 
-def session_step(argv: list[str]) -> tuple[str, list[str]] | None:
-    """The session and the step words of `--session S <step>`; nothing for any other form."""
-    if argv[:1] == ["--session"]:
-        session, steps = (argv[1] if len(argv) > 1 else ""), argv[2:]
-    elif argv and argv[0].startswith("--session="):
-        session, steps = argv[0].removeprefix("--session="), argv[1:]
+def _after_options(steps: list[str]) -> list[str]:
+    while steps:
+        flag, inline, _ = steps[0].partition("=")
+        if flag in VALUE_OPTIONS:
+            steps = steps[1 if inline else 2 :]
+        elif flag in SWITCH_OPTIONS:
+            explicit = not inline and steps[1:2] in (["true"], ["false"])
+            steps = steps[2 if explicit else 1 :]
+        else:
+            break
+    return steps
+
+
+def _session_command(argv: list[str]) -> tuple[str, list[str]] | None:
+    words = _after_options(argv)
+    if words[:1] == ["--session"]:
+        session, steps = (words[1] if len(words) > 1 else ""), words[2:]
+    elif words and words[0].startswith("--session="):
+        session, steps = words[0].removeprefix("--session="), words[1:]
     else:
         return None
-    return (session, steps) if SESSION_NAME.fullmatch(session) else None
+    return (session, _after_options(steps)) if SESSION_NAME.fullmatch(session) else None
 
 
 def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
     """The session and whether the pointer stays on the page after a step: a hover or a mouse move keeps it, a click, a tap, a drag, a mouse button or a new page moves it away; any other step leaves it as it was."""
-    if (
-        found := session_step([item for item in argv if item not in PLAIN_FLAGS])
-    ) is None:
+    if (found := _session_command(argv)) is None:
         return None
     session, steps = found
     verb = steps
@@ -65,24 +144,20 @@ def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
     return None
 
 
-def action_mark(argv: list[str]) -> tuple[str, str] | None:
-    """The session and the verb of a step that commits input, read from `--session S <step>` only."""
-    if (found := session_step(argv)) is None:
-        return None
-    session, steps = found
+def _action_verb(steps: list[str]) -> str | None:
     match steps:
         case [verb, *_] if verb in INPUT_VERBS:
-            return session, verb
+            return verb
         case ["keyboard", kind, *_] if kind in KEYBOARD_INPUT:
-            return session, f"keyboard {kind}"
+            return f"keyboard {kind}"
         case ["mouse", kind, *_] if kind in MOUSE_INPUT:
-            return session, f"mouse {kind}"
+            return f"mouse {kind}"
         case ["find", locator, _, verb, *_] if (
             locator in FIND_LOCATORS and verb in INPUT_VERBS
         ):
-            return session, f"find {verb}"
+            return f"find {verb}"
         case ["find", "nth", _, _, verb, *_] if verb in INPUT_VERBS:
-            return session, f"find {verb}"
+            return f"find {verb}"
     return None
 
 
@@ -90,15 +165,122 @@ def actions_file(folder: Path, session: str) -> Path:
     return folder / f"actions-{session}.log"
 
 
-def record_action(folder: Path, argv: list[str]) -> None:
-    """Note the time of a step that commits input; the page cannot write this file, and a failure here never touches the step."""
-    mark = action_mark(argv)
-    if mark is None:
+def _opened_route(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    from route_privacy import capture_location
+
+    parts = urlsplit(url)
+    if (
+        parts.scheme not in ("http", "https")
+        or parts.username is not None
+        or parts.password is not None
+    ):
+        return ""
+    route, redacted = capture_location(url)
+    return "" if redacted else route
+
+
+def position_file(folder: Path, session: str) -> Path:
+    return folder / f"position-{session}.txt"
+
+
+def note_navigation(folder: Path, session: str, step: str) -> None:
+    if not SESSION_NAME.fullmatch(session):
         return
     try:
-        with actions_file(folder, mark[0]).open("a") as handle:
-            handle.write(f"{time.time_ns() // 1_000_000} {mark[1]}\n")
+        with position_file(folder, session).open("a") as handle:
+            handle.write(f"{step}\n")
     except OSError:
+        return
+
+
+def _note_position(
+    folder: Path, session: str, steps: list[str], stamp: int, reused: bool
+) -> None:
+    match steps:
+        case ["open", *arguments] if operands := _after_options(arguments):
+            path = position_file(folder, session)
+            exists = path.is_file()
+            ready = exists and path.stat().st_size == 0
+            if (reused or exists) and not ready:
+                note_navigation(folder, session, "navigation")
+            else:
+                path.write_text(f"{stamp} {_opened_route(operands[0])}\n")
+        case ["tab", operation, *_] if operation != "list":
+            note_navigation(folder, session, "tab")
+        case ["reload" | "back" | "forward", *_]:
+            note_navigation(folder, session, "navigation")
+        case ["scroll" | "scrollintoview", *_] | ["mouse", "wheel", *_]:
+            note_navigation(folder, session, "scroll")
+        case [("eval" | "wait") as verb, *_]:
+            note_navigation(folder, session, verb)
+        case ["set", ("viewport" | "device" | "media") as setting, *_]:
+            _note_setting(folder, session, setting, reused)
+        case ["network", "route" | "unroute", *_] | [
+            "set",
+            "headers" | "offline" | "credentials",
+            *_,
+        ]:
+            note_navigation(folder, session, "network")
+        case (
+            ["focus", *_]
+            | ["find", _, _, "focus", *_]
+            | ["find", "nth", _, _, "focus", *_]
+        ):
+            note_navigation(folder, session, "focus")
+
+
+def _note_setting(folder: Path, session: str, setting: str, reused: bool) -> None:
+    if setting != "viewport":
+        note_navigation(folder, session, setting)
+        return
+    path = position_file(folder, session)
+    if path.is_file() and path.stat().st_size > 0:
+        note_navigation(folder, session, "resize")
+    elif not reused:
+        path.touch()
+
+
+def _note_launch_context(folder: Path, session: str, argv: list[str]) -> None:
+    from os import environ
+
+    from browser import INIT_SCRIPTS
+
+    options = {word.partition("=")[0] for word in argv}
+    if "--color-scheme" in options:
+        note_navigation(folder, session, "media")
+    if "--device" in options:
+        note_navigation(folder, session, "device")
+    if options.intersection(("--headers", "--proxy", "--proxy-bypass")):
+        note_navigation(folder, session, "network")
+    if "--user-agent" in options:
+        note_navigation(folder, session, "user-agent")
+    if options.intersection(
+        ("--args", "--config", "--profile", "--cdp", "--auto-connect")
+    ) or environ.get(BROWSER_ARGS):
+        note_navigation(folder, session, "browser-args")
+    if environ.get(INIT_SCRIPTS):
+        note_navigation(folder, session, "init-script")
+
+
+def record_action(
+    folder: Path, argv: list[str], *, reused: bool = False, manual: bool = True
+) -> None:
+    """Note the time of a step that commits input and record the context of manual commands."""
+    try:
+        if (found := _session_command(argv)) is None:
+            return
+        session, steps = found
+        stamp = time.time_ns() // 1_000_000
+        if verb := _action_verb(steps):
+            with actions_file(folder, session).open("a") as handle:
+                handle.write(f"{stamp} {verb}\n")
+        elif manual:
+            _note_position(folder, session, steps, stamp, reused)
+        if manual:
+            _note_launch_context(folder, session, argv)
+    except (OSError, ValueError):
         return
 
 
@@ -121,6 +303,7 @@ def forget_session(folder: Path, session: str) -> None:
     """Drop what a closed or unopened session left: its init scripts and its pointer note."""
     route_file(folder, session).unlink(missing_ok=True)
     pointer_file(folder, session).unlink(missing_ok=True)
+    position_file(folder, session).unlink(missing_ok=True)
 
 
 def pointer_held(folder: Path, session: str) -> bool:
@@ -134,7 +317,6 @@ def pointer_held(folder: Path, session: str) -> bool:
 
 
 def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
-    """Each recorded action of a session as (time in ms since 1970, verb); lines that do not read are skipped."""
     if not SESSION_NAME.fullmatch(session):
         return []
     try:
@@ -147,6 +329,29 @@ def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
         if stamp.isdigit() and verb:
             found.append((int(stamp), verb))
     return found
+
+
+def session_position(
+    folder: Path,
+    session: str,
+    loaded_at: float,
+) -> tuple[str, int, list[str]]:
+    if not SESSION_NAME.fullmatch(session):
+        return "", 0, []
+    try:
+        lines = position_file(folder, session).read_text().splitlines()
+    except OSError:
+        return "", 0, []
+    if not lines:
+        return "", 0, []
+    if route_scripts(folder, session):
+        lines.append("init-script")
+    stamp, _, route = lines[0].partition(" ")
+    markers = lines[1:] if stamp.isdigit() else lines
+    context = list(dict.fromkeys(markers))
+    if not stamp.isdigit() or int(stamp) >= loaded_at:
+        return "", 0, context
+    return route, int(stamp), context
 
 
 def route_file(folder: Path, session: str) -> Path:

@@ -5,8 +5,26 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from browser_notes import keep_route_scripts, route_scripts, split_route_scripts
+from browser_notes import (
+    keep_route_scripts,
+    record_action,
+    route_scripts,
+    session_position,
+    split_route_scripts,
+)
 from test_browser import fake_tool
+
+
+def test_the_environment_init_script_marks_a_manual_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "route.js"
+    script.write_text("window.archivedOrders = true")
+    monkeypatch.setenv("AGENT_BROWSER_INIT_SCRIPTS", str(script))
+    record_action(tmp_path, ["--session", "orders", "open", "http://localhost/orders"])
+    start, _, context = session_position(tmp_path, "orders", float("inf"))
+    assert start == "/orders"
+    assert context == ["init-script"]
 
 
 def test_a_step_that_started_the_page_again_for_its_init_scripts_is_refused(

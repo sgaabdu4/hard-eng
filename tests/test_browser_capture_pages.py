@@ -20,7 +20,18 @@ LATE_IMAGE = (
     "image.style = 'position:absolute;left:0;top:100px;width:60px;height:60px';"
     "document.body.append(image); }, 50));</script>"
 )
-ALWAYS_BUSY = "<p>Hi</p><script>setInterval(() => fetch('/home'), 100);</script>"
+ALWAYS_BUSY = """<p>Hi</p><script>
+const note = document.querySelector('p');
+const finish = (text) => {
+  clearInterval(poll);
+  note.textContent = text;
+};
+const poll = setInterval(() => {
+  fetch('/data.json').then(response => response.json()).then(items => {
+    if (!items.length) finish('No items yet');
+  }, () => finish('The data request failed'));
+}, 100);
+</script>"""
 PLAIN_GET = Site.do_GET
 
 
@@ -177,6 +188,7 @@ def test_a_page_still_busy_at_the_settle_limit_is_marked_in_its_record(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     page(tmp_path, "busy.html", ALWAYS_BUSY)
+    (tmp_path / "pages/data.json").write_text("[1]")
     page(tmp_path, "calm.html", "<p>Hi</p>")
     assert capture(browser, tmp_path, f"{site}/busy.html", "busy") == 0
     assert capture(browser, tmp_path, f"{site}/calm.html", "calm") == 0

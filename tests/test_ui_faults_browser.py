@@ -4,7 +4,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from measure_pages import SCALE, found, measure_html
+from measure_pages import SCALE, found, measure_html, measure_page_text, repro_page
 
 BLOCK = SCALE.replace("  xl: 24px\n", "  xl: 24px\n  block: 32px\n")
 MEASURE = SCALE.replace("---\n# Design", "layout:\n  measure: 30\n---\n# Design")
@@ -281,6 +281,462 @@ def test_a_card_inside_a_card(
     assert len(hits(tmp_path, site, browser, "nested-card", body, css)) == count
 
 
+def new_card_findings(
+    tmp_path: Path, site: str, browser: ModuleType, before: str, after: str
+) -> list[object]:
+    from ui_proof import unrecorded
+
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    first, last = (
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<section class=card><h2>Archive</h2>{body}</section>",
+            css,
+        )
+        for body in (before, after)
+    )
+    assert found(first, "nested-card")
+    assert found(last, "nested-card")
+    return [
+        item["at"] for item in unrecorded(last, first) if item["rule"] == "nested-card"
+    ]
+
+
+def fault_card(label: str) -> str:
+    return f"<div class=card><h3>{label}</h3></div>"
+
+
+def test_a_state_finding_on_a_different_route_stays_new(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from test_browser import session
+    from ui_proof import unrecorded
+
+    monkeypatch.setattr(browser, "WIDTHS", (390,))
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    folder = tmp_path / "pages"
+    snapshots = []
+    for phase in ("retry", "offline"):
+        body = (
+            "<h1>Orders</h1>"
+            "<script>fetch('/data.json').catch(()=>{"
+            f"history.replaceState(null,'','?view={phase}');"
+            "document.body.insertAdjacentHTML('beforeend',"
+            "'<section class=card><h2>Orders</h2><div class=card><h3>Retry</h3></div></section>')"
+            "});</script>"
+        )
+        (folder / "orders.html").write_text(repro_page(body, css))
+        (folder / "data.json").write_text('{"orders":[1]}')
+        browser.browser_command(
+            tmp_path,
+            ["capture", f"{site}/orders.html", "--name", phase, "--session", session()],
+        )
+        record = tmp_path / f".hard-eng/browser/{phase}-390.json"
+        snapshots.append(json.loads(record.read_text()))
+    base, head = snapshots
+    findings = [item for item in head["findings"] if item["rule"] == "nested-card"]
+    assert any(item["state"] == "error" for item in findings)
+    assert any(
+        item["state"] == "error"
+        for item in unrecorded(head, base)
+        if item["rule"] == "nested-card"
+    )
+
+
+@pytest.mark.parametrize("phase", ["loaded", "error"])
+def test_a_structural_finding_keeps_the_route_at_measurement(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    import json
+
+    from test_browser import session
+
+    axe = browser.axe_on_screen
+
+    def change_route(tool: str, folder: Path, name: str) -> list[dict[str, object]]:
+        browser.require(
+            browser.run_tool(
+                tool,
+                folder,
+                name,
+                "eval",
+                "if (location.search === '?view=measured') history.replaceState(null,'','?view=later')",
+            )
+        )
+        return axe(tool, folder, name)
+
+    monkeypatch.setattr(browser, "axe_on_screen", change_route)
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    card = "<section class=card><h2>Orders</h2><div class=card><h3>Retry</h3></div></section>"
+    if phase == "loaded":
+        record = measure_page_text(
+            tmp_path, site, browser, repro_page(card, css), at="/t.html?view=measured"
+        )
+        assert record["route"] == "/t.html?view=later"
+        expected = "/t.html?view=measured"
+    else:
+        monkeypatch.setattr(browser, "WIDTHS", (390,))
+        body = (
+            "<h1>Orders</h1><script>fetch('/data.json').catch(()=>{"
+            "history.replaceState(null,'','?view=measured');"
+            f"document.body.insertAdjacentHTML('beforeend',{json.dumps(card)})"
+            "});</script>"
+        )
+        (tmp_path / "pages/orders.html").write_text(repro_page(body, css))
+        (tmp_path / "pages/data.json").write_text('{"orders":[1]}')
+        browser.browser_command(
+            tmp_path,
+            ["capture", f"{site}/orders.html", "--name", phase, "--session", session()],
+        )
+        record = json.loads((tmp_path / ".hard-eng/browser/error-390.json").read_text())
+        expected = "/orders.html?view=measured"
+    assert [
+        item.get("state_route")
+        for item in found(record, "nested-card")
+        if item.get("state", "loaded") == phase
+    ] == [expected]
+
+
+def test_a_manual_wait_requires_replay_for_positional_proof(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+
+    page = repro_page(
+        "<section class=card><h2>Orders</h2><div id=results class=card><h3>Retry</h3></div></section>",
+        ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}",
+    )
+    base = measure_page_text(tmp_path, site, browser, page)
+    head = measure_page_text(
+        tmp_path, site, browser, page, steps=[("wait", "#results")]
+    )
+    assert head["navigation_steps"] == ["wait"]
+    assert not head.get("steps")
+    findings = found(head, "nested-card")
+    assert findings
+    assert all(item in unrecorded(head, base) for item in findings)
+
+
+def test_a_label_rename_keeps_a_structural_finding_old(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert (
+        new_card_findings(
+            tmp_path, site, browser, fault_card("Video"), fault_card("Full video")
+        )
+        == []
+    )
+
+
+def test_a_new_nested_card_with_the_same_label_is_new(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    card = fault_card("Video")
+    assert new_card_findings(tmp_path, site, browser, card, card + card) == ["Video"]
+
+
+def test_a_rename_that_changes_the_heading_anchor_keeps_the_old_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first, last = (
+        fault_card(label).replace("class=card", f"class=card id={anchor}")
+        for label, anchor in (("Video", "video"), ("Full video", "full-video"))
+    )
+    assert new_card_findings(tmp_path, site, browser, first, last) == []
+
+
+def test_swapping_labels_does_not_hide_a_new_structural_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before = fault_card("Video") + "<div><h3>Audio</h3></div>"
+    after = "<div><h3>Audio</h3></div>" + fault_card("Video")
+    assert new_card_findings(tmp_path, site, browser, before, after) == ["Video"]
+
+
+@pytest.mark.parametrize(
+    ("action", "same_label"),
+    [
+        ("click", False),
+        ("click", True),
+        ("hover", False),
+        ("json-click", False),
+        ("focus", False),
+        ("eval", False),
+    ],
+)
+def test_manual_interactions_do_not_match_findings_between_tabs(
+    tmp_path: Path, site: str, browser: ModuleType, action: str, same_label: bool
+) -> None:
+    from ui_proof import unrecorded
+    from ui_regress import _same_screen
+
+    before_at, after_at = (
+        ("Details", "Details") if same_label else ("Archived plans", "Current plans")
+    )
+    event = {"hover": "onmouseover", "focus": "onfocus"}.get(action, "onclick")
+    body = (
+        f"<button id=\"archive\" {event}=\"document.querySelector('h3').textContent='{before_at}'\">Archive</button>"
+        f"<button id=\"current\" {event}=\"document.querySelector('h3').textContent='{after_at}'\">Current</button>"
+        "<section class=card><h2>Plans</h2><div class=card><h3 id=title>Plans</h3></div></section>"
+    )
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    base, head = (
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            body,
+            css,
+            steps=[
+                {
+                    "json-click": ("--json", "click", tab),
+                    "eval": ("eval", f"document.querySelector('{tab}').click()"),
+                }.get(action, (action, tab))
+            ],
+        )
+        for tab in ("#archive", "#current")
+    )
+    assert base["route"] == head["route"]
+    if action == "hover":
+        assert not base.get("steps") and not head.get("steps")
+        for capture in (base, head):
+            assert capture.get("pointer_held") is True
+        assert _same_screen(
+            base, {key: value for key, value in head.items() if key != "pointer_held"}
+        )
+    elif action in ("focus", "eval"):
+        assert not base.get("steps") and not head.get("steps")
+        assert base.get("navigation_steps") == head.get("navigation_steps") == [action]
+    else:
+        assert base["steps"] == head["steps"] == ["click"]
+    assert [item["at"] for item in found(base, "nested-card")] == [before_at]
+    assert [item["at"] for item in found(head, "nested-card")] == [after_at]
+    assert [
+        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
+    ] == [after_at]
+
+
+def test_a_deep_link_can_prove_an_existing_structural_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    base, head = (
+        measure_page_text(
+            tmp_path,
+            site,
+            browser,
+            repro_page(
+                f'<div style="height:1200px"></div><section id=orders class=card><h2>Orders</h2>{fault_card(label)}</section>',
+                css,
+            ),
+            at="/t.html#orders",
+        )
+        for label in ("Previous details", "New details")
+    )
+    assert found(base, "nested-card") and found(head, "nested-card")
+    assert not found({"findings": unrecorded(head, base)}, "nested-card")
+
+
+@pytest.mark.parametrize(
+    "change", ["resize", "media", "initial-media", "script", "color-scheme"]
+)
+def test_an_adjusted_page_cannot_prove_a_direct_open_state(
+    tmp_path: Path, site: str, browser: ModuleType, change: str
+) -> None:
+    import json
+
+    from test_browser import plain_step, session
+    from ui_proof import unrecorded
+
+    css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
+    body = (
+        '<section class="card"><h2>Orders</h2><div class="card"><h3>Current</h3></div></section>'
+        '<script>const dark=matchMedia("(prefers-color-scheme: dark)");'
+        'const archive=()=>document.querySelector("h3").textContent="Archived";'
+        "if(innerWidth<500 || dark.matches || window.archivedOrders)archive();dark.addEventListener('change', archive);</script>"
+    )
+    (tmp_path / "pages" / "orders.html").write_text(repro_page(body, css))
+    snapshots = []
+    for name, start in (("before", "390"), ("after", "1280")):
+        tab = session()
+        try:
+            plain_step(
+                tmp_path,
+                tab,
+                "set",
+                "viewport",
+                start if change == "resize" else "1280",
+                "900",
+            )
+            if change == "initial-media":
+                plain_step(
+                    tmp_path,
+                    tab,
+                    "set",
+                    "media",
+                    "dark" if name == "before" else "light",
+                )
+            opening = ["open", f"{site}/orders.html"]
+            if change == "color-scheme":
+                opening.extend(
+                    ["--color-scheme", "dark" if name == "before" else "light"]
+                )
+            if change == "script" and name == "before":
+                script = tmp_path / "archived.js"
+                script.write_text("window.archivedOrders = true")
+                opening.extend(["--init-script", str(script)])
+            plain_step(tmp_path, tab, *opening)
+            if start != "1280" and change in ("resize", "media"):
+                adjustment = (
+                    ("viewport", "1280", "900")
+                    if change == "resize"
+                    else ("media", "dark")
+                )
+                plain_step(tmp_path, tab, "set", *adjustment)
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", tab, "--name", name]
+                )
+                == 0
+            )
+        finally:
+            plain_step(tmp_path, tab, "close")
+        file = tmp_path / f".hard-eng/browser/{name}-1280.json"
+        snapshots.append(json.loads(file.read_text()))
+    base, head = snapshots
+    assert [finding["at"] for finding in found(base, "nested-card")] == ["Archived"]
+    assert [
+        finding["at"]
+        for finding in unrecorded(head, base)
+        if finding["rule"] == "nested-card"
+    ] == ["Current"]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "click",
+        "tab",
+        "direct",
+        "private",
+        "state",
+        "anchor",
+        "scroll",
+        "reload",
+        "eval",
+        "reopen",
+    ],
+)
+def test_a_manual_navigation_needs_replay_for_positional_proof(
+    tmp_path: Path, site: str, browser: ModuleType, opening: str
+) -> None:
+    from ui_proof import unrecorded
+
+    state = {
+        "reopen": "const chosen=new URLSearchParams(location.search).get('tab');"
+        "if(chosen)sessionStorage.setItem('tab',chosen);const tab=sessionStorage.getItem('tab');"
+    }.get(opening, "const tab=new URLSearchParams(location.search).get('tab');")
+    body = (
+        "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
+        f"<script>{state}"
+        "if(tab){history.replaceState(null,'','/t.html');"
+        "document.addEventListener('DOMContentLoaded',()=>{document.querySelector('h3').textContent=tab})}"
+        "addEventListener('scroll',()=>{document.querySelector('h3').textContent='Current'})</script>"
+        '<a id="archive" href="?tab=Archive">Archive</a><a id="current" href="?tab=Current">Current</a>'
+        '<section class="card"><h2>Orders</h2><div class="card"><h3>Archive</h3></div></section>'
+        '<div style="height:1200px"></div>'
+    )
+    query = "&token=example" if opening == "private" else ""
+    if opening == "reload":
+        body = body.replace("<h3>Archive</h3>", "<h3>Current</h3>")
+    if opening == "state":
+        from test_browser import plain_step, session
+
+        (tmp_path / "pages/t.html").write_text(repro_page(body))
+        state = tmp_path / "state.json"
+        state.write_text('{"cookies": [], "origins": []}')
+        name = session()
+        try:
+            plain_step(
+                tmp_path,
+                name,
+                "--state",
+                str(state),
+                "open",
+                f"{site}/t.html?tab=Archive",
+            )
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", name, "--name", "after"]
+                )
+                == 0
+            )
+            import json
+
+            record = json.loads(
+                next((tmp_path / ".hard-eng/browser").glob("after-*.json")).read_text()
+            )
+            assert record["manual_start"] == "/t.html?tab=Archive"
+        finally:
+            plain_step(tmp_path, name, "close")
+        return
+    records = []
+    for tab in ("Archive", "Current"):
+        entry = (
+            "/t.html?tab=Archive"
+            if opening == "reload"
+            else f"/t.html?tab={tab}{query}"
+        )
+        steps: list[tuple[str, ...]] = []
+        if opening == "click":
+            steps = [("click", f"#{tab.lower()}")]
+        elif opening == "tab":
+            steps = [("tab", "new", f"{site}{entry}")]
+        elif opening == "anchor":
+            steps = [("click", f"#{tab.lower()}"), ("open", f"{site}/t.html#results")]
+        elif tab == "Current":
+            steps.extend(
+                {
+                    "scroll": [("scroll", "down", "200")],
+                    "eval": [("eval", "window.scrollTo(0,200)")],
+                    "reload": [("reload",)],
+                    "reopen": [("click", "#current"), ("open", f"{site}/t.html")],
+                }.get(opening, [])
+            )
+        records.append(
+            measure_page_text(
+                tmp_path,
+                site,
+                browser,
+                repro_page(body),
+                at=entry if opening in ("direct", "private", "reload") else "",
+                steps=steps,
+            )
+        )
+    base, head = records
+    assert (
+        base["route"]
+        == head["route"]
+        == ("/t.html#results" if opening == "anchor" else "/t.html")
+    )
+    if opening == "private":
+        assert "manual_start" not in base and "manual_start" not in head
+    assert [item["at"] for item in found(base, "nested-card")] == ["Archive"]
+    assert [
+        item["at"] for item in unrecorded(head, base) if item["rule"] == "nested-card"
+    ] == ["Current"]
+
+
 IMAGES = {
     "a-failed-load": ("<img alt=Chart src='/missing.png' width=120 height=80>", 1),
     "an-empty-source": ("<img alt=Chart src='' width=120 height=80>", 1),
@@ -458,6 +914,28 @@ def test_a_block_that_touches_the_block_above(
         len(hits(tmp_path, site, browser, "touching-blocks", body, TOUCH_CSS + css))
         == count
     )
+
+
+def test_a_new_touching_neighbour_counts_as_a_new_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import unrecorded
+
+    css = TOUCH_CSS + ".c2{border:1px solid #ccc;border-radius:8px;padding:16px}"
+    base, head = (
+        measure_html(tmp_path, site, browser, body, css)
+        for body in (
+            "<section class=c2>Billing</section><section class=c2 hidden>Invoice</section><section class=c2>Next</section>",
+            "<section class=c2 hidden>Billing</section><section class=c2>Invoice</section><section class=c2>Continue</section>",
+        )
+    )
+    assert base["route"] == head["route"]
+    assert found(base, "touching-blocks")
+    assert [
+        item["at"]
+        for item in unrecorded(head, base)
+        if item["rule"] == "touching-blocks"
+    ] == ["Continue"]
 
 
 @pytest.mark.parametrize(("gap", "count"), [("0", 1), ("24px", 0)])

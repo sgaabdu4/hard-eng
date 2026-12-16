@@ -11,21 +11,109 @@ KEEP = (
     "Keep each element as whole and as uncovered as the base shows it, or show the change in the plan's "
     "approved mock (`Proposed:`, a `browser measure` capture at each width that changes)"
 )
+COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
+FindingScope = tuple[str, str, str, str]
 
 
 class View(NamedTuple):
     window: list[int]
     items: dict[tuple[str, int], tuple[Box, str, str | None]]
     counts: Counter[str]
+    versioned_covers: set[tuple[str, int]]
+
+
+def _view_data(record: Mapping[str, object] | None) -> Mapping[str, object]:
+    measured = record.get("measured") if record else None
+    view = measured.get("view") if isinstance(measured, dict) else None
+    return view if isinstance(view, dict) else {}
+
+
+def same_cover_rule(
+    base: Mapping[str, object] | None, head: Mapping[str, object]
+) -> bool:
+    return _view_data(base).get("coverRule") == _view_data(head).get("coverRule")
+
+
+def comparable_findings(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> list[dict[str, object]]:
+    findings = cast(list[dict[str, object]], base.get("findings") or [])
+    if same_cover_rule(base, head):
+        return findings
+    return [item for item in findings if item.get("rule") != "covered-text"]
+
+
+def _finding_scope(item: Mapping[str, object]) -> FindingScope:
+    state, route = _finding_phase(item)
+    return str(item.get("rule")), str(item.get("frames")), state, route if state else ""
+
+
+def _finding_phase(item: Mapping[str, object]) -> tuple[str, str]:
+    return str(item.get("state") or ""), str(item.get("state_route") or "")
+
+
+def _finding_key(
+    item: Mapping[str, object], positioned: set[FindingScope]
+) -> tuple[FindingScope, str, str]:
+    scope = _finding_scope(item)
+    path = item.get("element_path")
+    if scope in positioned and isinstance(path, str) and path:
+        return (
+            scope,
+            "position",
+            f"{item.get('state_route', '')}\n{item.get('above_path', '')}\n{path}",
+        )
+    return scope, "label", str(item.get("check") or item.get("at"))
+
+
+def compare_findings(
+    record: Mapping[str, object], base: Mapping[str, object]
+) -> tuple[list[dict[str, object]], bool]:
+    before = comparable_findings(base, record)
+    after = cast(list[dict[str, object]], record.get("findings") or [])
+    same_position_state = not _has_position(after) or _same_positional_screen(
+        base, record
+    )
+    positioned = {_finding_scope(item) for item in before if item.get("element_path")}
+    positioned.intersection_update(
+        _finding_scope(item) for item in after if item.get("element_path")
+    )
+    held = Counter(_finding_key(item, positioned) for item in before)
+    new = []
+    for item in after:
+        if (
+            item.get("element_path")
+            and (not same_position_state or item.get("state_route", "") is None)
+        ) or not held[key := _finding_key(item, positioned)]:
+            new.append(item)
+        else:
+            held[key] -= 1
+    return new, same_position_state
+
+
+def cover_rule_recovery(
+    base: Mapping[str, object],
+    head: Mapping[str, object],
+    findings: Sequence[Mapping[str, object]] | None = None,
+) -> str:
+    if findings is None:
+        findings = [
+            *cast(list[dict[str, object]], base.get("findings") or []),
+            *cast(list[dict[str, object]], head.get("findings") or []),
+        ]
+    if not same_cover_rule(base, head) and any(
+        item.get("rule") == "covered-text" for item in findings
+    ):
+        return COVER_RULE_UPGRADE
+    return ""
 
 
 def view_of(record: Mapping[str, object] | None) -> View | None:
     """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, None when the test cannot reach it)."""
-    measured = record.get("measured") if record else None
-    view = measured.get("view") if isinstance(measured, dict) else None
-    if not isinstance(view, dict) or not isinstance(view.get("items"), list):
+    view = _view_data(record)
+    if not isinstance(view.get("items"), list):
         return None
     rows = cast(list[list[object]], view["items"])
     return View(
@@ -39,6 +127,11 @@ def view_of(record: Mapping[str, object] | None) -> View | None:
             for row in rows
         },
         Counter(str(row[0]) for row in rows),
+        {
+            (str(row[0]), cast(int, row[1]))
+            for row in rows
+            if len(row) > 8 and row[8] is True
+        },
     )
 
 
@@ -101,6 +194,7 @@ def worse_lines(
     if old is None or new is None or old.items == new.items:
         return []
     shown = view_of(mock)
+    same_mock_rule = same_cover_rule(mock, head)
     where = f"at {head.get('width')} px in a {new.window[0]} x {new.window[1]} window"
     lines: list[str] = []
     for key in new.items:
@@ -110,27 +204,166 @@ def worse_lines(
         lines += [
             f"{_label(key, count)} {where}: {text}"
             for kind, text in _worse(old, new, key)
-            if not _shown_in(shown, key, count, kind)
+            if not (
+                _shown_in(shown, key, count, kind)
+                and (
+                    kind != "covered"
+                    or same_mock_rule
+                    or key not in new.versioned_covers
+                )
+            )
         ]
     return lines
 
 
-def _state_key(record: Mapping[str, object]) -> object:
+def _state_key(record: Mapping[str, object]) -> tuple[object, ...]:
     replay = record.get("replay")
-    if isinstance(replay, dict):
-        if steps_hash := replay.get("steps_hash"):
-            return ("hash", steps_hash)
-        if steps := replay.get("steps"):
-            return ("steps", steps)
-        return ("plain",)
+    if isinstance(replay, dict) and (
+        steps := replay.get("steps_hash") or replay.get("steps")
+    ):
+        return ("hash" if replay.get("steps_hash") else "steps", steps)
     return ("measured",) if record.get("steps") else ("plain",)
 
 
+def _replay_opening(record: Mapping[str, object]) -> tuple[str, bool] | None:
+    from urllib.parse import urlsplit
+
+    from route_privacy import route_location
+
+    replay = record.get("replay")
+    if not isinstance(replay, dict):
+        return None
+    url = replay.get("url")
+    opening = replay.get("opening")
+    if isinstance(url, str) and opening == "plain-batch" and not replay.get("steps"):
+        return route_location(urlsplit(url)), True
+    if isinstance(url, str) and opening == "fresh" and replay.get("steps"):
+        return route_location(urlsplit(url)), False
+    return None
+
+
+def _needs_replay(record: Mapping[str, object], state: tuple[object, ...]) -> bool:
+    return bool(
+        record.get("pointer_held")
+        or state[0] == "measured"
+        or record.get("route_redacted")
+        or record.get("navigation_steps")
+        or (
+            not record.get("manual_start")
+            and not isinstance(record.get("replay"), dict)
+        )
+    )
+
+
+def _same_position_state(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    state = _state_key(head)
+    if (
+        state != _state_key(base)
+        or _needs_replay(head, state)
+        or _needs_replay(base, state)
+    ):
+        return False
+    before, after = _replay_opening(base), _replay_opening(head)
+    if (isinstance(base.get("replay"), dict) and before is None) or (
+        isinstance(head.get("replay"), dict) and after is None
+    ):
+        return False
+    if state[0] == "plain":
+        return (before or (base.get("manual_start"), False)) == (
+            after or (head.get("manual_start"), False)
+        )
+    return before is not None and before == after
+
+
+def _has_position(findings: Sequence[Mapping[str, object]]) -> bool:
+    return any(item.get("element_path") for item in findings)
+
+
+def position_replay_recovery(
+    record: Mapping[str, object],
+    findings: Sequence[Mapping[str, object]],
+    *,
+    base: Mapping[str, object] | None = None,
+) -> str:
+    if not _has_position(findings):
+        return ""
+    for capture in (record, base):
+        if capture is None:
+            continue
+        state = _state_key(capture)
+        if not _needs_replay(capture, state) and (
+            not isinstance(capture.get("replay"), dict)
+            or _replay_opening(capture) is not None
+        ):
+            continue
+        steps = [
+            *cast(list[str], capture.get("steps") or []),
+            *cast(list[str], capture.get("navigation_steps") or []),
+        ]
+        if capture.get("viewport_height") not in (None, 900):
+            return (
+                f"Replay captures use a 900 px viewport height. If a URL opens the same state directly, measure both revisions "
+                f"at {capture.get('width')} × {capture['viewport_height']} px from that URL. Otherwise, fix the screen and capture it again."
+            )
+        if capture.get("pointer_held") or any(
+            verb not in ("click", "find click", "wait") for verb in steps
+        ):
+            return (
+                "A states file can replay clicks and waits. If the base has the same structural findings, "
+                "capture both revisions from a matching URL that opens this state or reaches it with clicks and waits. "
+                "Otherwise, fix the screen and capture it again."
+            )
+        return (
+            "If the base has the same structural findings, recapture both revisions with "
+            "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` using the same starting route and steps. "
+            "Use the same signed-in role and routes and click selectors that can be retained. Otherwise, fix the screen and capture it again."
+        )
+    if (
+        base is not None
+        and _same_location(base, record)
+        and (
+            _state_key(base)[0] != _state_key(record)[0]
+            or isinstance(base.get("replay"), dict)
+            != isinstance(record.get("replay"), dict)
+        )
+    ):
+        return (
+            "If the base has the same structural findings, recapture both revisions using the same opening method. "
+            "Run browser capture from fresh sessions on both revisions, or open the same route directly in each fresh session and run browser measure."
+        )
+    return ""
+
+
 def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
+    return (
+        _same_location(base, head)
+        and base.get("steps") == head.get("steps")
+        and _state_key(base) == _state_key(head)
+    )
+
+
+def _same_location(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
     return all(
         base.get(name) == head.get(name)
-        for name in ("route", "width", "viewport_height", "steps")
-    ) and _state_key(base) == _state_key(head)
+        for name in ("route", "width", "viewport_height")
+    )
+
+
+def _same_positional_screen(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    return _same_location(base, head) and _same_position_state(base, head)
+
+
+def retain_comparison_screen(
+    base: Mapping[str, object], head: Mapping[str, object]
+) -> bool:
+    return _same_screen(base, head) or (
+        _has_position(cast(list[dict[str, object]], head.get("findings") or []))
+        and _same_positional_screen(base, head)
+    )
 
 
 def _mock_set(
@@ -153,24 +386,58 @@ def _mock_set(
             if p.is_file()
         ]
         digest = hashlib.sha256(found[0].read_bytes()).hexdigest() if found else ""
-        stems = {_stem(r) for _, r in items if digest and r.get("sha256") == digest}
-        return image, [r for _, r in items if _stem(r) in stems]
+        name = PurePosixPath(image).name
+        matches = [r for _, r in items if digest and r.get("sha256") == digest]
+        approved = next((r for r in matches if r.get("image") == name), None)
+        if (
+            approved is None
+            and len({_stem(record) for record in matches}) == 1
+            and not any(r.get("image") == name for _, r in items)
+        ):
+            approved = matches[0]
+        if approved is None:
+            return image, []
+        stem = _stem(approved)
+        return image, [r for _, r in items if _stem(r) == stem]
     return "", []
 
 
 def _base_record(
-    root: Path, base: str, stem: str, head: Mapping[str, object], items: Records
+    root: Path,
+    base: str,
+    stem: str,
+    head: Mapping[str, object],
+    items: Records,
+    *,
+    positional: bool = False,
+    prefer_cover: bool = True,
+    phase: tuple[str, str] = ("", ""),
 ) -> dict[str, object] | None:
-    """The base capture of the head's screen: one named for the head's capture set when there is one, else the newest."""
+    """The matching base capture, ordered by cover rule, measured state, capture name and recency."""
     from capture_fresh import capture_current
     from ui_proof import _stem
 
+    same_screen = _same_positional_screen if positional else _same_screen
     found = [
-        (_stem(record) == f"{stem}-base", path.stat().st_mtime_ns, record)
+        (
+            not prefer_cover or same_cover_rule(record, head),
+            phase == ("", "")
+            or any(
+                _finding_phase(item) == phase
+                for item in cast(list[dict[str, object]], record.get("findings") or [])
+            ),
+            not positional
+            or _has_position(
+                cast(list[dict[str, object]], record.get("findings") or [])
+            ),
+            _stem(record) == f"{stem}-base",
+            path.stat().st_mtime_ns,
+            record,
+        )
         for path, record in items
-        if _same_screen(record, head) and capture_current(root, record, base)
+        if same_screen(record, head) and capture_current(root, record, base)
     ]
-    return max(found, key=lambda item: item[:2])[2] if found else None
+    return max(found, key=lambda item: item[:5])[5] if found else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
@@ -197,10 +464,14 @@ def old_finder(
     def new_findings(record: Mapping[str, object]) -> str | None:
         from look_ends import clean_commits
         from project_files import keep
-        from ui_proof import _stem, browser_record_files, unrecorded
+        from ui_proof import _stem, browser_record_files
 
         if not (base := point()):
             return fix
+        if recovery := position_replay_recovery(
+            record, cast(list[dict[str, object]], record.get("findings") or [])
+        ):
+            return recovery
         items = browser_record_files(evidence)
         held = keep(
             "records",
@@ -208,49 +479,78 @@ def old_finder(
             lambda: clean_commits(root, base, [r for _, r in items]),
         )
         stem = _stem(record)
-        found = _base_record(
-            root,
-            base,
-            stem,
-            record,
-            [
-                (path, r)
-                for path, r in items
-                if r.get("commit") in held and r.get("image") != record.get("image")
-            ],
-        )
-        if found is None:
-            return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record)}"
-        return fix if unrecorded(record, found) else None
+        candidates = [
+            (path, r)
+            for path, r in items
+            if r.get("commit") in held and r.get("image") != record.get("image")
+        ]
+        groups: dict[tuple[bool, bool, tuple[str, str]], list[dict[str, object]]] = {}
+        for item in cast(list[dict[str, object]], record.get("findings") or []):
+            positional = bool(item.get("element_path"))
+            phase = _finding_phase(item) if positional else ("", "")
+            groups.setdefault(
+                (positional, item.get("rule") == "covered-text", phase), []
+            ).append(item)
+        changed = False
+        for (positional, cover, phase), findings in groups.items():
+            found = _base_record(
+                root,
+                base,
+                stem,
+                record,
+                candidates,
+                positional=positional,
+                prefer_cover=cover,
+                phase=phase,
+            )
+            if found is None:
+                return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record, positional=positional)}"
+            missing, _ = compare_findings({**record, "findings": findings}, found)
+            if recovery := cover_rule_recovery(found, record, missing):
+                return f"The base capture uses a different cover rule. {recovery}"
+            changed = changed or bool(missing)
+        return fix if changed else None
 
     return new_findings
 
 
-def _base_steps(base: str, stem: str, head: Mapping[str, object]) -> str:
+def _base_steps(
+    base: str, stem: str, head: Mapping[str, object], *, positional: bool = False
+) -> str:
     """How to take the base capture of this head capture."""
     import shlex
 
-    route, name = head.get("route"), shlex.quote(f"{stem}-base")
+    route = head.get("route")
+    if positional:
+        opening = _replay_opening(head)
+        route = opening[0] if opening else head.get("manual_start") or route
+    name = shlex.quote(f"{stem}-base")
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
+        setup = "the same starting route and steps" if positional else "the same steps"
         take = (
-            "run `python3 .hooks/hard-eng.py browser capture --states <file> --session look-prepare` "
-            f"using a states file entry named {name} with the same steps, "
+            "run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+            f"using a states file entry named {name} with {setup}, "
             "with `--state <file>` when the page needs a sign-in"
         )
-    elif head.get("steps") or head.get("viewport_height") not in (None, 900):
+    elif (
+        head.get("steps")
+        or head.get("viewport_height") not in (None, 900)
+        or (positional and head.get("manual_start"))
+    ):
+        steps = ", ".join(map(str, cast(list[object], head.get("steps") or [])))
+        actions = f", take the same steps ({steps})" if steps else ""
         take = (
-            f"open {route} in a session at {head.get('width')} x {head.get('viewport_height')}, take the same steps "
-            f"({', '.join(map(str, cast(list[object], head.get('steps') or [])))}), then run "
+            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{actions}, then run "
             f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
         )
     else:
         take = (
-            f"run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session look-prepare --name {name}`, "
+            f"run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
             "with `--state <file>` when the page needs a sign-in"
         )
     return (
-        f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data, "
+        f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data and signed-in role, "
         f"{take}, then switch back to the branch and serve it again. If the base's Hard Eng is older than the branch's, "
         "rebase the branch on the base branch first"
     )
@@ -280,13 +580,19 @@ def _screen_problem(
                 f"the base capture {found['image']} of {route} has no view facts, as an older Hard Eng took it. "
                 + _base_steps(base, stem, head)
             )
+        if not same_cover_rule(found, head):
+            return f"the base capture {found['image']} of {route} uses a different cover rule. {COVER_RULE_UPGRADE}"
         if not (found_lines := worse_lines(found, head)):
             continue
         if mock_set is None:
             mock_set = mock()
         image, records = mock_set
         shown = next(
-            (r for r in records if r.get("width") == width and r.get("route") == route),
+            (
+                record
+                for record in records
+                if record.get("width") == width and record.get("route") == route
+            ),
             None,
         )
         found_lines = worse_lines(found, head, shown)

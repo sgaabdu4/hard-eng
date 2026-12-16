@@ -11,7 +11,7 @@ from typing import IO
 
 from gate_config import Gate, Group
 from process_group import run_in_group
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, SANDBOX_UV_TOOLS
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 
@@ -402,10 +402,12 @@ def run_gate_command(
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
-    if command[:1] == ["uvx"]:
-        from tool_setup import scanner_uv_env
+    if command[:1] == ["uvx"] or SANDBOX_UV_TOOLS in environment:
+        from tool_setup import command_uv_env
 
-        environment = scanner_uv_env(environment)
+        environment = (
+            command_uv_env(command, environment, directory=directory) or environment
+        )
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
@@ -451,7 +453,22 @@ def run_gate_command(
         if zizmor and not has_workflows(directory, repository_files(directory)):
             stderr.write("No GitHub workflows to audit: zizmor collected no inputs.\n")
             result.returncode = 0
+    if result.returncode and SANDBOX_UV_TOOLS in environment:
+        append_cache_hint(command, directory, environment, stderr)
     return result
+
+
+def append_cache_hint(
+    command: list[str], directory: Path, environment: dict[str, str], stderr: IO[str]
+) -> None:
+    from sandbox_uv_cache import cache_failure_note
+
+    if not stderr.readable() or not stderr.seekable():
+        return
+    stderr.seek(0)
+    output = stderr.read()
+    if note := cache_failure_note(command, directory, environment, output):
+        stderr.write(f"{note}\n")
 
 
 def private_repository(directory: Path) -> bool:

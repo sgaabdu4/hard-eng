@@ -38,7 +38,7 @@ def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
     assert capture(browser, tmp_path, "--states", str(states)) == 1
     record = json.loads((folder / "opened-390.json").read_text())
     assert "text-size" in [item["rule"] for item in record["findings"]]
-    assert record["replay"] == {"url": url, "steps": STEPS}
+    assert record["replay"] == {"url": url, "steps": STEPS, "opening": "fresh"}
     assert record["steps"] == ["click"]
     summary = [
         line
@@ -98,11 +98,71 @@ def test_a_wait_takes_milliseconds_as_a_number_and_name_needs_a_url(
     assert "--name works only with a url" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("click", [False, True])
+def test_positional_findings_keep_the_replay_route_after_the_page_strips_its_filter(
+    tmp_path: Path, site: str, browser: ModuleType, click: bool
+) -> None:
+    from ui_proof import unrecorded
+    from ui_regress import _same_screen
+
+    page(
+        tmp_path,
+        "orders.html",
+        (
+            "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
+            "<script>const orderFilter=new URLSearchParams(location.search).get('filter');"
+            "document.addEventListener('DOMContentLoaded',()=>{document.querySelector('h3').textContent=orderFilter});"
+            "history.replaceState(null,'','/orders.html')</script>"
+            "<button id=show onclick=\"document.querySelector('h3').textContent=orderFilter\">Details</button>"
+            "<section class=card><h2>Orders</h2><div class=card><h3 id=late>Details</h3></div></section>"
+        ),
+    )
+    states = tmp_path / "states.json"
+    states.write_text(
+        json.dumps(
+            [
+                {
+                    "name": name,
+                    "url": f"{site}/orders.html?filter={name}",
+                    "steps": [["click", "#show"]] if click else [],
+                }
+                for name in ("archived", "current")
+            ]
+        )
+    )
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    folder = tmp_path / ".hard-eng/browser"
+    base, head = (
+        json.loads((folder / f"{name}-1280.json").read_text())
+        for name in ("archived", "current")
+    )
+    assert base["route"] == head["route"] == "/orders.html"
+    assert base["replay"]["steps"] == head["replay"]["steps"]
+    assert _same_screen(base, head)
+    nested = [item for item in head["findings"] if item["rule"] == "nested-card"]
+    assert {item["at"] for item in nested} == {"current"}
+    assert unrecorded(head, base) == nested
+    if not click:
+        from ui_regress import _base_steps
+
+        assert "?filter=current" in _base_steps(
+            "base", "current", head, positional=True
+        )
+
+
 @pytest.mark.parametrize(
     "url",
     [
         "https://user:pass@example.com/",
         "https://example.com/?token=abc123",
+        "https://example.com/login?next=http%253A%252F%252Fservice%253A%2540127.0.0.1%252Forders",
+        "https://example.com/login?next=http%25253A%25252F%25252Fuser%25253Apass%252540127.0.0.1%25252Forders",
+        "https://example.com/preview/http%3A%2F%2Fuser%3Apass%40localhost%2Forders",
+        "https://example.com/preview/http://user:pass@localhost/orders",
+        "https://example.com/preview/http://user:part%2Fpass@localhost/orders",
+        "https://example.com/login?next=http://user:part%2Fpass@localhost/orders",
+        "https://example.com/preview/http%3A%2F%2Flocalhost%2Fpreview%2Fhttp%253A%252F%252Fuser%253Apass%2540localhost%252Forders",
+        "https://example.com/#/preview/http://user:pass@localhost/orders",
         "https://preview.example.com/?x-vercel-protection-bypass=opaque123",
     ],
 )
@@ -297,6 +357,367 @@ def test_two_states_of_one_route_with_other_steps_are_not_one_screen() -> None:
     assert "browser measure" not in guide
     measured_guide = _base_steps("a" * 40, "dialog", shared)
     assert "browser measure" in measured_guide
+    assert "<url>/team" in _base_steps(
+        "base", "head", {**plain, "manual_start": "/home"}
+    )
+
+
+def test_replay_root_url_spellings_keep_the_same_positional_finding() -> None:
+    from ui_proof import _unchanged_findings_problem, unrecorded
+
+    finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    base, head = (
+        {
+            "route": "/",
+            "steps": ["click"],
+            "replay": {"url": url, "steps": [["click", "#show"]], "opening": "fresh"},
+            "findings": [finding],
+        }
+        for url in ("http://localhost:3000", "http://localhost:3000/")
+    )
+    assert unrecorded(head, base) == []
+    head.pop("steps")
+    assert _unchanged_findings_problem(base, head, 390) is None
+
+
+def test_withheld_start_route_cannot_prove_a_positional_finding() -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    base = {"route": "/dashboard", "findings": [finding]}
+    steps: list[list[str]] = []
+    head = {**base, "replay": {"steps": steps}}
+    assert unrecorded(head, base) == [finding]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "/invite/{token}/accept",
+        "//{token}/accept",
+        "/#/invite/{token}",
+        "/#!/invite/{token}",
+        "/#{token}",
+        "/%2Finvite%2F{token}%2Faccept",
+        "/login?next=%2Finvite%2F{token}",
+        "/download/{token}.archive.pdf",
+        "/download/invoice.{token}.pdf",
+        "/download/invoice-{token}.pdf",
+        "/download/{token}/preview/https://hooks.slack.com/services/TTEST/BTEST/sample-signature",
+        "/download?file=invoice.{token}.pdf",
+        "/login?next=%2Fdownload%2F{token}.pdf",
+        "/login?next=%2Flogin%3Fnext%3D%252Finvite%252F{token}",
+        "/invite;token={token}",
+        "/#/invite;token={token}",
+        "/login?next=%2Finvite%3Btoken%3D{token}",
+        "/login?next=reset%3Btoken%3D{token}",
+        "/#%2Finvite%3Ftoken%3D{token}",
+        "/#!/callback&theme=dark&access_token={token}",
+        "/#!/invite/{token}&lang=en",
+        "/#/invite/{token}#confirm",
+        "/callback?authorization=Bearer+{token}",
+        "/#access_token={token}&state=/orders?tab=current",
+        "/#access_token%3D{token}%26token_type%3DBearer",
+        "/login?next=http%253A%252F%252Fname%253A{token}%2540127.0.0.1%252Forders",
+        "/preview/http%3A%2F%2Fname%3A{token}%40localhost%2Forders",
+        "/preview/https%3A%2F%2Fexample.com%2Fcallback%23access_token%3D{token}",
+    ],
+)
+def test_a_signed_path_is_removed_from_browser_evidence(
+    tmp_path: Path, pattern: str
+) -> None:
+    from browser_notes import position_file, record_action, session_position
+    from ui_measure import write_record
+
+    header, payload = "eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ1In0"
+    token = f"{header}.{payload}.sample-signature"
+    route = pattern.format(token=token)
+    record_action(tmp_path, ["--session", "invite", "open", f"http://localhost{route}"])
+    assert token not in position_file(tmp_path, "invite").read_text()
+    assert session_position(tmp_path, "invite", float("inf"))[0] == ""
+
+    image = tmp_path / "page.png"
+    image.write_bytes(b"capture")
+    capture = write_record(tmp_path, image, 390, [], route)
+    assert token not in capture.read_text()
+    assert json.loads(capture.read_text())["route_redacted"] is True
+
+
+def test_a_safe_nested_redirect_keeps_its_empty_query() -> None:
+    from route_privacy import recorded_route
+
+    route = "/login?next=%2Forders%3F"
+    assert recorded_route(route) == route
+
+
+def test_a_double_encoded_query_email_is_left_out_of_capture_evidence(
+    tmp_path: Path,
+) -> None:
+    from browser_notes import position_file, record_action, session_position
+    from ui_measure import write_record
+
+    route = "/login?email=person%2540example.com&tab=current"
+    record_action(tmp_path, ["--session", "login", "open", f"http://localhost{route}"])
+    assert "person" not in position_file(tmp_path, "login").read_text()
+    assert session_position(tmp_path, "login", float("inf"))[0] == ""
+
+    image = tmp_path / "login.png"
+    image.write_bytes(b"capture")
+    capture = write_record(tmp_path, image, 390, [], route)
+    assert json.loads(capture.read_text())["route"] == "/login?tab=current"
+
+
+def test_a_webhook_open_does_not_save_its_path(tmp_path: Path) -> None:
+    from browser_notes import position_file, record_action, session_position
+    from browser_states import Page, keep_replay
+    from ui_measure import write_record
+
+    token = "synthetic-" + "sample-credential"
+    url = "https://discord.com/api/webhooks/12345/" + token
+    record_action(tmp_path, ["--session", "preview", "open", url])
+    assert token not in position_file(tmp_path, "preview").read_text()
+    assert session_position(tmp_path, "preview", float("inf"))[0] == ""
+
+    image = tmp_path / "preview.png"
+    image.write_bytes(b"capture")
+    record = write_record(tmp_path, image, 390, [], url)
+    keep_replay([image], Page("preview", url, []))
+    assert token not in record.read_text()
+    saved = json.loads(record.read_text())
+    assert saved["route_redacted"] is True
+    assert "url" not in saved["replay"]
+
+
+@pytest.mark.parametrize("form", ["literal", "encoded", "encoded-relative"])
+def test_a_webhook_is_removed_from_a_preview_path(form: str) -> None:
+    from urllib.parse import quote
+
+    from route_privacy import recorded_route
+
+    destination = "https://hooks.slack.com/services/" + "TTEST/BTEST/sample-signature"
+    if form == "encoded-relative":
+        destination = destination.removeprefix("https:")
+    route = "/preview/" + (
+        destination if form == "literal" else quote(destination, safe="")
+    )
+    assert recorded_route(route) == "/preview/[hidden]"
+
+
+@pytest.mark.parametrize("prefix", ["https://example.com", ""])
+def test_an_encoded_destination_does_not_keep_an_email(prefix: str) -> None:
+    from urllib.parse import quote
+
+    from route_privacy import recorded_route
+
+    destination = f"{prefix}/profile/person%40example.com"
+    assert (
+        recorded_route("/preview/" + quote(destination, safe="")) == "/preview/[hidden]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "kind"),
+    [
+        ("--headers", '{"X-Preview-Variant":"archive"}', "network"),
+        ("--user-agent", "FixtureBrowser/1", "user-agent"),
+        ("--proxy", "http://localhost:9999", "network"),
+        ("--args", "--force-prefers-reduced-motion", "browser-args"),
+        ("--config", "fixture-browser.json", "browser-args"),
+        ("--profile", "fixture-browser-profile", "browser-args"),
+    ],
+)
+def test_open_with_options_records_an_override_without_the_value(
+    tmp_path: Path, flag: str, value: str, kind: str
+) -> None:
+    from browser_notes import position_file, record_action, session_position
+
+    record_action(
+        tmp_path,
+        ["--session", "orders", flag, value, "open", "http://localhost/orders"],
+    )
+    assert session_position(tmp_path, "orders", float("inf"))[2] == [kind]
+    assert value not in position_file(tmp_path, "orders").read_text()
+
+
+def test_an_open_option_does_not_replace_its_route(tmp_path: Path) -> None:
+    from browser_notes import record_action, session_position
+
+    record_action(
+        tmp_path, ["--session", "orders", "open", "--json", "http://localhost/orders"]
+    )
+    assert session_position(tmp_path, "orders", float("inf"))[0] == "/orders"
+
+
+@pytest.mark.parametrize(
+    "option", [("--cdp", "http://localhost:9222"), ("--auto-connect",)]
+)
+def test_open_attached_browser_cannot_prove_a_direct_open(
+    tmp_path: Path, option: tuple[str, ...]
+) -> None:
+    from browser_notes import record_action, session_position
+    from ui_regress import _same_positional_screen
+
+    opening = ["--session", "orders", "open", "https://example.test/orders"]
+    record_action(tmp_path, [*option, *opening])
+    route, _, context = session_position(tmp_path, "orders", float("inf"))
+    ordinary = {"route": "/orders", "manual_start": "/orders", "width": 390}
+    attached = {**ordinary, "manual_start": route, "navigation_steps": context}
+    assert not _same_positional_screen(ordinary, attached)
+
+
+@pytest.mark.parametrize("encoded", [False, True])
+def test_padded_password_in_preview_fragment_is_not_saved(encoded: bool) -> None:
+    from urllib.parse import quote
+
+    from route_privacy import capture_location
+
+    destination = "https://sample:preview-test=@example.test/orders"
+    fragment = quote(destination, safe="") if encoded else destination
+    route, redacted = capture_location(f"https://example.test/preview#{fragment}")
+    assert redacted and "preview-test" not in route
+
+
+def test_open_in_an_unknown_existing_session_cannot_prove_the_route(
+    tmp_path: Path,
+) -> None:
+    from browser_notes import record_action, session_position
+
+    record_action(
+        tmp_path,
+        ["--session", "orders", "open", "http://localhost/orders"],
+        reused=True,
+    )
+    assert session_position(tmp_path, "orders", float("inf"))[0] == ""
+
+
+def test_launch_arguments_from_the_environment_mark_the_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from browser_notes import position_file, record_action, session_position
+
+    flag = "--force-prefers-reduced-motion"
+    monkeypatch.setenv("AGENT_BROWSER_ARGS", flag)
+    record_action(tmp_path, ["--session", "orders", "open", "http://localhost/orders"])
+    assert session_position(tmp_path, "orders", float("inf"))[2] == ["browser-args"]
+    assert flag not in position_file(tmp_path, "orders").read_text()
+
+
+@pytest.mark.parametrize(
+    "step", [("network", "route", "**/api", "--abort"), ("set", "device", "iPhone 13")]
+)
+def test_setup_overrides_before_open_withhold_positional_proof(
+    tmp_path: Path, step: tuple[str, ...]
+) -> None:
+    from browser_notes import record_action, session_position
+
+    record_action(tmp_path, ["--session", "orders", *step])
+    record_action(tmp_path, ["--session", "orders", "open", "http://localhost/orders"])
+    assert session_position(tmp_path, "orders", float("inf"))[2]
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_redacted_landing_route_cannot_prove_a_positional_finding(
+    tmp_path: Path,
+    replay: bool,
+) -> None:
+    from ui_measure import write_record
+    from ui_proof import unrecorded
+
+    finding: dict[str, object] = {
+        "rule": "nested-card",
+        "at": "Details",
+        "element_path": "main > section",
+    }
+    image = tmp_path / "page.png"
+    image.write_bytes(b"capture")
+    base, head = (
+        json.loads(
+            write_record(
+                tmp_path, image, 390, [finding], f"/invite?token={value}"
+            ).read_text()
+        )
+        for value in ("sample-one", "sample-two")
+    )
+    assert base["route"] == head["route"] == "/invite"
+    if replay:
+        base["replay"] = head["replay"] = {
+            "url": "http://localhost/invitations",
+            "steps": [["click", "#open-invitation"]],
+            "opening": "fresh",
+        }
+    else:
+        base["manual_start"] = head["manual_start"] = "/invitations"
+    assert unrecorded(head, base) == [finding]
+    for record in (base, head):
+        del record["route_redacted"]
+    assert unrecorded(head, base) == []
+
+
+def test_old_manual_measurement_cannot_prove_a_positional_finding() -> None:
+    from ui_proof import unrecorded
+
+    old = {"rule": "nested-card", "at": "Details"}
+    new = {**old, "element_path": "main > section"}
+    base = {"route": "/orders", "width": 390, "findings": [old]}
+    head = {**base, "manual_start": "/orders", "findings": [new]}
+    assert unrecorded(head, base) == [new]
+
+
+def test_batch_replay_wait_does_not_change_position_history(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from browser_notes import position_file
+    from browser_states import take_steps
+    from test_browser import plain_step
+
+    page(tmp_path, "orders.html", OPENS_LATE_TEXT)
+    name = session()
+    folder = browser.output_folder(tmp_path)
+    try:
+        plain_step(tmp_path, name, "open", f"{site}/orders.html")
+        opening = position_file(folder, name).read_text()
+        take_steps(browser.ensure_tool(), folder, name, [["wait", "#show"]])
+        assert position_file(folder, name).read_text() == opening
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
+@pytest.mark.parametrize("mode", ["plain", "plain-fresh", "click", "wait"])
+def test_batch_replay_proves_only_fresh_openings(
+    tmp_path: Path, site: str, browser: ModuleType, mode: str
+) -> None:
+    from test_browser import plain_step
+    from ui_regress import _same_position_state
+
+    page(tmp_path, "orders.html", OPENS_LATE_TEXT)
+    tab = session()
+    url = f"{site}/orders.html"
+    if mode != "plain-fresh":
+        plain_step(tmp_path, tab, "open", url)
+    args = ["capture", "--session", tab]
+    if mode in ("click", "wait"):
+        states = tmp_path / "states.json"
+        steps = STEPS if mode == "click" else [["wait", "#show"]]
+        states.write_text(json.dumps([{"name": "orders", "url": url, "steps": steps}]))
+        args.extend(["--states", str(states)])
+    else:
+        args.extend([url, "--name", "orders"])
+    assert browser.browser_command(tmp_path, args) in (0, 1)
+    folder = tmp_path / ".hard-eng/browser"
+    record = json.loads((folder / "orders-390.json").read_text())
+    wider = json.loads((folder / "orders-768.json").read_text())
+    assert record["replay"]["url"] == wider["replay"]["url"] == url
+    assert _same_position_state(record, record) is (mode in ("plain-fresh", "wait"))
+    assert _same_position_state(wider, wider) is (mode != "plain")
+    if mode == "plain-fresh":
+        replay: dict[str, object] = {"url": url, "steps": []}
+        direct = {**record, "replay": replay}
+        assert not _same_position_state(record, direct)
+        assert not _same_position_state(wider, direct)
+        assert not _same_position_state(direct, {"manual_start": "/orders.html"})
+    if mode == "click":
+        old = {**wider, "replay": {"url": url, "steps": STEPS}}
+        assert not _same_position_state(wider, old)
 
 
 def test_each_tool_step_runs_in_its_own_process_group(

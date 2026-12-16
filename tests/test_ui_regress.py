@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import local_ui_proof
@@ -123,6 +124,16 @@ def test_a_base_capture_without_view_facts_is_refused(
     clear_ci(monkeypatch)
     root = screen(tmp_path, every(WHOLE), every(None))
     assert "has no view facts" in problem(root)
+
+
+def test_a_base_capture_with_an_older_cover_rule_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every({**WHOLE, "coverRule": 1}), every(WHOLE))
+    message = problem(root)
+    assert "different cover rule" in message
+    assert "Update Hard Eng on the target branch" in message
 
 
 def test_a_new_screen_needs_no_base_capture(
@@ -279,6 +290,54 @@ def test_a_mock_of_another_route_does_not_pass_a_cut(
     assert "IMG at 1280 px" in problem(root)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "shared-digest",
+        "renamed-copy",
+        "renamed-same-set",
+        "renamed-ambiguous",
+        "named-record-changed",
+    ],
+)
+def test_only_the_approved_mock_set_matches_the_plan_image(
+    tmp_path: Path,
+    case: str,
+) -> None:
+    from ui_regress import _mock_set
+
+    approved = tmp_path / (
+        "proposal.png" if case.startswith("renamed-") else "mock-390.png"
+    )
+    approved.write_bytes(b"the approved mobile screen")
+    digest = look.sha256(approved.read_bytes())
+    mock = MOCK_LINES.replace(".hard-eng/browser/mock-1280.png", approved.name)
+    plans = {"PLAN.md": f"## ux_reference\n{mock}"}
+    items: list[tuple[Path, dict[str, object]]] = [
+        (tmp_path / f"{name}.json", {"image": f"{name}.png", "sha256": sha})
+        for name, sha in (
+            (
+                "mock-390",
+                "retaken mobile" if case == "named-record-changed" else digest,
+            ),
+            ("mock-1280", digest if case == "renamed-same-set" else "mock desktop"),
+            (
+                "after-390",
+                "after mobile"
+                if case in ("renamed-copy", "renamed-same-set")
+                else digest,
+            ),
+            ("after-1280", "after desktop"),
+        )
+    ]
+    _, records = _mock_set(tmp_path, plans, items)
+    assert [record["image"] for record in records] == (
+        []
+        if case in ("named-record-changed", "renamed-ambiguous")
+        else ["mock-390.png", "mock-1280.png"]
+    )
+
+
 def test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover() -> None:
     from ui_regress import worse_lines
 
@@ -299,6 +358,51 @@ def test_a_cut_that_the_mock_shows_does_not_hide_a_new_cover() -> None:
     assert [line.split(": ", 1)[1].split(" (")[0] for line in lines] == [
         "uncovered at the base"
     ]
+
+
+def test_an_older_mock_still_shows_an_image_cover() -> None:
+    from ui_regress import worse_lines
+
+    covered = {
+        "window": [1280, 900],
+        "items": [
+            ["IMG", 0, 264, 384, 240, 160, "", "Shade"],
+            ["Save", 0, 264, 552, 88, 44, "", "Shade"],
+        ],
+    }
+    lines = worse_lines(
+        {"measured": {"view": {**WHOLE, "coverRule": 1}}},
+        {
+            "width": 1280,
+            "measured": {
+                "view": {
+                    **covered,
+                    "coverRule": 1,
+                    "items": [
+                        [*covered["items"][0], False],
+                        [*covered["items"][1], True],
+                    ],
+                }
+            },
+            "findings": [{"rule": "covered-text", "at": "Save"}],
+        },
+        {"measured": {"view": covered}},
+    )
+    assert len(lines) == 1 and lines[0].startswith("Save ")
+
+
+def test_a_bottom_button_uses_current_cover_evidence(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from measure_pages import measure_page_text
+    from ui_regress import view_of
+    from view_pages import bar_page
+
+    page = bar_page(856).replace(
+        "<nav class=bar><span>Menu</span></nav>", "<button class=bar>Checkout</button>"
+    )
+    view = view_of(measure_page_text(tmp_path, site, browser, page))
+    assert view and ("Recent activity", 0) in view.versioned_covers
 
 
 def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(
@@ -349,6 +453,48 @@ def test_the_base_steps_quote_a_capture_name_with_a_space(
     assert "--name 'account details-base'" in problem(root)
 
 
+def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
+    from ui_regress import _base_steps
+
+    head = {
+        "manual_start": "/saved",
+        "route": "/orders",
+        "width": 1280,
+        "viewport_height": 900,
+    }
+    steps = _base_steps("abc123", "orders", head, positional=True)
+    assert "set a fresh session to 1280 x 900, open /saved" in steps
+    assert "browser measure --session <name> --name orders-base" in steps
+
+
+def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None:
+    from ui_proof import _unchanged_findings_problem
+
+    card = {"rule": "nested-card", "at": "Orders", "element_path": "main > div"}
+    shared = {
+        "route": "/orders",
+        "width": 390,
+        "viewport_height": 900,
+        "findings": [card],
+    }
+    replay = {"url": "http://localhost/orders", "steps": [], "opening": "plain-batch"}
+    before = {**shared, "replay": replay}
+    after = {**shared, "manual_start": "/orders"}
+    problem = _unchanged_findings_problem(before, after, 390)
+    assert (
+        problem and "recapture both revisions using the same opening method" in problem
+    )
+
+
+def test_an_unchanged_pair_without_covers_can_mix_cover_versions() -> None:
+    from ui_proof import _unchanged_findings_problem
+
+    finding = {"rule": "nested-card", "at": "Orders"}
+    before = {"findings": [finding], "measured": {"view": WHOLE}}
+    after = {**before, "measured": {"view": {**WHOLE, "coverRule": 1}}}
+    assert _unchanged_findings_problem(before, after, 390) is None
+
+
 def test_delivered_keeps_the_old_findings_that_ready_excused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,7 +516,10 @@ def test_delivered_keeps_the_old_findings_that_ready_excused(
     assert delivered(root).merged_sha == merge
 
 
-def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -> None:
+@pytest.mark.parametrize("positional", [False, True])
+def test_the_kept_captures_pick_the_same_base_capture_as_ready(
+    tmp_path: Path, positional: bool
+) -> None:
     import os
     from types import SimpleNamespace
 
@@ -382,9 +531,30 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(tmp_path: Path) -
     base = git(root, "rev-parse", "origin/main")
     head = git(root, "rev-parse", "HEAD")
     captures(root, "b-older", every(WHOLE), commit=base)
-    captures(root, "a-newer", every(WHOLE), commit=base, findings=LONG_LINE)
-    after = captures(root, "after", every(WHOLE), findings=LONG_LINE)
+    findings = (
+        [{**item, "element_path": "main > p"} for item in LONG_LINE]
+        if positional
+        else LONG_LINE
+    )
+    captures(root, "a-newer", every(WHOLE), commit=base, findings=findings)
+    after = captures(
+        root,
+        "after",
+        every(WHOLE),
+        findings=findings,
+        steps=["click"] if positional else None,
+    )
     folder = root / ".hard-eng/browser"
+    if positional:
+        for name in ("a-newer-390", "after-390"):
+            path = folder / f"{name}.json"
+            item = json.loads(path.read_text())
+            item["replay"] = {
+                "url": "http://localhost:3000/account",
+                "steps": [["click", "#show"]],
+                "opening": "fresh",
+            }
+            path.write_text(json.dumps(item))
     for path in folder.glob("b-older-*"):
         os.utime(path, ns=(1, 1))
     record = json.loads((folder / "after-390.json").read_text())
@@ -422,6 +592,282 @@ def test_a_dirty_after_capture_keeps_a_clean_base_capture_of_its_own_commit(
         if (record := json.loads(path.read_text()))["image"] == "after-390.png"
     )
     assert old_finder(root, root, lambda: base)({**after, "dirty": True}) is None
+
+
+def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
+    tmp_path: Path,
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main")
+    findings: list[dict[str, object]] = [{"rule": "covered-text", "at": "Save"}]
+    captures(root, "after-base", every(WHOLE), commit=base, findings=findings)
+    captures(root, "after", every({**WHOLE, "coverRule": 1}), findings=findings)
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    message = old_finder(root, root, lambda: base)(record)
+    assert message and "Update Hard Eng on the target branch" in message
+
+
+def test_a_compatible_base_recapture_takes_priority_over_the_named_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    current = every({**WHOLE, "coverRule": 1})
+    root = screen(tmp_path, current, every(WHOLE))
+    base = git(root, "rev-parse", "origin/main").strip()
+    captures(root, "recaptured", current, commit=base)
+    assert problem(root) == ""
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+def test_a_positional_finding_uses_its_own_base_capture(
+    tmp_path: Path, compatible: bool
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    labels: list[dict[str, object]] = [{"rule": "text-size", "at": "Details"}]
+    paths: list[dict[str, object]] = [
+        {"rule": "nested-card", "at": "Plans", "element_path": "main > section"}
+    ]
+    for name, findings, start in (
+        ("after-base", labels, "archive"),
+        ("base-current", paths, "current"),
+        ("after", labels + paths, "current"),
+    ):
+        view = (
+            WHOLE if compatible or name == "after-base" else {**WHOLE, "coverRule": 1}
+        )
+        captures(
+            root,
+            name,
+            every(view),
+            findings=findings,
+            commit="" if name == "after" else base,
+        )
+        record_path = root / f".hard-eng/browser/{name}-390.json"
+        record = json.loads(record_path.read_text())
+        record["replay"] = {
+            "url": f"http://localhost:3000/?tab={start}",
+            "steps": [],
+            "opening": "plain-batch",
+        }
+        record_path.write_text(json.dumps(record))
+    assert old_finder(root, root, lambda: base)(record) is None
+
+
+def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    card: dict[str, object] = {
+        "rule": "nested-card",
+        "at": "Plans",
+        "element_path": "main > section",
+    }
+    replay: dict[str, object] = {
+        "replay": {
+            "url": "http://localhost/account",
+            "steps": [],
+            "opening": "plain-batch",
+        }
+    }
+    for name, finding, proof in (
+        ("prior-loaded", card, replay),
+        (
+            "orders-base",
+            {**card, "state": "error", "state_route": "/account?view=retry"},
+            replay,
+        ),
+        (
+            "other",
+            {**card, "state": "error", "state_route": "/account?view=offline"},
+            replay,
+        ),
+        (
+            "orders",
+            {
+                **card,
+                "state": "error",
+                "state_route": "/account?view=offline",
+                "at": "Current plans",
+            },
+            replay,
+        ),
+    ):
+        captures(
+            root,
+            name,
+            every(WHOLE),
+            findings=[finding],
+            commit="" if name == "orders" else base,
+        )
+        path = root / f".hard-eng/browser/{name}-390.json"
+        record = {**json.loads(path.read_text()), **proof}
+        path.write_text(json.dumps(record))
+    assert old_finder(root, root, lambda: base)(record) is None
+
+
+@pytest.mark.parametrize(
+    ("start", "opening"),
+    [("archived", "plain-batch"), ("current", None), ("current", "manual")],
+)
+def test_legacy_replay_does_not_prove_a_different_opening(
+    start: str, opening: str | None
+) -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "nested-card", "at": "Orders"}
+    screen = {"route": "/orders", "width": 390}
+    proof: dict[str, object] = {"url": "http://x/orders?tab=current", "steps": []}
+    replay = {**proof, "url": f"http://x/orders?tab={start}"}
+    before = {**screen, "findings": [finding], "replay": replay}
+    new = {**finding, "element_path": "main > section"}
+    current = (
+        {"manual_start": "/orders?tab=current"}
+        if opening == "manual"
+        else {"replay": {**proof, "opening": opening}}
+    )
+    after = {**screen, **current, "findings": [new]}
+    assert unrecorded(after, before) == [new]
+
+
+@pytest.mark.parametrize(
+    "proof",
+    [
+        "base-missing",
+        "base-present",
+        "unchanged",
+        "unchanged-before",
+        "unchanged-after",
+        "manual-fill",
+        "short-viewport",
+    ],
+)
+def test_manual_structural_findings_get_matching_state_capture_steps(
+    tmp_path: Path, proof: str
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    findings: list[dict[str, object]] = [
+        {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    ]
+    if proof not in ("base-missing", "manual-fill", "short-viewport"):
+        captures(
+            root,
+            "after-base",
+            every(WHOLE),
+            commit=base,
+            findings=findings,
+            steps=["click"],
+        )
+    captures(
+        root,
+        "after",
+        every(WHOLE),
+        findings=findings,
+        steps=["fill" if proof == "manual-fill" else "click"],
+    )
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    if proof == "short-viewport":
+        record["viewport_height"] = 720
+    if proof.startswith("unchanged"):
+        from ui_proof import _unchanged_findings_problem
+
+        before = json.loads(
+            (root / ".hard-eng/browser/after-base-390.json").read_text()
+        )
+        replay = {
+            "url": "http://localhost:3000/account",
+            "steps": [["click", "#archive"]],
+        }
+        if proof == "unchanged-before":
+            before["replay"] = replay
+        if proof == "unchanged-after":
+            record["replay"] = replay
+        message = _unchanged_findings_problem(before, record, 390)
+    else:
+        message = old_finder(root, root, lambda: base)(record)
+    if proof == "manual-fill":
+        assert (
+            message
+            and "can replay clicks and waits" in message
+            and "--states" not in message
+        )
+        return
+    if proof == "short-viewport":
+        assert message and "390 × 720" in message and "--states" not in message
+        return
+    assert (
+        message
+        and "both" in message
+        and "browser capture --states <file> --session" in message
+    )
+
+
+def test_a_legacy_cover_finding_does_not_excuse_matching_image_evidence() -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "covered-text", "at": "Save"}
+    legacy: dict[str, object] = {"findings": [finding], "measured": {"view": WHOLE}}
+    current = {**legacy, "measured": {"view": {**WHOLE, "coverRule": 1}}}
+    assert unrecorded(current, legacy) == [finding]
+
+
+@pytest.mark.parametrize("proof", ["look", "unchanged-pair"])
+def test_an_identical_image_cannot_carry_findings_between_routes(
+    tmp_path: Path, proof: str
+) -> None:
+    from look_ends import untouched
+
+    finding = {
+        "rule": "nested-card",
+        "at": "Report",
+        "element_path": "main > section",
+        "state": "error",
+    }
+    base: dict[str, object] = {
+        "image": "before-390.png",
+        "sha256": "same image",
+        "dirty": False,
+        "commit": "base",
+        "route": "/first",
+        "manual_start": "/first",
+        "findings": [finding],
+    }
+    head: dict[str, object] = {
+        **base,
+        "commit": "head",
+        "image": "after-390.png",
+        "route": "/second",
+        "findings": [{**finding, "at": "Another report"}],
+    }
+    if proof == "look":
+        assert not untouched("same image", [base], {"base"}, head)
+    else:
+        from ui_proof import _unchanged_width_problem
+
+        records: dict[str, tuple[Path, dict[str, object]]] = {
+            str(item["image"]): (tmp_path / str(item["image"]), item)
+            for item in (base, head)
+        }
+        problem = _unchanged_width_problem(
+            tmp_path,
+            records,
+            ["before", "after"],
+            390,
+            "head",
+            "base",
+            routes=["/first", "/second"],
+            allow_dirty_after=False,
+            min_mtime_ns=0,
+        )
+        assert problem and "same screen" in problem
 
 
 def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(

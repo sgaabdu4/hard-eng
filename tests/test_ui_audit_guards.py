@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from browser_notes import action_mark, actions_file, record_action, session_actions
+from browser_notes import actions_file, record_action, session_actions
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
 from ui_capture import PRESS_STYLE, WIDTHS, capture, measure_refusal
@@ -691,15 +691,18 @@ NO_MARK = {
 
 @pytest.mark.parametrize(("steps", "label"), ARGUMENTS.values(), ids=ARGUMENTS)
 def test_a_step_that_commits_input_is_marked(
-    browser: ModuleType, steps: list[str], label: str
+    tmp_path: Path, steps: list[str], label: str
 ) -> None:
-    assert action_mark(["--session", "s", *steps]) == ("s", label)
-    assert action_mark(["--session=s", *steps]) == ("s", label)
+    record_action(tmp_path, ["--session", "a", *steps])
+    record_action(tmp_path, ["--session=b", "--json", *steps])
+    assert [verb for _, verb in session_actions(tmp_path, "a")] == [label]
+    assert [verb for _, verb in session_actions(tmp_path, "b")] == [label]
 
 
 @pytest.mark.parametrize("steps", NO_MARK.values(), ids=NO_MARK)
-def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> None:
-    assert action_mark(["--session", "s", *steps]) is None
+def test_any_other_step_is_not_marked(tmp_path: Path, steps: list[str]) -> None:
+    record_action(tmp_path, ["--session", "s", *steps])
+    assert not session_actions(tmp_path, "s")
 
 
 @pytest.mark.parametrize(
@@ -708,8 +711,6 @@ def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> 
         ["click", "#a"],
         ["--session"],
         ["--session", "s"],
-        ["--json", "--session", "s", "click", "#a"],
-        ["--session", "s", "--headed", "click", "#a"],
         ["--session", "bad name!", "click", "#a"],
         ["--session", "../x", "click", "#a"],
     ],
@@ -717,14 +718,13 @@ def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> 
         "no-session",
         "no-name",
         "no-verb",
-        "flag-first",
-        "flag-after",
         "spaces",
         "path",
     ],
 )
-def test_a_misread_step_is_not_marked(browser: ModuleType, argv: list[str]) -> None:
-    assert action_mark(argv) is None
+def test_a_misread_step_is_not_marked(tmp_path: Path, argv: list[str]) -> None:
+    record_action(tmp_path, argv)
+    assert not list(tmp_path.iterdir())
 
 
 def test_recording_an_action_never_fails_the_step_or_prints(

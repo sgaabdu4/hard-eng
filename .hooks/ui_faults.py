@@ -13,6 +13,7 @@ FAULT_RULES = {
 }
 FAULTS_JS = r"""{
 const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading]";
+const reportAt = (el, finding) => report({ ...finding, element_path: pathOf(el) });
 const preview = (el) => info.get(el).s.pointerEvents === "none" || !!el.closest('[aria-hidden="true"],[role=img],[inert]');
 const stacked = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
 const sibling = (el, step) => { for (let n = el[step]; n; n = n[step]) if (info.has(n)) return stacked(n) ? n : null; return null; };
@@ -100,7 +101,7 @@ for (const b of els) {
   const ue = info.get(up.el).b, de = info.get(down.el).b;
   if (Math.min(ue.right, de.right) - Math.max(ue.left, de.left) <= 1) continue;
   const gap = down.v - up.v;
-  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep(b) - 0.5)) report({ rule: "touching-blocks", at: gist(b), above: gist(a), gap: px1(gap) });
+  if (gap >= -0.5 && (gap <= 0.5 || gap < touchStep(b) - 0.5)) reportAt(b, { rule: "touching-blocks", at: gist(b), above: gist(a), above_path: pathOf(a), gap: px1(gap) });
 }
 const measureChars = (SCALE.measure || [])[0] || 80;
 const pageWidth = document.documentElement.clientWidth;
@@ -122,7 +123,7 @@ for (const el of els) {
     if (row) counts.set(row, (counts.get(row) || 0) + 1);
   }
   const longest = Math.max(0, ...counts.values());
-  if (longest > measureChars) report({ rule: "long-line", at: gist(el), chars: longest, measure: measureChars });
+  if (longest > measureChars) reportAt(el, { rule: "long-line", at: gist(el), chars: longest, measure: measureChars });
 }
 const NOT_CARD = CONTROLS + ",img,svg,video,canvas,picture,pre,code,hr,[role=alert],[role=status]";
 const card = memo((el) => {
@@ -135,7 +136,7 @@ for (const el of els) {
   if (!card(el) || preview(el)) continue;
   let outer = el.parentElement;
   while (outer && !(info.has(outer) && card(outer))) outer = outer.parentElement;
-  if (outer) report({ rule: "nested-card", at: gist(el), outer: gist(outer) });
+  if (outer) reportAt(el, { rule: "nested-card", at: gist(el), outer: gist(outer) });
 }
 for (const img of document.images) {
   if (framed.has(img) || !img.checkVisibility()) continue;

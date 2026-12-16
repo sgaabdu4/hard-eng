@@ -9,8 +9,10 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import browser_engine
 import gitleaks_scan
@@ -96,9 +98,116 @@ def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     return str(tmp_path / "runner/hard-eng-tools/uv-cache")
 
 
+def _populate_package_cache(normal: Path) -> tuple[Path, Path]:
+    archive = normal / "archive-v0" / "wheel"
+    artifact = archive / "yaml" / "__init__.py"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("cached package")
+    package = normal / "wheels-v8" / "pypi" / "pyyaml"
+    package.mkdir(parents=True)
+    (package / "pyyaml-wheel").symlink_to(archive, target_is_directory=True)
+    git_head = normal / "git-v2" / "db" / "repo" / ".git" / "HEAD"
+    git_head.parent.mkdir(parents=True)
+    git_head.write_text("cached commit")
+    return artifact, git_head
+
+
+@pytest.mark.parametrize(
+    ("settings", "writable", "network_disabled", "uses_shared_cache"),
+    [
+        ({}, False, True, True),
+        ({}, False, False, False),
+        ({}, True, True, False),
+        (
+            {"UV_CACHE_DIR": "chosen-cache"},
+            False,
+            True,
+            False,
+        ),
+        ({"CI": "true"}, False, True, False),
+    ],
+)
+def test_check_selects_a_writable_uv_cache_for_codex(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, str],
+    writable: bool,
+    network_disabled: bool,
+    uses_shared_cache: bool,
+) -> None:
+    import gate_runner
+    from test_git_env import capture_yaml_bootstrap
+
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    offline_before = os.environ.get("UV_OFFLINE")
+    scanner = _configure_scanner_cache(tmp_path, monkeypatch)
+    workspace, normal = tmp_path / "project", tmp_path / "normal-cache/uv"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(normal.parent))
+    artifact, git_head = _populate_package_cache(normal)
+    for name in (
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+        "HARD_ENG_SANDBOX_UV_CACHE",
+        "HARD_ENG_SANDBOX_UV_TOOLS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    if network_disabled:
+        monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+
+    def cache_dir(
+        _command: list[str], *, env: dict[str, str], **_options: object
+    ) -> str:
+        return str(Path(env["XDG_CACHE_HOME"]) / "uv")
+
+    def open_cache(*, dir: Path) -> nullcontext[None]:
+        assert dir == normal
+        if not writable:
+            raise PermissionError("sandbox denied cache writes")
+        return nullcontext()
+
+    monkeypatch.setattr(subprocess, "check_output", cache_dir)
+    monkeypatch.setattr(tempfile, "TemporaryFile", open_cache)
+    starts = capture_yaml_bootstrap(monkeypatch)
+    monkeypatch.setattr(gate_runner, "ROOT", workspace)
+    monkeypatch.setattr(gate_runner, "check", Mock(return_value=0))
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+
+    assert gate_runner.main() == 0
+    [launched] = starts
+    assert not uses_shared_cache or "--cache-dir" in launched
+    assert ("--offline" in launched) == (network_disabled and "CI" not in settings)
+    assert os.environ.get("UV_OFFLINE") == offline_before
+    assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
+    if uses_shared_cache:
+        from sandbox_uv_cache import prepare_sandbox_uv_cache
+
+        cache = Path(launched[launched.index("--cache-dir") + 1])
+        assert launched[launched.index("--link-mode") + 1] == "copy"
+        assert cache.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
+        assert not (cache / "archive-v0" / "wheel").is_symlink()
+        assert (cache / artifact.relative_to(normal)).read_text() == "cached package"
+        assert not (cache / git_head.relative_to(normal)).exists()
+        prepare_sandbox_uv_cache(workspace, bootstrap=False)
+        gate_env = tool_setup.command_uv_env(["uv", "run"], directory=workspace)
+        gate_cache = cache.with_name("uv")
+        assert gate_env and gate_env["UV_CACHE_DIR"] == str(gate_cache)
+        assert not gate_cache.exists()
+        assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
+        second = tmp_path / "second-project"
+        os.environ.update(gate_env)
+        options = prepare_sandbox_uv_cache(second)
+        assert Path(options[-1]).is_relative_to(second)
+        assert not {"UV_CACHE_DIR", "UV_TOOL_DIR"} & os.environ.keys()
+    else:
+        assert not (workspace / ".hard-eng" / "sandbox-uv-cache").exists()
+
+
 def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS
+
     expected = _configure_scanner_cache(tmp_path, monkeypatch)
     assert tool_setup.scanner_uv_env({})["UV_CACHE_DIR"] == expected
 
@@ -125,9 +234,67 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
         )
     assert gate_seen == [expected, None]
 
+    workspace_cache = tmp_path / ".hard-eng" / "sandbox-uv-cache" / "uv"
+    (tmp_path / "uv.toml").write_text('cache-dir = "configured"\n')
+    monkeypatch.setenv(SANDBOX_UV_CACHE, str(workspace_cache))
+    monkeypatch.setenv(SANDBOX_UV_TOOLS, str(workspace_cache.with_name("tools")))
+    with tempfile.TemporaryFile(mode="w+") as log:
+        gitleaks_scan.run_gate_command(
+            "lint", ["uvx", "ruff@9.9.9", "check"], tmp_path, 30, log, log
+        )
+    assert gate_seen[-1] == expected
+
+    monkeypatch.chdir(tmp_path)
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", "chosen")
+    with tempfile.TemporaryFile(mode="w+") as log:
+        gitleaks_scan.run_gate_command(
+            "lint", ["uvx", "ruff@9.9.9", "check"], package, 30, log, log
+        )
+    assert gate_seen[-1] == str(tmp_path / "chosen")
+
+    monkeypatch.delenv("UV_CACHE_DIR")
     monkeypatch.setenv("CI", "true")
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
+
+
+def test_cache_writability_checks_file_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox_uv_cache import writable_parent
+
+    def reports_access(_path: Path, _mode: int) -> bool:
+        return True
+
+    def rejects_creation(*, dir: Path) -> None:
+        assert dir == tmp_path
+        raise PermissionError("sandbox denied file creation")
+
+    monkeypatch.setattr(os, "access", reports_access)
+    monkeypatch.setattr(tempfile, "TemporaryFile", rejects_creation)
+    assert not writable_parent(tmp_path / "uv")
+
+
+def test_yaml_bootstrap_keeps_cached_source_writable_for_a_new_interpreter(
+    tmp_path: Path,
+) -> None:
+    from sandbox_uv_cache import seed_yaml_cache
+
+    normal, cache = tmp_path / "normal", tmp_path / "bootstrap"
+    revision = normal / "sdists-v11/index/pyyaml/revision"
+    (revision / "src").mkdir(parents=True)
+    (revision / "older-python.whl").touch()
+    build_file = revision / "src/build.py"
+    build_file.write_text("source")
+
+    seed_yaml_cache(normal, cache)
+
+    local = cache / build_file.relative_to(normal)
+    assert not local.is_symlink()
+    local.write_text("rebuilt")
+    assert build_file.read_text() == "source"
 
 
 def test_snapshot_dart_analyze_uses_temporary_cache(
@@ -243,7 +410,7 @@ def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
     tidy_guards.push_copies(visible).mkdir(parents=True)
     hidden.mkdir()
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
-    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    monkeypatch.setattr("project_files.VISIBLE_TEMP", visible)
     old = [
         tidy_guards.push_copies(visible) / "hard-eng-push-abcd1234",
         visible / "hard-eng-look-abcd1234",

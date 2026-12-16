@@ -452,6 +452,24 @@ def test_a_new_state_finding_is_not_matched_by_the_same_finding_of_another_state
     assert unrecorded(after, before) == after["findings"]
 
 
+def test_an_existing_state_finding_keeps_its_position_after_a_rename() -> None:
+    from ui_load_frames import state_only
+    from ui_proof import unrecorded
+
+    old: dict[str, object] = {
+        "rule": "nested-card",
+        "at": "Video",
+        "element_path": "main > section",
+    }
+    renamed: dict[str, object] = {**old, "at": "Full video"}
+    proof: dict[str, object] = {
+        "replay": {"url": "http://x/videos", "steps": [], "opening": "plain-batch"}
+    }
+    before = {**proof, "findings": [old, *state_only("error", [old], [old])]}
+    after = {**proof, "findings": [old, *state_only("error", [renamed], [old])]}
+    assert unrecorded(after, before) == []
+
+
 SIGN_IN_PAGE = "location.replace(location.href.replace('plots.html', 'signin.html'));"
 KEEP_SIGN_IN = (
     "if (!localStorage.getItem('seen')) { localStorage.setItem('seen', '1');"
@@ -735,6 +753,7 @@ def test_held_open_does_not_tap_or_run_extra_fold_eval(
     args = argparse.Namespace(
         url="http://x/", session="s", state="", ring=[], name="p", steps=[]
     )
+    args.reused = False
     browser.capture_all("agent-browser", tmp_path, args)
     assert "standalone-fold-eval" not in events
     assert events == [

@@ -444,7 +444,7 @@ def wrapped_deno_command(command: list[str], directory: Path | None) -> bool:
 
 def deno_isolated_biome_config() -> Path:
     """Return a clean Biome config directory so parent biome.json excludes cannot hide Deno type casts."""
-    from tool_setup import temporary_root
+    from project_files import temporary_root
 
     cfg_dir = temporary_root() / "hard-eng-deno-biome"
     cfg_dir.mkdir(parents=True, exist_ok=True)
