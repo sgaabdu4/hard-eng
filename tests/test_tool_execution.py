@@ -733,7 +733,11 @@ def test_installed_check_provisions_yaml_and_keeps_real_gate_failures(
     tmp_path: Path,
 ) -> None:
     original = Path(__file__).resolve().parents[1]
-    shutil.copytree(original / ".hooks", tmp_path / ".hooks")
+    shutil.copytree(
+        original / ".hooks",
+        tmp_path / ".hooks",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     copy_product_docs(tmp_path)
     (tmp_path / "pubspec.yaml").write_text("name: fixture\nworkspace:\n  - apps/*\n")
     (tmp_path / "hard-eng.gates.json").write_text(
