@@ -564,7 +564,7 @@ LOCK_FILES = {
 
 
 def base_pins(tool: str, directory: Path, stale: list[Stale]) -> set[str]:
-    """Names of the stale entries whose pin the merge base already holds; every name when the check names no base or no lock can be read."""
+    """Names of the stale entries whose pin the merge base already holds; every name when the check names no base, no lock can be read, or Git tracks no lock."""
     every = {name for name, _, _ in stale}
     named = judged_base()
     if named is None:
@@ -591,7 +591,10 @@ def base_pins(tool: str, directory: Path, stale: list[Stale]) -> set[str]:
     from dependency_versions import base_blob
     from lock_lines import holds_pin
 
-    blob = base_blob(top, commit, lock.relative_to(top).as_posix())
+    tracked = lock.relative_to(top).as_posix()
+    blob = base_blob(top, commit, tracked)
+    if blob is None and base_blob(top, "HEAD", tracked) is None:
+        return every
     text = blob.decode(errors="replace") if blob else ""
     if tool in {"uv", "poetry"}:
         from poetry_freshness import canonical
