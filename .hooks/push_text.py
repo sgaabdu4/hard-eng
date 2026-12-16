@@ -342,7 +342,7 @@ def _edited_complete_plan(
 def _complete_push_plan(
     root: Path, span: tuple[str, str], status: list[str], conflicts: tuple[str, ...]
 ) -> bool:
-    from plan_texts import _deleted_plan_blobs, _plan_diff_entries, batch_git_texts
+    from plan_texts import _blob_text, _deleted_plan_blobs, _plan_diff_entries
     from plans import is_plan_path
 
     point, revision = span
@@ -351,12 +351,10 @@ def _complete_push_plan(
         return False
     candidates: dict[str, str | None] = {name: kind for kind, name in changed}
     candidates.update((name, None) for name in conflicts if is_plan_path(Path(name)))
-    specs = {name: f"{revision}:{name}" for name in candidates}
-    texts = batch_git_texts(root, list(specs.values()))
     deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
     return any(
         _edited_complete_plan(
-            root, point, texts.get(specs[name]), kind, name, deleted_blobs
+            root, point, _blob_text(root, revision, name), kind, name, deleted_blobs
         )
         for name, kind in candidates.items()
     )
