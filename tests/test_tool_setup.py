@@ -422,6 +422,43 @@ if (state / "down").exists() or ("--offline" in arguments and not (state / tool)
 """
 
 
+@pytest.mark.parametrize(
+    ("filename", "metadata", "options", "expected"),
+    [
+        ("check.py", True, [], "uv sync --script check.py"),
+        (
+            "check",
+            False,
+            ["-s", "--with", "pyyaml"],
+            "uv run --with pyyaml --no-offline",
+        ),
+        (
+            "check.py",
+            True,
+            ["--script", "-i", "https://example.invalid/simple/"],
+            "uv sync --script check.py -i https://example.invalid/simple/",
+        ),
+    ],
+)
+def test_uv_recovery_uses_the_scripts_inline_metadata(
+    tmp_path: Path, filename: str, metadata: bool, options: list[str], expected: str
+) -> None:
+    from project_files import SANDBOX_UV_TOOLS
+    from sandbox_uv_cache import cache_failure_note
+
+    header = "# /// script\n# dependencies = []\n# ///\n" if metadata else ""
+    (tmp_path / filename).write_text(header + "pass\n")
+    tools = str(tmp_path / "tools")
+    environment = {SANDBOX_UV_TOOLS: tools, "UV_TOOL_DIR": tools}
+    note = cache_failure_note(
+        ["uv", "run", "--offline", *options, filename],
+        tmp_path,
+        environment,
+        "Because the dependency was not found in the cache",
+    )
+    assert expected in note
+
+
 def test_a_new_pin_is_installed_online_once_before_quick_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

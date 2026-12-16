@@ -17,6 +17,9 @@ from project_files import (
 )
 from project_setup import workspace_members
 
+UV_SCRIPT_FLAGS = frozenset({"--script", "--gui-script", "-s"})
+UV_MODULE_FLAGS = frozenset({"--module", "-m"})
+
 
 def start_check(workspace: Path) -> None:
     from tool_setup import ensure_python_runtime
@@ -325,7 +328,8 @@ def cache_failure_note(
         )
     ):
         return ""
-    project_fill = uv_project_fill(subcommand, flags, program)
+    script = uv_inline_script(subcommand, flags, program, directory, environment)
+    project_fill = uv_project_fill(subcommand, flags, script)
     inner_fill = ""
     if inner and not poetry_venv:
         launcher = shlex.join(word for word in command[:inner] if word != "--offline")
@@ -354,7 +358,43 @@ def poetry_uv(command: list[str], tool: str | None) -> int:
     return start + 1 if command[start : start + 2] == ["run", "uv"] else 0
 
 
-def uv_project_fill(subcommand: str, options: list[str], program: list[str]) -> str:
+def uv_inline_script(
+    subcommand: str,
+    flags: list[str],
+    program: list[str],
+    directory: Path,
+    environment: Mapping[str, str],
+) -> str | None:
+    if subcommand != "run" or not program or UV_MODULE_FLAGS.intersection(flags):
+        return None
+    script = program[0]
+    if Path(script).suffix not in {".py", ".pyw"} and not UV_SCRIPT_FLAGS.intersection(
+        flags
+    ):
+        return None
+    cwd, _ = uv_directories(subcommand, flags, directory, environment)
+    return script if has_inline_metadata(cwd / script) else None
+
+
+def has_inline_metadata(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as source:
+            if not any(line.rstrip(b"\r\n") == b"# /// script" for line in source):
+                return False
+            for raw in source:
+                line = raw.rstrip(b"\r\n")
+                if line == b"# ///":
+                    return True
+                if line != b"#" and not line.startswith(b"# "):
+                    return False
+    except OSError:
+        return False
+    return False
+
+
+def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> str:
     from regression_shell import keep_flags
 
     options = [
@@ -362,15 +402,15 @@ def uv_project_fill(subcommand: str, options: list[str], program: list[str]) -> 
     ]
     if subcommand == "sync":
         return shlex.join(["uv", "sync", *options, "--no-offline"])
-    script_flags = {"--script", "--gui-script", "-s"}
-    script = program[0] if program and script_flags.intersection(options) else None
     with_packages = subcommand == "run" and any(
         word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
         or word.startswith("-w")
         for word in options
     )
     if with_packages and not script:
-        options = [word for word in options if word not in {"--module", "-m"}]
+        options = [
+            word for word in options if word not in UV_MODULE_FLAGS | UV_SCRIPT_FLAGS
+        ]
         return shlex.join(
             ["uv", "run", *options, "--no-offline", "python", "-c", "pass"]
         )
@@ -387,24 +427,44 @@ def uv_project_fill(subcommand: str, options: list[str], program: list[str]) -> 
                 "--index",
                 "--default-index",
                 "--index-url",
+                "-i",
                 "--extra-index-url",
+                "--index-strategy",
+                "--keyring-provider",
                 "--find-links",
                 "-f",
+                "--allow-insecure-host",
+                "--resolution",
+                "--prerelease",
+                "--prerelease-package",
+                "--fork-strategy",
+                "--exclude-newer",
+                "--exclude-newer-package",
                 "--extra",
                 "--group",
             }
         ),
-        frozenset({"--no-config", "--all-groups", "--all-extras"}),
+        frozenset(
+            {
+                "--no-config",
+                "--no-index",
+                "--system-certs",
+                "--all-groups",
+                "--all-extras",
+            }
+        ),
     )
     if script:
+        lock = keep_flags(options, frozenset(), frozenset({"--locked", "--frozen"}))
         script_sync = shlex.join(
-            ["uv", "sync", "--script", script, *location, "--no-offline"]
+            ["uv", "sync", "--script", script, *location, *lock, "--no-offline"]
         )
         if with_packages:
             extras = [
                 word
                 for word in options
-                if word not in script_flags | {"--locked", "--frozen", "--no-project"}
+                if word
+                not in UV_SCRIPT_FLAGS | {"--locked", "--frozen", "--no-project"}
             ]
             warm = shlex.join(
                 [
@@ -497,8 +557,9 @@ def fill_prefix(
     directory: Path, environment: Mapping[str, str], *, tools: bool = False
 ) -> str:
     fill = f"cd {shlex.quote(str(directory))} && UV_OFFLINE=false "
-    if config := environment.get("UV_CONFIG_FILE"):
-        fill += f"UV_CONFIG_FILE={shlex.quote(config)} "
+    for setting in ("UV_CONFIG_FILE", "UV_NO_CONFIG", "UV_WORKING_DIR", "UV_PROJECT"):
+        if value := environment.get(setting):
+            fill += f"{setting}={shlex.quote(value)} "
     if cache := environment.get("UV_CACHE_DIR"):
         fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
     if tools:
