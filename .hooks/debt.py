@@ -313,7 +313,7 @@ class Record:
         )
 
     def allowed(self) -> int:
-        return sum(total * (PRS - prs) // PRS for total, prs in self.schedules)
+        return sum(-(-total * (PRS - prs) // PRS) for total, prs in self.schedules)
 
     def counted(self) -> list[tuple[int, int]]:
         return [(total, min(PRS, prs + 1)) for total, prs in self.schedules]
@@ -835,12 +835,12 @@ def schedule_problems(
     added: int = 0,
     base: str = "",
 ) -> list[str]:
-    """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started."""
+    """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started, rounded up."""
     schedules, kept = counted_schedules(current, before, updating, added)
     allowed, count = Record({}, {}, schedules).allowed(), current.lines()
     if count > allowed:
         return [
-            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines, rounded up; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
     if not kept:
         behind = any(
