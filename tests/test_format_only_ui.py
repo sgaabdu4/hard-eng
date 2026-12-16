@@ -29,6 +29,16 @@ FORMATTED_APP = (
     '\t<p className="note">Old {tone}</p>\n'
     ");\n"
 )
+OLD_CONFIG = (
+    '{"javascript":{"formatter":{"quoteStyle":"single","jsxQuoteStyle":"single"}},'
+    '"formatter":{"indentStyle":"space"}}\n'
+)
+OLD_FORMATTED_APP = (
+    "type Tone = 'calm' | 'loud';\n"
+    "export const App = ({ tone }: { tone: Tone }) => (\n"
+    "  <p className='note'>Old {tone}</p>\n"
+    ");\n"
+)
 BASE_LESS = ".a{ b: c }\n"
 SPACED_LESS = ".a {\n\tb: c;\n}\n"
 FAKE_BIOME = """
@@ -42,15 +52,18 @@ outputs = json.loads((here / "outputs.json").read_text())
 if "--write" in sys.argv:
     for name in sys.argv[sys.argv.index("--") + 1 :]:
         path = Path(name)
-        path.write_text(outputs.get(path.read_text(), path.read_text()))
+        known = outputs.get(Path("biome.json").read_text(), {})
+        path.write_text(known.get(path.read_text(), path.read_text()))
 """
 
 
 def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Biome 2.6.11 output for these inputs, recorded from the real tool: it joins the union, writes double quotes and leaves `.less` alone."""
+    """Biome 2.6.11 output for these inputs and configs, recorded from the real tool: it joins the union, writes the configured quotes and indent, and leaves `.less` alone."""
     folder = tmp_path / "bin"
     folder.mkdir(parents=True)
-    (folder / "outputs.json").write_text(json.dumps({BASE_APP: FORMATTED_APP}))
+    (folder / "outputs.json").write_text(json.dumps(
+            {"{}\n": {BASE_APP: FORMATTED_APP}, OLD_CONFIG: {BASE_APP: OLD_FORMATTED_APP}}
+        ))
     script = folder / "biome"
     script.write_text(f"#!{sys.executable}\n{FAKE_BIOME}")
     script.chmod(0o755)
@@ -59,7 +72,9 @@ def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder / "calls.log"
 
 
-def reformat_repo(tmp_path: Path, base: dict[str, str], head: dict[str, str]) -> Path:
+def reformat_repo(
+    tmp_path: Path, base: dict[str, str], head: dict[str, str], config: str = "{}\n"
+) -> Path:
     root = _fixture(tmp_path, ui_paths=["src/**"]).root
     (root / ".git/info/exclude").write_text(".hard-eng/\n")
     gates = json.loads((root / "hard-eng.gates.json").read_text())
@@ -67,13 +82,14 @@ def reformat_repo(tmp_path: Path, base: dict[str, str], head: dict[str, str]) ->
         {"path": ".", "checks": [{"name": "format", "command": ["biome", "ci", "src"]}]}
     ]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
-    (root / "biome.json").write_text("{}\n")
+    (root / "biome.json").write_text(config)
     for name, text in base.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     commit(root, "base")
     git(root, "branch", "-f", "main", "HEAD")
     git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    (root / "biome.json").write_text("{}\n")
     for name, text in head.items():
         (root / name).write_text(text)
     plan = (root / "PLAN.md").read_text()
@@ -134,3 +150,18 @@ def test_a_passing_check_never_runs_the_formatter(
     from tool_setup import provision_batch
 
     assert isinstance(provision_batch, Mock) and not provision_batch.called
+
+
+def test_the_base_text_is_formatted_with_the_heads_formatter_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    fake_biome(tmp_path, monkeypatch)
+    root = reformat_repo(
+        tmp_path,
+        {"src/App.tsx": BASE_APP},
+        {"src/App.tsx": FORMATTED_APP},
+        config=OLD_CONFIG,
+    )
+    assert git(root, "show", "origin/main:biome.json") == OLD_CONFIG.strip()
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
