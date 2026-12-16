@@ -29,7 +29,7 @@ from challenge import (
 from challenge_carry import SUBMODULES, _batch_git_blobs
 from challenge_tree import MergePatch, inherited_tips, review_tree
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import diff_sections, join_history, merge_patches
+from ship_record import diff_sections, join_history, join_merges, merge_patches
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
@@ -374,7 +374,7 @@ def join_patches(
 ) -> list[MergePatch]:
     return [
         patch
-        for patch in merge_patches(root, revision, inherited)
+        for patch in merge_patches(root, join_merges(root, revision, *inherited))
         if changed is None or patch.path in changed
     ]
 
