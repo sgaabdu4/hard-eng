@@ -197,17 +197,10 @@ def real_lines(root: Path, group: Group, gate: Gate, output: str) -> list[str]:
         lines += path.read_text().splitlines()
     cleaned = [ANSI.sub("", line).replace(str(root), ".").strip() for line in lines]
     if may_run_biome(gate["command"]):
-        cleaned = stable_gate_lines(root, group, gate, cleaned)
+        from debt_update import biome_lines
+
+        cleaned = biome_lines(root, group, gate, cleaned)
     return [line for line in cleaned if line and not RUNNER_LINES.match(line)]
-
-
-def stable_gate_lines(
-    root: Path, group: Group, gate: Gate, lines: list[str]
-) -> list[str]:
-    command = gate["command"]
-    from debt_update import biome_lines
-
-    return biome_lines(lines, command, root / group["path"])
 
 
 def may_run_biome(command: list[str]) -> bool:
@@ -567,7 +560,9 @@ def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bo
         return True
     ruff = ruff_check(gate["command"]) >= 0
     if may_run_biome(gate["command"]):
-        debt = Counter(stable_gate_lines(root, group, gate, list(debt.elements())))
+        from debt_update import biome_lines
+
+        debt = Counter(biome_lines(root, group, gate, list(debt.elements())))
     old = by_form(debt, ruff)
     if new := by_form(current, ruff) - old:
         print(f"FAIL {gate['name']} @ {group['path']}: findings beyond {DEBT_FILE}:")

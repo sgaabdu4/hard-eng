@@ -289,10 +289,10 @@ def biome_scope(
     )
 
 
-def biome_lines(lines: list[str], command: list[str], directory: Path) -> list[str]:
+def biome_lines(root: Path, group: Group, gate: Gate, lines: list[str]) -> list[str]:
     from update_gates import biome_arguments, biome_command
 
-    words, _ = biome_command(command, directory)
+    words, _ = biome_command(gate["command"], root / group["path"])
     if (
         not words
         or biome_arguments(words[2:])[0].get("--reporter", "default") != "default"
