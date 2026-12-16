@@ -454,6 +454,29 @@ def test_biome_update_formats_only_files_in_the_directory_gate(
     assert {name: (root / name).read_text() for name in excluded} == excluded
 
 
+def test_biome_update_preserves_native_scope_when_the_gate_has_no_paths(
+    tmp_path: Path,
+) -> None:
+    from update_gates import biome_scopes
+
+    inputs = {
+        "biome.json": "{}\n",
+        "app.ts": "export const app=1;\n",
+        "client.json": '{"name":"app"}\n',
+        "style.css": "body{color:red}\n",
+        "vendor/lib.js": "var lib=1;\n",
+    }
+    root = seed_repo(tmp_path, inputs).resolve()
+    gate: Gate = {
+        "name": "format-lint",
+        "role": "format-lint",
+        "command": ["biome", "ci"],
+    }
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+    scopes, _ = biome_scopes(root, {"packages": [group], "shared": []}, set(inputs))
+    assert list(scopes.values()) == [set(inputs)]
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 def test_biome_formats_nested_configs_in_their_native_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standalone: bool
