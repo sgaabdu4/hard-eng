@@ -31,6 +31,49 @@ from gate_config import (
 from test_setup import project_with_commit_hook
 from test_updates import select_release
 
+WORKER = """
+import sys
+from pathlib import Path
+sys.path.insert(0, {hooks!r})
+import update, update_runner
+update.latest_verified = lambda previous: {revision!r}
+update_runner.update_command = lambda *options: [
+    sys.executable, {me!r}, "apply" if options else "supervise"
+]
+root = Path.cwd()
+if sys.argv[1] == "apply":
+    raise SystemExit(update_runner.apply_update(root))
+raise SystemExit(update_runner.run_update(root))
+"""
+
+
+@pytest.fixture
+def linked_update_attempt(
+    release: tuple[Path, Path, str], tmp_path: Path
+) -> tuple[Path, Path, list[str], str]:
+    source, target, _ = release
+    add_origin(target)
+    branch = update_runner.UPDATE_BRANCH
+    start = git(target, "rev-parse", "HEAD")
+    holder = tmp_path / "update checkout"
+    git(target, "worktree", "add", "-q", "-b", branch, str(holder))
+    git(holder, "switch", "-q", "--detach")
+    marker = holder / update_runner.SOURCE_FILE
+    previous = json.loads(marker.read_text())
+    previous["revision"] = "a" * 40
+    marker.write_text(json.dumps(previous) + "\n")
+    (marker.parent / "legacy-guide.md").write_text("Prepared by the older release.\n")
+    held = commit(holder, "Update Hard Eng to " + previous["revision"])
+    git(target, "update-ref", update_runner.UPDATE_REF, held, start)
+    git(holder, "switch", "-q", branch)
+    (source / ".hooks/local_copy.py").write_text('NAME = "Release copy"\n')
+    revision = commit(source, "verified update")
+    script = tmp_path / "update-worker.py"
+    script.write_text(
+        WORKER.format(hooks=str(SOURCE / ".hooks"), revision=revision, me=str(script))
+    )
+    return target, holder, [sys.executable, str(script), "supervise"], revision
+
 
 def installed_repository(repository: Path) -> Path:
     marker = repository / update.SOURCE_FILE

@@ -13,31 +13,23 @@ import pytest
 import stale_updates
 import tidy_guards
 import update
-import update_checkout as checkout_state
 import update_pr
 import update_runner
 from conftest import SOURCE, add_origin, commit, git
-from test_update_runner import install_hook, pushed_release
+from test_update_runner import (
+    WORKER,
+    install_hook,
+    linked_update_attempt,
+    pushed_release,
+)
 from test_updates import select_release
+
+__all__ = ["linked_update_attempt"]
 
 WRITER = (
     "( i=0; while [ $i -lt 20000 ]; do echo x > writer-$i.txt; i=$((i+1)); done )"
     " >/dev/null 2>&1 &\n"
 )
-WORKER = """
-import sys
-from pathlib import Path
-sys.path.insert(0, {hooks!r})
-import update, update_runner
-update.latest_verified = lambda previous: {revision!r}
-update_runner.update_command = lambda *options: [
-    sys.executable, {me!r}, "apply" if options else "supervise"
-]
-root = Path.cwd()
-if sys.argv[1] == "apply":
-    raise SystemExit(update_runner.apply_update(root))
-raise SystemExit(update_runner.run_update(root))
-"""
 
 
 def private_folders() -> list[Path]:
@@ -150,34 +142,6 @@ def test_the_check_of_the_update_branch_leaves_no_child_in_its_worktree(
     assert private_folders() == []
 
 
-@pytest.fixture
-def linked_update_attempt(
-    release: tuple[Path, Path, str], tmp_path: Path
-) -> tuple[Path, Path, list[str], str]:
-    source, target, _ = release
-    add_origin(target)
-    branch = update_runner.UPDATE_BRANCH
-    start = git(target, "rev-parse", "HEAD")
-    holder = tmp_path / "update checkout"
-    git(target, "worktree", "add", "-q", "-b", branch, str(holder))
-    git(holder, "switch", "-q", "--detach")
-    marker = holder / update_runner.SOURCE_FILE
-    previous = json.loads(marker.read_text())
-    previous["revision"] = "a" * 40
-    marker.write_text(json.dumps(previous) + "\n")
-    (marker.parent / "legacy-guide.md").write_text("Prepared by the older release.\n")
-    held = commit(holder, "Update Hard Eng to " + previous["revision"])
-    git(target, "update-ref", update_runner.UPDATE_REF, held, start)
-    git(holder, "switch", "-q", branch)
-    (source / ".hooks/local_copy.py").write_text('NAME = "Release copy"\n')
-    revision = commit(source, "verified update")
-    script = tmp_path / "update-worker.py"
-    script.write_text(
-        WORKER.format(hooks=str(SOURCE / ".hooks"), revision=revision, me=str(script))
-    )
-    return target, holder, [sys.executable, str(script), "supervise"], revision
-
-
 @pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
 def test_the_updater_honors_the_checkout_that_holds_its_branch(
     linked_update_attempt: tuple[Path, Path, list[str], str], dirty: bool
@@ -267,6 +231,8 @@ def update_checkout(repository: Path, tmp_path: Path) -> Path:
 def test_a_moved_update_checkout_recovers_its_staged_state(
     repository: Path, update_checkout: Path, locked: bool
 ) -> None:
+    import update_checkout as checkout_state
+
     moved = update_checkout.with_name("moved checkout")
     note = update_checkout / "notes.txt"
     note.write_text("Staged version\n")
@@ -336,6 +302,8 @@ def test_update_cleanup_keeps_staged_work_in_two_moved_checkouts(
 def test_update_recovery_preserves_intent_to_add_and_staged_edits(
     update_checkout: Path,
 ) -> None:
+    import update_checkout as checkout_state
+
     name = "new [file].txt"
     (update_checkout / name).write_text("Save this text\n")
     git(update_checkout, "--literal-pathspecs", "add", "-N", "--", name)
@@ -356,6 +324,8 @@ def test_update_recovery_preserves_intent_to_add_and_staged_edits(
 def test_a_deleted_update_checkout_has_a_targeted_removal_step(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     other = update_checkout.with_name("other checkout")
     git(repository, "worktree", "add", "-qb", "project", str(other))
     other.rename(other.with_name("moved project"))
@@ -376,6 +346,8 @@ def test_a_deleted_update_checkout_has_a_targeted_removal_step(
 def test_a_stale_update_registration_cannot_select_the_enclosing_checkout(
     repository: Path,
 ) -> None:
+    import update_checkout as checkout_state
+
     holder = repository / "update checkout"
     git(
         repository,
@@ -399,6 +371,8 @@ def test_a_stale_update_registration_cannot_select_the_enclosing_checkout(
 def test_a_prepared_update_keeps_an_ignored_file_in_its_checkout(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     holder = update_checkout
     start = git(holder, "rev-parse", "HEAD")
     name = "local-settings.json"
@@ -420,6 +394,8 @@ def test_a_prepared_update_keeps_an_ignored_file_in_its_checkout(
 def test_a_failed_post_checkout_still_leaves_the_update_attached(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     holder = update_checkout
     start = git(holder, "rev-parse", "HEAD")
     (repository / "updated.txt").write_text("new release\n")
@@ -441,6 +417,8 @@ def test_a_failed_post_checkout_still_leaves_the_update_attached(
 def test_update_does_not_report_ready_after_a_successful_hook_leaves_edits(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     start = git(update_checkout, "rev-parse", "HEAD")
     note = "release.txt"
     (repository / note).write_text("Release file\n")
@@ -466,6 +444,8 @@ def test_update_does_not_report_ready_after_a_successful_hook_leaves_edits(
 def test_a_failed_hook_with_edits_leaves_the_update_available_for_retry(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     start = git(update_checkout, "rev-parse", "HEAD")
     (repository / "updated.txt").write_text("Prepared update\n")
     candidate = commit(repository, "Prepare the release")
@@ -494,6 +474,8 @@ def test_a_failed_hook_with_edits_leaves_the_update_available_for_retry(
 def test_the_failed_hook_recovery_command_saves_an_overlapping_edit(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     start = git(update_checkout, "rev-parse", "HEAD")
     (repository / "updated.txt").write_text("Prepared update\n")
     candidate = commit(repository, "Prepare the release")
@@ -554,6 +536,8 @@ def test_unfinished_update_commits_are_checked_before_the_release_query(
 def test_linked_project_work_is_rejected_before_querying_the_release(
     repository: Path, update_checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import update_checkout as checkout_state
+
     tip = git(repository, "rev-parse", "HEAD")
     (update_checkout / "project.txt").write_text("Project fix\n")
     commit(update_checkout, "Project fix")
@@ -622,6 +606,8 @@ def test_an_already_current_update_needs_no_local_preparation_record(
 def test_a_generated_update_in_the_primary_checkout_only_needs_a_branch_switch(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import update_checkout as checkout_state
+
     tip = git(repository, "rev-parse", "HEAD")
     git(repository, "switch", "-qc", update_runner.UPDATE_BRANCH)
     marker = repository / update_runner.SOURCE_FILE
@@ -642,6 +628,8 @@ def test_a_generated_update_in_the_primary_checkout_only_needs_a_branch_switch(
 def test_updating_from_the_target_checkout_names_the_main_checkout(
     repository: Path, update_checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import update_checkout as checkout_state
+
     tip = git(repository, "rev-parse", "HEAD")
 
     def newer_release_available(_root: Path, _tip: str) -> bool:
@@ -707,6 +695,8 @@ def test_a_squash_merged_update_checks_its_tree_once(
 def test_a_branch_selected_during_preflight_stays_attached(
     repository: Path, update_checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import update_checkout as checkout_state
+
     start = git(update_checkout, "rev-parse", "HEAD")
     (repository / "next.txt").write_text("Next release\n")
     candidate = commit(repository, "Prepare the next release")
@@ -731,6 +721,8 @@ def test_a_branch_selected_during_preflight_stays_attached(
 def test_a_branch_selected_during_update_placement_stays_attached(
     repository: Path, update_checkout: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    import update_checkout as checkout_state
+
     start = git(update_checkout, "rev-parse", "HEAD")
     (repository / "next.txt").write_text("Next release\n")
     candidate = commit(repository, "Prepare the next release")
@@ -780,6 +772,8 @@ def test_a_branch_selected_during_update_placement_stays_attached(
 def test_a_conflicted_update_checkout_names_the_resolution_step(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     (repository / "settings.txt").write_text("base version\n")
     commit(repository, "Change the base setting")
     (update_checkout / "settings.txt").write_text("update version\n")
@@ -808,6 +802,8 @@ def test_a_conflicted_update_checkout_names_the_resolution_step(
 def test_the_update_reattachment_command_protects_ignored_files(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     ignored = update_checkout / "local.txt"
     ignored.write_text("Tracked on the update branch\n")
     commit(update_checkout, "Track local file in the update")
@@ -838,6 +834,8 @@ def local_update_work(root: Path, base: str) -> bool:
 def test_an_amended_update_keeps_work_the_base_does_not_hold(
     repository: Path, update_checkout: Path, published: bool
 ) -> None:
+    import update_checkout as checkout_state
+
     branch = update_runner.UPDATE_BRANCH
     base = git(repository, "rev-parse", "HEAD")
     git(update_checkout, "switch", "-q", "--detach")
@@ -874,6 +872,8 @@ def test_an_amended_update_keeps_work_the_base_does_not_hold(
 def test_a_manually_rebased_update_requires_preservation(
     repository: Path, update_checkout: Path
 ) -> None:
+    import update_checkout as checkout_state
+
     rules = (
         "Old managed instruction\n"
         + "\nOther project rules\n" * 4
@@ -902,6 +902,8 @@ def test_a_manually_rebased_update_requires_preservation(
 def test_a_prepared_tip_proves_only_the_commit_the_updater_wrote(
     repository: Path,
 ) -> None:
+    import update_checkout as checkout_state
+
     base = git(repository, "rev-parse", "HEAD")
     original = git(repository, "branch", "--show-current")
     branch = update_runner.UPDATE_BRANCH
