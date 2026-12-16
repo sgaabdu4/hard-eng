@@ -5,19 +5,15 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from challenge_tree import JoinComparison, MergePatch, MergeTree
+
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
-
-
-class MergeTree(NamedTuple):
-    tree: str
-    conflicted: bool = False
-    paths: tuple[str, ...] = ()
 
 
 class Pull(Protocol):
@@ -299,28 +295,11 @@ def diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
 
 
-class MergePatch(NamedTuple):
-    merge: str
-    path: str
-    text: str
-
-    @property
-    def conflicted(self) -> bool:
-        return any(
-            line.startswith("remerge CONFLICT") for line in self.text.splitlines()
-        )
-
-
-class JoinComparison(NamedTuple):
-    tree: str
-    tip: str
-    conflicts: tuple[str, ...] = ()
-    ignored: tuple[str, ...] = ()
-
-
 def merge_patches(
     root: Path, head: str, inherited: tuple[str, ...]
-) -> list[MergePatch]:
+) -> "list[MergePatch]":
+    from challenge_tree import MergePatch
+
     merges = join_merges(root, head, *inherited)
     if merges is None:
         raise ValueError("Git could not list the join's merges for review.")
@@ -334,7 +313,7 @@ def merge_patches(
 
 
 def _renamed_conflicts(
-    root: Path, head: str, disputed: set[str], patches: list[MergePatch]
+    root: Path, head: str, disputed: set[str], patches: "list[MergePatch]"
 ) -> set[str]:
     if not disputed:
         return set()
@@ -371,9 +350,11 @@ def _renamed_conflicts(
 
 def join_review_scope(
     root: Path, head: str, point: str | None
-) -> JoinComparison | None:
+) -> "JoinComparison | None":
     if point is None or (tip := join_tip(root, head, point)) is None:
         return None
+    from challenge_tree import JoinComparison
+
     patches = merge_patches(root, head, (point, tip))
     if not patches:
         return JoinComparison(head, tip)
@@ -390,7 +371,7 @@ def join_review_scope(
     )
 
 
-def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
+def _merge_tree(root: Path, parents: "Sequence[str]") -> "MergeTree | None":
     joined = subprocess.run(
         [
             "git",
@@ -412,6 +393,8 @@ def _merge_tree(root: Path, parents: "Sequence[str]") -> MergeTree | None:
         )
     tree, *paths = joined.stdout.rstrip("\0").split("\0")
     if tree and joined.returncode in (0, 1):
+        from challenge_tree import MergeTree
+
         return MergeTree(tree, joined.returncode == 1, tuple(paths))
     return None
 

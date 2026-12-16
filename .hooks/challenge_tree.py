@@ -4,6 +4,7 @@ import json
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from challenge import store
 from ship_record import tree_of
@@ -12,6 +13,31 @@ EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
 JOIN_CONFLICT = JOIN_COVER + "conflict:"
 CHUNK = 2000
+
+
+class MergeTree(NamedTuple):
+    tree: str
+    conflicted: bool = False
+    paths: tuple[str, ...] = ()
+
+
+class MergePatch(NamedTuple):
+    merge: str
+    path: str
+    text: str
+
+    @property
+    def conflicted(self) -> bool:
+        return any(
+            line.startswith("remerge CONFLICT") for line in self.text.splitlines()
+        )
+
+
+class JoinComparison(NamedTuple):
+    tree: str
+    tip: str
+    conflicts: tuple[str, ...] = ()
+    ignored: tuple[str, ...] = ()
 
 
 def trees_of(root: Path, commits: Iterable[str]) -> dict[str, str]:

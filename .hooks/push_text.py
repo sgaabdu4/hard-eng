@@ -283,6 +283,16 @@ def _may_join(history: list[str], root: Path, revision: str) -> bool:
         if line.startswith("<")
     ):
         return False
+    if (
+        "GITHUB_EVENT_PATH" not in os.environ
+        and "CI_DEFAULT_BRANCH" not in os.environ
+        and any(
+            "refs/remotes/origin/HEAD" in line.partition("\0")[2].split(", ")
+            for line in history
+            if not line.startswith("<")
+        )
+    ):
+        return False
     from forge import release_branch
 
     default = f"refs/remotes/origin/{release_branch(root)}"
