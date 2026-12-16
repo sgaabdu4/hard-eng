@@ -635,13 +635,12 @@ def fill_note(
     )
     command = fill_prefix(directory, environment, tools=True)
     if poetry_venv:
-        setup = "sync" if (directory / "poetry.lock").is_file() else "env use python"
         launcher = (
             f"uvx {option}{shlex.quote(tool)}"
             if tool and tool.partition("@")[0] == "poetry"
             else "poetry"
         )
-        return f"To prepare the Poetry virtualenv, run outside the sandbox:\n  {command}{launcher} {setup}"
+        return f"To prepare the Poetry virtualenv, run outside the sandbox:\n  {command}{launcher} sync"
     if tool:
         return (
             f"To fill the tool cache, run outside the sandbox:\n"
