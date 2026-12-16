@@ -345,18 +345,14 @@ def _uv_from_mise() -> bool:
 
 
 def _group_executables(root: Path, groups: list[Group]) -> tuple[set[str], set[str]]:
-    commands = [
-        uvx_scanner(
-            package_script_invocation(
-                managed_scanner_command(
-                    gate["command"], directory := root / group["path"]
-                ),
-                directory,
-            )[0]
-        )
-        for group in groups
-        for gate in group["checks"]
-    ]
+    commands = []
+    for group in groups:
+        directory = root / group["path"]
+        for gate in group["checks"]:
+            command = managed_scanner_command(gate["command"], directory)
+            commands.append(
+                uvx_scanner(package_script_invocation(command, directory)[0])
+            )
     first = {command[0] for command in commands}
     executables = set(first)
     if executables & UVX_TOOLS:
@@ -398,13 +394,12 @@ def provision_tools(
         provision_batch(selected, timeout, offline=offline)
     elif selected:
         provision_batch(selected, timeout)
-    if quick and (names := sorted(first & UVX_TOOLS)):
-        if targets is not None:
-            from sandbox_uv_cache import warm_gate_tools
+    if targets is not None:
+        from sandbox_uv_cache import warm_gate_tools
 
-            warm_gate_tools(targets, timeout)
-        else:
-            warm_scanner_cache(names, timeout)
+        warm_gate_tools(targets, timeout)
+    elif quick and (names := sorted(first & UVX_TOOLS)):
+        warm_scanner_cache(names, timeout)
 
 
 def warm_scanner_cache(names: list[str], timeout: float) -> None:
@@ -445,15 +440,10 @@ def warm_tool_version(
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.touch()
         return
-    if directory is not None:
-        from sandbox_uv_cache import tool_fill_note
-
-        raise ValueError(tool_fill_note(directory, environment, tool))
     raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
 
 def persistent_tool_folder() -> Path:
-    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
     if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
         return Path(custom)
     if runner_temp := os.environ.get("RUNNER_TEMP"):

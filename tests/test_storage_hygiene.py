@@ -141,7 +141,8 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     offline_before = os.environ.get("UV_OFFLINE")
     scanner = _configure_scanner_cache(tmp_path, monkeypatch)
     workspace = tmp_path / "project"
-    normal = tmp_path / "normal-cache"
+    normal = tmp_path / "normal-cache" / "uv"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(normal.parent))
     artifact, git_head = _populate_package_cache(normal)
     for name in ("CODEX_SANDBOX_NETWORK_DISABLED", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
         monkeypatch.delenv(name, raising=False)
@@ -151,8 +152,10 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         monkeypatch.setenv(key, value)
     launched: list[str] = []
 
-    def cache_dir(_command: list[str], **_options: object) -> str:
-        return str(normal)
+    def cache_dir(
+        _command: list[str], *, env: dict[str, str], **_options: object
+    ) -> str:
+        return str(Path(env["XDG_CACHE_HOME"]) / "uv")
 
     def can_write(_path: Path) -> bool:
         return writable
@@ -252,6 +255,23 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     monkeypatch.setenv("CI", "true")
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
     assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
+
+
+def test_sandbox_gate_uses_the_uv_user_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_tool_environment import sandbox_gate_cache
+
+    config_dir = tmp_path / "config" / "uv"
+    config_dir.mkdir(parents=True)
+    (config_dir / "uv.toml").write_text(f'cache-dir = "{tmp_path / "warm"}"\n')
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir.parent))
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    env = tool_setup.command_uv_env(["uv", "run"], directory=tmp_path)
+    result = subprocess.check_output(
+        ["uv", "cache", "dir"], cwd=tmp_path, env=env, text=True
+    )
+    assert Path(result.strip()) == tmp_path / "warm"
 
 
 def test_cache_writability_checks_file_creation(

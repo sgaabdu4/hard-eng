@@ -853,8 +853,15 @@ def _python_command(
     raw_setup, raw_pos = pytest_split_args(tokens[idx + 1 :], eff_cwd)
     setup, override_opts = _extract_override_addopts(raw_setup, eff_cwd)
     if SANDBOX_UV_TOOLS in env:
-        from sandbox_uv_cache import cache_environment
+        from sandbox_uv_cache import cache_environment, replay_cache_options
 
+        prefix = replay_cache_options(
+            prefix,
+            live_cwd,
+            env,
+            {**test_env(), **live_env},
+            shell_cache=keep_shell and "UV_CACHE_DIR" in live_env,
+        )
         env = cache_environment(
             prefix, exec_cwd, env, replay=(root.resolve(), tree.resolve())
         )
