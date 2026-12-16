@@ -793,7 +793,7 @@ def test_push_copies_and_tools_stay_out_of_a_hidden_temporary_folder(
     for directory in (hidden, visible):
         directory.mkdir(parents=True)
     monkeypatch.setattr(tool_setup.tempfile, "gettempdir", lambda: str(hidden))
-    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    monkeypatch.setattr("project_files.VISIBLE_TEMP", visible)
     monkeypatch.setattr(tool_setup, "HELD", [])
     for name in ("RUNNER_TEMP", "BUN_INSTALL_CACHE_DIR", *ISOLATED_TOOL_ENV):
         monkeypatch.delenv(name, raising=False)
