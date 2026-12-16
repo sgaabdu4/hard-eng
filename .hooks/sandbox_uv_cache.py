@@ -406,7 +406,8 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
     ]
     if subcommand == "sync":
         return shlex.join(["uv", "sync", *options, "--no-offline"])
-    options = normalize_uv_short_values(options)
+    if options:
+        options = normalize_uv_short_values(options)
     with_packages = subcommand == "run" and any(
         word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
         or word.startswith("-w")
