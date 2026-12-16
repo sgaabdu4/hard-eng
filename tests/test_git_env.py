@@ -73,7 +73,9 @@ def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
     assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}
 
 
-def capture_codex_yaml_bootstrap(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+def capture_yaml_bootstrap(
+    monkeypatch: pytest.MonkeyPatch, *, prefix_length: int | None = None
+) -> list[list[str]]:
     events: list[list[str]] = []
 
     def no_yaml(_name: str) -> None:
@@ -81,16 +83,20 @@ def capture_codex_yaml_bootstrap(monkeypatch: pytest.MonkeyPatch) -> list[list[s
 
     def restart(program: str, arguments: list[str]) -> None:
         assert program == "uv"
-        events.append(arguments[:3])
+        events.append(arguments[:prefix_length])
 
+    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
+    monkeypatch.setattr(os, "execvp", restart)
+    return events
+
+
+def capture_codex_yaml_bootstrap(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setenv("HARD_ENG_RESTARTED", "")
-    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
-    monkeypatch.setattr(os, "execvp", restart)
-    return events
+    return capture_yaml_bootstrap(monkeypatch, prefix_length=3)
 
 
 def test_commit_secrets_bootstraps_python_in_codex(

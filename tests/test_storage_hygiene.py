@@ -1,7 +1,6 @@
 """Tests for O(1) shared tool storage, daily uvx cutoff, Dart cache isolation and tidy cache pruning."""
 
 import fcntl
-import importlib.util
 import json
 import os
 import shutil
@@ -10,8 +9,10 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import browser_engine
 import gitleaks_scan
@@ -26,7 +27,6 @@ import stale_updates
 import tidy_guards
 import tool_setup
 from conftest import OLD, commit, git, init
-from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS
 from test_tidy import age, age_folders, linked, tidy
 from tool_setup import TOOL_VERSIONS
 
@@ -135,51 +135,53 @@ def test_check_selects_a_writable_uv_cache_for_codex(
     network_disabled: bool,
     uses_shared_cache: bool,
 ) -> None:
-    from sandbox_uv_cache import prepare_sandbox_uv_cache, start_check
+    import gate_runner
+    from test_git_env import capture_yaml_bootstrap
 
     monkeypatch.setattr(os, "environ", os.environ.copy())
     offline_before = os.environ.get("UV_OFFLINE")
     scanner = _configure_scanner_cache(tmp_path, monkeypatch)
-    workspace = tmp_path / "project"
-    normal = tmp_path / "normal-cache" / "uv"
+    workspace, normal = tmp_path / "project", tmp_path / "normal-cache/uv"
     monkeypatch.setenv("XDG_CACHE_HOME", str(normal.parent))
     artifact, git_head = _populate_package_cache(normal)
-    for name in ("CODEX_SANDBOX_NETWORK_DISABLED", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+    for name in (
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+        "HARD_ENG_SANDBOX_UV_CACHE",
+        "HARD_ENG_SANDBOX_UV_TOOLS",
+    ):
         monkeypatch.delenv(name, raising=False)
     if network_disabled:
         monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
-    launched: list[str] = []
 
     def cache_dir(
         _command: list[str], *, env: dict[str, str], **_options: object
     ) -> str:
         return str(Path(env["XDG_CACHE_HOME"]) / "uv")
 
-    def can_write(_path: Path) -> bool:
-        return writable
-
-    def missing_yaml(_name: str) -> None:
-        return None
-
-    def record_bootstrap(_program: str, command: list[str]) -> None:
-        launched.extend(command)
+    def open_cache(*, dir: Path) -> nullcontext[None]:
+        assert dir == normal
+        if not writable:
+            raise PermissionError("sandbox denied cache writes")
+        return nullcontext()
 
     monkeypatch.setattr(subprocess, "check_output", cache_dir)
-    monkeypatch.setattr("sandbox_uv_cache.writable_parent", can_write)
-    monkeypatch.setattr(importlib.util, "find_spec", missing_yaml)
-    monkeypatch.setattr(os, "execvp", record_bootstrap)
+    monkeypatch.setattr(tempfile, "TemporaryFile", open_cache)
+    starts = capture_yaml_bootstrap(monkeypatch)
+    monkeypatch.setattr(gate_runner, "ROOT", workspace)
+    monkeypatch.setattr(gate_runner, "check", Mock(return_value=0))
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
 
-    if network_disabled:
-        start_check(workspace)
-    else:
-        tool_setup.ensure_python_runtime()
-
+    assert gate_runner.main() == 0
+    [launched] = starts
+    assert not uses_shared_cache or "--cache-dir" in launched
     assert ("--offline" in launched) == (network_disabled and "CI" not in settings)
     assert os.environ.get("UV_OFFLINE") == offline_before
     assert os.environ.get("UV_CACHE_DIR") == settings.get("UV_CACHE_DIR")
     if uses_shared_cache:
+        from sandbox_uv_cache import prepare_sandbox_uv_cache
+
         cache = Path(launched[launched.index("--cache-dir") + 1])
         assert launched[launched.index("--link-mode") + 1] == "copy"
         assert cache.parent == workspace / ".hard-eng" / "sandbox-uv-cache"
@@ -188,9 +190,8 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         assert not (cache / git_head.relative_to(normal)).exists()
         prepare_sandbox_uv_cache(workspace, bootstrap=False)
         gate_env = tool_setup.command_uv_env(["uv", "run"], directory=workspace)
-        assert gate_env is not None
-        gate_cache = Path(gate_env["UV_CACHE_DIR"])
-        assert gate_cache == cache.with_name("uv")
+        gate_cache = cache.with_name("uv")
+        assert gate_env and gate_env["UV_CACHE_DIR"] == str(gate_cache)
         assert not gate_cache.exists()
         assert tool_setup.scanner_uv_env()["UV_CACHE_DIR"] == scanner
         second = tmp_path / "second-project"
@@ -199,12 +200,14 @@ def test_check_selects_a_writable_uv_cache_for_codex(
         assert Path(options[-1]).is_relative_to(second)
         assert not {"UV_CACHE_DIR", "UV_TOOL_DIR"} & os.environ.keys()
     else:
-        assert SANDBOX_UV_CACHE not in os.environ
+        assert not (workspace / ".hard-eng" / "sandbox-uv-cache").exists()
 
 
 def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from project_files import SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS
+
     expected = _configure_scanner_cache(tmp_path, monkeypatch)
     assert tool_setup.scanner_uv_env({})["UV_CACHE_DIR"] == expected
 
