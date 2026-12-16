@@ -314,6 +314,7 @@ def drag_faults(log: Log) -> list[str]:
 def drag(root: Path, argv: list[str]) -> int:
     """Drag one item of the open page to another with real mouse steps, and judge every frame of it."""
     from browser import ensure_tool, limit_sessions, output_folder, require, run_tool
+    from browser_notes import note_navigation
 
     parser = argparse.ArgumentParser(prog="hard-eng.py browser drag")
     parser.add_argument("--session", required=True)
@@ -339,6 +340,7 @@ def drag(root: Path, argv: list[str]) -> int:
             "moves the list; drag between items in the middle of the screen"
         )
     start = [str(round(value)) for value in reply["from"]]
+    note_navigation(folder, session, "drag")
     step("mouse", "move", *start)
     step("mouse", "down")
     for x, y in path(reply["from"], reply["to"]):

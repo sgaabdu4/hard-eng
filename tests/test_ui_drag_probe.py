@@ -297,8 +297,11 @@ list.addEventListener("dragend", () => held.animate([{ opacity: 0.4 }, { opacity
 def run_drag(
     tmp_path: Path, site: str, browser: ModuleType, body: str, *extra: str
 ) -> tuple[int, list[str], str]:
+    from browser_notes import session_position
+
     page(tmp_path, "drag.html", body)
     name = session()
+    record = tmp_path / ".hard-eng/browser/photos-drag.json"
     plain_step(tmp_path, name, "set", "viewport", "390", "900")
     try:
         plain_step(tmp_path, name, "open", f"{site}/drag.html")
@@ -306,10 +309,11 @@ def run_drag(
             tmp_path,
             ["drag", "--session", name, "--name", "photos", "--item", "#i3", *extra],
         )
+        context = session_position(record.parent, name, float("inf"))[2]
+        assert ("drag" in context) == record.is_file()
         frames = plain_step(tmp_path, name, "eval", "String('__heDrag' in window)")
     finally:
         plain_step(tmp_path, name, "close")
-    record = tmp_path / ".hard-eng/browser/photos-drag.json"
     found = json.loads(record.read_text())["faults"] if record.is_file() else []
     return code, found, frames
 

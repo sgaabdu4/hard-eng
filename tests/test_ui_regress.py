@@ -305,7 +305,9 @@ def test_only_the_approved_mock_set_matches_the_plan_image(
 ) -> None:
     from ui_regress import _mock_set
 
-    approved = tmp_path / ("proposal.png" if case == "renamed-copy" else "mock-390.png")
+    approved = tmp_path / (
+        "proposal.png" if case.startswith("renamed-") else "mock-390.png"
+    )
     approved.write_bytes(b"the approved mobile screen")
     digest = look.sha256(approved.read_bytes())
     mock = MOCK_LINES.replace(".hard-eng/browser/mock-1280.png", approved.name)
@@ -436,6 +438,48 @@ def test_the_base_steps_quote_a_capture_name_with_a_space(
     assert "--name 'account details-base'" in problem(root)
 
 
+def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
+    from ui_regress import _base_steps
+
+    head = {
+        "manual_start": "/saved",
+        "route": "/orders",
+        "width": 1280,
+        "viewport_height": 900,
+    }
+    steps = _base_steps("abc123", "orders", head, positional=True)
+    assert "set a fresh session to 1280 x 900, open /saved" in steps
+    assert "browser measure --session <name> --name orders-base" in steps
+
+
+def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None:
+    from ui_proof import _unchanged_findings_problem
+
+    card = {"rule": "nested-card", "at": "Orders", "element_path": "main > div"}
+    shared = {
+        "route": "/orders",
+        "width": 390,
+        "viewport_height": 900,
+        "findings": [card],
+    }
+    replay = {"url": "http://localhost/orders", "steps": [], "opening": "plain-batch"}
+    before = {**shared, "replay": replay}
+    after = {**shared, "manual_start": "/orders"}
+    problem = _unchanged_findings_problem(before, after, 390)
+    assert (
+        problem and "recapture both revisions using the same opening method" in problem
+    )
+
+
+def test_an_unchanged_pair_without_covers_can_mix_cover_versions() -> None:
+    from ui_proof import _unchanged_findings_problem
+
+    finding = {"rule": "nested-card", "at": "Orders"}
+    before = {"findings": [finding], "measured": {"view": WHOLE}}
+    after = {**before, "measured": {"view": {**WHOLE, "coverRule": 1}}}
+    assert _unchanged_findings_problem(before, after, 390) is None
+
+
 def test_delivered_keeps_the_old_findings_that_ready_excused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -493,6 +537,7 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(
             item["replay"] = {
                 "url": "http://localhost:3000/account",
                 "steps": [["click", "#show"]],
+                "opening": "fresh",
             }
             path.write_text(json.dumps(item))
     for path in folder.glob("b-older-*"):
@@ -589,9 +634,90 @@ def test_a_positional_finding_uses_its_own_base_capture(
         )
         record_path = root / f".hard-eng/browser/{name}-390.json"
         record = json.loads(record_path.read_text())
-        record["replay"] = {"url": f"http://localhost:3000/?tab={start}", "steps": []}
+        record["replay"] = {
+            "url": f"http://localhost:3000/?tab={start}",
+            "steps": [],
+            "opening": "plain-batch",
+        }
         record_path.write_text(json.dumps(record))
     assert old_finder(root, root, lambda: base)(record) is None
+
+
+def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main").strip()
+    card: dict[str, object] = {
+        "rule": "nested-card",
+        "at": "Plans",
+        "element_path": "main > section",
+    }
+    replay: dict[str, object] = {
+        "replay": {
+            "url": "http://localhost/account",
+            "steps": [],
+            "opening": "plain-batch",
+        }
+    }
+    for name, finding, proof in (
+        ("prior-loaded", card, replay),
+        (
+            "orders-base",
+            {**card, "state": "error", "state_route": "/account?view=retry"},
+            replay,
+        ),
+        (
+            "other",
+            {**card, "state": "error", "state_route": "/account?view=offline"},
+            replay,
+        ),
+        (
+            "orders",
+            {
+                **card,
+                "state": "error",
+                "state_route": "/account?view=offline",
+                "at": "Current plans",
+            },
+            replay,
+        ),
+    ):
+        captures(
+            root,
+            name,
+            every(WHOLE),
+            findings=[finding],
+            commit="" if name == "orders" else base,
+        )
+        path = root / f".hard-eng/browser/{name}-390.json"
+        record = {**json.loads(path.read_text()), **proof}
+        path.write_text(json.dumps(record))
+    assert old_finder(root, root, lambda: base)(record) is None
+
+
+@pytest.mark.parametrize(
+    ("start", "opening"),
+    [("archived", "plain-batch"), ("current", None), ("current", "manual")],
+)
+def test_legacy_replay_does_not_prove_a_different_opening(
+    start: str, opening: str | None
+) -> None:
+    from ui_proof import unrecorded
+
+    finding = {"rule": "nested-card", "at": "Orders"}
+    screen = {"route": "/orders", "width": 390}
+    proof: dict[str, object] = {"url": "http://x/orders?tab=current", "steps": []}
+    replay = {**proof, "url": f"http://x/orders?tab={start}"}
+    before = {**screen, "findings": [finding], "replay": replay}
+    new = {**finding, "element_path": "main > section"}
+    current = (
+        {"manual_start": "/orders?tab=current"}
+        if opening == "manual"
+        else {"replay": {**proof, "opening": opening}}
+    )
+    after = {**screen, **current, "findings": [new]}
+    assert unrecorded(after, before) == [new]
 
 
 @pytest.mark.parametrize(
@@ -696,6 +822,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
         "dirty": False,
         "commit": "base",
         "route": "/first",
+        "manual_start": "/first",
         "findings": [finding],
     }
     head: dict[str, object] = {
