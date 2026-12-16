@@ -26,8 +26,9 @@ from challenge import (
     store,
     undotted,
 )
-from challenge_carry import SUBMODULES, _batch_git_blobs
+from challenge_carry import SUBMODULES
 from challenge_tree import MergePatch, inherited_tips, review_tree
+from plan_texts import batch_git_blobs
 from plans import SECTION_HEADING, _is_test, is_plan_path
 from ship_record import diff_sections, join_history, join_merges, merge_patches
 
@@ -604,7 +605,6 @@ def _cited_excerpts(
     limit: int,
     *,
     join: bool,
-    binary_paths: set[str],
 ) -> str:
     if not places or limit <= 200:
         return ""
@@ -612,23 +612,24 @@ def _cited_excerpts(
     for path, number in places:
         by_file.setdefault(path, []).append(number)
     stats = _chosen_diff(root, revision, tuple(by_file), "--numstat") if join else ""
-    binary = binary_paths | {
+    binary = {
         entry.split("\t", 2)[2]
         for entry in stats.split("\0")
         if entry.startswith("-\t-\t")
     }
+    specs = [f"{revision}:{path}" for path in sorted(by_file.keys() - binary)]
     try:
-        blobs = _batch_git_blobs(root, revision, by_file.keys() - binary)
+        blobs = batch_git_blobs(root, specs)
     except subprocess.CalledProcessError:
         return ""
-    blocks = [
-        f"--- {path} (binary file at {revision[:12]}) ---"
-        for path in sorted(by_file.keys() & binary)
-    ]
+    blocks = []
     for path, numbers in by_file.items():
-        if path not in blobs:
+        if (blob := blobs.get(f"{revision}:{path}")) is None:
             continue
-        file_lines = blobs[path].replace("\0", "\\0").splitlines()
+        if not join and b"\0" in blob[:8000]:
+            binary.add(path)
+            continue
+        file_lines = blob.decode(errors="replace").replace("\0", "\\0").splitlines()
         if not file_lines:
             continue
         for low, high in _merged_windows(numbers, len(file_lines)):
@@ -638,6 +639,9 @@ def _cited_excerpts(
             blocks.append(
                 f"--- {path} (lines {low}-{high} at {revision[:12]}) ---\n{excerpt}"
             )
+    blocks[:0] = [
+        f"--- {path} (binary file at {revision[:12]}) ---" for path in sorted(binary)
+    ]
     if not blocks:
         return ""
     note = "\n[excerpts truncated; read full files directly if needed]"
@@ -661,7 +665,6 @@ def closing_bundle(
     cited_files = {path for path, _ in places}
     sections: list[str] = []
     used = 0
-    binary_paths: set[str] = set()
 
     raw = (
         ""
@@ -687,15 +690,6 @@ def closing_bundle(
         used += len(part.encode()) + 2
     if raw.strip():
         _, chunks = diff_sections(raw)
-        binary_paths = {
-            name
-            for name, body in chunks
-            if "\ndeleted file mode " not in body
-            and any(
-                line.startswith("Binary files ") or line == "GIT binary patch"
-                for line in body.splitlines()
-            )
-        }
         kept = [
             body
             for name, body in chunks
@@ -717,7 +711,6 @@ def closing_bundle(
         places,
         min(CLOSING_EXCERPT_BYTES, max(0, budget - used)),
         join=patches is not None,
-        binary_paths=binary_paths,
     ):
         sections.append(excerpt_part)
     return "\n\n".join(sections)

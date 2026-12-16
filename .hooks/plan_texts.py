@@ -8,6 +8,13 @@ from plans import is_plan_path
 
 
 def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
+    return {
+        spec: blob.decode(errors="replace")
+        for spec, blob in batch_git_blobs(root, specs).items()
+    }
+
+
+def batch_git_blobs(root: Path, specs: Sequence[str]) -> dict[str, bytes]:
     if not specs:
         return {}
     out = subprocess.run(
@@ -17,7 +24,7 @@ def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
         capture_output=True,
         check=True,
     ).stdout
-    texts = {}
+    blobs = {}
     pos = 0
     for spec in specs:
         end = out.find(b"\n", pos)
@@ -29,9 +36,9 @@ def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
             continue
         size = int(parts[2])
         if parts[1] == b"blob":
-            texts[spec] = out[pos : pos + size].decode(errors="replace")
+            blobs[spec] = out[pos : pos + size]
         pos += size + 1
-    return texts
+    return blobs
 
 
 def _blob_text(root: Path, revision: str, name: str) -> str | None:
