@@ -310,7 +310,7 @@ def test_biome_config_override_uses_the_exact_key_outside_the_general_patterns()
     assert not config_variable_hits("settings.yml", f"  MY_{key}: kept")
 
 
-def test_the_switch_off_reference_lists_the_biome_config_override() -> None:
+def test_the_switch_off_reference_distinguishes_refused_and_removed_variables() -> None:
     source = Path(__file__).resolve().parents[1]
     reference = source / ".agents/skills/he/references/switch-offs.md"
     listed = next(
@@ -318,7 +318,10 @@ def test_the_switch_off_reference_lists_the_biome_config_override() -> None:
         for line in reference.read_text().splitlines()
         if "`GITLEAKS_CONFIG`" in line
     )
-    assert "`BIOME_CONFIG_PATH`" in listed
+    refused, _, removed = listed.partition("(every gate runs with ")
+    assert "`BIOME_CONFIG_PATH`" in refused
+    assert "`CARGO_HOME`" in refused
+    assert "`XDG_CONFIG_HOME`" in removed.partition(")")[0]
 
 
 def test_biome_migrates_a_config_without_an_editor_schema(
