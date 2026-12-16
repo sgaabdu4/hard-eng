@@ -98,7 +98,7 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
 
 
 @pytest.mark.parametrize(
-    "change", ["replacement", "deletion", "textconv", "mode", "text"]
+    "change", ["replacement", "deletion", "textconv", "mode", "text", "color"]
 )
 def test_ordinary_closing_review_shows_a_changed_image_as_binary(
     branch: Path, change: str
@@ -114,6 +114,8 @@ def test_ordinary_closing_review_shows_a_changed_image_as_binary(
     if change == "textconv":
         (branch / ".git/info/attributes").write_text("image.png diff=preview\n")
         git(branch, "config", "diff.preview.textconv", "true")
+    if change == "color":
+        git(branch, "config", "color.ui", "always")
     if change == "deletion":
         image.unlink()
     elif change == "mode":
@@ -131,6 +133,7 @@ def test_ordinary_closing_review_shows_a_changed_image_as_binary(
     assert ("image.png (binary file" in prompt) is (change not in {"deletion", "text"})
     assert ("1: text wrapper" in prompt) is (change == "text")
     assert "IHDR" not in prompt
+    assert "\x1b[" not in prompt
     assert started(starts, "hash-object") == 0, starts
     assert started(starts, "--numstat") == 0, starts
 
