@@ -24,6 +24,7 @@ from gate_config import (
     Group,
     JsonObject,
     Report,
+    config_groups,
     dart_scan_includes_boundaries,
     repository_files,
 )
@@ -722,12 +723,15 @@ def strict_scanner_flags(package: Group) -> None:
 def drop_unanchored_excludes(config: GateConfig) -> None:
     """Remove the folder-name excludes older templates gave security scans; the gate now skips only installed files."""
     stale = {"--exclude=.agents", "--exclude=.hooks"}
-    for gate in [
-        *config["shared"],
-        *(g for p in config["packages"] for g in p["checks"]),
-    ]:
+    for gate in (g for group in config_groups(config) for g in group["checks"]):
         if gate.get("role") == "security" and stale & set(gate["command"]):
             gate["command"] = [part for part in gate["command"] if part not in stale]
+
+
+def refresh_scanner_gates(config: GateConfig) -> None:
+    drop_unanchored_excludes(config)
+    for group in config_groups(config):
+        strict_scanner_flags(group)
 
 
 FLUTTER_TESTS = [
