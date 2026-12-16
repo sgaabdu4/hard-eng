@@ -309,13 +309,14 @@ def fault_card(label: str) -> str:
 
 
 def test_a_state_finding_on_a_different_route_stays_new(
-    tmp_path: Path, site: str, browser: ModuleType
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import json
 
     from test_browser import session
     from ui_proof import unrecorded
 
+    monkeypatch.setattr(browser, "WIDTHS", (390,))
     css = ".card{border:1px solid #d0d0d0;border-radius:12px;padding:16px}"
     folder = tmp_path / "pages"
     snapshots = []
@@ -382,6 +383,7 @@ def test_a_structural_finding_keeps_the_route_at_measurement(
         assert record["route"] == "/t.html?view=later"
         expected = "/t.html?view=measured"
     else:
+        monkeypatch.setattr(browser, "WIDTHS", (390,))
         body = (
             "<h1>Orders</h1><script>fetch('/data.json').catch(()=>{"
             "history.replaceState(null,'','?view=measured');"
