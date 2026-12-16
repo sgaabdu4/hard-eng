@@ -731,20 +731,6 @@ def shared_tool_folder() -> Path:
     return (Path(runner_temp) if runner_temp else temporary_root()) / "hard-eng-tools"
 
 
-def persistent_tool_folder() -> Path:
-    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
-    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
-        return Path(custom)
-    if runner_temp := os.environ.get("RUNNER_TEMP"):
-        temp = Path(runner_temp).resolve()
-        for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
-            if (val := os.environ.get(key)) and not Path(val).resolve().is_relative_to(
-                temp
-            ):
-                return Path(val) / "hard-eng"
-    return shared_tool_folder()
-
-
 def sized_source(name: str) -> bool:
     if not name.endswith(SIZED_SUFFIXES):
         return False
