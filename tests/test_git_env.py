@@ -127,3 +127,21 @@ def test_commit_secrets_with_yaml_skips_uv_cache_setup(
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
 
     assert gate_runner.main() == 27
+
+
+def test_sandbox_gate_uses_the_uv_user_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_tool_environment import sandbox_gate_cache
+    from tool_setup import command_uv_env
+
+    config_dir = tmp_path / "config" / "uv"
+    config_dir.mkdir(parents=True)
+    (config_dir / "uv.toml").write_text(f'cache-dir = "{tmp_path / "warm"}"\n')
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir.parent))
+    sandbox_gate_cache(tmp_path, monkeypatch)
+    env = command_uv_env(["uv", "run"], directory=tmp_path)
+    result = subprocess.check_output(
+        ["uv", "cache", "dir"], cwd=tmp_path, env=env, text=True
+    )
+    assert Path(result.strip()) == tmp_path / "warm"
