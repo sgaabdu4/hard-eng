@@ -332,8 +332,10 @@ def cache_failure_note(
         )
     ):
         return ""
-    script = uv_inline_script(subcommand, flags, program, directory, environment)
-    project_fill = uv_project_fill(subcommand, flags, script)
+    project_fill = ""
+    if not poetry_venv and (not tool or inner):
+        script = uv_inline_script(subcommand, flags, program, directory, environment)
+        project_fill = uv_project_fill(subcommand, flags, script)
     inner_fill = ""
     if inner and not poetry_venv:
         launcher = shlex.join(word for word in command[:inner] if word != "--offline")
@@ -406,8 +408,7 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
     ]
     if subcommand == "sync":
         return shlex.join(["uv", "sync", *options, "--no-offline"])
-    if options:
-        options = normalize_uv_short_values(options)
+    options = normalize_uv_short_values(options)
     with_packages = subcommand == "run" and any(
         word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
         or word.startswith("-w")
