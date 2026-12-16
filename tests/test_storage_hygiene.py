@@ -356,13 +356,13 @@ def test_sweep_temporary_removes_stale_seal_folders(
     assert fresh_owned.exists()
 
 
-def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
+def push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
     copy = folder / name
     git(root, "worktree", "add", "-q", "--detach", str(copy / "project"), revision)
     return copy
 
 
-def _push_project(tmp_path: Path, scratch: Path) -> tuple[Path, str, Path]:
+def push_project(tmp_path: Path, scratch: Path) -> tuple[Path, str, Path]:
     root = tmp_path / "project"
     init(root)
     (root / "README.md").write_text("x\n")
@@ -373,7 +373,7 @@ def _push_project(tmp_path: Path, scratch: Path) -> tuple[Path, str, Path]:
 def test_new_push_copy_removes_copies_whose_owner_process_ended(
     tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, own_temporary)
+    root, revision, scratch = push_project(tmp_path, own_temporary)
     folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
     locker = (
@@ -381,7 +381,7 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
         "fcntl.flock(lock,fcntl.LOCK_EX);print('held',flush=True);"
         "sys.stdin.readline()"
     )
-    ended = _push_copy(root, folder, "hard-eng-push-ended001", revision)
+    ended = push_copy(root, folder, "hard-eng-push-ended001", revision)
     owner = subprocess.Popen(
         [sys.executable, "-I", "-c", locker, str(ended / "owner.lock")],
         stdin=subprocess.PIPE,
@@ -389,10 +389,10 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
         text=True,
     )
     assert owner.stdout is not None and owner.stdout.readline() == "held\n"
-    live = _push_copy(root, folder, "hard-eng-push-live00001", revision)
+    live = push_copy(root, folder, "hard-eng-push-live00001", revision)
     with (live / "owner.lock").open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        starting = _push_copy(root, folder, "hard-eng-push-start0001", revision)
+        starting = push_copy(root, folder, "hard-eng-push-start0001", revision)
         owner.communicate("\n")
         with ship_actions.snapshot(root, revision, os.environ.copy(), False):
             assert not ended.exists()
@@ -401,32 +401,6 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
     assert "hard-eng-push-ended001" not in listing
     assert "hard-eng-push-live00001" in listing
     assert "hard-eng-push-start0001" in listing
-
-
-def test_push_copy_cleanup_preserves_a_moved_update_index(
-    tmp_path: Path, own_temporary: Path
-) -> None:
-    root, revision, scratch = _push_project(tmp_path, own_temporary)
-    folder = tidy_guards.push_copies(scratch)
-    copy = _push_copy(root, folder, "hard-eng-push-ended001", revision)
-    (copy / "owner.lock").touch()
-    update = tmp_path / "update"
-    git(root, "worktree", "add", "-qb", "hard-eng/update", str(update), revision)
-    (update / "notes.txt").write_text("Staged version\n")
-    git(update, "add", "notes.txt")
-    (update / "notes.txt").write_text("Unstaged version\n")
-    moved = update.with_name("moved update")
-    update.rename(moved)
-
-    tidy_guards.copies_folder(root, os.environ.copy())
-
-    assert not copy.exists()
-    listed = git(root, "worktree", "list", "--porcelain")
-    assert "hard-eng-push-ended001" not in listed
-    assert "branch refs/heads/hard-eng/update" in listed
-    git(root, "worktree", "repair", str(moved))
-    assert git(moved, "show", ":notes.txt") == "Staged version"
-    assert (moved / "notes.txt").read_text() == "Unstaged version\n"
 
 
 def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
@@ -854,11 +828,11 @@ def test_persistent_tool_folder_precedence_and_consumers(
 def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
     tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, own_temporary)
+    root, revision, scratch = push_project(tmp_path, own_temporary)
     folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
-    live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
-    legacy = _push_copy(root, folder, "hard-eng-push-legacy01", revision)
+    live = push_copy(root, folder, "hard-eng-push-livelock", revision)
+    legacy = push_copy(root, folder, "hard-eng-push-legacy01", revision)
     for copy in (live, legacy):
         os.utime(copy, (OLD, OLD))
     with (live / "owner.lock").open("w") as held:
@@ -877,7 +851,7 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
 def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account(
     tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, own_temporary)
+    root, revision, scratch = push_project(tmp_path, own_temporary)
     other = scratch / "hard-eng-pushes"
     other.mkdir()
     other.chmod(0o555)
