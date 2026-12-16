@@ -283,7 +283,10 @@ def deno_manifest_specs(
 
 
 def deno_freshness_step_text(
-    directory: Path, command: list[str], stale: list[tuple[str, str, str]]
+    directory: Path,
+    command: list[str],
+    stale: list[tuple[str, str, str]],
+    on_base: bool,
 ) -> str:
     """Return an accurate repair instruction covering manifest, external import-map, and inline Deno dependencies."""
     from deno_setup import (
@@ -292,6 +295,7 @@ def deno_freshness_step_text(
         deno_update_filters,
         inline_external_files,
     )
+    from dependency_bump import repair_step
 
     names_list = list(dict.fromkeys(name for name, _, _ in stale))
     inline_pkgs = {pkg for pkg, _ in deno_inline_specs(directory)}
@@ -326,7 +330,7 @@ def deno_freshness_step_text(
     if not parts:
         parts.append(f"Run `deno update {recursive}--latest --min-dep-age=P2D`")
     joined_steps = "; and ".join(parts)
-    return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
+    return repair_step(f"{joined_steps[0].upper()}{joined_steps[1:]}", on_base)
 
 
 IGNORED_FN_DIRS = frozenset(

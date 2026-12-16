@@ -922,6 +922,7 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
         dn_map,
         ["deno", "outdated", "--latest"],
         [("jsr:@std/assert", "1.0.0", "1.0.19"), ("npm:zod", "3.20.0", "3.24.0")],
+        True,
     )
     assert "external import map" in step and "jsr:@std/assert" in step
 

@@ -144,7 +144,9 @@ def floor(item: Declared, floors: dict[str, str], name: str, current: str) -> st
     return item.lower if newer(item.lower, locked) else locked
 
 
-def poetry_steps(directory: Path, stale: list[Stale]) -> str:
+def poetry_steps(directory: Path, stale: list[Stale], on_base: bool) -> str:
+    from dependency_bump import repair_step
+
     declared = declarations(directory)
     floors = lock_floors(directory)
     lines: dict[tuple[str, ...], list[str]] = {}
@@ -163,9 +165,9 @@ def poetry_steps(directory: Path, stale: list[Stale]) -> str:
         " ".join([STEP, *map(shlex.quote, options), *map(shlex.quote, entries)])
         for options, entries in lines.items()
     ]
-    parts = [
-        f"Run `{'`, then `'.join(commands)}` in a separate PR first (baseline repair)."
-    ] * bool(commands)
+    parts = [repair_step(f"Run `{'`, then `'.join(commands)}`", on_base)] * bool(
+        commands
+    )
     if legacy:
         parts.append(
             "Move the entries of [tool.poetry.dev-dependencies] to [tool.poetry.group.dev.dependencies] "

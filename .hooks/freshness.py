@@ -37,16 +37,27 @@ _IN_FLIGHT: dict[str, threading.Event] = {}
 CLI_TOKEN: list[str] = []
 
 
-def judged_moment() -> datetime | None:
+def judged_base() -> tuple[Path, str] | None:
+    """The check root and the merge base of HEAD with the check's base; None when the check names no base."""
     root, base = keep("references", ("freshness base",), lambda: (Path(), ""))
     if not base:
         return None
+    found = keep(
+        "references", ("freshness merge base", base), lambda: merge_base(root, base)
+    )
+    return (root, found) if found else None
+
+
+def judged_moment() -> datetime | None:
+    named = judged_base()
+    if named is None:
+        return None
     return keep(
-        "references", ("freshness moment", base), lambda: base_moment(root, base)
+        "references", ("freshness moment", named[1]), lambda: base_moment(*named)
     )
 
 
-def base_moment(root: Path, base: str) -> datetime | None:
+def merge_base(root: Path, base: str) -> str | None:
     found = subprocess.run(
         ["git", "merge-base", "--end-of-options", "HEAD", base],
         cwd=root,
@@ -54,10 +65,12 @@ def base_moment(root: Path, base: str) -> datetime | None:
         text=True,
         check=False,
     )
-    if found.returncode:
-        return None
+    return None if found.returncode else found.stdout.strip()
+
+
+def base_moment(root: Path, commit: str) -> datetime | None:
     stamp = subprocess.run(
-        ["git", "log", "-1", "--format=%ct", "--end-of-options", found.stdout.strip()],
+        ["git", "log", "-1", "--format=%ct", "--end-of-options", commit],
         cwd=root,
         capture_output=True,
         text=True,
@@ -540,36 +553,109 @@ def validate_gate_holds(gate: Gate) -> None:
     validate_holds(gate["holds"])
 
 
-def failure_text(
-    tool: str, gate: Gate, path: Path, directory: Path, stale: list[Stale]
-) -> str:
-    """Each stale dependency with its target, then the step that repairs them."""
-    if tool == "git":
-        from source_pins import source_failure
+LOCK_FILES = {
+    "bun": "bun.lock",
+    "dart": "pubspec.lock",
+    "deno": "deno.lock",
+    "flutter": "pubspec.lock",
+    "poetry": "poetry.lock",
+    "uv": "uv.lock",
+}
 
-        return source_failure(directory, stale)
+
+def base_pins(tool: str, directory: Path, stale: list[Stale]) -> set[str]:
+    """Names of the stale entries whose pin the merge base already holds; every name when the check names no base or no lock can be read."""
+    every = {name for name, _, _ in stale}
+    named = judged_base()
+    if named is None:
+        return every
+    root, commit = named
+    top, folder = root.resolve(), directory.resolve()
+    if tool == "git":
+        return {
+            path
+            for path, pinned, _ in stale
+            if pinned in base_object(top, commit, (folder / path).relative_to(top))
+        }
+    name = LOCK_FILES.get(tool, "")
+    lock = next(
+        (
+            above / name
+            for above in (folder, *folder.parents)
+            if name and above.is_relative_to(top) and (above / name).is_file()
+        ),
+        None,
+    )
+    if lock is None:
+        return every
+    from dependency_versions import base_blob
+    from lock_lines import holds_pin
+
+    blob = base_blob(top, commit, lock.relative_to(top).as_posix())
+    text = blob.decode(errors="replace") if blob else ""
+    return {entry for entry, current, _ in stale if holds_pin(text, entry, current)}
+
+
+def base_object(root: Path, commit: str, path: Path) -> str:
+    """The merge base's tree line for a path, which names a submodule's commit, then the file's text."""
+    from dependency_versions import base_blob
+
+    listed = subprocess.run(
+        ["git", "ls-tree", "--end-of-options", commit, "--", path.as_posix()],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    blob = base_blob(root, commit, path.as_posix()) or b""
+    return listed.stdout + blob.decode(errors="replace")
+
+
+def repair_text(
+    tool: str, gate: Gate, path: Path, directory: Path, part: tuple[list[Stale], bool]
+) -> str:
+    """The step that repairs these stale dependencies, in this PR or as a baseline repair."""
+    from dependency_bump import repair_step
+
+    stale, on_base = part
     if tool == "deno":
         from deno_setup import deno_freshness_step
 
-        step = deno_freshness_step(directory, gate["command"], stale)
-    else:
-        names = " ".join(dict.fromkeys(name for name, _, _ in stale))
-        recursive = "-r " if "-r" in gate["command"] else ""
-        step = (
-            UPGRADES.get(tool, "")
-            .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
-            .rstrip()
-        )
-        step = f"Run `{step}` in a separate PR first (baseline repair)."
+        return deno_freshness_step(directory, gate["command"], stale, on_base)
     if tool == "uv":
         from uv_freshness import uv_steps
 
-        step = uv_steps(directory, path.read_text(), stale)
+        return uv_steps(directory, path.read_text(), stale, on_base)
     if tool == "poetry":
         from poetry_freshness import poetry_steps
 
-        step = poetry_steps(directory, stale)
-    return "; ".join(f"{n} {c} → {t}" for n, c, t in stale) + f". {step}"
+        return poetry_steps(directory, stale, on_base)
+    names = " ".join(dict.fromkeys(name for name, _, _ in stale))
+    recursive = "-r " if "-r" in gate["command"] else ""
+    step = (
+        UPGRADES.get(tool, "")
+        .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
+        .rstrip()
+    )
+    return repair_step(f"Run `{step}`", on_base)
+
+
+def failure_text(
+    tool: str, gate: Gate, path: Path, directory: Path, stale: list[Stale]
+) -> str:
+    """Each stale dependency with its target, then the steps that repair them: first the pins this branch added or moved, then those the merge base holds."""
+    held = base_pins(tool, directory, stale)
+    parts = [
+        (part, on_base)
+        for on_base in (False, True)
+        if (part := [item for item in stale if (item[0] in held) == on_base])
+    ]
+    if tool == "git":
+        from source_pins import source_failure
+
+        return source_failure(directory, parts)
+    steps = " ".join(repair_text(tool, gate, path, directory, part) for part in parts)
+    return "; ".join(f"{n} {c} → {t}" for n, c, t in stale) + f". {steps}"
 
 
 def outdated(

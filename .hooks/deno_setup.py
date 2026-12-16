@@ -863,12 +863,15 @@ def deno_stale(
 
 
 def deno_freshness_step(
-    directory: Path, command: list[str], stale: list[tuple[str, str, str]]
+    directory: Path,
+    command: list[str],
+    stale: list[tuple[str, str, str]],
+    on_base: bool,
 ) -> str:
     """Return an accurate repair instruction covering manifest, import-map, and inline Deno dependencies."""
     from deno_test_guards import deno_freshness_step_text
 
-    return deno_freshness_step_text(directory, command, stale)
+    return deno_freshness_step_text(directory, command, stale, on_base)
 
 
 def _resolve_map_path(base: Path, spec: str) -> Path | None:
