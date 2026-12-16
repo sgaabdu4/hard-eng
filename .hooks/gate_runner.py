@@ -137,6 +137,9 @@ def prepare_command(
     if not command:
         return []
     command = ignoring_settings(without_fixes(command))
+    bun = gate.get("role") == "freshness" and Path(command[0]).name == "bun"
+    if bun and "--no-cache" not in command:
+        command = [*command, "--no-cache"]
     if command[0] == "biome" and "." in command:
         from debt_update import biome_scope
         from project_setup import javascript_files
