@@ -1,6 +1,5 @@
 """A plain local check of a gate with shards makes the refusals of a shard job."""
 
-import os
 import sys
 import threading
 from argparse import Namespace
