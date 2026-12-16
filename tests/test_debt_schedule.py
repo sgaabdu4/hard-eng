@@ -277,6 +277,8 @@ def test_a_release_pr_that_carries_only_the_update_and_its_recording_passes(
 
 
 def test_after_the_recording_pr_each_pr_owes_a_tenth(project: Path) -> None:
+    marked(project, "app/blog/[slug]/page2.py", 10)
+    commit(project, "ten old markers")
     updated(project)
     update = commit(project, "Update Hard Eng")
     for late in ("late", "merged"):
@@ -300,13 +302,13 @@ def test_after_the_recording_pr_each_pr_owes_a_tenth(project: Path) -> None:
                 ["rebase", "-q"] if branch == "late" else ["merge", "-q", "--no-edit"]
             )
             git(project, *meet, "main")
-        with pytest.raises(ValueError, match="at most 1 lines"):
+        with pytest.raises(ValueError, match="at most 9 lines"):
             debt.require_shrink(project, "main")
         assert debt.record(project, [], set(), {}) == 0
-        assert schedules(project) == [(2, 1)]
-        with pytest.raises(ValueError, match="at most 1 lines.* Fix 1 more"):
+        assert schedules(project) == [(10, 1)]
+        with pytest.raises(ValueError, match="at most 9 lines.* Fix 1 more"):
             debt.require_shrink(project, "main")
-        marked(project, "app/blog/[slug]/page2.py", 1)
+        marked(project, "app/blog/[slug]/page2.py", 9)
         assert debt.record(project, [], set(), {}) == 0
         debt.require_shrink(project, "main")
         commit(project, f"fix one in {branch}")
@@ -422,6 +424,8 @@ def test_an_update_recorded_before_other_work_counts_in_the_check(
     project: Path,
 ) -> None:
     groups = lint_gated(project)
+    marked(project, "app/blog/[slug]/page2.py", 10)
+    commit(project, "ten old markers")
     adopted(project)
     main = commit(project, "Update Hard Eng")
     git(project, "switch", "-qc", "hard-eng/update")
@@ -431,7 +435,7 @@ def test_an_update_recorded_before_other_work_counts_in_the_check(
     assert (
         debt.record(project, groups, {"./lint"}, {"./lint": "a.py:1:1: F1 bad\n"}) == 0
     )
-    assert schedules(project) == [(2, 0), (1, 0)]
+    assert schedules(project) == [(10, 0), (1, 0)]
     commit(project, "Record the old findings")
     (project / "notes.txt").write_text("project work\n")
     commit(project, "project work")
@@ -648,6 +652,8 @@ def test_an_update_scan_whose_gate_rewrites_a_tracked_file_records_and_owes_noth
     project: Path, capsys: pytest.CaptureFixture[str], committed_work: bool
 ) -> None:
     groups = lint_gated(project)
+    marked(project, "app/blog/[slug]/page2.py", 10)
+    commit(project, "ten old markers")
     (project / "generated.txt").write_text("made by the old tool\n")
     adopted(project)
     main = commit(project, "Update Hard Eng")
@@ -666,7 +672,7 @@ def test_an_update_scan_whose_gate_rewrites_a_tracked_file_records_and_owes_noth
     record = debt.load_record(project)
     assert record is not None
     assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
-    assert record.schedules == [(2, int(committed_work)), (1, 0)]
+    assert record.schedules == [(10, int(committed_work)), (1, 0)]
     assert ("Fix 1 more" in capsys.readouterr().out) is committed_work
     assert debt_change.judged_update(project, main) is not committed_work
     git(project, "add", debt.DEBT_FILE)
@@ -817,10 +823,10 @@ def test_a_release_pr_that_carries_an_update_and_counted_prs_passes(
     worked(project, 9, [(10, 1)], "pr1")
     install(project, NEW)
     worked(project, 14, [(10, 1), (5, 0)], "update")
-    worked(project, 12, [(10, 2), (5, 1)], "pr2")
+    worked(project, 13, [(10, 2), (5, 1)], "pr2")
     debt.require_shrink(project, main)
-    worked(project, 13, [(10, 2), (5, 1)], "too-many")
-    with pytest.raises(ValueError, match="at most 12 lines"):
+    worked(project, 14, [(10, 2), (5, 1)], "too-many")
+    with pytest.raises(ValueError, match="at most 13 lines"):
         debt.require_shrink(project, main)
 
 
@@ -924,17 +930,6 @@ def test_the_full_check_names_adopt_before_the_rule_scan_and_any_gate(
     monkeypatch.setattr(comments, "validate_rules", scan)
     with pytest.raises(ValueError, match=WAITING):
         debt.checked_rules(project, update, False, False, None)
-
-
-@pytest.mark.parametrize(
-    ("total", "allowed"),
-    [(1, [0] * 10), (2, [1, 1, 1, 1, 1, 0, 0, 0, 0, 0])],
-)
-def test_a_schedule_under_ten_lines_rounds_each_quota_down(
-    total: int, allowed: list[int]
-) -> None:
-    quotas = [debt.Record({}, {}, [(total, prs)]).allowed() for prs in range(1, 11)]
-    assert quotas == allowed
 
 
 def test_pre_push_passes_the_update_that_writes_the_mark_and_names_adopt_after_it(

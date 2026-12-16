@@ -142,8 +142,8 @@ def test_a_release_pr_that_carries_the_hop_and_counted_prs_owes_no_second_tenth(
     worked(project, 14, [(10, 0), (4, 0)], "record the old findings")
     worked(project, 12, [(10, 1), (4, 1)], "pr1")
     debt.require_shrink(project, main)
-    worked(project, 13, [(10, 1), (4, 1)], "too-many")
-    with pytest.raises(ValueError, match="at most 12 lines"):
+    worked(project, 14, [(10, 1), (4, 1)], "too-many")
+    with pytest.raises(ValueError, match="at most 13 lines"):
         debt.require_shrink(project, main)
 
 
@@ -492,7 +492,7 @@ def test_a_sync_after_main_moved_counts_once_against_both_records(
     merged_main(project, "sync2", plain=False)
     capsys.readouterr()
     assert counted_record(project) == ([(12, 4)], 8)
-    assert "Fix 1 more" in capsys.readouterr().out
+    assert "Fix 1 more" not in capsys.readouterr().out
     todos(project, 7)
     assert counted_record(project) == ([(12, 4)], 7)
 

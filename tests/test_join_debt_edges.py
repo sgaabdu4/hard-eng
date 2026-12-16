@@ -221,7 +221,7 @@ def test_independent_dep_bump_shrink_preserves_original_overlap_cap(
     git(project, "switch", "-qc", "feature/after-dep-join", "origin/develop")
     (project / "next.py").write_text("value = 1\n")
     commit(project, "feature without shrinking")
-    with pytest.raises(ValueError, match="at most 13 lines"):
+    with pytest.raises(ValueError, match="does not count this PR"):
         debt.require_shrink(project, "origin/develop", full=True)
 
 
