@@ -389,6 +389,7 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
+FORMATTED: dict[tuple[str, str, str, tuple[str, ...]], frozenset[str]] = {}
 
 
 def diff_point(root: Path, base: str | None) -> str:
@@ -474,18 +475,28 @@ def local_ui_proof_problem(
     problem = needs_problem(root, base, context)
     if problem is None:
         return None
-    from update_gates import format_only
-
-    head, branch, patterns, changed, visible, candidates = context
-    formatted = format_only(root, diff_point(root, base), visible)
-    if not formatted:
-        return problem
-    shown = [name for name in visible if name not in formatted]
-    if not shown:
+    shown = shown_context(root, base, context)
+    if shown is None:
         return None
-    return needs_problem(
-        root, base, (head, branch, patterns, changed, shown, candidates)
-    )
+    return problem if shown == context else needs_problem(root, base, shown)
+
+
+def shown_context(
+    root: Path, base: str | None, context: VisibleContext
+) -> VisibleContext | None:
+    """The context without the files that only the project's Biome format gate changed; None when no file is left. Call it only when a visible file would make the caller act: it runs the formatter once per head, base commit and file list in a process."""
+    head, branch, patterns, changed, visible, candidates = context
+    point = diff_point(root, base)
+    commit = _git_stdout(root, "rev-parse", "--verify", "--quiet", point + "^{commit}")
+    key = (str(root), head, (commit or point).strip(), tuple(visible))
+    if key not in FORMATTED:
+        from update_gates import format_only
+
+        FORMATTED[key] = frozenset(format_only(root, point, visible))
+    if not FORMATTED[key]:
+        return context
+    shown = [name for name in visible if name not in FORMATTED[key]]
+    return (head, branch, patterns, changed, shown, candidates) if shown else None
 
 
 def validate_local_ui_proof(

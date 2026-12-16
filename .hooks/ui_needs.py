@@ -18,6 +18,7 @@ from local_ui_proof import (
     _unchanged_routes,
     evidence_root,
     local_visible_context,
+    shown_context,
 )
 from ui_plan_owner import (
     plans_reference_problem,
@@ -368,4 +369,5 @@ def needs_problem(root: Path, base: str | None, context: VisibleContext) -> str 
 
 def head_evidence(root: Path) -> UiEvidence | str | None:
     """What the change still needs at HEAD against the base branch, for `look prepare`."""
-    return ui_evidence(root, None, local_visible_context(root, None))
+    context = local_visible_context(root, None)
+    return ui_evidence(root, None, context and shown_context(root, None, context))
