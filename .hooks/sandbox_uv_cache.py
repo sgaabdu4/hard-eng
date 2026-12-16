@@ -1,10 +1,10 @@
 import importlib.util
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -13,16 +13,10 @@ from project_files import (
     SANDBOX_UV_CACHE,
     SANDBOX_UV_FOLDER,
     SANDBOX_UV_TOOLS,
-    workspace_matches,
 )
-from project_setup import workspace_members
 
-UV_SCRIPT_FLAGS = frozenset({"--script", "--gui-script", "-s"})
-UV_MODULE_FLAGS = frozenset({"--module", "-m"})
-UV_PYTHON_POLICY = frozenset(
-    {"--managed-python", "--no-managed-python", "--no-python-downloads"}
-)
 UV_SHORT_VALUES = frozenset({"-C", "-P", "-f", "-i", "-p", "-w"})
+SIMPLE_SHELL_COMMAND = re.compile(r"[\w./@:=+,% \t-]+")
 
 
 def start_check(workspace: Path, *, bootstrap_only: bool = False) -> None:
@@ -122,61 +116,63 @@ def copy_yaml_archives(package: Path, source: Path, cache: Path) -> None:
             pass
 
 
-def project_uv_settings(directory: Path) -> Mapping[str, object] | None:
-    native = directory / "uv.toml"
-    if native.is_file():
-        return tomllib.loads(native.read_text())
-    project = directory / "pyproject.toml"
-    if project.is_file():
-        return tomllib.loads(project.read_text()).get("tool", {}).get("uv")
-    return None
-
-
-def project_cache_setting(directory: Path, workspace: Path) -> str | None:
-    parents = (directory, *directory.parents)
-    if not directory.is_relative_to(workspace):
-        workspace = next(
-            (path for path in parents if (path / ".git").exists()), directory
-        )
-    nearest: Mapping[str, object] | None = None
-    member: Path | None = None
-    for parent in parents:
-        settings = project_uv_settings(parent)
-        if nearest is None:
-            nearest = settings
-        if (
-            member is not None
-            and (parent / "pyproject.toml").is_file()
-            and workspace_matches(
-                member.relative_to(parent).as_posix(),
-                workspace_members(parent, "python"),
-            )
-        ):
-            return cache_setting(settings)
-        if member is None and (parent / "pyproject.toml").is_file():
-            member = parent
-        if parent == workspace:
-            break
-    return cache_setting(nearest)
-
-
-def cache_setting(settings: Mapping[str, object] | None) -> str | None:
-    value = (settings or {}).get("cache-dir")
-    return value if isinstance(value, str) else None
-
-
-def uv_directories(
-    subcommand: str, options: list[str], directory: Path, environment: Mapping[str, str]
-) -> tuple[Path, Path]:
-    if not subcommand:
-        return directory, directory
+def uv_working_directory(
+    options: list[str], directory: Path, environment: Mapping[str, str]
+) -> Path:
     from shards import option_value
 
     change = option_value(options, "--directory") or environment.get("UV_WORKING_DIR")
-    if change:
-        directory = (directory / change).resolve()
-    project = option_value(options, "--project") or environment.get("UV_PROJECT")
-    return directory, (directory / project).resolve() if project else directory
+    return (directory / change).resolve() if change else directory.resolve()
+
+
+def uv_cache_options(command: list[str]) -> list[str]:
+    from shards import option_value
+
+    _, options, _ = uv_arguments(command)
+    selected = ["--no-config"] if "--no-config" in options else []
+    for flag in ("--config-file", "--directory", "--project"):
+        if value := option_value(options, flag):
+            selected.extend((flag, value))
+    return selected
+
+
+def replay_cache_options(
+    prefix: list[str],
+    directory: Path,
+    environment: dict[str, str],
+    live_environment: Mapping[str, str],
+    *,
+    shell_cache: bool = False,
+) -> list[str]:
+    from shards import option_value
+
+    for start, word in enumerate(prefix):
+        if Path(word).name == "uv":
+            break
+    else:
+        return prefix
+    _, options, program = uv_arguments(prefix[start:])
+    cwd = uv_working_directory(options, directory, live_environment)
+    if value := option_value(options, "--cache-dir"):
+        limit = len(prefix) - len(program)
+        index = next(
+            i
+            for i in range(start + 1, limit)
+            if prefix[i].partition("=")[0] == "--cache-dir"
+        )
+        end = index + (1 if "=" in prefix[index] else 2)
+        return [*prefix[:index], f"--cache-dir={cwd / value}", *prefix[end:]]
+    if value := live_environment.get("UV_CACHE_DIR"):
+        if not Path(value).is_absolute():
+            value = str(cwd / value)
+            if shell_cache:
+                return [
+                    *prefix[: start + 1],
+                    f"--cache-dir={value}",
+                    *prefix[start + 1 :],
+                ]
+        environment["UV_CACHE_DIR"] = value
+    return prefix
 
 
 def cache_environment(
@@ -198,47 +194,21 @@ def cache_environment(
     if shared := scanner_cache_for(command):
         resolved["UV_CACHE_DIR"] = shared
     elif (cache := environment.get(SANDBOX_UV_CACHE)) or replay:
-        subcommand, options, _ = uv_arguments(command)
-        cwd, project = uv_directories(
-            subcommand, options, directory.resolve(), environment
+        default = Path(tools).parent / ".default"
+        # Only the probe gets a distinct default so it can identify an explicit cache.
+        configured = uv_cache_directory(
+            configured=True,
+            directory=directory,
+            environment={**environment, "XDG_CACHE_HOME": str(default)},
+            options=uv_cache_options(command),
         )
-        workspace = replay[1] if replay else Path(tools).parents[2]
-        configured = gate_cache_setting(options, cwd, project, workspace, environment)
-        if configured is None and cache:
+        if cache and configured == default / "uv":
             resolved["UV_CACHE_DIR"] = cache
-        elif configured and replay and cwd.is_relative_to(replay[1]):
-            cache_path = Path(configured)
-            if not cache_path.is_absolute():
-                live_cwd = replay[0] / cwd.relative_to(replay[1])
-                resolved["UV_CACHE_DIR"] = str(live_cwd / cache_path)
+        elif configured and replay and configured.is_relative_to(replay[1]):
+            resolved["UV_CACHE_DIR"] = str(
+                replay[0] / configured.relative_to(replay[1])
+            )
     return resolved
-
-
-def gate_cache_setting(
-    flags: list[str],
-    cwd: Path,
-    project: Path,
-    workspace: Path,
-    environment: Mapping[str, str],
-) -> str | None:
-    from shards import option_value
-
-    explicit = option_value(flags, "--config-file") or environment.get("UV_CONFIG_FILE")
-    if explicit:
-        path = cwd / explicit
-        return (
-            cache_setting(tomllib.loads(path.read_text())) if path.is_file() else None
-        )
-    if "--no-config" in flags or environment.get("UV_NO_CONFIG", "").lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-        "y",
-        "t",
-    }:
-        return None
-    return project_cache_setting(project, workspace)
 
 
 def scanner_cache_for(command: list[str]) -> str | None:
@@ -298,7 +268,12 @@ def warm_gate_tools(targets: dict[Path, set[str]], timeout: float) -> None:
         tool, directory, env = item
         cache = env.get("UV_CACHE_DIR")
         stamps = Path(directory, cache, "hard-eng-warmed") if cache else None
-        warm_tool_version(tool, env, timeout, stamps, directory)
+        try:
+            warm_tool_version(tool, env, timeout, stamps, directory)
+        except ValueError as error:
+            raise ValueError(
+                outside_command(["uvx", tool, "--version"], directory, env)
+            ) from error
 
     parallel_map(warm, list(warmups.values()))
 
@@ -309,221 +284,92 @@ def cache_failure_note(
     if SANDBOX_UV_TOOLS not in environment:
         return ""
     message = output.lower()
-    poetry_venv = (
+    tool, _ = uvx_request(command)
+    if (
         "creating virtualenv" in message
         and "virtualenv: error:" in message
         and ("not write-able" in message or "permission denied" in message)
-    )
-    tool, explicit = uvx_request(command)
-    inner = poetry_uv(command, tool)
-    uv = command[inner:] if inner else command
-    subcommand, flags, program = uv_arguments(uv)
-    uv_download = (subcommand in {"run", "sync"} or tool is not None) and (
-        "failed to download" in message or "failed to fetch:" in message
-    )
-    if (
-        not poetry_venv
-        and not uv_download
-        and not any(
-            phrase in message
-            for phrase in (
-                "was not found in the cache",
-                "wasn't found in the cache",
-                "failed to initialize cache",
-                "failed to fetch commit",
-            )
+    ):
+        launcher = command[: command.index(tool) + 1] if tool else ["poetry"]
+        return "\n" + outside_command([*launcher, "sync"], directory, environment)
+    if not any(
+        phrase in message
+        for phrase in (
+            "was not found in the cache",
+            "wasn't found in the cache",
+            "failed to initialize cache",
+            "failed to fetch commit",
+            "failed to download",
+            "failed to fetch:",
         )
     ):
         return ""
-    project_fill = ""
-    if not poetry_venv and (not tool or inner):
-        script = uv_inline_script(subcommand, flags, program, directory, environment)
-        project_fill = uv_project_fill(subcommand, flags, script)
-    inner_fill = ""
-    if inner and not poetry_venv:
-        launcher = shlex.join(word for word in command[:inner] if word != "--offline")
-        inner_fill = fill_prefix(directory, environment, tools=True) + launcher
-        inner_fill += f" {project_fill}"
-    if explicit:
-        environment = {**environment, "UV_CACHE_DIR": explicit}
-    note = fill_note(
-        directory,
-        environment,
-        tool=tool,
-        project_fill=project_fill,
-        poetry_venv=poetry_venv,
-    )
-    if inner_fill:
+    note = outside_command(command, directory, environment)
+    if "failed to initialize cache" in message:
         note += (
-            f"\nIf Poetry starts and its uv dependency is missing, run:\n  {inner_fill}"
+            "\nIf uv failed on a read-only cache after this gate changed directory, "
+            "set cache-dir to a writable path in that package's uv.toml or launch from its gate directory."
         )
     return "\n" + note
 
 
-def poetry_uv(command: list[str], tool: str | None) -> int:
-    if not tool or tool.partition("@")[0] != "poetry":
-        return 0
-    start = command.index(tool) + 1
-    return start + 1 if command[start : start + 2] == ["run", "uv"] else 0
+def outside_command(
+    command: list[str], directory: Path, environment: Mapping[str, str]
+) -> str:
+    from regression_shell import is_shell_wrapper
 
-
-def uv_inline_script(
-    subcommand: str,
-    flags: list[str],
-    program: list[str],
-    directory: Path,
-    environment: Mapping[str, str],
-) -> str | None:
-    if subcommand != "run" or not program or UV_MODULE_FLAGS.intersection(flags):
-        return None
-    script = program[0]
-    if Path(script).suffix not in {".py", ".pyw"} and not UV_SCRIPT_FLAGS.intersection(
-        flags
-    ):
-        return None
-    cwd, _ = uv_directories(subcommand, flags, directory, environment)
-    return script if has_inline_metadata(cwd / script) else None
-
-
-def has_inline_metadata(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    try:
-        with path.open("rb") as source:
-            if not any(line.rstrip(b"\r\n") == b"# /// script" for line in source):
-                return False
-            for raw in source:
-                line = raw.rstrip(b"\r\n")
-                if line == b"# ///":
-                    return True
-                if line != b"#" and not line.startswith(b"# "):
-                    return False
-    except OSError:
-        return False
-    return False
-
-
-def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> str:
-    from regression_shell import keep_flags
-
-    options = [
-        word for word in options if word not in {"--offline", "--no-offline", "--"}
-    ]
-    if subcommand == "sync":
-        return shlex.join(["uv", "sync", *options, "--no-offline"])
-    options = normalize_uv_short_values(options)
-    with_packages = subcommand == "run" and any(
-        word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
-        or word.startswith("-w")
-        for word in options
-    )
-    if with_packages and not script:
-        options = [
-            word for word in options if word not in UV_MODULE_FLAGS | UV_SCRIPT_FLAGS
-        ]
-        return shlex.join(
-            ["uv", "run", *options, "--no-offline", "python", "-c", "pass"]
-        )
-    location = keep_flags(
-        options,
-        frozenset(
-            {
-                "--directory",
-                "--project",
-                "--python",
-                "-p",
-                "--cache-dir",
-                "--config-file",
-                "--index",
-                "--default-index",
-                "--index-url",
-                "-i",
-                "--extra-index-url",
-                "--index-strategy",
-                "--keyring-provider",
-                "--find-links",
-                "-f",
-                "--allow-insecure-host",
-                "--resolution",
-                "--prerelease",
-                "--prerelease-package",
-                "--fork-strategy",
-                "--exclude-newer",
-                "--exclude-newer-package",
-                "--no-binary-package",
-                "--no-build-package",
-                "--no-build-isolation-package",
-                "--config-setting",
-                "-C",
-                "--config-settings-package",
-                "--extra",
-                "--group",
-            }
-        ),
-        UV_PYTHON_POLICY
-        | frozenset(
-            {
-                "--no-config",
-                "--no-index",
-                "--system-certs",
-                "--no-binary",
-                "--no-build",
-                "--no-build-isolation",
-                "--all-groups",
-                "--all-extras",
-            }
-        ),
-    )
-    if script:
-        lock = keep_flags(options, frozenset(), frozenset({"--locked", "--frozen"}))
-        script_sync = shlex.join(
-            ["uv", "sync", "--script", script, *location, *lock, "--no-offline"]
-        )
-        if with_packages:
-            warm = uv_script_extras(script, options)
-            return shlex.join(["sh", "-c", f"{script_sync} && {warm}"])
-        return script_sync
-    return shlex.join(["uv", "sync", "--locked", *location, "--no-offline"])
-
-
-def uv_script_extras(script: str, options: list[str]) -> str:
-    from regression_shell import keep_flags
-
-    extras = [
-        word
-        for word in options
-        if word not in UV_SCRIPT_FLAGS | {"--locked", "--frozen", "--no-project"}
-    ]
-    warm = ["uv", "run", "--no-project", *extras, "--no-offline"]
-    if keep_flags(options, frozenset({"--python", "-p"})):
-        return shlex.join([*warm, "python", "-c", "pass"])
-    discovery = keep_flags(
-        options,
-        frozenset({"--directory", "--project", "--cache-dir", "--config-file"}),
-        UV_PYTHON_POLICY | {"--no-config"},
-    )
-    interpreter = shlex.join(["uv", "python", "find", "--script", script, *discovery])
-    return f'interpreter=$({interpreter}) && {shlex.join(warm)} --python "$interpreter" python -c pass'
-
-
-def normalize_uv_short_values(options: list[str]) -> list[str]:
-    if not options:
-        return options
-    value_flags = uv_value_flags()
-    args = iter(options)
-    result: list[str] = []
-    for argument in args:
+    note = "To fill the cache, run this gate once outside the sandbox:"
+    if is_shell_wrapper(command):
+        script = command[2]
+        words = script.split()
         if (
-            len(argument) > 2
-            and argument[:2] in UV_SHORT_VALUES
-            and not argument.startswith("--")
+            words
+            and SIMPLE_SHELL_COMMAND.fullmatch(script)
+            and Path(words[0]).name in {"uv", "uvx"}
         ):
-            result.extend((argument[:2], argument[2:].removeprefix("=")))
-        else:
-            result.append(argument)
-            if argument in value_flags and (value := next(args, None)) is not None:
-                result.append(value)
-    return result
+            command = [*command[:2], shlex.join(online_uv_command(words)), *command[3:]]
+        elif "--offline" in script:
+            note = "Remove uv's --offline switch inside this shell command, then run it once outside the sandbox:"
+    else:
+        command = online_uv_command(command)
+    return (
+        f"{note}\n  {fill_prefix(directory, environment)}{shlex.join(command)}"
+        "\nIf uv's configuration sets offline = true, use uv's --no-offline option."
+    )
+
+
+def online_uv_command(command: list[str]) -> list[str]:
+    from doc_checks import _skip_flags
+
+    if not command:
+        return command
+    binary = Path(command[0]).name
+    if binary == "uv":
+        subcommand, _, program = uv_arguments(command)
+        if subcommand == "tool":
+            run = command.index("tool") + 1
+            if command[run : run + 1] == ["run"]:
+                return [
+                    *[word for word in command[: run + 1] if word != "--offline"],
+                    *online_uv_command(["uvx", *command[run + 1 :]])[1:],
+                ]
+        boundary = len(command) - len(program)
+    elif binary == "uvx":
+        boundary = _skip_flags(command, 1, uv_value_flags())
+    elif binary == "poetry" and command[1:3] == ["run", "uv"]:
+        return [*command[:2], *online_uv_command(command[2:])]
+    else:
+        return command
+    head = [word for word in command[:boundary] if word != "--offline"]
+    tail = command[boundary:]
+    if (
+        binary == "uvx"
+        and tail
+        and tail[0].partition("@")[0] == "poetry"
+        and tail[1:3] == ["run", "uv"]
+    ):
+        tail = [*tail[:2], *online_uv_command(tail[2:])]
+    return head + tail
 
 
 def uv_value_flags() -> frozenset[str]:
@@ -544,6 +390,7 @@ def uv_value_flags() -> frozenset[str]:
             "--exclude-newer",
             "--exclude-newer-package",
             "--find-links",
+            "--from",
             "--fork-strategy",
             "--index-strategy",
             "--keyring-provider",
@@ -601,74 +448,54 @@ def probe_output(
         raise ValueError(error.stderr.strip() + note) from error
 
 
-def fill_prefix(
-    directory: Path, environment: Mapping[str, str], *, tools: bool = False
-) -> str:
+def fill_prefix(directory: Path, environment: Mapping[str, str]) -> str:
     fill = f"cd {shlex.quote(str(directory))} && UV_OFFLINE=false "
-    for setting in ("UV_CONFIG_FILE", "UV_NO_CONFIG", "UV_WORKING_DIR", "UV_PROJECT"):
+    for setting in (
+        "UV_CONFIG_FILE",
+        "UV_NO_CONFIG",
+        "UV_WORKING_DIR",
+        "UV_PROJECT",
+        "UV_CACHE_DIR",
+        "UV_TOOL_DIR",
+    ):
         if value := environment.get(setting):
             fill += f"{setting}={shlex.quote(value)} "
-    if cache := environment.get("UV_CACHE_DIR"):
-        fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
-    if tools:
-        fill += f"UV_TOOL_DIR={shlex.quote(environment['UV_TOOL_DIR'])} "
     return fill
 
 
-def fill_note(
-    directory: Path,
-    environment: Mapping[str, str],
+def uv_cache_directory(
     *,
-    project_fill: str,
-    tool: str | None = None,
-    poetry_venv: bool = False,
-) -> str:
-    fill = fill_prefix(directory, environment)
-    fallback = (
-        environment.get(SANDBOX_UV_CACHE) if "UV_CACHE_DIR" not in environment else None
-    )
-    option = f"--cache-dir {shlex.quote(fallback)} " if fallback else ""
-    command = fill_prefix(directory, environment, tools=True)
-    if poetry_venv:
-        launcher = (
-            f"uvx {option}{shlex.quote(tool)}"
-            if tool and tool.partition("@")[0] == "poetry"
-            else "poetry"
-        )
-        return f"To prepare the Poetry virtualenv, run outside the sandbox:\n  {command}{launcher} sync"
-    if tool:
-        return tool_fill_note(directory, environment, tool)
-    return (
-        "If uv needs a cached package, run outside the sandbox:\n"
-        f"  {fill}{project_fill}\n"
-        "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
-        "to a writable path in that package's uv.toml or launch from its gate directory."
-    )
-
-
-def tool_fill_note(directory: Path, environment: Mapping[str, str], tool: str) -> str:
-    command = fill_prefix(directory, environment, tools=True)
-    return f"To fill the tool cache, run outside the sandbox:\n  {command}uvx {shlex.quote(tool)} --version"
-
-
-def uv_cache_directory(*, configured: bool = False) -> Path | None:
-    environment = None
-    if not configured and "UV_CONFIG_FILE" in os.environ:
-        environment = os.environ.copy()
-        environment.pop("UV_CONFIG_FILE")
+    configured: bool = False,
+    directory: Path | None = None,
+    environment: Mapping[str, str] | None = None,
+    options: list[str] | None = None,
+) -> Path | None:
+    environment = os.environ if environment is None else environment
+    arguments = options or []
+    if not configured:
+        arguments = ["--no-config"]
+        environment = {k: v for k, v in environment.items() if k != "UV_CONFIG_FILE"}
     try:
         location = subprocess.check_output(
-            ["uv", "cache", "dir", *([] if configured else ["--no-config"])],
+            ["uv", "cache", "dir", *arguments],
+            cwd=directory,
             env=environment,
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=10,
         ).strip()
     except FileNotFoundError:
-        return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "uv"
+        return Path(environment.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "uv"
     except subprocess.SubprocessError:
         return None
-    return Path(location).resolve() if location else None
+    return (
+        (
+            uv_working_directory(arguments, directory or Path.cwd(), environment)
+            / location
+        ).resolve()
+        if location
+        else None
+    )
 
 
 def writable_parent(path: Path) -> bool:

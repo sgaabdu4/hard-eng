@@ -67,8 +67,8 @@ def sandbox_gate_cache(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     cache = str(home / "uv")
     monkeypatch.setenv(SANDBOX_UV_CACHE, cache)
     monkeypatch.setenv(SANDBOX_UV_TOOLS, str(home / "tools"))
-    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
-    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    for setting in ("UV_CACHE_DIR", "UV_TOOL_DIR", "UV_CONFIG_FILE", "UV_NO_CONFIG"):
+        monkeypatch.delenv(setting, raising=False)
     return cache
 
 
@@ -162,7 +162,14 @@ def test_check_passes_the_cache_to_all_uv_descendants(
     monkeypatch.delenv("CODEX_SANDBOX", raising=False)
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
     monkeypatch.setenv("XDG_CACHE_HOME", str(ordinary))
-    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+    for name in (
+        "CI",
+        "UV_CACHE_DIR",
+        "UV_CONFIG_FILE",
+        "UV_NO_CONFIG",
+        SANDBOX_UV_CACHE,
+        SANDBOX_UV_TOOLS,
+    ):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name, raising=False)
 
@@ -236,9 +243,12 @@ def test_uv_workspace_member_keeps_the_root_cache(
     member = tmp_path / "member"
     member.mkdir()
     (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "root"\nversion = "0.1.0"\n'
         '[tool.uv]\ncache-dir = "configured"\n[tool.uv.workspace]\nmembers = ["member"]\n'
     )
-    (member / "pyproject.toml").write_text("[tool.uv]\noffline = true\n")
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "member"\nversion = "0.1.0"\n[tool.uv]\noffline = true\n'
+    )
 
     environment = tool_setup.command_uv_env(["uv", "run"], directory=member)
 
@@ -252,8 +262,6 @@ def test_native_uv_project_option_keeps_the_selected_packages_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     cache = sandbox_gate_cache(tmp_path, monkeypatch)
-    monkeypatch.delenv("UV_NO_CONFIG", raising=False)
-    monkeypatch.delenv("UV_CONFIG_FILE", raising=False)
     package = tmp_path / "docs"
     package.mkdir()
     (package / "uv.toml").write_text('cache-dir = "chosen"\n')
@@ -308,7 +316,7 @@ def test_ruff_cache_miss_names_the_pinned_tool_fill_command(
         )
 
     monkeypatch.setattr(resolved_settings.subprocess, "run", cache_miss)
-    with pytest.raises(ValueError, match="uvx ruff@0.17.7 --version"):
+    with pytest.raises(ValueError, match="uvx ruff@0.17.7 check --show-"):
         getattr(resolved_settings, probe_name)(command, [], tmp_path, 30)
 
 
@@ -331,7 +339,7 @@ def test_shard_probe_cache_miss_names_the_fill_command(
         )
 
     monkeypatch.setattr(shards, "run_in_group", cache_miss)
-    with pytest.raises(ValueError, match="uv sync --locked"):
+    with pytest.raises(ValueError, match="uv run --no-sync pytest --collect-only"):
         shards.collected(tmp_path, group, gate, command, 30)
 
 
@@ -341,7 +349,6 @@ def test_gate_cache_miss_names_the_pinned_scanner(
 ) -> None:
     sandbox_gate_cache(tmp_path, monkeypatch)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
-    monkeypatch.setattr("sandbox_uv_cache.uv_project_fill", None)
 
     def miss(
         command: list[str], *, stderr: IO[str], **_options: object
@@ -363,33 +370,37 @@ def test_gate_cache_miss_names_the_pinned_scanner(
         log.seek(0)
         output = log.read()
     assert result.returncode == 1
-    expected_cache = "chosen" if explicit else str(tool_setup.scanner_uv_cache())
-    assert f"UV_CACHE_DIR={expected_cache}" in output
-    assert "uvx ruff@0.17.7 --version" in output
+    assert f"UV_CACHE_DIR={tool_setup.scanner_uv_cache()}" in output
+    assert " ".join(["uvx", *options, "ruff@0.17.7", "check"]) in output
 
 
 @pytest.mark.parametrize(
     ("command", "failure", "advice"),
     [
         (
-            ["uv", "run", "--locked", "--with", "deptry", "deptry", "."],
-            "Failed to fetch: `https://pypi.org/simple/deptry/`",
-            "uv run --locked --with deptry",
+            ["uv", "run", "--offline", "--only-group", "docs", "mkdocs", "build"],
+            "mkdocs was not found in the cache",
+            "uv run --only-group docs mkdocs build",
         ),
         (
-            [
-                "uv",
-                "run",
-                "--no-sync",
-                "--cache-dir",
-                "chosen",
-                "--with",
-                "deptry",
-                "deptry",
-                ".",
-            ],
-            "Failed to download deptry",
-            "uv run --no-sync --cache-dir chosen --with deptry",
+            ["uv", "run", "--offline", "--package", "docs", "mkdocs", "build"],
+            "mkdocs was not found in the cache",
+            "uv run --package docs mkdocs build",
+        ),
+        (
+            ["sh", "-c", "uv run --offline --with mkdocs mkdocs build"],
+            "mkdocs was not found in the cache",
+            "sh -c 'uv run --with mkdocs mkdocs build'",
+        ),
+        (
+            ["uvx", "--offline", "--with", "mkdocs-material", "mkdocs", "build"],
+            "mkdocs-material was not found in the cache",
+            "uvx --with mkdocs-material mkdocs build",
+        ),
+        (
+            ["uv", "tool", "run", "--offline", "--with", "pyyaml", "mkdocs", "build"],
+            "pyyaml was not found in the cache",
+            "uv tool run --with pyyaml mkdocs build",
         ),
         (
             [
@@ -398,6 +409,7 @@ def test_gate_cache_miss_names_the_pinned_scanner(
                 "run",
                 "uv",
                 "run",
+                "--offline",
                 "--active",
                 "--no-sync",
                 "--index",
@@ -423,7 +435,7 @@ def test_gate_cache_miss_names_the_pinned_scanner(
         (
             ["uv", "run", "--offline", "--with", "pyyaml", "--script", "script.py"],
             "Because pyyaml was not found in the cache",
-            "uv sync --script script.py",
+            "uv run --with pyyaml --script script.py",
         ),
     ],
 )
@@ -437,8 +449,6 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     sandbox_gate_cache(tmp_path, monkeypatch)
     config = tmp_path / "ci.uv.toml"
     config.write_text('cache-dir = "chosen"\n')
-    if command[-1] == "script.py":
-        (tmp_path / "script.py").write_text("# /// script\n# ///\n")
     monkeypatch.setenv("UV_CONFIG_FILE", str(config))
 
     def miss(
@@ -462,8 +472,7 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     assert result.returncode == 1
     if advice:
         assert advice in output
-        assert command[-1] != "script.py" or "--with pyyaml" in output
-        assert "--no-offline" in output
+        assert "UV_OFFLINE=false" in output
         assert f"UV_CONFIG_FILE={config}" in output
     else:
         assert output == f"error: {failure}\n"
@@ -473,6 +482,7 @@ def test_cold_poetry_virtualenv_has_its_own_fill_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    (tmp_path / "poetry.lock").touch()
     command = ["uvx", "--cache-dir", cache, "poetry@2.5.3", "run", "uv", "cache", "dir"]
 
     def miss(
@@ -491,7 +501,8 @@ def test_cold_poetry_virtualenv_has_its_own_fill_command(
         )
         log.seek(0)
         assert result.returncode == 2
-        assert "uvx poetry@2.5.3 env use python" in log.read()
+        assert "uvx --cache-dir " in (output := log.read())
+        assert "poetry@2.5.3 sync" in output
 
 
 def test_sandbox_gate_probes_use_the_workspace_cache(
@@ -525,6 +536,8 @@ def test_sandbox_gate_probes_use_the_workspace_cache(
     def check_output(
         command: list[str], *, env: dict[str, str] | None = None, **options: object
     ) -> str:
+        if command[:3] == ["uv", "cache", "dir"] and env is not None:
+            return str(Path(env["XDG_CACHE_HOME"]) / "uv")
         return probe(command, env=env, **options).stdout
 
     monkeypatch.setattr(project_setup.subprocess, "check_output", check_output)
@@ -560,6 +573,10 @@ def test_sandbox_tool_warmup_uses_the_gate_cache(
     def version(
         command: list[str], *, env: dict[str, str], **_options: object
     ) -> subprocess.CompletedProcess[str]:
+        if command[:3] == ["uv", "cache", "dir"]:
+            return subprocess.CompletedProcess(
+                command, 0, env["XDG_CACHE_HOME"] + "/uv"
+            )
         assert env["UV_CACHE_DIR"] == cache
         assert env["UV_TOOL_DIR"] == str(Path(cache).with_name("tools"))
         assert command[:2] == ["uvx", "--offline"]
@@ -611,6 +628,10 @@ def test_sandbox_tool_warmup_uses_the_selected_gate_directory(
         cwd: Path | None = None,
         **_options: object,
     ) -> subprocess.CompletedProcess[str]:
+        if command[:3] == ["uv", "cache", "dir"]:
+            return subprocess.CompletedProcess(
+                command, 0, env["XDG_CACHE_HOME"] + "/uv"
+            )
         assert cwd == package
         assert env["UV_CACHE_DIR"] == cache
         return subprocess.CompletedProcess(command, 0)
@@ -703,37 +724,6 @@ def test_poetry_replay_preserves_the_pre_fix_checkout_and_test_timezone(
     _, environment, _ = run
     assert environment["GITHUB_WORKSPACE"] == str(before)
     assert environment["TZ"] == "Pacific/Kiritimati"
-
-
-@pytest.mark.parametrize("cache_in_checkout", ["live", "before"])
-def test_the_pre_fix_regression_uses_the_workspace_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_in_checkout: str
-) -> None:
-    root, before = tmp_path / "project", tmp_path / "before"
-    for checkout in (root, before):
-        (checkout / "tests").mkdir(parents=True)
-    cache = sandbox_gate_cache(root, monkeypatch)
-    configured = root if cache_in_checkout == "live" else before
-    (configured / "uv.toml").write_text('cache-dir = "chosen"\n')
-    gate: Gate = {
-        "name": "tests",
-        "role": "tests",
-        "command": ["sh", "-c", "uv run --no-sync pytest tests"],
-    }
-    group: Group = {"path": ".", "language": "python", "checks": [gate]}
-
-    run = regression_commands.build_run(
-        root, before, group, gate, "tests/test_a.py", "test_case", "test_case"
-    )
-
-    assert run is not None
-    command, environment, _ = run
-    assert "--offline" in command
-    expected = cache if cache_in_checkout == "live" else str(root / "chosen")
-    actual = subprocess.check_output(
-        ["uv", "cache", "dir"], cwd=before, env=environment, text=True
-    ).strip()
-    assert actual == expected
 
 
 @pytest.mark.parametrize(

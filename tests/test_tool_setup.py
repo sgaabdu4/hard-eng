@@ -423,56 +423,55 @@ if (state / "down").exists() or ("--offline" in arguments and not (state / tool)
 
 
 @pytest.mark.parametrize(
-    ("filename", "metadata", "options", "expected"),
-    [
-        ("check.py", True, [], "uv sync --script check.py"),
-        (
-            "check",
-            False,
-            ["-s", "--with", "pyyaml"],
-            "uv run --with pyyaml --no-offline",
-        ),
-        (
-            "check.py",
-            True,
-            ["--script", "-i", "https://example.invalid/simple/"],
-            "uv sync --script check.py -i https://example.invalid/simple/",
-        ),
-        (
-            "check.py",
-            True,
-            ["-ihttps://example.invalid/simple/"],
-            "check.py -i https://example.invalid/simple/",
-        ),
-        (
-            "check.py",
-            True,
-            ["--no-binary-package", "lxml"],
-            "check.py --no-binary-package lxml",
-        ),
-        (
-            "check.py",
-            True,
-            ["--no-managed-python", "--with", "numpy"],
-            "uv python find --script check.py --no-managed-python",
-        ),
-    ],
+    "cache_in_checkout", ["live", "before", "env", "flag", "attached", "shell-env"]
 )
-def test_uv_recovery_uses_the_scripts_inline_metadata(
-    tmp_path: Path, filename: str, metadata: bool, options: list[str], expected: str
+def test_the_pre_fix_regression_uses_the_workspace_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_in_checkout: str
 ) -> None:
-    from project_files import SANDBOX_UV_TOOLS
-    from sandbox_uv_cache import cache_failure_note
+    from gate_config import Gate, Group
+    from regression_commands import build_run
+    from test_tool_environment import sandbox_gate_cache
 
-    header = "# /// script\n# dependencies = []\n# ///\n" if metadata else ""
-    (tmp_path / filename).write_text(header + "pass\n")
-    environment = dict.fromkeys((SANDBOX_UV_TOOLS, "UV_TOOL_DIR"), str(tmp_path))
-    assert expected in cache_failure_note(
-        ["uv", "run", "--offline", *options, filename],
-        tmp_path,
-        environment,
-        "Because the dependency was not found in the cache",
+    root, before = tmp_path / "project", tmp_path / "before"
+    for checkout in (root, before):
+        (checkout / "tests").mkdir(parents=True)
+    cache = sandbox_gate_cache(root, monkeypatch)
+    if cache_in_checkout in {"live", "before"}:
+        configured = root if cache_in_checkout == "live" else before
+        (configured / "uv.toml").write_text('cache-dir = "chosen"\n')
+    if cache_in_checkout == "env":
+        monkeypatch.setenv("UV_CACHE_DIR", "chosen")
+    flag = {"flag": "--cache-dir chosen ", "attached": "--cache-dir=chosen "}.get(
+        cache_in_checkout, ""
     )
+    assignment = (
+        'UV_CACHE_DIR="${CACHE_PATH:-chosen}" '
+        if cache_in_checkout == "shell-env"
+        else ""
+    )
+    gate: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["sh", "-c", f"{assignment}uv run --no-sync {flag}pytest tests"],
+    }
+    group: Group = {"path": ".", "language": "python", "checks": [gate]}
+
+    run = build_run(
+        root, before, group, gate, "tests/test_a.py", "test_case", "test_case"
+    )
+
+    assert run is not None
+    command, environment, directory = run
+    expected = cache if cache_in_checkout == "live" else str(root / "chosen")
+    if cache_in_checkout == "shell-env":
+        assert f"--cache-dir={expected}" in command[2]
+        return
+    assert "--offline" in command
+    cache_flags = [word for word in command if word.startswith("--cache-dir=")]
+    actual = subprocess.check_output(
+        ["uv", "cache", "dir", *cache_flags], cwd=directory, env=environment, text=True
+    ).strip()
+    assert actual == expected
 
 
 def test_a_new_pin_is_installed_online_once_before_quick_checks(
