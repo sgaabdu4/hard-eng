@@ -570,7 +570,7 @@ def _open_diff_section(
         "-U3",
         start,
         revision,
-    )
+    ).replace("\0", "\\0")
     if raw.strip():
         stat, chunks = diff_sections(raw)
         non_plan = [chunk for chunk in chunks if chunk[0] not in summarized]
@@ -678,7 +678,7 @@ def closing_bundle(
             "-U3",
             diff_base,
             revision,
-        )
+        ).replace("\0", "\\0")
     )
     if patches is not None and (
         part := _join_patch_text(root, patches, min(budget, CLOSING_EXCERPT_BYTES))
