@@ -14,7 +14,7 @@ import plans
 import pytest
 import update
 from conftest import commit, default_policy, git
-from gate_config import Gate, Group
+from gate_config import SOURCE_FILE, Gate, Group
 from test_debt_schedule import (
     install,
     project,
@@ -62,8 +62,8 @@ def gated(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 def marked(root: Path) -> None:
-    changes = {debt.SOURCE_FILE: json.dumps({"revision": "b" * 40})}
-    debt.updated_debt(root, changes)
+    changes = {SOURCE_FILE: json.dumps({"revision": "b" * 40})}
+    debt_update.updated_debt(root, changes)
     (root / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(root, "b" * 40)
     pins(root, "2.0", "1.0")
@@ -134,8 +134,8 @@ def test_a_release_pr_that_carries_the_hop_and_counted_prs_owes_no_second_tenth(
     recorded(project, 10, 10, 0)
     main = commit(project, "record")
     git(project, "switch", "-qc", "integration")
-    changes = {debt.SOURCE_FILE: json.dumps({"revision": "b" * 40})}
-    debt.updated_debt(project, changes)
+    changes = {SOURCE_FILE: json.dumps({"revision": "b" * 40})}
+    debt_update.updated_debt(project, changes)
     (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(project, "b" * 40)
     commit(project, "Update Hard Eng")

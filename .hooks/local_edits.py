@@ -452,7 +452,7 @@ def install_record(
     changes: dict[str, str],
     scaffold: tuple[str, ...],
 ) -> None:
-    from debt import updated_debt
+    from debt_update import updated_debt
     from gate_config import SOURCE_FILE, json_file
 
     revision = None

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_ASK, Gate, Group
+from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
@@ -813,22 +813,6 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
             "`check` fails until they are fixed."
         )
     return 0
-
-
-def updated_debt(root: Path, changes: dict[str, str]) -> None:
-    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`."""
-    try:
-        old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
-        new = json.loads(changes[SOURCE_FILE]).get("revision")
-    except (OSError, ValueError, KeyError, AttributeError):
-        return
-    if not isinstance(old, str) or not isinstance(new, str) or old == new:
-        return
-    from debt_change import marked_branch
-
-    before = load_record(root) or Record({}, {}, [])
-    mark = Record(before.gates, before.rules, before.schedules, marked_branch(root))
-    changes[DEBT_FILE] = mark.text()
 
 
 def counted_schedules(
