@@ -19,6 +19,10 @@ from project_setup import workspace_members
 
 UV_SCRIPT_FLAGS = frozenset({"--script", "--gui-script", "-s"})
 UV_MODULE_FLAGS = frozenset({"--module", "-m"})
+UV_PYTHON_POLICY = frozenset(
+    {"--managed-python", "--no-managed-python", "--no-python-downloads"}
+)
+UV_SHORT_VALUES = frozenset({"-C", "-P", "-f", "-i", "-p", "-w"})
 
 
 def start_check(workspace: Path) -> None:
@@ -402,6 +406,7 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
     ]
     if subcommand == "sync":
         return shlex.join(["uv", "sync", *options, "--no-offline"])
+    options = normalize_uv_short_values(options)
     with_packages = subcommand == "run" and any(
         word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
         or word.startswith("-w")
@@ -450,7 +455,8 @@ def uv_project_fill(subcommand: str, options: list[str], script: str | None) -> 
                 "--group",
             }
         ),
-        frozenset(
+        UV_PYTHON_POLICY
+        | frozenset(
             {
                 "--no-config",
                 "--no-index",
@@ -489,21 +495,20 @@ def uv_script_extras(script: str, options: list[str]) -> str:
     discovery = keep_flags(
         options,
         frozenset({"--directory", "--project", "--cache-dir", "--config-file"}),
-        frozenset({"--no-config"}),
+        UV_PYTHON_POLICY | {"--no-config"},
     )
     interpreter = shlex.join(["uv", "python", "find", "--script", script, *discovery])
     return f'interpreter=$({interpreter}) && {shlex.join(warm)} --python "$interpreter" python -c pass'
 
 
-def normalize_uv_short_values(
-    options: list[str], value_flags: frozenset[str]
-) -> list[str]:
+def normalize_uv_short_values(options: list[str]) -> list[str]:
+    value_flags = uv_value_flags()
     args = iter(options)
     result: list[str] = []
     for argument in args:
         if (
             len(argument) > 2
-            and argument[:2] in value_flags
+            and argument[:2] in UV_SHORT_VALUES
             and not argument.startswith("--")
         ):
             result.extend((argument[:2], argument[2:].removeprefix("=")))
@@ -514,47 +519,52 @@ def normalize_uv_short_values(
     return result
 
 
+def uv_value_flags() -> frozenset[str]:
+    from doc_checks import UV_VALUE_FLAGS
+
+    return (
+        UV_VALUE_FLAGS
+        | UV_SHORT_VALUES
+        | {
+            "--allow-insecure-host",
+            "--color",
+            "--config-file",
+            "--config-setting",
+            "--config-settings-package",
+            "--index",
+            "--default-index",
+            "--extra-index-url",
+            "--exclude-newer",
+            "--exclude-newer-package",
+            "--find-links",
+            "--fork-strategy",
+            "--index-strategy",
+            "--keyring-provider",
+            "--link-mode",
+            "--no-binary-package",
+            "--no-build-isolation-package",
+            "--no-build-package",
+            "--no-editable-package",
+            "--no-extra",
+            "--no-group",
+            "--no-sources-package",
+            "--only-group",
+            "--prerelease",
+            "--prerelease-package",
+            "--python-platform",
+            "--reinstall-package",
+            "--resolution",
+            "--upgrade-group",
+        }
+    )
+
+
 def uv_arguments(command: list[str]) -> tuple[str, list[str], list[str]]:
     if not command or Path(command[0]).name != "uv":
         return "", [], []
-    from doc_checks import UV_VALUE_FLAGS, _skip_flags
+    from doc_checks import _skip_flags
 
-    value_flags = UV_VALUE_FLAGS | {
-        "--allow-insecure-host",
-        "--color",
-        "--config-file",
-        "--config-setting",
-        "--config-settings-package",
-        "--index",
-        "--default-index",
-        "--extra-index-url",
-        "--exclude-newer",
-        "--exclude-newer-package",
-        "--find-links",
-        "--fork-strategy",
-        "--index-strategy",
-        "--keyring-provider",
-        "--link-mode",
-        "--no-binary-package",
-        "--no-build-isolation-package",
-        "--no-build-package",
-        "--no-editable-package",
-        "--no-extra",
-        "--no-group",
-        "--no-sources-package",
-        "--only-group",
-        "--prerelease",
-        "--prerelease-package",
-        "--python-platform",
-        "--reinstall-package",
-        "--resolution",
-        "--upgrade-group",
-        "-C",
-        "-P",
-        "-f",
-        "-i",
-        "-w",
-    }
+    value_flags = uv_value_flags()
     index = _skip_flags(command, 1, value_flags)
     subcommand = command[index] if index < len(command) else ""
     limit = (
@@ -562,10 +572,7 @@ def uv_arguments(command: list[str]) -> tuple[str, list[str], list[str]]:
         if subcommand == "run"
         else len(command)
     )
-    options = normalize_uv_short_values(
-        command[1:index] + command[index + 1 : limit], value_flags
-    )
-    return subcommand, options, command[limit:]
+    return subcommand, command[1:index] + command[index + 1 : limit], command[limit:]
 
 
 def probe_output(

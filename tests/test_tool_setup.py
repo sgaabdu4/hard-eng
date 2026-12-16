@@ -450,7 +450,12 @@ if (state / "down").exists() or ("--offline" in arguments and not (state / tool)
             ["--no-binary-package", "lxml"],
             "check.py --no-binary-package lxml",
         ),
-        ("check.py", True, ["--with", "numpy"], "uv python find --script check.py"),
+        (
+            "check.py",
+            True,
+            ["--no-managed-python", "--with", "numpy"],
+            "uv python find --script check.py --no-managed-python",
+        ),
     ],
 )
 def test_uv_recovery_uses_the_scripts_inline_metadata(
@@ -461,15 +466,13 @@ def test_uv_recovery_uses_the_scripts_inline_metadata(
 
     header = "# /// script\n# dependencies = []\n# ///\n" if metadata else ""
     (tmp_path / filename).write_text(header + "pass\n")
-    tools = str(tmp_path / "tools")
-    environment = {SANDBOX_UV_TOOLS: tools, "UV_TOOL_DIR": tools}
-    note = cache_failure_note(
+    environment = dict.fromkeys((SANDBOX_UV_TOOLS, "UV_TOOL_DIR"), str(tmp_path))
+    assert expected in cache_failure_note(
         ["uv", "run", "--offline", *options, filename],
         tmp_path,
         environment,
         "Because the dependency was not found in the cache",
     )
-    assert expected in note
 
 
 def test_a_new_pin_is_installed_online_once_before_quick_checks(
