@@ -49,23 +49,19 @@ def test_the_proof_rebuild_plans_under_the_gate_limit(
 def test_a_slow_formatter_in_the_proof_rebuild_is_not_stopped_at_45_seconds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import setup
-
-    monkeypatch.setattr(setup, "STARTED", time.monotonic() - 50)
     monkeypatch.setenv("HARD_ENG_PLAN_SECONDS", "1500")
-    with update_gates.formatter_budget(setup.formatter_deadline()):
+    started = time.monotonic() - 50
+    with update_gates.formatter_budget(update_gates.formatter_deadline(started)):
         pass
 
 
 def test_a_slow_formatter_in_the_installers_plan_still_stops_at_45_seconds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import setup
-
-    monkeypatch.setattr(setup, "STARTED", time.monotonic() - 50)
     monkeypatch.delenv("HARD_ENG_PLAN_SECONDS", raising=False)
+    started = time.monotonic() - 50
     with (
         pytest.raises(ValueError, match="ran past the setup plan time budget"),
-        update_gates.formatter_budget(setup.formatter_deadline()),
+        update_gates.formatter_budget(update_gates.formatter_deadline(started)),
     ):
         pass
