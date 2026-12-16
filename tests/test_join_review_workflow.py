@@ -1,7 +1,9 @@
 """Exercise review rounds and pre-push checks on refreshed and conflicted joins."""
 
+import io
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import challenge
@@ -9,6 +11,7 @@ import challenge_host
 import forge
 import push_text
 import pytest
+import ship_actions
 from conftest import (
     SOURCE,
     commit,
@@ -64,6 +67,33 @@ def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
             root, head, "refs/heads/feature", policy, point
         )
     assert len(starts) == 1, starts
+
+
+def test_a_first_ordinary_push_reads_merge_bases_without_detailed_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path, base="develop")
+    point = git(root, "rev-parse", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/develop", point)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    git(root, "switch", "-qc", "feature")
+    (root / "app.py").write_text("value = 2\n")
+    head = commit(root, "small edit")
+    policy = default_policy()
+    policy["base"] = "develop"
+    policy["pre_push_mutation_checks"] = False
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
+    monkeypatch.setattr(ship_actions, "pushed_policy", lambda *_: policy)
+    monkeypatch.setattr(ship_actions, "remote_base", lambda *_: point)
+    monkeypatch.setattr(ship_actions, "spared", lambda *_: (True, False))
+    monkeypatch.setattr(ship_actions, "base_leaves_checks_to_ci", lambda *_: True)
+    ref = "refs/heads/feature"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{ref} {head} {ref} {'0' * 40}\n"))
+    with counted_git() as starts:
+        assert ship_actions.check_pushes(root) == 0
+    assert started(starts, "--left-right") == 0, starts
+    assert started(starts, "merge-base") == 2, starts
 
 
 def test_ordinary_push_stops_reading_plans_after_the_first_edited_complete_plan(
