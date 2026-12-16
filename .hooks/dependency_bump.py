@@ -11,7 +11,7 @@ from gate_config import SOURCE_FILE, Group
 OUTDATED = "Outdated direct dependencies: "
 BASELINE = "in a separate PR first (baseline repair)"
 HERE = "in this PR"
-STEP = r"Run `[^`]+`(?:, then `[^`]+`)* in (?:a separate PR first \(baseline repair\)|this PR)\."
+STEP = rf"Run `[^`]+`(?:, then `[^`]+`)* (?:{re.escape(BASELINE)}|{re.escape(HERE)})\."
 AUTOMATIC = re.compile(rf"{STEP}(?: {STEP})*")
 QUOTED = re.compile(r"`([^`]+)`")
 MARIONETTE = re.compile(r"marionette_mcp@[0-9][0-9A-Za-z.+-]*")
