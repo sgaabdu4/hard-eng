@@ -224,7 +224,7 @@ def join_history(head: str, *inherited: str) -> tuple[str, ...]:
     return "--merges", head, "--not", *inherited
 
 
-def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | None:
+def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]]:
     merges = subprocess.run(
         [
             "git",
@@ -238,11 +238,9 @@ def join_merges(root: Path, head: str, *inherited: str) -> list[list[str]] | Non
         text=True,
         check=False,
     )
-    return (
-        [line.split() for line in merges.stdout.splitlines()]
-        if merges.returncode == 0
-        else None
-    )
+    if merges.returncode != 0:
+        raise ValueError("Git could not list the join's merges for review.")
+    return [line.split() for line in merges.stdout.splitlines()]
 
 
 def remerge_diff(root: Path, merge: str) -> str:
@@ -295,14 +293,9 @@ def diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
     return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
 
 
-def merge_patches(
-    root: Path, head: str, inherited: tuple[str, ...]
-) -> "list[MergePatch]":
+def merge_patches(root: Path, merges: "Sequence[Sequence[str]]") -> "list[MergePatch]":
     from challenge_tree import MergePatch
 
-    merges = join_merges(root, head, *inherited)
-    if merges is None:
-        raise ValueError("Git could not list the join's merges for review.")
     patches = []
     for merge, *parents in merges:
         if len(parents) != 2:
@@ -312,17 +305,11 @@ def merge_patches(
     return patches
 
 
-def _renamed_conflicts(
-    root: Path, head: str, disputed: set[str], patches: "list[MergePatch]"
+def _refresh_paths(
+    root: Path, paths: set[str], bases: list[str], incoming: str
 ) -> set[str]:
-    if not disputed:
-        return set()
-    edits: dict[str, set[str]] = {}
-    for patch in patches:
-        if patch.merge != head:
-            edits.setdefault(patch.merge, set()).add(patch.path)
-    matched = set()
-    for merge, paths in edits.items():
+    carried: set[str] = set()
+    for base in bases:
         names = subprocess.run(
             [
                 "git",
@@ -331,8 +318,8 @@ def _renamed_conflicts(
                 "--diff-filter=R",
                 "--name-status",
                 "-z",
-                merge,
-                head,
+                base,
+                incoming,
             ],
             cwd=root,
             capture_output=True,
@@ -340,12 +327,36 @@ def _renamed_conflicts(
             errors="replace",
             check=True,
         ).stdout.split("\0")
-        matched.update(
-            new
-            for old, new in zip(names[1::3], names[2::3], strict=True)
-            if old in paths and new in disputed
-        )
-    return matched
+        renamed = dict(zip(names[1::3], names[2::3], strict=True))
+        carried.update(renamed.get(path, path) for path in paths)
+    return carried
+
+
+def _renamed_conflicts(
+    root: Path,
+    head: str,
+    disputed: set[str],
+    merges: list[list[str]],
+    patches: "list[MergePatch]",
+) -> set[str]:
+    if not disputed:
+        return set()
+    edits: dict[str, set[str]] = {}
+    for patch in patches:
+        edits.setdefault(patch.merge, set()).add(patch.path)
+    for merge, left, right in reversed(merges):
+        left_edits, right_edits = edits.get(left), edits.get(right)
+        if not (left_edits or right_edits):
+            continue
+        bases = subprocess.check_output(
+            ["git", "merge-base", "--all", left, right], cwd=root, text=True
+        ).splitlines()
+        paths = edits.setdefault(merge, set())
+        if left_edits:
+            paths.update(_refresh_paths(root, left_edits, bases, right))
+        if right_edits:
+            paths.update(_refresh_paths(root, right_edits, bases, left))
+    return disputed.intersection(edits.get(head, ()))
 
 
 def join_review_scope(
@@ -355,7 +366,8 @@ def join_review_scope(
         return None
     from challenge_tree import JoinComparison
 
-    patches = merge_patches(root, head, (point, tip))
+    merges = join_merges(root, head, point, tip)
+    patches = merge_patches(root, merges)
     if not patches:
         return JoinComparison(head, tip)
     merged = _merge_tree(root, (point, tip))
@@ -365,7 +377,7 @@ def join_review_scope(
     conflicts = {
         patch.path for patch in patches if patch.conflicted or patch.path in disputed
     }
-    conflicts |= _renamed_conflicts(root, head, disputed - conflicts, patches)
+    conflicts |= _renamed_conflicts(root, head, disputed - conflicts, merges, patches)
     return JoinComparison(
         merged.tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
     )
