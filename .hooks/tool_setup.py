@@ -18,12 +18,7 @@ from typing import IO
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group, JsonObject
-from project_files import (
-    SANDBOX_UV_TOOLS,
-    parallel_map,
-    persistent_tool_folder,
-    shared_tool_folder,
-)
+from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
@@ -455,6 +450,20 @@ def warm_tool_version(
 
         raise ValueError(tool_fill_note(directory, environment, tool))
     raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
+
+
+def persistent_tool_folder() -> Path:
+    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
+    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
+        return Path(custom)
+    if runner_temp := os.environ.get("RUNNER_TEMP"):
+        temp = Path(runner_temp).resolve()
+        for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
+            if (val := os.environ.get(key)) and not Path(val).resolve().is_relative_to(
+                temp
+            ):
+                return Path(val) / "hard-eng"
+    return shared_tool_folder()
 
 
 def lost_scanner_note(output: str) -> str:
