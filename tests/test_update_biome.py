@@ -22,12 +22,6 @@ from test_debt import adoptable
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
 from test_updates import select_release
-from update_gates import (
-    PIN_FILE,
-    biome_installs,
-    migrate_biome_configs,
-    plan_formatter_update,
-)
 from update_runner import UPDATE_BRANCH
 
 
@@ -251,6 +245,8 @@ def test_old_biome_timing_does_not_become_a_fixed_finding(
 
 
 def test_biome_update_refuses_config_extending_an_external_link(tmp_path: Path) -> None:
+    from update_gates import biome_installs
+
     root = tmp_path / "tree"
     root.mkdir()
     external = tmp_path / "shared.json"
@@ -263,6 +259,7 @@ def test_biome_update_refuses_config_extending_an_external_link(tmp_path: Path) 
 
 def test_biome_update_refuses_a_linked_default_config(tmp_path: Path) -> None:
     from tool_setup import TOOL_VERSIONS
+    from update_gates import PIN_FILE, plan_formatter_update
 
     new = TOOL_VERSIONS["biome"]
     major, minor, patch = new.split(".")
@@ -329,6 +326,8 @@ def test_the_switch_off_reference_distinguishes_refused_and_removed_variables() 
 def test_biome_migrates_a_config_without_an_editor_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from update_gates import migrate_biome_configs
+
     config = tmp_path / "biome.json"
     config.write_text('{"files":{"ignore":["dist"]}}\n')
     migrate = Mock()
