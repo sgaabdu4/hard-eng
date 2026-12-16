@@ -35,6 +35,41 @@ def test_a_removed_recipe_flag_still_exists_on_installed_hard_eng(
     validate_rules(root, base, full=True)
 
 
+@pytest.mark.parametrize("still_defined", [True, False])
+def test_removed_workflow_flag_is_checked_against_installed_sources(
+    tmp_path: Path, still_defined: bool
+) -> None:
+    workflow = ".github/workflows/update.yml"
+    root = project(
+        tmp_path,
+        {
+            "AGENTS.md": "# Project rules\n\nUse `--no-merge` for manual updates.\n",
+            workflow: (
+                "on: workflow_dispatch\njobs:\n  update:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: python3 .hooks/hard-eng.py update-pr --no-merge\n"
+            ),
+            ".hooks/hard-eng.py": "",
+            ".hooks/deliver.py": 'parser.add_argument("--no-merge")\n'
+            if still_defined
+            else "",
+            ".hooks/hard-eng-source.json": '{"files":[".hooks/hard-eng.py",".hooks/deliver.py"]}\n',
+        },
+    )
+    base = git(root, "rev-parse", "HEAD").strip()
+    (root / workflow).write_text(
+        (root / workflow)
+        .read_text()
+        .replace("python3 .hooks/hard-eng.py update-pr --no-merge", "echo Ready")
+    )
+    if still_defined:
+        validate_rules(root, base, full=True)
+    else:
+        assert (
+            "`--no-merge` was removed by this branch but a core doc still names it at AGENTS.md:3"
+            in branch_refusal(root, base)
+        )
+
+
 def test_a_core_doc_that_links_a_missing_file_fails_check(tmp_path: Path) -> None:
     """HE-LIVING-DOCS: a core doc that links a file the project lacks fails, old links too."""
     files = {
