@@ -1,6 +1,5 @@
 """A plain local check of a gate with shards makes the refusals of a shard job."""
 
-import importlib.util
 import os
 import sys
 import threading
@@ -15,6 +14,7 @@ import pytest
 import test_shards
 from conftest import configure
 from gate_config import Gate, Group
+from test_git_env import capture_codex_yaml_bootstrap
 from test_shards import add_to_settings, log_lines, pytest_group, shard_gate
 
 shard_project = test_shards.shard_project
@@ -129,17 +129,7 @@ def test_only_a_merge_inside_the_workflow_skips_the_workflow_check(
 def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, actions: str, provided: bool
 ) -> None:
-    started: list[list[str]] = []
-
-    def no_yaml(_name: str) -> None:
-        return None
-
-    def restart(program: str, arguments: list[str]) -> None:
-        assert program == "uv"
-        started.append(arguments[:3])
-
-    monkeypatch.setattr(importlib.util, "find_spec", no_yaml)
-    monkeypatch.setattr(os, "execvp", restart)
+    started = capture_codex_yaml_bootstrap(monkeypatch)
 
     def checked(**_options: object) -> int:
         return 0
@@ -148,11 +138,6 @@ def test_only_a_merge_inside_the_workflow_skips_the_python_runtime_setup(
         return []
 
     monkeypatch.setattr(runner, "check", checked)
-    monkeypatch.setattr(os, "environ", os.environ.copy())
-    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-    monkeypatch.setenv("UV_CACHE_DIR", "chosen-cache")
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setenv("HARD_ENG_RESTARTED", "")
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     arguments = Namespace(
         shard="merge",

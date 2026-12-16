@@ -25,7 +25,7 @@ Deliverables: None.
 
 Owners: `.hooks/tool_setup.py` starts the YAML runtime. `.hooks/sandbox_uv_cache.py` selects and prepares the Codex cache. `tests/test_storage_hygiene.py` tests selection. `tests/test_tool_environment.py` tests gate launchers, setup probes, and regression replay.
 Same cause: Searched the YAML runtime, native gate, and regression command launchers. Managed uvx scanners already use a writable tool cache.
-Single source: The sandbox cache module selects the environment for each gate from its working directory. Gate launch, setup probes, shard collection and regression replay use that decision.
+Single source: The sandbox cache module selects the environment for each gate from its working directory. Gate launch, setup probes, shard collection and regression replay use that decision. The commit-secrets and shard startup tests share one Codex bootstrap fixture.
 
 ## Decisions + authorization
 
