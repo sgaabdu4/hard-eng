@@ -1,5 +1,6 @@
 """The debt record a Hard Eng update carries: which gates the release changed, and whether the update PR holds exactly what a fresh scan finds."""
 
+import json
 import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -25,6 +26,22 @@ from gate_config import (
 from project_files import git_file
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+
+
+def updated_debt(root: Path, changes: dict[str, str]) -> None:
+    """A Hard Eng update marks the record as waiting for `adopt` and keeps its lines and schedules; the scan of old findings runs in `adopt`."""
+    try:
+        old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+        new = json.loads(changes[SOURCE_FILE]).get("revision")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return
+    if not isinstance(old, str) or not isinstance(new, str) or old == new:
+        return
+    from debt_change import marked_branch
+
+    before = load_record(root) or Record({}, {}, [])
+    mark = Record(before.gates, before.rules, before.schedules, marked_branch(root))
+    changes[DEBT_FILE] = mark.text()
 
 
 def enable_send_limits(root: Path) -> None:

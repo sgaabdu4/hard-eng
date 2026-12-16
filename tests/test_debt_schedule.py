@@ -9,6 +9,7 @@ from pathlib import Path
 import debt
 import debt_change
 import debt_rules
+import debt_update
 import pytest
 import update
 from comments import validate_suppressions
@@ -89,7 +90,7 @@ def project(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def updated(root: Path, revision: str = NEW) -> dict[str, str]:
     changes = {SOURCE_FILE: json.dumps({"revision": revision})}
-    debt.updated_debt(root, changes)
+    debt_update.updated_debt(root, changes)
     (root / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
     install(root, revision)
     return changes
@@ -110,7 +111,7 @@ def test_an_update_marks_the_record_pending_and_scans_nothing(
 
     base = git(project, "rev-parse", "HEAD")
     same = {SOURCE_FILE: json.dumps({"revision": OLD})}
-    debt.updated_debt(project, same)
+    debt_update.updated_debt(project, same)
     assert debt.DEBT_FILE not in same
     with monkeypatch.context() as patched:
         patched.setattr(whole_project, "whole_kinds", scan)
@@ -445,7 +446,7 @@ def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
     base = commit(project, "record")
     changes = updated(project)
     again = {SOURCE_FILE: json.dumps({"revision": "c" * 40})}
-    debt.updated_debt(project, again)
+    debt_update.updated_debt(project, again)
     assert again[debt.DEBT_FILE] == changes[debt.DEBT_FILE]
     record = debt.parse(json.loads(changes[debt.DEBT_FILE]))
     assert (record.pending, record.schedules, record.lines()) == ("main", [(10, 3)], 7)
