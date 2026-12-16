@@ -6,9 +6,19 @@ from pathlib import Path
 
 import challenge
 import challenge_host
+import forge
 import push_text
 import pytest
-from conftest import commit, default_policy, fake_cli, git, record_challenge
+from conftest import (
+    SOURCE,
+    commit,
+    count_hook_calls,
+    default_policy,
+    fake_cli,
+    git,
+    load_module,
+    record_challenge,
+)
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_host import CODEX, session
 from test_gate_speed import counted_git, started
@@ -19,6 +29,41 @@ from test_ship_routes import (
     request_join_review,
     set_join_tips,
 )
+
+
+def test_loading_shipping_metadata_keeps_the_develop_call_budget() -> None:
+    calls = count_hook_calls(
+        lambda: load_module("counted_ship_record", SOURCE / ".hooks/ship_record.py")
+    )
+    assert calls <= 9, calls
+
+
+def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path, base="develop")
+    point = git(root, "rev-parse", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/develop", point)
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    git(root, "switch", "-qc", "feature")
+    (root / "app.py").write_text("value = 2\n")
+    head = commit(root, "small edit")
+    git(root, "update-ref", "refs/remotes/origin/feature", head)
+    record_challenge(root, head, point)
+
+    def redundant_lookup(_root: Path) -> str:
+        pytest.fail("the boundary already identified the remote default")
+
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    monkeypatch.delenv("CI_DEFAULT_BRANCH", raising=False)
+    monkeypatch.setattr(forge, "release_branch", redundant_lookup)
+    policy = default_policy()
+    policy["base"] = "develop"
+    with counted_git() as starts:
+        push_text.enforce_push_challenge(
+            root, head, "refs/heads/feature", policy, point
+        )
+    assert len(starts) == 1, starts
 
 
 @pytest.mark.parametrize("incoming", ["develop", "older develop", "main"])
