@@ -593,6 +593,12 @@ def base_pins(tool: str, directory: Path, stale: list[Stale]) -> set[str]:
 
     blob = base_blob(top, commit, lock.relative_to(top).as_posix())
     text = blob.decode(errors="replace") if blob else ""
+    if tool in {"uv", "poetry"}:
+        from poetry_freshness import canonical
+
+        return {
+            item[0] for item in stale if holds_pin(text, canonical(item[0]), item[1])
+        }
     return {entry for entry, current, _ in stale if holds_pin(text, entry, current)}
 
 
