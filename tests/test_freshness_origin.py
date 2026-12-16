@@ -85,7 +85,7 @@ def branch_repo(
     base_text: str | None,
     head: tuple[str, str],
 ) -> str:
-    """The merge base holds `base_text` in the lock (none when None); the work tree holds the head lock."""
+    """The merge base holds `base_text` in the lock (none when None); the branch commits the head lock when Git tracks a change to it."""
     git(root, "init", "-q")
     git(root, "config", "user.email", "test@example.com")
     git(root, "config", "user.name", "Test")
@@ -99,6 +99,8 @@ def branch_repo(
     base = commit(root, "base")
     git(root, "switch", "-q", "-")
     (root / lock).write_text(text)
+    if git(root, "status", "--porcelain", "--", lock):
+        commit(root, "head")
     return base
 
 
@@ -289,3 +291,15 @@ def test_real_lock_lines_give_the_pin_of_the_named_package(
             tool, freshness_gate(tool), report, tmp_path, [row], {row[0]}
         )
     assert text.endswith(form)
+
+
+def test_an_untracked_lock_keeps_the_baseline_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".gitignore").write_text("pubspec.lock\n")
+    lock, template = LOCKS["dart"]
+    base = branch_repo(
+        tmp_path, monkeypatch, None, (lock, template.replace("<v>", OLD))
+    )
+    text = message(tmp_path, "dart", [("http", OLD, "2.0.0")], base, monkeypatch)
+    assert text.endswith(BASELINE)
