@@ -188,7 +188,7 @@ def cache_environment(
     if shared := scanner_cache_for(command):
         resolved["UV_CACHE_DIR"] = shared
     elif (cache := environment.get(SANDBOX_UV_CACHE)) or replay:
-        subcommand, options = uv_flags(command)
+        subcommand, options, _ = uv_arguments(command)
         cwd, project = uv_directories(
             subcommand, options, directory.resolve(), environment
         )
@@ -307,7 +307,7 @@ def cache_failure_note(
     tool, explicit = uvx_request(command)
     inner = poetry_uv(command, tool)
     uv = command[inner:] if inner else command
-    subcommand, flags = uv_flags(uv)
+    subcommand, flags, program = uv_arguments(uv)
     uv_download = (subcommand in {"run", "sync"} or tool is not None) and (
         "failed to download" in message or "failed to fetch:" in message
     )
@@ -325,7 +325,7 @@ def cache_failure_note(
         )
     ):
         return ""
-    project_fill = uv_project_fill(flags, subcommand)
+    project_fill = uv_project_fill(subcommand, flags, program)
     inner_fill = ""
     if inner and not poetry_venv:
         launcher = shlex.join(word for word in command[:inner] if word != "--offline")
@@ -354,16 +354,23 @@ def poetry_uv(command: list[str], tool: str | None) -> int:
     return start + 1 if command[start : start + 2] == ["run", "uv"] else 0
 
 
-def uv_project_fill(options: list[str], subcommand: str) -> str:
+def uv_project_fill(subcommand: str, options: list[str], program: list[str]) -> str:
     from regression_shell import keep_flags
 
     options = [
         word for word in options if word not in {"--offline", "--no-offline", "--"}
     ]
-    if subcommand == "run" and any(
+    if subcommand == "sync":
+        return shlex.join(["uv", "sync", *options, "--no-offline"])
+    script_flags = {"--script", "--gui-script", "-s"}
+    script = program[0] if program and script_flags.intersection(options) else None
+    with_packages = subcommand == "run" and any(
         word.partition("=")[0] in {"--with", "--with-editable", "--with-requirements"}
+        or word.startswith("-w")
         for word in options
-    ):
+    )
+    if with_packages and not script:
+        options = [word for word in options if word not in {"--module", "-m"}]
         return shlex.join(
             ["uv", "run", *options, "--no-offline", "python", "-c", "pass"]
         )
@@ -389,23 +396,73 @@ def uv_project_fill(options: list[str], subcommand: str) -> str:
         ),
         frozenset({"--no-config", "--all-groups", "--all-extras"}),
     )
+    if script:
+        script_sync = shlex.join(
+            ["uv", "sync", "--script", script, *location, "--no-offline"]
+        )
+        if with_packages:
+            extras = [
+                word
+                for word in options
+                if word not in script_flags | {"--locked", "--frozen", "--no-project"}
+            ]
+            warm = shlex.join(
+                [
+                    "uv",
+                    "run",
+                    "--no-project",
+                    *extras,
+                    "--no-offline",
+                    "python",
+                    "-c",
+                    "pass",
+                ]
+            )
+            return shlex.join(["sh", "-c", f"{script_sync} && {warm}"])
+        return script_sync
     return shlex.join(["uv", "sync", "--locked", *location, "--no-offline"])
 
 
-def uv_flags(command: list[str]) -> tuple[str, list[str]]:
+def uv_arguments(command: list[str]) -> tuple[str, list[str], list[str]]:
     if not command or Path(command[0]).name != "uv":
-        return "", []
+        return "", [], []
     from doc_checks import UV_VALUE_FLAGS, _skip_flags
 
     value_flags = UV_VALUE_FLAGS | {
+        "--allow-insecure-host",
+        "--color",
         "--config-file",
+        "--config-setting",
+        "--config-settings-package",
         "--index",
         "--default-index",
         "--extra-index-url",
+        "--exclude-newer",
+        "--exclude-newer-package",
         "--find-links",
-        "-f",
-        "--config-setting",
+        "--fork-strategy",
+        "--index-strategy",
+        "--keyring-provider",
+        "--link-mode",
+        "--no-binary-package",
+        "--no-build-isolation-package",
+        "--no-build-package",
+        "--no-editable-package",
+        "--no-extra",
+        "--no-group",
+        "--no-sources-package",
+        "--only-group",
+        "--prerelease",
+        "--prerelease-package",
+        "--python-platform",
+        "--reinstall-package",
+        "--resolution",
+        "--upgrade-group",
         "-C",
+        "-P",
+        "-f",
+        "-i",
+        "-w",
     }
     index = _skip_flags(command, 1, value_flags)
     subcommand = command[index] if index < len(command) else ""
@@ -414,7 +471,7 @@ def uv_flags(command: list[str]) -> tuple[str, list[str]]:
         if subcommand == "run"
         else len(command)
     )
-    return subcommand, command[1:index] + command[index + 1 : limit]
+    return subcommand, command[1:index] + command[index + 1 : limit], command[limit:]
 
 
 def probe_output(
@@ -440,6 +497,8 @@ def fill_prefix(
     directory: Path, environment: Mapping[str, str], *, tools: bool = False
 ) -> str:
     fill = f"cd {shlex.quote(str(directory))} && UV_OFFLINE=false "
+    if config := environment.get("UV_CONFIG_FILE"):
+        fill += f"UV_CONFIG_FILE={shlex.quote(config)} "
     if cache := environment.get("UV_CACHE_DIR"):
         fill += f"UV_CACHE_DIR={shlex.quote(cache)} "
     if tools:
@@ -493,9 +552,14 @@ def fill_note(
 
 
 def uv_cache_directory(*, configured: bool = False) -> Path | None:
+    environment = None
+    if not configured and "UV_CONFIG_FILE" in os.environ:
+        environment = os.environ.copy()
+        environment.pop("UV_CONFIG_FILE")
     try:
         location = subprocess.check_output(
             ["uv", "cache", "dir", *([] if configured else ["--no-config"])],
+            env=environment,
             text=True,
             stderr=subprocess.DEVNULL,
             timeout=10,

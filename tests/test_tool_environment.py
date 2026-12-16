@@ -245,7 +245,9 @@ def test_uv_workspace_member_keeps_the_root_cache(
     assert environment is not None and "UV_CACHE_DIR" not in environment
 
 
-@pytest.mark.parametrize("mode", ["project", "disabled", "environment", "explicit"])
+@pytest.mark.parametrize(
+    "mode", ["project", "disabled", "environment", "explicit", "resolution"]
+)
 def test_native_uv_project_option_keeps_the_selected_packages_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -256,12 +258,14 @@ def test_native_uv_project_option_keeps_the_selected_packages_cache(
     package.mkdir()
     (package / "uv.toml").write_text('cache-dir = "chosen"\n')
 
-    options = ["--no-config"] if mode in {"disabled", "explicit"} else []
-    if mode == "explicit":
+    options = ["--no-config"] if mode in {"disabled", "explicit", "resolution"} else []
+    if mode in {"explicit", "resolution"}:
         (tmp_path / "ci.uv.toml").write_text('cache-dir = "explicit"\n')
         options.append("--config-file=ci.uv.toml")
     if mode == "environment":
         monkeypatch.setenv("UV_NO_CONFIG", "yes")
+    if mode == "resolution":
+        options[:0] = ["--resolution", "lowest-direct"]
     command = ["uv", "run", *options, "--project", "docs", "mkdocs"]
     env = tool_setup.command_uv_env(command, directory=tmp_path)
 
@@ -411,6 +415,16 @@ def test_gate_cache_miss_names_the_pinned_scanner(
             "Failed to fetch registry: error sending request",
             "",
         ),
+        (
+            ["uv", "sync", "--locked", "--all-packages", "--offline"],
+            "Because deptry was not found in the cache",
+            "uv sync --locked --all-packages",
+        ),
+        (
+            ["uv", "run", "--offline", "--with", "pyyaml", "--script", "script.py"],
+            "Because pyyaml was not found in the cache",
+            "uv sync --script script.py",
+        ),
     ],
 )
 def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
@@ -421,6 +435,9 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     advice: str,
 ) -> None:
     sandbox_gate_cache(tmp_path, monkeypatch)
+    config = tmp_path / "ci.uv.toml"
+    config.write_text('cache-dir = "chosen"\n')
+    monkeypatch.setenv("UV_CONFIG_FILE", str(config))
 
     def miss(
         command: list[str], *, stderr: IO[str], **_options: object
@@ -445,6 +462,7 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     if advice:
         assert advice in output
         assert "--no-offline" in output
+        assert f"UV_CONFIG_FILE={config}" in output
     else:
         assert output == f"error: {failure}\n"
 
@@ -716,45 +734,52 @@ def test_the_pre_fix_regression_uses_the_workspace_cache(
     assert actual == expected
 
 
-@pytest.mark.parametrize("warm_cache", ["ordinary", "project", "user", "stale"])
+@pytest.mark.parametrize(
+    "warm_cache", ["ordinary", "project", "user", "stale", "explicit"]
+)
 def test_yaml_bootstrap_can_use_the_ordinary_or_project_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm_cache: str
 ) -> None:
-    from sandbox_uv_cache import prepare_sandbox_uv_cache
+    from sandbox_uv_cache import prepare_sandbox_uv_cache, seed_yaml_cache
     from test_storage_hygiene import _populate_package_cache
 
     normal, configured = tmp_path / "normal", tmp_path / "configured"
-    normal.mkdir()
-    configured.mkdir()
     if warm_cache != "user":
         (tmp_path / "uv.toml").write_text('cache-dir = "configured"\n')
     monkeypatch.chdir(tmp_path)
-    warm = normal if warm_cache == "ordinary" else configured
+    warm = normal if warm_cache in {"ordinary", "explicit"} else configured
     artifact, _ = _populate_package_cache(warm)
     package = Path("wheels-v8/pypi/pyyaml/pyyaml-wheel")
     if warm_cache == "stale":
-        from sandbox_uv_cache import seed_yaml_cache
-
         _populate_package_cache(normal)
         seed_yaml_cache(normal, tmp_path / ".hard-eng/sandbox-uv-cache/bootstrap")
         (normal / package).unlink()
     monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-    for name in ("CI", "UV_CACHE_DIR", SANDBOX_UV_CACHE, SANDBOX_UV_TOOLS):
+    for name in (
+        "CI",
+        "UV_CACHE_DIR",
+        "UV_CONFIG_FILE",
+        SANDBOX_UV_CACHE,
+        SANDBOX_UV_TOOLS,
+    ):
         monkeypatch.delenv(name, raising=False)
+    if warm_cache == "explicit":
+        monkeypatch.setenv("UV_CONFIG_FILE", "uv.toml")
 
-    def cache_dir(command: list[str], **_options: object) -> str:
-        return str(normal if "--no-config" in command else configured)
-
-    def writable(path: Path) -> bool:
-        return path == configured
+    def cache_dir(
+        command: list[str], *, env: dict[str, str] | None = None, **_options: object
+    ) -> str:
+        effective = "--no-config" not in command or "UV_CONFIG_FILE" in (
+            env or os.environ
+        )
+        return str(configured if effective else normal)
 
     monkeypatch.setattr(subprocess, "check_output", cache_dir)
-    monkeypatch.setattr("sandbox_uv_cache.writable_parent", writable)
+    monkeypatch.setattr("sandbox_uv_cache.writable_parent", configured.__eq__)
 
     options = prepare_sandbox_uv_cache(tmp_path)
 
-    assert "--cache-dir" in options
     selected = Path(options[options.index("--cache-dir") + 1])
     result = selected / artifact.relative_to(warm)
     assert result.is_file()
