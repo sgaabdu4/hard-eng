@@ -451,9 +451,9 @@ def warm_tool_version(
             stamp.touch()
         return
     if directory is not None:
-        from sandbox_uv_cache import fill_note
+        from sandbox_uv_cache import tool_fill_note
 
-        raise ValueError(fill_note(directory, environment, tool=tool))
+        raise ValueError(tool_fill_note(directory, environment, tool))
     raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
 
 
