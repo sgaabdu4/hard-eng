@@ -461,14 +461,16 @@ def test_open_join_bundle_uses_summaries_for_changed_plans(
     assert "This is a closing round" not in prompt
     summary = "Changed plans (Outcome + Acceptance):\n### PLAN.md" in prompt
     plan_patch = "diff --git a/PLAN.md b/PLAN.md" in prompt
-    assert summary is (plan_lines == 0)
+    assert summary
     assert plan_patch is (plan_lines > 0)
-    if plan_lines == 2400:
-        cut = next(
-            line for line in prompt.splitlines() if line.startswith("[diff cut at ")
+    if plan_lines:
+        assert "## Outcome + scope" in prompt
+        assert "A condition the reviewer needs to see." in prompt
+        assert any(
+            line.startswith("[diff cut at ") and "requirements in PLAN.md" in line
+            for line in prompt.splitlines()
         )
-        assert "PLAN.md" in cut
-    else:
+    if plan_lines < 2400:
         assert "diff --git a/extra.py b/extra.py" in prompt
 
 
