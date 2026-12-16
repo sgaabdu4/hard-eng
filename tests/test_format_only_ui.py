@@ -61,9 +61,14 @@ def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Biome 2.6.11 output for these inputs and configs, recorded from the real tool: it joins the union, writes the configured quotes and indent, and leaves `.less` alone."""
     folder = tmp_path / "bin"
     folder.mkdir(parents=True)
-    (folder / "outputs.json").write_text(json.dumps(
-            {"{}\n": {BASE_APP: FORMATTED_APP}, OLD_CONFIG: {BASE_APP: OLD_FORMATTED_APP}}
-        ))
+    (folder / "outputs.json").write_text(
+        json.dumps(
+            {
+                "{}\n": {BASE_APP: FORMATTED_APP},
+                OLD_CONFIG: {BASE_APP: OLD_FORMATTED_APP},
+            }
+        )
+    )
     script = folder / "biome"
     script.write_text(f"#!{sys.executable}\n{FAKE_BIOME}")
     script.chmod(0o755)
