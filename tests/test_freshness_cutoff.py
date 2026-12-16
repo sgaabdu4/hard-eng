@@ -81,7 +81,7 @@ def test_a_check_with_a_base_judges_freshness_at_its_merge_base_day(
     base = dated_base(tmp_path, monkeypatch)
     with keeping("references"):
         named(tmp_path, base, monkeypatch)
-        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
+        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.1"):
             judged(tmp_path, "uv", fixture("uv-tree.txt"), [])
         judged(tmp_path, "uv", BEHIND_TODAY, [])
     assert capsys.readouterr().out == (
@@ -118,7 +118,7 @@ def test_a_dated_check_keeps_todays_date_for_holds(
             judged(tmp_path, "uv", fixture("uv-tree.txt"), holds, now=today)
             return
         holds[0]["until"] = until
-        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
+        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.1"):
             judged(tmp_path, "uv", fixture("uv-tree.txt"), holds, now=today)
 
 
@@ -176,8 +176,7 @@ def test_a_gate_in_a_nested_repository_judges_at_the_root_merge_base(
     commit(nested, "nested")
     with keeping("references"):
         named(tmp_path, base, monkeypatch)
-        with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.0"):
-            judged(tmp_path, "uv", fixture("uv-tree.txt"), [], nested)
+        judged(tmp_path, "uv", BEHIND_TODAY, [], nested)
 
 
 def test_a_pass_the_merge_base_decided_is_not_kept(

@@ -691,9 +691,9 @@ def validate_freshness(
     tool = Path(gate["command"][0]).name
     holds: list[JsonObject] = gate.get("holds", [])
     with keeping("freshness"):
-        stale = outdated(tool, path, fetch, (today, today.date()), directory, holds)
+        due = outdated(tool, path, fetch, (today, today.date()), directory, holds)
         words = age_words(tool, today)
-        stale = not_waiting(stale, waiting, today, words[0])
+        stale = due = not_waiting(due, waiting, today, words[0])
         dated = judged_moment() if stale and tool not in LIVE_CLOCK_TOOLS else None
         if dated:
             from gate_cache import not_kept
@@ -707,7 +707,7 @@ def validate_freshness(
     if stale:
         from dependency_bump import OUTDATED, repair_commands
 
-        message = OUTDATED + failure_text(tool, gate, path, directory, stale)
+        message = OUTDATED + failure_text(tool, gate, path, directory, due)
         hint = BUMP_HINT if repair_commands(message) else ""
         raise ValueError(message + HOLD_HINT + hint)
     print(f"Every direct dependency is on its newest release {words[1]}")
