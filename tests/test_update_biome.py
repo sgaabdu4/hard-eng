@@ -321,7 +321,9 @@ def test_the_switch_off_reference_distinguishes_refused_and_removed_variables() 
     refused, _, removed = listed.partition("(Hard Eng removes ")
     assert "`BIOME_CONFIG_PATH`" in refused
     assert "`CARGO_HOME`" in refused
-    assert "`XDG_CONFIG_HOME`" in removed.partition(")")[0]
+    note = removed.partition(")")[0]
+    assert "every refused variable" in note
+    assert "`XDG_CONFIG_HOME`, which it allows in assignments" in note
 
 
 def test_biome_migrates_a_config_without_an_editor_schema(
