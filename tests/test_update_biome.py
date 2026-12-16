@@ -477,6 +477,28 @@ def test_biome_update_preserves_native_scope_when_the_gate_has_no_paths(
     assert list(scopes.values()) == [set(inputs)]
 
 
+def test_biome_fallback_leaves_gate_owned_files_to_the_gate(tmp_path: Path) -> None:
+    from update_gates import biome_scopes
+
+    files = {
+        "biome.json": "{}\n",
+        "root.ts": "export const root=1;\n",
+        "web/app.ts": "export const app=1;\n",
+    }
+    root = seed_repo(tmp_path, files).resolve()
+    gate: Gate = {
+        "name": "format-lint",
+        "role": "format-lint",
+        "command": ["biome", "ci", ".", "--line-width=100"],
+    }
+    group: Group = {"path": "web", "language": "javascript", "checks": [gate]}
+    scopes, _ = biome_scopes(root, {"packages": [group], "shared": []}, set(files))
+    assert scopes == {
+        (Path("."), "", ()): {"root.ts"},
+        (Path("web"), "", ("--line-width=100",)): {"web/app.ts"},
+    }
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 def test_biome_formats_nested_configs_in_their_native_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standalone: bool
