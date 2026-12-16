@@ -112,10 +112,44 @@ def test_the_pointer_note_follows_the_last_step_that_moves_it(
         (["--session", "s", "--json", "click", "#t"], ("s", False)),
         (["--session", "s", "--headed", "--json", "hover", "#t"], ("s", True)),
         (["--json", "--session", "s", "click", "#t"], ("s", False)),
-        (["--session", "s", "--state", "x.json", "click", "#t"], None),
+        (["--session", "s", "--ignore-https-errors", "hover", "#t"], ("s", True)),
+        (["--session", "s", "--ignore-https-errors", "open", "/"], ("s", False)),
+        (["--ignore-https-errors", "--session=s", "hover", "#t"], ("s", True)),
+        (["--state", "x.json", "--session", "s", "open", "/"], ("s", False)),
+        (["--session", "s", "--state", "x.json", "click", "#t"], ("s", False)),
+        (
+            ["--args", "--disable-dev-shm-usage", "--session", "s", "open", "/"],
+            ("s", False),
+        ),
+        (
+            ["--session", "s", "--args=--disable-dev-shm-usage", "open", "/"],
+            ("s", False),
+        ),
     ],
 )
 def test_a_plain_flag_beside_the_step_is_read_past(
     browser: ModuleType, argv: list[str], expected: tuple[str, bool] | None
 ) -> None:
     assert pointer_mark(argv) == expected
+
+
+def test_launch_arguments_keep_the_opened_route(tmp_path: Path, site: str) -> None:
+    from browser_notes import session_position
+
+    page(tmp_path, "start.html", "<p>Start</p>")
+    tab = session()
+    try:
+        plain_step(
+            tmp_path,
+            tab,
+            "--args",
+            "--disable-dev-shm-usage",
+            "open",
+            f"{site}/start.html",
+        )
+        route, _, context = session_position(
+            tmp_path / ".hard-eng/browser", tab, float("inf")
+        )
+        assert (route, context) == ("/start.html", ["browser-args"])
+    finally:
+        plain_step(tmp_path, tab, "close")

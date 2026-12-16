@@ -112,7 +112,7 @@ def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) ->
     from browser_notes import record_action
 
     for step in steps:
-        record_action(folder, ["--session", session, *step])
+        record_action(folder, ["--session", session, *step], manual=False)
         require(run_tool(tool, folder, session, *step))
 
 
@@ -169,8 +169,11 @@ def _step_has_secret(target: str) -> bool:
 
 
 def keep_replay(images: list[Path], page: Page) -> None:
+    from os import environ
     from urllib.parse import urlsplit
 
+    from browser import INIT_SCRIPTS
+    from browser_notes import BROWSER_ARGS
     from route_privacy import recorded_route
 
     parts = urlsplit(page.url)
@@ -185,10 +188,13 @@ def keep_replay(images: list[Path], page: Page) -> None:
         replay = {"steps": page.steps}
         if not hidden_url:
             replay["url"] = page.url
+    custom_opening = any(environ.get(name) for name in (INIT_SCRIPTS, BROWSER_ARGS))
     for image in images:
         record = image.with_suffix(".json")
         payload = json.loads(record.read_text())
-        payload["replay"] = replay
+        payload["replay"] = {**payload.get("replay", {}), **replay}
+        if custom_opening:
+            payload["replay"].pop("opening", None)
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
@@ -241,13 +247,15 @@ def run_capture(root: Path, argv: list[str]) -> int:
     if args.state:
         args.state = str(Path(args.state).resolve())
     tool, folder = ensure_tool(), output_folder(root)
-    limit_sessions(tool, folder, args.session)
+    args.reused = limit_sessions(tool, folder, args.session)
     found = False
     try:
         for index, page in enumerate(pages):
             args.name, args.url, args.steps = page
             if index:
-                run_tool(tool, folder, args.session, "close")
+                args.reused = (
+                    run_tool(tool, folder, args.session, "close").returncode != 0
+                )
             try:
                 images = capture_widths(tool, root, folder, args)
             except ValueError:
@@ -279,8 +287,11 @@ def capture_stepped_page(
     from ui_requests import settle_script
 
     folder = output_folder(root)
-    if width != WIDTHS[0]:
-        run_tool(tool, folder, args.session, "close")
+    reused = (
+        args.reused
+        if width == WIDTHS[0]
+        else (run_tool(tool, folder, args.session, "close").returncode != 0)
+    )
     state = ["--state", args.state] if args.state else []
     for step in (
         (*state, "set", "viewport", str(width), "900"),
@@ -330,4 +341,5 @@ def capture_stepped_page(
         width,
         settle_limit=limited,
         tap=True,
+        opening="" if reused else "fresh",
     )

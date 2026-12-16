@@ -236,7 +236,7 @@ DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
 RESTORE_MOVED = "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
 AFTER_CAPTURE = (
     RESTORE_MOVED
-    + "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])"
+    + "JSON.stringify([location.href, innerHeight, performance.timeOrigin])"
 )
 
 
@@ -380,9 +380,9 @@ def step_session(steps: list[str]) -> str:
     return ""
 
 
-def limit_sessions(tool: str, folder: Path, session: str) -> None:
-    """Refuse a session name that is not open yet when this checkout already holds the most it may, so a job that never closes cannot pile up browsers."""
-    from browser_notes import SESSION_NAME, actions_file, forget_session
+def limit_sessions(tool: str, folder: Path, session: str) -> bool:
+    """Enforce the checkout's browser limit and report whether the named session could hold prior state."""
+    from browser_notes import SESSION_NAME, forget_session
     from process_group import run_in_group
 
     done = run_in_group(
@@ -400,12 +400,11 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
             str(name) for name in (payload.get("data") or payload)["sessions"]
         ]
     except (ValueError, KeyError, TypeError, AttributeError):
-        return
+        return True
     if session not in open_names and SESSION_NAME.fullmatch(session):
         forget_session(folder, session)
-        actions_file(folder, session).unlink(missing_ok=True)
     if session in open_names or len(open_names) < MAX_SESSIONS:
-        return
+        return session in open_names
     closers = "; ".join(
         f"python3 .hooks/hard-eng.py browser --session {name} close"
         for name in open_names
@@ -542,7 +541,7 @@ def measure_page(
 ) -> tuple[list[dict[str, object]], dict[str, object], bool]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
-    from ui_measure import measure_script, same_element_script
+    from ui_measure import measure_script, measured_findings, same_element_script
 
     script = measure_script(session_actions(folder, session), scale, check_folds)
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
@@ -564,7 +563,7 @@ def measure_page(
             same_element_script(axe_contrast, [str(item["path"]) for item in own]),
         )
         own = [item for item, flag in zip(own, same, strict=True) if not flag]
-    others = [item for item in page["found"] if item["rule"] != "contrast"]
+    others = measured_findings(page["found"], page.get("route", ""))
     own_clean = [
         {key: value for key, value in item.items() if key != "path"} for item in own
     ]
@@ -583,6 +582,7 @@ def shoot_page(
     loading: tuple[bool, list[dict[str, object]]] | None = None,
     frames: list[dict[str, object]] | None = None,
     manual: bool = False,
+    opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
     from browser_notes import pointer_held, session_actions, session_position
@@ -624,9 +624,10 @@ def shoot_page(
             findings += state_extra("loading", *loading, findings)
         findings += frames or []
         actions = session_actions(folder, session)
-        start, opened_at, context = (
+        position: tuple[str | None, int, list[str]] = (
             session_position(folder, session, loaded_at) if manual else (None, 0, [])
         )
+        start, opened_at, context = position
         write_record(
             root,
             image,
@@ -651,6 +652,7 @@ def shoot_page(
                 else None
             ),
             manual_start=start,
+            opening=opening,
         )
     except ValueError:
         forget([image])
@@ -703,6 +705,7 @@ def capture_page(
         )
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
+    opening = "" if args.reused else "plain-batch"
     image = shoot_page(
         tool,
         root,
@@ -714,6 +717,7 @@ def capture_page(
         tap=True,
         loading=(blank, held_found),
         frames=frames,
+        opening="fresh" if fresh else opening,
     )
     return image, landed, held_text
 
@@ -825,7 +829,7 @@ def capture_widths(
         f"browser: retried the capture of {args.url}: the tool gave no reply",
         file=sys.stderr,
     )
-    run_tool(tool, folder, args.session, "close")
+    args.reused = run_tool(tool, folder, args.session, "close").returncode != 0
     return capture_all(tool, root, args)
 
 
@@ -950,10 +954,10 @@ def dispatch(root: Path, argv: list[str]) -> int:
     session = step_session(argv)
     steps, scripts = split_route_scripts(argv)
     tool = ensure_tool()
-    limit_sessions(tool, folder, session)
+    reused = limit_sessions(tool, folder, session)
     if scripts:
         keep_route_scripts(folder, session, scripts)
-    record_action(folder, steps)
+    record_action(folder, steps, reused=reused)
     record_pointer(folder, steps)
     space = checkout_space(folder, session)
     if "close" in steps:

@@ -841,8 +841,23 @@ GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
 const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
-return JSON.stringify({ found, measured, folds: FOLDS_EXPR });
+const route = found.some((item) => item.element_path) ? location.href : "";
+return JSON.stringify({ found, measured, route, folds: FOLDS_EXPR });
 })()"""
+
+
+def measured_findings(
+    findings: list[dict[str, object]], route: str
+) -> list[dict[str, object]]:
+    from route_privacy import capture_location
+
+    location, redacted = capture_location(route)
+    safe = location if location and not redacted else None
+    return [
+        {**item, "state_route": safe} if item.get("element_path") else item
+        for item in findings
+        if item["rule"] != "contrast"
+    ]
 
 
 def measure_script(
@@ -938,16 +953,18 @@ def write_record(
     pointer_held: bool = False,
     navigation_steps: list[str] | None = None,
     manual_start: str | None = None,
+    opening: str = "",
 ) -> Path:
     from capture_fresh import engine_pins
-    from route_privacy import recorded_route
+    from route_privacy import capture_location
 
+    saved_route, route_redacted = capture_location(route)
     payload: dict[str, object] = {
         "image": image.name,
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
         "width": width,
         "findings": findings,
-        "route": recorded_route(route),
+        "route": saved_route,
         **checkout_state(root),
         "engine": engine_pins(),
     }
@@ -966,8 +983,12 @@ def write_record(
         payload["pointer_held"] = True
     if navigation_steps:
         payload["navigation_steps"] = navigation_steps
-    if manual_start is not None:
-        payload["manual_start"] = manual_start
+    state = {
+        "manual_start": manual_start or None,
+        "replay": {"opening": opening} if opening else None,
+        "route_redacted": route_redacted if route else None,
+    }
+    payload.update((key, value) for key, value in state.items() if value is not None)
     record = image.with_suffix(".json")
     record.write_text(json.dumps(payload, indent=2) + "\n")
     return record

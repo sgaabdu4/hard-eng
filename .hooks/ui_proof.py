@@ -236,9 +236,9 @@ def finding_rules(record: Mapping[str, object]) -> str:
 
 
 def unrecorded(record: Mapping[str, object], base: Mapping[str, object]) -> Findings:
-    from ui_regress import findings_not_in_base
+    from ui_regress import compare_findings
 
-    return findings_not_in_base(record, base)
+    return compare_findings(record, base)[0]
 
 
 def _capture_stems(
@@ -331,10 +331,10 @@ def _unchanged_findings_problem(
 
     if not ui_regress.same_cover_rule(before, after):
         return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
-    new = unrecorded(after, before)
+    new, same_screen = ui_regress.compare_findings(after, before)
     if recovery := ui_regress.position_replay_recovery(after, new, base=before):
         return recovery
-    if not ui_regress.same_finding_screen(before, after):
+    if not same_screen:
         return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
     if new:
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"

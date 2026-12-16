@@ -2,6 +2,7 @@
 
 import json
 import socket
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -35,8 +36,8 @@ def stub_capture(
     def no_limit(*_: object) -> None:
         return None
 
-    def no_run(*_: object, **__: object) -> None:
-        return None
+    def no_run(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess([], 0, stdout="", stderr="")
 
     monkeypatch.setattr(browser, "ensure_tool", tool)
     monkeypatch.setattr(browser, "limit_sessions", no_limit)
