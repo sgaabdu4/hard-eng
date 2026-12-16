@@ -389,7 +389,8 @@ def provision_tools(
     offline: bool | None = None,
 ) -> None:
     targets = None
-    if SANDBOX_UV_TOOLS in os.environ:
+    quick = quick_mode() if offline is None else offline
+    if quick and SANDBOX_UV_TOOLS in os.environ:
         from sandbox_uv_cache import gate_tool_inventory
 
         first, executables, targets = gate_tool_inventory(root, groups)
@@ -402,7 +403,6 @@ def provision_tools(
         provision_batch(selected, timeout, offline=offline)
     elif selected:
         provision_batch(selected, timeout)
-    quick = quick_mode() if offline is None else offline
     if quick and (names := sorted(first & UVX_TOOLS)):
         if targets is not None:
             from sandbox_uv_cache import warm_gate_tools

@@ -245,21 +245,30 @@ def test_uv_workspace_member_keeps_the_root_cache(
     assert environment is not None and "UV_CACHE_DIR" not in environment
 
 
-@pytest.mark.parametrize("no_config", [False, True])
+@pytest.mark.parametrize("mode", ["project", "disabled", "environment", "explicit"])
 def test_native_uv_project_option_keeps_the_selected_packages_cache(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_config: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     cache = sandbox_gate_cache(tmp_path, monkeypatch)
+    monkeypatch.delenv("UV_NO_CONFIG", raising=False)
+    monkeypatch.delenv("UV_CONFIG_FILE", raising=False)
     package = tmp_path / "docs"
     package.mkdir()
     (package / "uv.toml").write_text('cache-dir = "chosen"\n')
 
-    options = ["--no-config"] if no_config else []
+    options = ["--no-config"] if mode in {"disabled", "explicit"} else []
+    if mode == "explicit":
+        (tmp_path / "ci.uv.toml").write_text('cache-dir = "explicit"\n')
+        options.append("--config-file=ci.uv.toml")
+    if mode == "environment":
+        monkeypatch.setenv("UV_NO_CONFIG", "yes")
     command = ["uv", "run", *options, "--project", "docs", "mkdocs"]
     env = tool_setup.command_uv_env(command, directory=tmp_path)
 
     assert env is not None
-    assert env.get("UV_CACHE_DIR") == (cache if no_config else None)
+    assert env.get("UV_CACHE_DIR") == (
+        cache if mode in {"disabled", "environment"} else None
+    )
 
 
 def test_an_ordinary_gate_failure_has_no_uv_cache_advice(
@@ -359,12 +368,22 @@ def test_gate_cache_miss_names_the_pinned_scanner(
     ("command", "failure", "advice"),
     [
         (
-            ["uv", "run", "--with", "deptry", "deptry", "."],
+            ["uv", "run", "--locked", "--with", "deptry", "deptry", "."],
             "Failed to fetch: `https://pypi.org/simple/deptry/`",
-            "uv run --no-sync --with deptry",
+            "uv run --locked --with deptry",
         ),
         (
-            ["uv", "run", "--cache-dir", "chosen", "--with", "deptry", "deptry", "."],
+            [
+                "uv",
+                "run",
+                "--no-sync",
+                "--cache-dir",
+                "chosen",
+                "--with",
+                "deptry",
+                "deptry",
+                ".",
+            ],
             "Failed to download deptry",
             "uv run --no-sync --cache-dir chosen --with deptry",
         ),
@@ -376,13 +395,16 @@ def test_gate_cache_miss_names_the_pinned_scanner(
                 "uv",
                 "run",
                 "--active",
+                "--no-sync",
+                "--index",
+                "https://example.invalid/simple/",
                 "--with",
                 "deptry",
                 "deptry",
                 ".",
             ],
             "Failed to download deptry",
-            "uv run --no-sync --with deptry",
+            "uvx poetry@2.5.3 run uv run --active --no-sync --index https://example.invalid/simple/ --with deptry",
         ),
         (
             ["uv", "tree", "--outdated"],
@@ -422,6 +444,7 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     assert result.returncode == 1
     if advice:
         assert advice in output
+        assert "--no-offline" in output
     else:
         assert output == f"error: {failure}\n"
 
