@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from challenge_tree import JoinComparison, MergePatch, MergeTree
+    from challenge_tree import JoinComparison, MergePatch
 
 METHODS = (("squashMergeAllowed", "squash"), ("mergeCommitAllowed", "merge"))
 SETTING_NAMES = ("rebaseMergeAllowed", *(name for name, _ in METHODS))
@@ -373,17 +373,20 @@ def join_review_scope(
     merged = _merge_tree(root, (point, tip))
     if merged is None:
         raise ValueError("Git could not compare the join's two inherited tips.")
-    disputed = set(merged.paths)
+    tree, _, paths = merged
+    disputed = set(paths)
     conflicts = {
         patch.path for patch in patches if patch.conflicted or patch.path in disputed
     }
     conflicts |= _renamed_conflicts(root, head, disputed - conflicts, merges, patches)
     return JoinComparison(
-        merged.tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
+        tree, tip, tuple(sorted(conflicts)), tuple(sorted(disputed - conflicts))
     )
 
 
-def _merge_tree(root: Path, parents: "Sequence[str]") -> "MergeTree | None":
+def _merge_tree(
+    root: Path, parents: "Sequence[str]"
+) -> tuple[str, bool, tuple[str, ...]] | None:
     joined = subprocess.run(
         [
             "git",
@@ -405,9 +408,7 @@ def _merge_tree(root: Path, parents: "Sequence[str]") -> "MergeTree | None":
         )
     tree, *paths = joined.stdout.rstrip("\0").split("\0")
     if tree and joined.returncode in (0, 1):
-        from challenge_tree import MergeTree
-
-        return MergeTree(tree, joined.returncode == 1, tuple(paths))
+        return tree, joined.returncode == 1, tuple(paths)
     return None
 
 

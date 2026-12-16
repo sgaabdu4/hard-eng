@@ -200,7 +200,10 @@ def _landed_direct_join(root: Path, base: str) -> str | None:
     except subprocess.CalledProcessError:
         return None
     merged = _merge_tree(root, parents) if parents[1] in line.split() else None
-    if merged and not merged.conflicted and merged.tree == tree_of(root, "HEAD"):
+    if merged is None:
+        return None
+    tree, conflicted, _ = merged
+    if not conflicted and tree == tree_of(root, "HEAD"):
         return parents[1]
     return None
 
