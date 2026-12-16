@@ -616,8 +616,8 @@ def fill_note(
     directory: Path,
     environment: Mapping[str, str],
     *,
+    project_fill: str,
     tool: str | None = None,
-    project_fill: str = "uv sync --locked",
     poetry_venv: bool = False,
 ) -> str:
     fill = fill_prefix(directory, environment)
@@ -625,11 +625,6 @@ def fill_note(
         environment.get(SANDBOX_UV_CACHE) if "UV_CACHE_DIR" not in environment else None
     )
     option = f"--cache-dir {shlex.quote(fallback)} " if fallback else ""
-    config_help = (
-        f"uvx uses a separate cache from the project. Add {option.strip()} to uvx in the gate.\n"
-        if fallback
-        else ""
-    )
     command = fill_prefix(directory, environment, tools=True)
     if poetry_venv:
         launcher = (
@@ -639,16 +634,18 @@ def fill_note(
         )
         return f"To prepare the Poetry virtualenv, run outside the sandbox:\n  {command}{launcher} sync"
     if tool:
-        return (
-            f"To fill the tool cache, run outside the sandbox:\n"
-            f"  {command}uvx {option}{shlex.quote(tool)} --version\n{config_help}"
-        )
+        return tool_fill_note(directory, environment, tool)
     return (
         "If uv needs a cached package, run outside the sandbox:\n"
         f"  {fill}{project_fill}\n"
         "If uv failed on a read-only cache after this gate changed directory, set cache-dir "
         "to a writable path in that package's uv.toml or launch from its gate directory."
     )
+
+
+def tool_fill_note(directory: Path, environment: Mapping[str, str], tool: str) -> str:
+    command = fill_prefix(directory, environment, tools=True)
+    return f"To fill the tool cache, run outside the sandbox:\n  {command}uvx {shlex.quote(tool)} --version"
 
 
 def uv_cache_directory(*, configured: bool = False) -> Path | None:
