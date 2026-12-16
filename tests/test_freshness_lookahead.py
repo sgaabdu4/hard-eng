@@ -1,4 +1,4 @@
-"""A failing freshness check repairs every pin that today's cutoff already reaches, so the next move of the merge base uncovers none of them; the gate and the bump name the same steps."""
+"""A failing freshness check repairs every pin that today's cutoff already reaches, so the next move of the merge base uncovers none of them; the gate and the bump name the same steps, and a cached registry table hides no stale row."""
 
 import os
 import re
@@ -15,6 +15,7 @@ from dependency_bump import due_repairs, repair_commands
 from freshness import validate_freshness
 from gate_config import Gate, Group
 from project_files import keeping
+from test_dependency_bump import FIXTURES as BUN_REPORTS
 from test_freshness import Registry, fixture, moment
 from test_freshness_cutoff import RECORDS, dated_base, named
 
@@ -22,6 +23,12 @@ UV_GATE: Gate = {
     "name": "freshness",
     "role": "freshness",
     "command": ["uv", "tree", "--frozen", "--outdated", "--all-groups", "--depth", "1"],
+    "report": {"type": "freshness", "path": "coverage/freshness.txt", "stdout": True},
+}
+BUN_GATE: Gate = {
+    "name": "freshness",
+    "role": "freshness",
+    "command": ["bun", "outdated", "--minimum-release-age=172800"],
     "report": {"type": "freshness", "path": "coverage/freshness.txt", "stdout": True},
 }
 BEHIND_AT_BASE_AND_TODAY = (
@@ -99,6 +106,23 @@ def test_the_gate_and_the_bump_name_the_same_repair_commands(
     assert manual == []
     gate = gate_commands(tmp_path, fixture("uv-tree.txt"), base, today, monkeypatch)
     assert gate == [command for _, command in repairs]
+
+
+def test_a_row_that_the_package_manager_cache_hides_is_still_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale, fresh = BUN_REPORTS / "bun-outdated.txt", BUN_REPORTS / "bun-up-to-date.txt"
+    stub_tool(
+        tmp_path,
+        monkeypatch,
+        "bun",
+        f'case "$*" in outdated*--no-cache*) cat {stale};; outdated*) cat {fresh};; esac',
+    )
+    repairs, manual = due_repairs(tmp_path, [{"path": ".", "checks": [BUN_GATE]}])
+    assert manual == []
+    assert [command for _, command in repairs] == [
+        "bun update --latest --minimum-release-age=172800 --ignore-scripts is-odd left-pad"
+    ]
 
 
 def test_a_later_merge_base_flags_none_of_the_moved_pins(
