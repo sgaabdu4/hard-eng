@@ -484,16 +484,21 @@ def _commit_section(root: Path, history: tuple[str, ...], budget: int) -> str:
 
 
 def _plan_summaries(texts: list[tuple[str, str]], room: int) -> tuple[str, set[str]]:
-    summarized: set[str] = set()
-    parts: list[str] = []
-    for name, text in texts:
-        summary = _plan_summary(name, text)
-        size = len(summary.encode()) + (2 if parts else 0)
-        if summary and size <= room:
-            summarized.add(name)
-            parts.append(summary)
-            room -= size
-    return "\n\n".join(parts), summarized
+    summaries = {
+        name: summary for name, text in texts if (summary := _plan_summary(name, text))
+    }
+    full = "\n\n".join(summaries.values())
+    if len(full.encode()) <= room or not summaries:
+        return full, set(summaries)
+    cut = f"{CUT_MARK}{room} bytes; read the full requirements in "
+    note = f"{cut}{', '.join(summaries)}]"
+    if len(note.encode()) > room:
+        note = f"{cut}the changed plans]"
+    if len(note.encode()) > room:
+        return "", set()
+    summary = _clip_lines(full, room, note)
+    shown = summary.removesuffix(note)
+    return summary, {name for name, part in summaries.items() if part in shown}
 
 
 def open_bundle(
