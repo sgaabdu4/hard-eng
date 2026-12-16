@@ -27,9 +27,9 @@ from challenge import (
     undotted,
 )
 from challenge_carry import SUBMODULES, _batch_git_blobs
-from challenge_tree import inherited_tips, review_tree
+from challenge_tree import MergePatch, inherited_tips, review_tree
 from plans import SECTION_HEADING, _is_test, is_plan_path
-from ship_record import MergePatch, diff_sections, join_history, merge_patches
+from ship_record import diff_sections, join_history, merge_patches
 
 COMMITS_BYTES = 2_000
 PLANS_BYTES = 6_000
