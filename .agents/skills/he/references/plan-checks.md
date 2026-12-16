@@ -51,6 +51,12 @@ flowchart TD
 - Repair is the sole failed-baseline implementation route: record failures, bounded repair steps + intended proof before edits. The repair plan stays `Status: Draft` with `Handoff: Clarification`, and its Blockers name the failed gates. The Stop check refuses a Draft plan beside code edits, so run `python3 .hooks/hard-eng.py check --plan-stage Draft --full` after each fix; `--full` also runs the gates that a default check leaves to CI. Set the plan Ready only after reruns pass every gate and package that Blockers names. Preserve the original failed evidence; after repair, record the passing rerun as current baseline and complete normal build checks. Never declare Ready while checks fail.
 - Feature resumes only after the repair revision is on the intended main branch and required CI/delivery checks pass. An open PR or local pass is insufficient. Keep repair and feature plans/diffs separate; apply the feature's original authorization and readiness rules after updating its baseline.
 
+## Freshness repairs
+
+- A freshness failure lists every pin that today's cutoff reaches, at today's targets, not only the pins that fail at the merge base. One repair then clears what the next move of the merge base would flag.
+- A pin that the merge base already holds: upgrade it in a separate PR before other work, as a [baseline repair](#baseline-repair). The check prints `in a separate PR first (baseline repair)`.
+- A pin that this branch added or moved: fix it in this PR. The check prints `in this PR`. When no failing pin is on the merge base, every listed pin is fixed in this PR.
+
 ## Step plans
 
 - One effort over several PRs keeps one parent plan, Ready until the last step. Each step PR carries its own Complete plan at `features/<slug>/<step>/PLAN.md` with only that step's boxes, and a `Parent:` line under Status with the parent plan's path.
