@@ -341,6 +341,7 @@ def test_gate_cache_miss_names_the_pinned_scanner(
 ) -> None:
     sandbox_gate_cache(tmp_path, monkeypatch)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    monkeypatch.setattr("sandbox_uv_cache.uv_project_fill", None)
 
     def miss(
         command: list[str], *, stderr: IO[str], **_options: object
@@ -361,7 +362,6 @@ def test_gate_cache_miss_names_the_pinned_scanner(
         )
         log.seek(0)
         output = log.read()
-
     assert result.returncode == 1
     expected_cache = "chosen" if explicit else str(tool_setup.scanner_uv_cache())
     assert f"UV_CACHE_DIR={expected_cache}" in output
@@ -459,10 +459,10 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
         )
         log.seek(0)
         output = log.read()
-
     assert result.returncode == 1
     if advice:
         assert advice in output
+        assert command[-1] != "script.py" or "--with pyyaml" in output
         assert "--no-offline" in output
         assert f"UV_CONFIG_FILE={config}" in output
     else:
