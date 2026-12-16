@@ -15,12 +15,6 @@ JOIN_CONFLICT = JOIN_COVER + "conflict:"
 CHUNK = 2000
 
 
-class MergeTree(NamedTuple):
-    tree: str
-    conflicted: bool = False
-    paths: tuple[str, ...] = ()
-
-
 class MergePatch(NamedTuple):
     merge: str
     path: str
