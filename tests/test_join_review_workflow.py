@@ -63,10 +63,21 @@ def test_pre_push_reuses_the_default_ref_when_the_history_shows_it(
     monkeypatch.setattr(forge, "release_branch", redundant_lookup)
     policy = default_policy()
     policy["base"] = "develop"
-    with counted_git() as starts:
+
+    def enforce() -> None:
         push_text.enforce_push_challenge(
             root, head, "refs/heads/feature", policy, point
         )
+
+    before = count_hook_calls(enforce)
+    base_tip = point
+    tree = git(root, "rev-parse", f"{point}^{{tree}}")
+    for _ in range(25):
+        base_tip = git(root, "commit-tree", tree, "-p", base_tip, "-m", "base advances")
+    git(root, "update-ref", "refs/remotes/origin/develop", base_tip)
+    assert count_hook_calls(enforce) <= before + 5
+    with counted_git() as starts:
+        enforce()
     assert len(starts) == 1, starts
 
 
