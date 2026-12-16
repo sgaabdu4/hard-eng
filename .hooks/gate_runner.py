@@ -887,7 +887,7 @@ def check_command(args: "Namespace") -> int:
         if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1":
             from sandbox_uv_cache import start_check
 
-            start_check(ROOT)
+            start_check(ROOT, bootstrap_only=args.commit_secrets)
         else:
             ensure_python_runtime()
     exit_when_stopped()

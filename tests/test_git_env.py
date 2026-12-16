@@ -110,3 +110,20 @@ def test_commit_secrets_bootstraps_python_in_codex(
 
     assert gate_runner.main() == 27
     assert events == [["uv", "run", "--offline"], ["secrets"]]
+
+
+def test_commit_secrets_with_yaml_skips_uv_cache_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gate_runner
+    import push_text
+
+    def check(_root: Path, _base: str | None) -> int:
+        return 27
+
+    monkeypatch.setenv("CODEX_SANDBOX_NETWORK_DISABLED", "1")
+    monkeypatch.setattr("sandbox_uv_cache.prepare_sandbox_uv_cache", None)
+    monkeypatch.setattr(push_text, "commit_secrets_check", check)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--commit-secrets"])
+
+    assert gate_runner.main() == 27
