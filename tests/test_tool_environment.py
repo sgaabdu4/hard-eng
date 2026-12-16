@@ -420,6 +420,11 @@ def test_gate_cache_miss_names_the_pinned_scanner(
             "Because deptry was not found in the cache",
             "uv sync --locked --all-packages",
         ),
+        (
+            ["uv", "run", "--offline", "--with", "pyyaml", "--script", "script.py"],
+            "Because pyyaml was not found in the cache",
+            "uv sync --script script.py",
+        ),
     ],
 )
 def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
@@ -432,6 +437,8 @@ def test_uv_gate_cache_miss_prints_a_fill_command_for_the_failed_install(
     sandbox_gate_cache(tmp_path, monkeypatch)
     config = tmp_path / "ci.uv.toml"
     config.write_text('cache-dir = "chosen"\n')
+    if command[-1] == "script.py":
+        (tmp_path / "script.py").write_text("# /// script\n# ///\n")
     monkeypatch.setenv("UV_CONFIG_FILE", str(config))
 
     def miss(
