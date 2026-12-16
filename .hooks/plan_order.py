@@ -393,13 +393,14 @@ def _screen_change(
             dart_cache[name] = _dart_history_texts(root, commits, name)
         return dart_cache[name].get(commit.sha)
 
-    def shown(commit: Commit) -> str | None:
+    def shown(commit: Commit, formatted: frozenset[str] = frozenset()) -> str | None:
         sha = commit.sha
         return next(
             (
                 name
                 for name, touch in sorted(commit.files.items())
                 if matches(name, patterns)
+                and name not in formatted
                 and is_visible(
                     Change(
                         name,
@@ -543,16 +544,28 @@ def mock_first(
         if touched <= mark
         else None
     )
-    screen = next(
-        (
-            (n, name)
-            for n, c in enumerate(branch.commits[: mark + 1])
-            if shown and (name := shown(c)) and not branch.before_update(n)
-        ),
-        None,
-    )
+
+    def first_screen(formatted: frozenset[str]) -> tuple[int, str] | None:
+        return next(
+            (
+                (n, name)
+                for n, c in enumerate(branch.commits[: mark + 1])
+                if shown
+                and (name := shown(c, formatted))
+                and not branch.before_update(n)
+            ),
+            None,
+        )
+
+    screen = first_screen(frozenset())
     if _unchanged(branch.root, plans):
         return None
+    if screen is not None:
+        from local_ui_proof import format_only_names
+
+        formatted = format_only_names(branch.root, branch.point, sorted(screens))
+        if screen[1] in formatted:
+            screen = first_screen(formatted)
     if screen is None:
         if not plan:
             return None

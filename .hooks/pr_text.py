@@ -547,9 +547,10 @@ def local_body_problems(
                 dict.fromkeys(r for r in (ref, default_branch_point(root)) if r)
             )
             _attach_local_patches(root, ref, files, policy["ui_paths"])
-            problems.extend(
-                _ui_form_problems(
-                    files,
+
+            def form(listed: list[dict[str, JsonValue]]) -> list[str]:
+                return _ui_form_problems(
+                    listed,
                     body,
                     policy["ui_paths"],
                     lambda plan: (root / plan).read_text(),
@@ -561,7 +562,14 @@ def local_body_problems(
                     ],
                     root=root,
                 )
-            )
+
+            found = form(files)
+            if found:
+                from local_ui_proof import without_format_only
+
+                kept = without_format_only(root, ref, None, files, policy["ui_paths"])
+                found = form(kept) if len(kept) < len(files) else found
+            problems.extend(found)
     return problems
 
 
