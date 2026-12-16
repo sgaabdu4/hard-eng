@@ -223,12 +223,16 @@ def expect_merge_conflict(root: Path, tip: str) -> None:
     assert stopped.value.returncode == 1
 
 
+@pytest.mark.parametrize("expanded", [False, True])
 def test_a_rename_after_a_join_keeps_review_for_its_disputed_edit(
     tmp_path: Path,
+    expanded: bool,
 ) -> None:
     root = project(tmp_path, base="develop")
     app = root / "app.py"
-    context = "".join(f"other_{n} = {n}\n" for n in range(30))
+    lines = [f"line_{n:04} = {n:04}\n" for n in range(220 if expanded else 30)]
+    source = lines[:120]
+    context = "".join(source)
     app.write_text("value = 1\n" + context)
     develop = commit(root, "seed app")
     git(root, "branch", "develop")
@@ -236,20 +240,21 @@ def test_a_rename_after_a_join_keeps_review_for_its_disputed_edit(
     main = commit(root, "change app on main")
     git(root, "switch", "-qc", "join/main", develop)
     git(root, "merge", "-q", "--no-ff", "--no-commit", main)
-    app.write_text("value = 3\n" + context)
+    join_lines = source[:30] + source[70:] if expanded else source
+    app.write_text("value = 3\n" + "".join(join_lines))
     original = commit(root, "choose a third value in the join")
     git(root, "switch", "-q", "develop")
     git(root, "mv", "app.py", "service.py")
-    (root / "service.py").write_text("value = 3\n" + context)
+    (root / "service.py").write_text("value = 3\n" + "".join(lines))
     develop = commit(root, "rename the app and choose the same value")
     set_join_tips(root, develop, main)
     git(root, "switch", "-q", "join/main")
     git(root, "merge", "-q", "--no-ff", "--no-edit", develop)
     head = git(root, "rev-parse", "HEAD")
-    assert (
-        git(root, "diff", "-M", "--name-status", original, head)
-        == "R100\tapp.py\tservice.py"
-    )
+    incoming = git(root, "merge-base", original, develop)
+    assert git(root, "diff", "-M", "--name-status", incoming, develop).startswith("R")
+    collapsed = git(root, "diff", "-M", "--name-status", original, head)
+    assert collapsed.startswith("R") is not expanded
     with pytest.raises(ValueError, match="has no independent review"):
         challenge.checked_review(root, head, point=develop)
 
