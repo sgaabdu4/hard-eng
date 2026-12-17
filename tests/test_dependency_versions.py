@@ -27,6 +27,9 @@ PACKAGE = {
     "scripts": {"test": "vitest"},
     "dependencies": {"left-pad": "^1.0.0"},
     "devDependencies": {"vitest": "1.0.0"},
+    "overrides": {"semver": "7.5.0", "tough-cookie": {"psl": "1.8.0"}},
+    "resolutions": {"minimist": "1.2.5"},
+    "pnpm": {"overrides": {"glob": "10.0.0"}},
 }
 PUBSPEC = """name: app
 version: 1.0.0
@@ -83,6 +86,25 @@ BUMPS: dict[str, list[Edit]] = {
         ("package.json", '"vitest": "1.0.0"', '"vitest": "1.1.0"'),
         ("bun.lock", "", ""),
     ],
+    "npm overrides beside dependencies": [
+        ("package.json", '"^1.0.0"', '"^1.0.1"'),
+        ("package.json", '"semver": "7.5.0"', '"semver": "7.5.1"'),
+        ("bun.lock", "", ""),
+    ],
+    "yarn resolutions beside dependencies": [
+        ("package.json", '"^1.0.0"', '"^1.0.1"'),
+        ("package.json", '"minimist": "1.2.5"', '"minimist": "1.2.6"'),
+        ("bun.lock", "", ""),
+    ],
+    "pnpm overrides beside dependencies": [
+        ("package.json", '"^1.0.0"', '"^1.0.1"'),
+        ("package.json", '"glob": "10.0.0"', '"glob": "10.0.1"'),
+        ("bun.lock", "", ""),
+    ],
+    "nested npm overrides leaf": [
+        ("package.json", '"psl": "1.8.0"', '"psl": "1.8.1"'),
+        ("bun.lock", "", ""),
+    ],
     "pub": [
         ("pubspec.yaml", "http: ^1.1.0", "http: ^1.2.0"),
         ("pubspec.yaml", "version: ^1.8.0", "version: ^1.9.0"),
@@ -116,6 +138,26 @@ NEAR_MISSES: dict[str, list[Edit]] = {
             '"left-pad": "^1.0.0"',
             '"left-pad": "^1.0.0",\n    "is-odd": "^3.0.0"',
         ),
+        ("bun.lock", "", ""),
+    ],
+    "added overrides key": [
+        (
+            "package.json",
+            '"semver": "7.5.0"',
+            '"semver": "7.5.0",\n    "is-odd": "3.0.0"',
+        ),
+        ("bun.lock", "", ""),
+    ],
+    "removed overrides key": [
+        ("package.json", '"semver": "7.5.0",\n    ', ""),
+        ("bun.lock", "", ""),
+    ],
+    "renamed overrides key": [
+        ("package.json", '"semver": "7.5.0"', '"semver-next": "7.5.0"'),
+        ("bun.lock", "", ""),
+    ],
+    "overrides version replaced by an object": [
+        ("package.json", '"semver": "7.5.0"', '"semver": {".": "7.5.0"}'),
         ("bun.lock", "", ""),
     ],
     "added script": [
