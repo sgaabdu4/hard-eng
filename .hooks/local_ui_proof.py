@@ -548,7 +548,7 @@ def format_only_retry[**P](
     ) -> None:
         try:
             judge(root, pull, files, patterns, *args, **kwargs)
-        except ValueError as first:
+        except ValueError:
             point = merge_base(
                 root, pull.base_ref, pull.head_sha, getattr(pull, "base_sha", None)
             )
@@ -557,10 +557,7 @@ def format_only_retry[**P](
             kept = without_format_only(root, point, pull.head_sha, files, patterns)
             if len(kept) == len(files):
                 raise
-            try:
-                judge(root, pull, kept, patterns, *args, **kwargs)
-            except ValueError:
-                raise first from None
+            judge(root, pull, kept, patterns, *args, **kwargs)
 
     return judged
 
