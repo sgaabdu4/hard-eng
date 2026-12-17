@@ -194,7 +194,19 @@ def prepare_generated(
         cmd = _build_runner(root, tree, home, sorted(outputs))
         if isinstance(cmd, str):
             return cmd
-        if problem := _generate("build_runner", cmd, tree, tree / home, timeout):
+        held = {
+            rel: (tree / rel).read_bytes()
+            for rel in tracked
+            if PurePosixPath(rel).name.count(".") > 1
+            and PurePosixPath(rel).is_relative_to(home)
+            and (tree / rel).is_file()
+        }
+        problem = _generate("build_runner", cmd, tree, tree / home, timeout)
+        for rel, data in held.items():
+            if not (tree / rel).exists():
+                (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+                (tree / rel).write_bytes(data)
+        if problem:
             return problem
     for rel in parts:
         copy(rel)
