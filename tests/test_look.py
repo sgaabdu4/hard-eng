@@ -241,8 +241,9 @@ def test_reviewer_prompt_says_the_shared_frame_is_not_clutter(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "codex", images)
     prompt = prompt_text(log)
-    assert "The shared frame (the header, nav, footer and theme" in prompt
+    assert "An unchanged shared frame (the header, nav, footer and theme" in prompt
     assert "is not judged here and never counts as removed" in prompt
+    assert "a frame that this change edits is judged" in prompt
 
 
 def test_look_falls_back_to_a_fresh_same_agent_session(
