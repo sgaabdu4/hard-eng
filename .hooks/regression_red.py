@@ -472,9 +472,14 @@ def _prepare_cocoapods(root_pkg: Path, work_pkg: Path) -> None:
 
 
 def prepare_deps(
-    root: Path, tree: Path, group: Group, gate: Gate, timeout: float
+    root: Path,
+    tree: Path,
+    group: Group,
+    gate: Gate,
+    timeout: float,
+    copies: list[str] | None = None,
 ) -> str | None:
-    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made."""
+    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output that may hold fixed code."""
     lang = group.get("language")
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
@@ -497,7 +502,9 @@ def prepare_deps(
 
         copy = _tree_copy(root, tree)
         copy_package_config(root, root_pkg, copy)
-        return prepare_generated(root, tree, pkg, timeout, copy)
+        return prepare_generated(
+            root, tree, pkg, timeout, copy, [] if copies is None else copies
+        )
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
             _prepare_cocoapods(root_pkg, work_pkg)
@@ -591,7 +598,9 @@ def _remove_worktree(root: Path, tree: Path) -> None:
         raise RuntimeError(f"git worktree remove failed for {tree}: {detail}")
 
 
-def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str | None:
+def _run_one_target(
+    root: Path, tree: Path, item: Target, timeout: float, copies: Sequence[str] = ()
+) -> str | None:
     lang = item.group.get("language")
     exact = (
         _resolve_grouped_title(tree / item.path, item.name, JS_GROUPS)
@@ -675,7 +684,13 @@ def _run_one_target(root: Path, tree: Path, item: Target, timeout: float) -> str
             exact=exact,
         )
     return judge_outcome(
-        lang, ran.returncode, ran.stdout or "", item.path, item.name, item.pre_fix
+        lang,
+        ran.returncode,
+        ran.stdout or "",
+        item.path,
+        item.name,
+        item.pre_fix,
+        copies,
     )
 
 
@@ -738,11 +753,13 @@ def _run_group(
                 reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
             prepared: dict[tuple[str, str | None, str], str | None] = {}
+            copies: dict[tuple[str, str | None, str], list[str]] = {}
             for item in items:
                 dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
+                    copies[dep_key] = []
                     prepared[dep_key] = prepare_deps(
-                        root, tree, item.group, item.gate, timeout
+                        root, tree, item.group, item.gate, timeout, copies[dep_key]
                     )
                 if (cause := prepared[dep_key]) is not None:
                     problem = (
@@ -750,7 +767,9 @@ def _run_group(
                         f"pre-fix tree at `{pre_fix[:12]}`: {cause}"
                     )
                 else:
-                    problem = _run_one_target(root, tree, item, timeout)
+                    problem = _run_one_target(
+                        root, tree, item, timeout, copies[dep_key]
+                    )
                 if problem:
                     print(f"FAIL {problem}", flush=True)
                     problems.append(problem)

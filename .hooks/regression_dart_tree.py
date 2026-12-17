@@ -150,10 +150,11 @@ def _copyable(root: Path, tree: Path, rel: str, sources: list[str]) -> bool:
 
 
 def prepare_generated(
-    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy
+    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy, copies: list[str]
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made."""
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied parts when Dart sources differ."""
     from generated_marks import LocalizationOutput, localization_output
+    from ship_actions import _same_bytes
 
     pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
     tracked = _git_files(tree, "--", pattern)
@@ -210,6 +211,8 @@ def prepare_generated(
             return problem
     for rel in parts:
         copy(rel)
+    if parts and not all(_same_bytes(root / rel, tree / rel) for rel in tracked):
+        copies.extend(parts)
     return None
 
 
