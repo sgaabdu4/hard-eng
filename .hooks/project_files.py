@@ -75,13 +75,16 @@ DEPENDENCY_LOCKS = frozenset(
         "composer.lock",
     }
 )
-TABLE, REQUIREMENTS = "table", "requirements"
+TABLE, REQUIREMENTS, FORCED = "table", "requirements", "forced"
 VERSION_MANIFESTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
     "package.json": (
         (("dependencies",), TABLE),
         (("devDependencies",), TABLE),
         (("peerDependencies",), TABLE),
         (("optionalDependencies",), TABLE),
+        (("overrides",), FORCED),
+        (("resolutions",), FORCED),
+        (("pnpm", "overrides"), FORCED),
     ),
     "pubspec.yaml": (
         (("dependencies",), TABLE),
