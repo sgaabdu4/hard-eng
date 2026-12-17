@@ -313,6 +313,40 @@ def test_a_route_token_that_ends_in_a_semicolon_is_read_without_it(
     assert ui_plan_owner.surface_routes(plan) == routes
 
 
+@pytest.mark.parametrize(
+    ("surface", "routes", "unread"),
+    [
+        ("/a rendered by A; /b rendered by B", ["/a", "/b"], ""),
+        ("/a; /b", ["/a", "/b"], ""),
+        ("/a;/b", ["/a", "/b"], ""),
+        ("/a, rendered by A;/b", ["/a", "/b"], ""),
+        ("/products;view=grid", ["/products;view=grid"], ""),
+        ("/a, rendered by `/src/A.tsx` and `/src/B.tsx`", ["/a"], ""),
+        ("/a, rendered by A. /b, rendered by B", [], "/b"),
+    ],
+)
+def test_no_route_after_rendered_by_is_dropped_in_silence(
+    surface: str, routes: list[str], unread: str
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    found, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert found == routes
+    if unread:
+        assert problem is not None
+        assert f"names {unread} after a `rendered by` part" in problem
+    else:
+        assert problem is None
+
+
+def test_the_unchanged_plan_route_reader_returns_the_surface_refusal() -> None:
+    from local_ui_proof import _unchanged_routes
+
+    plan = "## ux_reference\n\nSurface: Existing — /a, rendered by A, /b\n"
+    routes, problem = _unchanged_routes(plan, "N/A — unchanged: /a")
+    assert routes == [] and problem is not None
+    assert "names /b after a `rendered by` part" in problem
+
+
 def test_a_route_item_after_rendered_by_is_refused_by_ship(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
