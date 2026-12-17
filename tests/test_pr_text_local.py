@@ -3,8 +3,9 @@
 import io
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 import pytest
 from conftest import commit, git
@@ -230,17 +231,18 @@ def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environm
     from test_format_only_ui import format_only_branch
 
     root, calls = format_only_branch(tmp_path, monkeypatch)
-    real_run = subprocess.run
-    real_judge = local_ui_proof.without_format_only
+    real_run = cast(Callable[..., object], subprocess.run)
+    real_judge = cast(Callable[..., object], local_ui_proof.without_format_only)
     inside = []
     started: list[tuple[str, dict[str, str] | None]] = []
 
-    def spy(command: list[str], *args: Any, **kwargs: Any) -> Any:
+    def spy(command: list[str], *args: object, **kwargs: object) -> object:
         if inside and command[0] == "git":
-            started.append((git_subcommand(command), kwargs.get("env")))
+            env = cast(dict[str, str] | None, kwargs.get("env"))
+            started.append((git_subcommand(command), env))
         return real_run(command, *args, **kwargs)
 
-    def judged(*args: Any, **kwargs: Any) -> Any:
+    def judged(*args: object, **kwargs: object) -> object:
         inside.append(True)
         try:
             return real_judge(*args, **kwargs)
