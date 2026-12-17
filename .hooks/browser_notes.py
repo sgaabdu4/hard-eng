@@ -26,7 +26,7 @@ INPUT_VERBS = frozenset(
         "download",
     }
 )
-CLICK_VERBS = frozenset({"click", "dblclick", "tap"})
+TARGET_WORDS = {"drag": 2}
 KEYBOARD_INPUT = frozenset({"type", "inserttext"})
 MOUSE_INPUT = frozenset({"down", "up"})
 FIND_LOCATORS = frozenset(
@@ -163,12 +163,24 @@ def _action_verb(steps: list[str]) -> str | None:
 
 
 def _target_digest(verb: str, steps: list[str]) -> str:
-    if verb.removeprefix("find ") not in CLICK_VERBS:
-        return ""
+    """The hash of the words that name a step's target, never its typed text or chosen value; typing on the keyboard and a mouse button name no target."""
     import hashlib
     import json
 
-    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
+    if verb.startswith(("keyboard ", "mouse ")):
+        return ""
+    if verb.startswith("find "):
+        at = 4 if steps[1] == "nth" else 3
+        rest = steps[at + 1 :]
+        named = (
+            rest[rest.index("--name") : rest.index("--name") + 2]
+            if "--name" in rest
+            else []
+        )
+        target = [*steps[: at + 1], *named]
+    else:
+        target = steps[: TARGET_WORDS.get(verb, 1) + 1]
+    return hashlib.sha256(json.dumps(target).encode()).hexdigest()
 
 
 def actions_file(folder: Path, session: str) -> Path:
