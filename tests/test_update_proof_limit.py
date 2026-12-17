@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest.mock import Mock
@@ -10,6 +11,7 @@ import plan_limits
 import pytest
 import update
 import update_gates
+from conftest import SOURCE
 from gate_times import gate_budget
 
 
@@ -107,6 +109,31 @@ def test_a_formatter_past_the_lengthened_limit_still_stops(
         plan_limits.formatter_budget(plan_limits.formatter_deadline(hung)),
     ):
         pass
+
+
+def test_the_refusal_line_starts_with_the_failing_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = subprocess.run(
+        [sys.executable, str(SOURCE / "setup.py"), str(tmp_path), "--take-update"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    notices = "Sentry setup pending: add the DSN\nPrepare native tools: biome\n"
+    machine_load(monkeypatch, 8.0)
+    monkeypatch.setattr(
+        update.subprocess,
+        "run",
+        Mock(
+            return_value=subprocess.CompletedProcess([], 1, "", notices + failed.stderr)
+        ),
+    )
+    with pytest.raises(ValueError) as refused:
+        update.update_plan(tmp_path, tmp_path, tmp_path)
+    assert str(refused.value) == (
+        "setup refused the update: --take-update can only be used with --plan on an installed repository"
+    )
 
 
 def test_a_caller_sets_the_plan_limit_and_setup_reads_it(
