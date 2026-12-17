@@ -399,8 +399,35 @@ def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
                 else ""
             )
         )
-    if rule_errors := _ux_verdict_errors(given, rules, age):
+    rule_errors = _ux_verdict_errors(given, rules, age)
+    rule_errors += frame_removals(given.get("No clutter", []), content)
+    if rule_errors:
         raise ValueError("; ".join(rule_errors))
+
+
+FRAME_WORDS = ("menu", "header", "nav", "navigation", "navbar", "footer")
+FRAME_KEPT = (
+    "UX Rules: No clutter counts the shared frame as removed ({parts}); keep the "
+    "site's header, nav and footer on the page, or add a dated `Decision:` line with "
+    "the owner's words that quotes each part, such as `footer`"
+)
+
+
+def frame_removals(lines: list[tuple[str, str]], content: str) -> list[str]:
+    """A No clutter line that names a part of the shared frame after the word `removed`, unless a dated Decision line quotes that part."""
+    after = " ".join(text.lower().partition("removed")[2] for _, text in lines)
+    words = set("".join(c if c.isalpha() else " " for c in after).split())
+    named = [word for word in FRAME_WORDS if word in words]
+    if not named:
+        return []
+    from decision_lines import quoted_names, read_line
+
+    answered: set[str] = set()
+    for line in content.splitlines():
+        if (decision := read_line(line.strip())) and decision.dated:
+            answered |= quoted_names(decision.choice)
+    left = [word for word in named if word not in answered]
+    return [FRAME_KEPT.format(parts=", ".join(left))] if left else []
 
 
 def uncounted(text: str, units: list[str]) -> list[str]:
