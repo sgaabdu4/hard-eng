@@ -393,13 +393,13 @@ def named_gate(kind: str | None, role: str | None, command: list[str]) -> Gate:
         (None, None, False),
     ],
 )
-def test_a_gate_reads_coverage_from_its_report_and_asks_no_call_for_its_role(
+def test_a_gate_reads_coverage_from_its_report_and_asks_no_call_for_report_or_role(
     kind: str | None, role: str | None, reads: bool
 ) -> None:
-    """The stop hook counts every call, so the role comes by membership and subscript (#1332)."""
+    """The stop hook counts every call, so the report and the role come by membership and subscript (#1332)."""
     gate = Asked(named_gate(kind, role, []))
     assert reads_coverage(cast(Gate, gate)) is reads
-    assert gate.asked == ["report"]
+    assert gate.asked == []
 
 
 @pytest.mark.parametrize(
