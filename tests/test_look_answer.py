@@ -129,6 +129,33 @@ def test_a_fail_line_that_cannot_stand_is_refused(
     assert reason in str(record["outcome"])
 
 
+FRAME_FIX = "asks to remove a part of the shared frame"
+
+
+def test_no_clutter_fail_whose_fix_removes_a_frame_part_is_refused(
+    tmp_path: Path, project: Path
+) -> None:
+    line = (
+        "No clutter: Fail — image-1.png: the site links repeat the page. "
+        "Fix: remove the footer and the top bar (kept 15, removed 2)"
+    )
+    record = look_with_line(tmp_path, project, line, "not done")
+    assert str(record["outcome"]).startswith("not done")
+    assert FRAME_FIX in str(record["outcome"])
+    assert "footer, top bar" in str(record["outcome"])
+
+
+def test_no_clutter_fail_whose_fix_removes_a_helper_line_stands(
+    tmp_path: Path, project: Path
+) -> None:
+    line = (
+        "No clutter: Fail — image-1.png: a helper line repeats the title. "
+        "Fix: remove the helper line (kept 15, removed 1)"
+    )
+    record = look_with_line(tmp_path, project, line, "findings")
+    assert record["outcome"] == "findings"
+
+
 def look_with_line(
     tmp_path: Path, project: Path, line: str, outcome: str
 ) -> dict[str, object]:
