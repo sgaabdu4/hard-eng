@@ -35,6 +35,7 @@ PIN_FILE = ".hooks/tool_setup.py"
 BIOME_SCHEMA = "https://biomejs.dev/schemas/"
 BYTE_PLAN = "HARD_ENG_BYTE_PLAN"
 PLAN_SECONDS = "HARD_ENG_PLAN_SECONDS"
+PLAN_FACTOR = "HARD_ENG_PLAN_FACTOR"
 BIOME_CONFIGS = ("biome.json", "biome.jsonc")
 
 
@@ -629,20 +630,51 @@ def plan_formatter_update(
         ) from error
 
 
-def formatter_deadline(started: float) -> float:
-    """The formatter ends 15 s before the plan limit that the caller set: 45 s of the installer's own 60 s plan."""
+def plan_limit(seconds: float | None, environment: dict[str, str]) -> float:
+    """A caller's plan limit as given; else the installer's 60 s, longer by the load per core up to 10 times. A busy machine only lengthens these wall limits: nothing waits for, gates on or refuses by load."""
     import os
 
-    return started + float(os.environ.get(PLAN_SECONDS) or 60) - 15
+    environment.pop(PLAN_FACTOR, None)
+    if seconds is not None:
+        environment[PLAN_SECONDS] = f"{seconds:g}"
+        return seconds
+    try:
+        load, cores = os.getloadavg()[0], os.cpu_count() or 1
+    except (AttributeError, OSError):
+        return 60
+    if (factor := min(10, load / cores)) <= 1:
+        return 60
+    environment[PLAN_FACTOR] = f"{factor:g}"
+    print(
+        f"Hard Eng update: this machine is busy (load {load:g} on {cores} cores), so the plan step "
+        f"may take up to {60 * factor:g} s and its formatter up to {45 * factor:g} s.",
+        file=sys.stderr,
+        flush=True,
+    )
+    return 60 * factor
+
+
+def formatter_deadline(started: float) -> float:
+    """The formatter ends 15 s before a caller's plan limit; in the installer's own plan it gets 45 s times the busy-machine factor."""
+    import os
+
+    if seconds := os.environ.get(PLAN_SECONDS):
+        return started + float(seconds) - 15
+    return started + 45 * float(os.environ.get(PLAN_FACTOR) or 1)
 
 
 def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
+    import os
     import signal
     import time
     from contextlib import contextmanager
 
     def expired(_signal: int, _frame: object) -> None:
-        raise ValueError("the pinned formatter ran past the setup plan time budget")
+        factor = os.environ.get(PLAN_FACTOR)
+        used = f" ({45 * float(factor):g} s)" if factor else ""
+        raise ValueError(
+            f"the pinned formatter ran past the setup plan time budget{used}"
+        )
 
     @contextmanager
     def within() -> "Generator[None]":
