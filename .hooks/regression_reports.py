@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from dart_test_report import dart_event_lines, dart_events, start_error
@@ -613,6 +613,7 @@ def judge_outcome(
     path: str,
     name: str,
     pre_fix: str,
+    copies: Sequence[str] = (),
 ) -> str | None:
     """Return None when the test ran and failed; else the refusal explaining pass or incomplete run."""
     short = pre_fix[:12]
@@ -620,6 +621,13 @@ def judge_outcome(
         verdict = dart_json_verdict(output)
         if verdict == "fail":
             return None
+        if verdict == "pass" and copies:
+            return (
+                f"`{path}::{name}` passes on the pre-fix tree at `{short}`, but that "
+                "tree holds generated files copied from the checkout while its Dart "
+                "sources differ, so they may hold fixed code: "
+                + ", ".join(f"`{copy}`" for copy in copies[:5])
+            )
         if verdict == "pass":
             return (
                 f"`{path}::{name}` passes on the code before the fix at "
