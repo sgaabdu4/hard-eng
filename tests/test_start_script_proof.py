@@ -123,6 +123,19 @@ STATES_HEAD: dict[str, object] = {
 }
 
 
+PLAIN_BASE = "run `python3 .hooks/hard-eng.py browser capture '<url>/account' --session <fresh-name> --name after-base`"
+PLAIN_HEAD: dict[str, object] = {
+    "route": "/account",
+    "width": 1280,
+    "viewport_height": 900,
+    "replay": {
+        "url": "http://localhost:3000/account",
+        "opening": "plain-batch",
+        "steps": [],
+    },
+}
+
+
 @pytest.mark.parametrize(
     ("head", "scripts", "named"),
     [
@@ -134,12 +147,16 @@ STATES_HEAD: dict[str, object] = {
         ({"manual_start": "/account"}, False, MEASURE_BASE),
         (STATES_HEAD, True, "AGENT_BROWSER_INIT_SCRIPTS"),
         (STATES_HEAD, False, STATES_BASE),
+        (PLAIN_HEAD, True, "AGENT_BROWSER_INIT_SCRIPTS"),
+        (PLAIN_HEAD, False, PLAIN_BASE),
     ],
     ids=[
         "a-hand-measure-with-a-start-script",
         "a-hand-measure-with-no-start-script",
         "a-states-capture-with-a-start-script",
         "a-states-capture-with-no-start-script",
+        "a-plain-capture-with-a-start-script",
+        "a-plain-capture-with-no-start-script",
     ],
 )
 def test_the_base_steps_name_the_start_scripts_of_the_head(
