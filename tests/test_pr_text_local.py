@@ -191,3 +191,14 @@ def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fo
     _native(root, "commit", "-qm", "screen on the base")
     _native(root, "switch", "-q", "feature/shipping")
     assert local_body_problems(root, _VALID, "main", None) == []
+
+
+def test_a_guarded_local_check_runs_no_formatter_to_excuse_a_format_only_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+
+    assert local_body_problems(root, _VALID, "origin/main", None, guarded=True)
+    assert not calls.exists()
