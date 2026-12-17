@@ -31,6 +31,21 @@ def quoted_names(choice: str) -> frozenset[str]:
     )
 
 
+def exact_route(captured: str, route: str) -> bool:
+    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment."""
+    from ui_proof import ROUTE_PARAM
+
+    path = captured.split("?", 1)[0].split("#", 1)[0].rstrip("/") or "/"
+    wanted = route.rstrip("/") or "/"
+    if wanted == "/":
+        return path == "/"
+    pattern = "".join(
+        "[^/]+" if part.startswith("[") else re.escape(part)
+        for part in ROUTE_PARAM.split(wanted)
+    )
+    return re.fullmatch(pattern, path) is not None
+
+
 def has_real_day(words: str) -> bool:
     """True when the approval part holds a date that exists in the calendar."""
     for found in DAY.findall(words):
