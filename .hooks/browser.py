@@ -351,7 +351,7 @@ def hold_script_file() -> str | None:
 
 
 def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
-    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
+    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell with WebMCP off so no tool text joins the eval output, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
     from browser_engine import shell_path
     from browser_notes import route_scripts
 
@@ -361,6 +361,7 @@ def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
         "AGENT_BROWSER_NAMESPACE": "he-" + digest,
         IDLE_LIMIT: IDLE_MS,
         EXECUTABLE: str(shell_path()),
+        "AGENT_BROWSER_NO_WEBMCP": "1",
     }
     scripts = [
         env.get(INIT_SCRIPTS),
