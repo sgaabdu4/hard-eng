@@ -820,7 +820,7 @@ def plan_install(
         (root / "hard-eng.gates.json").read_text()
     ):
         changes["hard-eng.gates.json"] = json_file(root, config)
-    from update_gates import BYTE_PLAN, formatter_deadline, plan_formatter_update
+    from update_gates import BYTE_PLAN, plan_formatter_update
 
     plan_formatter_update(
         root,
@@ -829,7 +829,7 @@ def plan_install(
         config,
         formatted=formatted,
         legacy=formatted is not None and not os.environ.get(BYTE_PLAN),
-        deadline=formatter_deadline(STARTED) if formatted is not None else None,
+        started=STARTED if formatted is not None else None,
     )
     hook, launcher = prepare_hook(root)
     links = prepare_skill_links(root, unused)

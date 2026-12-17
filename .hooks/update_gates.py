@@ -568,7 +568,7 @@ def plan_formatter_update(
     *,
     formatted: set[str] | None = None,
     legacy: bool = False,
-    deadline: float | None = None,
+    started: float | None = None,
 ) -> None:
     from hook_chain import SETUP_COMMAND
     from update import maybe_installed, write_changes
@@ -590,7 +590,7 @@ def plan_formatter_update(
     tree = root
     try:
         with (
-            formatter_budget(deadline),
+            formatter_budget(None if started is None else formatter_deadline(started)),
             candidate_worktree(root, "HEAD", hooks=False) as tree,
         ):
             tree = tree.resolve()
