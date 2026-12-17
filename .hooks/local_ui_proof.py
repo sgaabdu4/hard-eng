@@ -5,9 +5,9 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Concatenate, cast
 
-from gate_config import ALL_ZERO_OBJECT_ID
+from gate_config import ALL_ZERO_OBJECT_ID, JsonValue
 from plans import _is_test as is_test_path
 from project_files import git_stdout as _git_stdout
 
@@ -20,14 +20,17 @@ PLAN_ROUTE_TOKEN = re.compile(
 )
 from ui_proof import (
     Change,
+    Described,
     NewFindings,
     _stem,
     browser_record_files,
     capture_set_problem,
+    file_names,
     look_base_problem,
     matches,
     measured_digest_problem,
     merge_base,
+    ui_evidence,
     unchanged_problem,
     visible_files,
 )
@@ -389,6 +392,15 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
+FORMATTED: dict[tuple[str, bool, str, tuple[str, ...]], frozenset[str]] = {}
+
+
+def diff_point(root: Path, base: str | None) -> str:
+    if base and not ALL_ZERO_OBJECT_ID.fullmatch(base):
+        return base
+    from plans import default_branch_point
+
+    return default_branch_point(root) or "HEAD"
 
 
 def local_visible_context(
@@ -401,18 +413,13 @@ def local_visible_context(
     if policy is None:
         return None
     patterns, base_branch = policy
+    point = None
     if changed_names is not None:
         changed = changed_names
-        point = base
     else:
         from gate_config import changed_files
-        from plans import default_branch_point
 
-        point = (
-            base
-            if base and not ALL_ZERO_OBJECT_ID.fullmatch(base)
-            else default_branch_point(root) or "HEAD"
-        )
+        point = diff_point(root, base)
         changed = changed_files(root, point) or set()
     candidates = sorted(
         name
@@ -424,10 +431,7 @@ def local_visible_context(
     head = (_git_stdout(root, "rev-parse", "--verify", "--quiet", "HEAD") or "").strip()
     if not head:
         return None
-    if not point or ALL_ZERO_OBJECT_ID.fullmatch(point):
-        from plans import default_branch_point
-
-        point = default_branch_point(root) or "HEAD"
+    point = point or diff_point(root, base)
     from gate_config import generated_sources
 
     visible = visible_files(_local_changes(root, point, candidates), root)
@@ -465,13 +469,100 @@ def _unchanged_plans_problem(
 def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
-    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path."""
+    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path. Only a found problem runs the formatter, and files that it alone changed are judged again as not visible."""
     context = local_visible_context(root, base, changed_names)
     if context is None:
         return None
     from ui_needs import needs_problem
 
-    return needs_problem(root, base, context)
+    problem = needs_problem(root, base, context)
+    if problem is None:
+        return None
+    shown = shown_context(root, base, context)
+    if shown is None:
+        return None
+    return problem if shown == context else needs_problem(root, base, shown)
+
+
+def shown_context(
+    root: Path, base: str | None, context: VisibleContext
+) -> VisibleContext | None:
+    """The context without the files that only the project's Biome format gate changed; None when no file is left. Call it only when a visible file would make the caller act: it runs the formatter once per head, base commit and file list in a process."""
+    head, branch, patterns, changed, visible, candidates = context
+    formatted = format_only_names(root, diff_point(root, base), visible)
+    if not formatted:
+        return context
+    shown = [name for name in visible if name not in formatted]
+    return (head, branch, patterns, changed, shown, candidates) if shown else None
+
+
+def format_only_names(
+    root: Path, point: str, names: list[str], head: str | None = None
+) -> frozenset[str]:
+    """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act."""
+    if head is None and not _git_stdout(root, "status", "--porcelain", "--", *names):
+        head = "HEAD"
+    commits = point and _git_stdout(
+        root, "rev-parse", f"{head or 'HEAD'}^{{commit}}", f"{point}^{{commit}}"
+    )
+    resolved = (commits or "").split()
+    if len(resolved) != 2 or (head is not None and resolved[0] == resolved[1]):
+        return frozenset()
+    key = (str(root), head is None, " ".join(resolved), tuple(names))
+    if key not in FORMATTED:
+        from update_gates import format_only
+
+        FORMATTED[key] = frozenset(format_only(root, point, names, head))
+    return FORMATTED[key]
+
+
+def without_format_only(
+    root: Path,
+    point: str,
+    head: str | None,
+    files: list[dict[str, JsonValue]],
+    patterns: list[str],
+) -> list[dict[str, JsonValue]]:
+    """A PR's changed files without the UI files that only the project's Biome format gate changed."""
+    formatted = format_only_names(root, point, file_names(files, patterns), head)
+    return [item for item in files if item["filename"] not in formatted]
+
+
+def format_only_retry[**P](
+    judge: Callable[
+        Concatenate[Path, Described, list[dict[str, JsonValue]], list[str], P], None
+    ],
+) -> Callable[
+    Concatenate[Path, Described, list[dict[str, JsonValue]], list[str], P], None
+]:
+    """`judge` of the PR head; when it fails, judged once more without the UI files that only the project's Biome format gate changed from the merge base to the PR head."""
+
+    def judged(
+        root: Path,
+        pull: Described,
+        files: list[dict[str, JsonValue]],
+        patterns: list[str],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> None:
+        try:
+            judge(root, pull, files, patterns, *args, **kwargs)
+        except ValueError:
+            point = merge_base(
+                root, pull.base_ref, pull.head_sha, getattr(pull, "base_sha", None)
+            )
+            if not point:
+                raise
+            kept = without_format_only(root, point, pull.head_sha, files, patterns)
+            if len(kept) == len(files):
+                raise
+            judge(root, pull, kept, patterns, *args, **kwargs)
+
+    return judged
+
+
+shown_ui_evidence = format_only_retry(ui_evidence)
 
 
 def validate_local_ui_proof(

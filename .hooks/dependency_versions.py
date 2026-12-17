@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from change_size import _is_dependency_file, _pin_file
 from project_files import (
     DEPENDENCY_LOCKS,
+    FORCED,
     MCP_FILES,
     READ_LOCKS,
     REQUIREMENTS,
@@ -58,6 +59,13 @@ def entry(value: object) -> object:
     return version(value)
 
 
+def forced(value: object) -> object:
+    """A forced version, plain or nested under a package, is masked leaf by leaf; keys and object shapes stay."""
+    if isinstance(value, dict):
+        return {name: forced(item) for name, item in value.items()}
+    return version(value)
+
+
 def requirement(value: object) -> object:
     """A requirement line keeps its name, extras and markers; its version range is masked."""
     found = REQUIREMENT.fullmatch(value) if isinstance(value, str) else None
@@ -70,6 +78,8 @@ def masked(node: object, steps: Steps, kind: str) -> object:
     if not steps:
         if kind == TABLE and isinstance(node, dict):
             return {name: entry(value) for name, value in node.items()}
+        if kind == FORCED:
+            return forced(node)
         if kind == REQUIREMENTS and isinstance(node, list):
             return [requirement(item) for item in node]
         return node

@@ -34,6 +34,7 @@ for gate in gates:
 PIN_FILE = ".hooks/tool_setup.py"
 BIOME_SCHEMA = "https://biomejs.dev/schemas/"
 BYTE_PLAN = "HARD_ENG_BYTE_PLAN"
+PLAN_SECONDS = "HARD_ENG_PLAN_SECONDS"
 BIOME_CONFIGS = ("biome.json", "biome.jsonc")
 
 
@@ -414,6 +415,84 @@ def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
         run_formatter(command, directory, paths)
 
 
+def format_only(
+    root: Path, point: str, names: list[str], head: str | None = None
+) -> set[str]:
+    """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`; none when Biome cannot run, so every file stays visible."""
+    from contextlib import redirect_stdout
+
+    from tool_setup import package_spec, provision_batch
+    from update_runner import candidate_worktree
+
+    try:
+        bases = blob_texts(root, point, names)
+        if not bases:
+            return set()
+        heads = (
+            blob_texts(root, head, names)
+            if head
+            else {
+                name: (root / name).read_bytes()
+                for name in bases
+                if (root / name).is_file()
+            }
+        )
+        config = parse_config(
+            (root / "hard-eng.gates.json").read_text(),
+            require_impact_review=False,
+            root=root,
+        )
+        with redirect_stdout(sys.stderr):
+            provision_batch([package_spec("biome")], 30, offline=True)
+        with candidate_worktree(root, head or "HEAD", hooks=False) as tree:
+            for name, data in bases.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_bytes(data)
+            configs = subprocess.check_output(
+                ["git", "ls-files", "-z", "--"]
+                + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
+                cwd=tree,
+                text=True,
+                timeout=30,
+            )
+            scopes, _ = biome_scopes(
+                tree, config, {*bases, *filter(None, configs.split("\0"))}
+            )
+            format_biome_scopes(tree, scopes)
+            return {
+                name
+                for name in bases
+                if name in heads
+                and bases[name] != heads[name]
+                and (tree / name).read_bytes() == heads[name]
+            }
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return set()
+
+
+def blob_texts(root: Path, point: str, names: list[str]) -> dict[str, bytes]:
+    request = "".join(f"{point}:{name}\n" for name in names).encode()
+    output = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input=request,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
+    texts: dict[str, bytes] = {}
+    at = 0
+    for name in names:
+        end = output.index(b"\n", at)
+        header = output[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            texts[name] = output[at : at + size]
+            at += size + 1
+    return texts
+
+
 def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
     ordered = sorted(configs, key=lambda name: (name.count("/"), name))
     before = {name: (root / name).read_text() for name in ordered}
@@ -550,6 +629,13 @@ def plan_formatter_update(
         ) from error
 
 
+def formatter_deadline(started: float) -> float:
+    """The formatter ends 15 s before the plan limit that the caller set: 45 s of the installer's own 60 s plan."""
+    import os
+
+    return started + float(os.environ.get(PLAN_SECONDS) or 60) - 15
+
+
 def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
     import signal
     import time
@@ -663,6 +749,7 @@ def base_plan(
     """What the release's setup writes when it updates the tree of the base commit."""
     import tempfile
 
+    from gate_times import gate_budget
     from hook_chain import hooks_path_env, own_hooks_env
     from update import update_plan
 
@@ -680,7 +767,13 @@ def base_plan(
             env = hooks_path_env(hooks_path) if hooks_path else own_hooks_env(tree)
             formatted: set[str] = set()
             changes = update_plan(
-                tree, *sources, env, replace=True, chained=True, formatted=formatted
+                tree,
+                *sources,
+                env,
+                replace=True,
+                chained=True,
+                formatted=formatted,
+                timeout=gate_budget(root),
             )[0]
             return changes, staged_formatter_files(tree, changes, formatted)
         finally:

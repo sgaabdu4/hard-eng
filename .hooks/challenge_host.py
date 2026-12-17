@@ -179,7 +179,7 @@ def look_notice(root: Path, base: str | None) -> None:
 @keeping("records")
 def look_first(root: Path, base: str | None) -> str:
     """Why `look` still has to pass: the branch changes what a screen shows and no clean look record backs HEAD. `ship` and the push need that record."""
-    from local_ui_proof import local_visible_context
+    from local_ui_proof import local_visible_context, shown_context
 
     context = local_visible_context(root, base)
     if context is None:
@@ -189,7 +189,7 @@ def look_first(root: Path, base: str | None) -> str:
     from plans import usability_rules
     from ui_proof import look_base_problem
 
-    head, visible = context[0], context[4]
+    head = context[0]
     design = look.design_state(root)
     wanted = [name for name, _ in usability_rules()]
     if any(
@@ -197,6 +197,10 @@ def look_first(root: Path, base: str | None) -> str:
         for record in records_for(root, head)
     ):
         return ""
+    shown = shown_context(root, base, context)
+    if shown is None:
+        return ""
+    visible = shown[4]
     return (
         f"this branch changes screens ({', '.join(visible[:3])}), and `look` has no "
         f"clean record for this commit ({head[:12]}). Capture After screenshots of every "
