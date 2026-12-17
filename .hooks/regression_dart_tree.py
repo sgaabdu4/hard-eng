@@ -101,7 +101,8 @@ def prepare_generated(
     root: Path, tree: Path, pkg: str, timeout: float, copy: Copy
 ) -> str | None:
     """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made."""
-    from ship_actions import LocalizationOutput, _same_bytes, localization_output
+    from generated_marks import LocalizationOutput, localization_output
+    from ship_actions import _same_bytes
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}

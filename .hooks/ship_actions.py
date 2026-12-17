@@ -14,12 +14,12 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext, suppress
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
-from generated_marks import GENERATOR_SUFFIXES, ONE_COMMIT
+from generated_marks import ONE_COMMIT, LocalizationOutput, written_by_generator
 from merge_landing import (
     SENT,
     authorize_merge,
@@ -193,58 +193,6 @@ def local_files(root: Path) -> list[tuple[str, bool]]:
 DIRECTIVE = re.compile(r"^[ \t]*(?:import|export|part)\s+([^;]*);", re.MULTILINE)
 QUOTED = re.compile(r"""['"]([^'"]+)['"]""")
 PACKAGE_NAME = re.compile(r"""^name:\s*["']?([^\s"']+)""", re.MULTILINE)
-
-
-type LocalizationOutput = tuple[PurePosixPath | None, str] | None
-
-
-def written_by_generator(
-    checkout: Path, name: str, mains: dict[Path, LocalizationOutput]
-) -> bool:
-    """A file that a tool of the project writes again; a link would let that tool write into the main checkout. `mains` holds each package's main gen-l10n file, read once."""
-    path = PurePosixPath(name)
-    if path.name.count(".") > 1 and not (
-        path.name.startswith(".env") and not path.name.endswith(GENERATOR_SUFFIXES)
-    ):
-        return True
-    return localization_output(checkout, name, mains) is not None
-
-
-def localization_output(
-    checkout: Path, name: str, mains: dict[Path, LocalizationOutput]
-) -> Path | None:
-    """The package folder whose gen-l10n writes `name`, else None."""
-    path = PurePosixPath(name)
-    for folder in path.parents:
-        package = checkout / folder
-        if (package / "l10n.yaml").is_file():
-            if package not in mains:
-                mains[package] = main_localization_file(package)
-            main = mains[package]
-            if main is None:
-                return None
-            output, file = main
-            relative = path.relative_to(folder)
-            stem, _, extension = file.partition(".")
-            # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
-            pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
-            written = output in (None, relative.parent) and (
-                relative.name == file or re.fullmatch(pat, relative.name) is not None
-            )
-            return package if written else None
-    return None
-
-
-def main_localization_file(package: Path) -> LocalizationOutput:
-    """The output folder and main file of gen-l10n; a python3 without PyYAML cannot read l10n.yaml, so the default name stands in any folder (None)."""
-    from dart_boundaries import localization_file, localization_main
-
-    try:
-        main = localization_main(package)
-    except ImportError:
-        default = localization_file({})
-        return None if default is None else (None, default.name)
-    return None if main is None else (main.parent, main.name)
 
 
 def dart_target(uri: str, folder: str, package: tuple[str, str] | None) -> str | None:
