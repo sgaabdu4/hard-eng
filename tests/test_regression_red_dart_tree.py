@@ -146,7 +146,11 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     )
     git(repository, "worktree", "remove", "--force", str(tree))
     ran: list[object] = []
-    monkeypatch.setattr(regression_red, "build_run", lambda *a, **_k: ran.append(a))
+
+    def _no_run(*args: object, **_kw: object) -> None:
+        ran.append(args)
+
+    monkeypatch.setattr(regression_red, "build_run", _no_run)
     items = [
         regression_red.Target(
             f"app/test/{n}_test.dart", n, n, frozenset(), pre_fix, GROUP, GATE
@@ -190,11 +194,13 @@ def test_a_dart_run_that_cannot_start_names_the_tool_error(
     )
     loader = "".join(json.dumps(event) + "\n" for event in LOADER)
     script = f"import sys; sys.stdout.write({loader!r}); sys.exit(1)"
-    monkeypatch.setattr(
-        regression_red,
-        "build_run",
-        lambda *_a, **_k: ([sys.executable, "-c", script], {}, tmp_path),
-    )
+
+    def _loader_run(
+        *_args: object, **_kw: object
+    ) -> tuple[list[str], dict[str, str], Path]:
+        return ([sys.executable, "-c", script], {}, tmp_path)
+
+    monkeypatch.setattr(regression_red, "build_run", _loader_run)
     item = regression_red.Target(
         "test/a_test.dart", "a", "a", frozenset(), "deadbeef1234", GROUP, GATE
     )
