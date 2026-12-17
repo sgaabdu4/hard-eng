@@ -229,7 +229,9 @@ def test_a_date_that_is_no_day_of_the_calendar_answers_nothing(
 def test_a_dispute_reads_the_rules_the_captures_and_the_images_once(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    decision = OWNER.replace("`/leads`", "`/leads`, `/orders` and `/billing`")
+    decision = OWNER.replace("`/leads`", "`/leads`, `/orders` and `/billing`").replace(
+        'on /leads"', 'on /leads, /orders and /billing"'
+    )
     items = [LEADS, ORDERS, LEADS.replace("image-1", "image-3")]
     images, cite = pages(
         tmp_path, project, decision, items, ["/leads", "/orders", "/billing"]
