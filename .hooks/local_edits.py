@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 MERGED_SKILL = ".agents/skills/trello-coordinator/"
 SHOWN_LINES = 40
 CONFLICT_HEADING = "has local edits on the same lines as this update."
+SETUP_STOPPED = "Setup stopped: "
 
 
 def differs(root: Path, name: str) -> ValueError:
@@ -56,13 +57,14 @@ def conflict_blocks(merged: str, limit: int | None = SHOWN_LINES) -> str:
 
 
 def refusal_reason(stderr: str) -> str:
-    """The last lines of a refusal; a conflict message keeps its blocks, one per line."""
-    lines = stderr.strip().splitlines()
+    """The error after setup's stop mark, so an earlier notice is no part of it, else the last lines; a conflict message keeps its blocks, one per line."""
+    _, marked, error = stderr.rpartition(SETUP_STOPPED)
+    lines = (error if marked else stderr).strip().splitlines()
     heading = next(
         (n for n, line in enumerate(lines) if CONFLICT_HEADING in line), None
     )
     if heading is None:
-        return " | ".join(lines[-5:])
+        return " | ".join(lines if marked else lines[-5:])
     return "\n".join(lines[heading:])
 
 
