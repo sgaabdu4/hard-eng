@@ -19,7 +19,7 @@ project = pytest.fixture(look_project)
 
 ALIGN = "image-1.png: Close button [align] is not centred in its row"
 TAP = "image-1.png: Close button [tap] is too small"
-OWNER = "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
+OWNER = 'Decision: `Close button` stays at the row end on `/leads` — the owner said "keep the Close button at the row end on /leads" 2026-12-01'
 
 
 def capture_record(
@@ -129,7 +129,7 @@ def test_an_align_item_is_answered_the_same_way(tmp_path: Path, project: Path) -
 def test_a_gap_item_on_a_measured_pair_that_look_kept_is_answered_by_a_decision_naming_both_controls(
     tmp_path: Path, project: Path
 ) -> None:
-    decision = "Decision: `Save` and `Cancel` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    decision = 'Decision: `Save` and `Cancel` may touch on `/leads` — the owner said "Save and Cancel may touch on /leads" 2026-12-01'
     images, cite = real_gap(tmp_path, project, decision)
     assert dispute(project, images, GAP, [cite]) == 0
     assert stored(project, images)["outcome"] == "clean"
@@ -169,15 +169,15 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
     ("decision", "route"),
     [
         (
-            "Decision: `Close button` stays at the row end on `/orders` — maintainer, in session, 2026-12-01",
+            'Decision: `Close button` stays at the row end on `/orders` — the owner said "keep the Close button at the row end on /orders" 2026-12-01',
             "/leads",
         ),
         (
-            "Decision: `Save link` stays at the row end on `/leads` — maintainer, in session, 2026-12-01",
+            'Decision: `Save link` stays at the row end on `/leads` — the owner said "keep the Save link at the row end on /leads" 2026-12-01',
             "/leads",
         ),
         (
-            "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session",
+            'Decision: `Close button` stays at the row end on `/leads` — the owner said "keep the Close button at the row end on /leads"',
             "/leads",
         ),
         (OWNER, "/orders"),

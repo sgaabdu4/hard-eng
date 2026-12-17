@@ -27,7 +27,7 @@ project = pytest.fixture(look_project)
 
 LEADS = "image-1.png: Close button [align] is not centred in its row"
 ORDERS = "image-2.png: Close button [align] is not centred in its row"
-BULK = "Decision: `Bulk Edit` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
+BULK = 'Decision: `Bulk Edit` stays at the row end on `/leads` — the owner said "keep Bulk Edit at the row end on /leads" 2026-12-01'
 
 
 def failing_items(
@@ -196,7 +196,7 @@ def test_a_decision_names_the_element_or_the_measured_pair_exactly(
 def test_a_decision_that_names_another_pair_does_not_answer_a_measured_pair(
     tmp_path: Path, project: Path
 ) -> None:
-    decision = "Decision: `Save` and `Close` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    decision = 'Decision: `Save` and `Close` may touch on `/leads` — the owner said "Save and Close may touch on /leads" 2026-12-01'
     images, cite = real_gap(tmp_path, project, decision)
     with pytest.raises(ValueError, match="names the route and the element"):
         dispute(project, images, GAP, [cite])

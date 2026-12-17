@@ -27,7 +27,7 @@ from test_look_full_read import head_of, look_problem_at, write_policy
 project = pytest.fixture(look_project)
 
 PLAN = "features/leads/PLAN.md"
-CHOICE = "Decision: a note is required for every closed lead — maintainer, in session, 2026-12-01"
+CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep the close dialog that asks for a note" 2026-12-01'
 CRAMPED = "image-1.png: the card is cramped"
 NEW = "image-1.png: the close dialog asks for a note"
 GONE = "Recheck R1: gone. image-1.png: the card has room now"
@@ -117,6 +117,62 @@ def test_a_dispute_that_cites_a_decision_line_clears_the_judgement_item(
     out = capsys.readouterr().out
     assert f"- not counted: Alignment: {NEW} ({reason})" in out
     assert f"- decision: {PLAN}:{line} {CHOICE}" in out
+
+
+def decisions_plan(project: Path, lines: list[str]) -> int:
+    """Commit a plan whose ux_reference holds these Decision lines; returns the line number of the first."""
+    ux = "Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n"
+    text = full_plan("Close a lead with a note.", ux + "\n".join(lines))
+    (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
+    (project / PLAN).write_text(text)
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "plan")
+    return text.splitlines().index(lines[0]) + 1
+
+
+def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
+    line = decisions_plan(project, lines)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "findings"
+    )
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
+        dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"])
+
+
+YES = 'the owner said "yes, keep the close dialog that asks for a note" 2026-12-01'
+
+
+def test_three_decision_lines_that_quote_one_yes_answer_nothing(
+    tmp_path: Path, project: Path
+) -> None:
+    refused_cite(
+        tmp_path,
+        project,
+        [
+            f"Decision: `the close dialog asks for a note` stays — {YES}",
+            f"Decision: `site menu` goes — {YES}",
+            f"Decision: `footer` goes — {YES}",
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'Decision: `the card` stays — the owner said "keep the card" 2026-12-01',
+        'Decision: `the close dialog asks for a note` stays — the owner said "keep the close dialog that asks for a note"',
+        'Decision: `the close dialog asks for a note` stays — the user approved the page with "Yes, ship it (Recommended)" 2026-12-01',
+        "Decision: `the close dialog asks for a note` stays — the owner, in session, 2026-12-01",
+    ],
+    ids=["other-element", "undated", "unrelated-yes", "no-quote"],
+)
+def test_a_decision_that_does_not_answer_the_item_leaves_it_open(
+    tmp_path: Path, project: Path, line: str
+) -> None:
+    refused_cite(tmp_path, project, [line])
 
 
 def test_a_decision_cite_does_not_clear_a_measured_item(
