@@ -477,6 +477,52 @@ def test_a_rule_that_every_screen_change_shows_refuses_na(
     assert validate_plan(path) == "Complete"
 
 
+FRAME_REMOVED = "Pass — 3 kept, 2 removed (removed the site menu and footer)"
+
+
+def test_no_clutter_line_that_counts_a_frame_part_removed_is_refused(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter=FRAME_REMOVED))
+    with pytest.raises(ValueError, match=r"shared frame as removed \(menu, footer\)"):
+        validate_plan(path)
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        "Pass — kept the header and footer, 2 removed (a badge, a hint)",
+        "Pass — 5 kept, 2 removed (a badge, a hint)",
+    ],
+    ids=["frame-kept", "no-frame-word"],
+)
+def test_no_clutter_kept_frame_part_passes(
+    tmp_path: Path, visual_plan: str, verdict: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter=verdict))
+    assert validate_plan(path) == "Complete"
+
+
+def test_no_clutter_frame_removal_with_owner_decision_passes(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    decided = (
+        'Decision: the `/reset` page has no `menu` or `footer` — the owner said "drop '
+        'the menu and footer on the reset page" 2026-12-17\n'
+    )
+    text = rules_plan(visual_plan, No_clutter=FRAME_REMOVED)
+    path = tmp_path / "PLAN.md"
+    path.write_text(
+        text.replace(
+            ux_rules_block(No_clutter=FRAME_REMOVED),
+            decided + ux_rules_block(No_clutter=FRAME_REMOVED),
+        )
+    )
+    assert validate_plan(path) == "Complete"
+
+
 def test_a_failed_count_rule_needs_no_count(tmp_path: Path, visual_plan: str) -> None:
     path = tmp_path / "PLAN.md"
     path.write_text(rules_plan(visual_plan, No_clutter="Fail — a helper sentence"))
