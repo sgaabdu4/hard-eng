@@ -260,11 +260,11 @@ def test_mock_first_still_judges_a_reformat_with_changed_jsx_text(
         order_problem(root, git(root, "rev-parse", "origin/main"))
 
 
-def local_body(root: Path) -> list[str]:
+def local_body(root: Path, note: str = "") -> list[str]:
     from pr_text import local_body_problems
     from test_pr_text import _VALID
 
-    return local_body_problems(root, _VALID, "origin/main", None)
+    return local_body_problems(root, _VALID + note, "origin/main", None)
 
 
 def test_local_pr_text_asks_no_screen_evidence_for_a_format_only_reformat(
@@ -282,7 +282,7 @@ def test_local_pr_text_still_asks_screen_evidence_for_changed_jsx_text(
     assert local_body(root)
 
 
-def ship_evidence(root: Path) -> None:
+def ship_evidence(root: Path, note: str = "") -> None:
     from conftest import default_policy
     from pr_text import _attach_local_patches, _local_changed_files
     from ship_scope import _ui_evidence
@@ -300,7 +300,7 @@ def ship_evidence(root: Path) -> None:
         head_repository="o/r",
         base_ref="main",
         base_repository="o/r",
-        body=_VALID,
+        body=_VALID + note,
         mergeable=True,
         mergeable_state="clean",
         merged=False,
@@ -397,7 +397,7 @@ class Pull:
     body: str = ""
 
 
-def retried(root: Path, pull: Pull) -> tuple[list[int], str]:
+def retried(root: Path, pull: Pull, reason: str = "") -> tuple[list[int], str]:
     from pr_text import _attach_local_patches, _local_changed_files
 
     base = git(root, "rev-parse", "origin/main")
@@ -412,25 +412,55 @@ def retried(root: Path, pull: Pull) -> tuple[list[int], str]:
         patterns: list[str],
     ) -> None:
         seen.append(len(files))
-        raise ValueError(f"refusal {len(seen)}")
+        raise ValueError(reason or f"refusal {len(seen)}")
 
     with pytest.raises(ValueError) as raised:
         local_ui_proof.format_only_retry(judge)(root, pull, files, ["src/**"])
     return seen, str(raised.value)
 
 
-def test_the_first_refusal_is_kept_when_the_retry_also_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def beside_a_real_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     clear_ci(monkeypatch)
     fake_biome(tmp_path, monkeypatch)
-    root = reformat_repo(
+    return reformat_repo(
         tmp_path,
         {"src/App.tsx": BASE_APP},
         {"src/App.tsx": FORMATTED_APP, "src/Note.tsx": "export const N = 1;\n"},
     )
+
+
+def test_the_retry_refusal_is_raised_when_the_retry_also_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = beside_a_real_change(tmp_path, monkeypatch)
     seen, text = retried(root, Pull(git(root, "rev-parse", "HEAD")))
-    assert len(seen) == 2 and seen[1] == seen[0] - 1 and text == "refusal 1"
+    assert len(seen) == 2 and seen[1] == seen[0] - 1 and text == "refusal 2"
+
+
+def test_a_refusal_about_no_file_reads_the_same_after_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = beside_a_real_change(tmp_path, monkeypatch)
+    reason = "the PR base has no capture"
+    seen, text = retried(root, Pull(git(root, "rev-parse", "HEAD")), reason)
+    assert len(seen) == 2 and text == reason
+
+
+def test_ship_and_local_pr_text_name_only_the_really_changed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shipping import ShippingError
+
+    root = beside_a_real_change(tmp_path, monkeypatch)
+    note = "\nUI appearance: unchanged — the note only moved\n"
+    with pytest.raises(ShippingError) as raised:
+        ship_evidence(root, note)
+    local = "\n".join(local_body(root, note))
+    named = [
+        {name for name in ("src/App.tsx", "src/Note.tsx") if name in text}
+        for text in (str(raised.value), local)
+    ]
+    assert named == [{"src/Note.tsx"}, {"src/Note.tsx"}]
 
 
 def test_a_missing_base_keeps_every_file_and_starts_no_formatter(
