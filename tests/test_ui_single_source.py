@@ -919,3 +919,38 @@ def test_canonical_flutter_profile_names_the_lint_release(
     )
     updated = yaml.safe_load(changes["app/analysis_options.yaml"])
     assert updated["plugins"]["flutter_skill_lints"] == "^0.16.0"
+
+
+def test_a_new_page_with_its_own_utility_classes_is_refused(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: a new page that imports the shared menu and footer but styles its own box, in a project with ui_paths and no ui_library, fails the full check twice."""
+    root = build(tmp_path, "web-fixed", index=False)
+    policy = json.loads((root / "hard-eng.gates.json").read_text())
+    del policy["shipping"]["ui_library"]
+    (root / "hard-eng.gates.json").write_text(json.dumps(policy))
+    parts = root / "src/parts"
+    parts.mkdir()
+    (parts / "Menu.tsx").write_text(
+        "export function Menu() {\n  return <nav>Menu</nav>;\n}\n"
+    )
+    (parts / "Footer.tsx").write_text(
+        "export function Footer() {\n  return <footer>Footer</footer>;\n}\n"
+    )
+    page = root / "src/app/reset/page.tsx"
+    page.parent.mkdir(parents=True)
+    page.write_text(
+        'import { Footer } from "../../parts/Footer";\n'
+        'import { Menu } from "../../parts/Menu";\n\n'
+        "export default function ResetPage() {\n"
+        "  return (\n"
+        '    <div className="min-h-screen pt-24">\n'
+        "      <Menu />\n"
+        '      <main className="pt-24 pb-24">Reset your password</main>\n'
+        "      <Footer />\n"
+        "    </div>\n"
+        "  );\n"
+        "}\n"
+    )
+    message = refusal(root)
+    assert "ui_library is missing or empty" in message
+    assert "src/app/reset/page.tsx:6: a screen uses utility classes" in message
+    assert "src/app/reset/page.tsx:8: a screen uses utility classes" in message

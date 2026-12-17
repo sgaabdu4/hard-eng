@@ -124,7 +124,7 @@ def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
 
 ANSWERING = (
     "# Plan\n\n## ux_reference\n\n"
-    f'Decision: keep "Save" grey on /orders — {GIVEN}\n'
+    'Decision: keep "Save" grey on /orders — the owner said "keep Save grey on orders" 2026-12-01\n'
     'Decision: keep "Cancel" grey — maintainer said so in the call\n'
     "```\n"
     f"Decision: sample — {GIVEN}\n"
@@ -139,7 +139,7 @@ def look_answers(text: str) -> list[str]:
 
     entries = decisions_of("features/a/PLAN.md", text.encode())
     found = [(e.partition(" ")[0], e.partition(" ")[2]) for e in entries]
-    return [owner.place for owner in owners(found) if owner.dated]
+    return [owner.place for owner in owners(found, set()) if owner.proven]
 
 
 def challenge_answers(text: str) -> list[str]:
@@ -151,6 +151,12 @@ def challenge_answers(text: str) -> list[str]:
 def test_look_and_challenge_answer_with_the_same_decision_lines() -> None:
     assert look_answers(ANSWERING) == ["features/a/PLAN.md:5"]
     assert challenge_answers(ANSWERING) == look_answers(ANSWERING)
+
+
+def test_an_unquoted_dated_line_answers_challenge_but_not_look() -> None:
+    text = f'# Plan\n\n## ux_reference\n\nDecision: keep "Save" grey — {GIVEN}\n'
+    assert challenge_answers(text) == ["features/a/PLAN.md:5"]
+    assert look_answers(text) == []
 
 
 @pytest.mark.parametrize(
@@ -177,7 +183,7 @@ def test_look_and_challenge_refuse_the_same_line_when_it_is_cited_alone() -> Non
     from look_dispute import owners
 
     line = "Decision: keep it — pending owner approval 2026-12-01"
-    assert owners([("features/a/PLAN.md:5", line)]) == []
+    assert owners([("features/a/PLAN.md:5", line)], set()) == []
     assert challenge_answers(f"# Plan\n\n## ux_reference\n\n{line}\n") == []
 
 
