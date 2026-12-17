@@ -5,7 +5,7 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Concatenate, cast
 
 from gate_config import ALL_ZERO_OBJECT_ID, JsonValue
 from plans import _is_test as is_test_path
@@ -525,34 +525,39 @@ def without_format_only(
     return [item for item in files if item["filename"] not in formatted]
 
 
-def shown_ui_evidence(
-    root: Path,
-    pull: Described,
-    files: list[dict[str, JsonValue]],
-    patterns: list[str],
-    plan: Path | None,
-    check_attachment: Callable[[Path, str], str],
-    merged: str | None = None,
-    gitlab: tuple[str, str | None] | None = None,
-    fetch: Callable[[Path, str], tuple[str, bytes]] | None = None,
-) -> None:
-    """`ui_evidence` of the PR head; when it fails, judged once more without the UI files that only the project's Biome format gate changed from the merge base to the PR head."""
+def format_only_retry[**P](
+    judge: Callable[
+        Concatenate[Path, Described, list[dict[str, JsonValue]], list[str], P], None
+    ],
+) -> Callable[
+    Concatenate[Path, Described, list[dict[str, JsonValue]], list[str], P], None
+]:
+    """`judge` of the PR head; when it fails, judged once more without the UI files that only the project's Biome format gate changed from the merge base to the PR head."""
 
-    def judge(listed: list[dict[str, JsonValue]]) -> None:
-        ui_evidence(
-            root, pull, listed, patterns, plan, check_attachment, merged, gitlab, fetch
-        )
+    def judged(
+        root: Path,
+        pull: Described,
+        files: list[dict[str, JsonValue]],
+        patterns: list[str],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> None:
+        try:
+            judge(root, pull, files, patterns, *args, **kwargs)
+        except ValueError:
+            point = merge_base(
+                root, pull.base_ref, pull.head_sha, getattr(pull, "base_sha", None)
+            )
+            kept = without_format_only(root, point, pull.head_sha, files, patterns)
+            if not point or len(kept) == len(files):
+                raise
+            judge(root, pull, kept, patterns, *args, **kwargs)
 
-    try:
-        judge(files)
-    except ValueError:
-        point = merge_base(
-            root, pull.base_ref, pull.head_sha, getattr(pull, "base_sha", None)
-        )
-        kept = without_format_only(root, point, pull.head_sha, files, patterns)
-        if not point or len(kept) == len(files):
-            raise
-        judge(kept)
+    return judged
+
+
+shown_ui_evidence = format_only_retry(ui_evidence)
 
 
 def validate_local_ui_proof(
