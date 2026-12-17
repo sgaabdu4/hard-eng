@@ -585,7 +585,7 @@ def shoot_page(
     opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_notes import measure_start, pointer_held, session_actions
+    from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -637,9 +637,7 @@ def shoot_page(
             measured=measured,
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
-            steps=[verb for stamp, verb in actions if stamp > loaded_at][
-                -MAX_NOTED_STEPS:
-            ],
+            **noted_steps(folder, session, loaded_at),
             settle_limit=settle_limit,
             pointer_held=held_pointer,
             navigation_steps=(

@@ -26,6 +26,7 @@ INPUT_VERBS = frozenset(
         "download",
     }
 )
+CLICK_VERBS = frozenset({"click", "dblclick", "tap"})
 KEYBOARD_INPUT = frozenset({"type", "inserttext"})
 MOUSE_INPUT = frozenset({"down", "up"})
 FIND_LOCATORS = frozenset(
@@ -161,6 +162,15 @@ def _action_verb(steps: list[str]) -> str | None:
     return None
 
 
+def _target_digest(verb: str, steps: list[str]) -> str:
+    if verb.removeprefix("find ") not in CLICK_VERBS:
+        return ""
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
+
+
 def actions_file(folder: Path, session: str) -> Path:
     return folder / f"actions-{session}.log"
 
@@ -275,7 +285,7 @@ def record_action(
         stamp = time.time_ns() // 1_000_000
         if verb := _action_verb(steps):
             with actions_file(folder, session).open("a") as handle:
-                handle.write(f"{stamp} {verb}\n")
+                handle.write(f"{stamp} {verb}\t{_target_digest(verb, steps)}\n")
         elif manual:
             _note_position(folder, session, steps, stamp, reused)
         if manual:
@@ -316,19 +326,39 @@ def pointer_held(folder: Path, session: str) -> bool:
         return False
 
 
-def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
+def _action_rows(folder: Path, session: str) -> list[tuple[int, str, str]]:
     if not SESSION_NAME.fullmatch(session):
         return []
     try:
         lines = actions_file(folder, session).read_text().splitlines()
     except OSError:
         return []
-    found: list[tuple[int, str]] = []
+    found: list[tuple[int, str, str]] = []
     for line in lines[-MAX_ACTIONS:]:
-        stamp, _, verb = line.partition(" ")
+        stamp, _, noted = line.partition(" ")
+        verb, _, target = noted.partition("\t")
         if stamp.isdigit() and verb:
-            found.append((int(stamp), verb))
+            found.append((int(stamp), verb, target))
     return found
+
+
+def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
+    return [(stamp, verb) for stamp, verb, _ in _action_rows(folder, session)]
+
+
+def noted_steps(folder: Path, session: str, after: float) -> dict[str, list[str]]:
+    """The input steps after `after`: each verb, and the digest of each click's target words (empty for other steps), at most the noted limit."""
+    from browser import MAX_NOTED_STEPS
+
+    rows = [
+        (verb, target)
+        for stamp, verb, target in _action_rows(folder, session)
+        if stamp > after
+    ][-MAX_NOTED_STEPS:]
+    return {
+        "steps": [verb for verb, _ in rows],
+        "step_targets": [target for _, target in rows],
+    }
 
 
 def session_position(
