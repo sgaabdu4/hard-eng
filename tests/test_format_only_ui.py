@@ -280,22 +280,36 @@ def test_local_pr_text_still_asks_screen_evidence_for_changed_jsx_text(
 
 
 def ship_evidence(root: Path) -> None:
-    from types import SimpleNamespace
-
+    from conftest import default_policy
     from pr_text import _attach_local_patches, _local_changed_files
     from ship_scope import _ui_evidence
+    from shipping import _PullRequest
     from test_pr_text import _VALID
 
     base = git(root, "rev-parse", "origin/main")
     files = _local_changed_files(root, base)
     _attach_local_patches(root, base, files, ["src/**"])
-    pull = SimpleNamespace(
-        body=_VALID,
+    pull = _PullRequest(
+        state="open",
+        draft=False,
+        head_ref="feature",
         head_sha=git(root, "rev-parse", "HEAD"),
+        head_repository="o/r",
         base_ref="main",
+        base_repository="o/r",
+        body=_VALID,
+        mergeable=True,
+        mergeable_state="clean",
+        merged=False,
+        merged_at=None,
+        merge_commit_sha=None,
+        commits=1,
+        rebaseable=True,
         base_sha=base,
     )
-    _ui_evidence(root, pull, files, {"ui_paths": ["src/**"]}, root / "PLAN.md", None)
+    policy = default_policy()
+    policy["ui_paths"] = ["src/**"]
+    _ui_evidence(root, pull, files, policy, root / "PLAN.md", None)
 
 
 def test_ship_asks_no_screen_evidence_for_a_format_only_reformat(

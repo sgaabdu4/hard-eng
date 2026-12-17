@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from gate_config import SOURCE_FILE, changed_files
 from plans import (
@@ -373,9 +373,15 @@ def _dart_history_texts(
     return out
 
 
+class ScreenChange(Protocol):
+    def __call__(
+        self, commit: Commit, formatted: frozenset[str] = frozenset()
+    ) -> str | None: ...
+
+
 def _screen_change(
     root: Path, patterns: list[str], commits: Sequence[Commit]
-) -> Callable[[Commit], str | None]:
+) -> ScreenChange:
     from ui_proof import Change, is_visible, matches
 
     dart_cache: dict[str, dict[str, str | None]] = {}
