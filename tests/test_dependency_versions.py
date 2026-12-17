@@ -502,11 +502,15 @@ def go_sum(version: str, digest: str, other: str = "C") -> str:
 
 
 def pubspec_lock(
-    version: str, digest: str, url: str = "https://pub.dev", source: str = "hosted"
+    version: str,
+    digest: str,
+    url: str = "https://pub.dev",
+    source: str = "hosted",
+    quotes: str = '"',
 ) -> str:
     return (
         'packages:\n  http:\n    dependency: "direct main"\n    description:\n'
-        f'      name: http\n      sha256: "{digest * 64}"\n'
+        f"      name: http\n      sha256: {quotes}{digest * 64}{quotes}\n"
         f'      url: "{url}"\n    source: {source}\n'
         f'    version: "{version}"\nsdks:\n  dart: ">=3.5.0 <4.0.0"\n'
     )
@@ -523,6 +527,16 @@ LOCK_BUMPS: dict[str, tuple[str, str, str]] = {
         uv_lock("0.28.1", digest="b", floor=">=0.28.1"),
     ),
     "pub": ("pubspec.lock", pubspec_lock("1.2.1", "a"), pubspec_lock("1.2.2", "b")),
+    "pub hash gains quotes": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a", quotes=""),
+        pubspec_lock("1.2.2", "1"),
+    ),
+    "pub hash loses quotes": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "1"),
+        pubspec_lock("1.2.2", "b", quotes=""),
+    ),
     "go": ("go.sum", go_sum("v0.9.1", "A"), go_sum("v0.9.2", "B")),
     "pnpm": ("pnpm-lock.yaml", pnpm_lock("1.3.0"), pnpm_lock("1.3.1", "BBBB")),
     "yarn": ("yarn.lock", yarn_lock("1.3.0"), yarn_lock("1.3.1", "b")),
@@ -567,6 +581,21 @@ LOCK_MISSES: dict[str, tuple[str, str, str]] = {
         "pubspec.lock",
         pubspec_lock("1.2.1", "a"),
         pubspec_lock("1.2.1", "b"),
+    ),
+    "pub hash gains quotes at the same version": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a", quotes=""),
+        pubspec_lock("1.2.1", "1"),
+    ),
+    "pub hash loses quotes at the same version": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "1"),
+        pubspec_lock("1.2.1", "b", quotes=""),
+    ),
+    "pub version that changes its quotes with a bump": (
+        "pubspec.lock",
+        pubspec_lock("1.2.1", "a"),
+        pubspec_lock("1.2.2", "b").replace('version: "1.2.2"', "version: 1.2.2"),
     ),
     "npm package added": (
         "package-lock.json",
