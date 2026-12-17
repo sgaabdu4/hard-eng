@@ -412,7 +412,11 @@ def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
 
 
 def format_only(
-    root: Path, point: str, names: list[str], head: str | None = None
+    root: Path,
+    point: str,
+    names: list[str],
+    head: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> set[str]:
     """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`; none when Biome cannot run, so every file stays visible."""
     from contextlib import redirect_stdout
@@ -421,11 +425,11 @@ def format_only(
     from update_runner import candidate_worktree
 
     try:
-        bases = blob_texts(root, point, names)
+        bases = blob_texts(root, point, names, env)
         if not bases:
             return set()
         heads = (
-            blob_texts(root, head, names)
+            blob_texts(root, head, names, env)
             if head
             else {
                 name: (root / name).read_bytes()
@@ -440,7 +444,7 @@ def format_only(
         )
         with redirect_stdout(sys.stderr):
             provision_batch([package_spec("biome")], 30, offline=True)
-        with candidate_worktree(root, head or "HEAD", hooks=False) as tree:
+        with candidate_worktree(root, head or "HEAD", hooks=False, env=env) as tree:
             for name, data in bases.items():
                 (tree / name).parent.mkdir(parents=True, exist_ok=True)
                 (tree / name).write_bytes(data)
@@ -448,6 +452,7 @@ def format_only(
                 ["git", "ls-files", "-z", "--"]
                 + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
                 cwd=tree,
+                env=env,
                 text=True,
                 timeout=30,
             )
@@ -466,11 +471,14 @@ def format_only(
         return set()
 
 
-def blob_texts(root: Path, point: str, names: list[str]) -> dict[str, bytes]:
+def blob_texts(
+    root: Path, point: str, names: list[str], env: dict[str, str] | None = None
+) -> dict[str, bytes]:
     request = "".join(f"{point}:{name}\n" for name in names).encode()
     output = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
+        env=env,
         input=request,
         capture_output=True,
         check=True,

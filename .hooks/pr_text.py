@@ -574,12 +574,12 @@ def _local_form_problems(
     body: str,
     files: list[dict[str, JsonValue]],
     paths: list[str],
-    reading: tuple[str, tuple[str, ...], dict[str, str] | None, bool],
+    reading: tuple[str, tuple[str, ...], dict[str, str] | None],
     pictures: Path | None,
 ) -> list[str]:
     from plans import held_text
 
-    ref, before, env, guarded = reading
+    ref, before, env = reading
 
     def form(listed: list[dict[str, JsonValue]]) -> list[str]:
         return _ui_form_problems(
@@ -596,10 +596,10 @@ def _local_form_problems(
         )
 
     found = form(files)
-    if found and not guarded:
+    if found:
         from local_ui_proof import without_format_only
 
-        kept = without_format_only(root, ref, None, files, paths)
+        kept = without_format_only(root, ref, None, files, paths, env)
         found = form(kept) if len(kept) < len(files) else found
     return found
 
@@ -666,7 +666,7 @@ def local_body_problems(
             _attach_local_patches(root, ref, files, paths, env)
             before = tuple(dict.fromkeys(r for r in (ref, point) if r))
             problems += _local_form_problems(
-                root, body, files, paths, (ref, before, env, guarded), pictures
+                root, body, files, paths, (ref, before, env), pictures
             )
     return problems
 

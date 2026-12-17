@@ -164,7 +164,7 @@ def guarded_diff_env(root: os.PathLike[str]) -> dict[str, str]:
             "--null",
             "--name-only",
             "--get-regexp",
-            r"^filter\..*\.(clean|process|required)$",
+            r"^filter\..*\.(clean|smudge|process|required)$",
         ],
         cwd=root,
         capture_output=True,
