@@ -108,6 +108,64 @@ def test_the_old_finder_accepts_equal_start_scripts(
     assert (old_finder(root, root, lambda: base)(head) is None) is old
 
 
+MEASURE_BASE = "set a fresh session to 1280 x 900, open /account, then run `python3 .hooks/hard-eng.py browser measure --session <name> --name after-base`"
+STATES_BASE = "--session <fresh-name>` using a states file entry named after-base with the same starting route and steps, with `--state <file>`"
+SAME_SCRIPTS = "the same start scripts as the head capture"
+STATES_HEAD: dict[str, object] = {
+    "route": "/account",
+    "width": 1280,
+    "viewport_height": 900,
+    "replay": {
+        "url": "http://localhost:3000/account",
+        "opening": "fresh",
+        "steps": [["click", "#a"]],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("head", "scripts", "named"),
+    [
+        (
+            {"manual_start": "/account", "navigation_steps": ["init-script"]},
+            True,
+            "--init-script <file>",
+        ),
+        ({"manual_start": "/account"}, False, MEASURE_BASE),
+        (STATES_HEAD, True, "AGENT_BROWSER_INIT_SCRIPTS"),
+        (STATES_HEAD, False, STATES_BASE),
+    ],
+    ids=[
+        "a-hand-measure-with-a-start-script",
+        "a-hand-measure-with-no-start-script",
+        "a-states-capture-with-a-start-script",
+        "a-states-capture-with-no-start-script",
+    ],
+)
+def test_the_base_steps_name_the_start_scripts_of_the_head(
+    tmp_path: Path, head: dict[str, object], scripts: bool, named: str
+) -> None:
+    from ui_regress import old_finder
+
+    root = web_change_repo(tmp_path, design=DESIGN)
+    base = git(root, "rev-parse", "origin/main")
+    record = {
+        "route": "/account",
+        "width": 1280,
+        "viewport_height": 900,
+        **head,
+        "image": "after-1280.png",
+        "findings": POSITIONED,
+    }
+    if scripts:
+        record["start_scripts"] = ["a" * 64]
+    text = old_finder(root, root, lambda: base)(record) or ""
+    assert "take its capture so they count as old" in text
+    assert named in text
+    assert (SAME_SCRIPTS in text) is scripts
+    assert ("--init-script" in text or "INIT_SCRIPTS" in text) is scripts
+
+
 @pytest.mark.parametrize(
     ("variable", "kept"),
     [("AGENT_BROWSER_INIT_SCRIPTS", True), ("AGENT_BROWSER_ARGS", False)],
