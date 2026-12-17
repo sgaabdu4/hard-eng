@@ -297,6 +297,22 @@ def test_a_surface_line_reads_a_route_after_each_rendered_by_part(
     assert ui_plan_owner.surface_routes_or_problem(plan) == (routes, None)
 
 
+@pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        ("/a; the panel in `A.tsx`", ["/a"]),
+        ("/a, /b; the panels in `B.tsx`", ["/a", "/b"]),
+        ("/a;b", ["/a;b"]),
+        ("/products;view=grid", ["/products;view=grid"]),
+    ],
+)
+def test_a_route_token_that_ends_in_a_semicolon_is_read_without_it(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes(plan) == routes
+
+
 def test_a_route_item_after_rendered_by_is_refused_by_ship(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
