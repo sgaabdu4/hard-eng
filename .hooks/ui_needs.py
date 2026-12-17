@@ -289,11 +289,13 @@ def ui_evidence(
         return problem
     evidence = evidence_root(root)
     dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
-    unchanged = [
-        (ref, _unchanged_routes(text, ref))
-        for text in active.values()
-        if UNCHANGED_LINE.match(ref := reference_section(text))
-    ]
+    unchanged: list[tuple[str, list[str]]] = []
+    for name, text in active.items():
+        if UNCHANGED_LINE.match(ref := reference_section(text)):
+            routes, problem = _unchanged_routes(text, ref)
+            if problem:
+                return f"{name}: {problem}"
+            unchanged.append((ref, routes))
     plan_routes, syntax_problem = _plan_routes(active, visible)
     if syntax_problem:
         return syntax_problem

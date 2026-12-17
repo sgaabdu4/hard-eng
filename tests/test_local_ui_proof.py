@@ -483,12 +483,9 @@ def _assert_unchanged_routes_and_owners(root: Path, base_plan: str) -> None:
         plan_body = base_plan.replace(
             REAL_UX, UNCHANGED_UX.replace("the card at rest", desc)
         )
-        assert (
-            local_ui_proof._unchanged_routes(
-                plan_body, ui_proof.reference_section(plan_body)
-            )
-            == expected
-        )
+        assert local_ui_proof._unchanged_routes(
+            plan_body, ui_proof.reference_section(plan_body)
+        ) == (expected, None)
 
     (root / "src/settings").mkdir()
     (root / "src/settings/Card.tsx").write_text(
