@@ -9,7 +9,7 @@ Journeys: N/A — no user-facing journey; Hard Eng's capture records, push check
 
 ## Sources + coverage
 
-Sources: the coordinator's planner brief `coordinator-brief.md`, read in full; the coordinator's priority change in this session (slice 1 only, plan and build), read in full; the coordinator's pause of runs in this session, read in full; the coordinator's answers to the planner's five notes in this session, read in full; issue #1462 with its comment of 17 Dec, read in full; issue #1473, read in full; closed issues #946 and #1045 with their comments, read in full; issues #1457, #1468 and #1470 read in full, then excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator wrote "Leave #1457, #1468 and #1470 out of this plan; I start a separate plan for them later."
+Sources: the coordinator's planner brief `coordinator-brief.md`, read in full; the coordinator's priority change in this session (slice 1 only, plan and build), read in full; the coordinator's pause of runs in this session, read in full; the coordinator's answers to the planner's five notes in this session, read in full; issue #1462 with its comment of 17 Dec, read in full; issue #1473, read in full; closed issues #946 and #1045 with their comments, read in full; issues #1457, #1468 and #1470, read in full, then excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), in the priority change of this session, which moves them to a separate plan
 Reviewer: Pending — the coordinator starts the second reader on the plan commit.
 Deliverables: None
 
@@ -35,8 +35,8 @@ Single source: the absent record form has one writer (`browser_states`) and one 
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the coordinator's second reader reads the plan at be7edf888d, and its list has not come back. Baseline: Pending — the coordinator paused every test run on this machine, so no baseline or focused test has run yet.
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator's brief and priority change in this session: plan and build slice 1 on `fix/capture-states-1217` from `origin/develop`, commit, do not push. This is a normal plan, not the `Hotfix:` form: the change needs more than 6 files.
 
 ## Acceptance + steps
