@@ -399,3 +399,34 @@ def test_a_measured_item_of_the_reviewer_still_counts_on_a_picture_with_old_find
     assert entries(record)["home-390.png"]["read"] is True
     assert record["outcome"] == "findings"
     assert "Go [radius]" in stored(record)["Alignment"]
+
+
+def refusal_lines(out: str, image: Path) -> list[str]:
+    said = f"{image.name} has measure findings, so the reviewer did not get it"
+    return [line for line in out.splitlines() if said in line]
+
+
+def test_look_prints_the_reason_for_each_refused_picture(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = old_pages(project, TOO_SMALL, base=False)
+    assert_none_read(tmp_path, project, images)
+    out = capsys.readouterr().out
+    for image in images:
+        lines = refusal_lines(out, image)
+        assert len(lines) == 1
+        assert "take its capture so they count as old" in lines[0]
+
+
+def test_look_keeps_the_general_line_with_no_branch_point(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    assert_none_read(tmp_path, project, images)
+    out = capsys.readouterr().out
+    for image in images:
+        assert [
+            line.endswith("run look for its clean read.")
+            for line in refusal_lines(out, image)
+        ] == [True]

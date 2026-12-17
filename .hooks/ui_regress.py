@@ -69,12 +69,18 @@ def _finding_key(
 
 
 def compare_findings(
-    record: Mapping[str, object], base: Mapping[str, object]
+    record: Mapping[str, object],
+    base: Mapping[str, object],
+    *,
+    same_bytes: bool = False,
 ) -> tuple[list[dict[str, object]], bool]:
+    """The findings of `record` that `base` does not hold, and whether positions compare; two pictures with the same bytes at the same route, width and height show the same page, so their positions compare."""
     before = comparable_findings(base, record)
     after = cast(list[dict[str, object]], record.get("findings") or [])
-    same_position_state = not _has_position(after) or _same_positional_screen(
-        base, record
+    same_position_state = (
+        (same_bytes and _same_location(base, record))
+        or not _has_position(after)
+        or _same_positional_screen(base, record)
     )
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
     positioned.intersection_update(
@@ -242,12 +248,22 @@ def _replay_opening(record: Mapping[str, object]) -> tuple[str, bool] | None:
     return None
 
 
+def _blocking_steps(record: Mapping[str, object]) -> list[str]:
+    """The noted hand steps that block position proof; a start script is a start step when the record holds the hash of each one."""
+    steps = record.get("navigation_steps")
+    return [
+        str(step)
+        for step in (steps if isinstance(steps, list) else [])
+        if step != "init-script" or not record.get("start_scripts")
+    ]
+
+
 def _needs_replay(record: Mapping[str, object], state: tuple[object, ...]) -> bool:
     return bool(
         record.get("pointer_held")
         or state[0] == "measured"
         or record.get("route_redacted")
-        or record.get("navigation_steps")
+        or _blocking_steps(record)
         or (
             not record.get("manual_start")
             and not isinstance(record.get("replay"), dict)
@@ -261,6 +277,7 @@ def _same_position_state(
     state = _state_key(head)
     if (
         state != _state_key(base)
+        or (base.get("start_scripts") or []) != (head.get("start_scripts") or [])
         or _needs_replay(head, state)
         or _needs_replay(base, state)
     ):
@@ -298,6 +315,19 @@ def position_replay_recovery(
             or _replay_opening(capture) is not None
         ):
             continue
+        noted = _blocking_steps(capture)
+        if noted and not capture.get("steps") and not capture.get("pointer_held"):
+            again = (
+                " A record from before start-script hashes cannot prove it: capture both revisions again."
+                if "init-script" in noted
+                else ""
+            )
+            return (
+                f"The noted steps {', '.join(noted)} block position proof.{again} If the base has the same structural findings, "
+                f"measure both revisions the same way: a fresh session set to {capture.get('width')} × {capture.get('viewport_height')} px "
+                "before the open, one open of the URL with the same start scripts, no wait, reload or other step, then `browser measure`. "
+                "Otherwise, fix the screen and capture it again."
+            )
         steps = [
             *cast(list[str], capture.get("steps") or []),
             *cast(list[str], capture.get("navigation_steps") or []),
@@ -525,11 +555,18 @@ def _base_steps(
         opening = _replay_opening(head)
         route = opening[0] if opening else head.get("manual_start") or route
     name = shlex.quote(f"{stem}-base")
+    same = "the same start scripts as the head capture"
+    scripts = bool(head.get("start_scripts"))
+    env = ""
+    if scripts:
+        from browser import INIT_SCRIPTS
+
+        env = f"with `{INIT_SCRIPTS}` set to {same}, "
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         setup = "the same starting route and steps" if positional else "the same steps"
         take = (
-            "run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+            f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
             f"using a states file entry named {name} with {setup}, "
             "with `--state <file>` when the page needs a sign-in"
         )
@@ -540,13 +577,18 @@ def _base_steps(
     ):
         steps = ", ".join(map(str, cast(list[object], head.get("steps") or [])))
         actions = f", take the same steps ({steps})" if steps else ""
+        opened = (
+            f" with {same} (`--init-script <file>` for each, in the same order)"
+            if scripts
+            else ""
+        )
         take = (
-            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{actions}, then run "
+            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{opened}{actions}, then run "
             f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
         )
     else:
         take = (
-            f"run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
+            f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
             "with `--state <file>` when the page needs a sign-in"
         )
     return (

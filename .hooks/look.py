@@ -807,7 +807,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     keys = image_keys(root, scope, design_digest, digests, lacking, decisions)
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
-    old, same = old_findings(root, head, start, images, digests)
+    old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
     base, covered = held_from(
         root, head, point, kept, dict(zip(digests, keys, strict=True))
@@ -861,7 +861,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     timed = reviewer_ran(fresh)
     with keeping("records"):
         fresh = with_skipped(
-            fresh, images, digests, keys, skipped, judged_names(lacking)
+            fresh, images, digests, keys, skipped, judged_names(lacking), reasons
         )
         record = combined(images, digests, base, covered, fresh, root)
         record["head"] = head

@@ -368,6 +368,38 @@ def route_scripts(folder: Path, session: str) -> list[str]:
         return []
 
 
+def measure_start(
+    folder: Path, session: str, loaded_at: float, manual: bool
+) -> tuple[str | None, int, list[str], list[str] | None]:
+    """Where a hand session opened, when, its noted context and the hashes of its start scripts; a capture has none of them."""
+    if not manual:
+        return None, 0, [], None
+    route, opened_at, context = session_position(folder, session, loaded_at)
+    return (
+        route,
+        opened_at,
+        context,
+        start_script_hashes(route_scripts(folder, session)),
+    )
+
+
+def start_script_hashes(route: list[str]) -> list[str] | None:
+    """The SHA-256 of each start script that the page runs, in `checkout_space` order: those of the environment, then those of the route; Hard Eng's own hold script is left out. None when one cannot be read."""
+    import hashlib
+    from os import environ
+
+    from browser import INIT_SCRIPTS
+
+    names = [*environ.get(INIT_SCRIPTS, "").split(","), *route]
+    try:
+        return [
+            hashlib.sha256(Path(name).read_bytes()).hexdigest()
+            for name in dict.fromkeys(name for name in names if name)
+        ]
+    except OSError:
+        return None
+
+
 def split_route_scripts(steps: list[str]) -> tuple[list[str], list[str]]:
     """The steps without their `--init-script` flags, and the script files that those flags named."""
     kept: list[str] = []
