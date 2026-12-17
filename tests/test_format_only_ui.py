@@ -18,6 +18,7 @@ from test_local_ui_proof import (
     looked_at_clean_capture,
 )
 from test_shipping import _fixture
+from ui_proof import Described
 
 BASE_APP = (
     "type Tone =\n"
@@ -393,6 +394,7 @@ def test_the_local_readers_keep_every_file_when_the_point_is_the_head(
 class Pull:
     head_sha: str
     base_ref: str = "main"
+    body: str = ""
 
 
 def retried(root: Path, pull: Pull) -> tuple[list[int], str]:
@@ -404,7 +406,10 @@ def retried(root: Path, pull: Pull) -> tuple[list[int], str]:
     seen: list[int] = []
 
     def judge(
-        root: Path, pull: Pull, files: list[dict[str, JsonValue]], patterns: list[str]
+        root: Path,
+        pull: Described,
+        files: list[dict[str, JsonValue]],
+        patterns: list[str],
     ) -> None:
         seen.append(len(files))
         raise ValueError(f"refusal {len(seen)}")
