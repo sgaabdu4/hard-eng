@@ -283,6 +283,26 @@ def test_a_guarded_retry_starts_no_smudge_filter_program(
     assert marker.exists(), "the filter must be able to run when nothing guards it"
 
 
+def test_a_guarded_retry_starts_no_fsmonitor_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "monitored"
+    program = tmp_path / "monitor.sh"
+    program.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    program.chmod(0o755)
+    git(root, "config", "core.fsmonitor", str(program))
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
+    local_ui_proof.FORMATTED.clear()
+    assert local_body_problems(root, _VALID, "origin/main", None) == []
+    assert marker.exists(), "the program must be able to run when nothing guards it"
+
+
 def repository_state(root: Path) -> tuple[str, ...]:
     from hashlib import sha256
 
