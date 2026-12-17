@@ -497,7 +497,7 @@ def prepare_deps(
 
         copy = _tree_copy(root, tree)
         copy_package_config(root, root_pkg, copy)
-        return prepare_generated(root, tree, pkg, copy)
+        return prepare_generated(root, tree, pkg, timeout, copy)
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
             _prepare_cocoapods(root_pkg, work_pkg)
