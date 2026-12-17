@@ -12,6 +12,7 @@ from look_facts import (
     decided_by_code,
     one_part_comparison,
 )
+from no_clutter import nothing_removed
 from plans import split_rule_line, usability_lines, usability_rules
 from ui_measure import NO_REACH_CONTROLS
 
@@ -43,10 +44,6 @@ NO_REACH = (
     "Drop the item"
 )
 RECHECK_LINE = re.compile(r"(?i)^recheck\s+R(\d+)\s*:\s*(still shown|gone)\b(.*)")
-NUMBER = re.compile(r"\d+")
-COUNT_LIST = r"\d+(?:\s*/\s*\d+)*"
-REMOVED_AFTER = re.compile(rf"(?i)\bremoved\s*:?\s*({COUNT_LIST})")
-REMOVED_BEFORE = re.compile(rf"(?i)\b({COUNT_LIST})\s+removed\b")
 BULLET = re.compile(r"^[-*•]\s+")
 COUNT_NOTE = re.compile(r"([^:(]+?)\s*(\([^)]*\))\s*:\s*(.*)")
 NOTE_AFTER_VERDICT = re.compile(
@@ -106,13 +103,6 @@ def answer_lines(raw: list[str]) -> list[str]:
             groups.append([text])
             in_rule = False
     return [clean_line(" ".join(group)) for group in groups]
-
-
-def nothing_removed(line: str) -> bool:
-    """True when the line gives removed counts, one for each screen, and every one is 0. A count after the word `removed` wins over one before it, so `kept 34 removed 0` reads 0."""
-    found = list(REMOVED_AFTER.finditer(line)) or list(REMOVED_BEFORE.finditer(line))
-    counts = [int(number) for match in found for number in NUMBER.findall(match[1])]
-    return bool(counts) and not any(counts)
 
 
 class Item(NamedTuple):
