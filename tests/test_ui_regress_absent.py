@@ -178,7 +178,9 @@ def test_a_matched_base_reads_no_absent_record(
     monkeypatch.setattr(ui_regress, "absent_records", spy)
     assert problem(screen(tmp_path / "matched", every(WHOLE), every(WHOLE))) == ""
     assert reads == []
-    assert REFUSED in problem(screen(tmp_path / "refused", every(WHOLE), None))
+    refused = screen(tmp_path / "refused", every(WHOLE), None)
+    replayed(refused, "after")
+    assert REFUSED in problem(refused)
     assert reads
 
 
