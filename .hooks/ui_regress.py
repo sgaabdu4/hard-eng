@@ -555,11 +555,16 @@ def _base_steps(
         opening = _replay_opening(head)
         route = opening[0] if opening else head.get("manual_start") or route
     name = shlex.quote(f"{stem}-base")
+    same = "the same start scripts as the head capture"
+    scripts = bool(head.get("start_scripts"))
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
+        from browser import INIT_SCRIPTS
+
         setup = "the same starting route and steps" if positional else "the same steps"
+        env = f"with `{INIT_SCRIPTS}` set to {same}, " if scripts else ""
         take = (
-            "run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+            f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
             f"using a states file entry named {name} with {setup}, "
             "with `--state <file>` when the page needs a sign-in"
         )
@@ -570,8 +575,13 @@ def _base_steps(
     ):
         steps = ", ".join(map(str, cast(list[object], head.get("steps") or [])))
         actions = f", take the same steps ({steps})" if steps else ""
+        opened = (
+            f" with {same} (`--init-script <file>` for each, in the same order)"
+            if scripts
+            else ""
+        )
         take = (
-            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{actions}, then run "
+            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{opened}{actions}, then run "
             f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
         )
     else:
