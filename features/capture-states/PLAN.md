@@ -1,6 +1,6 @@
 # A state that the base cannot reach gets a recorded exit from the base capture, and the Surface reader keeps routes after "rendered by"
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -54,8 +54,8 @@ Single source: the absent record form has one writer (`browser_states`) and one 
 
 ## Decisions + authorization
 
-Blockers: Baseline: Pending — the coordinator paused every test run on this machine, so no baseline or focused test has run yet.
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the coordinator's brief and priority change in this session: plan and build slice 1 on `fix/capture-states-1217` from `origin/develop`, commit, do not push. This is a normal plan, not the `Hotfix:` form: the change needs more than 6 files.
 
 ## Acceptance + steps
@@ -97,8 +97,8 @@ Commit order: this plan; the two #1473 tests; the trailing `;` test; the #1473 f
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the coordinator runs `check` and the gates; the builder may run focused tests only after the coordinator's "resume".
+Result: Passed
+Evidence: The branch point `d5d898f6e5`, the tip of `develop` and `main`, reuses passed CI for every package: its Hard Eng run https://github.com/sgaabdu4/hard-eng/actions/runs/50060296978 printed in each job that commit `0e9fb77e14` "passed the required checks and covers this change; not repeating them". That run, https://github.com/sgaabdu4/hard-eng/actions/runs/50058573601, passed every job; its 12 test shards report 16,850 passed, and each JUnit file reports 0 skipped, 0 failures and 0 errors. The shard file lists show that each existing test file this plan names ran there: `test_browser_capture_states` (85 cases), `test_capture_notes`, `test_browser`, `test_browser_engine`, `test_start_script_proof`, `test_browser_capture_errors`, `test_ui_capture_match`, `test_look_prepare`, `test_ui_regress`, `test_local_ui_proof`, `test_ui_plan_ownership` and `test_ui_drift`. Command: `gh run view` on both runs and `gh run download 50058573601`; no local run, as the coordinator's pause on runs stands.
 Execution: one builder (this session), no subagents. Each code-defect review runs through `challenge`, which the coordinator starts.
 
 ## Risks + recovery
