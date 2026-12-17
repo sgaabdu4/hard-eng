@@ -275,27 +275,40 @@ def test_a_click_that_opens_a_polling_view_is_measured_as_its_own_step(
         plain_step(tmp_path, name, "close")
 
 
-HEAD = "{ method: 'HEAD' }"
 FAULT: list[tuple[object, object]] = [("fetch-waterfall", "load")]
 CLEAN: list[tuple[object, object]] = []
-LINKS = ("/step.json?l=0", "/dir/", "#part", "/links.html")
-TARGETS = "['/step.json?l=0', '/dir/', location.href.split('#')[0], location.origin + location.pathname]"
+LINKS = ("/step.json?l=0", "/dir/", "/dir/?x=1", "/sub/?y=2", "/file.json?v=1", "#part")
+FULL = (
+    "['/step.json?l=0', '/dir/', '/dir/?x=1', '/sub/?y=2', '/file.json?v=1', "
+    "location.href.split('#')[0]]"
+)
+SEARCHLESS = (
+    "['/step.json', '/sub/', '/file.json', location.origin + location.pathname]"
+)
 ELSEWHERE = "[0, 1, 2, 3].map((i) => '/step.json?o=' + i)"
 OTHER = "[0, 1, 2, 3].map((i) => 'OTHER/step.json?l=' + i)"
+HEAD = "fetch(url, { method: 'HEAD' })"
+XHR_HEAD = (
+    "new Promise((done) => { const q = new XMLHttpRequest(); "
+    "q.open('HEAD', url); q.onloadend = done; q.send(); })"
+)
 SEGMENT = (
     "await fetch('/step.json?seg=' + i, { headers: { 'Next-Router-Prefetch': '1' } })"
     ".then((r) => r.text()); "
 )
 LINK_CHECKS = {
-    "framework check": (TARGETS, HEAD, SEGMENT, CLEAN),
-    "own get": (TARGETS, "{}", "", FAULT),
+    "framework check": (FULL, HEAD, SEGMENT, CLEAN),
+    "searchless check": (SEARCHLESS, HEAD, SEGMENT, CLEAN),
+    "own get": (FULL, "fetch(url)", "", FAULT),
+    "searchless get": (SEARCHLESS, "fetch(url)", "", FAULT),
     "head elsewhere": (ELSEWHERE, HEAD, "", FAULT),
     "head with a header": (
-        TARGETS,
-        "{ method: 'HEAD', headers: { 'X-Check': '1' } }",
+        FULL,
+        "fetch(url, { method: 'HEAD', headers: { 'X-Check': '1' } })",
         "",
         FAULT,
     ),
+    "xhr head": (FULL, XHR_HEAD, "", FAULT),
     "other origin": (OTHER, HEAD, "", FAULT),
 }
 
@@ -305,14 +318,14 @@ def links(hrefs: Sequence[str]) -> str:
 
 
 @pytest.mark.parametrize(
-    ("targets", "init", "follow", "findings"), LINK_CHECKS.values(), ids=LINK_CHECKS
+    ("targets", "call", "follow", "findings"), LINK_CHECKS.values(), ids=LINK_CHECKS
 )
 def test_a_head_check_of_a_link_target_and_chains_of_the_pages_own_calls(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     targets: str,
-    init: str,
+    call: str,
     follow: str,
     findings: list[tuple[object, object]],
 ) -> None:
@@ -322,11 +335,11 @@ def test_a_head_check_of_a_link_target_and_chains_of_the_pages_own_calls(
     )
     script = (
         f"(async () => {{ const targets = {targets.replace('OTHER', other)}; "
-        "for (let i = 0; i < 4; i++) { "
-        f"await fetch(targets[i], {init}).then((r) => r.text(), () => ''); "
-        f"{follow}}} window.done = true; }})();"
+        "for (let i = 0; i < targets.length; i++) { const url = targets[i]; "
+        f"await {call}.then(() => 0, () => 0); {follow}}} window.done = true; }})();"
     )
-    (tmp_path / "pages/dir").mkdir()
+    for folder in ("dir", "sub"):
+        (tmp_path / "pages" / folder).mkdir()
     board(tmp_path, "links", script, links(hrefs))
     name = session()
     plain_step(tmp_path, name, "set", "viewport", "768", "900")
@@ -343,9 +356,7 @@ def test_a_head_to_a_link_target_is_a_prefetch_before_any_reply(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     del browser
-    script = (
-        "for (const u of ['l=0', 'o=0']) fetch('/step.json?' + u, { method: 'HEAD' });"
-    )
+    script = "for (const u of ['?l=0', '?o=0', '']) fetch('/step.json' + u, { method: 'HEAD' });"
     board(tmp_path, "held", script, links(LINKS))
     name = session()
     open_board(tmp_path, site, name, "held")
@@ -355,10 +366,10 @@ def test_a_head_to_a_link_target_is_a_prefetch_before_any_reply(
         until(
             tmp_path,
             name,
-            "window.__heMode === 'hold' && window.__heRequests.length === 2",
+            "window.__heMode === 'hold' && window.__heRequests.length === 3",
         )
         read = "JSON.stringify(window.__heRequests.map((e) => [e.prefetch, e.end, e.held === true]))"
         marks = json.loads(json.loads(plain_step(tmp_path, name, "eval", read)))
-        assert marks == [[True, 0, True], [False, 0, True]]
+        assert marks == [[True, 0, True], [False, 0, True], [True, 0, True]]
     finally:
         plain_step(tmp_path, name, "close")
