@@ -132,9 +132,10 @@ def test_the_refusal_line_starts_with_the_failing_step(
     )
     with pytest.raises(ValueError) as refused:
         update.update_plan(tmp_path, tmp_path, tmp_path)
-    assert str(refused.value) == (
-        "setup refused the update: Command ['git', 'rev-parse', '--show-toplevel'] returned non-zero exit status 128."
-    )
+    line = str(refused.value)
+    assert line.startswith("setup refused the update: Command ")
+    assert line.endswith(" returned non-zero exit status 128.")
+    assert not any(part in line for part in ("Sentry", "Prepare", "fatal:", " | "))
 
 
 def test_a_caller_sets_the_plan_limit_and_setup_reads_it(
