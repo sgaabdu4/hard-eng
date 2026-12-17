@@ -148,9 +148,9 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
 def _route_token(text: str) -> str:
     if text[0] == "`":
         return (text[1:].partition("`")[0].strip().split(maxsplit=1) or [""])[0]
-    token = text.split(maxsplit=1)[0].rstrip(".,:")
+    token = text.split(maxsplit=1)[0].rstrip(".,:;")
     while token.endswith(")") and token.count(")") > token.count("("):
-        token = token[:-1].rstrip(".,:")
+        token = token[:-1].rstrip(".,:;")
     return token
 
 
