@@ -13,13 +13,15 @@ Sources: [Issue #1419](https://github.com/sgaabdu4/hard-eng/issues/1419) and its
 Reviewer: N/A — one issue and one comment, both short.
 Deliverables: None
 
-- Look prints the reason: In scope — `look` prints the reason and recovery that the comparison already has, one time for each refused picture.
-- Recovery names the blocking steps: In scope — The recovery text names the noted steps that block the proof and gives the steps that work; the 900 px replay advice appears only when a replay is the route.
-- Same bytes count as old: In scope — A picture with the bytes of a clean branch-point capture and equal finding keys counts as old, also when both records hold noted hand steps.
-- Start-script hashes: In scope — A capture record keeps the SHA-256 of each start script of the session, in order.
-- Equal hashes prove position: In scope — Equal ordered start-script hashes on both records make `init-script` a start step; one side only, different bytes, or a script plus a resize stays a block.
-- States capture with a start script: In scope — A states capture with a start script keeps `replay.opening` when its hashes are read; `BROWSER_ARGS` still drops it.
-- Old records with no hash: In scope — A record that notes `init-script` with no hashes stays blocked.
+- Look prints the reason: In scope — `look` prints the reason and recovery for each refused picture.
+- Recovery names the blocking steps: In scope — The recovery names the blocking noted steps and the 900 px advice appears only for a replay.
+- Same bytes count as old: In scope — Same bytes and equal finding keys count as old with noted hand steps.
+- Equal start scripts: In scope — Equal start scripts prove position.
+- Different script bytes: In scope — Different script bytes stay a block.
+- Script plus a resize: In scope — Equal scripts plus a resize stay a block.
+- Script on one side only: In scope — A script on one side only stays a block.
+- States capture with a start script: In scope — A states capture with a start script keeps `replay.opening` and its hashes; `BROWSER_ARGS` drops it.
+- Old records with no hash: In scope — The base capture with equal hashes clears the findings in `old_finder`; an old record with no hash does not.
 
 ## Repository context
 
