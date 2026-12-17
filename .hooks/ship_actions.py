@@ -207,6 +207,14 @@ def written_by_generator(
         path.name.startswith(".env") and not path.name.endswith(GENERATOR_SUFFIXES)
     ):
         return True
+    return localization_output(checkout, name, mains) is not None
+
+
+def localization_output(
+    checkout: Path, name: str, mains: dict[Path, LocalizationOutput]
+) -> Path | None:
+    """The package folder whose gen-l10n writes `name`, else None."""
+    path = PurePosixPath(name)
     for folder in path.parents:
         package = checkout / folder
         if (package / "l10n.yaml").is_file():
@@ -214,16 +222,17 @@ def written_by_generator(
                 mains[package] = main_localization_file(package)
             main = mains[package]
             if main is None:
-                return False
+                return None
             output, file = main
             relative = path.relative_to(folder)
             stem, _, extension = file.partition(".")
             # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
             pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
-            return output in (None, relative.parent) and (
+            written = output in (None, relative.parent) and (
                 relative.name == file or re.fullmatch(pat, relative.name) is not None
             )
-    return False
+            return package if written else None
+    return None
 
 
 def main_localization_file(package: Path) -> LocalizationOutput:
