@@ -179,3 +179,60 @@ def test_look_and_challenge_refuse_the_same_line_when_it_is_cited_alone() -> Non
     line = "Decision: keep it — pending owner approval 2026-12-01"
     assert owners([("features/a/PLAN.md:5", line)]) == []
     assert challenge_answers(f"# Plan\n\n## ux_reference\n\n{line}\n") == []
+
+
+def owned(line: str) -> frozenset[str]:
+    from decision_lines import answered_names, read_line
+
+    decision = read_line(line)
+    assert decision is not None
+    return answered_names(decision)
+
+
+def test_quoted_yes_that_does_not_name_the_choice_answers_nothing() -> None:
+    line = 'Decision: the `/reset` page has no `menu` or `footer` — the user approved the page with "Yes, ship it (Recommended)" 2026-12-17'
+    assert owned(line) == frozenset()
+
+
+def test_a_shared_word_in_the_choice_is_not_enough() -> None:
+    line = 'Decision: ship the page with no `site menu` or `footer` — the owner said "Yes, ship it (Recommended)" 2026-12-17'
+    assert owned(line) == frozenset()
+
+
+def test_yes_to_an_asked_question_that_names_the_choice_answers() -> None:
+    line = 'Decision: the `/reset` page has no `footer` — asked "may the reset page drop the footer?", the owner said "yes" 2026-12-17'
+    assert owned(line) == frozenset({"reset", "footer"})
+
+
+def places(*lines: str) -> set[str]:
+    from decision_lines import read_line, reused
+
+    found = [(str(n), d) for n, line in enumerate(lines) if (d := read_line(line))]
+    return reused(found)
+
+
+YES = '"Yes, drop the menu and the footer" 2026-12-17'
+
+
+def test_one_yes_split_over_two_plans_answers_neither() -> None:
+    assert places(
+        f"Decision: `menu` goes — the owner said {YES}",
+        f"Decision: `footer` goes — the owner said {YES}",
+    ) == {"0", "1"}
+
+
+def test_one_yes_with_changed_punctuation_is_still_reuse() -> None:
+    assert places(
+        f"Decision: `menu` goes — the owner said {YES}",
+        'Decision: `footer` goes — the owner said "yes drop the menu and the footer!" 2026-12-17',
+    ) == {"0", "1"}
+
+
+def test_two_yeses_to_two_quoted_questions_both_answer() -> None:
+    assert (
+        places(
+            'Decision: `menu` goes — asked "drop the menu?", the owner said "yes" 2026-12-17',
+            'Decision: `footer` goes — asked "drop the footer?", the owner said "yes" 2026-12-17',
+        )
+        == set()
+    )
