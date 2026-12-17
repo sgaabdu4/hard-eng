@@ -149,14 +149,14 @@ def untouched(
     base: set[str],
     found: Mapping[str, object] | None = None,
 ) -> bool:
-    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when the record `found` of the picture is given, recorded each of its findings (`ui_proof.unrecorded`); `base` holds the commits of `clean_commits`."""
-    from ui_proof import unrecorded
+    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when the record `found` of the picture is given, recorded each of its findings (`ui_regress.compare_findings` with equal bytes, so noted hand steps do not block positions); `base` holds the commits of `clean_commits`."""
+    from ui_regress import compare_findings
 
     return any(
         record.get("sha256") == digest
         and record.get("dirty") is False
         and record.get("commit") in base
-        and not (found and unrecorded(found, record))
+        and not (found and compare_findings(found, record, same_bytes=True)[0])
         for record in captures
     )
 

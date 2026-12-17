@@ -69,12 +69,18 @@ def _finding_key(
 
 
 def compare_findings(
-    record: Mapping[str, object], base: Mapping[str, object]
+    record: Mapping[str, object],
+    base: Mapping[str, object],
+    *,
+    same_bytes: bool = False,
 ) -> tuple[list[dict[str, object]], bool]:
+    """The findings of `record` that `base` does not hold, and whether positions compare; two pictures with the same bytes at the same route, width and height show the same page, so their positions compare."""
     before = comparable_findings(base, record)
     after = cast(list[dict[str, object]], record.get("findings") or [])
-    same_position_state = not _has_position(after) or _same_positional_screen(
-        base, record
+    same_position_state = (
+        (same_bytes and _same_location(base, record))
+        or not _has_position(after)
+        or _same_positional_screen(base, record)
     )
     positioned = {_finding_scope(item) for item in before if item.get("element_path")}
     positioned.intersection_update(
