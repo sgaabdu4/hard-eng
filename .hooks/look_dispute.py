@@ -12,7 +12,7 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
-from decision_lines import DECISION_ROUTE, folded, quoted_names, read_line
+from decision_lines import DECISION_ROUTE, exact_route, folded, quoted_names, read_line
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
@@ -31,7 +31,6 @@ RELIES = re.compile(r"(?i)^relies on\s*:\s*(.*?)\s*$")
 PREMISE = re.compile(r"(?i)^premise\s*:\s*(.*?)\s*$")
 NO_PREMISE = re.compile(r"(?i)^(none\b|$)")
 CITE_LINE = re.compile(r"(?i)cite (\d+) line (\d+)")
-QUERY_START = re.compile(r"[?#]")
 PLAIN_FILE = ("100644", "100755")
 PROMPT = (
     "Open each image in this folder with your image reader: {images}. A reviewer "
@@ -523,21 +522,6 @@ def pair_named(key: str, names: frozenset[str]) -> bool:
             return True
         start = key.find(" to ", start + 1)
     return False
-
-
-def exact_route(captured: str, route: str) -> bool:
-    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment."""
-    from ui_proof import ROUTE_PARAM
-
-    path = (QUERY_START.split(captured, maxsplit=1)[0].rstrip("/")) or "/"
-    wanted = route.rstrip("/") or "/"
-    if wanted == "/":
-        return path == "/"
-    pattern = "".join(
-        "[^/]+" if part.startswith("[") else re.escape(part)
-        for part in ROUTE_PARAM.split(wanted)
-    )
-    return re.fullmatch(pattern, path) is not None
 
 
 def placed_by(owned: list[Owner], route: str, shown: Item) -> str | None:
