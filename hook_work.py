@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Generator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import FrameType
 from typing import NamedTuple
 
@@ -31,7 +31,8 @@ from hook_work_case import (
     standard_case,
 )
 
-INSTALLED = (".hooks", ".agents/skills")
+SKILLS = ".agents/skills"
+INSTALLED = (".hooks", SKILLS)
 UPDATE_NOT_MEASURED = (
     f"  the background update start was not measured: the copy has no {SOURCE_MARKER}, "
     "and with it the session would call api.github.com and clone from GitHub, "
@@ -131,21 +132,34 @@ def prepare_trees(
     pads = {padded_tree(ENTRIES[name]) for name in names}
     for side in ("base", "head"):
         extract_tree(source, commits[side], scratch / f"{side}-tree")
-        for suffix, _ in pads:
+        for suffix, _, _ in pads:
             copy_tree(scratch / f"{side}-tree", scratch / f"{side}-tree{suffix}")
-    for suffix, folders in pads:
+    for suffix, folders, new_skills in pads:
         equal_installed_paths(
-            scratch / f"base-tree{suffix}", scratch / f"head-tree{suffix}", folders
+            scratch / f"base-tree{suffix}",
+            scratch / f"head-tree{suffix}",
+            folders,
+            new_skills=new_skills,
         )
 
 
-def equal_installed_paths(base: Path, head: Path, folders: tuple[str, ...]) -> None:
-    """Each tree gets an empty file at each path in `folders` that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files."""
+def in_held_skill(tree: Path, name: str) -> bool:
+    """The path is outside the skills folder, or inside a skill folder that the tree already holds."""
+    parts = PurePosixPath(name).parts
+    if PurePosixPath(*parts[:2]).as_posix() != SKILLS:
+        return True
+    return len(parts) > 3 and (tree / SKILLS / parts[2]).is_dir()
+
+
+def equal_installed_paths(
+    base: Path, head: Path, folders: tuple[str, ...], *, new_skills: bool = True
+) -> None:
+    """Each tree gets an empty file at each path in `folders` that only the other holds: Python's import cache and the listings cost a few calls for each file, whatever it holds, so the counts judge the code, not the number of files. Without `new_skills`, a tree gets no new skill folder, only files in the skill folders it holds."""
     held = {tree: installed_paths(tree, folders) for tree in (base, head)}
     for tree, other in ((base, head), (head, base)):
         for name in sorted(held[other] - held[tree]):
             path = tree / name
-            if blocked(tree, path):
+            if blocked(tree, path) or not (new_skills or in_held_skill(tree, name)):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
@@ -269,9 +283,13 @@ class Entry(NamedTuple):
     keeps_marker: bool = True
 
 
-def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...]]:
-    """The tree suffix of an entry and the folders padded in it; the session lists the skill folders itself, so only its hook files are padded."""
-    return ("-equal", INSTALLED) if entry.keeps_marker else ("-hooks", (".hooks",))
+def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...], bool]:
+    """The tree suffix of an entry, the folders padded in it, and whether padding may add a skill folder; the session lists the skill folders itself, so its trees get no new skill folder, only the files that differ in the skill folders both sides hold."""
+    return (
+        ("-equal", INSTALLED, True)
+        if entry.keeps_marker
+        else ("-hooks", INSTALLED, False)
+    )
 
 
 class Once(NamedTuple):
