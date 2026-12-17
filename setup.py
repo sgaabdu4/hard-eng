@@ -995,4 +995,4 @@ if __name__ == "__main__":
     except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         from local_edits import SETUP_STOPPED
 
-        parser.exit(1, f"{SETUP_STOPPED}{error}\n")
+        parser.exit(1, f"{SETUP_STOPPED if '--plan' in sys.argv else ''}{error}\n")

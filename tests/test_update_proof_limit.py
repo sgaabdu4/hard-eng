@@ -115,10 +115,11 @@ def test_the_refusal_line_starts_with_the_failing_step(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     failed = subprocess.run(
-        [sys.executable, str(SOURCE / "setup.py"), str(tmp_path), "--take-update"],
+        [sys.executable, str(SOURCE / "setup.py"), str(tmp_path), "--plan"],
         capture_output=True,
         text=True,
         check=False,
+        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)},
     )
     notices = "Sentry setup pending: add the DSN\nPrepare native tools: biome\n"
     machine_load(monkeypatch, 8.0)
@@ -132,7 +133,7 @@ def test_the_refusal_line_starts_with_the_failing_step(
     with pytest.raises(ValueError) as refused:
         update.update_plan(tmp_path, tmp_path, tmp_path)
     assert str(refused.value) == (
-        "setup refused the update: --take-update can only be used with --plan on an installed repository"
+        "setup refused the update: Command ['git', 'rev-parse', '--show-toplevel'] returned non-zero exit status 128."
     )
 
 
