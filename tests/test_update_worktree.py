@@ -15,12 +15,19 @@ from test_update_pr import (
 )
 
 
-def test_a_clean_linked_checkout_with_a_preserved_fix_gets_the_update(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def parked_update_branch(
+    feature: tuple[Path, Path, Path],
+) -> tuple[Path, Path, Path]:
     source, target, _ = feature
     parked = target.parent / "parked"
     git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
+    return source, target, parked
+
+
+def test_a_clean_linked_checkout_with_a_preserved_fix_gets_the_update(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, parked = parked_update_branch(feature)
     (parked / "fix.txt").write_text("fix\n")
     fixed = commit(parked, "fix the update")
     git(target, "branch", "keep", BRANCH)
@@ -63,9 +70,7 @@ def test_update_after_a_merged_fix_reuses_the_clean_worktree(
 def test_a_current_update_with_edits_in_its_checkout_keeps_the_ready_notice(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, target, _ = feature
-    parked = target.parent / "parked"
-    git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
+    source, target, parked = parked_update_branch(feature)
     newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
     tip = git(parked, "rev-parse", "HEAD")
@@ -88,9 +93,7 @@ def test_a_current_update_with_edits_in_its_checkout_keeps_the_ready_notice(
 def test_an_unfinished_update_checkout_with_edits_still_asks_to_save_them(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source, target, _ = feature
-    parked = target.parent / "parked"
-    git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
+    source, target, parked = parked_update_branch(feature)
     (parked / "fix.txt").write_text("fix\n")
     commit(parked, "fix the update")
     newer_release(source, monkeypatch, "first update")
