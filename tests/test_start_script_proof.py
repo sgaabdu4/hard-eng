@@ -131,3 +131,44 @@ def test_a_states_capture_keeps_its_opening_with_a_start_script(
     assert ("opening" in saved["replay"]) is kept
     digest = hashlib.sha256(SEEDED.encode()).hexdigest()
     assert saved.get("start_scripts") == ([digest] if kept else None)
+
+
+HAND = {"manual_start": "/orders", "route": "/orders", "width": 1280}
+
+
+@pytest.mark.parametrize(
+    ("record", "named", "again", "replay"),
+    [
+        (
+            {**HAND, "navigation_steps": ["resize", "wait", "init-script"]},
+            "resize, wait, init-script",
+            True,
+            False,
+        ),
+        (
+            {
+                **HAND,
+                "navigation_steps": ["init-script", "resize"],
+                "start_scripts": ["a" * 64],
+            },
+            "resize",
+            False,
+            False,
+        ),
+        ({**HAND, "steps": ["click"]}, "", False, True),
+    ],
+    ids=[
+        "hand-steps-and-an-old-script-note",
+        "a-resize-after-a-hashed-script",
+        "a-click-replay",
+    ],
+)
+def test_the_recovery_names_the_noted_steps(
+    record: dict[str, object], named: str, again: bool, replay: bool
+) -> None:
+    from ui_regress import position_replay_recovery
+
+    text = position_replay_recovery({**record, "viewport_height": 1000}, POSITIONED)
+    assert (f"The noted steps {named} block" in text) is bool(named)
+    assert ("capture both revisions again" in text) is again
+    assert ("900 px" in text) is replay
