@@ -133,6 +133,7 @@ def guarded_git_env() -> dict[str, str]:
     for key, value in (
         ("core.hooksPath", os.devnull),
         ("diff.autoRefreshIndex", "false"),
+        ("core.fsmonitor", ""),
     ):
         env[f"GIT_CONFIG_KEY_{count}"] = key
         env[f"GIT_CONFIG_VALUE_{count}"] = value
