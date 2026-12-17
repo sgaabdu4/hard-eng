@@ -251,7 +251,7 @@ def test_startup_keeps_project_configuration_inside_a_copy(
 
 
 def test_a_startup_calls_no_function_for_each_official_copy(tmp_path: Path) -> None:
-    names = []
+    names: list[str] = []
     for number in range(3):
         copy = f".agents/skills/e2e/references/official/demo{number}"
         (tmp_path / copy).mkdir(parents=True)
