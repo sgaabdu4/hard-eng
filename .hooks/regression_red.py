@@ -6,8 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from change_size import judged_point
@@ -424,18 +425,8 @@ def _link_node_modules(
             target.symlink_to(entry)
 
 
-def _copy_dart_package_config(root: Path, tree: Path, root_pkg: Path) -> None:
-    root_resolved, tree_resolved = root.resolve(), tree.resolve()
-    current = root_pkg.resolve()
-    while True:
-        cfg = current / ".dart_tool/package_config.json"
-        if cfg.is_file():
-            rel = cfg.relative_to(root_resolved).as_posix()
-            overlay_entry(root, root_resolved, tree_resolved, rel)
-            return
-        if current == root_resolved or current == current.parent:
-            return
-        current = current.parent
+def _tree_copy(root: Path, tree: Path) -> Callable[[str], None]:
+    return partial(overlay_entry, root, root.resolve(), tree.resolve())
 
 
 def _prepare_flutter_ios(
@@ -447,7 +438,9 @@ def _prepare_flutter_ios(
         (root_pkg.parent / "pubspec.yaml").is_file() and (root_pkg / "Flutter").is_dir()
     ):
         return
-    _copy_dart_package_config(root, tree, root_pkg.parent)
+    from regression_dart_tree import copy_package_config
+
+    copy_package_config(root, root_pkg.parent, _tree_copy(root, tree))
     cmd = [
         *managed_command(["flutter"], root_pkg.parent),
         "build",
@@ -499,7 +492,9 @@ def prepare_deps(
                 tree_resolved,
             )
     elif lang == "dart":
-        _copy_dart_package_config(root, tree, root_pkg)
+        from regression_dart_tree import copy_package_config
+
+        copy_package_config(root, root_pkg, _tree_copy(root, tree))
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
             _prepare_cocoapods(root_pkg, work_pkg)
