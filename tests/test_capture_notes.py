@@ -82,11 +82,35 @@ def test_a_capture_record_holds_the_steps_taken_on_the_page(
     folder = tmp_path / ".hard-eng/browser"
     record = json.loads((folder / "menu-1280.json").read_text())
     assert record["steps"] == ["click", "check"]
+    assert [len(target) for target in record["step_targets"]] == [64, 0]
     assert browser.browser_command(
         tmp_path,
         ["capture", f"{site}/menu.html", "--session", name, "--name", "fresh"],
     ) == findings_code(folder, "fresh")
     assert "steps" not in json.loads((folder / "fresh-390.json").read_text())
+
+
+def test_a_measured_record_keeps_a_digest_of_each_click_target(tmp_path: Path) -> None:
+    import browser_notes
+
+    for step in (
+        ["click", "#a"],
+        ["check", "#agree"],
+        ["find", "role", "button", "click", "--name", "Save"],
+        ["click", "#b"],
+    ):
+        browser_notes.record_action(tmp_path, ["--session", "s", *step])
+    noted = browser_notes.noted_steps(tmp_path, "s", 0)
+    assert noted["steps"] == ["click", "check", "find click", "click"]
+    first, empty, found, other = noted["step_targets"]
+    assert empty == "" and len(first) == 64 and len({first, found, other}) == 3
+    assert "#a" not in browser_notes.actions_file(tmp_path, "s").read_text()
+    assert [verb for _, verb in browser_notes.session_actions(tmp_path, "s")] == [
+        "click",
+        "check",
+        "find click",
+        "click",
+    ]
 
 
 def test_the_prompt_names_the_steps_that_led_to_a_changed_image(

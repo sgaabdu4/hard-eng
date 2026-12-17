@@ -1,0 +1,198 @@
+"""A state whose click control the base lacks passes the push check only on a recorded failed replay of the same steps at the base, and every finding in it is new."""
+
+import json
+from pathlib import Path
+
+import browser_states
+import pytest
+import ui_regress
+from conftest import git
+from test_local_ui_proof import clear_ci
+from test_ui_quality import WIDTHS
+from test_ui_regress import WHOLE, every, problem, screen
+
+URL = "http://127.0.0.1:9/account"
+STEPS = [["click", "#new"], ["wait", "#step"]]
+REFUSED = f"has no capture of /account at {WIDTHS[0]} px"
+FIELDS: dict[str, dict[str, object]] = {
+    "height": {"viewport_height": 700},
+    "scripts": {"start_scripts": ["0" * 64]},
+    "dirty": {"dirty": True},
+}
+
+
+def images(root: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> list[Path]:
+    folder = root / ".hard-eng/browser"
+    folder.mkdir(parents=True, exist_ok=True)
+    return [folder / f"{name}-{width}.png" for width in widths]
+
+
+def replayed(root: Path, name: str) -> None:
+    found = images(root, name)
+    for image in found:
+        record = image.with_suffix(".json")
+        data = json.loads(record.read_text())
+        data["replay"] = {"opening": "fresh"}
+        record.write_text(json.dumps(data))
+    browser_states.keep_replay(found, browser_states.Page(name, URL, STEPS))
+
+
+def absent(
+    root: Path,
+    commit: str,
+    *,
+    widths: tuple[int, ...] = WIDTHS,
+    steps: list[list[str]] | None = None,
+    url: str = URL,
+    step: int = 0,
+    fields: dict[str, object] | None = None,
+) -> None:
+    found = images(root, "after-base", widths)
+    for image in found:
+        written = browser_states.absent_record(
+            root, image, int(image.stem.rpartition("-")[2]), step, "fresh"
+        )
+        record = written.with_suffix(".json")
+        data = json.loads(record.read_text())
+        data.update(commit=commit, dirty=False)
+        data.update(fields or {})
+        record.write_text(json.dumps(data))
+    browser_states.keep_replay(
+        found, browser_states.Page("after-base", url, steps or STEPS)
+    )
+
+
+def base_of(root: Path) -> str:
+    return git(root, "rev-parse", "origin/main").strip()
+
+
+def measured(targets: list[str] | None) -> dict[str, object]:
+    record: dict[str, object] = {
+        "route": "/account",
+        "width": 390,
+        "viewport_height": 900,
+        "steps": ["click"],
+    }
+    if targets is not None:
+        record["step_targets"] = targets
+    return record
+
+
+def test_a_state_absent_at_the_base_passes_the_push_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after")
+    assert REFUSED in problem(root)
+    absent(root, base_of(root))
+    assert problem(root) == ""
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["steps", "route", "width", "height", "scripts", "commit", "dirty", "wait step"],
+)
+def test_an_absent_record_that_differs_does_not_open_the_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after")
+    base = base_of(root)
+    match change:
+        case "steps":
+            absent(root, base, steps=[["click", "#other"], ["wait", "#step"]])
+        case "route":
+            absent(root, base, url="http://127.0.0.1:9/other")
+        case "width":
+            absent(root, base, widths=WIDTHS[1:])
+        case "wait step":
+            absent(root, base, step=1)
+        case "commit":
+            absent(root, git(root, "rev-parse", "HEAD").strip())
+        case _:
+            absent(root, base, fields=FIELDS[change])
+    assert REFUSED in problem(root)
+
+
+def test_the_refusal_names_the_absent_record_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    found = problem(root)
+    assert "run the same states file at the base" in found
+    assert (
+        "first update Hard Eng on the base branch, then rebase this branch on it, "
+        "then take the base capture" in found
+    )
+
+
+def test_every_finding_in_a_state_absent_at_the_base_is_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after")
+    base = base_of(root)
+    absent(root, base)
+    head = json.loads((root / f".hard-eng/browser/after-{WIDTHS[0]}.json").read_text())
+    head["findings"] = [{"rule": "text-size", "check": "Save"}]
+    assert ui_regress.old_finder(root, root, lambda: base)(head) == (
+        f"the state after does not exist at the base {base[:12]}: its click step 1 "
+        "finds no element there, so each of its findings is new; "
+        "fix the screen and capture it again"
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "same"),
+    [
+        (["a"], ["b"], False),
+        (["a"], ["a"], True),
+        (None, None, True),
+        (None, ["a"], True),
+        (["a"], None, True),
+    ],
+)
+def test_a_measured_click_on_another_control_does_not_match(
+    before: list[str] | None, after: list[str] | None, same: bool
+) -> None:
+    assert (
+        ui_regress.retain_comparison_screen(measured(before), measured(after)) is same
+    )
+
+
+def test_a_matched_base_reads_no_absent_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    reads: list[Path] = []
+    real = ui_regress.absent_records
+
+    def spy(evidence: Path) -> list[tuple[Path, dict[str, object]]]:
+        reads.append(evidence)
+        return real(evidence)
+
+    monkeypatch.setattr(ui_regress, "absent_records", spy)
+    assert problem(screen(tmp_path / "matched", every(WHOLE), every(WHOLE))) == ""
+    assert reads == []
+    assert REFUSED in problem(screen(tmp_path / "refused", every(WHOLE), None))
+    assert reads
+
+
+def test_plain_records_compare_no_click_digest(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real = ui_regress._same_targets
+
+    def spy(base: dict[str, object], head: dict[str, object]) -> bool:
+        calls.append("compared")
+        return real(base, head)
+
+    monkeypatch.setattr(ui_regress, "_same_targets", spy)
+    plain: dict[str, object] = {"route": "/a", "width": 390, "viewport_height": 900}
+    assert ui_regress.retain_comparison_screen(plain, dict(plain))
+    assert calls == []
+    assert not ui_regress.retain_comparison_screen(measured(["a"]), measured(["b"]))
+    assert calls == ["compared"]

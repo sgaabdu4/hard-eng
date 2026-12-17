@@ -60,6 +60,40 @@ def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
     ]
 
 
+def test_a_click_on_a_control_the_page_lacks_writes_an_absent_record(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    page(tmp_path, "plain.html", "<p>Plain</p>")
+    url = f"{site}/plain.html"
+    steps = [["click", "#gone"], ["wait", "#late"]]
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "gone", "url": url, "steps": steps}]))
+    folder = tmp_path / ".hard-eng/browser"
+
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    assert (
+        "browser: gone: click step 1 finds no element at 390 px, 768 px, 1280 px"
+        in capsys.readouterr().err
+    )
+    assert not list(folder.glob("gone-*.png"))
+    for width in (390, 768, 1280):
+        record = json.loads((folder / f"gone-{width}.json").read_text())
+        assert record["absent"] == {"step": 0}
+        assert record["replay"] == {"url": url, "steps": steps, "opening": "fresh"}
+        assert (record["width"], record["viewport_height"]) == (width, 900)
+        assert "image" not in record and "sha256" not in record
+
+    states.write_text(
+        json.dumps([{"name": "bad", "url": url, "steps": [["click", "#gone["]]}])
+    )
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    assert "agent-browser failed" in capsys.readouterr().err
+    assert not list(folder.glob("bad-*"))
+
+
 @pytest.mark.parametrize(
     ("entry", "reason"),
     [
