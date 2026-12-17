@@ -126,13 +126,14 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
             f"the plan's Surface line has an unclosed backtick: `{found[0]}`; close every backtick pair",
         )
     routes: list[str] = []
-    described_texts: list[str] = []
+    described_texts: list[tuple[str, bool]] = []
     read_before = False
     for number, part in enumerate(parts):
         described = False
         for index, item in enumerate(_surface_items(part) or []):
             if not (text := item.strip()):
                 continue
+            own = described and not text.startswith("rendered by")
             described = described or text.startswith("rendered by")
             if not described:
                 token = _route_token(text)
@@ -140,10 +141,10 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
                 if token.startswith("/") and not (newly and token in routes):
                     routes.append(token)
                 text = text.partition(" rendered by ")[2]
-            described_texts.append(text)
+            described_texts.append((text, own))
         read_before = read_before or described
-    for text in described_texts:
-        if unread := _unread_route(text, routes):
+    for text, own in described_texts:
+        if unread := _unread_route(text, routes, own):
             return [], (
                 f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{found[0]}`; "
                 "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`, "
@@ -152,18 +153,16 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
     return routes, None
 
 
-def _unread_route(text: str, routes: list[str]) -> str:
-    """The first word of a `rendered by` text that starts with `/`, has no dot in its last segment, as a file path has, and is neither a route that the line reads nor a parent of one."""
-    for word in text.split():
+def _unread_route(text: str, routes: list[str], own: bool) -> str:
+    """The first word of a `rendered by` text that starts with `/`, has no dot in its last segment, as a file path has, and is not a route that the line reads; inside prose a parent of a read route is kept, but `/` is no parent, and the first word of an item of its own is a route."""
+    for index, word in enumerate(text.split()):
         word = word.strip("`.,:;()")
-        if (
-            word.startswith("/")
-            and "." not in word.rpartition("/")[2]
-            and not any(
-                route == word or route.startswith(word.rstrip("/") + "/")
-                for route in routes
-            )
-        ):
+        if not word.startswith("/") or "." in word.rpartition("/")[2] or word in routes:
+            continue
+        parent = word != "/" and any(
+            route.startswith(word.rstrip("/") + "/") for route in routes
+        )
+        if not parent or (own and not index):
             return word
     return ""
 
