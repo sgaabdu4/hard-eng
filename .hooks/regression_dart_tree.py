@@ -63,20 +63,8 @@ def _generate(
 
 
 def _build_runner(
-    tree: Path, home: PurePosixPath, outputs: list[str]
+    root: Path, tree: Path, home: PurePosixPath, outputs: list[str]
 ) -> list[str] | str:
-    from dart_pubspec import _load_pubspec_dicts
-
-    pubspec = (home / "pubspec.yaml").as_posix()
-    try:
-        data = dict(_load_pubspec_dicts(tree, [pubspec])).get(pubspec, {})
-    except RuntimeError as error:
-        return f"`{pubspec}` could not be read: {error}"
-    if not any(
-        isinstance(deps := data.get(key), dict) and "build_runner" in deps
-        for key in ("dev_dependencies", "dependencies")
-    ):
-        return f"`{outputs[0]}` needs build_runner, and `{pubspec}` lists none"
     top, current = tree.resolve(), (tree / home).resolve()
     while not (current / ".dart_tool/package_config.json").is_file():
         if current == top:
@@ -93,7 +81,7 @@ def _build_runner(
     folder = config.parent / unquote(uri.removeprefix("file://"))
     filters = [f"--build-filter={PurePosixPath(o).relative_to(home)}" for o in outputs]
     script = folder / "bin/build_runner.dart"
-    dart = managed_command(["dart"], tree / home)
+    dart = managed_command(["dart"], root / home)
     return [*dart, f"--packages={config}", str(script), "build", *filters]
 
 
@@ -140,7 +128,7 @@ def prepare_generated(
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
     for home, outputs in stale.items():
-        cmd = _build_runner(tree, home, outputs)
+        cmd = _build_runner(root, tree, home, outputs)
         if isinstance(cmd, str):
             return cmd
         if problem := _generate("build_runner", cmd, tree, tree / home, timeout):
