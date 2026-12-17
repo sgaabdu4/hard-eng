@@ -276,7 +276,8 @@ def test_a_click_that_opens_a_polling_view_is_measured_as_its_own_step(
 
 
 HEAD = "{ method: 'HEAD' }"
-FAULT = [("fetch-waterfall", "load")]
+FAULT: list[tuple[object, object]] = [("fetch-waterfall", "load")]
+CLEAN: list[tuple[object, object]] = []
 LINKS = ("/step.json?l=0", "/dir/", "#part", "/links.html")
 TARGETS = "['/step.json?l=0', '/dir/', location.href.split('#')[0], location.origin + location.pathname]"
 ELSEWHERE = "[0, 1, 2, 3].map((i) => '/step.json?o=' + i)"
@@ -286,7 +287,7 @@ SEGMENT = (
     ".then((r) => r.text()); "
 )
 LINK_CHECKS = {
-    "framework check": (TARGETS, HEAD, SEGMENT, []),
+    "framework check": (TARGETS, HEAD, SEGMENT, CLEAN),
     "own get": (TARGETS, "{}", "", FAULT),
     "head elsewhere": (ELSEWHERE, HEAD, "", FAULT),
     "head with a header": (
