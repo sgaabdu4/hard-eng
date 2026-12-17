@@ -193,7 +193,7 @@ def is_hotfix_text(text: str) -> bool:
 
 def _holds(root: Path, commit: str, plan: str) -> bool:
     """Whether `commit` holds the plan with its `Hotfix:` line: at the branch point it has landed, so a later edit is the follow-up's work."""
-    from change_size import held_text
+    from plans import held_text
 
     text = held_text(root, commit, plan)
     return text is not None and is_hotfix_text(text)
@@ -234,7 +234,7 @@ def unlanded_commits(root: Path, point: str) -> tuple[str, set[str]] | None:
 
 def carried(root: Path, point: str, merged: str, plan: str, text: str) -> bool:
     """The branch brings, unchanged, a hotfix plan that the merged default-branch commit holds and its branch point lacks."""
-    from change_size import held_text
+    from plans import held_text
 
     return not _holds(root, point, plan) and held_text(root, merged, plan) == text
 

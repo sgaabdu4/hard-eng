@@ -186,9 +186,9 @@ def test_a_followup_fixing_the_same_file_after_a_join_is_judged_on_its_own_commi
 def test_an_ordinary_late_test_branch_skips_hotfix_git_lookups(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import change_size
     import forge
     import plan_hotfix
+    import plans
 
     calls: list[object] = []
 
@@ -196,7 +196,7 @@ def test_an_ordinary_late_test_branch_skips_hotfix_git_lookups(
         calls.append(args)
         raise AssertionError("hotfix git lookup should not run without a hotfix plan")
 
-    monkeypatch.setattr(change_size, "held_text", fail_if_called)
+    monkeypatch.setattr(plans, "held_text", fail_if_called)
     monkeypatch.setattr(forge, "release_branch", fail_if_called)
     monkeypatch.setattr(plan_hotfix, "unlanded_commits", fail_if_called)
     base = git(repository, "rev-parse", "HEAD")

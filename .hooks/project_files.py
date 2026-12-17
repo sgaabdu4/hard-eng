@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Container, Generator, Iterable, Sequence
+from collections.abc import Callable, Container, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -154,6 +154,8 @@ SANDBOX_UV_FOLDER = "sandbox-uv-cache"
 VISIBLE_TEMP = Path("/tmp")
 SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
+UPDATE_BRANCH = "hard-eng/update"
+UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
@@ -274,6 +276,88 @@ def project_names(
     ]
 
 
+def official_file_hashes(folder: Path) -> dict[str, str]:
+    from hashlib import sha256
+
+    files: dict[str, str] = {}
+    pending = [folder]
+    source = folder / "SOURCE.json"
+    while pending:
+        for path in pending.pop().iterdir():
+            if path == source:
+                continue
+            if path.is_symlink():
+                raise ValueError(f"{path} must be a regular file or directory")
+            if path.is_dir():
+                pending.append(path)
+            elif path.is_file():
+                data = path.read_bytes()
+                if path.suffix == ".md" or path.name == "LICENSE":
+                    data = data.replace(b"\r\n", b"\n")
+                digest = sha256(data).hexdigest()
+                files[path.relative_to(folder).as_posix()] = f"sha256:{digest}"
+            else:
+                raise ValueError(f"{path} must be a regular file or directory")
+    return dict(sorted(files.items()))
+
+
+def official_inventory_pin(source: Mapping[str, object]) -> str:
+    from hashlib import sha256
+
+    pin = [
+        source.get("repo"),
+        source.get("path"),
+        source.get("commit"),
+        source.get("drop", []),
+    ]
+    return "sha256:" + sha256(json.dumps(pin).encode()).hexdigest()
+
+
+def official_copy_matches(root: Path, copy: str) -> bool:
+    folder = root / copy
+    record = folder / "SOURCE.json"
+    try:
+        if record.is_symlink() or folder.resolve() != root.resolve() / copy:
+            return False
+        source = json.loads(record.read_text())
+        if not isinstance(source, dict) or source.get(
+            "inventory_pin"
+        ) != official_inventory_pin(source):
+            return False
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (source.get("repo"), source.get("path"), source.get("commit"))
+        ):
+            return False
+        return bool(source.get("files")) and source["files"] == official_file_hashes(
+            folder
+        )
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def official_copy(name: str) -> str | None:
+    if name[:15] != ".agents/skills/":
+        return None
+    skill, marker, rest = name[15:].partition("/references/official/")
+    copy, under, _ = rest.partition("/")
+    if not under or not copy or not skill or "/" in skill:
+        return None
+    return f".agents/skills/{skill}{marker}{copy}"
+
+
+def matches_official_copy(
+    root: Path, name: str, checked: dict[str, bool] | None = None
+) -> bool:
+    if (copy := official_copy(name)) is None:
+        return False
+    if checked is None:
+        return official_copy_matches(root, copy)
+    if copy not in checked:
+        checked[copy] = official_copy_matches(root, copy)
+    return checked[copy]
+
+
 def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[str]:
     kept: list[str] = []
     start = 0
@@ -281,7 +365,8 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
     for record in [
         name
         for name in names
-        if name[-12:] == "/SOURCE.json"
+        if name[-1:] == "n"
+        and name[-12:] == "/SOURCE.json"
         and name[:15] == ".agents/skills/"
         and "/references/official/" in name[:-12]
     ]:
@@ -295,7 +380,16 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
             low -= 1
         while high < end and names[high][:size] == folder:
             high += 1
+        if not starting and not official_copy_matches(root, record[:-12]):
+            continue
         kept += names[start:low]
+        if starting:
+            # Inline, as a session start counts every call; guide prose and licenses wait for verification.
+            kept += [
+                name
+                for name in names[low:high]
+                if name != record and name[-3:] != ".md" and name[-8:] != "/LICENSE"
+            ]
         start = high
     kept += names[start:]
     if not starting:
@@ -609,17 +703,24 @@ def replace_file(
     atomic_replace(target, content, mode, follow_symlink=follow_symlink)
 
 
-def git_stdout(root: Path, *args: str) -> str | None:
+def git_stdout(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     """Run git in root and return stdout when exit code is 0, else None."""
     done = subprocess.run(
         ["git", *args],
         cwd=root,
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
         check=False,
     )
     return done.stdout if done.returncode == 0 else None
+
+
+def update_branch_tip(root: Path) -> str:
+    return (
+        git_stdout(root, "rev-parse", "--verify", "--quiet", UPDATE_REF) or ""
+    ).strip()
 
 
 def dependency_free(directory: Path) -> bool:
@@ -754,8 +855,9 @@ CLAUDE_TEXT = (
 )
 
 
-def instruction_name(root: Path, name: str) -> bool:
-    """An agent rule file, a Claude rule, command, agent or output style, a skill, or Markdown under its `references/`; an official copy beside its `SOURCE.json` is upstream text that `official_skills.py` rebuilds, so no edit here can change it."""
+def instruction_name(
+    root: Path, name: str, checked: dict[str, bool] | None = None
+) -> bool:
     if not name.endswith(".md"):
         return False
     base = name.rpartition("/")[2]
@@ -766,9 +868,7 @@ def instruction_name(root: Path, name: str) -> bool:
     skill, found, rest = f"/{name}".partition("/references/")
     if not found:
         return False
-    if rest.startswith("official/") and os.path.isfile(
-        f"{root}{skill}/references/official/{rest[9:].partition('/')[0]}/SOURCE.json"
-    ):
+    if rest.startswith("official/") and matches_official_copy(root, name, checked):
         return False
     return (root / skill[1:] / "SKILL.md").is_file()
 
@@ -776,8 +876,11 @@ def instruction_name(root: Path, name: str) -> bool:
 def instruction_lint(
     root: Path, added: dict[str, list[tuple[int, str]]], changed: set[str]
 ) -> None:
+    checked: dict[str, bool] = {}
     lint = {
-        name: lines for name, lines in added.items() if instruction_name(root, name)
+        name: lines
+        for name, lines in added.items()
+        if instruction_name(root, name, checked)
     }
     skills = [
         name

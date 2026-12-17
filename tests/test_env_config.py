@@ -976,8 +976,8 @@ def assert_existing_debt_non_env_refused(
 
     schema = '{"type": "object"}\n'
     for reset_to, rel, body, match in (
-        (recorded_tip, "lib/app.dart", "void main() {}\n", "at most 10 lines"),
-        (recorded_tip, "environments/env.schema.json", schema, "at most 10 lines"),
+        (recorded_tip, "lib/app.dart", "void main() {}\n", "at most 11 lines"),
+        (recorded_tip, "environments/env.schema.json", schema, "at most 11 lines"),
         (f"{env_tip}~1", "environments/env.schema.json", schema, "HE-DEBT-SHRINK-ONLY"),
         (
             f"{env_tip}~1",

@@ -1,7 +1,5 @@
-"""#992: run the guard of the worktree a command acts in, after the session checkout's guard allowed it, in the same process."""
-
 import os
-import sys
+from collections.abc import Callable
 
 ENDS = ("&&", ";", "\n")
 SPACES = " \t"
@@ -36,16 +34,6 @@ def _leading_cd(command: str, cwd: str) -> tuple[str, str] | None:
     if os.path.isdir(target):
         return target, tail
     return None if mark == "&&" else (cwd, tail)
-
-
-def _top(folder: str) -> str | None:
-    folder = os.path.realpath(folder)
-    while not os.path.lexists(os.path.join(folder, ".git")):
-        parent = os.path.dirname(folder)
-        if parent == folder:
-            return None
-        folder = parent
-    return folder
 
 
 def _gitdir(root: str) -> str | None:
@@ -113,70 +101,85 @@ def _payload(
     return moved
 
 
-def _run(script: str, payload: dict[str, object]) -> object:
-    """Call the worktree's `decision` with only its own hook modules loaded, then put the session's back."""
-    import runpy
-
-    own = os.path.dirname(os.path.realpath(__file__)) + os.sep
-    theirs = os.path.dirname(script) + os.sep
-    saved = {
-        name: module
-        for name, module in sys.modules.items()
-        if os.path.realpath(getattr(module, "__file__", None) or os.sep).startswith(own)
-    }
-    path = list(sys.path)
-    for name in saved:
-        del sys.modules[name]
-    sys.path[:] = [
-        theirs[:-1],
-        *(entry for entry in path if entry and os.path.realpath(entry) + os.sep != own),
-    ]
-    try:
-        found = runpy.run_path(script, run_name="worktree_polling")
-        return found["decision"](payload)
-    finally:
-        for name, module in list(sys.modules.items()):
-            if (getattr(module, "__file__", None) or "").startswith(theirs):
-                del sys.modules[name]
-        sys.modules.update(saved)
-        sys.path[:] = path
-
-
 def judge(
-    payload: dict[str, object], command: str, cwd: str, agy: bool
+    payload: dict[str, object],
+    command: str,
+    cwd: str,
+    decide: Callable[[object, str], dict[str, object] | None],
 ) -> dict[str, object] | None:
-    """The answer of the guard of the worktree the command acts in, when that is another worktree of the session's repository; None otherwise."""
-    folder, tail = cwd, command
-    if command[:3] == "cd ":
-        if (found := _leading_cd(command, cwd)) is None:
-            return None
-        folder, tail = found
-    own_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    root = _top(folder)
-    if root is None or root == own_root:
-        return None
-    common = _common(own_root)
-    if common is None or not _member(root, common):
-        return None
-    script = os.path.realpath(os.path.join(root, ".hooks", "polling.py"))
-    if not script.startswith(root + os.sep) or not os.path.isfile(script):
-        return None
-    import json
+    from command_guard import sibling_context
 
-    from command_guard import deny
+    if (found := _leading_cd(command, cwd)) is None:
+        return None
+    folder, tail = found
+    root = sibling_context(folder)
+    return decide(_payload(payload, tail, folder), root) if root is not None else None
 
-    def refusal(error: BaseException) -> dict[str, object]:
-        return deny(
-            f"Worktree guard in {root} failed: {type(error).__name__}: {error}. "
-            "Repair that worktree's .hooks with file edits, then run the command again.",
-            agy,
-        )
 
-    previous = sys.excepthook
-    sys.excepthook = lambda _kind, error, _trace: print(json.dumps(refusal(error)))
-    try:
-        answer = _run(script, _payload(payload, tail, folder))
-    except SystemExit as error:
-        return refusal(error)
-    sys.excepthook = previous
-    return answer if isinstance(answer, dict) else None
+def registered_sibling(root: str, session: str) -> bool:
+    common = _common(session)
+    return common is not None and _member(root, common)
+
+
+def guarded_git_env() -> dict[str, str]:
+    env = {
+        **os.environ,
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_OPTIONAL_LOCKS": "0",
+    }
+    env.pop("GIT_CONFIG_PARAMETERS", None)
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    for key, value in (
+        ("core.hooksPath", os.devnull),
+        ("diff.autoRefreshIndex", "false"),
+        ("core.fsmonitor", ""),
+    ):
+        env[f"GIT_CONFIG_KEY_{count}"] = key
+        env[f"GIT_CONFIG_VALUE_{count}"] = value
+        count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+    return env
+
+
+def guarded_diff_command() -> tuple[str, ...]:
+    from project_files import GIT_LISTING
+
+    return (
+        *GIT_LISTING,
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--submodule=short",
+        "--ignore-submodules=dirty",
+    )
+
+
+def guarded_diff_env(root: os.PathLike[str]) -> dict[str, str]:
+    import subprocess
+
+    configured = subprocess.run(
+        [
+            "git",
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process|required)$",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if configured.returncode not in (0, 1):
+        raise ValueError(configured.stderr.strip() or "Cannot read Git filter settings")
+    env = guarded_git_env()
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    for key in filter(None, configured.stdout.split("\0")):
+        value = "false" if key.endswith(".required") else ""
+        env[f"GIT_CONFIG_KEY_{count}"] = key
+        env[f"GIT_CONFIG_VALUE_{count}"] = value
+        count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+    return env

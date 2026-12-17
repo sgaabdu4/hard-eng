@@ -497,13 +497,23 @@ def shown_context(
 
 
 def format_only_names(
-    root: Path, point: str, names: list[str], head: str | None = None
+    root: Path,
+    point: str,
+    names: list[str],
+    head: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> frozenset[str]:
-    """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act."""
-    if head is None and not _git_stdout(root, "status", "--porcelain", "--", *names):
+    """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act. A guarded check passes its Git environment, which every Git command here then carries."""
+    if head is None and not _git_stdout(
+        root, "status", "--porcelain", "--", *names, env=env
+    ):
         head = "HEAD"
     commits = point and _git_stdout(
-        root, "rev-parse", f"{head or 'HEAD'}^{{commit}}", f"{point}^{{commit}}"
+        root,
+        "rev-parse",
+        f"{head or 'HEAD'}^{{commit}}",
+        f"{point}^{{commit}}",
+        env=env,
     )
     resolved = (commits or "").split()
     if len(resolved) != 2 or (head is not None and resolved[0] == resolved[1]):
@@ -512,7 +522,7 @@ def format_only_names(
     if key not in FORMATTED:
         from update_gates import format_only
 
-        FORMATTED[key] = frozenset(format_only(root, point, names, head))
+        FORMATTED[key] = frozenset(format_only(root, point, names, head, env))
     return FORMATTED[key]
 
 
@@ -522,9 +532,10 @@ def without_format_only(
     head: str | None,
     files: list[dict[str, JsonValue]],
     patterns: list[str],
+    env: dict[str, str] | None = None,
 ) -> list[dict[str, JsonValue]]:
     """A PR's changed files without the UI files that only the project's Biome format gate changed."""
-    formatted = format_only_names(root, point, file_names(files, patterns), head)
+    formatted = format_only_names(root, point, file_names(files, patterns), head, env)
     return [item for item in files if item["filename"] not in formatted]
 
 

@@ -268,7 +268,7 @@ def test_the_poetry_floor_is_never_below_the_declared_lower_bound(
 
     (tmp_path / "pyproject.toml").write_text(declaration)
     (tmp_path / "poetry.lock").write_text(NUMPY_LOCK)
-    step = poetry_steps(tmp_path, [("numpy", "2.1.0", "2.3.0")])
+    step = poetry_steps(tmp_path, [("numpy", "2.1.0", "2.3.0")], True)
     assert entry in added_entries(step)
 
 

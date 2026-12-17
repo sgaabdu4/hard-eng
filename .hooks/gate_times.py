@@ -288,3 +288,21 @@ def timed_flock(handle: typing.IO[str], seconds: float, step: float) -> bool:
             if time.monotonic() >= deadline:
                 return False
             time.sleep(step)
+
+
+@contextmanager
+def check_lock(root: Path, update: bool = False) -> Generator[typing.IO[str]]:
+    """Gates write fixed report paths, so one check runs per checkout at a time; an update recording waits only `lock_limit` for it."""
+    from process_group import check_lock_file
+
+    with check_lock_file(root) as (lock, held):
+        if held:
+            print("Waiting for another Hard Eng check in this checkout", flush=True)
+            if not update:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            elif not timed_flock(lock, limit := lock_limit(root), 0.2):
+                raise TimeoutError(
+                    f"Hard Eng stopped waiting for {lock.name}: another Hard Eng run "
+                    f"held it for {limit:.0f} seconds. Stop or finish that run, then run again."
+                )
+        yield lock

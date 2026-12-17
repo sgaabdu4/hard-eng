@@ -1,6 +1,5 @@
 """Run native gate commands and handle the three agreed hook events; `problem add <kind> <text>` records an environment problem that the Stop hook and check show, and `problem close <number>` closes it; `fold [--base <ref>] [--max <n>]` joins the branch's commits under the commit limit with the same tree."""
 
-import fcntl
 import os
 import subprocess
 import sys
@@ -8,8 +7,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Generator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
@@ -137,6 +135,13 @@ def prepare_command(
     if not command:
         return []
     command = ignoring_settings(without_fixes(command))
+    bun = (
+        "role" in gate
+        and gate["role"] == "freshness"
+        and Path(command[0]).name == "bun"
+    )
+    if bun and "--no-cache" not in command:
+        command = [*command, "--no-cache"]
     if command[0] == "biome" and "." in command:
         from debt_update import biome_scope
         from project_setup import javascript_files
@@ -576,26 +581,6 @@ def run_limited_gate(
         return True
 
 
-@contextmanager
-def check_lock(root: Path, update: bool = False) -> Generator[IO[str]]:
-    """Gates write fixed report paths, so one check runs per checkout at a time; an update recording waits only `gate_times.lock_limit` for it."""
-    from process_group import check_lock_file
-
-    with check_lock_file(root) as (lock, held):
-        if held:
-            print("Waiting for another Hard Eng check in this checkout", flush=True)
-            if not update:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            elif not gate_times.timed_flock(
-                lock, limit := gate_times.lock_limit(root), 0.2
-            ):
-                raise TimeoutError(
-                    f"Hard Eng stopped waiting for {lock.name}: another Hard Eng run "
-                    f"held it for {limit:.0f} seconds. Stop or finish that run, then run again."
-                )
-        yield lock
-
-
 def proven_elsewhere(
     base: str | None,
     quick: bool = False,
@@ -702,7 +687,7 @@ def check(
 
                 mark_shard(ROOT, shard, True)
             return 0
-        with check_lock(ROOT) as lock:
+        with gate_times.check_lock(ROOT) as lock:
             installed = process_group.read_installed(lock, ROOT)
             narrowed = (
                 (
@@ -859,7 +844,7 @@ def adopt(
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    with nullcontext() if AFTER_RUN else check_lock(ROOT, update):
+    with nullcontext() if AFTER_RUN else gate_times.check_lock(ROOT, update):
         groups = gate_config.load_groups(ROOT)
         judged = resolved_update_base(ROOT, judged) if judged else None
         update = update or judged is not None

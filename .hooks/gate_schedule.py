@@ -268,12 +268,12 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
-COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
-
-
 def reads_coverage(gate: Gate) -> bool:
-    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes."""
-    return gate.get("report", {}).get("type") in COVERAGE_READERS
+    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes; a boundary scan of dart-decimate reads none."""
+    kind = gate["report"].get("type") if "report" in gate else None
+    return kind == "fallow" or (
+        kind == "dart-decimate" and ("role" not in gate or gate["role"] != "boundaries")
+    )
 
 
 def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
@@ -587,31 +587,21 @@ def _read_cgroup_memory(
     ):
         return None
     v2_rel, v1_rel = _cgroup_paths(proc_cgroup)
+    v2_files = ("memory.max", "memory.current", ("inactive_file",))
+    v1_files = (
+        "memory.limit_in_bytes",
+        "memory.usage_in_bytes",
+        ("total_inactive_file", "inactive_file"),
+    )
     limits = [
         value
-        for folder in _cgroup_folders(cgroup_root, v2_rel, v2_mounts, cgroup_root)
-        if (
-            value := _cgroup_dir_available(
-                folder, "memory.max", "memory.current", ("inactive_file",)
-            )
+        for base, rel, mounts, files in (
+            (cgroup_root, v2_rel, v2_mounts, v2_files),
+            (cgroup_root / "memory", v1_rel, v1_mounts, v1_files),
         )
-        is not None
+        for folder in _cgroup_folders(base, rel, mounts, cgroup_root)
+        if (value := _cgroup_dir_available(folder, *files)) is not None
     ]
-    limits.extend(
-        value
-        for folder in _cgroup_folders(
-            cgroup_root / "memory", v1_rel, v1_mounts, cgroup_root
-        )
-        if (
-            value := _cgroup_dir_available(
-                folder,
-                "memory.limit_in_bytes",
-                "memory.usage_in_bytes",
-                ("total_inactive_file", "inactive_file"),
-            )
-        )
-        is not None
-    )
     return min(limits) if limits else None
 
 

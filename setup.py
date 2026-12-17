@@ -791,14 +791,12 @@ def plan_install(
         adapt_boundaries,
         add_freshness,
         browser_test_coverage,
-        drop_unanchored_excludes,
+        refresh_scanner_gates,
         retire_boundary_gate,
-        strict_scanner_flags,
     )
 
-    drop_unanchored_excludes(config)
+    refresh_scanner_gates(config)
     for package in config.get("packages", []):
-        strict_scanner_flags(package)
         add_freshness(root, SOURCE, package)
         adapt_boundaries(package)
         retire_boundary_gate(root, package, changes)

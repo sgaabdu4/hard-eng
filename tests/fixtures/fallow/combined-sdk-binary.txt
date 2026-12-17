@@ -1,0 +1,26 @@
+
+■ Metrics: dead files 0.0% (0 of 1) · dead exports 0.0% (0 of 0)
+  1 files analyzed
+  1 entry point detected (1 package.json)
+
+── Dead Code ──────────────────────────────────────
+
+── Dependencies ─────────────────────────────────────
+
+● Unlisted binaries (1)
+  dart
+    package.json:1 (script dart)
+  Binaries that scripts or process calls run, but that no installed package
+  provides. Install the package, or add the name to ignoreBinaries when the
+  system provides it
+  https://fallow.tools/docs/rules/unlisted-binary/
+
+✗ 1 unlisted binary (0.01s)
+
+── Complexity ─────────────────────────────────────
+
+✓ No functions exceed complexity thresholds (0.05s)
+  0 functions analyzed (max cyclomatic: 20, max cognitive: 15, max CRAP: 30.0)
+
+Failed: dead-code (1 issue)
+Setup: `fallow init` writes a config; `fallow agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `fallow init --decline`).

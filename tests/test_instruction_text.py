@@ -1,14 +1,26 @@
 """HE-LEAN-RULE-FILES: an added line of an instruction file holds no form that current models over-apply."""
 
+import json
 import subprocess
+import sys
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
+from types import FrameType
 
+import project_files
 import pytest
 import rule_files
 from comments import validate_rules, validate_suppressions
 from conftest import SOURCE, commit, git, init
-from project_files import SOURCE_FILE, instruction_name, keeping
+from project_files import (
+    SOURCE_FILE,
+    gate_input_names,
+    instruction_name,
+    keeping,
+)
+from source_pins import pin
+from whole_project import unnamed_markdown
 
 FENCE = "```"
 FAILS = [
@@ -145,18 +157,170 @@ def test_the_file_set(tmp_path: Path) -> None:
     )
 
 
-def test_an_official_copy_that_the_sync_rebuilds_is_not_an_instruction_file(
+@pytest.mark.parametrize(
+    "state",
+    [
+        "exact",
+        "crlf",
+        "edited",
+        "missing-record",
+        "extra",
+        "stale-pin",
+        "stale-drop",
+        "missing-path",
+        "missing-repo",
+        "missing-commit",
+    ],
+)
+def test_official_copy_checks_follow_the_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    skill = ".agents/skills/e2e/SKILL.md"
+    own = ".agents/skills/e2e/references/own.md"
+    folder = ".agents/skills/e2e/references/official/demo"
+    guide = f"{folder}/css/grid.md"
+    record = f"{folder}/SOURCE.json"
+    line = "word " * 130
+    pinned = f"# Grid\n\n{line}\n"
+    text = pinned.replace("word", "term", 1) if state == "edited" else pinned
+    for name, content in ((skill, "# E2E\n"), (guide, text)):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(content)
+    if state == "crlf":
+        (tmp_path / guide).write_bytes(text.replace("\n", "\r\n").encode())
+    source: dict[str, object] = {
+        "repo": "owner/name",
+        "path": "skills/demo",
+        "commit": "a" * 40,
+    }
+    if state in {"missing-path", "missing-repo", "missing-commit"}:
+        del source[state.removeprefix("missing-")]
+    if state != "missing-record":
+        digest = sha256(pinned.encode()).hexdigest()
+        source["files"] = {"css/grid.md": f"sha256:{digest}"}
+        inventory_pins = {
+            "missing-repo": "sha256:3b7e36e4132264e5e28df05f03de5180e98ef8663fd8982b29ab7e8c70b8730c",
+            "missing-path": "sha256:eb82a90932fb6f6ed8bfea623892ce661c53ad7c48fbd6b8463042f04719f2ec",
+            "missing-commit": "sha256:5911995f703dfa3a9f7237aba90dbe0c690cbed151319161b2d122fcffe1cfd4",
+        }
+        source["inventory_pin"] = inventory_pins.get(
+            state,
+            "sha256:dd0b9a277fdb456672a36d4f1c4d14d7e66d3dd50e299df23b97cf6b15a90817",
+        )
+    if state == "stale-drop":
+        source["drop"] = ["css/grid.md"]
+    (tmp_path / record).write_text(json.dumps(source))
+    if state == "stale-pin":
+        assert not instruction_name(tmp_path, guide)
+        monkeypatch.chdir(tmp_path)
+        pin(record, "b" * 40)
+    names = [skill, guide, own, record]
+    if state == "extra":
+        extra = f"{folder}/extra.txt"
+        (tmp_path / extra).write_text("New file.\n")
+        names.append(extra)
+    checked = state not in {"exact", "crlf"}
+    assert instruction_name(tmp_path, guide) == checked
+    assert (
+        guide in gate_input_names(tmp_path, sorted(names), starting=False)
+    ) == checked
+    hits = rule_files.long_reference_hits(
+        tmp_path,
+        {guide: text, own: pinned},
+        {guide, own},
+        {guide: [(3, text.splitlines()[2])], own: [(3, line)]},
+        {},
+        names,
+    )
+    assert {hit.partition(":")[0] for hit in hits} == (
+        {guide, own} if checked else {own}
+    )
+
+
+def test_startup_keeps_project_configuration_inside_a_copy(
     tmp_path: Path,
 ) -> None:
-    guide = ".agents/skills/e2e/references/official/demo/css/grid.md"
-    for name in (".agents/skills/e2e/SKILL.md", guide):
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text("text\n")
-    assert instruction_name(tmp_path, guide)
-    (tmp_path / ".agents/skills/e2e/references/official/demo/SOURCE.json").write_text(
-        "{}\n"
-    )
-    assert not instruction_name(tmp_path, guide)
+    copy = ".agents/skills/e2e/references/official/demo"
+    chart = f"{copy}/Chart.yaml"
+    record = f"{copy}/SOURCE.json"
+    (tmp_path / copy).mkdir(parents=True)
+    (tmp_path / record).write_text("{}\n")
+
+    assert gate_input_names(tmp_path, [chart, record], starting=True) == [chart]
+
+
+def test_a_startup_calls_no_function_for_each_official_copy(tmp_path: Path) -> None:
+    names: list[str] = []
+    for number in range(3):
+        copy = f".agents/skills/e2e/references/official/demo{number}"
+        (tmp_path / copy).mkdir(parents=True)
+        (tmp_path / copy / "SOURCE.json").write_text("{}\n")
+        names += [f"{copy}/SOURCE.json", f"{copy}/guide.md", f"{copy}/data.json"]
+    called: list[str] = []
+
+    def profile(frame: FrameType, event: str, _argument: object) -> None:
+        if event == "call" and frame.f_code.co_filename == project_files.__file__:
+            called.append(frame.f_code.co_name)
+
+    sys.setprofile(profile)
+    try:
+        kept = gate_input_names(tmp_path, sorted(names), starting=True)
+    finally:
+        sys.setprofile(None)
+
+    assert called == ["gate_input_names"]
+    assert len(kept) == 3
+
+
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [
+        (".agents/skills/e2e/references/official/demo/SOURCE.json", True),
+        (".agents/skills/e2e/nested/references/official/demo/SOURCE.json", False),
+        (".agents/skills/e2e/references/official/demo/deeper/SOURCE.json", False),
+        (".claude/skills/e2e/references/official/demo/SOURCE.json", False),
+        (".agents/skills/e2e/references/official/SOURCE.json", False),
+        ("docs/SOURCE.json", False),
+    ],
+)
+def test_the_record_filter_and_official_copy_name_the_same_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, accepted: bool
+) -> None:
+    from project_files import official_copy
+
+    asked: list[str] = []
+
+    def matches(_root: Path, copy: str) -> bool:
+        asked.append(copy)
+        return True
+
+    monkeypatch.setattr(project_files, "official_copy_matches", matches)
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_text("{}\n")
+
+    gate_input_names(tmp_path, [name], starting=False)
+
+    copy = official_copy(name)
+    assert accepted == (copy is not None and name == f"{copy}/SOURCE.json")
+    assert asked == ([copy] if accepted else [])
+
+
+def test_a_guide_inventory_does_not_name_a_project_document() -> None:
+    source = ".agents/skills/e2e/references/official/guide/SOURCE.json"
+    texts = {source: '{"files":{"component/card.md":"digest"}}', "docs/card.md": "Card"}
+
+    assert unnamed_markdown(texts) == [
+        "docs/card.md:1 is named by no other tracked file"
+    ]
+    for record in (
+        {"notes": "See docs/card.md"},
+        {"notes": "See docs/card.md", "files": {"other.md": "digest"}},
+    ):
+        texts[source] = json.dumps(record)
+        assert unnamed_markdown(texts) == []
+    texts[source] = '{"files":{"component/card.md":"digest"}}'
+    texts[source.removesuffix("SOURCE.json") + "component/SOURCE.json"] = "card.md"
+    assert unnamed_markdown(texts) == []
 
 
 def instruction_repo(
@@ -432,6 +596,7 @@ def test_removing_a_long_fenced_line_does_not_allow_adding_a_long_prose_line(
     ref = ".agents/skills/s/references/référence.md"
     assert (
         rule_files.long_reference_hits(
+            root,
             {
                 ".agents/skills/s/SKILL.md": "# S\n",
                 ref: renamed.read_text(),
@@ -485,22 +650,3 @@ def test_long_reference_ratchet_catches_symlinked_skill_md_and_parses_install_re
         validate_rules(root, base, full=True)
     assert ".claude/skills/shared/references/guide.md:3:" in str(refused.value)
     assert reads == 1, reads
-
-
-def test_a_long_line_in_an_official_copy_beside_its_source_record_passes() -> None:
-    official = ".agents/skills/e2e/references/official/guide/topic.md"
-    own = ".agents/skills/e2e/references/own.md"
-    long_line = "word " * 130
-    texts = {
-        ".agents/skills/e2e/SKILL.md": "# E2E\n",
-        official: f"# Topic\n\n{long_line}\n",
-        own: f"# Own\n\n{long_line}\n",
-    }
-    hits = rule_files.long_reference_hits(
-        texts,
-        {official, own},
-        {official: [(3, long_line)], own: [(3, long_line)]},
-        {},
-        [*texts, ".agents/skills/e2e/references/official/guide/SOURCE.json"],
-    )
-    assert [hit.partition(":")[0] for hit in hits] == [own], hits

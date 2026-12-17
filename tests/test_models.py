@@ -339,6 +339,7 @@ def test_failed_git_read_on_trusted_base_fails_closed(
         args: list[str],
         *,
         cwd: Path | None = None,
+        env: dict[str, str] | None = None,
         capture_output: bool = False,
         stdout: int | None = None,
         stderr: int | None = None,
@@ -352,7 +353,7 @@ def test_failed_git_read_on_trusted_base_fails_closed(
         if capture_output:
             stdout = stderr = subprocess.PIPE
         return real_run(
-            args, cwd=cwd, stdout=stdout, stderr=stderr, text=text, check=check
+            args, cwd=cwd, env=env, stdout=stdout, stderr=stderr, text=text, check=check
         )
 
     monkeypatch.setattr(models.subprocess, "run", fail_show)

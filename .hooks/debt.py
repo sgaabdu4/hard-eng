@@ -177,16 +177,16 @@ def recordable(gate: Gate) -> bool:
 
 
 def placed_findings(kind: str, path: Path, directory: Path) -> Counter[str]:
-    """A dead-code report's findings with their places in the neutral form; a failure the report does not explain is unreadable."""
-    from fallow_report import finding_lines
+    """A dead-code report's findings with their places in the neutral form; a failure the report does not explain, or a scan with an analysis note the gate refuses, is unreadable."""
+    from fallow_report import REFUSED_NOTE, finding_lines
     from scan_findings import decimate_findings
 
     found = (
         finding_lines(path, directory) if kind == "fallow" else decimate_findings(path)
     )
-    return Counter(DIGIT_RUN.sub("N", line) for line in found) or Counter(
-        {UNREADABLE: 1}
-    )
+    counted = Counter(DIGIT_RUN.sub("N", line) for line in found)
+    noted = any(line.split(" ")[1:2] == [REFUSED_NOTE] for line in found)
+    return counted + Counter({UNREADABLE: 1}) if noted or not counted else counted
 
 
 def real_lines(root: Path, group: Group, gate: Gate, output: str) -> list[str]:
@@ -313,7 +313,7 @@ class Record:
         )
 
     def allowed(self) -> int:
-        return sum(total * (PRS - prs) // PRS for total, prs in self.schedules)
+        return sum(-(-total * (PRS - prs) // PRS) for total, prs in self.schedules)
 
     def counted(self) -> list[tuple[int, int]]:
         return [(total, min(PRS, prs + 1)) for total, prs in self.schedules]
@@ -835,12 +835,12 @@ def schedule_problems(
     added: int = 0,
     base: str = "",
 ) -> list[str]:
-    """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started."""
+    """A counted PR leaves at most each schedule's lines less a tenth for each PR counted since that schedule started, rounded up."""
     schedules, kept = counted_schedules(current, before, updating, added)
     allowed, count = Record({}, {}, schedules).allowed(), current.lines()
     if count > allowed:
         return [
-            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+            f"HE-DEBT-SHRINK-ONLY: this PR must bring {DEBT_FILE} to at most {allowed} lines, a tenth fewer of each schedule's lines, rounded up; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
         ]
     if not kept:
         behind = any(

@@ -2,10 +2,13 @@
 
 import json
 import re
+from collections.abc import Mapping
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 from conftest import SOURCE, commit, git, seed_repo
+from project_files import official_inventory_pin
 from rule_files import REFERENCE_BYTES
 
 import official_skills
@@ -48,13 +51,26 @@ def upstream(tmp_path: Path) -> tuple[str, str, str]:
     return root.as_uri(), first, second
 
 
-def record(folder: Path, commit: str) -> str:
+def record(folder: Path, commit: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     text = json.dumps(
         {"repo": "owner/name", "path": "skills/demo", "commit": commit}, indent=2
     )
     (folder / "SOURCE.json").write_text(text + "\n")
-    return text + "\n"
+
+
+def pinned_tree(folder: Path, expected: Mapping[str, object]) -> dict[str, str]:
+    files = tree(folder)
+    pin = json.loads(files.pop("SOURCE.json"))
+    assert pin == {
+        **expected,
+        "inventory_pin": official_inventory_pin(expected),
+        "files": {
+            name: "sha256:" + sha256(text.encode()).hexdigest()
+            for name, text in files.items()
+        },
+    }
+    return files
 
 
 def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
@@ -62,16 +78,17 @@ def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
 ) -> None:
     url, first, _ = upstream(tmp_path)
     folder = tmp_path / "official/demo"
-    recorded = record(folder, first)
+    record(folder, first)
     (folder / "stray.md").write_text("left over\n")
     (folder / "references").mkdir()
     (folder / "references/rule.md").write_text("edited by hand\n")
 
     official_skills.sync(folder, url=url, formatter=unformatted)
 
-    assert tree(folder) == {
+    assert pinned_tree(
+        folder, {"repo": "owner/name", "path": "skills/demo", "commit": first}
+    ) == {
         "LICENSE": "license one\n",
-        "SOURCE.json": recorded,
         "guide.md": noted("# Demo\n"),
         "references/long.md": noted(
             "---\ntitle: kept\n---\n"
@@ -118,9 +135,8 @@ def test_sync_points_guide_lookups_and_heading_ids_at_local_files(
 
     official_skills.sync(folder, url=root.as_uri(), formatter=unformatted)
 
-    assert tree(folder) == {
+    assert pinned_tree(folder, source) == {
         "LICENSE": "license\n",
-        "SOURCE.json": json.dumps(source, indent=2) + "\n",
         "css/grid.md": noted(
             "# Grid\n\nSee [the part](#a-part) and `drag` "
             "([guide](../ui/drag.md)); skip `secret`.\n\n## A part\n\n### Next\n"
@@ -257,8 +273,16 @@ def test_each_embedded_folder_records_its_source_and_license() -> None:
     for folder in found:
         source = json.loads((folder / "SOURCE.json").read_text())
         assert list(source) in (
-            ["repo", "path", "commit"],
-            ["repo", "path", "commit", "drop"],
+            ["repo", "path", "commit", "files", "inventory_pin"],
+            ["repo", "path", "commit", "drop", "files", "inventory_pin"],
+        )
+        pinned_tree(
+            folder,
+            {
+                key: value
+                for key, value in source.items()
+                if key not in {"files", "inventory_pin"}
+            },
         )
         assert source["path"].startswith(f"skills/{folder.name}")
         assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])

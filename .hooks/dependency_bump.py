@@ -9,13 +9,19 @@ from pathlib import Path
 from gate_config import SOURCE_FILE, Group
 
 OUTDATED = "Outdated direct dependencies: "
-AUTOMATIC = re.compile(
-    r"Run (`[^`]+`(?:, then `[^`]+`)*) in a separate PR first \(baseline repair\)\."
-)
+BASELINE = "in a separate PR first (baseline repair)"
+HERE = "in this PR"
+STEP = rf"Run `[^`]+`(?:, then `[^`]+`)* (?:{re.escape(BASELINE)}|{re.escape(HERE)})\."
+AUTOMATIC = re.compile(rf"{STEP}(?: {STEP})*")
 QUOTED = re.compile(r"`([^`]+)`")
 MARIONETTE = re.compile(r"marionette_mcp@[0-9][0-9A-Za-z.+-]*")
 GATE_SECONDS = 600
 STEP_SECONDS = 1800
+
+
+def repair_step(commands: str, on_base: bool) -> str:
+    """The repair sentence of a freshness failure: a pin the merge base holds is a baseline repair; one the branch added or moved is fixed in this PR."""
+    return f"{commands} {BASELINE if on_base else HERE}."
 
 
 def repair_commands(message: str) -> list[str] | None:
@@ -25,9 +31,8 @@ def repair_commands(message: str) -> list[str] | None:
     if not message.startswith(OUTDATED):
         return None
     message = message.removesuffix(BUMP_HINT).removesuffix(HOLD_HINT)
-    steps = message.split(". ", 1)[1] if ". " in message else ""
-    found = AUTOMATIC.fullmatch(steps.strip())
-    return QUOTED.findall(found[1]) if found else None
+    steps = (message.split(". ", 1)[1] if ". " in message else "").strip()
+    return QUOTED.findall(steps) if AUTOMATIC.fullmatch(steps) else None
 
 
 def due_repairs(

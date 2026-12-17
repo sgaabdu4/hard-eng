@@ -108,7 +108,7 @@ def test_a_dependency_bump_keeps_each_schedule_and_owes_no_tenth(
         '{"scripts": {"x": "y"}, "dependencies": {"left-pad": "1.0.1"}}\n'
     )
     commit(project, "a script beside the bump")
-    with pytest.raises(ValueError, match="at most 1 lines"):
+    with pytest.raises(ValueError, match="does not count this PR"):
         debt.require_shrink(project, main)
 
 
@@ -628,20 +628,12 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
     from project_files import keeping
 
     main, _, _, _ = _predebt_env_update(project)
-    diff_calls = 0
-    real_git = plans._git_output
-
-    def count_diff(root: Path, *args: str) -> str:
-        nonlocal diff_calls
-        if args[:3] == ("diff", "--name-only", "--no-renames"):
-            diff_calls += 1
-        return real_git(root, *args)
-
+    git_spy = mock.Mock(wraps=plans._git_output)
     load_spy = mock.Mock(wraps=debt.load_record)
     env_spy = mock.Mock(wraps=env_config.validate_env_files)
     list_spy = mock.Mock(wraps=whole_project.listed_names)
     text_spy = mock.Mock(wraps=whole_project.text_files)
-    monkeypatch.setattr(plans, "_git_output", count_diff)
+    monkeypatch.setattr(plans, "_git_output", git_spy)
     monkeypatch.setattr(debt, "load_record", load_spy)
     monkeypatch.setattr(env_config, "validate_env_files", env_spy)
     monkeypatch.setattr(whole_project, "listed_names", list_spy)
@@ -651,7 +643,13 @@ def test_first_record_check_caches_diff_and_env_scan_under_keeping_references(
         _, refused = debt.checked_rules(project, main, False, False, None)
         assert refused == []
         assert debt_change.first_record_kind(project, main) == "env"
-    assert diff_calls == 1
+    assert (
+        sum(
+            call.args[1:4] == ("diff", "--name-only", "--no-renames")
+            for call in git_spy.call_args_list
+        )
+        == 1
+    )
     assert load_spy.call_count == 1
     assert env_spy.call_count == 1
     assert list_spy.call_count == 1

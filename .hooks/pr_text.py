@@ -17,7 +17,7 @@ from project_files import GIT_LISTING
 from source_scan import split_outside
 
 if TYPE_CHECKING:
-    from shipping import _PullRequest
+    from shipping import ShippingPolicy, _PullRequest
 
 UNDO_LINE = re.compile(r"^[ \t]*Undo:[ \t]*\S", re.MULTILINE)
 MERMAID_FENCE = re.compile(
@@ -341,11 +341,30 @@ def fetch_pull(root: Path, repository: str, number: int) -> JsonObject:
     return pull
 
 
-def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
+def _diff_command(env: dict[str, str] | None) -> tuple[str, ...]:
+    if env is None:
+        return "git", "diff"
+    from worktree_guard import guarded_diff_command
+
+    return guarded_diff_command()
+
+
+def _diff_environment(root: Path, guarded: bool) -> dict[str, str] | None:
+    if not guarded:
+        return None
+    from worktree_guard import guarded_diff_env
+
+    return guarded_diff_env(root)
+
+
+def _local_changed_files(
+    root: Path, base: str, env: dict[str, str] | None
+) -> list[dict[str, JsonValue]]:
     """Changed and untracked files against base, shaped like GitHub PR file records."""
     diff_out = subprocess.run(
-        ["git", "diff", "--name-status", "-M", "-z", base, "--"],
+        [*_diff_command(env), "--name-status", "-M", "-z", base, "--"],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -387,6 +406,7 @@ def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
     untracked = subprocess.run(
         [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -399,30 +419,38 @@ def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
     return items
 
 
-def _binary_tracked_paths(root: Path, base: str, names: list[str]) -> set[str]:
+def _tracked_patch_stats(
+    root: Path, base: str, names: list[str], env: dict[str, str] | None
+) -> dict[str, bool]:
     if not names:
-        return set()
+        return {}
     done = subprocess.run(
-        ["git", "diff", "--numstat", "--no-renames", "-z", base, "--", *names],
+        [*_diff_command(env), "--numstat", "--no-renames", "-z", base, "--", *names],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
     )
     if done.returncode != 0:
-        return set()
-    binary: set[str] = set()
+        if env is not None:
+            raise ValueError(done.stderr.strip() or "Cannot compare the PR's files")
+        return {}
+    stats: dict[str, bool] = {}
     for entry in done.stdout.split("\0"):
         if not entry:
             continue
         added, removed, path = entry.split("\t", 2)
-        if added == "-" and removed == "-":
-            binary.add(path)
-    return binary
+        stats[path] = added == removed == "-"
+    return stats
 
 
 def _attach_local_patches(
-    root: Path, base: str, items: list[dict[str, JsonValue]], patterns: list[str]
+    root: Path,
+    base: str,
+    items: list[dict[str, JsonValue]],
+    patterns: list[str],
+    env: dict[str, str] | None,
 ) -> None:
     from ui_proof import matches
 
@@ -432,7 +460,10 @@ def _attach_local_patches(
         if item.get("status") not in {"removed", "added"}
         and matches(str(item["filename"]), patterns)
     ]
-    binary = _binary_tracked_paths(root, base, tracked)
+    stats = _tracked_patch_stats(root, base, tracked, env)
+    if env is not None:
+        unchanged = set(tracked).difference(stats)
+        items[:] = [item for item in items if str(item["filename"]) not in unchanged]
     for item in items:
         name = str(item["filename"])
         if item.get("status") == "removed" or not matches(name, patterns):
@@ -445,15 +476,18 @@ def _attach_local_patches(
                     text = raw.decode(errors="replace")
                     item["patch"] = "\n".join(f"+{line}" for line in text.splitlines())
             continue
-        if name in binary:
+        if stats.get(name):
             continue
         done = subprocess.run(
-            ["git", "diff", base, "--", name],
+            [*_diff_command(env), base, "--", name],
             cwd=root,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
         )
+        if done.returncode and env is not None:
+            raise ValueError(done.stderr.strip() or f"Cannot compare {name}")
         if done.returncode == 0 and done.stdout:
             item["patch"] = done.stdout
 
@@ -471,11 +505,14 @@ def _local_gitlab_context(root: Path) -> tuple[str, str | None] | None:
         return None
 
 
-def _verify_local_base(root: Path, base: str) -> str | None:
+def _verify_local_base(
+    root: Path, base: str, env: dict[str, str] | None = None
+) -> str | None:
     commit_ref = base + "^{commit}"
     done = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", commit_ref],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -486,13 +523,20 @@ def _verify_local_base(root: Path, base: str) -> str | None:
     return None
 
 
-def _git_out(root: Path, *arguments: str) -> str:
+def _git_out(root: Path, *arguments: str, env: dict[str, str] | None = None) -> str:
     return subprocess.run(
-        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+        ["git", *arguments],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
     ).stdout.strip()
 
 
-def _release_base(root: Path, base: str | None, shipping_base: str) -> bool:
+def _release_base(
+    root: Path, base: str | None, shipping_base: str, env: dict[str, str] | None = None
+) -> bool:
     """Whether `--base` names a branch other than the shipping base from a branch that is not a hotfix: CI's `pr text` and `ship` judge only the text of such a release PR."""
     name = base or shipping_base
     for prefix in ("refs/", "heads/", "remotes/", "origin/"):
@@ -507,69 +551,123 @@ def _release_base(root: Path, base: str | None, shipping_base: str) -> bool:
                 "--format=%(refname)",
                 f"refs/heads/{name}",
                 f"refs/remotes/origin/{name}",
+                env=env,
             )
         )
-        and not _git_out(root, "symbolic-ref", "--short", "-q", "HEAD").startswith(
-            "hotfix/"
-        )
+        and not _git_out(
+            root, "symbolic-ref", "--short", "-q", "HEAD", env=env
+        ).startswith("hotfix/")
     )
 
 
+def load_pr_policy(root: Path, *, guarded: bool) -> ShippingPolicy | None:
+    from shipping import load_policy, reading_newer_policy_keys
+
+    if guarded:
+        with reading_newer_policy_keys():
+            return load_policy(root, required=False, nightly=False)
+    return load_policy(root, required=False)
+
+
+def _local_form_problems(
+    root: Path,
+    body: str,
+    files: list[dict[str, JsonValue]],
+    paths: list[str],
+    reading: tuple[str, tuple[str, ...], dict[str, str] | None],
+    pictures: Path | None,
+) -> list[str]:
+    from plans import held_text
+
+    ref, before, env = reading
+
+    def form(listed: list[dict[str, JsonValue]]) -> list[str]:
+        return _ui_form_problems(
+            listed,
+            body,
+            paths,
+            lambda plan: (root / plan).read_text(),
+            gitlab=_local_gitlab_context(root),
+            pictures=pictures,
+            read_before=lambda old_name: [
+                held_text(root, reference, old_name, env=env) for reference in before
+            ],
+            root=root,
+        )
+
+    found = form(files)
+    if found:
+        from local_ui_proof import without_format_only
+
+        kept = without_format_only(root, ref, None, files, paths, env)
+        found = form(kept) if len(kept) < len(files) else found
+    return found
+
+
 def local_body_problems(
-    root: Path, body: str, base: str | None, pictures: Path | None
+    root: Path,
+    body: str,
+    base: str | None,
+    pictures: Path | None,
+    *,
+    guarded: bool = False,
 ) -> list[str]:
     """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`."""
-    from plans import default_branch_point
-    from shipping import ShippingError, load_policy
+    from shipping import ShippingError
 
     problems = body_problems(body)
     try:
-        policy = load_policy(root, required=False)
-    except ShippingError:
+        policy = load_pr_policy(root, guarded=guarded)
+    except ShippingError as error:
+        if guarded:
+            return [*problems, str(error)]
         policy = None
-    release = policy is not None and _release_base(root, base, policy["base"])
+    read_env = None
+    if guarded:
+        from worktree_guard import guarded_git_env
+
+        read_env = guarded_git_env()
+    release = policy is not None and _release_base(root, base, policy["base"], read_env)
     base_error = (
-        _verify_local_base(root, base) if base is not None and not release else None
+        _verify_local_base(root, base, read_env)
+        if base is not None and not release
+        else None
     )
     if base_error is not None:
         problems.append(base_error)
     if policy is not None and policy["ui_paths"] and base_error is None and not release:
-        fork = base and (_git_out(root, "merge-base", "HEAD", base) or base)
-        ref = fork or default_branch_point(root) or "HEAD"
+        from plans import default_branch_point, release_references
+
+        fork = base and _git_out(root, "merge-base", "HEAD", base, env=read_env)
+        protected = (policy["base"], read_env) if read_env is not None else None
+        point = default_branch_point(root, protected=protected)
+        if guarded and not (fork if base else point):
+            refs = (
+                (base,)
+                if base
+                else release_references(root, shipping_base=policy["base"])
+            )
+            if any(
+                _git_out(root, "rev-parse", "--verify", ref, env=read_env)
+                for ref in refs
+            ):
+                return [
+                    *problems,
+                    "Cannot find a common ancestor with the local PR base. Fetch its history, then retry.",
+                ]
+        ref = fork or base or point or "HEAD"
         try:
-            files = _local_changed_files(root, ref)
+            env = _diff_environment(root, guarded)
+            files = _local_changed_files(root, ref, env)
         except ValueError as error:
             problems.append(str(error))
         else:
-            from change_size import held_text
-
-            before_refs = tuple(
-                dict.fromkeys(r for r in (ref, default_branch_point(root)) if r)
+            paths = policy["ui_paths"]
+            _attach_local_patches(root, ref, files, paths, env)
+            before = tuple(dict.fromkeys(r for r in (ref, point) if r))
+            problems += _local_form_problems(
+                root, body, files, paths, (ref, before, env), pictures
             )
-            _attach_local_patches(root, ref, files, policy["ui_paths"])
-
-            def form(listed: list[dict[str, JsonValue]]) -> list[str]:
-                return _ui_form_problems(
-                    listed,
-                    body,
-                    policy["ui_paths"],
-                    lambda plan: (root / plan).read_text(),
-                    gitlab=_local_gitlab_context(root),
-                    pictures=pictures,
-                    read_before=lambda old_name: [
-                        held_text(root, reference, old_name)
-                        for reference in before_refs
-                    ],
-                    root=root,
-                )
-
-            found = form(files)
-            if found:
-                from local_ui_proof import without_format_only
-
-                kept = without_format_only(root, ref, None, files, policy["ui_paths"])
-                found = form(kept) if len(kept) < len(files) else found
-            problems.extend(found)
     return problems
 
 

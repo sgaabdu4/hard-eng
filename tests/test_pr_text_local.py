@@ -3,12 +3,73 @@
 import io
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
-from pr_text import pr_text_command
+from conftest import commit, git
+from pr_text import local_body_problems, pr_text_command
 from test_pr_text import _GOOD, _VALID, _project
 from test_shipping import _SUMMARY, _native
+from worktree_guard import guarded_diff_env
+
+
+@pytest.mark.parametrize("base", [None, "main"])
+def test_a_guarded_pr_needs_a_branch_point_for_a_known_base(
+    tmp_path: Path, base: str | None
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    git(root, "switch", "--quiet", "main")
+    (root / "base.txt").write_text("Base change\n")
+    base_tip = commit(root, "Advance main")
+    git(root, "switch", "--quiet", "--create", "topic", "main^")
+    (root / "src").mkdir()
+    (root / "src/ui.ts").write_text("export const visible = true;\n")
+    topic = commit(root, "Change UI")
+    (root / ".git/shallow").write_text(f"{base_tip}\n{topic}\n")
+
+    assert any(
+        "Cannot find a common ancestor" in problem
+        for problem in local_body_problems(root, _VALID, base, None, guarded=True)
+    )
+
+
+def test_a_guarded_pr_treats_an_unreadable_patch_like_a_local_pr(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    git(root, "switch", "--quiet", "main")
+    (root / "src").mkdir()
+    source = root / "src/ui.ts"
+    source.write_text("export const visible = true;\n")
+    commit(root, "Set the original UI")
+    git(root, "switch", "--quiet", "--create", "topic")
+    source.write_bytes(b"export const label = '\xff';\n")
+
+    for guarded in (False, True):
+        with pytest.raises(UnicodeDecodeError):
+            local_body_problems(root, _VALID, "main", None, guarded=guarded)
+
+
+def test_the_local_pr_diff_disables_configured_working_tree_filters(
+    repository: Path,
+) -> None:
+    for key, value in (("clean", "false"), ("process", "false"), ("required", "true")):
+        git(repository, "config", f"filter.local=guard.{key}", value)
+
+    env = guarded_diff_env(repository)
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    assert env["GIT_ALLOW_PROTOCOL"] == ""
+
+    for key, expected in (("clean", ""), ("process", ""), ("required", "false")):
+        value = subprocess.check_output(
+            ["git", "config", "--get", f"filter.local=guard.{key}"],
+            cwd=repository,
+            env=env,
+            text=True,
+        )
+        assert value.strip() == expected
 
 
 def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
@@ -132,3 +193,166 @@ def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fo
     _native(root, "commit", "-qm", "screen on the base")
     _native(root, "switch", "-q", "feature/shipping")
     assert local_body_problems(root, _VALID, "main", None) == []
+
+
+def guarded_retry_check(root: Path, calls: Path) -> list[str]:
+    import local_ui_proof
+
+    local_ui_proof.FORMATTED.clear()
+    problems = local_body_problems(root, _VALID, "origin/main", None, guarded=True)
+    assert calls.exists(), "the formatter must have run"
+    return problems
+
+
+def test_a_guarded_check_of_a_format_only_ui_file_asks_no_screen_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+
+    assert guarded_retry_check(root, calls) == []
+
+
+def git_subcommand(command: list[str]) -> str:
+    words = iter(command[1:])
+    for word in words:
+        if word == "-c":
+            next(words)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    real_run = cast(Callable[..., object], subprocess.run)
+    real_judge = cast(Callable[..., object], local_ui_proof.without_format_only)
+    inside = []
+    started: list[tuple[str, dict[str, str] | None]] = []
+
+    def spy(command: list[str], *args: object, **kwargs: object) -> object:
+        if inside and command[0] == "git":
+            env = cast(dict[str, str] | None, kwargs.get("env"))
+            started.append((git_subcommand(command), env))
+        return real_run(command, *args, **kwargs)
+
+    def judged(*args: object, **kwargs: object) -> object:
+        inside.append(True)
+        try:
+            return real_judge(*args, **kwargs)
+        finally:
+            inside.clear()
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(local_ui_proof, "without_format_only", judged)
+
+    assert guarded_retry_check(root, calls) == []
+    assert {name for name, _ in started} >= {
+        "status",
+        "rev-parse",
+        "cat-file",
+        "ls-files",
+        "worktree",
+    }
+    assert [
+        name for name, env in started if not env or env["GIT_OPTIONAL_LOCKS"] != "0"
+    ] == []
+
+
+def test_a_guarded_retry_starts_no_smudge_filter_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "smudged"
+    (root / ".git/info/attributes").write_text("*.tsx filter=spy\n")
+    git(root, "config", "filter.spy.smudge", f"touch {marker}; cat")
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
+    local_ui_proof.FORMATTED.clear()
+    assert local_body_problems(root, _VALID, "origin/main", None) == []
+    assert marker.exists(), "the filter must be able to run when nothing guards it"
+
+
+def test_a_guarded_retry_starts_no_fsmonitor_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "monitored"
+    program = tmp_path / "monitor.sh"
+    program.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    program.chmod(0o755)
+    git(root, "config", "core.fsmonitor", str(program))
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
+    local_ui_proof.FORMATTED.clear()
+    assert local_body_problems(root, _VALID, "origin/main", None) == []
+    assert marker.exists(), "the program must be able to run when nothing guards it"
+
+
+def repository_state(root: Path) -> tuple[str, ...]:
+    from hashlib import sha256
+
+    folder = root / ".git"
+    return (
+        git(root, "worktree", "list", "--porcelain"),
+        git(root, "for-each-ref"),
+        git(root, "config", "--local", "--list"),
+        " ".join(sorted(path.name for path in (folder / "worktrees").glob("*"))),
+        sha256((folder / "index").read_bytes()).hexdigest(),
+    )
+
+
+def test_a_guarded_retry_leaves_the_repository_as_it_found_it_after_a_pass_and_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    import update_gates
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    before = repository_state(root)
+
+    assert guarded_retry_check(root, calls) == []
+    assert repository_state(root) == before
+
+    attempts = []
+
+    def failing(*_args: object, **_kwargs: object) -> None:
+        attempts.append(True)
+        raise ValueError("the formatter failed")
+
+    monkeypatch.setattr(update_gates, "run_formatter", failing)
+    local_ui_proof.FORMATTED.clear()
+    assert local_body_problems(root, _VALID, "origin/main", None, guarded=True)
+    assert attempts
+    assert repository_state(root) == before
+
+
+def test_a_guarded_retry_never_starts_the_formatter_of_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "project-biome-ran"
+    biome = root / "node_modules/.bin/biome"
+    biome.parent.mkdir(parents=True)
+    biome.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    biome.chmod(0o755)
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
