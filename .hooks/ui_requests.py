@@ -56,19 +56,33 @@ const fetchKey = (input, init) => {
     return keyOf((init && init.method) || (request && request.method) || "GET", request ? request.url : input, body);
   } catch { return alone(); }
 };
-const bare = (href) => String(href).split("#")[0];
+let linked = null;
+const addresses = () => {
+  if (linked) return linked;
+  linked = { full: new Set(), paths: new Set() };
+  for (const link of document.links) {
+    const url = URL.parse(String(link.href).split("#")[0]);
+    if (!url) continue;
+    linked.full.add(url.href);
+    if (url.search) linked.paths.add(url.origin + url.pathname);
+  }
+  queueMicrotask(() => { linked = null; });
+  return linked;
+};
 const linkCheck = (headers, key) => {
   if (!key.startsWith('["same","HEAD",') || [...headers].length) return false;
-  const [, , url, text] = JSON.parse(key);
-  return text === null && new URL(url).origin === location.origin && [...document.links].some((link) => bare(link.href) === bare(url));
+  const [, , href, text] = JSON.parse(key);
+  const url = new URL(href.split("#")[0]);
+  if (text !== null || url.origin !== location.origin) return false;
+  const known = addresses();
+  return known.full.has(url.href) || (!url.search && known.paths.has(url.origin + url.pathname));
 };
-const prefetchOf = (headers, key) => prefetching(headers) || linkCheck(headers, key);
 const realFetch = window.fetch;
 window.fetch = (input, init) => {
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init && init.headers).forEach((value, name) => headers.set(name, value));
   const key = fetchKey(input, init);
-  const entry = { start: performance.now(), end: 0, prefetch: prefetchOf(headers, key), key };
+  const entry = { start: performance.now(), end: 0, prefetch: prefetching(headers) || linkCheck(headers, key), key };
   log.push(entry);
   return new Promise((resolve, reject) => later(entry, () => {
     realFetch(input, init).then(
@@ -104,8 +118,7 @@ proto.setRequestHeader = function (name, value) {
 proto.send = function (body) {
   const state = states.get(this);
   if (!state || state.sync) return realSend.call(this, body);
-  const key = keyOf(state.method, state.url, body);
-  state.entry = { start: performance.now(), end: 0, prefetch: prefetchOf(state.headers, key), key };
+  state.entry = { start: performance.now(), end: 0, prefetch: prefetching(state.headers), key: keyOf(state.method, state.url, body) };
   log.push(state.entry);
   if (emptyAll) emptyXhr(this);
   later(state.entry, () => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } });
