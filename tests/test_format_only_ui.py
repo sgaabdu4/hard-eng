@@ -3,12 +3,14 @@
 import json
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock
 
 import local_ui_proof
 import pytest
 from conftest import commit, git
+from gate_config import JsonValue
 from test_local_ui_proof import (
     DESIGN,
     NO_UX,
@@ -328,3 +330,107 @@ def test_ship_still_asks_screen_evidence_for_changed_jsx_text(
     root, _ = format_only_branch(tmp_path, monkeypatch, edited)
     with pytest.raises(ShippingError):
         ship_evidence(root)
+
+
+def formatter_runs(calls: Path) -> int:
+    return len(calls.read_text().splitlines()) if calls.exists() else 0
+
+
+def test_a_point_equal_to_the_head_finds_no_format_only_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    head = git(root, "rev-parse", "HEAD")
+    found = local_ui_proof.format_only_names(root, head, ["src/App.tsx"], head)
+    assert found == frozenset() and formatter_runs(calls) == 0
+
+
+@pytest.mark.parametrize("point", ["", "no-such-ref"])
+def test_a_point_that_names_no_commit_finds_no_format_only_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
+) -> None:
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    assert local_ui_proof.format_only_names(root, point, ["src/App.tsx"]) == frozenset()
+    assert formatter_runs(calls) == 0
+
+
+def test_a_file_unchanged_since_the_point_is_not_format_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from update_gates import format_only
+
+    root, _ = format_only_branch(tmp_path, monkeypatch)
+    reformatted = git(root, "rev-parse", "HEAD")
+    (root / "notes.txt").write_text("later\n")
+    commit(root, "later work")
+    assert format_only(root, reformatted, ["src/App.tsx"], "HEAD") == set()
+
+
+def test_a_file_added_on_the_branch_stays_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    fake_biome(tmp_path, monkeypatch)
+    root = reformat_repo(
+        tmp_path, {"src/keep.txt": "kept\n"}, {"src/App.tsx": FORMATTED_APP}
+    )
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "src/App.tsx" in problem
+
+
+def test_the_local_readers_keep_every_file_when_the_point_is_the_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    head = git(root, "rev-parse", "HEAD")
+    assert local_ui_proof.shown_context(root, head, context) == context
+    assert formatter_runs(calls) == 0
+
+
+@dataclass(frozen=True)
+class Pull:
+    head_sha: str
+    base_ref: str = "main"
+
+
+def retried(root: Path, pull: Pull) -> tuple[list[int], str]:
+    from pr_text import _attach_local_patches, _local_changed_files
+
+    base = git(root, "rev-parse", "origin/main")
+    files = _local_changed_files(root, base)
+    _attach_local_patches(root, base, files, ["src/**"])
+    seen: list[int] = []
+
+    def judge(
+        root: Path, pull: Pull, files: list[dict[str, JsonValue]], patterns: list[str]
+    ) -> None:
+        seen.append(len(files))
+        raise ValueError(f"refusal {len(seen)}")
+
+    with pytest.raises(ValueError) as raised:
+        local_ui_proof.format_only_retry(judge)(root, pull, files, ["src/**"])
+    return seen, str(raised.value)
+
+
+def test_the_first_refusal_is_kept_when_the_retry_also_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    fake_biome(tmp_path, monkeypatch)
+    root = reformat_repo(
+        tmp_path,
+        {"src/App.tsx": BASE_APP},
+        {"src/App.tsx": FORMATTED_APP, "src/Note.tsx": "export const N = 1;\n"},
+    )
+    seen, text = retried(root, Pull(git(root, "rev-parse", "HEAD")))
+    assert len(seen) == 2 and seen[1] == seen[0] - 1 and text == "refusal 1"
+
+
+def test_a_missing_base_keeps_every_file_and_starts_no_formatter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    seen, text = retried(root, Pull(git(root, "rev-parse", "HEAD"), "no-such-branch"))
+    assert len(seen) == 1 and text == "refusal 1" and formatter_runs(calls) == 0
