@@ -1,11 +1,13 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import cast
 
 import pytest
+import regression_dart_tree
 import regression_red
 import regression_reports
 from conftest import commit, git
@@ -47,6 +49,17 @@ LOADER = [
     },
     {"type": "done", "success": False},
 ]
+PASSED = "".join(
+    json.dumps(event) + "\n"
+    for event in (
+        {"type": "testStart", "test": {"id": 2, "name": "a", "line": 3}},
+        {"type": "testDone", "testID": 2, "result": "success", "hidden": False},
+    )
+)
+
+
+def _gen(rel: str) -> str:
+    return f"part of 'src.dart';\n// {rel}\n"
 
 
 def _project(
@@ -55,23 +68,45 @@ def _project(
     monkeypatch: pytest.MonkeyPatch,
     *,
     differ: bool,
-    pubspec: str = "name: app\ndev_dependencies:\n  build_runner: ^2.17.0\n",
     dart: str = "",
+    files: dict[str, str] | None = None,
+    fix: dict[str, str | None] | None = None,
+    outputs: tuple[str, ...] = (),
 ) -> tuple[Path, str, Path]:
-    write(root, ".gitignore", "**.g.dart\n**.freezed.dart\n.dart_tool/\n")
-    write(root, "app/pubspec.yaml", pubspec)
+    write(
+        root, ".gitignore", "**.g.dart\n**.freezed.dart\n**.mocks.dart\n.dart_tool/\n"
+    )
+    write(root, "app/pubspec.yaml", "name: app\n")
     write(root, "app/l10n.yaml", "output-localization-file: app_localizations.g.dart\n")
     write(root, "app/lib/l10n/app_en.arb", '{"hi": "Hi"}\n')
     write(root, "app/lib/model.dart", "part 'model.g.dart';\n")
     write(root, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 1;\n")
+    for rel, text in (files or {}).items():
+        write(root, rel, text)
     pre_fix = commit(root, "pre-fix")
-    if differ:
-        write(root, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 2;\n")
-        write(root, "app/lib/l10n/app_en.arb", '{"hi": "Hello"}\n')
+    changes: dict[str, str | None] = {
+        **(
+            {
+                "app/lib/cart.dart": "part 'cart.freezed.dart';\nint tax = 2;\n",
+                "app/lib/l10n/app_en.arb": '{"hi": "Hello"}\n',
+            }
+            if differ
+            else {}
+        ),
+        **(fix or {}),
+    }
+    for rel, text in changes.items():
+        if text is None:
+            (root / rel).unlink()
+        else:
+            write(root, rel, text)
+    if changes:
         commit(root, "fix")
     write(root, "app/.dart_tool/package_config.json", json.dumps(CONFIG))
     for rel in (*PARTS, *L10N, "app/.dart_tool/build/generated/app/lib/x.g.dart"):
-        write(root, rel, f"// {rel}\n")
+        write(root, rel, _gen(rel))
+    for rel in outputs:
+        write(root, rel, _gen(rel))
     tree = tmp_path / "tree"
     git(root, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     log = tmp_path / "tools.log"
@@ -108,7 +143,7 @@ def test_the_pre_fix_tree_copies_generated_dart_files_whose_source_matches(
     tree, _, log = _project(repository, tmp_path, monkeypatch, differ=False)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     for rel in (*PARTS, *L10N):
-        assert (tree / rel).read_text() == f"// {rel}\n"
+        assert (tree / rel).read_text() == _gen(rel)
     assert not (tree / "app/.dart_tool/build").exists()
     assert not log.exists()
 
@@ -129,7 +164,7 @@ def test_the_pre_fix_tree_makes_generated_dart_files_whose_source_differs(
         ),
         str(app),
     ]
-    assert (tree / "app/lib/model.g.dart").read_text() == "// app/lib/model.g.dart\n"
+    assert (tree / "app/lib/model.g.dart").read_text() == _gen("app/lib/model.g.dart")
     assert not any(
         (tree / rel).exists() for rel in ("app/lib/cart.freezed.dart", *L10N)
     )
@@ -172,16 +207,13 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     assert regression_red.prepare_deps(repository, stopped, GROUP, GATE, 1.0) == (
         "build_runner did not finish within 1 s"
     )
-    write(stopped, "app/pubspec.yaml", "name: app\n")
+    write(repository, "app/.dart_tool/package_config.json", '{"packages": []}\n')
     assert regression_red.prepare_deps(repository, stopped, GROUP, GATE, 60.0) == (
-        "`app/lib/cart.freezed.dart` needs build_runner, "
-        "and `app/pubspec.yaml` lists none"
+        "`app/.dart_tool/package_config.json` has no build_runner"
     )
 
 
-def test_a_dart_run_that_cannot_start_names_the_tool_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_dart_run_that_cannot_start_names_the_tool_error() -> None:
     graph = (
         'Flutter failed to read file at "/t/.dart_tool/package_graph.json". '
         "PathNotFoundException"
@@ -192,6 +224,11 @@ def test_a_dart_run_that_cannot_start_names_the_tool_error(
         "`test/a_test.dart::a` could not start on the pre-fix tree at "
         f"`deadbeef1234` (exit 1): {graph}"
     )
+
+
+def test_a_dart_load_error_event_is_refused_with_its_error_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     loader = "".join(json.dumps(event) + "\n" for event in LOADER)
     script = f"import sys; sys.stdout.write({loader!r}); sys.exit(1)"
 
@@ -209,14 +246,188 @@ def test_a_dart_run_that_cannot_start_names_the_tool_error(
         "`deadbeef1234` (exit 1): lib/a.dart:1:8: Error: Error when reading "
         "'lib/l10n/app_localizations.g.dart': No such file or directory"
     )
-    passing = [
-        {"type": "testStart", "test": {"id": 2, "name": "a", "line": 3}},
-        {"type": "testDone", "testID": 2, "result": "success", "hidden": False},
-    ]
-    passed = "".join(json.dumps(event) + "\n" for event in passing)
-    assert "passes on the code before the fix" in (
-        regression_reports.judge_outcome(
-            "dart", 0, passed, "test/a_test.dart", "a", "deadbeef1234"
-        )
-        or ""
+
+
+def test_a_dart_test_that_passes_is_refused_as_a_pass() -> None:
+    assert regression_reports.judge_outcome(
+        "dart", 0, PASSED, "test/a_test.dart", "a", "deadbeef1234"
+    ) == (
+        "`test/a_test.dart::a` passes on the code before the fix at "
+        "`deadbeef1234`; it does not reproduce the bug."
     )
+
+
+def _passing_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ran: list[object]
+) -> None:
+    script = f"import sys; sys.stdout.write({PASSED!r})"
+
+    def _run(*args: object, **_kw: object) -> tuple[list[str], dict[str, str], Path]:
+        ran.append(args)
+        return ([sys.executable, "-c", script], {}, tmp_path)
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+
+
+def _items(pre_fix: str) -> list[regression_red.Target]:
+    return [
+        regression_red.Target(
+            "app/test/a_test.dart", "a", "a", frozenset(), pre_fix, GROUP, GATE
+        )
+    ]
+
+
+def _filters(log: Path) -> list[str]:
+    return [
+        word
+        for line in log.read_text().splitlines()
+        if line.startswith("dart ")
+        for word in line.split()
+        if word.startswith("--build-filter=")
+    ]
+
+
+def test_an_output_that_may_hold_fixed_code_is_made_not_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "app/lib/model.dart": "import 'package:app/status.dart';\npart 'model.g.dart';\n",
+        "app/lib/status.dart": "int status = 1;\n",
+        "app/test/cart_test.dart": "import 'cart_test.mocks.dart';\n",
+    }
+    mocks = "app/test/cart_test.mocks.dart"
+    fix: dict[str, str | None] = {"app/lib/status.dart": "int status = 2;\n"}
+    tree, _, log = _project(
+        repository, tmp_path, monkeypatch, differ=False, files=files, fix=fix
+    )
+    write(repository, mocks, f"// {mocks}\n")
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _filters(log) == [
+        "--build-filter=lib/model.g.dart",
+        "--build-filter=test/cart_test.mocks.dart",
+    ]
+    assert (tree / "app/lib/cart.freezed.dart").read_text() == _gen(
+        "app/lib/cart.freezed.dart"
+    )
+    assert not (tree / "app/lib/model.g.dart").exists()
+    assert not (tree / mocks).exists()
+    git(repository, "worktree", "remove", "--force", str(tree))
+    log.unlink()
+    write(repository, "app/build.yaml", "targets: {}\n")
+    commit(repository, "builder options")
+    git(repository, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD~2")
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _filters(log) == [
+        "--build-filter=lib/cart.freezed.dart",
+        "--build-filter=lib/model.g.dart",
+        "--build-filter=test/cart_test.mocks.dart",
+    ]
+
+
+def test_a_pass_with_copied_outputs_does_not_blame_the_test(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=True)
+    git(repository, "worktree", "remove", "--force", str(tree))
+    ran: list[object] = []
+    _passing_run(monkeypatch, tmp_path, ran)
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
+        (
+            f"`app/test/a_test.dart::a` passes on the pre-fix tree at "
+            f"`{pre_fix[:12]}`, but that tree holds generated files copied from the "
+            "checkout while its Dart sources differ, so they may hold fixed code: "
+            "`app/lib/model.g.dart`"
+        )
+    ]
+    assert len(ran) == 1
+
+
+def test_a_tracked_output_that_build_runner_deletes_is_put_back(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = "app/test/kept.gr.dart"
+    tree, _, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=True,
+        files={kept: "// kept at the pre-fix commit\n"},
+        dart="rm -f test/kept.gr.dart",
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert (tree / kept).read_text() == "// kept at the pre-fix commit\n"
+
+
+def test_a_workspace_member_whose_build_runner_fails_could_not_start(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, pre_fix, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=True,
+        dart="echo 'Bad state: Failed to find package_config.json.'\nexit 255",
+    )
+    git(repository, "worktree", "remove", "--force", str(tree))
+    shutil.rmtree(repository / "app/.dart_tool")
+    write(repository, ".dart_tool/package_config.json", json.dumps(CONFIG))
+    ran: list[object] = []
+    _passing_run(monkeypatch, tmp_path, ran)
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
+        (
+            f"`app/test/a_test.dart::a` could not start on the pre-fix tree at "
+            f"`{pre_fix[:12]}`: build_runner failed (exit 255): "
+            "Bad state: Failed to find package_config.json."
+        )
+    ]
+    assert ran == []
+
+
+def test_a_part_that_only_the_tree_names_is_made(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix: dict[str, str | None] = {
+        "app/lib/old.dart": None,
+        "app/lib/new.dart": "part 'new.g.dart';\n",
+    }
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/lib/old.dart": "part 'old.g.dart';\n"},
+        fix=fix,
+        outputs=("app/lib/new.g.dart",),
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _filters(log) == ["--build-filter=lib/old.g.dart"]
+    assert not (tree / "app/lib/new.g.dart").exists()
+
+
+def test_the_dart_tree_counts_its_process_starts(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[str] = []
+    real_files = regression_dart_tree._git_files
+
+    def _files(checkout: Path, *args: str) -> list[str]:
+        runs.append("git")
+        return real_files(checkout, *args)
+
+    def _group(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        runs.append(Path(cmd[0]).name)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=False)
+    monkeypatch.setattr(regression_dart_tree, "_git_files", _files)
+    monkeypatch.setattr(regression_dart_tree, "run_in_group", _group)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert runs == ["git"] * 4
+    git(repository, "worktree", "remove", "--force", str(tree))
+    write(repository, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 2;\n")
+    write(repository, "app/lib/l10n/app_en.arb", '{"hi": "Hello"}\n')
+    commit(repository, "fix")
+    git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
+    runs.clear()
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert runs == ["git"] * 4 + ["flutter", "git", "dart"]
