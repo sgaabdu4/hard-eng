@@ -28,17 +28,17 @@ def images(root: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> list[Path
     return [folder / f"{name}-{width}.png" for width in widths]
 
 
-def replayed(root: Path, name: str) -> None:
+def replayed(root: Path, name: str, url: str = URL) -> None:
     found = images(root, name)
     for image in found:
         record = image.with_suffix(".json")
         data = json.loads(record.read_text())
         data.update(replay={"opening": "fresh"}, viewport_height=900)
         record.write_text(json.dumps(data))
-    browser_states.keep_replay(found, browser_states.Page(name, URL, STEPS))
+    browser_states.keep_replay(found, browser_states.Page(name, url, STEPS))
 
 
-def anchor(root: Path, base: str) -> None:
+def anchor(root: Path, base: str, url: str = URL) -> None:
     captures(root, "start", every(WHOLE))
     captures(root, "start-base", every(WHOLE), commit=base)
     for name in ("start", "start-base"):
@@ -48,7 +48,7 @@ def anchor(root: Path, base: str) -> None:
             data = json.loads(record.read_text())
             data["replay"] = {"opening": "plain-batch"}
             record.write_text(json.dumps(data))
-        browser_states.keep_replay(found, browser_states.Page(name, URL, []))
+        browser_states.keep_replay(found, browser_states.Page(name, url, []))
 
 
 def absent(

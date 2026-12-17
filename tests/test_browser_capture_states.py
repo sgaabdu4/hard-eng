@@ -94,6 +94,41 @@ def test_a_click_on_a_control_the_page_lacks_writes_an_absent_record(
     assert not list(folder.glob("bad-*"))
 
 
+def test_a_real_absent_record_opens_the_exit_and_marks_findings_new(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ui_regress
+    from test_local_ui_proof import clear_ci
+    from test_ui_regress import WHOLE, every, problem, screen
+    from test_ui_regress_absent import STEPS, anchor, base_of, images, replayed
+
+    clear_ci(monkeypatch)
+    page(tmp_path, "plain.html", "<p>Plain</p>")
+    url = f"{site}/plain.html"
+    root = screen(tmp_path / "repo", every(WHOLE), None)
+    base = base_of(root)
+    replayed(root, "after", url)
+    anchor(root, base, url)
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "after-base", "url": url, "steps": STEPS}]))
+
+    assert capture(browser, root, "--states", str(states)) == 1
+    for image in images(root, "after-base"):
+        record = image.with_suffix(".json")
+        data = json.loads(record.read_text())
+        assert data["absent"] == {"step": 0}
+        data.update(commit=base, dirty=False)
+        record.write_text(json.dumps(data))
+    assert problem(root) == ""
+    head = json.loads(images(root, "after")[0].with_suffix(".json").read_text())
+    head["findings"] = [{"rule": "text-size", "check": "Save"}]
+    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    assert found is not None and "does not exist at the base" in found
+
+
 @pytest.mark.parametrize(
     ("before", "after", "allowed"),
     [
