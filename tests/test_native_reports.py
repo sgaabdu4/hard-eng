@@ -357,3 +357,63 @@ def test_update_gives_a_shared_direct_fallow_gate_its_native_report(
     (gate,) = [gate for gate in shared if gate["name"] == "lint:boundaries"]
     assert gate.get("report") == BOUNDARIES["report"]
     assert gate["command"] == BOUNDARIES["command"]
+
+
+class Asked(dict[str, object]):
+    def __init__(self, gate: Gate) -> None:
+        super().__init__(gate)
+        self.asked: list[str] = []
+
+    def get(self, key: str, default: object = None) -> object:
+        self.asked.append(key)
+        return super().get(key, default)
+
+
+def named_gate(kind: str | None, role: str | None, command: list[str]) -> Gate:
+    gate: Gate = {"name": "gate", "command": command}
+    if kind:
+        gate["report"] = {"type": kind, "path": "report.json"}
+    if role:
+        gate["role"] = role
+    return gate
+
+
+@pytest.mark.parametrize(
+    ("kind", "role", "reads"),
+    [
+        ("fallow", "lint", True),
+        ("fallow", None, True),
+        ("dart-decimate", "boundaries", False),
+        ("dart-decimate", "lint", True),
+        ("dart-decimate", None, True),
+        ("freshness", "freshness", False),
+        (None, "boundaries", False),
+        (None, None, False),
+    ],
+)
+def test_a_gate_reads_coverage_from_its_report_and_asks_no_call_for_its_role(
+    kind: str | None, role: str | None, reads: bool
+) -> None:
+    """The stop hook counts every call, so the role comes by membership and subscript (#1332)."""
+    gate = Asked(named_gate(kind, role, []))
+    assert reads_coverage(gate) is reads
+    assert gate.asked == ["report"]
+
+
+@pytest.mark.parametrize(
+    ("role", "tool", "no_cache"),
+    [
+        ("freshness", "bun", True),
+        ("freshness", "uv", False),
+        ("lint", "bun", False),
+        (None, "bun", False),
+    ],
+)
+def test_the_freshness_run_of_bun_skips_the_cache_with_no_added_role_call(
+    runner: ModuleType, role: str | None, tool: str, no_cache: bool
+) -> None:
+    """A prepared gate asks for its role four times without the cache flag, and it asks no more with it (#1386)."""
+    gate = Asked(named_gate(None, role, [tool, "outdated"]))
+    command = runner.prepare_command({"path": ".", "checks": []}, gate, 5)
+    assert ("--no-cache" in command) is no_cache
+    assert gate.asked.count("role") <= 4
