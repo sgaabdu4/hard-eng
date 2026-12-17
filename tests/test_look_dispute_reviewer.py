@@ -23,3 +23,33 @@ def test_a_dispute_goes_to_a_reviewer_other_than_the_one_that_wrote_the_fail(
     assert not (tmp_path / "claude.log").exists()
     [held] = listed(stored(project, images), "disputes")
     assert cast(str, held["reviewer"]) == "codex"
+
+
+def test_no_clutter_fail_says_ask_the_owner() -> None:
+    from look_dispute import findings_lines
+
+    record: dict[str, object] = {
+        "rules": [
+            (
+                "No clutter: Fail — image-1.png: footer links [judgement] repeat the menu; "
+                "Fix: remove the footer links (kept: 5, removed: 1)"
+            )
+        ]
+    }
+    lines = findings_lines(record)
+    assert "  image-1.png: footer links [judgement] repeat the menu" in lines
+    assert lines[-1].endswith("ask the owner; do not remove it.")
+
+
+def test_other_fail_has_no_owner_line() -> None:
+    from look_dispute import findings_lines
+
+    record: dict[str, object] = {
+        "rules": [
+            (
+                "Hierarchy: Fail — image-1.png: two filled buttons [judgement] compete; "
+                "Fix: make one outlined"
+            )
+        ]
+    }
+    assert not any("ask the owner" in line for line in findings_lines(record))
