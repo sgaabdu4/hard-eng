@@ -309,6 +309,19 @@ def position_replay_recovery(
             or _replay_opening(capture) is not None
         ):
             continue
+        noted = _blocking_steps(capture)
+        if noted and not capture.get("steps") and not capture.get("pointer_held"):
+            again = (
+                " A record from before start-script hashes cannot prove it: capture both revisions again."
+                if "init-script" in noted
+                else ""
+            )
+            return (
+                f"The noted steps {', '.join(noted)} block position proof.{again} If the base has the same structural findings, "
+                f"measure both revisions the same way: a fresh session set to {capture.get('width')} × {capture.get('viewport_height')} px "
+                "before the open, one open of the URL with the same start scripts, no wait, reload or other step, then `browser measure`. "
+                "Otherwise, fix the screen and capture it again."
+            )
         steps = [
             *cast(list[str], capture.get("steps") or []),
             *cast(list[str], capture.get("navigation_steps") or []),
