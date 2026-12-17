@@ -678,19 +678,25 @@ def prepare_update(
 
 @contextmanager
 def candidate_worktree(
-    root: Path, revision: str, claim: bool = False, hooks: bool = True
+    root: Path,
+    revision: str,
+    claim: bool = False,
+    hooks: bool = True,
+    env: dict[str, str] | None = None,
 ) -> Generator[Path]:
-    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner, and without `hooks` no post-checkout hook prepares it. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
+    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner, and without `hooks` no post-checkout hook prepares it; `env` is the Git environment of every command here. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
     import tempfile
+    from functools import partial
 
     from tidy_guards import stop_inside
 
     owner = f"hard-eng-update {os.getpid()}"
     off = [] if hooks else ["-c", "core.hooksPath=/dev/null"]
+    run = partial(subprocess.run, cwd=root, env=env)
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
         candidate = Path(temporary) / "candidate"
         try:
-            subprocess.run(
+            run(
                 [
                     "git",
                     *off,
@@ -701,12 +707,11 @@ def candidate_worktree(
                     str(candidate),
                     revision,
                 ],
-                cwd=root,
                 check=True,
                 timeout=120,
             )
             if claim:
-                subprocess.run(
+                run(
                     [
                         "git",
                         "worktree",
@@ -715,7 +720,6 @@ def candidate_worktree(
                         owner,
                         str(candidate),
                     ],
-                    cwd=root,
                     check=True,
                 )
             yield candidate
@@ -723,14 +727,9 @@ def candidate_worktree(
             if candidate.exists():
                 stop_inside(candidate)
                 if claim:
-                    subprocess.run(
-                        ["git", "worktree", "unlock", str(candidate)],
-                        cwd=root,
-                        check=False,
-                    )
-                subprocess.run(
+                    run(["git", "worktree", "unlock", str(candidate)], check=False)
+                run(
                     ["git", "worktree", "remove", "--force", str(candidate)],
-                    cwd=root,
                     check=False,
                     timeout=120,
                 )
