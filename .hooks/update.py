@@ -22,6 +22,7 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
+from plan_limits import plan_limit
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
 from release_history import (
@@ -32,7 +33,7 @@ from release_history import (
     recorded_revisions,
 )
 from submodules import update_submodules
-from update_gates import BYTE_PLAN, formatter_pin_changed, plan_limit, validate_gates
+from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
