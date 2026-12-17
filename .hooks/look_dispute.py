@@ -12,7 +12,17 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
-from decision_lines import DECISION_ROUTE, exact_route, folded, quoted_names, read_line
+from decision_lines import (
+    DECISION_ROUTE,
+    Decision,
+    answered_names,
+    exact_route,
+    folded,
+    quoted_names,
+    read_line,
+    reused,
+    scan_decisions,
+)
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
@@ -491,11 +501,33 @@ class Owner(NamedTuple):
     place: str
     names: frozenset[str]
     routes: list[str]
-    dated: bool
+    proven: bool
 
 
-def owners(decisions: list[tuple[str, str]]) -> list[Owner]:
-    """Each cited Decision line as its place, the exact names and routes of its choice, and whether its approval part holds a real date."""
+def branch_decisions(root: Path) -> list[tuple[str, Decision]]:
+    """Each Decision line of the plans that this branch changes, at HEAD, as its place and its parts."""
+    from plans import default_branch_point
+
+    point = default_branch_point(root) or "HEAD"
+    changed = git_text(root, "diff", "--name-only", point, "HEAD", "--").splitlines()
+    found: list[tuple[str, Decision]] = []
+    for name in changed:
+        if not is_plan_path(Path(name)):
+            continue
+        shown = subprocess.run(
+            ["git", "show", f"HEAD:{name}"], cwd=root, capture_output=True, check=False
+        )
+        text = shown.stdout.decode("utf-8", errors="replace")
+        found += [
+            (f"{name}:{number}", decision)
+            for number, _, decision in scan_decisions(text)
+            if decision
+        ]
+    return found
+
+
+def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
+    """Each cited Decision line as its place, the exact names and routes of its choice, and whether it can answer: a real date, quoted owner words that name each name of its choice, and an answer that no other line in `gone` (see `decision_lines.reused`) shares."""
     found: list[Owner] = []
     for place, line in decisions:
         if decision := read_line(line):
@@ -504,7 +536,7 @@ def owners(decisions: list[tuple[str, str]]) -> list[Owner]:
                     place,
                     quoted_names(decision.choice),
                     DECISION_ROUTE.findall(decision.choice),
-                    decision.dated,
+                    bool(answered_names(decision)) and place not in gone,
                 )
             )
     return found
@@ -536,12 +568,12 @@ def pair_named(key: str, names: frozenset[str]) -> bool:
 
 
 def placed_by(owned: list[Owner], route: str, shown: Item) -> str | None:
-    """The place of the first Decision line that holds a real date, names the element (or, for a gap, the measured pair) exactly, and names the route of the image exactly; None when no line does."""
+    """The place of the first Decision line that can answer (see `owners`), names the element (or, for a gap, the measured pair) exactly, and names the route of the image exactly; None when no line does."""
     key = folded(shown.element)
     for owner in owned:
         if (
             route
-            and owner.dated
+            and owner.proven
             and (
                 key in owner.names
                 or (shown.kind == "gap" and pair_named(key, owner.names))
@@ -560,7 +592,7 @@ def by_decision(
     item: str,
     passed: list[tuple[Path, str]],
 ) -> tuple[str, list[str]]:
-    """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons and the covered items; an item that no decision covers stays. A judgement item goes against any cited decision when the named item is a judgement item. An item of a placement kind (far, align, gap) goes only against a decision with a real date that names its element and the exact route of its image. The named item must be covered."""
+    """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons and the covered items; an item that no decision covers stays. A judgement item goes against a cited decision that can answer (see `owners`) and names its element exactly, when the named item is a judgement item. An item of a placement kind (far, align, gap) also needs the exact route of its image. The named item must be covered."""
     from look_answer import reviewer_measured_names
     from ui_measure import MEASURED_KINDS
 
@@ -579,8 +611,13 @@ def by_decision(
             "with its measured fact or the markup"
         )
     placement = named.kind in PLACEMENT_KINDS
-    places = ", ".join(place for place, _ in decisions)
-    owned = owners(decisions)
+    given = [
+        (entry.partition(" ")[0], decision)
+        for entry in cast(list[str], record.get("decisions", []))
+        if (decision := read_line(entry.partition(" ")[2]))
+    ]
+    every = dict(branch_decisions(root)) | dict(given)
+    owned = owners(decisions, reused(list(every.items())))
     frames = list(
         dict.fromkeys(
             part.frame
@@ -597,12 +634,18 @@ def by_decision(
             if owner := placed_by(owned, routes.get(part.frame, ""), part):
                 reasons[each] = f"answered by owner decision {owner}"
         elif part.kind not in MEASURED_KINDS and not placement:
-            reasons[each] = f"against decision {places}"
+            key = folded(part.element)
+            if owner := next(
+                (o.place for o in owned if o.proven and key in o.names), None
+            ):
+                reasons[each] = f"against decision {owner}"
     if item not in reasons:
         raise problem(
-            f"no cited Decision line names the route and the element of {named.text} "
-            "and holds a date: a placement item needs a Decision line that "
-            "names the route and the element in backticks or quotes, with the owner's words and a date"
+            f"no cited Decision line answers {named.text}: a line answers when it "
+            "names the route and the element in backticks or quotes (the route only "
+            "for a placement item), holds a date, and quotes owner words that name "
+            "them and that no other Decision line of the branch quotes; ask the "
+            "owner and quote the answer"
         )
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),
