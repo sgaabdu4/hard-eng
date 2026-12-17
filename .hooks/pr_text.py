@@ -569,6 +569,41 @@ def load_pr_policy(root: Path, *, guarded: bool) -> ShippingPolicy | None:
     return load_policy(root, required=False)
 
 
+def _local_form_problems(
+    root: Path,
+    body: str,
+    files: list[dict[str, JsonValue]],
+    paths: list[str],
+    reading: tuple[str, tuple[str, ...], dict[str, str] | None, bool],
+    pictures: Path | None,
+) -> list[str]:
+    from plans import held_text
+
+    ref, before, env, guarded = reading
+
+    def form(listed: list[dict[str, JsonValue]]) -> list[str]:
+        return _ui_form_problems(
+            listed,
+            body,
+            paths,
+            lambda plan: (root / plan).read_text(),
+            gitlab=_local_gitlab_context(root),
+            pictures=pictures,
+            read_before=lambda old_name: [
+                held_text(root, reference, old_name, env=env) for reference in before
+            ],
+            root=root,
+        )
+
+    found = form(files)
+    if found and not guarded:
+        from local_ui_proof import without_format_only
+
+        kept = without_format_only(root, ref, None, files, paths)
+        found = form(kept) if len(kept) < len(files) else found
+    return found
+
+
 def local_body_problems(
     root: Path,
     body: str,
@@ -601,7 +636,7 @@ def local_body_problems(
     if base_error is not None:
         problems.append(base_error)
     if policy is not None and policy["ui_paths"] and base_error is None and not release:
-        from plans import default_branch_point, held_text, release_references
+        from plans import default_branch_point, release_references
 
         fork = base and _git_out(root, "merge-base", "HEAD", base, env=read_env)
         protected = (policy["base"], read_env) if read_env is not None else None
@@ -627,31 +662,12 @@ def local_body_problems(
         except ValueError as error:
             problems.append(str(error))
         else:
-            before_refs = tuple(dict.fromkeys(r for r in (ref, point) if r))
-            _attach_local_patches(root, ref, files, policy["ui_paths"], env)
-
-            def form(listed: list[dict[str, JsonValue]]) -> list[str]:
-                return _ui_form_problems(
-                    listed,
-                    body,
-                    policy["ui_paths"],
-                    lambda plan: (root / plan).read_text(),
-                    gitlab=_local_gitlab_context(root),
-                    pictures=pictures,
-                    read_before=lambda old_name: [
-                        held_text(root, reference, old_name, env=env)
-                        for reference in before_refs
-                    ],
-                    root=root,
-                )
-
-            found = form(files)
-            if found and not guarded:
-                from local_ui_proof import without_format_only
-
-                kept = without_format_only(root, ref, None, files, policy["ui_paths"])
-                found = form(kept) if len(kept) < len(files) else found
-            problems.extend(found)
+            paths = policy["ui_paths"]
+            _attach_local_patches(root, ref, files, paths, env)
+            before = tuple(dict.fromkeys(r for r in (ref, point) if r))
+            problems += _local_form_problems(
+                root, body, files, paths, (ref, before, env, guarded), pictures
+            )
     return problems
 
 
