@@ -215,3 +215,53 @@ def person_words(data: bytes) -> str:
         elif entry.get("type") == "attachment":
             found.append(_queued_text(entry))
     return folded(" ".join(found))
+
+
+def asked_answers(data: bytes) -> list[tuple[str, str]]:
+    """Each question of a question dialog (Claude Code's AskUserQuestion) with the folded text of its result, which holds the answer that the person chose or typed; an option that the agent offered and the person did not choose is not in the result."""
+    questions: dict[str, list[str]] = {}
+    results: list[tuple[str, str]] = []
+    for raw in data.splitlines():
+        if b"AskUserQuestion" not in raw and b"tool_result" not in raw:
+            continue
+        try:
+            entry = json.loads(raw.decode(errors="replace"))
+        except ValueError:
+            continue
+        message = entry.get("message") if isinstance(entry, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if (
+                block.get("type") == "tool_use"
+                and block.get("name") == "AskUserQuestion"
+            ):
+                given = block.get("input")
+                listed = given.get("questions") if isinstance(given, dict) else None
+                questions[str(block.get("id"))] = [
+                    folded(str(item.get("question", "")))
+                    for item in (listed if isinstance(listed, list) else [])
+                    if isinstance(item, dict)
+                ]
+            elif block.get("type") == "tool_result" and entry.get("type") == "user":
+                body = block.get("content")
+                text = (
+                    body
+                    if isinstance(body, str)
+                    else " ".join(
+                        str(part.get("text", ""))
+                        for part in (body if isinstance(body, list) else [])
+                        if isinstance(part, dict)
+                    )
+                )
+                results.append((str(block.get("tool_use_id")), folded(text)))
+    return [
+        (asked, text) for tool, text in results for asked in questions.get(tool, [])
+    ]
+
+
+def asked_in(payload: JsonObject) -> list[tuple[str, str]] | None:
+    """The question dialog answers of the transcript that the hook names, or None when it names none that can be read."""
+    data = transcript(payload)
+    return None if data is None else asked_answers(data)

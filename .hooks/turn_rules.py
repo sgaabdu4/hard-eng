@@ -437,18 +437,22 @@ def plan_problems(
     names: list[str],
     person: Callable[[], str | None],
     cited: Callable[[str], str | None],
+    asked: Callable[[], list[tuple[str, str]] | None],
 ) -> list[str]:
-    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words."""
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`)."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
     from plans import is_plan_path
 
     skips = PATTERNS["user_skip"]
     added: list[tuple[str, str]] = []
+    decided: list[tuple[str, str]] = []
     for name in names:
         path = root / name
         if not is_plan_path(Path(name)) or not path.is_file():
             continue
         text = path.read_text(errors="replace")
+        if "Decision:" in text:
+            decided.append((name, text))
         if not skips.search(text):
             continue
         blob = f"{base}:{name}"
@@ -466,9 +470,9 @@ def plan_problems(
             for line in text.splitlines()
             if skips.search(line) and line not in before
         ]
-    if not added or (words := person()) is None:
+    if not (added or decided) or (words := person()) is None:
         return []
-    problems: list[str] = []
+    problems = decision_problems(root, base, decided, words, asked)
     for name, line in added:
         quotes = [
             " ".join((a or b).split()).lower() for a, b in PERSON_QUOTE.findall(line)
@@ -491,4 +495,53 @@ def plan_problems(
             )
             + skip_cases(skip_kind(line))
         )
+    return problems
+
+
+def decision_problems(
+    root: Path,
+    base: str,
+    plans: list[tuple[str, str]],
+    words: str,
+    asked: Callable[[], list[tuple[str, str]] | None],
+) -> list[str]:
+    """Each Decision line of these plans, not in the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the question of a question dialog and an answer in its result. A line with no quoted owner words is left as it is."""
+    from decision_lines import normal, owner_quotes, scan_decisions
+
+    spoken = f" {normal(words)} "
+    pairs: list[tuple[str, str]] | None = None
+    problems: list[str] = []
+    for name, text in plans:
+        shown = subprocess.run(
+            ["git", "show", f"{base}:{name}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        before = {line.strip() for line in shown.stdout.splitlines()}
+        for number, line, decision in scan_decisions(text):
+            if decision is None or line in before:
+                continue
+            answers, questions = owner_quotes(decision.approval)
+            if not answers:
+                continue
+            if questions:
+                pairs = (asked() or []) if pairs is None else pairs
+                found = any(
+                    all(q in normal(question) for q in questions)
+                    and all(f" {a} " in f" {normal(result)} " for a in answers)
+                    for question, result in pairs
+                )
+            else:
+                found = all(f" {a} " in spoken for a in answers)
+            if not found:
+                problems.append(
+                    f"{name}:{number}: the Decision line `{line[:80]}` quotes words "
+                    "that the person did not give in this session, so the owner's words "
+                    "are not found. Ask the owner and quote the answer, or quote the "
+                    'question of a question dialog (`asked "<question>"`) and the '
+                    "answer that it returned."
+                )
     return problems
