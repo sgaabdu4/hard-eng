@@ -890,7 +890,7 @@ def test_a_changed_screen_with_old_findings_stays_in_the_drift_check(
 
     monkeypatch.setattr(ui_drift, "drift_problem", drift)
     head = git(root, "rev-parse", "HEAD")
-    old, same = look_skipped.old_findings(root, head, base, images, digests)
+    old, same, _ = look_skipped.old_findings(root, head, base, images, digests)
     assert look_skipped.measured_fails(root, head, digests, old, same) == set(digests)
     assert set(digests) <= seen
 
