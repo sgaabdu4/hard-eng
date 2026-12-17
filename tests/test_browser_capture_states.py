@@ -1,6 +1,7 @@
 """`browser capture --states` takes each listed state after its steps, `--again` retakes one from its record, and capture exits 1 on findings."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -839,3 +840,47 @@ def test_each_tool_step_runs_in_its_own_process_group(
     browser.require(browser.run_tool(str(tool), folder, "s", "open", "x"))
     process, group = seen.read_text().split()
     assert process == group
+
+
+TOOL_PAGE = (
+    "<form toolname=find_item tooldescription='Find one item'>"
+    "<input name=item><button>Find</button></form>"
+    "<script>navigator.modelContext?.registerTool?.({name:'count_items',"
+    "description:'Count the items',inputSchema:{type:'object',properties:{}},"
+    "execute:()=>({content:[{type:'text',text:'0'}]})})</script>"
+)
+
+
+def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
+    run = [tool, "--session", session()]
+    try:
+        opened = subprocess.run(
+            [*run, "open", url], capture_output=True, text=True, check=True, env=env
+        )
+        shown = subprocess.run(
+            [*run, "eval", "1"], capture_output=True, text=True, check=True, env=env
+        )
+    finally:
+        subprocess.run([*run, "close"], capture_output=True, check=False, env=env)
+    return opened.stdout, shown.stdout
+
+
+def test_a_page_with_a_webmcp_tool_still_gives_capture_plain_eval_output(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page(tmp_path, "tools.html", TOOL_PAGE)
+    url = f"{site}/tools.html"
+    tool = browser.ensure_tool()
+    space = browser.checkout_space(browser.output_folder(tmp_path))
+    bare = {
+        key: value for key, value in space.items() if key != "AGENT_BROWSER_NO_WEBMCP"
+    }
+
+    assert "WebMCP" in "".join(raw_eval(tool, bare, url))
+    assert json.loads(raw_eval(tool, space, url)[1]) == 1
+    browser.browser_command(
+        tmp_path, ["capture", url, "--session", session(), "--name", "tools"]
+    )
+    folder = tmp_path / ".hard-eng/browser"
+    for width in (390, 768, 1280):
+        assert json.loads((folder / f"tools-{width}.json").read_text())["sha256"]
