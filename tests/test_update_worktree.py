@@ -83,3 +83,23 @@ def test_a_current_update_with_edits_in_its_checkout_keeps_the_ready_notice(
     assert git(parked, "rev-parse", "HEAD") == tip
     assert marker.read_text() == previous + "\n"
     assert edit.read_text() == "Work in progress.\n"
+
+
+def test_an_unfinished_update_checkout_with_edits_still_asks_to_save_them(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = feature
+    parked = target.parent / "parked"
+    git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
+    (parked / "fix.txt").write_text("fix\n")
+    commit(parked, "fix the update")
+    newer_release(source, monkeypatch, "first update")
+    edit = parked / "notes.txt"
+    edit.write_text("Work in progress.\n")
+
+    assert update_runner.apply_update(target) == 0
+
+    result = (target / update_runner.RESULT_FILE).read_text()
+    assert "stash push --include-untracked" in result
+    assert "ready on" not in result
+    assert edit.read_text() == "Work in progress.\n"

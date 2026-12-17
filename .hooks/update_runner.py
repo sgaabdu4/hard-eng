@@ -751,8 +751,6 @@ def existing_update(
     )
     from update_pr import generated_update, local_update_commits, unrecorded_update
 
-    if worktree is not None and update_worktree_dirty(worktree):
-        raise save_worktree_edits(worktree)
     commits = local_update_commits(root, tip)
     generated = generated_update(commits)
     unfinished = not generated and not landed(root, tip, UPDATE_REF)
@@ -760,6 +758,8 @@ def existing_update(
         ready = ready_message(revision_at(root, UPDATE_REF) or "")
         first, sep, tail = last_result(root).partition("\n")
         return ready + sep + tail if sep and ready in first else ready
+    if worktree is not None and update_worktree_dirty(worktree):
+        raise save_worktree_edits(worktree)
     if unavailable is not None:
         raise unavailable
     if unfinished or (
