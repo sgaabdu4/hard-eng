@@ -9,7 +9,7 @@ import ui_regress
 from conftest import git
 from test_local_ui_proof import clear_ci
 from test_ui_quality import WIDTHS
-from test_ui_regress import WHOLE, every, problem, screen
+from test_ui_regress import WHOLE, captures, every, problem, screen
 
 URL = "http://127.0.0.1:9/account"
 STEPS = [["click", "#new"], ["wait", "#step"]]
@@ -19,6 +19,7 @@ FIELDS: dict[str, dict[str, object]] = {
     "scripts": {"start_scripts": ["0" * 64]},
     "dirty": {"dirty": True},
 }
+DIGEST = "d" * 64
 
 
 def images(root: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> list[Path]:
@@ -32,9 +33,22 @@ def replayed(root: Path, name: str) -> None:
     for image in found:
         record = image.with_suffix(".json")
         data = json.loads(record.read_text())
-        data["replay"] = {"opening": "fresh"}
+        data.update(replay={"opening": "fresh"}, viewport_height=900)
         record.write_text(json.dumps(data))
     browser_states.keep_replay(found, browser_states.Page(name, URL, STEPS))
+
+
+def anchor(root: Path, base: str) -> None:
+    captures(root, "start", every(WHOLE))
+    captures(root, "start-base", every(WHOLE), commit=base)
+    for name in ("start", "start-base"):
+        found = images(root, name)
+        for image in found:
+            record = image.with_suffix(".json")
+            data = json.loads(record.read_text())
+            data["replay"] = {"opening": "plain-batch"}
+            record.write_text(json.dumps(data))
+        browser_states.keep_replay(found, browser_states.Page(name, URL, []))
 
 
 def absent(
@@ -46,11 +60,12 @@ def absent(
     url: str = URL,
     step: int = 0,
     fields: dict[str, object] | None = None,
+    opening: str = "fresh",
 ) -> None:
     found = images(root, "after-base", widths)
     for image in found:
         written = browser_states.absent_record(
-            root, image, int(image.stem.rpartition("-")[2]), step, "fresh"
+            root, image, int(image.stem.rpartition("-")[2]), step, opening
         )
         record = written.with_suffix(".json")
         data = json.loads(record.read_text())
@@ -84,14 +99,40 @@ def test_a_state_absent_at_the_base_passes_the_push_check(
     clear_ci(monkeypatch)
     root = screen(tmp_path, every(WHOLE), None)
     replayed(root, "after")
+    anchor(root, base_of(root))
     assert REFUSED in problem(root)
     absent(root, base_of(root))
     assert problem(root) == ""
 
 
+def test_an_absent_record_without_a_matched_start_capture_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after")
+    absent(root, base_of(root))
+    found = problem(root)
+    assert REFUSED in found
+    assert (
+        f"the route group has no capture of its start route at {WIDTHS[0]} px "
+        "that matches a base capture" in found
+    )
+
+
 @pytest.mark.parametrize(
     "change",
-    ["steps", "route", "width", "height", "scripts", "commit", "dirty", "wait step"],
+    [
+        "steps",
+        "route",
+        "width",
+        "height",
+        "scripts",
+        "commit",
+        "dirty",
+        "wait step",
+        "reused",
+    ],
 )
 def test_an_absent_record_that_differs_does_not_open_the_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
@@ -100,6 +141,7 @@ def test_an_absent_record_that_differs_does_not_open_the_exit(
     root = screen(tmp_path, every(WHOLE), None)
     replayed(root, "after")
     base = base_of(root)
+    anchor(root, base)
     match change:
         case "steps":
             absent(root, base, steps=[["click", "#other"], ["wait", "#step"]])
@@ -111,6 +153,8 @@ def test_an_absent_record_that_differs_does_not_open_the_exit(
             absent(root, base, step=1)
         case "commit":
             absent(root, git(root, "rev-parse", "HEAD").strip())
+        case "reused":
+            absent(root, base, opening="")
         case _:
             absent(root, base, fields=FIELDS[change])
     assert REFUSED in problem(root)
@@ -122,7 +166,7 @@ def test_the_refusal_names_the_absent_record_exit(
     clear_ci(monkeypatch)
     root = screen(tmp_path, every(WHOLE), None)
     found = problem(root)
-    assert "run the same states file at the base" in found
+    assert "an entry named after-base" in found
     assert (
         "first update Hard Eng on the base branch, then rebase this branch on it, "
         "then take the base capture" in found
@@ -152,7 +196,7 @@ def test_every_finding_in_a_state_absent_at_the_base_is_new(
         (["a"], ["b"], False),
         (["a"], ["a"], True),
         (None, None, True),
-        (None, ["a"], True),
+        (None, ["a"], False),
         (["a"], None, True),
     ],
 )
@@ -176,7 +220,14 @@ def test_a_matched_base_reads_no_absent_record(
         return real(evidence)
 
     monkeypatch.setattr(ui_regress, "absent_records", spy)
-    assert problem(screen(tmp_path / "matched", every(WHOLE), every(WHOLE))) == ""
+    matched = screen(tmp_path / "matched", every(WHOLE), every(WHOLE))
+    stray = images(matched, "stray-base")[0]
+    browser_states.absent_record(matched, stray, WIDTHS[0], 0, "fresh")
+    assert problem(matched) == ""
+    head = json.loads(images(matched, "after")[0].with_suffix(".json").read_text())
+    head["findings"] = [{"rule": "text-size", "check": "Save"}]
+    finder = ui_regress.old_finder(matched, matched, lambda: base_of(matched))
+    assert finder(head) == "fix the screen and capture it again"
     assert reads == []
     refused = screen(tmp_path / "refused", every(WHOLE), None)
     replayed(refused, "after")
@@ -198,3 +249,59 @@ def test_plain_records_compare_no_click_digest(monkeypatch: pytest.MonkeyPatch) 
     assert calls == []
     assert not ui_regress.retain_comparison_screen(measured(["a"]), measured(["b"]))
     assert calls == ["compared"]
+
+
+def test_a_base_run_keeps_the_head_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after")
+    head = images(root, "after")
+    kept = [
+        (image.read_bytes(), image.with_suffix(".json").read_text()) for image in head
+    ]
+    absent(root, base_of(root))
+    assert [
+        (image.read_bytes(), image.with_suffix(".json").read_text()) for image in head
+    ] == kept
+
+
+def test_a_hashed_step_list_gets_no_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    base = base_of(root)
+    anchor(root, base)
+    hashed = {"steps_hash": DIGEST, "opening": "fresh"}
+    for name in ("after", "after-base"):
+        if name == "after-base":
+            absent(root, base)
+        for image in images(root, name):
+            record = image.with_suffix(".json")
+            data = json.loads(record.read_text())
+            data.update(replay=hashed, viewport_height=900)
+            record.write_text(json.dumps(data))
+    found = problem(root)
+    assert REFUSED in found
+    assert "keeps only the hash of its steps" in found
+
+
+def test_an_old_base_record_without_a_digest_gets_the_update_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    captures(root, "after-base", every(WHOLE), commit=base_of(root), steps=["click"])
+    for image in images(root, "after"):
+        record = image.with_suffix(".json")
+        data = json.loads(record.read_text())
+        data.update(steps=["click"], step_targets=[DIGEST])
+        record.write_text(json.dumps(data))
+    found = problem(root)
+    assert "keeps no digest of its step targets, as an older Hard Eng took it" in found
+    assert (
+        "Update the base branch to this release, rebase onto it, "
+        "and take the base capture again" in found
+    )

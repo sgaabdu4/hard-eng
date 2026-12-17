@@ -95,6 +95,42 @@ def test_a_click_on_a_control_the_page_lacks_writes_an_absent_record(
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [
+        (("http://h/a", False), ("http://h/a", False), True),
+        (("http://h/b", False), ("http://h/a", False), False),
+        (("http://h/a", True), ("http://h/a", False), False),
+        (("http://h/a", False), ("http://h/a", True), False),
+        (("http://h/a", False), ("http://h/sign-in", False), False),
+        (("http://h/a?next=1", False), ("http://h/a?next=1", False), False),
+    ],
+)
+def test_an_absent_record_needs_the_asked_route_and_a_settled_page(
+    before: tuple[str, bool], after: tuple[str, bool], allowed: bool
+) -> None:
+    from browser_states import absent_allowed
+
+    assert absent_allowed("http://h/a", before, after) is allowed
+
+
+def test_the_page_line_names_absent_and_taken_widths(tmp_path: Path) -> None:
+    from browser_states import absent_record, page_line
+    from ui_measure import write_record
+
+    folder = tmp_path / ".hard-eng/browser"
+    folder.mkdir(parents=True)
+    images = [folder / f"p-{width}.png" for width in (390, 768, 1280)]
+    absent_record(tmp_path, images[0], 390, 0, "fresh")
+    for image, findings in zip(images[1:], ([{"rule": "text-size"}], []), strict=True):
+        image.write_bytes(image.name.encode())
+        write_record(tmp_path, image, int(image.stem[2:]), findings, "/a")
+    line, found = page_line("p", images)
+    assert found
+    assert line.startswith("browser: p at /a: 768 px text-size x1; ")
+    assert "click step 1 finds no element at 390 px" in line
+
+
+@pytest.mark.parametrize(
     ("entry", "reason"),
     [
         ({"name": "form", "steps": [["fill", "#q", "typed"]]}, "click or wait"),

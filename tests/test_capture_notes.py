@@ -82,7 +82,7 @@ def test_a_capture_record_holds_the_steps_taken_on_the_page(
     folder = tmp_path / ".hard-eng/browser"
     record = json.loads((folder / "menu-1280.json").read_text())
     assert record["steps"] == ["click", "check"]
-    assert [len(target) for target in record["step_targets"]] == [64, 0]
+    assert [len(target) for target in record["step_targets"]] == [64, 64]
     assert browser.browser_command(
         tmp_path,
         ["capture", f"{site}/menu.html", "--session", name, "--name", "fresh"],
@@ -102,8 +102,8 @@ def test_a_measured_record_keeps_a_digest_of_each_click_target(tmp_path: Path) -
         browser_notes.record_action(tmp_path, ["--session", "s", *step])
     noted = browser_notes.noted_steps(tmp_path, "s", 0)
     assert noted["steps"] == ["click", "check", "find click", "click"]
-    first, empty, found, other = noted["step_targets"]
-    assert empty == "" and len(first) == 64 and len({first, found, other}) == 3
+    targets = noted["step_targets"]
+    assert {len(target) for target in targets} == {64} and len(set(targets)) == 4
     assert "#a" not in browser_notes.actions_file(tmp_path, "s").read_text()
     assert [verb for _, verb in browser_notes.session_actions(tmp_path, "s")] == [
         "click",
@@ -111,6 +111,33 @@ def test_a_measured_record_keeps_a_digest_of_each_click_target(tmp_path: Path) -
         "find click",
         "click",
     ]
+
+
+def test_each_input_verb_keeps_a_digest_of_its_target_only(tmp_path: Path) -> None:
+    import browser_notes
+
+    for step in (
+        ["fill", "#email", "typed-one"],
+        ["fill", "#email", "typed-two"],
+        ["fill", "#name", "typed-one"],
+        ["select", "#size", "large"],
+        ["press", "Enter"],
+        ["drag", "#from", "#to"],
+        ["find", "label", "Email", "fill", "typed-one"],
+        ["find", "label", "Email", "fill", "typed-two"],
+        ["keyboard", "type", "typed-one"],
+        ["mouse", "down"],
+    ):
+        browser_notes.record_action(tmp_path, ["--session", "s", *step])
+    noted = browser_notes.noted_steps(tmp_path, "s", 0)
+    email, again, name, size, enter, drag, found, found_again, typed, mouse = noted[
+        "step_targets"
+    ]
+    assert email == again and found == found_again
+    assert len({email, name, size, enter, drag, found}) == 6
+    assert all(len(target) == 64 for target in (email, name, size, enter, drag, found))
+    assert typed == mouse == ""
+    assert "typed" not in browser_notes.actions_file(tmp_path, "s").read_text()
 
 
 def test_the_prompt_names_the_steps_that_led_to_a_changed_image(
