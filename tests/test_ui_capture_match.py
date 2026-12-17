@@ -323,6 +323,16 @@ def test_a_route_token_that_ends_in_a_semicolon_is_read_without_it(
         ("/products;view=grid", ["/products;view=grid"], ""),
         ("/a, rendered by `/src/A.tsx` and `/src/B.tsx`", ["/a"], ""),
         ("/a, rendered by A. /b, rendered by B", [], "/b"),
+        ("/pricing, rendered by `A.tsx`, /", [], "/"),
+        ("/pricing, rendered by `A.tsx`, /, rendered by `Home.tsx`", [], "/"),
+        ("/settings/billing, rendered by `B.tsx`, /settings", [], "/settings"),
+        ("/a, rendered by `A.tsx` at /", [], "/"),
+        ("/a, rendered by `A.tsx` on /a", ["/a"], ""),
+        (
+            "/work/a and /work/b, rendered by `A.tsx` for each /work list",
+            ["/work/a", "/work/b"],
+            "",
+        ),
     ],
 )
 def test_no_route_after_rendered_by_is_dropped_in_silence(

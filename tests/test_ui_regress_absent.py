@@ -20,6 +20,7 @@ FIELDS: dict[str, dict[str, object]] = {
     "dirty": {"dirty": True},
 }
 DIGEST = "d" * 64
+HIDDEN = "keeps no URL, or only the hash of its steps"
 
 
 def images(root: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> list[Path]:
@@ -267,25 +268,55 @@ def test_a_base_run_keeps_the_head_records(
     ] == kept
 
 
+def hidden_replay(tmp_path: Path, replay: dict[str, object]) -> str:
+    root = screen(tmp_path, every(WHOLE), None)
+    base = base_of(root)
+    anchor(root, base)
+    absent(root, base)
+    for name in ("after", "after-base"):
+        for image in images(root, name):
+            record = image.with_suffix(".json")
+            data = json.loads(record.read_text())
+            data.update(replay=replay, viewport_height=900)
+            record.write_text(json.dumps(data))
+    return problem(root)
+
+
 def test_a_hashed_step_list_gets_no_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    found = hidden_replay(tmp_path, {"steps_hash": DIGEST, "opening": "fresh"})
+    assert REFUSED in found
+    assert HIDDEN in found
+
+
+def test_a_replay_with_no_url_gets_no_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    found = hidden_replay(tmp_path, {"steps": STEPS, "opening": "fresh"})
+    assert REFUSED in found
+    assert HIDDEN in found
+    assert "an entry named after-base" not in found
+
+
+def test_old_finder_gives_the_update_message_for_an_older_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_ci(monkeypatch)
     root = screen(tmp_path, every(WHOLE), None)
     base = base_of(root)
-    anchor(root, base)
-    hashed = {"steps_hash": DIGEST, "opening": "fresh"}
-    for name in ("after", "after-base"):
-        if name == "after-base":
-            absent(root, base)
-        for image in images(root, name):
-            record = image.with_suffix(".json")
-            data = json.loads(record.read_text())
-            data.update(replay=hashed, viewport_height=900)
-            record.write_text(json.dumps(data))
-    found = problem(root)
-    assert REFUSED in found
-    assert "keeps only the hash of its steps" in found
+    captures(root, "after-base", every(WHOLE), commit=base, steps=["click"])
+    head = json.loads(images(root, "after")[0].with_suffix(".json").read_text())
+    head.update(
+        steps=["click"],
+        step_targets=[DIGEST],
+        findings=[{"rule": "text-size", "check": "Save"}],
+    )
+    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    assert found is not None
+    assert "keeps no digest of its step targets, as an older Hard Eng took it" in found
 
 
 def test_an_old_base_record_without_a_digest_gets_the_update_message(
