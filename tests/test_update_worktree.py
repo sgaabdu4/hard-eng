@@ -58,3 +58,28 @@ def test_update_after_a_merged_fix_reuses_the_clean_worktree(
     assert git(target.parent / "fixing", "branch", "--show-current") == BRANCH
     assert "checked out in" not in (target / update_runner.RESULT_FILE).read_text()
     assert second in git(target, "show", f"{BRANCH}:{update.SOURCE_FILE}")
+
+
+def test_a_current_update_with_edits_in_its_checkout_keeps_the_ready_notice(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = feature
+    parked = target.parent / "parked"
+    git(target, "worktree", "add", "-q", "-b", BRANCH, str(parked), "main")
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    tip = git(parked, "rev-parse", "HEAD")
+    marker = parked / update.SOURCE_FILE
+    previous = marker.read_text()
+    marker.write_text(previous + "\n")
+    edit = parked / "notes.txt"
+    edit.write_text("Work in progress.\n")
+
+    assert update_runner.apply_update(target) == 0
+
+    result = (target / update_runner.RESULT_FILE).read_text()
+    assert f"ready on {BRANCH}" in result
+    assert "failed" not in result and "stash" not in result
+    assert git(parked, "rev-parse", "HEAD") == tip
+    assert marker.read_text() == previous + "\n"
+    assert edit.read_text() == "Work in progress.\n"
