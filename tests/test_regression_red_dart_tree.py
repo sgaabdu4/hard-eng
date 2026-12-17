@@ -430,4 +430,4 @@ def test_the_dart_tree_counts_its_process_starts(
     git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     runs.clear()
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert runs == ["git"] * 4 + ["flutter", "git", "dart"]
+    assert runs == ["git"] * 4 + ["flutter", "dart"]
