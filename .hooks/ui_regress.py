@@ -669,6 +669,8 @@ def old_finder(
                         f"the state {stem} does not exist at the base {base[:12]}: its click step {step + 1} "
                         f"finds no element there, so each of its findings is new; {fix}"
                     )
+                if upgrade := _digest_upgrade(root, base, record, candidates):
+                    return upgrade
                 return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record, positional=positional)}"
             missing, _ = compare_findings({**record, "findings": findings}, found)
             if recovery := cover_rule_recovery(found, record, missing):
