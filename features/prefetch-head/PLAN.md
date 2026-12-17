@@ -11,15 +11,15 @@ Journeys: N/A — no product user journey; this is the request log of the captur
 
 ## Sources + coverage
 
-Sources: hard-eng issue #1476, read in full; closed #1030, read in full; the coordinator's brief, read in full; Next.js 16.4.6 `dist/client/components/segment-cache/cache.js` (`fetchRouteOnCacheMiss`, `addSegmentPathToUrlInOutputExportMode`) and `segment-cache/fetch.js`, read only.
-Reviewer: None yet — the coordinator starts the second reader.
+Sources: hard-eng issue #1476, read in full; closed #1030, read in full; the coordinator's brief, read in full; Next.js 16.4.6 client code, these parts each read in full: `fetchRouteOnCacheMiss` and `addSegmentPathToUrlInOutputExportMode` in `dist/client/components/segment-cache/cache.js`, `segment-cache/fetch.js`, `addBasePath` in `dist/client/add-base-path.js`, `normalizePathTrailingSlash` in `dist/client/normalize-trailing-slash.js`, `createPrefetchURL` in `dist/client/components/app-router-utils.js`, the href lines 197-198 and 344-349 of `dist/client/app-dir/link.js`, and `checkConnectivity` in `dist/client/components/offline.js`.
+Reviewer: Pending — the coordinator starts the second reader; the brief says "Start no subagents".
 Deliverables: None.
 
 - #1476, "The recorder marks the framework's HEAD target check as a prefetch, in the one place that owns the prefetch signs": In scope — Regression: a framework's HEAD check of each link target added one wave per link
 - #1476, "A chain of the page's own HEAD or GET calls must still fail": In scope — A chain of the page's own GET calls to link targets, of HEAD calls to other addresses, of HEAD calls with a header, or of HEAD calls to another origin still fails
 - #1476, "The proof is equal results over several takes on a fast static server": In scope — Real proof on a Next.js export fixture
-- #1476, "Separate fault to file: a wave count that depends on reply time": Later — R9; the wave count of independent fast requests changes with reply time; it needs its own issue and plan
-- Brief R1, R2: In scope — the change is in `.hooks/ui_requests.py`, the owner of `PREFETCH_SIGNS`
+- #1476, "Separate fault to file: a wave count that depends on reply time": Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); brief R9: "File as a Later row, not in this fix"
+- Brief R1, R2: In scope — Regression: a framework's HEAD check of each link target added one wave per link
 - Brief R3, the follow-up design: Proposal — replaced by the send-time link rule under Repository context; the follow-up design cannot give a stable answer, because in a hold open the HEAD is never sent and under the failed-data open it is aborted, so no marked request ever follows; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 - Brief R4, R6, R7: In scope — The mark is set when the request is sent and never changes
 - Brief R5, "A page's own HEAD call that no marked request follows still counts": Proposal — met for every HEAD except one with no header and no body to the exact address of a link on the page; that call is not counted, a stated limit; the brief's own design had the same gap for a HEAD that a marked request follows; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
@@ -42,8 +42,8 @@ Single source: `PREFETCH_SIGNS` and the new link rule both live in the page scri
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: the second reader, which the coordinator starts (brief: "Start no subagents"); the baseline run of the caller test files on `origin/develop`, which waits on the coordinator's run permission
+Handoff: Clarification
 Authority: Autonomous — the coordinator's brief for #1476, rulings R1 to R9 (docs/adr/0003-the-codebase-is-the-agents-own.md).
 
 ## Acceptance + steps
