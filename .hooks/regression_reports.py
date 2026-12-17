@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from dart_test_report import dart_event_lines, dart_events
+from dart_test_report import dart_event_lines, dart_events, start_error
 from gate_config import Gate, Group
 from regression_commands import (
     PYTEST_CONFIG_FLAGS,
@@ -625,7 +625,11 @@ def judge_outcome(
                 f"`{path}::{name}` passes on the code before the fix at "
                 f"`{short}`; it does not reproduce the bug."
             )
-    elif returncode == 0 and _passed_output(lang, output):
+        return (
+            f"`{path}::{name}` could not start on the pre-fix tree at `{short}` "
+            f"(exit {returncode}): {start_error(output) or 'no output'}"
+        )
+    if returncode == 0 and _passed_output(lang, output):
         return (
             f"`{path}::{name}` passes on the code before the fix at "
             f"`{short}`; it does not reproduce the bug."
