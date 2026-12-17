@@ -38,7 +38,10 @@ def test_no_clutter_fail_says_ask_the_owner() -> None:
     }
     lines = findings_lines(record)
     assert "  image-1.png: footer links [judgement] repeat the menu" in lines
-    assert lines[-1].endswith("ask the owner; do not remove it.")
+    assert lines[-1] == (
+        "Hard Eng: look: if a No clutter item is part of the shared frame or a "
+        "choice that the plan records, ask the owner; do not remove it."
+    )
 
 
 def test_other_fail_has_no_owner_line() -> None:
