@@ -703,9 +703,7 @@ def replace_file(
     atomic_replace(target, content, mode, follow_symlink=follow_symlink)
 
 
-def git_stdout(
-    root: Path, *args: str, env: dict[str, str] | None = None
-) -> str | None:
+def git_stdout(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     """Run git in root and return stdout when exit code is 0, else None."""
     done = subprocess.run(
         ["git", *args],
