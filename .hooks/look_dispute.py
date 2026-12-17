@@ -32,6 +32,11 @@ PREMISE = re.compile(r"(?i)^premise\s*:\s*(.*?)\s*$")
 NO_PREMISE = re.compile(r"(?i)^(none\b|$)")
 CITE_LINE = re.compile(r"(?i)cite (\d+) line (\d+)")
 PLAIN_FILE = ("100644", "100755")
+ASK_OWNER = (
+    "Hard Eng: look: when a No clutter item names the site's shared frame (header, nav, "
+    "footer, theme) or a part that DESIGN.md or the plan keeps: ask the owner; do not "
+    "remove it."
+)
 PROMPT = (
     "Open each image in this folder with your image reader: {images}. A reviewer "
     "wrote the Fail items below, one for each image, about the same element. "
@@ -133,7 +138,14 @@ def findings_lines(record: dict[str, object]) -> list[str]:
     """The lines that give each counted Fail item in the form `--dispute` takes."""
     items = fail_items(record)
     head = "Hard Eng: look: the counted Fail items, each as `--dispute` takes it:"
-    return [head, *(f"  {text}" for text in items)] if items else []
+    prefixes = owner_prefixes()
+    clutter = any(
+        split_rule_line(line)[:2] == ("No clutter", "Fail")
+        and not split_rule_line(line)[2].startswith(prefixes)
+        for line in cast(list[str], record.get("rules", []))
+    )
+    keep = [ASK_OWNER] if clutter else []
+    return [head, *(f"  {text}" for text in items), *keep] if items else []
 
 
 def named_labels(
