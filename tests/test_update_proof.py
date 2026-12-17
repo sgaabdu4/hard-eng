@@ -190,6 +190,7 @@ def test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing(
     source, target, _ = release
     head = git(target, "rev-parse", "HEAD")
     select_release(source, monkeypatch)
+    monkeypatch.setattr("os.getloadavg", lambda: (0.0, 0.0, 0.0))
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
 
     def slow(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
