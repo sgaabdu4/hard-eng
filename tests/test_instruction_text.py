@@ -2,10 +2,13 @@
 
 import json
 import subprocess
+import sys
 from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
+from types import FrameType
 
+import project_files
 import pytest
 import rule_files
 from comments import validate_rules, validate_suppressions
@@ -15,6 +18,7 @@ from project_files import (
     gate_input_names,
     instruction_name,
     keeping,
+    official_copy,
 )
 from source_pins import pin
 from whole_project import unnamed_markdown
@@ -244,6 +248,60 @@ def test_startup_keeps_project_configuration_inside_a_copy(
     (tmp_path / record).write_text("{}\n")
 
     assert gate_input_names(tmp_path, [chart, record], starting=True) == [chart]
+
+
+def test_a_startup_calls_no_function_for_each_official_copy(tmp_path: Path) -> None:
+    names = []
+    for number in range(3):
+        copy = f".agents/skills/e2e/references/official/demo{number}"
+        (tmp_path / copy).mkdir(parents=True)
+        (tmp_path / copy / "SOURCE.json").write_text("{}\n")
+        names += [f"{copy}/SOURCE.json", f"{copy}/guide.md", f"{copy}/data.json"]
+    called: list[str] = []
+
+    def profile(frame: FrameType, event: str, _argument: object) -> None:
+        if event == "call" and frame.f_code.co_filename == project_files.__file__:
+            called.append(frame.f_code.co_name)
+
+    sys.setprofile(profile)
+    try:
+        kept = gate_input_names(tmp_path, sorted(names), starting=True)
+    finally:
+        sys.setprofile(None)
+
+    assert called == ["gate_input_names"]
+    assert len(kept) == 3
+
+
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [
+        (".agents/skills/e2e/references/official/demo/SOURCE.json", True),
+        (".agents/skills/e2e/nested/references/official/demo/SOURCE.json", False),
+        (".agents/skills/e2e/references/official/demo/deeper/SOURCE.json", False),
+        (".claude/skills/e2e/references/official/demo/SOURCE.json", False),
+        (".agents/skills/e2e/references/official/SOURCE.json", False),
+        ("docs/SOURCE.json", False),
+    ],
+)
+def test_the_record_filter_and_official_copy_name_the_same_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, accepted: bool
+) -> None:
+    asked: list[str] = []
+
+    def matches(_root: Path, copy: str) -> bool:
+        asked.append(copy)
+        return True
+
+    monkeypatch.setattr(project_files, "official_copy_matches", matches)
+    (tmp_path / name).parent.mkdir(parents=True)
+    (tmp_path / name).write_text("{}\n")
+
+    gate_input_names(tmp_path, [name], starting=False)
+
+    copy = official_copy(name)
+    assert accepted == (copy is not None and name == f"{copy}/SOURCE.json")
+    assert asked == ([copy] if accepted else [])
 
 
 def test_a_guide_inventory_does_not_name_a_project_document() -> None:
