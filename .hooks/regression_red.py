@@ -473,7 +473,8 @@ def _prepare_cocoapods(root_pkg: Path, work_pkg: Path) -> None:
 
 def prepare_deps(
     root: Path, tree: Path, group: Group, gate: Gate, timeout: float
-) -> None:
+) -> str | None:
+    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made."""
     lang = group.get("language")
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
@@ -492,9 +493,11 @@ def prepare_deps(
                 tree_resolved,
             )
     elif lang == "dart":
-        from regression_dart_tree import copy_package_config
+        from regression_dart_tree import copy_package_config, prepare_generated
 
-        copy_package_config(root, root_pkg, _tree_copy(root, tree))
+        copy = _tree_copy(root, tree)
+        copy_package_config(root, root_pkg, copy)
+        return prepare_generated(root, tree, pkg, copy)
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
             _prepare_cocoapods(root_pkg, work_pkg)
@@ -507,6 +510,7 @@ def prepare_deps(
                     gate, shell_segments, root_pkg=root_pkg, repo_root=root
                 ),
             )
+    return None
 
 
 def _apply_diff_entry(
