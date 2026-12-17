@@ -557,12 +557,14 @@ def _base_steps(
     name = shlex.quote(f"{stem}-base")
     same = "the same start scripts as the head capture"
     scripts = bool(head.get("start_scripts"))
-    replay = head.get("replay")
-    if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
+    env = ""
+    if scripts:
         from browser import INIT_SCRIPTS
 
+        env = f"with `{INIT_SCRIPTS}` set to {same}, "
+    replay = head.get("replay")
+    if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         setup = "the same starting route and steps" if positional else "the same steps"
-        env = f"with `{INIT_SCRIPTS}` set to {same}, " if scripts else ""
         take = (
             f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
             f"using a states file entry named {name} with {setup}, "
@@ -586,7 +588,7 @@ def _base_steps(
         )
     else:
         take = (
-            f"run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
+            f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
             "with `--state <file>` when the page needs a sign-in"
         )
     return (
