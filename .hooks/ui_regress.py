@@ -383,9 +383,33 @@ def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool
 
 
 def _same_targets(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
-    """Two measured states compare the digests of their click targets when both records keep them; an older record keeps only the verbs."""
-    before, after = base.get("step_targets"), head.get("step_targets")
-    return before is None or after is None or before == after
+    """Two measured states compare the digests of their step targets; a head with digests needs a base with the same digests, and a head from an older Hard Eng keeps only the verbs."""
+    after = head.get("step_targets")
+    return after is None or base.get("step_targets") == after
+
+
+def _digest_upgrade(
+    root: Path, base: str, head: Mapping[str, object], items: Records
+) -> str:
+    """The update message when the only base capture of a measured head with step digests comes from an older Hard Eng, which kept no digests."""
+    from capture_fresh import capture_current
+
+    if head.get("step_targets") is None or _state_key(head)[0] != "measured":
+        return ""
+    for _, record in items:
+        if (
+            record.get("step_targets") is None
+            and _same_location(record, head)
+            and record.get("steps") == head.get("steps")
+            and _state_key(record)[0] == "measured"
+            and capture_current(root, record, base)
+        ):
+            return (
+                f"the base capture {record['image']} of {head.get('route')} keeps no digest of its step targets, "
+                "as an older Hard Eng took it. Update the base branch to this release, rebase onto it, "
+                "and take the base capture again."
+            )
+    return ""
 
 
 def absent_records(evidence: Path) -> Records:
@@ -687,6 +711,8 @@ def _screen_problem(
         if found is None:
             if _absent_step(root, base, head, evidence) is not None:
                 continue
+            if upgrade := _digest_upgrade(root, base, head, items):
+                return upgrade
             return (
                 f"the changed screen {route} has no capture of {route} at {width} px taken at the base {base[:12]}, "
                 f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}. {ABSENT_EXIT}"
