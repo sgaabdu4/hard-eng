@@ -268,13 +268,11 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
-COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
-
-
 def reads_coverage(gate: Gate) -> bool:
-    kind = gate.get("report", {}).get("type")
-    return kind in COVERAGE_READERS and (
-        kind != "dart-decimate" or "role" not in gate or gate["role"] != "boundaries"
+    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes; a boundary scan of dart-decimate reads none."""
+    kind = gate["report"].get("type") if "report" in gate else None
+    return kind == "fallow" or (
+        kind == "dart-decimate" and ("role" not in gate or gate["role"] != "boundaries")
     )
 
 
