@@ -33,9 +33,8 @@ NO_PREMISE = re.compile(r"(?i)^(none\b|$)")
 CITE_LINE = re.compile(r"(?i)cite (\d+) line (\d+)")
 PLAIN_FILE = ("100644", "100755")
 ASK_OWNER = (
-    "Hard Eng: look: when a No clutter item names the site's shared frame (header, nav, "
-    "footer, theme) or a part that DESIGN.md or the plan keeps: ask the owner; do not "
-    "remove it."
+    "Hard Eng: look: if a No clutter item is part of the shared frame or a "
+    "choice that the plan records, ask the owner; do not remove it."
 )
 PROMPT = (
     "Open each image in this folder with your image reader: {images}. A reviewer "
