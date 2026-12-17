@@ -15,7 +15,6 @@ from gate_config import (
     config_groups,
     parse_config,
 )
-from plan_limits import formatter_budget, formatter_deadline
 
 if TYPE_CHECKING:
     from gate_config import GateConfig
@@ -567,6 +566,7 @@ def plan_formatter_update(
     started: float | None = None,
 ) -> None:
     from hook_chain import SETUP_COMMAND
+    from plan_limits import formatter_budget, formatter_deadline
     from update import maybe_installed, write_changes
     from update_runner import candidate_worktree, tree_entries
 
