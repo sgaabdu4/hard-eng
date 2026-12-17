@@ -242,12 +242,22 @@ def _replay_opening(record: Mapping[str, object]) -> tuple[str, bool] | None:
     return None
 
 
+def _blocking_steps(record: Mapping[str, object]) -> list[str]:
+    """The noted hand steps that block position proof; a start script is a start step when the record holds the hash of each one."""
+    steps = record.get("navigation_steps")
+    return [
+        str(step)
+        for step in (steps if isinstance(steps, list) else [])
+        if step != "init-script" or not record.get("start_scripts")
+    ]
+
+
 def _needs_replay(record: Mapping[str, object], state: tuple[object, ...]) -> bool:
     return bool(
         record.get("pointer_held")
         or state[0] == "measured"
         or record.get("route_redacted")
-        or record.get("navigation_steps")
+        or _blocking_steps(record)
         or (
             not record.get("manual_start")
             and not isinstance(record.get("replay"), dict)
@@ -261,6 +271,7 @@ def _same_position_state(
     state = _state_key(head)
     if (
         state != _state_key(base)
+        or (base.get("start_scripts") or []) != (head.get("start_scripts") or [])
         or _needs_replay(head, state)
         or _needs_replay(base, state)
     ):

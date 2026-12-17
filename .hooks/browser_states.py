@@ -172,8 +172,7 @@ def keep_replay(images: list[Path], page: Page) -> None:
     from os import environ
     from urllib.parse import urlsplit
 
-    from browser import INIT_SCRIPTS
-    from browser_notes import BROWSER_ARGS
+    from browser_notes import BROWSER_ARGS, start_script_hashes
     from route_privacy import recorded_route
 
     parts = urlsplit(page.url)
@@ -188,13 +187,16 @@ def keep_replay(images: list[Path], page: Page) -> None:
         replay = {"steps": page.steps}
         if not hidden_url:
             replay["url"] = page.url
-    custom_opening = any(environ.get(name) for name in (INIT_SCRIPTS, BROWSER_ARGS))
+    scripts = start_script_hashes([])
+    custom_opening = scripts is None or bool(environ.get(BROWSER_ARGS))
     for image in images:
         record = image.with_suffix(".json")
         payload = json.loads(record.read_text())
         payload["replay"] = {**payload.get("replay", {}), **replay}
         if custom_opening:
             payload["replay"].pop("opening", None)
+        if scripts:
+            payload["start_scripts"] = scripts
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 

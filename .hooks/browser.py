@@ -585,7 +585,7 @@ def shoot_page(
     opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_notes import pointer_held, session_actions, session_position
+    from browser_notes import measure_start, pointer_held, session_actions
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -624,10 +624,9 @@ def shoot_page(
             findings += state_extra("loading", *loading, findings)
         findings += frames or []
         actions = session_actions(folder, session)
-        position: tuple[str | None, int, list[str]] = (
-            session_position(folder, session, loaded_at) if manual else (None, 0, [])
+        start, opened_at, context, scripts = measure_start(
+            folder, session, loaded_at, manual
         )
-        start, opened_at, context = position
         write_record(
             root,
             image,
@@ -652,6 +651,7 @@ def shoot_page(
                 else None
             ),
             manual_start=start,
+            start_scripts=scripts,
             opening=opening,
         )
     except ValueError:
