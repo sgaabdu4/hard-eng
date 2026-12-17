@@ -22,7 +22,6 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
-from plan_limits import plan_limit
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
 from release_history import (
@@ -332,6 +331,9 @@ def update_plan(
     formatted: set[str] | None = None,
     timeout: float | None = None,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
+    from plan_limits import plan_limit
+    from update_drops import dropped
+
     environment = {**(hook_chain.plan_env(env, chained) or os.environ), BYTE_PLAN: "1"}
     limit = plan_limit(timeout, environment)
     try:
@@ -380,8 +382,6 @@ def update_plan(
     }
     skills = {path.name for path in (source / ".agents/skills").iterdir()}
     unused = skills - {Path(name).name for name in plan["links"]}
-    from update_drops import dropped
-
     links: dict[str, str | None] = {
         name: target
         for name, target in plan["links"].items()
