@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from unittest.mock import Mock
 
+import plan_limits
 import pytest
 import update
 import update_gates
@@ -86,7 +87,7 @@ def test_a_busy_machine_lengthens_the_installers_limits(
     assert all(f"{number:g}" in line for number in (figure, 16, plan, formatter))
     plan_environment(monkeypatch, run)
     slowed = time.monotonic() - 4 * 45
-    with update_gates.formatter_budget(update_gates.formatter_deadline(slowed)):
+    with plan_limits.formatter_budget(plan_limits.formatter_deadline(slowed)):
         pass
 
 
@@ -103,7 +104,7 @@ def test_a_formatter_past_the_lengthened_limit_still_stops(
         pytest.raises(
             ValueError, match=r"ran past the setup plan time budget \(225 s\)"
         ),
-        update_gates.formatter_budget(update_gates.formatter_deadline(hung)),
+        plan_limits.formatter_budget(plan_limits.formatter_deadline(hung)),
     ):
         pass
 
@@ -132,7 +133,7 @@ def test_a_slow_formatter_in_the_proof_rebuild_is_not_stopped_at_45_seconds(
 ) -> None:
     monkeypatch.setenv("HARD_ENG_PLAN_SECONDS", "1500")
     started = time.monotonic() - 50
-    with update_gates.formatter_budget(update_gates.formatter_deadline(started)):
+    with plan_limits.formatter_budget(plan_limits.formatter_deadline(started)):
         pass
 
 
@@ -143,6 +144,6 @@ def test_a_slow_formatter_in_the_installers_plan_still_stops_at_45_seconds(
     started = time.monotonic() - 50
     with (
         pytest.raises(ValueError, match="ran past the setup plan time budget"),
-        update_gates.formatter_budget(update_gates.formatter_deadline(started)),
+        plan_limits.formatter_budget(plan_limits.formatter_deadline(started)),
     ):
         pass
