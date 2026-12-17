@@ -272,7 +272,7 @@ COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
 
 
 def reads_coverage(gate: Gate) -> bool:
-    kind = (gate.get("report", {}).get("type"), gate.get("role"))
+    kind = (gate.get("report", {}).get("type"), "role" in gate and gate["role"])
     return kind[0] in COVERAGE_READERS and kind != ("dart-decimate", "boundaries")
 
 
