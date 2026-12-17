@@ -107,13 +107,44 @@ def pages_of(args: argparse.Namespace) -> list[Page]:
     return [Page(args.name or "capture", args.url, [])]
 
 
+class MissingControl(ValueError):
+    def __init__(self, step: int, selector: str) -> None:
+        super().__init__(f"click step {step + 1} finds no element for {selector}")
+        self.step = step
+
+
 def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) -> None:
     from browser import require, run_tool
     from browser_notes import record_action
 
-    for step in steps:
+    for index, step in enumerate(steps):
         record_action(folder, ["--session", session, *step], manual=False)
-        require(run_tool(tool, folder, session, *step))
+        done = run_tool(tool, folder, session, *step)
+        if done.returncode and step[0] == "click":
+            count = run_tool(tool, folder, session, "get", "count", step[1])
+            if count.returncode == 0 and count.stdout.strip() == "0":
+                raise MissingControl(index, step[1])
+        require(done)
+
+
+def absent_record(root: Path, image: Path, width: int, step: int, opening: str) -> Path:
+    """Keep, in place of the image, the record that the click step's control is absent at this commit and width; `keep_replay` adds the steps."""
+    from browser import forget
+    from capture_fresh import engine_pins
+    from ui_measure import checkout_state
+
+    forget([image])
+    payload: dict[str, object] = {
+        "absent": {"step": step},
+        "width": width,
+        "viewport_height": 900,
+        **checkout_state(root),
+        "engine": engine_pins(),
+    }
+    if opening:
+        payload["replay"] = {"opening": opening}
+    image.with_suffix(".json").write_text(json.dumps(payload, indent=2) + "\n")
+    return image
 
 
 def _unescape_css(text: str) -> str:
@@ -202,6 +233,15 @@ def keep_replay(images: list[Path], page: Page) -> None:
 
 def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
     records = [json.loads(image.with_suffix(".json").read_text()) for image in images]
+    if missing := [record for record in records if "absent" in record]:
+        widths = ", ".join(f"{record['width']} px" for record in missing)
+        step = int(missing[0]["absent"]["step"]) + 1
+        commit = str(missing[0].get("commit") or "no commit")[:12]
+        line = (
+            f"browser: {name}: click step {step} finds no element at {widths}, so no image was kept; "
+            f"the absent record of commit {commit} lets the push check pass a state that a base cannot reach"
+        )
+        return line, True
     found = [
         f"{record['width']} px "
         + ", ".join(
@@ -264,7 +304,8 @@ def run_capture(root: Path, argv: list[str]) -> int:
                 refuse_dead_local_server(args.url)
                 raise
             keep_replay(images, page)
-            print("\n".join(str(image) for image in images), flush=True)
+            shown = [i if i.exists() else i.with_suffix(".json") for i in images]
+            print("\n".join(map(str, shown)), flush=True)
             line, page_found = page_line(page.name, images)
             print(line, file=sys.stderr, flush=True)
             found = found or page_found
@@ -304,7 +345,12 @@ def capture_stepped_page(
     limited = False
     rounds: list[list[list[str]]] = [[], args.steps]
     for taken in rounds:
-        take_steps(tool, folder, args.session, taken)
+        try:
+            take_steps(tool, folder, args.session, taken)
+        except MissingControl as missing:
+            image = folder / f"{args.name}-{width}.png"
+            opening = "" if reused else "fresh"
+            return absent_record(root, image, width, missing.step, opening)
         reply = require(
             run_tool(
                 tool, folder, args.session, "eval", "--stdin", text=settle_script()
