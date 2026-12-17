@@ -275,6 +275,43 @@ def test_a_surface_line_gives_every_route_after_a_description_and_inside_backtic
 
 
 @pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        (
+            "/a, rendered by app/a.tsx; /b, rendered by app/b.tsx; /c, rendered by app/c.tsx",
+            ["/a", "/b", "/c"],
+        ),
+        (
+            "`/a` panel, rendered by `A.tsx` and `B.tsx`; `/b?tab=c` list",
+            ["/a", "/b?tab=c"],
+        ),
+        ("/a and /b, rendered by `A.tsx`; /b, the list in `B.tsx`", ["/a", "/b"]),
+        ("/a, rendered by `A.tsx`; the list in `B.tsx`", ["/a"]),
+        ("/a, rendered by `x;/b`", ["/a"]),
+    ],
+)
+def test_a_surface_line_reads_a_route_after_each_rendered_by_part(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes_or_problem(plan) == (routes, None)
+
+
+def test_a_route_item_after_rendered_by_is_refused_by_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surface = "/account, rendered by `src/App.tsx`, /two"
+    plan = f"## ux_reference\n\nSurface: Existing — {surface}\n"
+    routes, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert routes == [] and problem is not None
+    assert "/two after a `rendered by` part" in problem
+    assert "Surface: Existing — /a, /b and /c, rendered by" in problem
+    fixture, _, _ = full_ship(tmp_path, monkeypatch, ux=surface_ux(surface))
+    with pytest.raises(shipping.ShippingError, match="/two after a `rendered by` part"):
+        ready(fixture.root, fixture)
+
+
+@pytest.mark.parametrize(
     ("captured", "off"),
     [
         ("/work/items/abc/preview", False),
