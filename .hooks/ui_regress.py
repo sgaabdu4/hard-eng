@@ -14,10 +14,21 @@ KEEP = (
 COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
 ABSENT_EXIT = (
     "If a click step's control does not exist at the base, take the head state with "
-    "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>`, then run the same states file at the base: "
+    "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>`, "
+    "then run it at the base with an entry named {name}, so the head records stay: "
     "the capture records the missing control, and this check then counts each finding of that state as new. "
     "A base with an older Hard Eng records nothing, so first update Hard Eng on the base branch, "
     "then rebase this branch on it, then take the base capture."
+)
+HASHED_STEPS = (
+    "This state's record keeps only the hash of its steps, as a step holds a secret, "
+    "so no absent record can prove its control missing at the base; use steps that hold no secret."
+)
+NO_START = (
+    "The base records the control of click step {step} as absent, but the route group has no capture of its start route "
+    "at {width} px that matches a base capture, so one added click would skip the base compare; "
+    "capture the start route with `python3 .hooks/hard-eng.py browser capture <url> --session <fresh-name>` "
+    "at the head and at the base."
 )
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
@@ -464,6 +475,35 @@ def _absent_step(
     return None
 
 
+def _anchored(
+    root: Path,
+    base: str,
+    head: Mapping[str, object],
+    step: int,
+    group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
+    items: Records,
+) -> bool:
+    """Whether the route group holds a head capture at the same width, opened at the same route with no steps or with the steps before the absent one, that matches a base capture; without it, one added click would skip the route's base compare."""
+    opening = _replay_opening(head)
+    steps = cast(list[object], cast(dict[str, object], head["replay"])["steps"])
+    stems, by_image = group
+    for stem in stems:
+        peer = by_image.get(f"{stem}-{head.get('width')}.png")
+        if peer is None or peer is head or opening is None:
+            continue
+        start = _replay_opening(peer)
+        replay = peer.get("replay")
+        before = replay.get("steps") if isinstance(replay, dict) else None
+        if (
+            start is not None
+            and start[0] == opening[0]
+            and (before or []) == steps[:step]
+            and _base_record(root, base, stem, peer, items) is not None
+        ):
+            return True
+    return False
+
+
 def _same_location(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
     return all(
         base.get(name) == head.get(name)
@@ -701,6 +741,7 @@ def _screen_problem(
     mock: Callable[[], tuple[str, list[dict[str, object]]]],
     items: Records,
     evidence: Path,
+    group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
 ) -> str | list[str]:
     """The refusal for a head capture with no usable base capture, else the lines where the head is worse; a state that the base records as absent has nothing to compare; the approved mock is read only when a line is found."""
     lines: list[str] = []
@@ -709,13 +750,22 @@ def _screen_problem(
         found = _base_record(root, base, stem, head, items)
         route, width = head.get("route"), cast(int, head["width"])
         if found is None:
-            if _absent_step(root, base, head, evidence) is not None:
+            step = _absent_step(root, base, head, evidence)
+            if step is not None and _anchored(root, base, head, step, group, items):
                 continue
             if upgrade := _digest_upgrade(root, base, head, items):
                 return upgrade
+            replay = head.get("replay")
+            exit_text = (
+                HASHED_STEPS
+                if isinstance(replay, dict) and replay.get("steps_hash")
+                else NO_START.format(step=step + 1, width=width)
+                if step is not None
+                else ABSENT_EXIT.format(name=f"{stem}-base")
+            )
             return (
                 f"the changed screen {route} has no capture of {route} at {width} px taken at the base {base[:12]}, "
-                f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}. {ABSENT_EXIT}"
+                f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}. {exit_text}"
             )
         if view_of(found) is None:
             return (
@@ -780,7 +830,7 @@ def regress_problem(
                 is not None
             ]
             if heads:
-                screens.append((stem, heads, texts))
+                screens.append((stem, heads, texts, stems))
     if not screens:
         return None
     if not (base := point()):
@@ -789,7 +839,7 @@ def regress_problem(
 
     ask_changes(root, {str(record.get("commit")) for _, record in items}, base)
     lines: list[str] = []
-    for stem, heads, texts in screens:
+    for stem, heads, texts, stems in screens:
         found = _screen_problem(
             root,
             base,
@@ -798,6 +848,7 @@ def regress_problem(
             lambda texts=texts: _mock_set(evidence, texts, items),
             items,
             evidence,
+            (stems, by_image),
         )
         if isinstance(found, str):
             return found
