@@ -365,7 +365,8 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
     for record in [
         name
         for name in names
-        if name[-12:] == "/SOURCE.json"
+        if name[-1:] == "n"
+        and name[-12:] == "/SOURCE.json"
         and name[:15] == ".agents/skills/"
         and "/references/official/" in name[:-12]
     ]:
