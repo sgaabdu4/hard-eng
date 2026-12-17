@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from dart_test_report import start_error
 from process_group import run_in_group
 from regression_commands import git_env, test_env
 from tool_setup import managed_command
@@ -55,7 +56,10 @@ def _generate(
         return f"{name} did not finish within {timeout:.0f} s"
     except OSError as error:
         return f"{name} could not start: {error}"
-    return f"{name} failed (exit {done.returncode})" if done.returncode else None
+    if not done.returncode:
+        return None
+    reason = start_error(done.stdout or "") or "no output"
+    return f"{name} failed (exit {done.returncode}): {reason}"
 
 
 def _build_runner(

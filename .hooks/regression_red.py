@@ -737,13 +737,21 @@ def _run_group(
 
                 reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
-            prepared: set[tuple[str, str | None, str]] = set()
+            prepared: dict[tuple[str, str | None, str], str | None] = {}
             for item in items:
                 dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
-                    prepare_deps(root, tree, item.group, item.gate, timeout)
-                    prepared.add(dep_key)
-                if problem := _run_one_target(root, tree, item, timeout):
+                    prepared[dep_key] = prepare_deps(
+                        root, tree, item.group, item.gate, timeout
+                    )
+                if (cause := prepared[dep_key]) is not None:
+                    problem = (
+                        f"`{item.path}::{item.name}` could not start on the "
+                        f"pre-fix tree at `{pre_fix[:12]}`: {cause}"
+                    )
+                else:
+                    problem = _run_one_target(root, tree, item, timeout)
+                if problem:
                     print(f"FAIL {problem}", flush=True)
                     problems.append(problem)
         finally:
