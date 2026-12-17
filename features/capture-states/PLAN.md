@@ -9,7 +9,7 @@ Journeys: N/A — no user-facing journey; Hard Eng's capture records, push check
 
 ## Sources + coverage
 
-Sources: the coordinator's planner brief `coordinator-brief.md`, read in full; the coordinator's priority change in this session (slice 1 only, plan and build), read in full; the coordinator's pause of runs in this session, read in full; the coordinator's answers to the planner's five notes in this session, read in full; the second reader's list `second-reader-round-1.md`, read in full; the coordinator's rulings `coordinator-rulings-round-1.md`, read in full; issue #1462 with its comment of 17 Dec, read in full; issue #1473, read in full; closed issues #946 and #1045 with their comments, read in full; issues #1457, #1468 and #1470, read in full, then excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), in the priority change of this session, which moves them to a separate plan
+Sources: the coordinator's planner brief `coordinator-brief.md`, read in full; the coordinator's priority change in this session (slice 1 only, plan and build), read in full; the coordinator's pause of runs in this session, read in full; the coordinator's answers to the planner's five notes in this session, read in full; the second reader's list `second-reader-round-1.md`, read in full; the coordinator's rulings `coordinator-rulings-round-1.md`, read in full; issue #1462 with its comment of 17 Dec, read in full; issue #1473, read in full; issue #1481 and the coordinator's ruling on it in this session, read in full; closed issues #946 and #1045 with their comments, read in full; issues #1457, #1468 and #1470, read in full, then excluded by the coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), in the priority change of this session, which moves them to a separate plan
 Reviewer: second reader, round 1, on be7edf888d: 4 MUST FIX, 9 SHOULD FIX and 8 NOTE; the coordinator ruled each, and each repair is a row that cites its item; items 10, 13, 14 and 16 needed no new row (10: no file passes 1,000 lines; 13: the `;` row is below; 14: the digest compare runs after the verbs and state key match; 16: no record has a seal).
 Deliverables: None
 
@@ -40,6 +40,7 @@ Deliverables: None
 - #1457, captures of one commit differ between takes: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the priority change of this session moves it to a separate plan
 - #1468, the unchanged UI form accepts only browser captures: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the priority change of this session moves it to a separate plan
 - #1470, a missing `ui_library` entry gets no notice: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the priority change of this session moves it to a separate plan
+- #1481, the tool's WebMCP text block breaks the parse of the capture's eval output: In scope — a page that registers a WebMCP tool gives `browser capture` plain eval output
 - Limit, hooks no slower: In scope — a head with a matching base capture reads no absent record
 - Limit, files at or under 1,000 lines: In scope — each changed file stays at or under 1,000 lines
 
@@ -90,8 +91,9 @@ Design, #1473: the line splits at each `;` outside backticks that a space, a `/`
 - [ ] `old_finder` gives the update message when the only base capture of a measured head with digests keeps none (review round 1, finding 2) → `tests/test_ui_regress_absent.py::test_old_finder_gives_the_update_message_for_an_older_base`
 - [ ] A head replay with no URL gets no exit, and the refusal says why instead of asking for an absent record (review round 1, finding 3) → `tests/test_ui_regress_absent.py::test_a_replay_with_no_url_gets_no_exit`
 - [ ] A record written in a real browser opens the exit in `_screen_problem` and marks findings new in `old_finder` (second reader, round 1, item 20) → `tests/test_browser_capture_states.py::test_a_real_absent_record_opens_the_exit_and_marks_findings_new`
+- [ ] Logic: a page that registers a WebMCP tool gives `browser capture` plain eval output; `browser.checkout_space` sets `AGENT_BROWSER_NO_WEBMCP` to `1` after the user's environment, the name that the pinned 0.45.0 `--help` lists under its global options (#1481) → `tests/test_browser_capture_states.py::test_a_page_with_a_webmcp_tool_still_gives_capture_plain_eval_output`
 
-Commit order: this plan; the two #1473 tests; the trailing `;` test; the #1473 fix; the trailing `;` fix; the other tests; the absent record writer; the click digest writer; the reader in `ui_regress`; this plan's round 1 rows; then for each round 1 group, its failing tests, then its fix: the Surface reader, the R3 refusal, the input digests, the absent record guards, the regress exit guards.
+Commit order: this plan; the two #1473 tests; the trailing `;` test; the #1473 fix; the trailing `;` fix; the other tests; the absent record writer; the click digest writer; the reader in `ui_regress`; this plan's round 1 rows; then for each round 1 group, its failing tests, then its fix: the Surface reader, the R3 refusal, the input digests, the absent record guards, the regress exit guards; then the #1481 row with its test, then its fix in `browser.checkout_space`.
 
 ## Baseline + execution
 
@@ -107,6 +109,7 @@ Execution: one builder (this session), no subagents. Each code-defect review run
 - The digest hashes the typed target words, not the element. One control under two snapshot refs (`@eN`) gives a refusal, and one ref on two controls still matches.
 - A sign-in form drawn at the asked URL can still give a count of 0. The main guard is the matched start capture of the same route group.
 - The first side of #1462 is not fixed: old frame findings in a new state still count as new, and the PR says "Refs #1462".
+- WebMCP is off for every browser call of Hard Eng. The help names the setting for a locally launched Chrome, so an attached browser, and a session that started before this change, still get the text block.
 - A failed click waits for the tool's own timeout at each width before the count runs. The browser test reports the time.
 
 ## ux_reference
