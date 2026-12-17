@@ -19,7 +19,8 @@ DECLARED = re.compile(r'^\s*"?version"?(?:\s*[:=]|\s+")')
 
 
 def _text(part: str) -> str:
-    return SIZE.sub(r"\1<size>", STAMP.sub("<time>", HASH.sub("<hash>", part)))
+    hashed = HASH.sub("<hash>", part).replace('"<hash>"', "<hash>")
+    return SIZE.sub(r"\1<size>", STAMP.sub("<time>", hashed))
 
 
 def _url(part: str) -> str:
