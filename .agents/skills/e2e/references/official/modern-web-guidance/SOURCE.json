@@ -1,6 +1,6 @@
 {
   "repo": "GoogleChrome/modern-web-guidance",
   "path": "skills/modern-web-guidance/guides",
-  "commit": "583b65a74d801452949eee62242c1e432b804b1e",
+  "commit": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
   "drop": ["performance/custom-ml-model-inference.md", "performance/data-parallel-computation.md", "security/client-side-encryption.md"]
 }
