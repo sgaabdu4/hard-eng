@@ -7,7 +7,7 @@ Status: Complete
 Refs #1414. The local UI evidence check, the challenge start, `ship --status` and `look prepare` do not count a UI file whose change only the project's Biome formatter made. Every other visible change still counts as before. The update proof rebuild inside `check` plans under the gate's own command limit, so a slow formatter cannot leave an update unproven; the installer's own plan keeps its 60 s limit and 45 s formatter budget.
 Refs #1418. The bump judge reads `overrides`, `resolutions` and `pnpm.overrides` in `package.json`, so a version-only edit there counts as a dependency bump; an added, removed or renamed key, or a version that turns into an object, still needs a plan.
 Refs #1420. A pub lock hash that gains or loses its quotes on a version move is part of the bump.
-Journeys: Push a branch whose UI files only changed by a Biome reformat, with a plan whose `ux_reference` is N/A.
+Journeys: Push a branch whose UI files only changed by a Biome reformat, with a plan that gives no UX reference.
 
 ## Sources + coverage
 
@@ -15,15 +15,15 @@ Sources: [Issue #1414](https://github.com/sgaabdu4/hard-eng/issues/1414) and [is
 Reviewer: N/A — one short source.
 Deliverables: None.
 
-- Format-only reformat: In scope — a file whose base text, run through the project's Biome format gate, equals its head text, is not visible.
-- Changed text in a reformat: In scope — any changed string, JSX text, attribute or style value keeps the file visible.
-- No formatter: In scope — a file that no Biome scope formats stays visible.
-- Normal path cost: In scope — the formatter runs only after the check finds a problem.
-- Dart and Swift formatters: Out of scope — the report is a Biome reformat; these files stay visible.
-- Local PR text, ship and mock first: In scope — each judges again without format-only files when it would report.
-- Overrides in the bump judge: In scope — npm `overrides`, yarn `resolutions` and `pnpm.overrides` versions are masked like dependency versions (#1418).
-- Pub lock hash quotes in the bump judge: In scope — a quoted and an unquoted lock hash have the same shape (#1420).
-- CI PR text: Out of scope — it reads GitHub's file list with no project formatter and skips the update branch.
+- Format-only reformat: In scope — a Biome-only reformat of a UI file
+- Changed text in a reformat: In scope — The same reformat with one changed JSX text character still fails.
+- No formatter: In scope — A reformat of a file type that Biome does not format stays visible.
+- Normal path cost: In scope — A check that passes never starts the formatter.
+- Dart and Swift formatters: Proposal — Dart and Swift reformats stay visible, because the report is a Biome reformat and only the Biome format gate is read; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- Local PR text, ship and mock first: In scope — and ship skip a format-only reformat and still judge one changed JSX text character.
+- Overrides in the bump judge: In scope — beside a dependency bump, and a nested npm override leaf, count as a bump (#1418).
+- Pub lock hash quotes in the bump judge: In scope — A pub lock hash that gains or loses its quotes when its entry's version moves counts as a bump
+- CI PR text: Proposal — the CI `pr-text` check keeps reading GitHub's file list with no project formatter, and keeps skipping the update branch; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Repository context
 
