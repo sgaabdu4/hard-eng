@@ -1,6 +1,6 @@
 # A framework's link target check counts as a prefetch
 
-Status: Draft
+Status: Ready
 Hotfix: "Live users of an installed project wait on it, so it is FIRST in the queue and ships alone." — the coordinator's brief for #1476, 17 Dec
 Follow-up: None — the same-cause search found no other place; the R9 wave-timing fault is a separate cause, filed as a Later row
 
@@ -47,9 +47,9 @@ Caller tests: `tests/test_ui_request_keys.py`, `tests/test_ui_audit_guards.py`, 
 
 ## Decisions + authorization
 
-Blockers: the baseline run of the six caller test files on `origin/develop`, which waits on the coordinator's run permission
-Handoff: Clarification
-Authority: Autonomous — the coordinator's brief for #1476, rulings R1 to R9 (docs/adr/0003-the-codebase-is-the-agents-own.md).
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's brief for #1476, rulings R1 to R9, its acceptance of this plan and its baseline ruling of 17 Dec (choice 1, the branch point's passed CI), under docs/adr/0003-the-codebase-is-the-agents-own.md.
 
 ## Acceptance + steps
 
@@ -63,8 +63,8 @@ Authority: Autonomous — the coordinator's brief for #1476, rulings R1 to R9 (d
 
 ## Baseline + execution
 
-Result: Not run
-Evidence: The two new tests on the base code with only the test commit (1b35354936): 2 failed, 4 passed; the framework row gave `fetch-waterfall` at load and the hold-open HEAD to a link target was not a prefetch; the four near-miss rows passed. The caller files were not run on the base.
+Result: Passed
+Evidence: The branch point d5d898f6e57f8101f7c2bc565879faeb114088c8, the tip of origin/develop, passed CI: Hard Eng run https://github.com/sgaabdu4/hard-eng/actions/runs/50060296978 ("Commit 0e9fb77e148af0c695e1ede048c638c2e9781896 passed the required checks and covers this change; not repeating them."), whose full suite ran in https://github.com/sgaabdu4/hard-eng/actions/runs/50058573601: every gate passed and every test shard reported only passes, no skips. `check --plan-stage Draft` reuses the branch point's passed CI for unchanged packages, so no local baseline run was needed. Red runs, on the base code plus only the test commits: 1b35354936 gave 2 failed, 4 passed (the framework row and the hold test failed); 0c3c39a411 gave 4 failed, 6 passed (the searchless row, the XHR row, the hold test and the state test failed), each for the reason the row names.
 Execution: one builder in this worktree, branch `fix/prefetch-head-1217` from `origin/develop`; plan, then the failing test, then the fix; one test process at a time.
 
 ## Risks + recovery
@@ -81,7 +81,7 @@ N/A — this change has no screen or interaction design.
 
 ## Verification
 
-Result: Not run
-Evidence: Not run.
+Result: Pending
+Evidence: Pending — the six caller test files, hook work and the real Next.js proof.
 E2E: N/A — no user journey; the browser tests above drive the real capture.
 Real service: N/A — no service call.
