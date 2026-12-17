@@ -502,10 +502,13 @@ def format_only_names(
     """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act."""
     if head is None and not _git_stdout(root, "status", "--porcelain", "--", *names):
         head = "HEAD"
-    commits = _git_stdout(
+    commits = point and _git_stdout(
         root, "rev-parse", f"{head or 'HEAD'}^{{commit}}", f"{point}^{{commit}}"
     )
-    key = (str(root), head is None, commits or f"{head}:{point}", tuple(names))
+    resolved = (commits or "").split()
+    if len(resolved) != 2 or (head is not None and resolved[0] == resolved[1]):
+        return frozenset()
+    key = (str(root), head is None, " ".join(resolved), tuple(names))
     if key not in FORMATTED:
         from update_gates import format_only
 
@@ -545,14 +548,19 @@ def format_only_retry[**P](
     ) -> None:
         try:
             judge(root, pull, files, patterns, *args, **kwargs)
-        except ValueError:
+        except ValueError as first:
             point = merge_base(
                 root, pull.base_ref, pull.head_sha, getattr(pull, "base_sha", None)
             )
-            kept = without_format_only(root, point, pull.head_sha, files, patterns)
-            if not point or len(kept) == len(files):
+            if not point:
                 raise
-            judge(root, pull, kept, patterns, *args, **kwargs)
+            kept = without_format_only(root, point, pull.head_sha, files, patterns)
+            if len(kept) == len(files):
+                raise
+            try:
+                judge(root, pull, kept, patterns, *args, **kwargs)
+            except ValueError:
+                raise first from None
 
     return judged
 

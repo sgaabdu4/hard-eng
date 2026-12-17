@@ -462,7 +462,9 @@ def format_only(
             return {
                 name
                 for name in bases
-                if name in heads and (tree / name).read_bytes() == heads[name]
+                if name in heads
+                and bases[name] != heads[name]
+                and (tree / name).read_bytes() == heads[name]
             }
     except (OSError, TypeError, ValueError, subprocess.SubprocessError):
         return set()
