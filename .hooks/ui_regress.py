@@ -20,9 +20,9 @@ ABSENT_EXIT = (
     "A base with an older Hard Eng records nothing, so first update Hard Eng on the base branch, "
     "then rebase this branch on it, then take the base capture."
 )
-HASHED_STEPS = (
-    "This state's record keeps only the hash of its steps, as a step holds a secret, "
-    "so no absent record can prove its control missing at the base; use steps that hold no secret."
+HIDDEN_REPLAY = (
+    "This state's record keeps no URL, or only the hash of its steps, as its URL or a step holds a secret, "
+    "so no absent record can prove its control missing at the base; capture it with a URL and steps that hold no secret."
 )
 NO_START = (
     "The base records the control of click step {step} as absent, but the route group has no capture of its start route "
@@ -759,8 +759,10 @@ def _screen_problem(
                 return upgrade
             replay = head.get("replay")
             exit_text = (
-                HASHED_STEPS
-                if isinstance(replay, dict) and replay.get("steps_hash")
+                HIDDEN_REPLAY
+                if isinstance(replay, dict)
+                and (replay.get("steps_hash") or replay.get("steps"))
+                and not replay.get("url")
                 else NO_START.format(step=step + 1, width=width)
                 if step is not None
                 else ABSENT_EXIT.format(name=f"{stem}-base")
