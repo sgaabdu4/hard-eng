@@ -392,7 +392,7 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
-FORMATTED: dict[tuple[str, str, str, tuple[str, ...]], frozenset[str]] = {}
+FORMATTED: dict[tuple[str, bool, str, tuple[str, ...]], frozenset[str]] = {}
 
 
 def diff_point(root: Path, base: str | None) -> str:
