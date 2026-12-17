@@ -33,9 +33,10 @@ NEW = "image-1.png: the close dialog asks for a note"
 GONE = "Recheck R1: gone. image-1.png: the card has room now"
 
 
-def decision_plan(project: Path, decision: str = CHOICE) -> int:
-    """Commit a plan whose ux_reference holds one Decision line; returns its line number."""
-    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{decision}"
+def decision_plan(project: Path, decision: str = CHOICE, *others: str) -> int:
+    """Commit a plan whose ux_reference holds these Decision lines; returns the line number of the first."""
+    lines = "\n".join((decision, *others))
+    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{lines}"
     text = full_plan("Close a lead with a note.", ux)
     (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (project / PLAN).write_text(text)
@@ -56,7 +57,7 @@ def test_the_reviewer_gets_the_decisions_and_the_block_lists_them(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images, extra=["--plan", PLAN])
     prompt = prompt_text(log)
-    assert "a note is required for every closed lead" in prompt
+    assert "keep the close dialog that asks for a note" in prompt
     assert "goes against a recorded decision is not a fault" in prompt
     assert record["decisions"] == [f"{PLAN}:{line} {CHOICE}"]
     block = look.block_text(record)
@@ -119,19 +120,8 @@ def test_a_dispute_that_cites_a_decision_line_clears_the_judgement_item(
     assert f"- decision: {PLAN}:{line} {CHOICE}" in out
 
 
-def decisions_plan(project: Path, lines: list[str]) -> int:
-    """Commit a plan whose ux_reference holds these Decision lines; returns the line number of the first."""
-    ux = "Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n"
-    text = full_plan("Close a lead with a note.", ux + "\n".join(lines))
-    (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
-    (project / PLAN).write_text(text)
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    commit(project, "plan")
-    return text.splitlines().index(lines[0]) + 1
-
-
 def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
-    line = decisions_plan(project, lines)
+    line = decision_plan(project, *lines)
     images = make_images(project, 1)
     install_agent(tmp_path, "claude", 1, answer(1, NEW))
     assert (
@@ -145,18 +135,52 @@ def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
 YES = 'the owner said "yes, keep the close dialog that asks for a note" 2026-12-01'
 
 
+@pytest.mark.parametrize(
+    "again",
+    [
+        YES,
+        'the owner said "Yes! Keep the close dialog, that asks for a note." 2026-12-01',
+    ],
+    ids=["same-words", "changed-punctuation"],
+)
 def test_three_decision_lines_that_quote_one_yes_answer_nothing(
-    tmp_path: Path, project: Path
+    tmp_path: Path, project: Path, again: str
 ) -> None:
     refused_cite(
         tmp_path,
         project,
         [
             f"Decision: `the close dialog asks for a note` stays — {YES}",
-            f"Decision: `site menu` goes — {YES}",
-            f"Decision: `footer` goes — {YES}",
+            f"Decision: `site menu` goes — {again}",
+            f"Decision: `footer` goes — {again}",
         ],
     )
+
+
+def menu_plan(project: Path, approval: str) -> None:
+    branch_off(project)
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(full_plan("Drop the menu.", f"Decision: `site menu` goes — {approval}"))
+
+
+def test_one_yes_on_two_plans_of_the_branch_answers_nothing(
+    tmp_path: Path, project: Path
+) -> None:
+    menu_plan(project, YES)
+    refused_cite(
+        tmp_path,
+        project,
+        [f"Decision: `the close dialog asks for a note` stays — {YES}"],
+    )
+
+
+def test_a_yes_of_its_own_answers_beside_another_plan_of_the_branch(
+    tmp_path: Path, project: Path
+) -> None:
+    menu_plan(project, 'the owner said "yes, drop the site menu" 2026-12-01')
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
 
 
 @pytest.mark.parametrize(
@@ -547,7 +571,7 @@ def test_a_decision_heading_with_two_spaces_is_read_and_an_en_dash_is_refused() 
     spaced = text.replace("## ux_reference", "##  ux_reference")
     line = spaced.splitlines().index(CHOICE) + 1
     assert look_ends.decisions_of(PLAN, spaced.encode()) == [f"{PLAN}:{line} {CHOICE}"]
+    en_dash = text.replace(" — the owner", " – the owner")
+    assert en_dash != text
     with pytest.raises(ValueError, match="Decision line needs"):
-        look_ends.decisions_of(
-            PLAN, text.replace(" — maintainer", " – maintainer").encode()
-        )
+        look_ends.decisions_of(PLAN, en_dash.encode())

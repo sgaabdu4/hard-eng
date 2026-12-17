@@ -224,23 +224,23 @@ def test_look_prompt_holds_only_images_and_rules(tmp_path: Path, project: Path) 
     assert project.name not in seen["cwd"]
 
 
+def one_image_prompt(tmp_path: Path, project: Path) -> str:
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "codex", make_images(project, 1))
+    return prompt_text(log)
+
+
 def test_the_prompt_tells_the_reviewer_a_field_action_is_an_icon_inside_its_field(
     tmp_path: Path, project: Path
 ) -> None:
-    images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    run_look(project, "codex", images)
-    prompt = prompt_text(log)
+    prompt = one_image_prompt(tmp_path, project)
     assert "icon inside that field, not a button beside it" in prompt
 
 
 def test_reviewer_prompt_says_the_shared_frame_is_not_clutter(
     tmp_path: Path, project: Path
 ) -> None:
-    images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    run_look(project, "codex", images)
-    prompt = prompt_text(log)
+    prompt = one_image_prompt(tmp_path, project)
     assert "An unchanged shared frame (the header, nav, footer and theme" in prompt
     assert "is not judged here and never counts as removed" in prompt
     assert "a frame that this change edits is judged" in prompt
