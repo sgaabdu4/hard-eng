@@ -993,4 +993,6 @@ if __name__ == "__main__":
                 create(args.repository.resolve(), args.new)
             install(args.repository.resolve(), args.previous_source)
     except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
-        parser.exit(1, f"{error}\n")
+        from local_edits import SETUP_STOPPED
+
+        parser.exit(1, f"{SETUP_STOPPED}{error}\n")
