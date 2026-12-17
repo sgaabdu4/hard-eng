@@ -1,0 +1,97 @@
+"""A Decision line that a session adds with quoted owner words holds words that the person typed, or the question and the answer of a question dialog."""
+
+from pathlib import Path
+
+import agent_hooks
+import pytest
+from conftest import commit
+from gate_config import JsonObject
+from test_turn_text import claude_log, said
+
+ASKED = "May the reset page drop the footer?"
+MADE_UP = "the owner's words are not found"
+
+
+def asked(question: str, options: list[str]) -> JsonObject:
+    tool: JsonObject = {
+        "type": "tool_use",
+        "id": "toolu_1",
+        "name": "AskUserQuestion",
+        "input": {
+            "questions": [
+                {"question": question, "options": [{"label": o} for o in options]}
+            ]
+        },
+    }
+    return {"type": "assistant", "message": {"role": "assistant", "content": [tool]}}
+
+
+def answered(question: str, answer: str) -> JsonObject:
+    result: JsonObject = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_1",
+        "content": f'User has answered your questions: "{question}"="{answer}". You can now continue.',
+    }
+    return {"type": "user", "message": {"role": "user", "content": [result]}}
+
+
+def stop_reason(repository: Path, entries: list[JsonObject], line: str) -> str:
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    plan = repository / "features/demo/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Demo\n\n## ux_reference\n\n")
+    commit(repository, "plan")
+    log = claude_log(repository.parent / "worker.jsonl", said("Go on."))
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    assert agent_hooks.record_session(repository, payload)
+    claude_log(log, said("Go on."), *entries)
+    plan.write_text(f"# Demo\n\n## ux_reference\n\n{line}\n")
+    return str(agent_hooks.completion(repository, payload).get("reason", ""))
+
+
+FOOTER = "Decision: the `/reset` page has no `footer` — "
+
+
+@pytest.mark.parametrize(
+    ("entries", "approval"),
+    [
+        (
+            [said("Go on.")],
+            'the owner said "yes, drop the footer on the reset page" 2026-12-17',
+        ),
+        (
+            [said("yes")],
+            f'asked "{ASKED}", the owner said "yes" 2026-12-17',
+        ),
+        (
+            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "No")],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
+    ],
+    ids=["made-up-words", "made-up-question", "option-not-chosen"],
+)
+def test_a_decision_line_with_made_up_owner_words_blocks_stop(
+    repository: Path, entries: list[JsonObject], approval: str
+) -> None:
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + approval)
+
+
+@pytest.mark.parametrize(
+    ("entries", "approval"),
+    [
+        (
+            [said("Yes, drop the footer on the reset page.")],
+            'the owner said "yes, drop the footer on the reset page" 2026-12-17',
+        ),
+        (
+            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "Yes")],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
+        ([said("Go on.")], "the owner, in session, 2026-12-17"),
+    ],
+    ids=["typed-words", "question-dialog", "no-quote"],
+)
+def test_a_decision_line_with_the_owners_words_passes_stop(
+    repository: Path, entries: list[JsonObject], approval: str
+) -> None:
+    assert MADE_UP not in stop_reason(repository, entries, FOOTER + approval)
