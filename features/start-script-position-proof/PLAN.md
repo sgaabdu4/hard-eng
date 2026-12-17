@@ -1,6 +1,6 @@
 # Prove old findings after start scripts and show why look refuses
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -37,18 +37,18 @@ Authority: Autonomous. Coordinator brief for rolling branch C, with the order ch
 
 ## Acceptance + steps
 
-- [ ] Regression: equal start scripts prove the position of old findings → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` fails before the fixes in `.hooks/browser.py`, `.hooks/browser_notes.py`, `.hooks/browser_states.py`, `.hooks/ui_measure.py`, `.hooks/ui_regress.py`, `.hooks/look_skipped.py`, `.hooks/look.py`, `.hooks/look_ends.py` and `tests/test_ui_regress.py`.
-- [ ] Equal start scripts prove position. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` equal case old.
-- [ ] Different script bytes stay a block. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` different case new.
-- [ ] Equal scripts plus a resize stay a block. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` resize case new.
-- [ ] A script on one side only stays a block. → `tests/test_ui_faults_browser.py::test_an_adjusted_page_cannot_prove_a_direct_open_state` script case, unchanged.
-- [ ] The base capture with equal hashes clears the findings in `old_finder`; an old record with no hash does not. → `tests/test_start_script_proof.py::test_the_old_finder_accepts_equal_start_scripts`.
-- [ ] A states capture with a start script keeps `replay.opening` and its hashes; `BROWSER_ARGS` drops it. → `tests/test_start_script_proof.py::test_a_states_capture_keeps_its_opening_with_a_start_script`.
-- [ ] `look` prints the reason and recovery for each refused picture. → `tests/test_look_fail_fast.py::test_look_prints_the_reason_for_each_refused_picture`.
-- [ ] The recovery names the blocking noted steps and the 900 px advice appears only for a replay. → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
-- [ ] Same bytes and equal finding keys count as old with noted hand steps. → `tests/test_start_script_proof.py::test_same_bytes_count_as_old_with_noted_steps`.
-- [ ] Existing guards stay green unchanged. → `tests/test_ui_faults_browser.py::test_a_manual_wait_requires_replay_for_positional_proof` and `tests/test_ui_faults_browser.py::test_an_adjusted_page_cannot_prove_a_direct_open_state` passed.
-- [ ] Logic: hooks make no more calls than base. → N/A — a measure, not a test: `uv run python hook_work.py --base origin/develop` reads "counts head <= base: yes" for each entry.
+- [x] Regression: equal start scripts prove the position of old findings → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` fails before the fixes in `.hooks/browser.py`, `.hooks/browser_notes.py`, `.hooks/browser_states.py`, `.hooks/ui_measure.py`, `.hooks/ui_regress.py`, `.hooks/look_skipped.py`, `.hooks/look.py`, `.hooks/look_ends.py` and `tests/test_ui_regress.py`.
+- [x] Equal start scripts prove position. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` equal case old.
+- [x] Different script bytes stay a block. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` different case new.
+- [x] Equal scripts plus a resize stay a block. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` resize case new.
+- [x] A script on one side only stays a block. → `tests/test_ui_faults_browser.py::test_an_adjusted_page_cannot_prove_a_direct_open_state` script case, unchanged.
+- [x] The base capture with equal hashes clears the findings in `old_finder`; an old record with no hash does not. → `tests/test_start_script_proof.py::test_the_old_finder_accepts_equal_start_scripts`.
+- [x] A states capture with a start script keeps `replay.opening` and its hashes; `BROWSER_ARGS` drops it. → `tests/test_start_script_proof.py::test_a_states_capture_keeps_its_opening_with_a_start_script`.
+- [x] `look` prints the reason and recovery for each refused picture. → `tests/test_look_fail_fast.py::test_look_prints_the_reason_for_each_refused_picture`.
+- [x] The recovery names the blocking noted steps and the 900 px advice appears only for a replay. → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
+- [x] Same bytes and equal finding keys count as old with noted hand steps. → `tests/test_start_script_proof.py::test_same_bytes_count_as_old_with_noted_steps`.
+- [x] Existing guards stay green unchanged. → `tests/test_ui_faults_browser.py::test_a_manual_wait_requires_replay_for_positional_proof` and `tests/test_ui_faults_browser.py::test_an_adjusted_page_cannot_prove_a_direct_open_state` passed.
+- [x] Logic: hooks make no more calls than base. → N/A — a measure, not a test: `uv run python hook_work.py --base origin/develop` reads "counts head <= base: yes" for each entry.
 
 ## Baseline + execution
 
@@ -66,12 +66,12 @@ N/A — no app screen changes; only command output text.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red then green for each point. Point 4: 3 failed, 5 near misses passed; then 8 passed. Point 1: 1 failed, the no-branch-point near miss passed; then passed. Point 2: 2 failed, the replay near miss passed; then 3 passed. Point 3: 1 failed, the other-element near miss passed; then 2 passed. The first point 3 fix let equal bytes carry findings across routes; `tests/test_ui_regress.py::test_an_identical_image_cannot_carry_findings_between_routes` caught it, and equal bytes now count only at the same route, width and height. The two guard tests passed unchanged. The 120 test files by entry point passed 3948 tests. `check --quick` and `check --static` against origin/develop passed. Final `hook_work.py --base origin/develop` at head 2a10eccee9 on stop, pre-push, session, guard and guard-sibling: counts head <= base: yes and CPU inside the control band for each. A per-function count over 5 runs shows no changed function runs in any hook entry; only module imports run, equal on both sides. Limit: a states capture hashes the environment start scripts only; a states session takes no route scripts.
 E2E: N/A — the real-browser tests run the real `browser` command on local pages.
 Real service: N/A — test pages are served locally.
 AI calls: N/A — the comparison is deterministic.
-Retro: Pending
+Retro: An empty list with no type and a cast → the types gate and the brief caught them locally. Scope rows that did not quote acceptance lines → the plan check caught it locally. An existing route test caught the first point 3 fix. The plan rows were first committed with their tests and had no Regression row → the plan-first check caught it locally in a gate run; the branch was rebuilt so each plan commit comes first. The Stop check failed while plans were Ready → expected during the build; the plans close Complete only after their checks.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
