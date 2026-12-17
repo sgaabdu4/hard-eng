@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -842,13 +843,20 @@ def test_each_tool_step_runs_in_its_own_process_group(
     assert process == group
 
 
-TOOL_PAGE = (
-    "<form toolname=find_item tooldescription='Find one item'>"
-    "<input name=item><button>Find</button></form>"
-    "<script>navigator.modelContext?.registerTool?.({name:'count_items',"
-    "description:'Count the items',inputSchema:{type:'object',properties:{}},"
-    "execute:()=>({content:[{type:'text',text:'0'}]})})</script>"
-)
+TOOL_PAGE = """<h1>Plain page</h1>
+<script>
+setTimeout(() => {
+  const context = document.modelContext ?? navigator.modelContext;
+  if (context) {
+    context.registerTool({
+      name: "ping",
+      description: "Answers ok.",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    });
+  }
+}, 800);
+</script>"""
 
 
 def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
@@ -857,6 +865,7 @@ def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
         opened = subprocess.run(
             [*run, "open", url], capture_output=True, text=True, check=True, env=env
         )
+        time.sleep(1.5)
         shown = subprocess.run(
             [*run, "eval", "1"], capture_output=True, text=True, check=True, env=env
         )
@@ -876,8 +885,10 @@ def test_a_page_with_a_webmcp_tool_still_gives_capture_plain_eval_output(
         key: value for key, value in space.items() if key != "AGENT_BROWSER_NO_WEBMCP"
     }
 
-    assert "WebMCP" in "".join(raw_eval(tool, bare, url))
-    assert json.loads(raw_eval(tool, space, url)[1]) == 1
+    assert "WebMCP" in raw_eval(tool, bare, url)[1]
+    opened, shown = raw_eval(tool, space, url)
+    assert "WebMCP" not in opened
+    assert json.loads(shown) == 1
     browser.browser_command(
         tmp_path, ["capture", url, "--session", session(), "--name", "tools"]
     )
