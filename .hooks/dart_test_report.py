@@ -83,10 +83,10 @@ def test_failure(events: list[JsonObject]) -> str | None:
     return f"Dart test failure: {name}{detail}"
 
 
-def unstructured_reason(path: Path) -> str | None:
-    """The tool's own words, when the run ended before any test event."""
+def plain_lines(text: str) -> list[str]:
+    """The non-blank lines of a tool's output that are not reporter events."""
     lines = []
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         try:
             if isinstance(json.loads(line), dict):
                 continue
@@ -94,9 +94,29 @@ def unstructured_reason(path: Path) -> str | None:
             pass
         if line.strip():
             lines.append(line)
+    return lines
+
+
+def unstructured_reason(path: Path) -> str | None:
+    """The tool's own words, when the run ended before any test event."""
+    lines = plain_lines(path.read_text())
     if not lines:
         return None
     return "Dart test run ended before its first test:\n" + "\n".join(lines[:20])
+
+
+def start_error(text: str) -> str | None:
+    """The first line that says why a tool stopped: an error line, else a failure line, else its first line."""
+    lines = [line.strip() for line in plain_lines(text)]
+    for event in dart_event_lines(text):
+        if event.get("type") == "error" and isinstance(
+            error := event.get("error"), str
+        ):
+            lines += [part.strip() for part in error.splitlines() if part.strip()]
+    for word in ("error", "fail"):
+        if found := next((line for line in lines if word in line.lower()), None):
+            return found[:300]
+    return lines[0][:300] if lines else None
 
 
 def failure_detail(error: str | None, printed: str, place: str) -> str:
