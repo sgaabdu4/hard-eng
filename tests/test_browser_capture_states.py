@@ -121,7 +121,8 @@ def test_the_page_line_names_absent_and_taken_widths(tmp_path: Path) -> None:
     folder.mkdir(parents=True)
     images = [folder / f"p-{width}.png" for width in (390, 768, 1280)]
     absent_record(tmp_path, images[0], 390, 0, "fresh")
-    for image, findings in zip(images[1:], ([{"rule": "text-size"}], []), strict=True):
+    shown: list[list[dict[str, object]]] = [[{"rule": "text-size"}], []]
+    for image, findings in zip(images[1:], shown, strict=True):
         image.write_bytes(image.name.encode())
         write_record(tmp_path, image, int(image.stem[2:]), findings, "/a")
     line, found = page_line("p", images)
