@@ -953,6 +953,7 @@ def write_record(
     pointer_held: bool = False,
     navigation_steps: list[str] | None = None,
     manual_start: str | None = None,
+    start_scripts: list[str] | None = None,
     opening: str = "",
 ) -> Path:
     from capture_fresh import engine_pins
@@ -983,6 +984,8 @@ def write_record(
         payload["pointer_held"] = True
     if navigation_steps:
         payload["navigation_steps"] = navigation_steps
+    if start_scripts:
+        payload["start_scripts"] = start_scripts
     state = {
         "manual_start": manual_start or None,
         "replay": {"opening": opening} if opening else None,
