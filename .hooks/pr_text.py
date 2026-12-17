@@ -646,7 +646,7 @@ def local_body_problems(
                 )
 
             found = form(files)
-            if found:
+            if found and not guarded:
                 from local_ui_proof import without_format_only
 
                 kept = without_format_only(root, ref, None, files, policy["ui_paths"])
