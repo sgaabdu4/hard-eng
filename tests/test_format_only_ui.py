@@ -290,8 +290,8 @@ def ship_evidence(root: Path, note: str = "") -> None:
     from test_pr_text import _VALID
 
     base = git(root, "rev-parse", "origin/main")
-    files = _local_changed_files(root, base)
-    _attach_local_patches(root, base, files, ["src/**"])
+    files = _local_changed_files(root, base, None)
+    _attach_local_patches(root, base, files, ["src/**"], None)
     pull = _PullRequest(
         state="open",
         draft=False,
@@ -401,8 +401,8 @@ def retried(root: Path, pull: Pull, reason: str = "") -> tuple[list[int], str]:
     from pr_text import _attach_local_patches, _local_changed_files
 
     base = git(root, "rev-parse", "origin/main")
-    files = _local_changed_files(root, base)
-    _attach_local_patches(root, base, files, ["src/**"])
+    files = _local_changed_files(root, base, None)
+    _attach_local_patches(root, base, files, ["src/**"], None)
     seen: list[int] = []
 
     def judge(
