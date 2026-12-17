@@ -1,10 +1,14 @@
 """What the pre-fix tree of a Dart regression test needs from the checkout: package files and generated code (#1474)."""
 
+import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
-from regression_commands import git_env
+from process_group import run_in_group
+from regression_commands import git_env, test_env
+from tool_setup import managed_command
 
 type Copy = Callable[[str], None]
 
@@ -34,13 +38,71 @@ def _same_l10n(root: Path, tree: Path, folder: PurePosixPath) -> bool:
     )
 
 
-def prepare_generated(root: Path, tree: Path, pkg: str, copy: Copy) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's; return why the tree cannot be made."""
+def _generate(
+    name: str, cmd: list[str], tree: Path, cwd: Path, timeout: float
+) -> str | None:
+    try:
+        done = run_in_group(
+            cmd,
+            cwd=cwd,
+            env=test_env(tree),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired:
+        return f"{name} did not finish within {timeout:.0f} s"
+    except OSError as error:
+        return f"{name} could not start: {error}"
+    return f"{name} failed (exit {done.returncode})" if done.returncode else None
+
+
+def _build_runner(
+    tree: Path, home: PurePosixPath, outputs: list[str]
+) -> list[str] | str:
+    from dart_pubspec import _load_pubspec_dicts
+
+    pubspec = (home / "pubspec.yaml").as_posix()
+    try:
+        data = dict(_load_pubspec_dicts(tree, [pubspec])).get(pubspec, {})
+    except RuntimeError as error:
+        return f"`{pubspec}` could not be read: {error}"
+    if not any(
+        isinstance(deps := data.get(key), dict) and "build_runner" in deps
+        for key in ("dev_dependencies", "dependencies")
+    ):
+        return f"`{outputs[0]}` needs build_runner, and `{pubspec}` lists none"
+    top, current = tree.resolve(), (tree / home).resolve()
+    while not (current / ".dart_tool/package_config.json").is_file():
+        if current == top:
+            return f"`{home}` has no `.dart_tool/package_config.json`"
+        current = current.parent
+    config = current / ".dart_tool/package_config.json"
+    try:
+        packages = json.loads(config.read_text())["packages"]
+        uri = next(p["rootUri"] for p in packages if p["name"] == "build_runner")
+    except (OSError, ValueError, LookupError, TypeError, StopIteration):
+        uri = None
+    if not isinstance(uri, str):
+        return f"`{config.relative_to(top)}` has no build_runner"
+    folder = config.parent / unquote(uri.removeprefix("file://"))
+    filters = [f"--build-filter={PurePosixPath(o).relative_to(home)}" for o in outputs]
+    script = folder / "bin/build_runner.dart"
+    dart = managed_command(["dart"], tree / home)
+    return [*dart, f"--packages={config}", str(script), "build", *filters]
+
+
+def prepare_generated(
+    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy
+) -> str | None:
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made."""
     from ship_actions import LocalizationOutput, _same_bytes, localization_output
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
     parts: list[str] = []
+    stale: dict[PurePosixPath, list[str]] = {}
     pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
     for rel in _git_files(root, *ignored):
@@ -56,8 +118,28 @@ def prepare_generated(root: Path, tree: Path, pkg: str, copy: Copy) -> str | Non
                 copy(rel)
             continue
         source = path.parent / f"{path.name.partition('.')[0]}.dart"
-        if path.name.count(".") > 1 and _same_bytes(root / source, tree / source):
+        if path.name.count(".") < 2 or not (root / source).is_file():
+            continue
+        if _same_bytes(root / source, tree / source):
             parts.append(rel)
+        else:
+            home = next(
+                (p for p in path.parents if (tree / p / "pubspec.yaml").is_file()),
+                PurePosixPath(),
+            )
+            stale.setdefault(home, []).append(rel)
+    for folder, same in l10n.items():
+        if same:
+            continue
+        cmd = [*managed_command(["flutter"], tree / folder), "gen-l10n"]
+        if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
+            return problem
+    for home, outputs in stale.items():
+        cmd = _build_runner(tree, home, outputs)
+        if isinstance(cmd, str):
+            return cmd
+        if problem := _generate("build_runner", cmd, tree, tree / home, timeout):
+            return problem
     for rel in parts:
         copy(rel)
     return None
