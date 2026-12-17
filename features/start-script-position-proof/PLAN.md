@@ -22,6 +22,7 @@ Deliverables: None
 - Script on one side only: In scope — A script on one side only stays a block.
 - States capture with a start script: In scope — A states capture with a start script keeps `replay.opening` and its hashes; `BROWSER_ARGS` drops it.
 - Old records with no hash: In scope — The base capture with equal hashes clears the findings in `old_finder`; an old record with no hash does not.
+- Base steps name the start scripts: In scope — When the head capture holds start scripts, the base steps say to take the base with the same start scripts; a capture with no start script keeps the same steps as before.
 
 ## Repository context
 
@@ -43,6 +44,7 @@ Authority: Autonomous. Coordinator brief for rolling branch C, with the order ch
 - [x] Equal scripts plus a resize stay a block. → `tests/test_start_script_proof.py::test_start_scripts_prove_position_only_when_equal` resize case new.
 - [x] A script on one side only stays a block. → `tests/test_ui_faults_browser.py::test_an_adjusted_page_cannot_prove_a_direct_open_state` script case, unchanged.
 - [x] The base capture with equal hashes clears the findings in `old_finder`; an old record with no hash does not. → `tests/test_start_script_proof.py::test_the_old_finder_accepts_equal_start_scripts`.
+- [x] When the head capture holds start scripts, the base steps say to take the base with the same start scripts; a capture with no start script keeps the same steps as before. → `tests/test_start_script_proof.py::test_the_base_steps_name_the_start_scripts_of_the_head`.
 - [x] A states capture with a start script keeps `replay.opening` and its hashes; `BROWSER_ARGS` drops it. → `tests/test_start_script_proof.py::test_a_states_capture_keeps_its_opening_with_a_start_script`.
 - [x] `look` prints the reason and recovery for each refused picture. → `tests/test_look_fail_fast.py::test_look_prints_the_reason_for_each_refused_picture`.
 - [x] The recovery names the blocking noted steps and the 900 px advice appears only for a replay. → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
