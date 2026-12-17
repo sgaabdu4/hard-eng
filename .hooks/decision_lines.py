@@ -1,6 +1,7 @@
 """The `Decision:` lines of a plan's ux_reference section: one parser for look and challenge."""
 
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import NamedTuple
 
@@ -29,6 +30,55 @@ def quoted_names(choice: str) -> frozenset[str]:
     return frozenset(
         folded(next(part for part in found if part)) for found in QUOTED.findall(choice)
     )
+
+
+def normal(text: str) -> str:
+    """The text folded, with no punctuation and no `(Recommended)`, so one answer reads the same wherever it is quoted."""
+    text = text.lower().replace("(recommended)", " ")
+    return " ".join("".join(c if c.isalnum() else " " for c in text).split())
+
+
+def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
+    """The quoted owner answers and the quoted questions (a quote right after the word `asked`) of an approval part, in normal form."""
+    answers: list[str] = []
+    questions: list[str] = []
+    for found in QUOTED.finditer(approval):
+        text = normal(next(part for part in found.groups() if part))
+        asked = approval[: found.start()].rstrip().lower().endswith("asked")
+        (questions if asked else answers).append(text)
+    return answers, questions
+
+
+def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
+    """True when every word of each name stands in the said texts."""
+    words = set(" ".join(said).split())
+    return all(set(normal(name).split()) <= words for name in names)
+
+
+def answered_names(decision: "Decision") -> frozenset[str]:
+    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, and those words or its quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
+    answers, questions = owner_quotes(decision.approval)
+    names = quoted_names(decision.choice)
+    if not (decision.dated and answers and names_said(names, answers + questions)):
+        return frozenset()
+    return frozenset(normal(name) for name in names)
+
+
+def reused(decisions: list[tuple[str, "Decision"]]) -> set[str]:
+    """The places of lines whose owner answer another line of the same plans also quotes, unless the line quotes its own question that names each name of its choice."""
+    seen: dict[str, set[str]] = {}
+    for place, decision in decisions:
+        for answer in owner_quotes(decision.approval)[0]:
+            seen.setdefault(answer, set()).add(place)
+    shared = {place for places in seen.values() if len(places) > 1 for place in places}
+    return {
+        place
+        for place, decision in decisions
+        if place in shared
+        and not names_said(
+            quoted_names(decision.choice), owner_quotes(decision.approval)[1]
+        )
+    }
 
 
 def exact_route(captured: str, route: str) -> bool:
