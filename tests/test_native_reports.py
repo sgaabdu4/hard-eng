@@ -8,6 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
+from typing import cast, override
 
 import debt
 import pytest
@@ -364,6 +365,7 @@ class Asked(dict[str, object]):
         super().__init__(gate)
         self.asked: list[str] = []
 
+    @override
     def get(self, key: str, default: object = None) -> object:
         self.asked.append(key)
         return super().get(key, default)
@@ -396,7 +398,7 @@ def test_a_gate_reads_coverage_from_its_report_and_asks_no_call_for_its_role(
 ) -> None:
     """The stop hook counts every call, so the role comes by membership and subscript (#1332)."""
     gate = Asked(named_gate(kind, role, []))
-    assert reads_coverage(gate) is reads
+    assert reads_coverage(cast(Gate, gate)) is reads
     assert gate.asked == ["report"]
 
 
