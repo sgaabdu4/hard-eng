@@ -234,6 +234,17 @@ def test_the_prompt_tells_the_reviewer_a_field_action_is_an_icon_inside_its_fiel
     assert "icon inside that field, not a button beside it" in prompt
 
 
+def test_reviewer_prompt_says_the_shared_frame_is_not_clutter(
+    tmp_path: Path, project: Path
+) -> None:
+    images = make_images(project, 1)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "codex", images)
+    prompt = prompt_text(log)
+    assert "The shared frame (the header, nav, footer and theme" in prompt
+    assert "is not judged here and never counts as removed" in prompt
+
+
 def test_look_falls_back_to_a_fresh_same_agent_session(
     tmp_path: Path, project: Path
 ) -> None:
