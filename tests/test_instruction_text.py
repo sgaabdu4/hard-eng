@@ -18,7 +18,6 @@ from project_files import (
     gate_input_names,
     instruction_name,
     keeping,
-    official_copy,
 )
 from source_pins import pin
 from whole_project import unnamed_markdown
@@ -287,6 +286,8 @@ def test_a_startup_calls_no_function_for_each_official_copy(tmp_path: Path) -> N
 def test_the_record_filter_and_official_copy_name_the_same_copies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, accepted: bool
 ) -> None:
+    from project_files import official_copy
+
     asked: list[str] = []
 
     def matches(_root: Path, copy: str) -> bool:
