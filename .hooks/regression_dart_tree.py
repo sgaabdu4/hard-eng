@@ -1,6 +1,7 @@
 """What the pre-fix tree of a Dart regression test needs from the checkout: package files and generated code (#1474)."""
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -85,22 +86,86 @@ def _build_runner(
     return [*dart, f"--packages={config}", str(script), "build", *filters]
 
 
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def _home(tree: Path, path: PurePosixPath) -> PurePosixPath:
+    return next(
+        (p for p in path.parents if (tree / p / "pubspec.yaml").is_file()),
+        PurePosixPath(),
+    )
+
+
+def _is_part(directive: re.Match[str]) -> bool:
+    return directive.group(0).lstrip().startswith("part")
+
+
+def _part_of(directive: re.Match[str]) -> bool:
+    return _is_part(directive) and not directive.group(1).strip().startswith(("'", '"'))
+
+
+def _links(
+    tree: Path, tracked: list[str]
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Each missing output that a tracked Dart file takes as a part, with that file; and the project files that each such file imports or exports."""
+    from ship_actions import DIRECTIVE, PACKAGE_NAME, QUOTED, dart_target
+
+    names: dict[PurePosixPath, tuple[str, str] | None] = {}
+    needs: dict[str, str] = {}
+    uses: dict[str, list[str]] = {}
+    for rel in tracked:
+        path = PurePosixPath(rel)
+        home = _home(tree, path)
+        if home not in names:
+            hit = PACKAGE_NAME.search(_read(tree / home / "pubspec.yaml"))
+            names[home] = (home.as_posix(), hit.group(1)) if hit else None
+        parts: list[str] = []
+        imported: list[str] = []
+        for directive in DIRECTIVE.finditer(_read(tree / rel)):
+            if _part_of(directive):
+                continue
+            for uri in QUOTED.findall(directive.group(1)):
+                if target := dart_target(uri, path.parent.as_posix(), names[home]):
+                    (parts if _is_part(directive) else imported).append(target)
+        needs.update((part, rel) for part in parts if not (tree / part).exists())
+        uses[rel] = imported
+    return needs, uses
+
+
+def _copyable(root: Path, tree: Path, rel: str, sources: list[str]) -> bool:
+    """The checkout's output is a part of its source, and the source, each project file it imports and its package's build settings are the same in both."""
+    from ship_actions import DIRECTIVE, _same_bytes
+
+    home = _home(tree, PurePosixPath(rel))
+    settings = [(home / name).as_posix() for name in ("pubspec.yaml", "build.yaml")]
+    return any(map(_part_of, DIRECTIVE.finditer(_read(root / rel)))) and all(
+        _same_bytes(root / name, tree / name)
+        or not ((root / name).exists() or (tree / name).exists())
+        for name in (*sources, *settings)
+    )
+
+
 def prepare_generated(
     root: Path, tree: Path, pkg: str, timeout: float, copy: Copy
 ) -> str | None:
     """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made."""
     from generated_marks import LocalizationOutput, localization_output
-    from ship_actions import _same_bytes
 
+    pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
+    tracked = _git_files(tree, "--", pattern)
+    needs, uses = _links(tree, tracked)
+    known = set(tracked)
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
-    parts: list[str] = []
-    stale: dict[PurePosixPath, list[str]] = {}
-    pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
+    make: dict[PurePosixPath, list[str]] = {}
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
     for rel in _git_files(root, *ignored):
         path = PurePosixPath(rel)
-        if (tree / rel).exists():
+        if (tree / rel).exists() or rel in needs:
             continue
         package = localization_output(root, rel, mains)
         if package is not None:
@@ -110,25 +175,23 @@ def prepare_generated(
             if l10n[folder]:
                 copy(rel)
             continue
-        source = path.parent / f"{path.name.partition('.')[0]}.dart"
-        if path.name.count(".") < 2 or not (root / source).is_file():
-            continue
-        if _same_bytes(root / source, tree / source):
+        stem = path.parent / f"{path.name.partition('.')[0]}.dart"
+        if path.name.count(".") > 1 and stem.as_posix() in known:
+            make.setdefault(_home(tree, path), []).append(rel)
+    parts: list[str] = []
+    for rel, source in needs.items():
+        if _copyable(root, tree, rel, [source, *uses[source]]):
             parts.append(rel)
         else:
-            home = next(
-                (p for p in path.parents if (tree / p / "pubspec.yaml").is_file()),
-                PurePosixPath(),
-            )
-            stale.setdefault(home, []).append(rel)
+            make.setdefault(_home(tree, PurePosixPath(rel)), []).append(rel)
     for folder, same in l10n.items():
         if same:
             continue
-        cmd = [*managed_command(["flutter"], tree / folder), "gen-l10n"]
+        cmd = [*managed_command(["flutter"], root / folder), "gen-l10n"]
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
-    for home, outputs in stale.items():
-        cmd = _build_runner(root, tree, home, outputs)
+    for home, outputs in sorted(make.items()):
+        cmd = _build_runner(root, tree, home, sorted(outputs))
         if isinstance(cmd, str):
             return cmd
         if problem := _generate("build_runner", cmd, tree, tree / home, timeout):
