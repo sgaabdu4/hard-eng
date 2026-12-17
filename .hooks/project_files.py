@@ -362,13 +362,15 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
     kept: list[str] = []
     start = 0
     end = len(names)
-    for record in [name for name in names if name[-12:] == "/SOURCE.json"]:
-        copy = official_copy(record)
-        if (
-            copy is None
-            or record != f"{copy}/SOURCE.json"
-            or not os.path.isfile(f"{root}/{record}")
-        ):
+    for record in [
+        name
+        for name in names
+        if name[-12:] == "/SOURCE.json"
+        and name[:15] == ".agents/skills/"
+        and "/references/official/" in name[:-12]
+    ]:
+        skill, _, copy = record[15:-12].partition("/references/official/")
+        if "/" in skill or "/" in copy or not os.path.isfile(f"{root}/{record}"):
             continue
         folder = record[:-11]
         size = len(folder)
@@ -377,16 +379,16 @@ def gate_input_names(root: Path, names: list[str], *, starting: bool) -> list[st
             low -= 1
         while high < end and names[high][:size] == folder:
             high += 1
-        if not starting and not official_copy_matches(root, copy):
+        if not starting and not official_copy_matches(root, record[:-12]):
             continue
         kept += names[start:low]
         if starting:
-            # Session preflight leaves guide prose and licenses to verification.
-            kept.extend(
+            # Inline, as a session start counts every call; guide prose and licenses wait for verification.
+            kept += [
                 name
                 for name in names[low:high]
                 if name != record and name[-3:] != ".md" and name[-8:] != "/LICENSE"
-            )
+            ]
         start = high
     kept += names[start:]
     if not starting:
