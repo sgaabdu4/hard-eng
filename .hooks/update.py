@@ -32,7 +32,7 @@ from release_history import (
     recorded_revisions,
 )
 from submodules import update_submodules
-from update_gates import BYTE_PLAN, PLAN_SECONDS, formatter_pin_changed, validate_gates
+from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -329,11 +329,13 @@ def update_plan(
     take_update: bool = False,
     replaced: dict[str, str] | None = None,
     formatted: set[str] | None = None,
-    timeout: float = 60,
+    timeout: float | None = None,
 ) -> tuple[dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]]:
+    from plan_limits import plan_limit
+    from update_drops import dropped
+
     environment = {**(hook_chain.plan_env(env, chained) or os.environ), BYTE_PLAN: "1"}
-    if timeout != 60:
-        environment[PLAN_SECONDS] = f"{timeout:g}"
+    limit = plan_limit(timeout, environment)
     try:
         planned = subprocess.run(
             [
@@ -350,11 +352,11 @@ def update_plan(
             env=environment,
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=limit,
             check=False,
         )
     except subprocess.TimeoutExpired as error:
-        raise ValueError(PLAN_TIMEOUT.format(timeout)) from error
+        raise ValueError(PLAN_TIMEOUT.format(limit)) from error
     before, _, pending = planned.stderr.partition("CI setup pending:")
     tell_once(before + pending.partition("\n")[2])
     if planned.returncode != 0:
@@ -380,8 +382,6 @@ def update_plan(
     }
     skills = {path.name for path in (source / ".agents/skills").iterdir()}
     unused = skills - {Path(name).name for name in plan["links"]}
-    from update_drops import dropped
-
     links: dict[str, str | None] = {
         name: target
         for name, target in plan["links"].items()

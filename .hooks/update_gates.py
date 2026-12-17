@@ -17,9 +17,6 @@ from gate_config import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-    from contextlib import AbstractContextManager
-
     from gate_config import GateConfig
 
 GATE_CHECK = """import sys
@@ -34,7 +31,6 @@ for gate in gates:
 PIN_FILE = ".hooks/tool_setup.py"
 BIOME_SCHEMA = "https://biomejs.dev/schemas/"
 BYTE_PLAN = "HARD_ENG_BYTE_PLAN"
-PLAN_SECONDS = "HARD_ENG_PLAN_SECONDS"
 BIOME_CONFIGS = ("biome.json", "biome.jsonc")
 
 
@@ -567,9 +563,10 @@ def plan_formatter_update(
     *,
     formatted: set[str] | None = None,
     legacy: bool = False,
-    deadline: float | None = None,
+    started: float | None = None,
 ) -> None:
     from hook_chain import SETUP_COMMAND
+    from plan_limits import formatter_budget, formatter_deadline
     from update import maybe_installed, write_changes
     from update_runner import candidate_worktree, tree_entries
 
@@ -589,7 +586,7 @@ def plan_formatter_update(
     tree = root
     try:
         with (
-            formatter_budget(deadline),
+            formatter_budget(None if started is None else formatter_deadline(started)),
             candidate_worktree(root, "HEAD", hooks=False) as tree,
         ):
             tree = tree.resolve()
@@ -627,40 +624,6 @@ def plan_formatter_update(
             f"Biome {version} update stopped on the shipping base: {reason}. "
             f"Retry with `{SETUP_COMMAND}` from the project root."
         ) from error
-
-
-def formatter_deadline(started: float) -> float:
-    """The formatter ends 15 s before the plan limit that the caller set: 45 s of the installer's own 60 s plan."""
-    import os
-
-    return started + float(os.environ.get(PLAN_SECONDS) or 60) - 15
-
-
-def formatter_budget(deadline: float | None) -> "AbstractContextManager[None]":
-    import signal
-    import time
-    from contextlib import contextmanager
-
-    def expired(_signal: int, _frame: object) -> None:
-        raise ValueError("the pinned formatter ran past the setup plan time budget")
-
-    @contextmanager
-    def within() -> "Generator[None]":
-        if deadline is None:
-            yield
-            return
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            expired(0, None)
-        previous = signal.signal(signal.SIGALRM, expired)
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        try:
-            yield
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            signal.signal(signal.SIGALRM, previous)
-
-    return within()
 
 
 def biome_scopes(
