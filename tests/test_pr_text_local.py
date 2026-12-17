@@ -4,6 +4,7 @@ import io
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import commit, git
@@ -234,12 +235,12 @@ def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environm
     inside = []
     started: list[tuple[str, dict[str, str] | None]] = []
 
-    def spy(command: list[str], *args: object, **kwargs: object) -> object:
+    def spy(command: list[str], *args: Any, **kwargs: Any) -> Any:
         if inside and command[0] == "git":
             started.append((git_subcommand(command), kwargs.get("env")))
         return real_run(command, *args, **kwargs)
 
-    def judged(*args: object, **kwargs: object) -> object:
+    def judged(*args: Any, **kwargs: Any) -> Any:
         inside.append(True)
         try:
             return real_judge(*args, **kwargs)
