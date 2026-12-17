@@ -193,12 +193,143 @@ def test_a_local_body_check_ignores_screen_changes_made_on_the_base_after_the_fo
     assert local_body_problems(root, _VALID, "main", None) == []
 
 
-def test_a_guarded_local_check_runs_no_formatter_to_excuse_a_format_only_file(
+def guarded_retry_check(root: Path, calls: Path) -> list[str]:
+    import local_ui_proof
+
+    local_ui_proof.FORMATTED.clear()
+    problems = local_body_problems(root, _VALID, "origin/main", None, guarded=True)
+    assert calls.exists(), "the formatter must have run"
+    return problems
+
+
+def test_a_guarded_check_of_a_format_only_ui_file_asks_no_screen_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from test_format_only_ui import format_only_branch
 
     root, calls = format_only_branch(tmp_path, monkeypatch)
 
+    assert guarded_retry_check(root, calls) == []
+
+
+def git_subcommand(command: list[str]) -> str:
+    words = iter(command[1:])
+    for word in words:
+        if word == "-c":
+            next(words)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    real_run = subprocess.run
+    real_judge = local_ui_proof.without_format_only
+    inside = []
+    started: list[tuple[str, dict[str, str] | None]] = []
+
+    def spy(command: list[str], *args: object, **kwargs: object) -> object:
+        if inside and command[0] == "git":
+            started.append((git_subcommand(command), kwargs.get("env")))
+        return real_run(command, *args, **kwargs)
+
+    def judged(*args: object, **kwargs: object) -> object:
+        inside.append(True)
+        try:
+            return real_judge(*args, **kwargs)
+        finally:
+            inside.clear()
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(local_ui_proof, "without_format_only", judged)
+
+    assert guarded_retry_check(root, calls) == []
+    assert {name for name, _ in started} >= {
+        "status",
+        "rev-parse",
+        "cat-file",
+        "ls-files",
+        "worktree",
+    }
+    assert [
+        name for name, env in started if not env or env["GIT_OPTIONAL_LOCKS"] != "0"
+    ] == []
+
+
+def test_a_guarded_retry_starts_no_smudge_filter_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "smudged"
+    (root / ".git/info/attributes").write_text("*.tsx filter=spy\n")
+    git(root, "config", "filter.spy.smudge", f"touch {marker}; cat")
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
+    local_ui_proof.FORMATTED.clear()
+    assert local_body_problems(root, _VALID, "origin/main", None) == []
+    assert marker.exists(), "the filter must be able to run when nothing guards it"
+
+
+def repository_state(root: Path) -> tuple[str, ...]:
+    from hashlib import sha256
+
+    folder = root / ".git"
+    return (
+        git(root, "worktree", "list", "--porcelain"),
+        git(root, "for-each-ref"),
+        git(root, "config", "--local", "--list"),
+        " ".join(sorted(path.name for path in (folder / "worktrees").glob("*"))),
+        sha256((folder / "index").read_bytes()).hexdigest(),
+    )
+
+
+def test_a_guarded_retry_leaves_the_repository_as_it_found_it_after_a_pass_and_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    import update_gates
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    before = repository_state(root)
+
+    assert guarded_retry_check(root, calls) == []
+    assert repository_state(root) == before
+
+    attempts = []
+
+    def failing(*_args: object, **_kwargs: object) -> None:
+        attempts.append(True)
+        raise ValueError("the formatter failed")
+
+    monkeypatch.setattr(update_gates, "run_formatter", failing)
+    local_ui_proof.FORMATTED.clear()
     assert local_body_problems(root, _VALID, "origin/main", None, guarded=True)
-    assert not calls.exists()
+    assert attempts
+    assert repository_state(root) == before
+
+
+def test_a_guarded_retry_never_starts_the_formatter_of_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_format_only_ui import format_only_branch
+
+    root, calls = format_only_branch(tmp_path, monkeypatch)
+    marker = tmp_path / "project-biome-ran"
+    biome = root / "node_modules/.bin/biome"
+    biome.parent.mkdir(parents=True)
+    biome.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    biome.chmod(0o755)
+
+    assert guarded_retry_check(root, calls) == []
+    assert not marker.exists()
