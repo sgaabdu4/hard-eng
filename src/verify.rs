@@ -1,7 +1,7 @@
 use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
 use crate::jobs;
-use crate::report::{self, Format, Outcome};
+use crate::report::{self, Format, Location, Outcome};
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
 };
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 const JUNIT: &str = "js-test.junit.xml";
 const COVERAGE: &str = "js-test.coverage";
+const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
 
 struct Ran {
@@ -31,29 +32,40 @@ pub fn is_test_file(path: &str) -> bool {
             .any(|kind| stem.ends_with(&format!(".{kind}")) || stem.ends_with(&format!("_{kind}")))
 }
 
-pub fn test_files(loaded: &work::Loaded) -> Result<BTreeSet<String>, CheckError> {
-    let mut tests = BTreeSet::new();
-    for package in loaded.pick.packages() {
-        for file in git::tree_files(&loaded.root, package)? {
-            if is_test_file(&file) && !has_modules_folder(&file) {
-                tests.insert(file);
-            }
-        }
-    }
-    Ok(tests)
+pub struct Scope {
+    pub tests: BTreeSet<String>,
+    pub vanished: Vec<String>,
 }
 
-pub fn had_tests(loaded: &work::Loaded) -> Result<bool, CheckError> {
-    for package in loaded.pick.packages() {
-        let files = git::files_at(&loaded.root, &loaded.base, package)?;
-        if files
-            .iter()
-            .any(|file| is_test_file(file) && !has_modules_folder(file))
-        {
-            return Ok(true);
-        }
+impl Scope {
+    pub fn runs(&self) -> bool {
+        !self.tests.is_empty() || !self.vanished.is_empty()
     }
-    Ok(false)
+}
+
+fn is_counted_test(file: &str) -> bool {
+    is_test_file(file) && !has_modules_folder(file)
+}
+
+pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
+    let mut found = Scope {
+        tests: BTreeSet::new(),
+        vanished: Vec::new(),
+    };
+    for package in loaded.pick.packages() {
+        let now: Vec<String> = git::tree_files(&loaded.root, package)?
+            .into_iter()
+            .filter(|file| is_counted_test(file))
+            .collect();
+        let had = git::files_at(&loaded.root, &loaded.base, package)?
+            .iter()
+            .any(|file| is_counted_test(file));
+        if now.is_empty() && had {
+            found.vanished.push(package.to_owned());
+        }
+        found.tests.extend(now);
+    }
+    Ok(found)
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
@@ -75,14 +87,15 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let dir = options.records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
 
-    let tests = test_files(&loaded)?;
+    let scope = scope(&loaded)?;
+    let tests = scope.tests.clone();
     let ran = if tests.is_empty() {
         None
     } else {
         Some(run_tests(options, &loaded, &dir, &tests)?)
     };
 
-    let tested = test_job(&loaded, &dir, &tests, ran.as_ref())?;
+    let tested = test_job(&loaded, &dir, &scope, ran.as_ref())?;
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -188,9 +201,10 @@ fn run_tests(
 fn test_job(
     loaded: &work::Loaded,
     dir: &Path,
-    tests: &BTreeSet<String>,
+    scope: &Scope,
     ran: Option<&Ran>,
 ) -> Result<Job, CheckError> {
+    let tests = &scope.tests;
     let mut files: Vec<String> = tests.iter().cloned().collect();
     files.extend(
         loaded
@@ -204,11 +218,25 @@ fn test_job(
     let inputs = identity(&loaded.root, jobs::TEST, &[], &files);
     let Some(ran) = ran else {
         let evidence = dir.join("js-test.txt");
-        fs::write(&evidence, "no test file in a picked package\n").map_err(io)?;
+        if scope.vanished.is_empty() {
+            fs::write(&evidence, "no test file in a picked package\n").map_err(io)?;
+            return Ok(Job {
+                name: jobs::TEST,
+                outcome: Outcome::Pass,
+                skipped: true,
+                evidence,
+                inputs,
+            });
+        }
+        fs::write(
+            &evidence,
+            format!("{LOST}: {}\n", scope.vanished.join(", ")),
+        )
+        .map_err(io)?;
         return Ok(Job {
             name: jobs::TEST,
-            outcome: Outcome::Pass,
-            skipped: true,
+            outcome: with_vanished(Outcome::Pass, &scope.vanished),
+            skipped: false,
             evidence,
             inputs,
         });
@@ -227,9 +255,34 @@ fn test_job(
     }
     Ok(Job {
         name: jobs::TEST,
-        outcome,
+        outcome: with_vanished(outcome, &scope.vanished),
         skipped: false,
         evidence: ran.junit.clone(),
         inputs,
     })
+}
+
+fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {
+    let places = vanished.iter().map(|package| Location {
+        file: package.clone(),
+        line: None,
+        rule: Some(LOST.to_owned()),
+    });
+    match outcome {
+        Outcome::Pass if !vanished.is_empty() => Outcome::Findings {
+            count: vanished.len(),
+            locations: places.collect(),
+        },
+        Outcome::Findings {
+            count,
+            mut locations,
+        } => {
+            locations.extend(places);
+            Outcome::Findings {
+                count: count + vanished.len(),
+                locations,
+            }
+        }
+        other => other,
+    }
 }

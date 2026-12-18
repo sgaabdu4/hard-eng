@@ -362,7 +362,13 @@ fn a_change_that_deletes_every_test_file_still_expects_the_test_job_and_it_has_n
     );
     let records = repo.records(&["js-test"])?;
     let record = records.get("js-test").ok_or("no js-test record")?;
-    assert_eq!(record.result, Outcome::Skipped);
+    assert_eq!(record.result, Outcome::Failure);
+    assert!(
+        errors.contains(
+            "packages/shared this package had test files at the base and has none now (js-test)"
+        ),
+        "{errors}"
+    );
     Ok(())
 }
 

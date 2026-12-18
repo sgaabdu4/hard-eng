@@ -428,3 +428,24 @@ fn verify_needs_a_base() -> Result<(), Box<dyn Error>> {
     assert!(text(&out.stderr).starts_with("usage: "));
     Ok(())
 }
+
+#[test]
+fn a_picked_package_that_lost_its_last_test_file_is_a_finding_of_the_test_job_named_by_package()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-lost-tests")?;
+    fs::remove_file(repo.root.join("packages/consumer/src/summary.test.ts"))?;
+
+    let listed = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    assert!(listed.status.success(), "{}", text(&listed.stderr));
+    assert!(text(&listed.stdout).contains("\"js-test\""));
+
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("packages/consumer"), "{errors}");
+    assert!(errors.contains("(js-test)"), "{errors}");
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(record.result, Outcome::Failure);
+    Ok(())
+}
