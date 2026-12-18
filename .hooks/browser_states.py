@@ -159,7 +159,16 @@ def _control_absent(
     _, _, landed, busy = json.loads(json.loads(reply.stdout))
     if not absent_allowed(args.url, start, (str(landed), bool(busy))):
         return False
-    count = run_tool(tool, folder, args.session, "get", "count", selector)
+    # The tool's `get count` answers 0 for a selector it cannot read, so the page counts it.
+    count = run_tool(
+        tool,
+        folder,
+        args.session,
+        "eval",
+        "--stdin",
+        text="(() => { try { return document.querySelectorAll("
+        f"{json.dumps(selector)}).length }} catch {{ return -1 }} }})()",
+    )
     return count.returncode == 0 and count.stdout.strip() == "0"
 
 
