@@ -156,7 +156,20 @@ def test_the_pre_fix_tree_copies_generated_dart_files_whose_source_matches(
 def test_the_pre_fix_tree_makes_generated_dart_files_whose_source_differs(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tree, _, log = _project(repository, tmp_path, monkeypatch, differ=True)
+    l10n_made = (
+        "mkdir -p lib/l10n; for f in app_localizations.g.dart "
+        'app_localizations_en.g.dart; do echo "// l10n made" > "lib/l10n/$f"; done'
+    )
+    seen = tmp_path / "tools.log"
+    sees = f"if [ -e lib/l10n/app_localizations.g.dart ]; then echo seen >> {seen}; fi"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=True,
+        flutter=l10n_made,
+        dart=f"{sees}\n{MAKES_FILTERED}",
+    )
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     app = (tree / "app").resolve()
     assert log.read_text().splitlines() == [
@@ -168,11 +181,11 @@ def test_the_pre_fix_tree_makes_generated_dart_files_whose_source_differs(
             "--build-filter=lib/cart.freezed.dart"
         ),
         str(app),
+        "seen",
     ]
     assert (tree / "app/lib/model.g.dart").read_text() == _gen("app/lib/model.g.dart")
-    assert not any(
-        (tree / rel).exists() for rel in ("app/lib/cart.freezed.dart", *L10N)
-    )
+    assert (tree / "app/lib/cart.freezed.dart").read_text() == "// made\n"
+    assert [(tree / rel).read_text() for rel in L10N] == ["// l10n made\n"] * 2
 
 
 def test_a_failed_dart_generator_refuses_each_test_of_its_package(
