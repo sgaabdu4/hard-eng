@@ -127,7 +127,8 @@ def _codex_text(entry: JsonObject, kind: str = "UserMessage") -> str:
         for b in (blocks if isinstance(blocks, list) else [])
         if isinstance(b, dict) and b.get("type") in ("text", "Text")
     )
-    return "" if text[:HEAD] in HEADS and _relayed(text) else text
+    relayed = text[:HEAD] in HEADS and kind == "UserMessage"
+    return "" if relayed and _relayed(text) else text
 
 
 def transcript(payload: JsonObject) -> bytes | None:
