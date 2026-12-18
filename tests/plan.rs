@@ -365,3 +365,51 @@ fn a_change_that_deletes_every_test_file_still_expects_the_test_job_and_it_has_n
     assert_eq!(record.result, Outcome::Skipped);
     Ok(())
 }
+
+fn commit_root_manifest(repo: &mut Repo, body: &str) -> Result<(), Box<dyn Error>> {
+    fs::write(repo.root.join("package.json"), body)?;
+    git(&repo.root, &["add", "package.json"])?;
+    git(&repo.root, &["commit", "-q", "-m", "workspaces"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+#[test]
+fn a_workspace_pattern_that_is_not_understood_is_refused_by_name_in_every_plan_command()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-pattern", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/{shared,consumer}\"")
+    })?;
+    for command in ["jobs", "units"] {
+        let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command}");
+        assert!(
+            text(&out.stderr).contains("packages/{shared,consumer}"),
+            "{command}: {}",
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
+    let mut repo = repo("plan-no-package", false)?;
+    commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;
+    fs::write(repo.root.join("NOTES.md"), "words\n")?;
+    let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(
+        text(&out.stderr).contains("no package"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}

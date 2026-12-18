@@ -1,5 +1,5 @@
 use crate::git::{self, Change};
-use crate::graph::{self, Pick};
+use crate::graph::{self, Cause, Pick};
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
@@ -60,12 +60,29 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let pick = pick_packages(&root, &base, &paths)?;
+    refuse_unsure(&pick)?;
     Ok(Loaded {
         root,
         base,
         changes,
         pick,
     })
+}
+
+fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
+    for cause in pick.causes() {
+        if let Cause::UnsupportedWorkspacePattern { side, pattern } = cause {
+            return Err(CheckError(format!(
+                "the workspace pattern {pattern} ({side:?}) is not understood, so the packages are not known. Next step: list the package folders in the workspaces field, or use only * and ** segments."
+            )));
+        }
+    }
+    if pick.is_all() && pick.packages().is_empty() {
+        return Err(CheckError(
+            "no package was found, so the program cannot choose what to run. Next step: list the package folders in the workspaces field of the root package.json.".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn has_modules_folder(path: &str) -> bool {

@@ -328,29 +328,25 @@ fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
         !segment.is_empty()
             && *segment != "."
             && *segment != ".."
-            && (*segment == "*" || !segment.contains(['*', '?', '[', ']', '{', '}', '!']))
+            && (*segment == "*"
+                || *segment == "**"
+                || !segment.contains(['*', '?', '[', ']', '{', '}', '!']))
     });
     if !supported {
         return None;
     }
-    let mut dirs = vec![String::new()];
+    let mut dirs = BTreeSet::from([String::new()]);
     for segment in segments {
-        let mut next = Vec::new();
+        let mut next = BTreeSet::new();
         for dir in &dirs {
-            if segment == "*" {
-                let Ok(entries) = fs::read_dir(root.join(dir)) else {
-                    continue;
-                };
-                let mut names: Vec<String> = entries
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.path().is_dir())
-                    .filter_map(|entry| entry.file_name().into_string().ok())
-                    .filter(|name| name != "node_modules" && !name.starts_with('.'))
-                    .collect();
-                names.sort();
-                next.extend(names.iter().map(|name| join(dir, name)));
-            } else if root.join(dir).join(segment).is_dir() {
-                next.push(join(dir, segment));
+            match segment {
+                "*" => next.extend(subdirs(root, dir)),
+                "**" => descend(root, dir, &mut next),
+                literal => {
+                    if root.join(dir).join(literal).is_dir() {
+                        next.insert(join(dir, literal));
+                    }
+                }
             }
         }
         dirs = next;
@@ -360,4 +356,25 @@ fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
             .filter(|dir| root.join(dir).join("package.json").is_file())
             .collect(),
     )
+}
+
+fn subdirs(root: &Path, dir: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root.join(dir)) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name != "node_modules" && !name.starts_with('.'))
+        .map(|name| join(dir, &name))
+        .collect()
+}
+
+fn descend(root: &Path, dir: &str, found: &mut BTreeSet<String>) {
+    if found.insert(dir.to_owned()) {
+        for child in subdirs(root, dir) {
+            descend(root, &child, found);
+        }
+    }
 }

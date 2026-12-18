@@ -306,20 +306,46 @@ fn an_unknown_name_in_an_explicit_link_widens_the_pick() -> Result<(), Box<dyn E
 fn a_workspace_pattern_that_is_not_supported_widens_the_pick() -> Result<(), Box<dyn Error>> {
     let base = Fixture::new();
     let head = Fixture {
-        workspaces: json!(["packages/**"]),
+        workspaces: json!(["packages/{shared,mid}"]),
         ..Fixture::new()
     };
     let (base_dir, head_dir) = states("unsupported-pattern", &base, &head)?;
     let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    assert!(result.is_all());
     assert_eq!(
-        result,
-        all(
-            vec![Cause::UnsupportedWorkspacePattern {
-                side: Side::Head,
-                pattern: "packages/**".into()
-            }],
-            &EVERY
-        )
+        result.causes(),
+        [Cause::UnsupportedWorkspacePattern {
+            side: Side::Head,
+            pattern: "packages/{shared,mid}".into()
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture {
+        workspaces: json!(["apps/*", "packages/**"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("double-star", &fixture, &fixture)?;
+    for side in [&base, &head] {
+        write(
+            side,
+            "packages/group/deep/package.json",
+            &json!({"name": "@fx/deep", "dependencies": {"@fx/shared": "workspace:*"}}).to_string(),
+        )?;
+        write(
+            side,
+            "packages/group/deep/node_modules/hidden/package.json",
+            &json!({"name": "@fx/hidden"}).to_string(),
+        )?;
+    }
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(!result.is_all(), "{result:?}");
+    assert_eq!(
+        names(&result),
+        set([SHARED, MID, APP, "packages/group/deep"])
     );
     Ok(())
 }
