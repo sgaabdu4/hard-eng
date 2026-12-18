@@ -12,17 +12,23 @@ FLUTTER_FAILURE = "Test failed. See exception logs above"
 PRINT_LIMIT = 600
 
 
+def _line_events(line: str) -> list[JsonObject] | None:
+    """The reporter events of one output line: one event object or an array of them; None for any other line."""
+    try:
+        value = json.loads(line)
+    except ValueError:
+        return None
+    items = value if isinstance(value, list) else [value]
+    if not all(isinstance(item, dict) for item in items):
+        return None
+    return [cast(JsonObject, item) for item in items]
+
+
 def dart_event_lines(text: str) -> list[JsonObject]:
     """Return reporter events from `text`, skipping raw test output that shares the stream."""
     events: list[JsonObject] = []
     for line in text.splitlines():
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        items = value if isinstance(value, list) else [value]
-        if all(isinstance(item, dict) for item in items):
-            events.extend(cast(JsonObject, item) for item in items)
+        events.extend(_line_events(line) or ())
     return events
 
 
@@ -85,16 +91,11 @@ def test_failure(events: list[JsonObject]) -> str | None:
 
 def plain_lines(text: str) -> list[str]:
     """The non-blank lines of a tool's output that are not reporter events."""
-    lines = []
-    for line in text.splitlines():
-        try:
-            if isinstance(json.loads(line), dict):
-                continue
-        except ValueError:
-            pass
-        if line.strip():
-            lines.append(line)
-    return lines
+    return [
+        line
+        for line in text.splitlines()
+        if line.strip() and _line_events(line) is None
+    ]
 
 
 def unstructured_reason(path: Path) -> str | None:
