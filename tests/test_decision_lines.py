@@ -266,3 +266,58 @@ def test_one_asked_question_answers_only_the_lines_whose_part_it_names() -> None
         f"Decision: `footer` goes — {asked}",
         f"Decision: `badge` goes — {asked}",
     ) == {"2"}
+
+
+ASKED_FOOTER = 'Decision: the `/reset` page has no `footer` — asked "may the reset page drop the footer?", the owner said'
+
+
+@pytest.mark.parametrize(
+    ("said", "names"),
+    [
+        ("No", frozenset()),
+        ("No (Recommended)", frozenset()),
+        ("not now", frozenset()),
+        ("never", frozenset()),
+        ("don't", frozenset()),
+        ("pending", frozenset()),
+        ("TBD", frozenset()),
+        ("now is fine", frozenset({"reset", "footer"})),
+        ("noted, go ahead", frozenset({"reset", "footer"})),
+        ("nevertheless, yes", frozenset({"reset", "footer"})),
+        ("done, drop it", frozenset({"reset", "footer"})),
+    ],
+    ids=[
+        "no",
+        "no-recommended",
+        "not",
+        "never",
+        "dont",
+        "pending",
+        "tbd",
+        "near-no",
+        "near-not",
+        "near-never",
+        "near-dont",
+    ],
+)
+def test_a_reply_that_declines_the_asked_question_answers_nothing(
+    said: str, names: frozenset[str]
+) -> None:
+    assert owned(f'{ASKED_FOOTER} "{said}" 2026-12-17') == names
+
+
+def test_a_pending_word_in_the_quoted_question_does_not_refuse_the_line() -> None:
+    line = 'Decision: keep the `Pending orders` tab — asked "keep the Pending orders tab?", the owner said "yes" 2026-12-17'
+    assert owned(line) == frozenset({"pending orders"})
+
+
+def test_a_pending_word_outside_the_quotes_still_refuses_the_line() -> None:
+    from decision_lines import read_line
+
+    line = 'Decision: keep the `Pending orders` tab — asked "keep the Pending orders tab?", the owner said "yes", approval pending 2026-12-17'
+    assert read_line(line) is None
+
+
+def test_words_in_backticks_after_the_dash_are_a_reference_not_owner_words() -> None:
+    line = "Decision: keep the `footer` — the owner said `keep the footer` 2026-12-17"
+    assert owned(line) == frozenset()

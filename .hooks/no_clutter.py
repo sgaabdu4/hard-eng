@@ -29,7 +29,7 @@ def nothing_removed(line: str) -> bool:
 
 BOUND_END = re.compile(
     rf"(?i){COUNT_LIST}\s+(?:kept|added)\b|\b(?:kept|added)\s*:?\s*\d|\bkept\s*:"
-    rf"|\b[a-z]+:\s*(?:{COUNT_LIST}\s+(?:kept|added|removed)\b|(?:kept|added|removed)\s*:?\s*\d)"
+    rf"|\b[a-z]+(?:[ -][a-z]+)*:\s*(?:{COUNT_LIST}\s+(?:kept|added|removed)\b|(?:kept|added|removed)\s*:?\s*\d)"
 )
 REMOVED_LABEL = re.compile(r"(?i)\bremoved\s*(?:\([^)]*\)\s*)?:(?!\s*\d)")
 COUNT_WORDS = frozenset(("kept", "removed", "added"))
@@ -41,7 +41,7 @@ def plain_words(text: str) -> str:
 
 
 def bound_texts(line: str) -> list[str]:
-    """The text after each removed count above 0 and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label, a screen label such as `mobile:` before the next counts, or the line end."""
+    """The text after each removed count above 0 and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label, a screen label such as `small mobile:` before the next counts (all its words), or the line end."""
     counts = [m for m in count_matches(line) if any(map(int, NUMBER.findall(m[1])))]
     starts = [match.end() for match in (*counts, *REMOVED_LABEL.finditer(line))]
     ends = [BOUND_END.search(line, start) for start in starts]

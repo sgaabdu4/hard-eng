@@ -63,15 +63,20 @@ def with_turn_problems(
     payload: JsonObject,
     output: JsonObject,
     root: Path | None = None,
-    session: tuple[str, list[str]] | None = None,
+    session: tuple[str, list[str], str] | None = None,
 ) -> JsonObject:
-    """The Stop response with the problems of the turn added: a block keeps its reason and gets these after it; a pass becomes a block. A reviewer that Hard Eng starts reports to Hard Eng, not to the person. `session` is the session base and the files the session changed."""
+    """The Stop response with the problems of the turn added: a block keeps its reason and gets these after it; a pass becomes a block. A reviewer that Hard Eng starts reports to Hard Eng, not to the person. `session` is the session base, the files the session changed and the commit where the session started; when a push moved the base past that commit, the plans of the branch's own commits since then count too."""
     if os.environ.get(REVIEWER):
         return output
     if root is not None and (step := hand_in_step(root, payload)):
         output = with_problem(output, step)
     message = last_message(payload)
     lowered = message.lower()
+    if session and session[2] != session[0] and root is not None:
+        from turn_rules import own_since
+
+        moved = own_since(root, session[0], session[2])
+        session = (session[2], [*session[1], *moved], "")
     plans = (
         [name for name in session[1] if name.lower().endswith("plan.md")]
         if session
@@ -80,12 +85,14 @@ def with_turn_problems(
     asked = judged(lowered)
     if not plans and not asked:
         return output
-    from person_words import cited_log, person_in, refused_in, transcript
+    from person_words import cited_log, person_in, read_once, refused_in
     from turn_rules import FIX, plan_problems, turn_problems
 
-    person = partial(person_in, payload)
+    log = read_once(payload)
     problems = (
-        turn_problems(message, person, partial(refused_in, payload)) if asked else []
+        turn_problems(message, partial(person_in, log), partial(refused_in, log))
+        if asked
+        else []
     )
     if root is not None and session is not None and plans:
         problems += plan_problems(
@@ -93,7 +100,7 @@ def with_turn_problems(
             session[0],
             plans,
             partial(cited_log, payload),
-            partial(transcript, payload),
+            log,
         )
     if not problems:
         return output

@@ -148,12 +148,17 @@ def findings_lines(record: dict[str, object]) -> list[str]:
     """The lines that give each counted Fail item in the form `--dispute` takes, and the owner line for any No clutter Fail."""
     items = fail_items(record)
     head = "Hard Eng: look: the counted Fail items, each as `--dispute` takes it:"
+    listed = [head, *(f"  {text}" for text in items)] if items else []
+    return [*listed, *owner_line(record)]
+
+
+def owner_line(record: dict[str, object]) -> list[str]:
+    """The line that tells the agent to ask the owner, when a counted No clutter Fail remains."""
     clutter = any(
         split_rule_line(line)[:2] == ("No clutter", "Fail")
         for line in cast(list[str], record.get("rules", []))
     )
-    listed = [head, *(f"  {text}" for text in items)] if items else []
-    return [*listed, *([ASK_OWNER] if clutter else [])]
+    return [ASK_OWNER] if clutter else []
 
 
 def named_labels(
@@ -521,8 +526,9 @@ def branch_decisions(root: Path, head: str = "HEAD") -> list[tuple[str, Decision
     for name in changed:
         if not is_plan_path(Path(name)):
             continue
+        blob = f"{head}:{name}"
         shown = subprocess.run(
-            ["git", "show", f"{head}:{name}"],
+            ["git", "show", blob],
             cwd=root,
             capture_output=True,
             check=False,
@@ -544,7 +550,9 @@ def gone_places(root: Path | None, entries: list[str], head: str = "HEAD") -> se
         if (decision := read_line(line))
     ]
     branch = branch_decisions(root, head) if root is not None else []
-    return reused(list((dict(branch) | dict(given)).items()))
+    same = {(place.rpartition(":")[0], decision) for place, decision in given}
+    moved = [(p, d) for p, d in branch if (p.rpartition(":")[0], d) not in same]
+    return reused(list((dict(moved) | dict(given)).items()))
 
 
 def answering(root: Path | None, entries: list[str] | None) -> list[str]:
@@ -554,6 +562,15 @@ def answering(root: Path | None, entries: list[str] | None) -> list[str]:
     cited = [(place, line) for place, _, line in (e.partition(" ") for e in entries)]
     proven = {o.place for o in owners(cited, gone_places(root, entries)) if o.proven}
     return [entry for entry in entries if entry.partition(" ")[0] in proven]
+
+
+def rests_on_reuse(root: Path, head: str, record: dict[str, object]) -> bool:
+    """True when a Decision line that the record holds is reused at `head` (see `gone_places`) but was not at the record's own head: its review read the line as approved, or a dispute relied on it, so the record no longer counts and a rerun reads its images again as an open read."""
+    entries = cast(list[str], record.get("decisions") or [])
+    places = {entry.partition(" ")[0] for entry in entries}
+    now = gone_places(root, entries, head) & places if entries else set()
+    then = str(record.get("head") or head)
+    return bool(now) and bool(now - gone_places(root, entries, then))
 
 
 def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
@@ -625,8 +642,8 @@ def by_decision(
     decisions: list[tuple[str, str]],
     item: str,
     passed: list[tuple[Path, str]],
-) -> tuple[str, list[str]]:
-    """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons and the covered items; an item that no decision covers stays. A judgement item goes against a cited decision that can answer (see `owners`) and names its element exactly, when the named item is a judgement item. An item of a placement kind (far, align, gap) also needs the exact route of its image. The named item must be covered."""
+) -> tuple[str, list[str], list[str]]:
+    """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons, the covered items and the places of the decisions that covered them; an item that no decision covers stays. A judgement item goes against a cited decision that can answer (see `owners`) and names its element exactly, when the named item is a judgement item; a decision that names a route covers it only on the exact route of its image. An item of a placement kind (far, align, gap) always needs the exact route of its image. The named item must be covered."""
     from look_answer import reviewer_measured_names
     from ui_measure import MEASURED_KINDS
 
@@ -647,34 +664,48 @@ def by_decision(
     placement = named.kind in PLACEMENT_KINDS
     entries = cast(list[str], record.get("decisions", []))
     owned = owners(decisions, gone_places(root, entries))
+    routed = any(o.routes for o in owned)
     frames = list(
         dict.fromkeys(
             part.frame
             for part in shown.values()
-            if part and part.kind in PLACEMENT_KINDS
+            if part and (routed or part.kind in PLACEMENT_KINDS)
         )
     )
     routes = frame_routes(root, record, frames, passed) if frames else {}
     reasons: dict[str, str] = {}
+    used: dict[str, str] = {}
     for each, part in shown.items():
         if part is None:
             continue
+        route = routes.get(part.frame, "")
         if part.kind in PLACEMENT_KINDS:
-            if owner := placed_by(owned, routes.get(part.frame, ""), part):
+            if owner := placed_by(owned, route, part):
                 reasons[each] = f"answered by owner decision {owner}"
+                used[each] = owner
         elif part.kind not in MEASURED_KINDS and not placement:
             key = folded(part.element)
             if owner := next(
-                (o.place for o in owned if o.proven and key in o.names), None
+                (
+                    o.place
+                    for o in owned
+                    if o.proven
+                    and key in o.names
+                    and (not o.routes or any(exact_route(route, r) for r in o.routes))
+                ),
+                None,
             ):
                 reasons[each] = f"against decision {owner}"
+                used[each] = owner
     if item not in reasons:
         raise problem(
             f"no cited Decision line answers {named.text}: a line answers when it "
-            "names the route and the element in backticks or quotes (the route only "
-            "for a placement item), holds a date, and quotes owner words that hold "
-            "each of those names as one phrase and that no other Decision line of the "
-            "branch quotes; ask the owner and quote the answer"
+            "names the element (and, for a placement item, the route) in backticks "
+            "or quotes, holds a date, and quotes owner words or an asked question that "
+            "hold each of those names as one phrase; when another Decision line of the "
+            "branch quotes the same owner words, the cited line's own asked question "
+            "must hold those names. "
+            "Ask the owner and quote the answer"
         )
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),
@@ -684,7 +715,11 @@ def by_decision(
     record["not_counted"] = [*cast(list[object], record.get("not_counted", [])), *moved]
     failed = any(split_rule_line(line)[1] == "Fail" for line in lines)
     record["outcome"] = "findings" if failed else "clean"
-    return "; ".join(dict.fromkeys(reasons.values())), list(reasons)
+    return (
+        "; ".join(dict.fromkeys(reasons.values())),
+        list(reasons),
+        list(dict.fromkeys(used.values())),
+    )
 
 
 def cite_entries(cites: list[Cite]) -> list[dict[str, object]]:
@@ -743,7 +778,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     if decisions:
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
-        said, covered = by_decision(
+        said, covered, places = by_decision(
             root, record, (found, items), decisions, item, passed
         )
         with_cleared(record, head, {frame_of(each) for each in covered})
@@ -757,7 +792,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
                 }
             ),
             verdict="decision",
-            relied=", ".join(p for p, _ in decisions),
+            relied=", ".join(places),
         )
         record["disputes"] = [
             *cast(list[dict[str, object]], record.get("disputes", [])),
@@ -807,6 +842,6 @@ def settled(
     if record["outcome"] == "clean":
         print(f"Paste this into the PR body:\n{look.block_text(record)}")
         read_notice(root, head, branch_point(root, head), record)
-    elif extra := block_lines(record):
+    elif extra := [*block_lines(record), *owner_line(record)]:
         print("\n".join(extra))
     return 0 if record["outcome"] == "clean" else 1

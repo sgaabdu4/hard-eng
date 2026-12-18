@@ -9,7 +9,7 @@ import look_records
 import pytest
 from test_look import install_agent, look_project, make_images, run_look
 from test_look_dispute import dispute, stored
-from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
+from test_look_ends import CHOICE, NEW, PLAN, decision_plan, ui_measure_sha
 from test_look_facts import values
 from test_look_findings_cover import answer
 from test_look_full_read import head_of
@@ -200,6 +200,32 @@ def test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothin
     tmp_path: Path, project: Path, decision: str, route: str
 ) -> None:
     images, line = decided(tmp_path, project, decision, ALIGN, route)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
     assert stored(project, images)["outcome"] == "findings"
+
+
+ROUTED = 'Decision: `the close dialog asks for a note` stays on `/leads` — the owner said "keep it on /leads: the close dialog asks for a note" 2026-12-01'
+
+
+@pytest.mark.parametrize(
+    ("decision", "route", "cleared"),
+    [
+        (ROUTED, "/orders", False),
+        (ROUTED, "", False),
+        (ROUTED, "/leads", True),
+        (CHOICE, "/orders", True),
+    ],
+    ids=["other-route", "unknown-route", "same-route", "no-route-in-the-line"],
+)
+def test_a_decision_that_names_a_route_answers_a_judgement_item_only_on_that_route(
+    tmp_path: Path, project: Path, decision: str, route: str, cleared: bool
+) -> None:
+    images, line = decided(tmp_path, project, decision, NEW, route)
+    cite = [f"{PLAN}:{line}-{line}"]
+    if cleared:
+        assert dispute(project, images, NEW, cite) == 0
+    else:
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
+            dispute(project, images, NEW, cite)
+    assert stored(project, images)["outcome"] == ("clean" if cleared else "findings")

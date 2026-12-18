@@ -116,7 +116,7 @@ def test_the_route_comes_from_the_capture_record_of_the_reviewed_image(
             }
         )
     )
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, LEADS, [cite])
 
 
@@ -147,7 +147,7 @@ def test_a_renamed_copy_takes_its_route_from_its_bytes_only_when_they_name_one_r
     if answered:
         assert dispute(project, images, LEADS, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, LEADS, [cite])
 
 
@@ -168,7 +168,7 @@ def test_a_decision_covers_the_page_it_names_and_no_page_below_it(
     if answered:
         assert dispute(project, images, ALIGN, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, ALIGN, [cite])
 
 
@@ -189,7 +189,7 @@ def test_a_decision_names_the_element_or_the_measured_pair_exactly(
     if answered:
         assert dispute(project, images, item, [cite]) == 0
     else:
-        with pytest.raises(ValueError, match="names the route and the element"):
+        with pytest.raises(ValueError, match="no cited Decision line answers"):
             dispute(project, images, item, [cite])
 
 
@@ -198,7 +198,7 @@ def test_a_decision_that_names_another_pair_does_not_answer_a_measured_pair(
 ) -> None:
     decision = 'Decision: `Save` and `Close` may touch on `/leads` — the owner said "Save and Close may touch on /leads" 2026-12-01'
     images, cite = real_gap(tmp_path, project, decision)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, GAP, [cite])
 
 
@@ -222,7 +222,7 @@ def test_a_date_that_is_no_day_of_the_calendar_answers_nothing(
 ) -> None:
     decision = OWNER.replace("2026-12-01", "2026-02-30")
     images, line = decided(tmp_path, project, decision, ALIGN)
-    with pytest.raises(ValueError, match="names the route and the element"):
+    with pytest.raises(ValueError, match="no cited Decision line answers"):
         dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
 
 

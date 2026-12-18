@@ -182,9 +182,10 @@ FINDINGS_NOTE = (
     "then dispute that item: "
     "`look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`. "
     "A cite of a Decision line in the plan's ux_reference clears a [judgement] item when the "
-    "line names the element in backticks or quotes, holds a date, and quotes owner words that "
-    "hold that name as one phrase and that no other Decision line of the branch quotes; a far, "
-    "align or gap item also needs the route of its image in backticks or quotes. "
+    "line names the element in backticks or quotes, holds a date, and quotes owner words or an "
+    "asked question that hold that name as one phrase. When another Decision line of the branch "
+    "quotes the same owner words, the line answers only if its asked question names the element. "
+    "A far, align or gap item also needs the route of its image in backticks or quotes. "
     "One dispute covers each item of that element, in every image. "
     "No declined, answered or skip line clears a Fail; only the dispute command does."
 )
@@ -702,6 +703,10 @@ def rerun_refusal(
     if kept["outcome"] == "clean":
         print("To read every image again, add `--all`.")
         print(f"Paste this into the PR body:\n{block_text(kept)}")
+    from look_dispute import owner_line
+
+    for line in owner_line(kept):
+        print(line)
     return 0 if kept["outcome"] == "clean" else 1
 
 

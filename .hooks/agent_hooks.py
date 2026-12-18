@@ -830,7 +830,7 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
     if (output := paused_turn(payload)) == {}:
         return output
     if output is None:
-        seen: list[tuple[str, list[str]]] = []
+        seen: list[tuple[str, list[str], str]] = []
         output = checked_session(root, payload, agent, seen)
         output = with_turn_problems(payload, output, root, seen[0] if seen else None)
     if not (note := problem_note(root)):
@@ -843,7 +843,7 @@ def checked_session(
     root: Path,
     payload: JsonObject,
     agent: str | None,
-    seen: list[tuple[str, list[str]]],
+    seen: list[tuple[str, list[str], str]],
 ) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
@@ -861,7 +861,7 @@ def checked_session(
             base = subprocess.check_output(
                 ["git", *verify], cwd=root, text=True
             ).strip()
-        base, head = session_scope(root, base, recorded)
+        (base, head), start = session_scope(root, base, recorded), base
         current = dirty_files(root, base, others)
         names = [name for name, digest in current.items() if before.get(name) != digest]
         if recorded and state and (siblings := live_siblings(state)):
@@ -870,7 +870,7 @@ def checked_session(
             new = set(others()) - set(before)
             if note := later_notice(state, siblings, names, new):
                 return with_freshness(root, {"systemMessage": note})
-        seen.append((base, names))
+        seen.append((base, names, start if recorded else base))
         notice, unfinished = planning_feedback(root, set(names))
         if unfinished:
             only = planning_only(root, set(names))

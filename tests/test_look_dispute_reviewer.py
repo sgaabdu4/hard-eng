@@ -70,3 +70,33 @@ def test_a_measured_no_clutter_fail_alone_says_ask_the_owner() -> None:
         ]
     }
     assert ASK_OWNER in findings_lines(record)
+
+
+def test_the_owner_line_prints_after_a_dispute_and_on_a_rerun(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import look
+    from look_dispute import ASK_OWNER, settled
+
+    record: dict[str, object] = {
+        "outcome": "findings",
+        "rules": [
+            (
+                "No clutter: Fail — image-1.png: footer links [judgement] repeat the menu; "
+                "Fix: remove the footer links (kept: 5, removed: 1)"
+            )
+        ],
+        "not_counted": [
+            {
+                "rule": "Alignment",
+                "item": "image-1.png: Save [far] far from its text",
+                "reason": "answered by owner decision features/leads/PLAN.md:9",
+            }
+        ],
+    }
+    said = "Look dispute at abc: answered by owner decision features/leads/PLAN.md:9"
+    assert settled(repository, "abc", repository / "record.json", record, said) == 1
+    assert ASK_OWNER in capsys.readouterr().out
+    look.record_path(repository, "abc", ["d"]).parent.mkdir(parents=True)
+    assert look.rerun_refusal(repository, "abc", ["d"], record) == 1
+    assert ASK_OWNER in capsys.readouterr().out

@@ -180,6 +180,13 @@ def test_a_bare_removed_count_on_a_backticked_route_is_refused(
         ),
         ("kept 34 removed 0", [0], False),
         ("1 removed. Mobile: removed the search hint", [1], False),
+        ("Desktop: 4 kept, 1 removed; small mobile: kept 3, removed 0", [1, 0], True),
+        (
+            "Desktop: 4 kept, 1 removed (a badge); small mobile: kept 3, removed 0",
+            [1, 0],
+            False,
+        ),
+        ("2 removed badge and hint mobile: kept 3", [2], True),
     ],
     ids=[
         "mixed-forms",
@@ -187,6 +194,9 @@ def test_a_bare_removed_count_on_a_backticked_route_is_refused(
         "mixed-forms-named",
         "count-after-wins",
         "label-before-a-verb",
+        "two-word-label",
+        "two-word-label-named",
+        "label-without-punctuation",
     ],
 )
 def test_each_removed_count_reads_in_its_own_form(

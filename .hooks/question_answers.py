@@ -4,7 +4,7 @@ import json
 import re
 
 from gate_config import JsonObject
-from person_words import _claude_text, _codex_text, folded
+from person_words import _codex_text, folded, typed_text
 
 SENTENCE_END = re.compile(r"(?<!\.[A-Za-z])[.!]\s|\n")
 
@@ -114,6 +114,7 @@ def chat_answers(data: bytes) -> list[tuple[str, str]]:
             b'"assistant"' not in raw
             and b'"user"' not in raw
             and b"event_msg" not in raw
+            and b'"attachment"' not in raw
         ):
             continue
         try:
@@ -128,9 +129,7 @@ def chat_answers(data: bytes) -> list[tuple[str, str]]:
             text = f"{text} {said}" if key and key == message else said
             message = key
             question = _only_question(text)
-        elif said := (
-            _claude_text(entry) if entry.get("type") == "user" else _codex_text(entry)
-        ).strip():
+        elif said := typed_text(entry).strip():
             if question:
                 found.append((question, folded(said)))
             question = None

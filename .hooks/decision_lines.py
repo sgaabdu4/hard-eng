@@ -18,6 +18,8 @@ DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:#{ROUTE_PATH})?)"
 
 
 QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
+SPOKEN = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
+DECLINED = re.compile(r"(?:no|not|never|don t)\b")
 DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 
@@ -39,10 +41,10 @@ def normal(text: str) -> str:
 
 
 def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
-    """The quoted owner answers and the quoted questions (a quote right after the word `asked`) of an approval part, in normal form."""
+    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, in normal form; text in backticks is a reference, not speech."""
     answers: list[str] = []
     questions: list[str] = []
-    for found in QUOTED.finditer(approval):
+    for found in SPOKEN.finditer(approval):
         text = normal(next(part for part in found.groups() if part))
         asked = approval[: found.start()].rstrip().lower().endswith("asked")
         (questions if asked else answers).append(text)
@@ -56,10 +58,16 @@ def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
 
 
 def answered_names(decision: "Decision") -> frozenset[str]:
-    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, and those words or its quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
+    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, no answer to an asked question starts by declining it, and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
     answers, questions = owner_quotes(decision.approval)
     names = quoted_names(decision.choice)
-    if not (decision.dated and answers and names_said(names, answers + questions)):
+    declined = any(
+        NOT_GIVEN.match(answer) or (questions and DECLINED.match(answer))
+        for answer in answers
+    )
+    if declined or not (
+        decision.dated and answers and names_said(names, answers + questions)
+    ):
         return frozenset()
     return frozenset(normal(name) for name in names)
 
@@ -114,9 +122,9 @@ class Decision(NamedTuple):
 
 
 def read_line(line: str) -> Decision | None:
-    """The parts of one `Decision:` line, the one reading that look and challenge share; None when the line lacks the choice, the dash or the owner's words, or its words say that the approval is still to come. Only a dated line answers a finding or a look item."""
+    """The parts of one `Decision:` line, the one reading that look and challenge share; None when the line lacks the choice, the dash or the owner's words, or its words outside the quoted question and reply say that the approval is still to come. Only a dated line answers a finding or a look item."""
     match = DECISION.fullmatch(line)
-    if match is None or NOT_GIVEN.search(match[2]):
+    if match is None or NOT_GIVEN.search(SPOKEN.sub(" ", match[2])):
         return None
     return Decision(match[1], match[2], has_real_day(match[2]))
 
@@ -158,7 +166,7 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
                 "session that the line cites as `(session <id>)`. Words from an "
                 "issue, an email, a card or a document do not count on their own.\n"
                 "- The asked form counts after a question dialog, or after one "
-                "question in chat that the person answered with that short word. "
+                "question in chat that the person answered with a short word such as yes. "
                 "Give the whole question and the answer: `Decision: keep the grey "
                 'button — asked "keep the grey button?", the owner said "yes" '
                 "2026-12-01`.\n"
@@ -173,10 +181,10 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
                 "owner, ask them to approve the choice; their typed yes counts. If "
                 "you do not know whether the person is the owner, ask that in the "
                 "same question; their report that the owner agreed does not count. "
-                "When this session has no typed words, get the id of the session "
-                "where the person typed them from the session that gave you the "
-                "task and cite it; when no session holds them, the item stays open "
-                "for your coordinator. When you have the words, write the line again "
+                "When this session has no typed words, ask the session that gave you "
+                "the task for the id of the session where the person typed them, and "
+                "cite that id; when no session holds them, the item stays open for "
+                "your coordinator. When you have the words, write the line again "
                 "in the form above.\n"
                 "- You know that the owner did not approve it: remove the line, and fix in the code "
                 "each finding that cited it."
