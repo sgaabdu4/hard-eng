@@ -422,10 +422,11 @@ def unnamed_removals(
         return []
     from no_clutter import names_no_removal
 
-    surface = next(
-        (line for line in content.splitlines() if line.startswith("Surface:")), ""
-    )
-    if " /" in surface and names_no_removal(text) and (age is None or age()):
+    if not names_no_removal(text):
+        return []
+    from ui_plan_owner import section_routes
+
+    if section_routes(content)[0] and (age is None or age()):
         return [BARE_REMOVED]
     return []
 
