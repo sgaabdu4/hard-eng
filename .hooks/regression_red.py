@@ -440,7 +440,9 @@ def _prepare_flutter_ios(
         return
     from regression_dart_tree import copy_package_config
 
-    copy_package_config(root, root_pkg.parent, _tree_copy(root, tree))
+    copy_package_config(
+        root, root_pkg.parent, _tree_copy(root, tree), ("package_config.json",)
+    )
     cmd = [
         *managed_command(["flutter"], root_pkg.parent),
         "build",

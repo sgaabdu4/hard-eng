@@ -320,12 +320,14 @@ def prepare_generated(
     return None
 
 
-def copy_package_config(root: Path, root_pkg: Path, copy: Copy) -> None:
+def copy_package_config(
+    root: Path, root_pkg: Path, copy: Copy, names: tuple[str, ...] = PACKAGE_FILES
+) -> None:
     root_resolved = root.resolve()
     current = root_pkg.resolve()
     while True:
         if (current / ".dart_tool/package_config.json").is_file():
-            for name in PACKAGE_FILES:
+            for name in names:
                 path = current / ".dart_tool" / name
                 copy(path.relative_to(root_resolved).as_posix())
             return
