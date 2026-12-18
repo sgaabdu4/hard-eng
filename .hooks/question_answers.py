@@ -6,7 +6,7 @@ import re
 from gate_config import JsonObject
 from person_words import _claude_text, _codex_text, folded
 
-SENTENCE_END = re.compile(r"[.!]\s|\n")
+SENTENCE_END = re.compile(r"(?<!\.[A-Za-z])[.!]\s|\n")
 
 
 def asked_answers(data: bytes) -> list[tuple[str, str]]:
