@@ -24,5 +24,8 @@ jobs:
         run: rustup toolchain install
       - name: Install the pinned tools
         run: cargo run --locked -- tools install
+      - name: Install the fixture's locked packages
+        working-directory: tests/fixtures/ts-workspace
+        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile'
       - name: Gate
         run: ./gate.sh
