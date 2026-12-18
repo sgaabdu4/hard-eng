@@ -76,6 +76,49 @@ fn a_changed_byte_changes_the_hash_and_the_real_index_stays_as_it_was() -> Resul
 }
 
 #[test]
+fn a_staged_file_that_an_ignore_rule_matches_changes_the_hash_when_it_is_edited()
+-> Result<(), Box<dyn Error>> {
+    let root = repo("git-staged-ignored")?;
+    write(&root, ".gitignore", "node_modules\ngenerated/\n")?;
+    write(&root, "generated/a.ts", "one\n")?;
+    git(&root, &["add", "-f", "generated/a.ts"])?;
+    let hasher = TreeHasher::new(&root);
+    let first = hasher.hash()?;
+    write(&root, "generated/a.ts", "two\n")?;
+    let second = hasher.hash()?;
+    assert_ne!(first, second);
+    write(&root, "generated/b.ts", "ignored and never staged\n")?;
+    assert_eq!(hasher.hash()?, second);
+    Ok(())
+}
+
+#[test]
+fn an_edit_of_the_same_size_in_the_same_second_as_the_index_still_changes_the_hash()
+-> Result<(), Box<dyn Error>> {
+    use std::time::{Duration, SystemTime};
+    let stamp = |path: &Path, time: SystemTime| -> Result<(), Box<dyn Error>> {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .set_modified(time)?;
+        Ok(())
+    };
+    let root = repo("git-racy")?;
+    git(&root, &["config", "core.checkStat", "minimal"])?;
+    git(&root, &["config", "core.trustctime", "false"])?;
+    let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    stamp(&root.join("dir/b.ts"), then)?;
+    git(&root, &["update-index", "--refresh"])?;
+    stamp(&root.join(".git/index"), then)?;
+    let hasher = TreeHasher::new(&root);
+    let first = hasher.hash()?;
+    write(&root, "dir/b.ts", "alphA\n")?;
+    stamp(&root.join("dir/b.ts"), then)?;
+    assert_ne!(hasher.hash()?, first);
+    Ok(())
+}
+
+#[test]
 fn the_generated_folder_does_not_change_the_hash() -> Result<(), Box<dyn Error>> {
     let root = repo("git-generated")?;
     fs::write(root.join(".gitignore"), "")?;

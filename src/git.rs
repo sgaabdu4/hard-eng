@@ -305,7 +305,16 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
-        git(&self.root, &["read-tree", "HEAD"], Some(&self.index))?;
+        let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
+        let real = self.root.join(String::from_utf8_lossy(&named).trim());
+        match fs::copy(&real, &self.index) {
+            Ok(_) => keep_index_time(&real, &self.index)
+                .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let _ = fs::remove_file(&self.index);
+            }
+            Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
+        }
         git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
         git(
             &self.root,
@@ -323,6 +332,13 @@ impl TreeHasher {
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
+}
+
+fn keep_index_time(real: &Path, copy: &Path) -> std::io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(copy)?
+        .set_modified(fs::metadata(real)?.modified()?)
 }
 
 impl Drop for TreeHasher {
