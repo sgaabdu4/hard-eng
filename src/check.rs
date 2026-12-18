@@ -1,3 +1,4 @@
+use crate::compiler::{self, Compiler};
 use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
@@ -70,6 +71,7 @@ struct Context<'a> {
     oxfmt: &'a Path,
     oxlint_pin: String,
     oxfmt_pin: String,
+    compiler: Compiler,
     changes: Vec<Change>,
     lintable: Vec<String>,
     pick: Pick,
@@ -96,7 +98,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             lines: vec!["hard-eng check: pass, no file changed".into()],
         });
     }
-    preflight(&root)?;
+    let compiler = compiler::prove(&root).map_err(CheckError)?;
     let lintable = work::lintable(&changes);
 
     let hasher = TreeHasher::new(&root);
@@ -113,6 +115,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         oxfmt: &options.oxfmt,
         oxlint_pin: pinned("oxlint")?,
         oxfmt_pin: pinned("oxfmt")?,
+        compiler,
         changes,
         lintable,
         pick,
@@ -176,21 +179,13 @@ fn pinned(name: &str) -> Result<String, CheckError> {
     tools::pin(&lock, name, platform).map_err(|error| CheckError(error.to_string()))
 }
 
-fn preflight(root: &Path) -> Result<(), CheckError> {
-    if !root.join("node_modules/.bin/tsc").exists() {
-        return Err(CheckError(format!(
-            "tsc is not installed in {}. Next step: {INSTALL_STEPS}.",
-            root.display()
-        )));
-    }
-    Ok(())
-}
-
-fn exec(context: &Context<'_>, tool: &str, args: &[OsString]) -> Result<Exec, CheckError> {
-    let script = context.root.join("node_modules/.bin").join(tool);
+fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
     let mut command = work::tool_command(context.bun, &context.root);
-    command.arg("--no-install").arg(&script).args(args);
-    run_command(context, tool, command, "bun")
+    command
+        .arg("--no-install")
+        .arg(&context.compiler.script)
+        .args(args);
+    run_command(context, "tsc", command, "bun")
 }
 
 fn exec_pinned(
@@ -227,18 +222,6 @@ fn run_command(
 
 fn file_args(files: &[String]) -> Vec<OsString> {
     files.iter().map(OsString::from).collect()
-}
-
-fn tool_version(root: &Path, package: &str) -> String {
-    fs::read_to_string(root.join("node_modules").join(package).join("package.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|value| {
-            value
-                .get("version")
-                .and_then(|v| v.as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| "unknown".into())
 }
 
 fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, CheckError> {
@@ -427,7 +410,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             evidence,
         });
     }
-    let version = tool_version(&context.root, "typescript");
+    let version = context.compiler.version.clone();
     let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
     let mut refusals: Vec<Location> = Vec::new();
@@ -452,7 +435,6 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let generated = write_tsconfig(context, package)?;
         let settings = exec(
             context,
-            "tsc",
             &[
                 OsString::from("-p"),
                 generated.clone().into_os_string(),
@@ -479,7 +461,6 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         }
         let listing = exec(
             context,
-            "tsc",
             &[
                 OsString::from("-p"),
                 generated.clone().into_os_string(),
@@ -534,7 +515,6 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     for generated in &configs {
         let run = exec(
             context,
-            "tsc",
             &[
                 OsString::from("-p"),
                 generated.clone().into_os_string(),

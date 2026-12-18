@@ -810,13 +810,195 @@ fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_added_switch_off
     Ok(())
 }
 
+fn own_typescript(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
+    let link = repo.root.join("node_modules/typescript");
+    let real = fs::canonicalize(&link)?;
+    fs::remove_file(&link)?;
+    fs::create_dir(&link)?;
+    for entry in fs::read_dir(&real)? {
+        let entry = entry?;
+        let target = link.join(entry.file_name());
+        let own = entry.file_name() == "bin" || entry.file_name() == "package.json";
+        if !own {
+            std::os::unix::fs::symlink(entry.path(), &target)?;
+        } else if entry.file_type()?.is_dir() {
+            fs::create_dir(&target)?;
+            for file in fs::read_dir(entry.path())? {
+                let file = file?;
+                fs::copy(file.path(), target.join(file.file_name()))?;
+            }
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(link)
+}
+
+fn plant_lock_entry(repo: &Repo, entry: &str) -> Result<(), Box<dyn Error>> {
+    repo.edit("bun.lock", |lock| {
+        lock.replace("\"typescript\": [\"typescript@7.0.2\",", entry)
+    })
+}
+
+#[test]
+fn a_typescript_lock_entry_that_is_not_the_registry_package_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    for (case, entry, named) in [
+        (
+            "alias",
+            "\"typescript\": [\"typescript-eslint@8.0.0\",",
+            "typescript-eslint@8.0.0",
+        ),
+        (
+            "npm-alias",
+            "\"typescript\": [\"typescript@npm:other-package@7.0.2\",",
+            "typescript@npm:other-package@7.0.2",
+        ),
+        (
+            "path",
+            "\"typescript\": [\"typescript@file:vendor/ts\",",
+            "typescript@file:vendor/ts",
+        ),
+        (
+            "tarball",
+            "\"typescript\": [\"typescript@https://example.invalid/typescript-7.0.2.tgz\",",
+            "typescript@https://example.invalid/typescript-7.0.2.tgz",
+        ),
+        (
+            "git",
+            "\"typescript\": [\"typescript@github:example/ts#3b45f4d\",",
+            "typescript@github:example/ts#3b45f4d",
+        ),
+        (
+            "workspace",
+            "\"typescript\": [\"typescript@workspace:packages/shared\",",
+            "typescript@workspace:packages/shared",
+        ),
+        (
+            "other-name",
+            "\"typescript\": [\"typescripts@7.0.2\",",
+            "typescripts@7.0.2",
+        ),
+        (
+            "no-version",
+            "\"typescript\": [\"typescript\",",
+            "\"typescript\"",
+        ),
+    ] {
+        let repo = ready(&format!("check-lock-{case}"))?;
+        plant_lock_entry(&repo, entry)?;
+        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+        let out = repo.run("check")?;
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains(named), "{case}: {errors}");
+        assert!(errors.contains("bun.lock"), "{case}: {errors}");
+        assert!(!repo.records.exists(), "{case}: a record was written");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lock_with_no_typescript_entry_or_two_of_them_is_refused() -> Result<(), Box<dyn Error>> {
+    let gone = ready("check-lock-gone")?;
+    gone.edit("bun.lock", |lock| {
+        lock.replace(
+            "\"typescript\": [\"typescript@7.0.2\",",
+            "\"other\": [\"typescript@7.0.2\",",
+        )
+    })?;
+    gone.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let out = gone.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("no typescript entry"), "{errors}");
+
+    let twice = ready("check-lock-twice")?;
+    twice.edit("bun.lock", |lock| {
+        lock.replace(
+            "\"typescript\": [\"typescript@7.0.2\",",
+            "\"typescript\": [\"typescript@7.0.2\", \"\", {}],\n    \"typescript\": [\"typescript@7.0.2\",",
+        )
+    })?;
+    twice.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let out = twice.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("more than one typescript entry"),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_installed_typescript_that_differs_from_the_lock_entry_is_refused()
+-> Result<(), Box<dyn Error>> {
+    for (case, from, to, named) in [
+        (
+            "version",
+            "\"version\": \"7.0.2\"",
+            "\"version\": \"7.0.3\"",
+            "7.0.3",
+        ),
+        (
+            "name",
+            "\"name\": \"typescript\"",
+            "\"name\": \"not-typescript\"",
+            "not-typescript",
+        ),
+    ] {
+        let repo = ready(&format!("check-installed-{case}"))?;
+        let copy = own_typescript(&repo)?;
+        let manifest = copy.join("package.json");
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)?.replacen(from, to, 1),
+        )?;
+        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+        let out = repo.run("check")?;
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains(named), "{case}: {errors}");
+        assert!(errors.contains("typescript@7.0.2"), "{case}: {errors}");
+        assert!(!repo.records.exists(), "{case}: a record was written");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bin_link_of_the_project_never_starts_the_compiler() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-fake-tsc")?;
+    let marker = scratch("check-fake-tsc-marker")?.join("ran");
+    let path = repo.root.join("node_modules/.bin/tsc");
+    fs::remove_file(&path)?;
+    fs::write(
+        &path,
+        format!(
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({:?}, \"ran\");\n",
+            marker.to_string_lossy()
+        ),
+    )?;
+    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let out = repo.run("check")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(!marker.exists(), "the project's own bin link was started");
+    Ok(())
+}
+
 #[test]
 fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("check-second-run-empty")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let wrapper = repo.root.join("node_modules/.bin/tsc");
-    fs::remove_file(&wrapper)?;
+    let own = own_typescript(&repo)?;
+    let wrapper = own.join("bin/tsc");
+    fs::rename(&wrapper, own.join("bin/tsc-real"))?;
     let counter = repo.root.join("node_modules/.cache-final-runs");
     fs::write(
         &wrapper,
@@ -824,7 +1006,7 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
             "import {{ spawnSync }} from \"node:child_process\";\n\
              import {{ appendFileSync, readFileSync }} from \"node:fs\";\n\
              const args = process.argv.slice(2);\n\
-             const real = new URL(\"../typescript/bin/tsc\", import.meta.url).pathname;\n\
+             const real = new URL(\"./tsc-real\", import.meta.url).pathname;\n\
              if (args.includes(\"--extendedDiagnostics\")) {{\n\
                appendFileSync({counter:?}, \"x\");\n\
                if (readFileSync({counter:?}, \"utf8\").length > 1) process.exit(0);\n\
