@@ -31,11 +31,11 @@ from regression_commands import (
 )
 from regression_js_dart import BUN_JUNIT_FILE, _resolve_grouped_title, bun_parts
 from regression_reports import (
+    copied_files,
     judge_junit,
     judge_outcome,
     judge_xcode_summary,
     resolve_head_node,
-    stale_copies,
 )
 from regression_shell import expand_shell_value as _expand_shell_value
 from regression_shell import shell_segments
@@ -480,9 +480,9 @@ def prepare_deps(
     group: Group,
     gate: Gate,
     timeout: float,
-    copies: list[str] | None = None,
+    copies: tuple[list[str], list[str]] | None = None,
 ) -> str | None:
-    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output that may hold fixed code."""
+    """Give the pre-fix tree what the test run needs from the checkout; return why it cannot be made. `copies` gets each copied output, then each one that may hold fixed code."""
     lang = group.get("language")
     pkg = group["path"]
     root_pkg, work_pkg = root / pkg, tree / pkg
@@ -506,7 +506,7 @@ def prepare_deps(
         copy = _tree_copy(root, tree)
         copy_package_config(root, root_pkg, copy)
         return prepare_generated(
-            root, tree, pkg, timeout, copy, [] if copies is None else copies
+            root, tree, pkg, timeout, copy, ([], []) if copies is None else copies
         )
     elif lang == "swift":
         if "xcodebuild" in " ".join(gate["command"]):
@@ -602,7 +602,11 @@ def _remove_worktree(root: Path, tree: Path) -> None:
 
 
 def _run_one_target(
-    root: Path, tree: Path, item: Target, timeout: float, copies: Sequence[str] = ()
+    root: Path,
+    tree: Path,
+    item: Target,
+    timeout: float,
+    copies: tuple[Sequence[str], Sequence[str]] = ((), ()),
 ) -> str | None:
     lang = item.group.get("language")
     exact = (
@@ -644,7 +648,7 @@ def _run_one_target(
         return (
             f"`{item.path}::{item.name}` {verb} on the "
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
-            f"{stale_copies(copies) if launch else ''}"
+            f"{copied_files(copies[0]) if launch else ''}"
         )
     if is_xcode:
         if not bundle.exists():
@@ -696,7 +700,7 @@ def _run_one_target(
         item.path,
         item.name,
         item.pre_fix,
-        copies,
+        copies[1],
     )
 
 
@@ -759,11 +763,11 @@ def _run_group(
                 reuse_submodules(tree, root, git_env(), timeout)
             _overlay_tests(root, tree, pre_fix, items)
             prepared: dict[tuple[str, str | None, str], str | None] = {}
-            copies: dict[tuple[str, str | None, str], list[str]] = {}
+            copies: dict[tuple[str, str | None, str], tuple[list[str], list[str]]] = {}
             for item in items:
                 dep_key = _prep_key(root, item.group, item.gate)
                 if dep_key not in prepared:
-                    copies[dep_key] = []
+                    copies[dep_key] = ([], [])
                     prepared[dep_key] = prepare_deps(
                         root, tree, item.group, item.gate, timeout, copies[dep_key]
                     )

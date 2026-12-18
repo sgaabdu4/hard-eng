@@ -305,9 +305,14 @@ def _build(
 
 
 def prepare_generated(
-    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy, copies: list[str]
+    root: Path,
+    tree: Path,
+    pkg: str,
+    timeout: float,
+    copy: Copy,
+    copies: tuple[list[str], list[str]],
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied files when Dart sources differ."""
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ."""
     from ship_actions import _same_bytes
 
     own = PurePosixPath(pkg)
@@ -343,8 +348,10 @@ def prepare_generated(
     for rel in parts:
         copy(rel)
     copied.extend(parts)
+    every, stale = copies
+    every.extend(copied)
     if copied and not all(_same_bytes(root / rel, tree / rel) for rel in present):
-        copies.extend(copied)
+        stale.extend(copied)
     return None
 
 

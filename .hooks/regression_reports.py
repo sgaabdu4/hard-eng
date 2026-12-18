@@ -617,6 +617,15 @@ def stale_copies(copies: Sequence[str]) -> str:
     )
 
 
+def copied_files(copies: Sequence[str]) -> str:
+    """The sentence that names every generated file that a pre-fix tree whose test command could not launch got as a copy."""
+    if not copies:
+        return ""
+    return " That tree holds generated files copied from the checkout: " + ", ".join(
+        f"`{copy}`" for copy in copies
+    )
+
+
 def judge_outcome(
     lang: str | None,
     returncode: int,
