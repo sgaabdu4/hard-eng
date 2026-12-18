@@ -129,20 +129,20 @@ def test_each_input_verb_keeps_a_digest_of_its_target_only(tmp_path: Path) -> No
         ),
         "t": (["keyboard", "type", "typed-one"], ["mouse", "down"]),
     }
-    for session, steps in sessions.items():
+    for each, steps in sessions.items():
         for step in steps:
-            browser_notes.record_action(tmp_path, ["--session", session, *step])
+            browser_notes.record_action(tmp_path, ["--session", each, *step])
     email, again, name, size, enter, drag, found, found_again, typed, mouse = [
         target
-        for session in sessions
-        for target in browser_notes.noted_steps(tmp_path, session, 0)["step_targets"]
+        for each in sessions
+        for target in browser_notes.noted_steps(tmp_path, each, 0)["step_targets"]
     ]
     assert email == again and found == found_again
     assert len({email, name, size, enter, drag, found}) == 6
     assert all(len(target) == 64 for target in (email, name, size, enter, drag, found))
     assert typed == mouse == ""
-    for session in sessions:
-        assert "typed" not in browser_notes.actions_file(tmp_path, session).read_text()
+    for each in sessions:
+        assert "typed" not in browser_notes.actions_file(tmp_path, each).read_text()
 
 
 def test_the_prompt_names_the_steps_that_led_to_a_changed_image(
