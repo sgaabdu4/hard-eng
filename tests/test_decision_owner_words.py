@@ -291,3 +291,16 @@ def test_a_relayed_yes_to_one_question_in_chat_blocks_stop(
 ) -> None:
     entries = [agent(f"I checked the page. {ASKED}"), said(f"{lead}yes")]
     assert MADE_UP in stop_reason(repository, entries, FOOTER + CHAT_YES)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_later_agent_message_that_starts_like_a_notice_blocks_stop(
+    repository: Path, client: str
+) -> None:
+    turns = [
+        ("agent", ASKED),
+        ("agent", f"{RELAYED[7]}I am back on it."),
+        ("person", "yes"),
+    ]
+    entries = chat(client, *turns)
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + CHAT_YES)
