@@ -111,7 +111,7 @@ def _says(line: str, words: tuple[str, ...]) -> bool:
 
 
 def start_error(text: str) -> str | None:
-    """The first line that says why a tool stopped: its first printed line at build_runner's `E ` level, else its first printed line whose words, each cut at its first slash so a file path does not count, name an error, a failure or an exception, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its first line."""
+    """The first line that says why a tool stopped: its first printed line at build_runner's `E ` level, else its first printed line whose words, each cut at its first slash so a file path does not count, name an error, a failure or an exception, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its last printed line, as a preamble comes first; else its first event line."""
     plain = [line.strip() for line in plain_lines(text)]
     events: list[str] = []
     for event in dart_event_lines(text):
@@ -134,7 +134,7 @@ def start_error(text: str) -> str | None:
     for word in words:
         if found := next((line for line in events if _says(line, (word,))), None):
             return found[:300]
-    lines = plain + events
+    lines = plain[-1:] or events[:1]
     return lines[0][:300] if lines else None
 
 
