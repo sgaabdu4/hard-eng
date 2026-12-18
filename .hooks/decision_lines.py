@@ -50,9 +50,9 @@ def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
 
 
 def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
-    """True when every word of each name stands in the said texts."""
-    words = set(" ".join(said).split())
-    return all(set(normal(name).split()) <= words for name in names)
+    """True when one of the said texts holds each name as a whole phrase."""
+    texts = [f" {text} " for text in said]
+    return all(any(f" {normal(name)} " in text for text in texts) for name in names)
 
 
 def answered_names(decision: "Decision") -> frozenset[str]:

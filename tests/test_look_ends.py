@@ -27,7 +27,7 @@ from test_look_full_read import head_of, look_problem_at, write_policy
 project = pytest.fixture(look_project)
 
 PLAN = "features/leads/PLAN.md"
-CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep the close dialog that asks for a note" 2026-12-01'
+CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note" 2026-12-01'
 CRAMPED = "image-1.png: the card is cramped"
 NEW = "image-1.png: the close dialog asks for a note"
 GONE = "Recheck R1: gone. image-1.png: the card has room now"
@@ -57,7 +57,7 @@ def test_the_reviewer_gets_the_decisions_and_the_block_lists_them(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images, extra=["--plan", PLAN])
     prompt = prompt_text(log)
-    assert "keep the close dialog that asks for a note" in prompt
+    assert "keep it: the close dialog asks for a note" in prompt
     assert "goes against a recorded decision is not a fault" in prompt
     assert record["decisions"] == [f"{PLAN}:{line} {CHOICE}"]
     block = look.block_text(record)
@@ -132,14 +132,14 @@ def refused_cite(tmp_path: Path, project: Path, lines: list[str]) -> None:
         dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"])
 
 
-YES = 'the owner said "yes, keep the close dialog that asks for a note" 2026-12-01'
+YES = 'the owner said "yes, keep it: the close dialog asks for a note" 2026-12-01'
 
 
 @pytest.mark.parametrize(
     "again",
     [
         YES,
-        'the owner said "Yes! Keep the close dialog, that asks for a note." 2026-12-01',
+        'the owner said "Yes! Keep it - the close dialog asks for a note." 2026-12-01',
     ],
     ids=["same-words", "changed-punctuation"],
 )
@@ -189,7 +189,7 @@ def test_a_yes_of_its_own_answers_beside_another_plan_of_the_branch(
     "line",
     [
         'Decision: `the card` stays — the owner said "keep the card" 2026-12-01',
-        'Decision: `the close dialog asks for a note` stays — the owner said "keep the close dialog that asks for a note"',
+        'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note"',
         'Decision: `the close dialog asks for a note` stays — the user approved the page with "Yes, ship it (Recommended)" 2026-12-01',
         "Decision: `the close dialog asks for a note` stays — the owner, in session, 2026-12-01",
     ],
