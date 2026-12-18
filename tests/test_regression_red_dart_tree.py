@@ -765,7 +765,7 @@ def test_the_dart_tree_counts_its_process_starts(
     monkeypatch.setattr(regression_dart_tree, "_git_files", _files)
     monkeypatch.setattr(regression_dart_tree, "run_in_group", _group)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert runs == ["git"] * 4
+    assert runs == ["git"] * 2
     git(repository, "worktree", "remove", "--force", str(tree))
     write(repository, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 2;\n")
     write(repository, "app/lib/l10n/app_en.arb", '{"hi": "Hello"}\n')
@@ -773,4 +773,4 @@ def test_the_dart_tree_counts_its_process_starts(
     git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     runs.clear()
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert runs == ["git"] * 4 + ["flutter", "dart"]
+    assert runs == ["git"] * 2 + ["flutter", "dart"]
