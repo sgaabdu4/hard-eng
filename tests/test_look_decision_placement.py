@@ -182,6 +182,10 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
         ),
         (OWNER, "/orders"),
         (OWNER, ""),
+        (
+            'Decision: `Close button` stays at the row end on /orders — the owner said "keep the Close button at the row end on /leads" 2026-12-01',
+            "/orders",
+        ),
     ],
     ids=[
         "other route",
@@ -189,6 +193,7 @@ def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
         "no date",
         "image on another route",
         "no route",
+        "bare route",
     ],
 )
 def test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothing(
