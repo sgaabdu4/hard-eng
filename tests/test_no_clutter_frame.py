@@ -64,6 +64,18 @@ def test_a_bare_removed_count_on_a_page_is_refused(
         validate_plan(path)
 
 
+def test_the_count_message_example_passes_on_a_page(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter="Pass — 7 kept"))
+    with pytest.raises(ValueError, match="write the line like `- No clutter: ") as found:
+        validate_plan(path)
+    example = str(found.value).split("write the line like `- No clutter: ")[1]
+    path.write_text(rules_plan(visual_plan, No_clutter=example.split("`")[0]))
+    assert validate_plan(path) == "Complete"
+
+
 def test_no_clutter_frame_removal_with_an_unrelated_yes_is_refused(
     tmp_path: Path, visual_plan: str
 ) -> None:
