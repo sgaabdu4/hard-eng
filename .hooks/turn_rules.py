@@ -542,6 +542,7 @@ def decision_problems(
                     "that the person did not give in this session, so the owner's words "
                     "are not found. Ask the owner and quote the answer, or quote the "
                     'question of a question dialog (`asked "<question>"`) and the '
-                    "answer that it returned."
+                    "answer that it returned. When the session log holds no dialog "
+                    "answer (Codex), ask the person to type the choice and quote it."
                 )
     return problems
