@@ -257,3 +257,12 @@ def test_two_yeses_to_two_quoted_questions_both_answer() -> None:
         )
         == set()
     )
+
+
+def test_one_asked_question_answers_only_the_lines_whose_part_it_names() -> None:
+    asked = 'asked "drop the menu and the footer?", the owner said "yes" 2026-12-17'
+    assert places(
+        f"Decision: `menu` goes — {asked}",
+        f"Decision: `footer` goes — {asked}",
+        f"Decision: `badge` goes — {asked}",
+    ) == {"2"}
