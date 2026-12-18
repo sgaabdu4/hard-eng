@@ -23,13 +23,21 @@ RELAYED = (
         "Note: the agent runtime process exited, and this background work was "
         "cancelled before it finished."
     ),
-    "Continue where you left off. Your last turn was cut short,",
+    (
+        "Continue where you left off. Your last turn was cut short, so a command "
+        "or other action it started may have finished or may still be running."
+    ),
 )
 WATCHED = (
-    ("Update on pull request #", ", which T3 Code is watching for you:"),
-    ("Pull request #", ", so T3 Code stopped watching it."),
+    ("Update on pull request #", ", which T3 Code is watching for you:", (), ("",)),
+    (
+        "Pull request #",
+        ", so T3 Code stopped watching it.",
+        (" was merged into ", " was closed without merging"),
+        ("", " If it is reopened, call watch_pull_request to watch it again."),
+    ),
 )
-LEADS = (*RELAYED, *(lead for lead, _ in WATCHED))
+LEADS = (*RELAYED, *(watched[0] for watched in WATCHED))
 HEAD = min(len(lead) for lead in LEADS)
 HEADS = frozenset(lead[:HEAD] for lead in LEADS)
 REFUSALS = (
@@ -51,11 +59,24 @@ def folded(text: str) -> str:
 
 
 def _relayed(start: str) -> bool:
-    """True when `start` opens a message that the harness wrote. A pull request notice also needs its closing words on the first line, because a person may open a message with `Pull request #12`."""
+    """True when `start` opens a message that the harness wrote. A pull request notice must fill its whole first line in the harness's form (number, link in brackets, state, closing words), because a person may open a message with `Pull request #12`."""
     if start.startswith(RELAYED):
         return True
     line = start.partition("\n")[0]
-    return any(start.startswith(lead) and mark in line for lead, mark in WATCHED)
+    for lead, mark, states, tails in WATCHED:
+        head, found, tail = line.partition(mark)
+        if not found or tail not in tails or not head.startswith(lead):
+            continue
+        number, _, rest = head[len(lead) :].partition(" (")
+        link, _, state = rest.partition(")")
+        if (
+            number.isdigit()
+            and link.startswith("http")
+            and " " not in link
+            and (state.startswith(states) if states else not state)
+        ):
+            return True
+    return False
 
 
 def _claude_text(entry: JsonObject) -> str:
