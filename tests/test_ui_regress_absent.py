@@ -112,56 +112,83 @@ LATER_CLICKS = {
     "menu": [["click", "#menu"], ["click", "#new-item"]],
     "wait": [["wait", "#app"], ["click", "#new"]],
 }
+EARLIER = "the state after the steps before that click"
 
 
-@pytest.mark.parametrize("entry", LATER_CLICKS)
-def test_a_plain_start_capture_anchors_a_later_absent_click(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
-) -> None:
-    clear_ci(monkeypatch)
-    root = screen(tmp_path, every(WHOLE), None)
+def later_click(root: Path, entry: str) -> str:
     replayed(root, "after", steps=LATER_CLICKS[entry])
     base = base_of(root)
     absent(root, base, steps=LATER_CLICKS[entry], step=1)
-    assert "capture the start route" in problem(root)
-    anchor(root, base)
-    assert problem(root) == ""
+    return base
 
 
-@pytest.mark.parametrize("change", ["route", "width", "base"])
-def test_a_plain_start_capture_of_another_route_width_or_no_base_does_not_anchor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    clear_ci(monkeypatch)
-    root = screen(tmp_path, every(WHOLE), None)
-    replayed(root, "after", steps=LATER_CLICKS["menu"])
-    base = base_of(root)
-    absent(root, base, steps=LATER_CLICKS["menu"], step=1)
-    anchor(root, base, url="http://127.0.0.1:9/other" if change == "route" else URL)
-    dropped = {"width": ["start"], "base": ["start-base"]}.get(change, [])
-    for name in dropped:
-        for image in images(root, name, (WIDTHS[0],) if change == "width" else WIDTHS):
-            image.unlink()
-            image.with_suffix(".json").unlink()
-    assert "capture the start route" in problem(root)
+def opened(root: Path, base: str, view: dict[str, object], url: str = URL) -> None:
+    captures(root, "opened", every(view), steps=["click"])
+    captures(root, "opened-base", every(WHOLE), commit=base, steps=["click"])
+    for name in ("opened", "opened-base"):
+        replayed(root, name, url, LATER_CLICKS["menu"][:1])
 
 
-def test_the_state_before_an_absent_click_is_judged_only_by_its_own_capture(
+def test_a_plain_start_capture_anchors_an_absent_click_after_a_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_ci(monkeypatch)
     root = screen(tmp_path, every(WHOLE), None)
-    steps = LATER_CLICKS["menu"]
-    replayed(root, "after", steps=steps)
-    base = base_of(root)
-    absent(root, base, steps=steps, step=1)
+    base = later_click(root, "wait")
+    assert "capture the start route" in problem(root)
     anchor(root, base)
     assert problem(root) == ""
-    captures(root, "opened", every(CUT), steps=["click"])
-    captures(root, "opened-base", every(WHOLE), commit=base, steps=["click"])
-    replayed(root, "opened", steps=steps[:1])
-    replayed(root, "opened-base", steps=steps[:1])
-    assert "the head makes a changed screen worse than the base" in problem(root)
+
+
+def test_an_absent_click_after_a_click_needs_a_capture_of_the_steps_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    base = later_click(root, "menu")
+    anchor(root, base)
+    found = problem(root)
+    assert f"no capture of {EARLIER} at {WIDTHS[0]} px" in found
+    assert "an entry that holds only those steps" in found
+
+
+@pytest.mark.parametrize(
+    ("view", "found"),
+    [(WHOLE, ""), (CUT, "the head makes a changed screen worse than the base")],
+)
+def test_a_capture_of_the_steps_before_anchors_and_is_compared(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    view: dict[str, object],
+    found: str,
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    opened(root, later_click(root, "menu"), view)
+    result = problem(root)
+    assert found in result if found else result == ""
+
+
+@pytest.mark.parametrize("entry", LATER_CLICKS)
+@pytest.mark.parametrize("change", ["route", "width", "base"])
+def test_a_start_capture_of_another_route_width_or_no_base_does_not_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, change: str
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    base = later_click(root, entry)
+    url = "http://127.0.0.1:9/other" if change == "route" else URL
+    name = "start" if entry == "wait" else "opened"
+    if entry == "wait":
+        anchor(root, base, url=url)
+    else:
+        opened(root, base, WHOLE, url=url)
+    dropped = {"width": [name], "base": [f"{name}-base"]}.get(change, [])
+    for stem in dropped:
+        for image in images(root, stem, (WIDTHS[0],) if change == "width" else WIDTHS):
+            image.unlink()
+            image.with_suffix(".json").unlink()
+    assert REFUSED in problem(root)
 
 
 def test_an_absent_record_without_a_matched_start_capture_is_refused(
