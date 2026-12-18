@@ -230,3 +230,17 @@ def test_a_chat_answer_that_does_not_fit_the_asked_form_blocks_stop(
 ) -> None:
     entries = chat(client, *turns)
     assert MADE_UP in stop_reason(repository, entries, FOOTER + approval)
+
+
+def test_the_printed_asked_form_passes_stop_after_one_question_in_chat(
+    repository: Path,
+) -> None:
+    from decision_lines import plan_decisions
+
+    plan = "# Demo\n\n## ux_reference\n\nDecision: keep it\n"
+    with pytest.raises(ValueError) as refused:
+        plan_decisions("features/demo/PLAN.md", plan)
+    example = str(refused.value).split("the answer: `")[1].split("`")[0]
+    question = example.split('asked "')[1].split('"')[0]
+    entries = chat("claude", ("agent", question), ("person", "yes"))
+    assert MADE_UP not in stop_reason(repository, entries, example)
