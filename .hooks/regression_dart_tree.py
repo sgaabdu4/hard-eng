@@ -170,10 +170,15 @@ def _copyable(
     )
 
 
+def _nested(tree: Path, own: PurePosixPath, rel: str) -> bool:
+    home = _home(tree, PurePosixPath(rel))
+    return home != own and home.is_relative_to(own)
+
+
 def _ignored_outputs(
     root: Path,
     tree: Path,
-    pattern: str,
+    own: PurePosixPath,
     needs: dict[str, str],
     known: set[str],
     copy: Copy,
@@ -185,10 +190,11 @@ def _ignored_outputs(
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
     loose: set[str] = set()
+    pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
     for rel in _git_files(root, *ignored):
         path = PurePosixPath(rel)
-        if (tree / rel).exists() or rel in needs:
+        if (tree / rel).exists() or rel in needs or _nested(tree, own, rel):
             continue
         package = localization_output(root, rel, mains)
         if package is not None:
@@ -245,10 +251,11 @@ def prepare_generated(
     """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied parts when Dart sources differ."""
     from ship_actions import _same_bytes
 
-    pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
-    present = _git_files(tree, "--cached", "--others", "--", pattern)
+    own = PurePosixPath(pkg)
+    listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
+    present = [rel for rel in listed if not _nested(tree, own, rel)]
     needs, uses = _links(tree, present)
-    l10n, make, loose = _ignored_outputs(root, tree, pattern, needs, set(present), copy)
+    l10n, make, loose = _ignored_outputs(root, tree, own, needs, set(present), copy)
     parts: list[str] = []
     equal: dict[str, bool] = {}
     for rel, source in needs.items():
