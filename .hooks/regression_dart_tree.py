@@ -120,31 +120,33 @@ def _part_of(directive: re.Match[str]) -> bool:
 
 def _links(
     tree: Path, present: list[str]
-) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Each missing output that a Dart file of the tree takes as a part, with that file; and the project files that each such file imports, exports or takes as a part that the tree holds."""
+) -> tuple[dict[str, str], dict[str, list[str]], dict[str, set[str]]]:
+    """Each missing output that a Dart file of the tree takes as a part, with that file; the project files that each such file imports, exports or takes as a part that the tree holds; and the files that each file only exports."""
     from ship_actions import DIRECTIVE, PACKAGE_NAME, QUOTED, dart_target
 
     names: dict[PurePosixPath, tuple[str, str] | None] = {}
     needs: dict[str, str] = {}
     uses: dict[str, list[str]] = {}
+    shown: dict[str, set[str]] = {}
     for rel in present:
         path = PurePosixPath(rel)
         home = _home(tree, path)
         if home not in names:
             hit = PACKAGE_NAME.search(_read(tree / home / "pubspec.yaml"))
             names[home] = (home.as_posix(), hit.group(1)) if hit else None
-        parts: list[str] = []
-        imported: list[str] = []
+        found: dict[str, list[str]] = {"part": [], "import": [], "export": []}
         for directive in DIRECTIVE.finditer(_read(tree / rel)):
             if _part_of(directive):
                 continue
+            kind = directive.group(0).split()[0]
             for uri in QUOTED.findall(directive.group(1)):
                 if target := dart_target(uri, path.parent.as_posix(), names[home]):
-                    (parts if _is_part(directive) else imported).append(target)
-        held = [part for part in parts if (tree / part).exists()]
-        needs.update((part, rel) for part in parts if part not in held)
-        uses[rel] = [*imported, *held]
-    return needs, uses
+                    found[kind].append(target)
+        held = [part for part in found["part"] if (tree / part).exists()]
+        needs.update((part, rel) for part in found["part"] if part not in held)
+        uses[rel] = [*found["import"], *found["export"], *held]
+        shown[rel] = set(found["export"]).difference(found["import"])
+    return needs, uses, shown
 
 
 def _reached(source: str, uses: dict[str, list[str]]) -> Iterator[str]:
@@ -185,11 +187,30 @@ def _nested(tree: Path, own: PurePosixPath, rel: str) -> bool:
     return home != own and home.is_relative_to(own)
 
 
+def _unnamed(
+    root: Path,
+    path: PurePosixPath,
+    home: PurePosixPath,
+    known: set[str],
+    shown: dict[str, set[str]],
+) -> bool | None:
+    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: one dot, under a dot folder, or its source came with the fix. A file that only exports the output does not drive it."""
+    if path.name.count(".") < 2:
+        return None
+    stem = (path.parent / f"{path.name.partition('.')[0]}.dart").as_posix()
+    if stem in known and path.as_posix() not in shown.get(stem, ()):
+        return False
+    inner = path.relative_to(home).parts
+    if stem not in known and (root / stem).exists():
+        return None
+    return None if any(p.startswith(".") for p in inner) else True
+
+
 def _ignored_outputs(
     root: Path,
     tree: Path,
     own: PurePosixPath,
-    needs: dict[str, str],
+    links: tuple[dict[str, str], dict[str, set[str]]],
     known: set[str],
     copy: Copy,
 ) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str]]:
@@ -200,6 +221,7 @@ def _ignored_outputs(
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
     loose: set[str] = set()
+    needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
     for rel in _git_files(root, *ignored):
@@ -216,14 +238,11 @@ def _ignored_outputs(
             if l10n[folder]:
                 copy(rel)
             continue
-        stem = path.parent / f"{path.name.partition('.')[0]}.dart"
-        if path.name.count(".") < 2:
-            continue
         home = _home(tree, path)
-        if stem.as_posix() not in known:
-            inner = path.relative_to(home).parts
-            if (root / stem).exists() or any(p.startswith(".") for p in inner):
-                continue
+        unnamed = _unnamed(root, path, home, known, shown)
+        if unnamed is None:
+            continue
+        if unnamed:
             loose.add(rel)
         make.setdefault(home, []).append(rel)
     return l10n, make, loose
@@ -266,7 +285,7 @@ def prepare_generated(
     own = PurePosixPath(pkg)
     listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
     present = [rel for rel in listed if not _nested(tree, own, rel)]
-    needs, uses = _links(tree, present)
+    needs, uses, shown = _links(tree, present)
     copied: list[str] = []
 
     def copy_l10n(rel: str) -> None:
@@ -274,7 +293,7 @@ def prepare_generated(
         copied.append(rel)
 
     l10n, make, loose = _ignored_outputs(
-        root, tree, own, needs, set(present), copy_l10n
+        root, tree, own, (needs, shown), set(present), copy_l10n
     )
     parts: list[str] = []
     equal: dict[str, bool] = {}
