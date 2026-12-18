@@ -1,11 +1,13 @@
+mod scratch;
 mod support;
 
 use hard_eng::graph::{Cause, Link, Pick, Reason, Side, pick};
+use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::Path;
-use support::{scratch, write};
+use support::write;
 
 const SHARED: &str = "packages/shared";
 const MID: &str = "packages/mid";

@@ -1,0 +1,379 @@
+mod scratch;
+
+use hard_eng::tools::{
+    Artifact, Fetch, Hop, Lock, Tool, ToolsError, binary_path, data_dir, embedded_lock, follow,
+    install, install_all, parse_lock, sha256_hex,
+};
+use scratch::scratch;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const PLATFORM: &str = "linux-x64";
+const MEMBER: &str = "pack/tool-bin";
+
+struct FileSource {
+    files: BTreeMap<String, PathBuf>,
+    calls: Cell<usize>,
+}
+
+impl Fetch for FileSource {
+    fn get(&self, url: &str) -> Result<Vec<u8>, ToolsError> {
+        self.calls.set(self.calls.get() + 1);
+        let path = self.files.get(url).ok_or_else(|| ToolsError::Fetch {
+            url: url.to_owned(),
+            reason: "no such source".into(),
+        })?;
+        fs::read(path).map_err(|error| ToolsError::Fetch {
+            url: url.to_owned(),
+            reason: error.to_string(),
+        })
+    }
+}
+
+fn zip_with(member: &str, content: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    writer.start_file(member, options)?;
+    writer.write_all(content)?;
+    Ok(writer.finish()?.into_inner())
+}
+
+struct Case {
+    data: PathBuf,
+    source: PathBuf,
+    lock: Lock,
+    fetch: FileSource,
+}
+
+fn case(name: &str, archive: &[u8], sha256: &str) -> Result<Case, Box<dyn Error>> {
+    let root = scratch(name)?;
+    let source = root.join("tool.zip");
+    fs::write(&source, archive)?;
+    let url = "https://downloads.example/tool-1.0.0.zip".to_owned();
+    let artifact = Artifact {
+        url: url.clone(),
+        sha256: sha256.to_owned(),
+        binary: MEMBER.into(),
+    };
+    let lock = Lock {
+        schema: 1,
+        tools: BTreeMap::from([(
+            "tool".to_owned(),
+            Tool {
+                version: "1.0.0".into(),
+                platforms: BTreeMap::from([(PLATFORM.to_owned(), artifact)]),
+            },
+        )]),
+    };
+    let fetch = FileSource {
+        files: BTreeMap::from([(url, source.clone())]),
+        calls: Cell::new(0),
+    };
+    Ok(Case {
+        data: root.join("data"),
+        source,
+        lock,
+        fetch,
+    })
+}
+
+fn good_case(name: &str) -> Result<Case, Box<dyn Error>> {
+    let archive = zip_with(MEMBER, b"#!/bin/sh\necho tool\n")?;
+    let sha = sha256_hex(&archive);
+    case(name, &archive, &sha)
+}
+
+fn entries(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut names: Vec<String> = fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+#[test]
+fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-install")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(done.fresh);
+    assert_eq!(
+        done.path,
+        case.data.join("tools/tool/1.0.0/tool-bin"),
+        "the path follows the data folder layout"
+    );
+    assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho tool\n");
+    let output = std::process::Command::new(&done.path).output()?;
+    assert_eq!(String::from_utf8(output.stdout)?.trim(), "tool");
+    assert_eq!(entries(&case.data.join("tools/tool"))?, vec!["1.0.0"]);
+    assert_eq!(
+        binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
+        done.path
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_with_a_wrong_checksum_is_refused_and_nothing_is_left_behind() -> Result<(), Box<dyn Error>>
+{
+    let archive = zip_with(MEMBER, b"changed content")?;
+    let case = case("tools-bad-sum", &archive, &"0".repeat(64))?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    match error {
+        Some(ToolsError::BadChecksum {
+            expected, actual, ..
+        }) => {
+            assert_eq!(expected, "0".repeat(64));
+            assert_eq!(actual, sha256_hex(&archive));
+        }
+        other => return Err(format!("expected a checksum refusal, got {other:?}").into()),
+    }
+    assert!(entries(&case.data)?.is_empty());
+    assert!(matches!(
+        binary_path(&case.lock, "tool", PLATFORM, &case.data),
+        Err(ToolsError::NotInstalled { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_checksum_refusal_names_the_next_step() {
+    let text = ToolsError::BadChecksum {
+        url: "https://downloads.example/x.zip".into(),
+        expected: "a".into(),
+        actual: "b".into(),
+    }
+    .to_string();
+    assert!(text.contains("hard-eng tools install"), "{text}");
+    assert!(text.contains("tools.lock.json"), "{text}");
+}
+
+#[test]
+fn a_second_install_starts_no_download() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-twice")?;
+    let first = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(first.fresh);
+    assert_eq!(case.fetch.calls.get(), 1);
+    fs::remove_file(&case.source)?;
+    let second = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(!second.fresh);
+    assert_eq!(second.path, first.path);
+    assert_eq!(case.fetch.calls.get(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<dyn Error>> {
+    let first = good_case("tools-replace")?;
+    install(&first.lock, "tool", PLATFORM, &first.data, &first.fetch)?;
+
+    let archive = zip_with(MEMBER, b"#!/bin/sh\necho second\n")?;
+    let mut lock = first.lock.clone();
+    let artifact = lock
+        .tools
+        .get_mut("tool")
+        .and_then(|tool| tool.platforms.get_mut(PLATFORM))
+        .ok_or("no entry")?;
+    artifact.sha256 = sha256_hex(&archive);
+    fs::write(&first.source, &archive)?;
+    let done = install(&lock, "tool", PLATFORM, &first.data, &first.fetch)?;
+    assert!(done.fresh);
+    assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho second\n");
+    assert_eq!(entries(&first.data.join("tools/tool"))?, vec!["1.0.0"]);
+    Ok(())
+}
+
+#[test]
+fn a_missing_platform_entry_is_refused_before_any_download() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-platform")?;
+    let error = install(&case.lock, "tool", "darwin-arm64", &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::NoPlatform { .. })));
+    assert_eq!(case.fetch.calls.get(), 0);
+    assert!(
+        error
+            .map(|found| found.to_string())
+            .is_some_and(|text| text.contains("tools.lock.json"))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unknown_tool_is_refused() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-unknown")?;
+    let error = install(&case.lock, "other", PLATFORM, &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::UnknownTool(_))));
+    Ok(())
+}
+
+#[test]
+fn an_address_that_is_not_https_is_refused_before_any_download() -> Result<(), Box<dyn Error>> {
+    let mut case = good_case("tools-http")?;
+    let artifact = case
+        .lock
+        .tools
+        .get_mut("tool")
+        .and_then(|tool| tool.platforms.get_mut(PLATFORM))
+        .ok_or("no entry")?;
+    artifact.url = "http://downloads.example/tool-1.0.0.zip".into();
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::NotHttps(_))));
+    assert_eq!(case.fetch.calls.get(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_archive_without_the_named_binary_is_refused_and_nothing_is_left_behind()
+-> Result<(), Box<dyn Error>> {
+    let archive = zip_with("pack/other", b"x")?;
+    let sha = sha256_hex(&archive);
+    let case = case("tools-no-member", &archive, &sha)?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::BadArchive(_))));
+    assert_eq!(
+        entries(&case.data.join("tools/tool"))?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-all")?;
+    let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch)?;
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].0, "tool");
+    Ok(())
+}
+
+fn scripted(steps: Vec<(&'static str, Hop)>) -> impl FnMut(&str) -> Result<Hop, ToolsError> {
+    let mut steps = steps.into_iter();
+    move |url: &str| match steps.next() {
+        Some((expected, hop)) if expected == url => Ok(hop),
+        other => Err(ToolsError::Fetch {
+            url: url.to_owned(),
+            reason: format!("unexpected request, script has {:?}", other.map(|s| s.0)),
+        }),
+    }
+}
+
+#[test]
+fn a_redirect_to_http_is_refused() {
+    let mut hop = scripted(vec![(
+        "https://a.example/file",
+        Hop::Redirect("http://b.example/file".into()),
+    )]);
+    let result = follow("https://a.example/file", &mut hop);
+    assert_eq!(
+        result,
+        Err(ToolsError::BadRedirect {
+            from: "https://a.example/file".into(),
+            to: "http://b.example/file".into()
+        })
+    );
+}
+
+#[test]
+fn a_start_address_that_is_not_https_makes_no_request() {
+    let mut hop = scripted(Vec::new());
+    assert_eq!(
+        follow("http://a.example/file", &mut hop),
+        Err(ToolsError::NotHttps("http://a.example/file".into()))
+    );
+    let mut again = scripted(Vec::new());
+    assert!(matches!(
+        follow("file:///etc/passwd", &mut again),
+        Err(ToolsError::NotHttps(_))
+    ));
+}
+
+#[test]
+fn https_redirects_are_followed_with_absolute_and_relative_locations() {
+    let mut hop = scripted(vec![
+        (
+            "https://a.example/start",
+            Hop::Redirect("/moved/file".into()),
+        ),
+        (
+            "https://a.example/moved/file",
+            Hop::Redirect("https://cdn.example/blob".into()),
+        ),
+        ("https://cdn.example/blob", Hop::Body(b"data".to_vec())),
+    ]);
+    assert_eq!(
+        follow("https://a.example/start", &mut hop),
+        Ok(b"data".to_vec())
+    );
+}
+
+#[test]
+fn a_redirect_loop_stops() {
+    let mut hop = |_: &str| Ok(Hop::Redirect("https://a.example/again".into()));
+    assert!(matches!(
+        follow("https://a.example/again", &mut hop),
+        Err(ToolsError::TooManyRedirects(_))
+    ));
+}
+
+#[test]
+fn a_scheme_relative_redirect_is_refused() {
+    let mut hop = scripted(vec![(
+        "https://a.example/file",
+        Hop::Redirect("//evil.example/file".into()),
+    )]);
+    assert!(matches!(
+        follow("https://a.example/file", &mut hop),
+        Err(ToolsError::BadRedirect { .. })
+    ));
+}
+
+#[test]
+fn the_data_folder_follows_xdg_then_home() {
+    assert_eq!(
+        data_dir(Some("/x/share"), Some("/home/u")),
+        Ok(PathBuf::from("/x/share/hard-eng"))
+    );
+    assert_eq!(
+        data_dir(None, Some("/home/u")),
+        Ok(PathBuf::from("/home/u/.local/share/hard-eng"))
+    );
+    assert_eq!(
+        data_dir(Some(""), Some("/home/u")),
+        Ok(PathBuf::from("/home/u/.local/share/hard-eng"))
+    );
+    assert_eq!(data_dir(None, None), Err(ToolsError::NoDataFolder));
+}
+
+#[test]
+fn the_tracked_lock_pins_bun_for_both_platforms_over_https() -> Result<(), Box<dyn Error>> {
+    let lock = embedded_lock()?;
+    let bun = lock.tools.get("bun").ok_or("bun is not in the lock")?;
+    assert!(!bun.version.is_empty() && bun.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    for platform in ["linux-x64", "darwin-arm64"] {
+        let entry = bun.platforms.get(platform).ok_or("platform missing")?;
+        assert!(entry.url.starts_with("https://"), "{}", entry.url);
+        assert!(entry.url.contains(&bun.version), "{}", entry.url);
+        assert_eq!(entry.sha256.len(), 64);
+        assert!(entry.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lock_with_an_unknown_field_or_schema_is_refused() {
+    assert!(matches!(
+        parse_lock(r#"{"schema":1,"tools":{},"extra":1}"#),
+        Err(ToolsError::BadLock(_))
+    ));
+    assert!(matches!(
+        parse_lock(r#"{"schema":2,"tools":{}}"#),
+        Err(ToolsError::BadLock(_))
+    ));
+}

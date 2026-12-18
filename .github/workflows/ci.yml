@@ -22,5 +22,7 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      - name: Install the pinned tools
+        run: cargo run --locked -- tools install
       - name: Gate
         run: ./gate.sh

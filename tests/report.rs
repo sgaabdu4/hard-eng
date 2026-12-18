@@ -1,8 +1,10 @@
+mod scratch;
 mod support;
 
 use hard_eng::report::{Format, JsonSpec, JsonType, Location, Outcome, read};
+use scratch::scratch;
 use std::error::Error;
-use support::{scratch, write};
+use support::write;
 
 fn outcome(
     case: &str,
