@@ -350,6 +350,76 @@ fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn
     Ok(())
 }
 
+fn rewrite_loner(base: &Path, head: &Path, section: &str, name: &str, spec: &str) {
+    let manifest = json!({"name": "@fx/loner", section: {name: spec}}).to_string();
+    for side in [base, head] {
+        assert!(write(side, "packages/loner/package.json", &manifest).is_ok());
+    }
+}
+
+#[test]
+fn a_dependency_with_a_path_links_to_the_package_at_that_path_whatever_its_name()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new();
+    for (case, section, name, spec) in [
+        ("path-file", "dependencies", "local-lib", "file:../shared"),
+        (
+            "path-link",
+            "devDependencies",
+            "local-lib",
+            "link:../shared",
+        ),
+        (
+            "path-workspace",
+            "dependencies",
+            "local-lib",
+            "workspace:../shared",
+        ),
+        (
+            "path-optional",
+            "optionalDependencies",
+            "local-lib",
+            "file:../shared/",
+        ),
+    ] {
+        let (base, head) = states(case, &fixture, &fixture)?;
+        rewrite_loner(&base, &head, section, name, spec);
+        let result = pick(&base, &head, &[], &changed_shared());
+        assert!(!result.is_all(), "{case}: {result:?}");
+        assert!(names(&result).contains(LONER), "{case}: {result:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn optional_and_peer_dependencies_link_like_ordinary_ones() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new();
+    for section in ["optionalDependencies", "peerDependencies"] {
+        let (base, head) = states(section, &fixture, &fixture)?;
+        rewrite_loner(&base, &head, section, "@fx/shared", "^1.0.0");
+        let result = pick(&base, &head, &[], &changed_shared());
+        assert!(names(&result).contains(LONER), "{section}: {result:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_path_that_leaves_the_workspace_or_names_no_package_does_not_link() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Fixture::new();
+    let (base, head) = states("path-outside", &fixture, &fixture)?;
+    rewrite_loner(
+        &base,
+        &head,
+        "dependencies",
+        "far",
+        "file:../../../elsewhere",
+    );
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert_eq!(names(&result), set([SHARED, MID, APP]));
+    Ok(())
+}
+
 #[test]
 fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture {

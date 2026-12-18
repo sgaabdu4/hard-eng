@@ -241,7 +241,7 @@ fn load(root: &Path, side: Side) -> State {
         }
     }
 
-    let mut dependencies: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    let mut dependencies: BTreeMap<String, Vec<Dependency>> = BTreeMap::new();
     let mut by_name: BTreeMap<String, String> = BTreeMap::new();
     for dir in dirs {
         let manifest_path = join(&dir, "package.json");
@@ -271,24 +271,47 @@ fn load(root: &Path, side: Side) -> State {
 
     for (dir, deps) in dependencies {
         let mut targets = BTreeSet::new();
-        for (dependency, workspace_protocol) in deps {
-            match by_name.get(&dependency) {
-                Some(target) => {
-                    targets.insert(target.clone());
-                }
-                None if workspace_protocol => {
-                    state.problems.push(Cause::UnknownWorkspaceDependency {
-                        side,
-                        package: dir.clone(),
-                        dependency,
-                    });
-                }
-                None => {}
+        for dependency in deps {
+            let by_path = path_target(&dir, &dependency.spec)
+                .filter(|target| state.packages.contains_key(target));
+            let named = by_name.get(&dependency.name);
+            targets.extend(by_path.iter().chain(named).cloned());
+            if by_path.is_none() && named.is_none() && dependency.spec.starts_with("workspace:") {
+                state.problems.push(Cause::UnknownWorkspaceDependency {
+                    side,
+                    package: dir.clone(),
+                    dependency: dependency.name,
+                });
             }
         }
         state.edges.insert(dir, targets);
     }
     state
+}
+
+struct Dependency {
+    name: String,
+    spec: String,
+}
+
+fn path_target(from: &str, spec: &str) -> Option<String> {
+    let rest = if let Some(rest) = spec.strip_prefix("workspace:") {
+        rest.starts_with('.').then_some(rest)?
+    } else {
+        spec.strip_prefix("file:")
+            .or_else(|| spec.strip_prefix("link:"))?
+    };
+    let mut parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
@@ -303,14 +326,22 @@ fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-fn collect_deps(manifest: &Value, out: &mut Vec<(String, bool)>) -> bool {
-    for section in ["dependencies", "devDependencies"] {
+fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
         match manifest.get(section) {
             None => {}
             Some(Value::Object(object)) => {
                 for (name, version) in object {
                     match version.as_str() {
-                        Some(text) => out.push((name.clone(), text.starts_with("workspace:"))),
+                        Some(text) => out.push(Dependency {
+                            name: name.clone(),
+                            spec: text.to_owned(),
+                        }),
                         None => return false,
                     }
                 }
