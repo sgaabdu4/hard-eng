@@ -116,28 +116,33 @@ def test_a_measured_record_keeps_a_digest_of_each_click_target(tmp_path: Path) -
 def test_each_input_verb_keeps_a_digest_of_its_target_only(tmp_path: Path) -> None:
     import browser_notes
 
-    for step in (
-        ["fill", "#email", "typed-one"],
-        ["fill", "#email", "typed-two"],
-        ["fill", "#name", "typed-one"],
-        ["select", "#size", "large"],
-        ["press", "Enter"],
-        ["drag", "#from", "#to"],
-        ["find", "label", "Email", "fill", "typed-one"],
-        ["find", "label", "Email", "fill", "typed-two"],
-        ["keyboard", "type", "typed-one"],
-        ["mouse", "down"],
-    ):
-        browser_notes.record_action(tmp_path, ["--session", "s", *step])
-    noted = browser_notes.noted_steps(tmp_path, "s", 0)
-    email, again, name, size, enter, drag, found, found_again, typed, mouse = noted[
-        "step_targets"
+    sessions = {
+        "s": (
+            ["fill", "#email", "typed-one"],
+            ["fill", "#email", "typed-two"],
+            ["fill", "#name", "typed-one"],
+            ["select", "#size", "large"],
+            ["press", "Enter"],
+            ["drag", "#from", "#to"],
+            ["find", "label", "Email", "fill", "typed-one"],
+            ["find", "label", "Email", "fill", "typed-two"],
+        ),
+        "t": (["keyboard", "type", "typed-one"], ["mouse", "down"]),
+    }
+    for session, steps in sessions.items():
+        for step in steps:
+            browser_notes.record_action(tmp_path, ["--session", session, *step])
+    email, again, name, size, enter, drag, found, found_again, typed, mouse = [
+        target
+        for session in sessions
+        for target in browser_notes.noted_steps(tmp_path, session, 0)["step_targets"]
     ]
     assert email == again and found == found_again
     assert len({email, name, size, enter, drag, found}) == 6
     assert all(len(target) == 64 for target in (email, name, size, enter, drag, found))
     assert typed == mouse == ""
-    assert "typed" not in browser_notes.actions_file(tmp_path, "s").read_text()
+    for session in sessions:
+        assert "typed" not in browser_notes.actions_file(tmp_path, session).read_text()
 
 
 def test_the_prompt_names_the_steps_that_led_to_a_changed_image(
