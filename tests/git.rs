@@ -1,7 +1,10 @@
 mod scratch;
 mod support;
 
-use hard_eng::git::{AddedLine, Change, TreeHasher, added_lines, changes, resolve, tree_files};
+use hard_eng::git::{
+    AddedLine, Change, PatchBlock, TreeHasher, added_lines, changes, parse_patch, resolve,
+    tree_files,
+};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
@@ -125,8 +128,9 @@ fn added_lines_carry_their_line_numbers_for_edited_and_untracked_files()
         line,
         text: text.into(),
     };
+    assert!(added.unknown.is_empty());
     assert_eq!(
-        added,
+        added.lines,
         vec![
             line("a.ts", 3, "inserted"),
             line("a.ts", 5, "end"),
@@ -154,4 +158,26 @@ fn a_revision_that_does_not_exist_is_refused() -> Result<(), Box<dyn Error>> {
     assert!(resolve(&root, "--help").is_err());
     assert_eq!(resolve(&root, "HEAD")?.len(), 40);
     Ok(())
+}
+
+#[test]
+fn a_patch_block_that_git_calls_binary_is_unknown_and_an_added_line_that_starts_with_plus_signs_is_kept()
+ {
+    let patch = "diff --git a/x.ts b/x.ts\nindex 1..2 100644\nBinary files a/x.ts and b/x.ts differ\ndiff --git a/y.ts b/y.ts\nindex 1..2 100644\n--- a/y.ts\n+++ b/y.ts\n@@ -1,0 +2,2 @@\n+++ not a header\n+--- not a header\n";
+    assert_eq!(
+        parse_patch(patch),
+        vec![
+            PatchBlock {
+                lines: vec![],
+                binary: true
+            },
+            PatchBlock {
+                lines: vec![
+                    (2, "++ not a header".into()),
+                    (3, "--- not a header".into())
+                ],
+                binary: false
+            },
+        ]
+    );
 }

@@ -480,3 +480,20 @@ fn a_skipped_or_todo_case_in_a_picked_package_is_a_finding_of_the_test_job_with_
     assert_eq!(record.result, Outcome::Failure);
     Ok(())
 }
+
+#[test]
+fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_uncalled_function()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-no-diff-attribute")?;
+    fs::write(repo.root.join(".gitattributes"), "*.ts -diff\n")?;
+    let before = append_uncalled_function(&repo)?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    let wanted = format!(
+        "packages/shared/src/list.ts:{} no test reaches this line (changed-lines-covered)",
+        before + 2
+    );
+    assert!(errors.contains(&wanted), "{errors}");
+    Ok(())
+}

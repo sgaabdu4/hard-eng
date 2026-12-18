@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 const UNCOVERED: &str = "no test reaches this line";
 const NOT_LOADED: &str = "no test loads this file";
+const UNKNOWN: &str = "git cannot show the changed lines of this file";
 
 pub enum Source {
     NoRun,
@@ -20,6 +21,7 @@ pub enum Source {
 struct Changed {
     file: String,
     lines: Vec<u32>,
+    unknown: bool,
 }
 
 fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
@@ -29,22 +31,40 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
         .into_iter()
         .map(|package| format!("{package}/"))
         .collect();
-    let mut found: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    for line in git::added_lines(&loaded.root, &loaded.base, &loaded.changes)? {
-        let counted = tsc::is_source(&line.path)
-            && !is_test_file(&line.path)
-            && !has_modules_folder(&line.path)
-            && packages
-                .iter()
-                .any(|package| line.path.starts_with(package));
-        if counted {
-            found.entry(line.path).or_default().push(line.line);
+    let counted = |path: &str| {
+        tsc::is_source(path)
+            && !is_test_file(path)
+            && !has_modules_folder(path)
+            && packages.iter().any(|package| path.starts_with(package))
+    };
+    let mut found: BTreeMap<String, Changed> = BTreeMap::new();
+    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    for line in added.lines {
+        if counted(&line.path) {
+            found
+                .entry(line.path.clone())
+                .or_insert_with(|| Changed {
+                    file: line.path,
+                    lines: Vec::new(),
+                    unknown: false,
+                })
+                .lines
+                .push(line.line);
         }
     }
-    Ok(found
-        .into_iter()
-        .map(|(file, lines)| Changed { file, lines })
-        .collect())
+    for path in added.unknown {
+        if counted(&path) {
+            found
+                .entry(path.clone())
+                .or_insert_with(|| Changed {
+                    file: path,
+                    lines: Vec::new(),
+                    unknown: false,
+                })
+                .unknown = true;
+        }
+    }
+    Ok(found.into_values().collect())
 }
 
 pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
@@ -110,6 +130,10 @@ pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<J
         Ok(listed) => {
             let mut findings = Vec::new();
             for item in &changed {
+                if item.unknown {
+                    findings.push(finding(&item.file, 1, UNKNOWN));
+                    continue;
+                }
                 match listed.get(&item.file) {
                     Some(hits) => findings.extend(
                         item.lines

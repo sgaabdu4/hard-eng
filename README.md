@@ -47,4 +47,5 @@ The same run gives a second record, for the job `changed-lines-covered`.
 
 ## Limits
 
+- A project attribute cannot hide a change: the diff is forced to text. A file that git still calls binary has unknown changed lines, and the cover job and the switch-off scan refuse it by name.
 - Git runs with a cleared environment, with the user and system settings switched off, and with fixed diff options. It runs by name through `PATH`: a machine that controls `PATH` controls every program, so trust comes from the CI origin of a record, not from the local machine.

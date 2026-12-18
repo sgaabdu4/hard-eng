@@ -279,10 +279,24 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
 
 fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
-    let added: Vec<AddedLine> = git::added_lines(&context.root, &context.base, &context.changes)?
+    let all = git::added_lines(&context.root, &context.base, &context.changes)?;
+    let added: Vec<AddedLine> = all
+        .lines
         .into_iter()
         .filter(|line| tsc::is_source(&line.path) && !has_modules_folder(&line.path))
         .collect();
+    let unknown = all
+        .unknown
+        .iter()
+        .filter(|path| tsc::is_source(path) && !has_modules_folder(path))
+        .map(|path| {
+            serde_json::json!({
+                "file": path,
+                "line": 1,
+                "rule": "unknown-changes",
+                "text": "git cannot show the changed lines of this file",
+            })
+        });
     let findings: Vec<serde_json::Value> = added
         .iter()
         .filter(|line| {
@@ -298,6 +312,7 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 "text": line.text.trim(),
             })
         })
+        .chain(unknown)
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
     let body = serde_json::json!({ "scanned": added.len(), "findings": findings });

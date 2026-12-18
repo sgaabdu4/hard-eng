@@ -173,11 +173,13 @@ pub struct AddedLine {
     pub text: String,
 }
 
-pub fn added_lines(
-    root: &Path,
-    base: &str,
-    changes: &[Change],
-) -> Result<Vec<AddedLine>, GitError> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub lines: Vec<AddedLine>,
+    pub unknown: Vec<String>,
+}
+
+pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
     let names = git(
         root,
         &[
@@ -190,7 +192,7 @@ pub fn added_lines(
     )?;
     let patch = git(
         root,
-        &[&["diff", "-U0"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
+        &[&["diff", "-U0", "--text"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
         None,
     )?;
     let names = split_nul(&names);
@@ -203,8 +205,12 @@ pub fn added_lines(
         )));
     }
     let mut found = Vec::new();
-    for (path, lines) in names.into_iter().zip(blocks) {
-        for (line, text) in lines {
+    let mut unknown = Vec::new();
+    for (path, block) in names.into_iter().zip(blocks) {
+        if block.binary {
+            unknown.push(path.clone());
+        }
+        for (line, text) in block.lines {
             found.push(AddedLine {
                 path: path.clone(),
                 line,
@@ -228,17 +234,35 @@ pub fn added_lines(
             }
         }
     }
-    Ok(found)
+    Ok(Added {
+        lines: found,
+        unknown,
+    })
 }
 
-fn parse_patch(diff: &str) -> Vec<Vec<(u32, String)>> {
-    let mut blocks: Vec<Vec<(u32, String)>> = Vec::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchBlock {
+    pub lines: Vec<(u32, String)>,
+    pub binary: bool,
+}
+
+pub fn parse_patch(diff: &str) -> Vec<PatchBlock> {
+    let mut blocks: Vec<PatchBlock> = Vec::new();
     let mut in_header = true;
     let mut next_line = 0u32;
     for line in diff.lines() {
         if line.starts_with("diff --git ") {
-            blocks.push(Vec::new());
+            blocks.push(PatchBlock {
+                lines: Vec::new(),
+                binary: false,
+            });
             in_header = true;
+        } else if in_header
+            && (line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
+        {
+            if let Some(block) = blocks.last_mut() {
+                block.binary = true;
+            }
         } else if let Some(rest) = line.strip_prefix("@@ ") {
             in_header = false;
             let plus = rest
@@ -251,7 +275,7 @@ fn parse_patch(diff: &str) -> Vec<Vec<(u32, String)>> {
             && let Some(text) = line.strip_prefix('+')
             && let Some(block) = blocks.last_mut()
         {
-            block.push((next_line, text.to_owned()));
+            block.lines.push((next_line, text.to_owned()));
             next_line += 1;
         }
     }
