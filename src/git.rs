@@ -183,10 +183,10 @@ pub struct Added {
 }
 
 pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
-    let names = git(
+    let listing = git(
         root,
         &[
-            &["diff", "--name-only", "-z"],
+            &["diff", "--name-status", "-z"],
             &DIFF_OPTIONS[..],
             &[base, "--"],
         ]
@@ -198,9 +198,20 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
         &[&["diff", "-U0", "--text"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
         None,
     )?;
-    let names = split_nul(&names);
+    let words = split_nul(&listing);
+    let names: Vec<(&str, &str)> = words
+        .chunks(2)
+        .filter_map(|pair| match pair {
+            [status, path] => Some((status.as_str(), path.as_str())),
+            _ => None,
+        })
+        .collect();
+    let expected: usize = names
+        .iter()
+        .map(|(status, _)| if status.starts_with('T') { 2 } else { 1 })
+        .sum();
     let blocks = parse_patch(&String::from_utf8_lossy(&patch));
-    if blocks.len() != names.len() {
+    if blocks.len() != expected || names.len() * 2 != words.len() {
         return Err(GitError(format!(
             "git printed {} patches for {} changed files, so the added lines cannot be matched to file names",
             blocks.len(),
@@ -209,16 +220,20 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
     }
     let mut found = Vec::new();
     let mut unknown = Vec::new();
-    for (path, block) in names.into_iter().zip(blocks) {
-        if block.binary {
-            unknown.push(path.clone());
-        }
-        for (line, text) in block.lines {
-            found.push(AddedLine {
-                path: path.clone(),
-                line,
-                text,
-            });
+    let mut blocks = blocks.into_iter();
+    for (status, path) in names {
+        let own = if status.starts_with('T') { 2 } else { 1 };
+        for block in blocks.by_ref().take(own) {
+            if block.binary {
+                unknown.push(path.to_owned());
+            }
+            for (line, text) in block.lines {
+                found.push(AddedLine {
+                    path: path.to_owned(),
+                    line,
+                    text,
+                });
+            }
         }
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;

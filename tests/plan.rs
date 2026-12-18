@@ -574,6 +574,28 @@ fn a_package_is_removed_when_every_file_that_remains_in_its_folder_belongs_to_a_
 }
 
 #[test]
+fn replacing_a_symbolic_link_with_a_file_does_not_block_the_plan_commands()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("plan-type-change", false)?;
+    std::os::unix::fs::symlink("money.ts", repo.root.join("packages/shared/src/alias.ts"))?;
+    git(&repo.root, &["add", "packages/shared/src/alias.ts"])?;
+    git(&repo.root, &["commit", "-q", "-m", "a link"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_file(repo.root.join("packages/shared/src/alias.ts"))?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/alias.ts"),
+        "export const alias = 1;\n",
+    )?;
+    assert!(names(&listed(&repo)?).contains("changed-lines-covered"));
+    assert_eq!(reached(&repo)?, set(&["app-one"]));
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

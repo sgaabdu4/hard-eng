@@ -273,6 +273,36 @@ fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
 }
 
 #[test]
+fn replacing_a_symbolic_link_with_a_file_is_a_removal_and_an_addition_of_that_name()
+-> Result<(), Box<dyn Error>> {
+    let root = repo("git-type-change")?;
+    std::os::unix::fs::symlink("a.ts", root.join("link.ts"))?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "a link"])?;
+    let base = resolve(&root, "HEAD")?;
+    fs::remove_file(root.join("link.ts"))?;
+    write(&root, "link.ts", "real\ncontent\n")?;
+    write(&root, "dir/b.ts", "alpha\nbeta\n")?;
+    let found = changes(&root, &base)?;
+    let added = added_lines(&root, &base, &found)?;
+    let line = |path: &str, line: u32, text: &str| AddedLine {
+        path: path.into(),
+        line,
+        text: text.into(),
+    };
+    assert!(added.unknown.is_empty());
+    assert_eq!(
+        added.lines,
+        vec![
+            line("dir/b.ts", 2, "beta"),
+            line("link.ts", 1, "real"),
+            line("link.ts", 2, "content"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn tree_files_skip_deleted_files_and_ignored_ones() -> Result<(), Box<dyn Error>> {
     let root = repo("git-files")?;
     fs::remove_file(root.join("dir/b.ts"))?;
