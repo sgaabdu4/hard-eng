@@ -151,3 +151,21 @@ def test_a_missing_template_arb_file_gives_the_gen_l10n_reason() -> None:
         f"project.\n\n\n{reason}\n"
     )
     assert dart_test_report.start_error(output) == reason
+
+
+def test_a_dart_test_command_that_cannot_launch_could_not_start(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=False)
+    git(repository, "worktree", "remove", "--force", str(tree))
+    missing = tmp_path / "sdk/bin/flutter"
+
+    def _run(*_args: object, **_kw: object) -> tuple[list[str], dict[str, str], Path]:
+        return ([str(missing), "test"], {}, tmp_path)
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+    reason = f"[Errno 2] No such file or directory: '{missing}'"
+    target = "`app/test/a_test.dart::a`"
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
+        f"{target} could not start on the pre-fix tree at `{pre_fix[:12]}`: {reason}"
+    ]
