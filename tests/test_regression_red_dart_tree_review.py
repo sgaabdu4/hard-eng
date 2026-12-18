@@ -138,3 +138,16 @@ def test_an_output_that_its_same_name_file_only_exports_gets_a_full_build(
     assert (tree / strings).is_file()
     assert len(_dart_starts(log)) == 1
     assert "--build-filter" not in _dart_starts(log)[0]
+
+
+def test_a_missing_template_arb_file_gives_the_gen_l10n_reason() -> None:
+    reason = (
+        "The 'template-arb-file', LocalFile: '/t/app/lib/l10n/app_missing.arb', "
+        "does not exist."
+    )
+    output = (
+        "Because l10n.yaml exists, the options defined there will be used instead.\n"
+        "To use the command line arguments, delete the l10n.yaml file in the Flutter "
+        f"project.\n\n\n{reason}\n"
+    )
+    assert dart_test_report.start_error(output) == reason
