@@ -1,4 +1,4 @@
-"""What the agent's own transcript (Claude Code's session log, Codex's rollout) shows: the words the person typed in this session, and whether Hard Eng refused a merge of the agent. Hook feedback, tool results, summaries and notices are not the person's words."""
+"""What the agent's own transcript (Claude Code's session log, Codex's rollout) shows: the words the person typed in this session, and whether Hard Eng refused a merge of the agent. Hook feedback, tool results, summaries, notices and messages that the harness relays are not the person's words."""
 
 import json
 import os
@@ -7,8 +7,31 @@ from pathlib import Path
 
 from gate_config import JsonObject
 
-PERSON_LINE = re.compile(rb'"type":\s*"(?:user|UserMessage)"')
+PERSON_LINE = re.compile(rb'"type":\s*"(?:user|UserMessage|queued_command)"')
 TOOL_RESULT = re.compile(rb'"type":\s*"tool_result"').search
+HUMAN = {"kind": "human"}
+RELAYED = (
+    '[T3 Code: the agent in T3 thread "',
+    "[T3 Code: this message came through T3 Code's tools, not from the user",
+    '[T3 Code: scheduled task "',
+    "Delegated task node:delegated-task:",
+    (
+        "Note: the T3 server restarted, and this background work was cancelled "
+        "before it finished."
+    ),
+    (
+        "Note: the agent runtime process exited, and this background work was "
+        "cancelled before it finished."
+    ),
+    "Continue where you left off. Your last turn was cut short,",
+)
+WATCHED = (
+    ("Update on pull request #", ", which T3 Code is watching for you:"),
+    ("Pull request #", ", so T3 Code stopped watching it."),
+)
+LEADS = (*RELAYED, *(lead for lead, _ in WATCHED))
+HEAD = min(len(lead) for lead in LEADS)
+HEADS = frozenset(lead[:HEAD] for lead in LEADS)
 REFUSALS = (
     (
         b" hook error: Merge refused: ",
@@ -27,8 +50,20 @@ def folded(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
+def _relayed(start: str) -> bool:
+    """True when `start` opens a message that the harness wrote. A pull request notice also needs its closing words on the first line, because a person may open a message with `Pull request #12`."""
+    if start.startswith(RELAYED):
+        return True
+    line = start.partition("\n")[0]
+    return any(start.startswith(lead) and mark in line for lead, mark in WATCHED)
+
+
 def _claude_text(entry: JsonObject) -> str:
-    if entry.get("isMeta") or entry.get("isCompactSummary") or entry.get("origin"):
+    if (
+        entry.get("isMeta")
+        or entry.get("isCompactSummary")
+        or ((origin := entry.get("origin")) and origin != HUMAN)
+    ):
         return ""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -41,7 +76,22 @@ def _claude_text(entry: JsonObject) -> str:
             if isinstance(b, dict) and b.get("type") == "text"
         )
     text = content if isinstance(content, str) else ""
-    return "" if text.lstrip().startswith("<") else text
+    start = text.lstrip()
+    if start[:1] == "<" or (start[:HEAD] in HEADS and _relayed(start)):
+        return ""
+    return text
+
+
+def _queued_text(entry: JsonObject) -> str:
+    queued = entry.get("attachment")
+    if (
+        not isinstance(queued, dict)
+        or queued.get("type") != "queued_command"
+        or queued.get("commandMode") != "prompt"
+    ):
+        return ""
+    typed: JsonObject = {"content": queued.get("prompt")}
+    return _claude_text({"origin": queued.get("origin"), "message": typed})
 
 
 def _codex_text(entry: JsonObject) -> str:
@@ -50,11 +100,12 @@ def _codex_text(entry: JsonObject) -> str:
     if not isinstance(item, dict) or item.get("type") != "UserMessage":
         return ""
     blocks = item.get("content")
-    return " ".join(
+    text = " ".join(
         str(b.get("text", ""))
         for b in (blocks if isinstance(blocks, list) else [])
         if isinstance(b, dict) and b.get("type") == "text"
     )
+    return "" if text[:HEAD] in HEADS and _relayed(text) else text
 
 
 def transcript(payload: JsonObject) -> bytes | None:
@@ -121,12 +172,12 @@ def person_words(data: bytes) -> str:
     """The folded text of the person's messages."""
     found: list[str] = []
     end = 0
-    for match in PERSON_LINE.finditer(data):
-        if match.start() < end or TOOL_RESULT(data, match.end(), match.end() + 500):
-            continue
-        start = data.rfind(b"\n", 0, match.start()) + 1
+    while match := PERSON_LINE.search(data, end):
         end = data.find(b"\n", match.end())
         end = len(data) if end == -1 else end
+        if TOOL_RESULT(data, match.end(), min(end, match.end() + 500)):
+            continue
+        start = data.rfind(b"\n", 0, match.start()) + 1
         line = data[start:end]
         if TOOL_RESULT(line):
             continue
@@ -140,4 +191,6 @@ def person_words(data: bytes) -> str:
             found.append(_claude_text(entry))
         elif entry.get("type") == "event_msg":
             found.append(_codex_text(entry))
+        elif entry.get("type") == "attachment":
+            found.append(_queued_text(entry))
     return folded(" ".join(found))
