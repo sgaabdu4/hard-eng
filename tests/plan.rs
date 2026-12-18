@@ -747,7 +747,7 @@ fn owner_wrapper(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     script(
         &tools.join("git"),
         &format!(
-            "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
+            "#!/bin/sh\nGIT_CONFIG_SYSTEM=/dev/null GIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
             real_git()?.display()
         ),
     )?;
