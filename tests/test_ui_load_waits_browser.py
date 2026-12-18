@@ -1,4 +1,4 @@
-"""HE-UI loading states with wait steps: a too-long wait is not reached, and the setup open leaves no first-visit mark on the app's origin, also after a redirect."""
+"""HE-UI loading states with wait steps: a too-long wait is not reached, and the setup open leaves no first-visit mark on the app's origin, also after a redirect; a static page whose only requests are link checks is judged in every state."""
 
 import json
 from pathlib import Path
@@ -81,3 +81,27 @@ def test_wait_only_states_leave_no_first_visit_mark_and_keep_a_held_view_unreach
     assert isinstance(findings, list)
     assert [f for f in findings if f["rule"] == "frame-moved"] == []
     assert record.get("states_not_reached", []) == ["error"]
+
+
+LINK_CHECKS = (
+    "Promise.all(['/rows.json?bed=north', '/rows.json'].map((url) => "
+    "fetch(url, { method: 'HEAD' })));"
+)
+
+
+def test_a_static_page_whose_only_requests_are_link_checks_is_judged_in_every_state(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    body = "<p>North bed has tomatoes</p><a href='/rows.json?bed=north'>North bed</a>"
+    write_site(tmp_path, HEADER + MAIN.replace("BODY", body), LINK_CHECKS)
+    code = browser.browser_command(
+        tmp_path,
+        ["capture", f"{site}/plots.html", "--session", session(), "--name", "plots"],
+    )
+    record = json.loads((tmp_path / ".hard-eng/browser/plots-1280.json").read_text())
+    assert code == (1 if record["findings"] else 0)
+    assert record.get("states_not_reached", []) == []
