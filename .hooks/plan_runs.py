@@ -346,6 +346,8 @@ def _ux_verdict_errors(
             )
         elif verdict == "Pass" and (absent := uncounted(text, rules[label])):
             example = ", ".join(f"3 {unit}" for unit in rules[label])
+            if "removed" in rules[label]:
+                example += " (a badge, a hint, a helper line)"
             rule_errors.append(
                 f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
             )
