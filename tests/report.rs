@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::report::{Format, JsonSpec, JsonType, Location, Outcome, read};
+use hard_eng::report::{Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome, read};
 use scratch::scratch;
 use std::error::Error;
 use support::write;
@@ -44,6 +44,14 @@ fn at(file: &str, line: u32) -> Location {
     Location {
         file: file.into(),
         line: Some(line),
+        rule: None,
+    }
+}
+
+fn at_rule(file: &str, line: u32, rule: &str) -> Location {
+    Location {
+        rule: Some(rule.into()),
+        ..at(file, line)
     }
 }
 
@@ -73,7 +81,7 @@ fn sarif_whole_report_with_findings_gives_the_count_and_the_places() -> Result<(
             result,
             Outcome::Findings {
                 count: 2,
-                locations: vec![at("src/a.ts", 3)]
+                locations: vec![at_rule("src/a.ts", 3, "r1")]
             }
         );
     }
@@ -280,6 +288,7 @@ fn json_format() -> Format {
             ("results".into(), JsonType::Array),
         ],
         findings: "results".into(),
+        places: None,
     })
 }
 
@@ -328,8 +337,194 @@ fn json_report_without_the_findings_list_is_invalid_even_with_exit_zero()
     let format = Format::Json(JsonSpec {
         required: vec![("ok".into(), JsonType::Bool)],
         findings: "results".into(),
+        places: None,
     });
     invalid_with_exit_zero("json-nolist", &format, Some(r#"{"ok":true}"#))?;
     invalid_with_exit_zero("json-notlist", &format, Some(r#"{"ok":true,"results":3}"#))?;
+    Ok(())
+}
+
+fn places_format() -> Format {
+    Format::Json(JsonSpec {
+        required: vec![("scanned".into(), JsonType::Number)],
+        findings: "findings".into(),
+        places: Some(JsonPlaces {
+            file: "file".into(),
+            line: "line".into(),
+            rule: Some("rule".into()),
+        }),
+    })
+}
+
+#[test]
+fn json_findings_with_places_give_file_line_and_rule() -> Result<(), Box<dyn Error>> {
+    let text = r#"{"scanned":2,"findings":[{"file":"a.ts","line":4,"rule":"x"},{"file":"b.ts","line":9,"rule":"y"}]}"#;
+    assert_eq!(
+        outcome("json-places", &places_format(), Some(0), Some(text))?,
+        Outcome::Findings {
+            count: 2,
+            locations: vec![at_rule("a.ts", 4, "x"), at_rule("b.ts", 9, "y")]
+        }
+    );
+    assert_eq!(
+        outcome(
+            "json-places-clean",
+            &places_format(),
+            Some(0),
+            Some(r#"{"scanned":2,"findings":[]}"#)
+        )?,
+        Outcome::Pass
+    );
+    Ok(())
+}
+
+#[test]
+fn json_findings_that_miss_a_place_are_invalid() -> Result<(), Box<dyn Error>> {
+    for (case, text) in [
+        (
+            "no-file",
+            r#"{"scanned":1,"findings":[{"line":1,"rule":"x"}]}"#,
+        ),
+        (
+            "no-line",
+            r#"{"scanned":1,"findings":[{"file":"a","rule":"x"}]}"#,
+        ),
+        (
+            "no-rule",
+            r#"{"scanned":1,"findings":[{"file":"a","line":1}]}"#,
+        ),
+    ] {
+        invalid_with_exit_zero(&format!("json-places-{case}"), &places_format(), Some(text))?;
+    }
+    Ok(())
+}
+
+const OXFMT_CLEAN: &str = "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 0ms on 2 files using 8 threads.\n";
+const OXFMT_DIRTY: &str = "Checking formatting...\n\npackages/a/src/x.ts (0ms)\npackages/a/src/y.ts (1ms)\n\nFormat issues found in above 2 files. Run without `--check` to fix.\nFinished in 1ms on 3 files using 8 threads.\n";
+
+fn format_hit(file: &str) -> Location {
+    Location {
+        file: file.into(),
+        line: None,
+        rule: Some("format".into()),
+    }
+}
+
+#[test]
+fn oxfmt_clean_report_is_a_pass_and_a_listed_file_is_a_finding() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        outcome("oxfmt-pass", &Format::Oxfmt, Some(0), Some(OXFMT_CLEAN))?,
+        Outcome::Pass
+    );
+    assert_eq!(
+        outcome("oxfmt-dirty", &Format::Oxfmt, Some(1), Some(OXFMT_DIRTY))?,
+        Outcome::Findings {
+            count: 2,
+            locations: vec![
+                format_hit("packages/a/src/x.ts"),
+                format_hit("packages/a/src/y.ts")
+            ]
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn oxfmt_report_that_is_not_a_finished_check_is_invalid() -> Result<(), Box<dyn Error>> {
+    let no_header = OXFMT_CLEAN.replace("Checking formatting...", "Formatting...");
+    let no_finish = OXFMT_CLEAN.replace("Finished in 0ms on 2 files using 8 threads.\n", "");
+    let zero_files = OXFMT_CLEAN.replace("on 2 files", "on 0 files");
+    let wrong_count = OXFMT_DIRTY.replace("above 2 files", "above 3 files");
+    let clean_and_dirty = OXFMT_DIRTY.replace(
+        "\nFormat issues",
+        "All matched files use the correct format.\nFormat issues",
+    );
+    let stray = OXFMT_CLEAN.replace("\nAll matched", "\nsomething else\nAll matched");
+    let error_text = "Checking formatting...\n\n";
+    for (case, text) in [
+        ("header", no_header.as_str()),
+        ("finish", no_finish.as_str()),
+        ("zero", zero_files.as_str()),
+        ("count", wrong_count.as_str()),
+        ("both", clean_and_dirty.as_str()),
+        ("stray", stray.as_str()),
+        ("error", error_text),
+        ("half", half(OXFMT_DIRTY)),
+    ] {
+        invalid_with_exit_zero(&format!("oxfmt-{case}"), &Format::Oxfmt, Some(text))?;
+    }
+    invalid_with_exit_zero("oxfmt-missing", &Format::Oxfmt, None)?;
+    assert!(is_invalid(&outcome(
+        "oxfmt-exit-two",
+        &Format::Oxfmt,
+        Some(2),
+        Some(OXFMT_CLEAN)
+    )?));
+    Ok(())
+}
+
+const TSC_STATS: &str = "Files:             227\nLines:          104966\nMemory used:    43609K\nCheck time:     0.001s\nTotal time:     0.026s\n";
+const TSC_ERRORS: &str = "packages/app/src/a.ts(1,33): error TS2305: Module has no exported member 'x'.\npackages/lib/src/b.ts(4,10): error TS2352: Conversion may be a mistake.\n  Type 'string' is not comparable to type 'number'.\nerror TS18003: No inputs were found in config file.\n";
+
+#[test]
+fn tsc_clean_run_with_statistics_is_a_pass() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        outcome("tsc-pass", &Format::Tsc, Some(0), Some(TSC_STATS))?,
+        Outcome::Pass
+    );
+    Ok(())
+}
+
+#[test]
+fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error>> {
+    let text = format!("{TSC_ERRORS}{TSC_STATS}");
+    assert_eq!(
+        outcome("tsc-errors", &Format::Tsc, Some(1), Some(&text))?,
+        Outcome::Findings {
+            count: 3,
+            locations: vec![
+                at_rule("packages/app/src/a.ts", 1, "TS2305"),
+                at_rule("packages/lib/src/b.ts", 4, "TS2352"),
+            ]
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn tsc_same_error_from_two_runs_counts_once() -> Result<(), Box<dyn Error>> {
+    let one = "packages/lib/src/b.ts(4,10): error TS2352: Conversion may be a mistake.\n";
+    let text = format!("{one}{TSC_STATS}{one}{TSC_STATS}");
+    assert_eq!(
+        outcome("tsc-twice", &Format::Tsc, Some(1), Some(&text))?,
+        Outcome::Findings {
+            count: 1,
+            locations: vec![at_rule("packages/lib/src/b.ts", 4, "TS2352")]
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn Error>> {
+    let cut = TSC_STATS.replace("Total time:     0.026s\n", "");
+    let stray = format!("hello there\n{TSC_STATS}");
+    let orphan = format!("  detail with no diagnostic\n{TSC_STATS}");
+    for (case, text) in [
+        ("empty-stats", ""),
+        ("only-diag", "a.ts(1,1): error TS1005: x.\n"),
+        ("cut", cut.as_str()),
+        ("stray", stray.as_str()),
+        ("orphan", orphan.as_str()),
+    ] {
+        invalid_with_exit_zero(&format!("tsc-{case}"), &Format::Tsc, Some(text))?;
+    }
+    invalid_with_exit_zero("tsc-missing", &Format::Tsc, None)?;
+    assert!(is_invalid(&outcome(
+        "tsc-exit-two-no-diagnostic",
+        &Format::Tsc,
+        Some(2),
+        Some(TSC_STATS)
+    )?));
     Ok(())
 }

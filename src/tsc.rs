@@ -1,0 +1,74 @@
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const STRICT_FLAGS: [&str; 9] = [
+    "alwaysStrict",
+    "noImplicitAny",
+    "noImplicitThis",
+    "strictBindCallApply",
+    "strictBuiltinIteratorReturn",
+    "strictFunctionTypes",
+    "strictNullChecks",
+    "strictPropertyInitialization",
+    "useUnknownInCatchVariables",
+];
+
+const SOURCE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+pub fn is_source(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
+}
+
+pub fn major(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok()
+}
+
+pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<Value>(show_config) else {
+        return vec!["the effective settings cannot be read from the compiler".into()];
+    };
+    let none = serde_json::Map::new();
+    let options = value
+        .get("compilerOptions")
+        .and_then(Value::as_object)
+        .unwrap_or(&none);
+    let flag = |name: &str| options.get(name).and_then(Value::as_bool);
+    let mut problems = Vec::new();
+    match flag("strict") {
+        Some(true) => {}
+        Some(false) => problems.push("strict is off".to_owned()),
+        None if default_strict => {}
+        None => problems.push("strict is not set, and this compiler version has it off".to_owned()),
+    }
+    for name in STRICT_FLAGS {
+        if flag(name) == Some(false) {
+            problems.push(format!("{name} is off"));
+        }
+    }
+    if flag("checkJs") != Some(true) {
+        problems.push("checkJs is not on".to_owned());
+    }
+    if flag("noCheck") == Some(true) {
+        problems.push("noCheck is on".to_owned());
+    }
+    problems
+}
+
+pub fn left_out(root: &Path, listed: &str, sources: &[String]) -> Vec<String> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let known: BTreeSet<PathBuf> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    sources
+        .iter()
+        .filter(|source| {
+            !known.contains(&canonical.join(source)) && !known.contains(&root.join(source))
+        })
+        .cloned()
+        .collect()
+}

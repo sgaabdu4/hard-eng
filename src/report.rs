@@ -1,7 +1,7 @@
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -16,9 +16,17 @@ pub enum JsonType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JsonPlaces {
+    pub file: String,
+    pub line: String,
+    pub rule: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonSpec {
     pub required: Vec<(String, JsonType)>,
     pub findings: String,
+    pub places: Option<JsonPlaces>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +35,15 @@ pub enum Format {
     Junit { needed: Vec<String> },
     Lcov,
     Json(JsonSpec),
+    Oxfmt,
+    Tsc,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
     pub file: String,
     pub line: Option<u32>,
+    pub rule: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +77,8 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
         Format::Junit { needed } => parse_junit(&text, needed),
         Format::Lcov => parse_lcov(&text),
         Format::Json(spec) => parse_json(&text, spec),
+        Format::Oxfmt => parse_oxfmt(&text),
+        Format::Tsc => parse_tsc(&text),
     };
     match parsed {
         Err(reason) => Outcome::Invalid(reason),
@@ -130,7 +143,11 @@ fn sarif_location(result: &Value) -> Option<Location> {
         .and_then(|region| region.get("startLine"))
         .and_then(Value::as_u64)
         .and_then(|line| u32::try_from(line).ok());
-    Some(Location { file, line })
+    let rule = result
+        .get("ruleId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some(Location { file, line, rule })
 }
 
 fn parse_lcov(text: &str) -> Result<Parsed, String> {
@@ -172,6 +189,7 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
                     parsed.locations.push(Location {
                         file: record.file.clone(),
                         line: Some(*number),
+                        rule: None,
                     });
                 }
             }
@@ -239,15 +257,195 @@ fn parse_json(text: &str, spec: &JsonSpec) -> Result<Parsed, String> {
         }
     }
     let key = &spec.findings;
-    let count = object
+    let items = object
         .get(key)
         .and_then(Value::as_array)
-        .ok_or_else(|| format!("the findings key {key} is not a list"))?
-        .len();
+        .ok_or_else(|| format!("the findings key {key} is not a list"))?;
+    let mut locations = Vec::new();
+    if let Some(places) = &spec.places {
+        for item in items {
+            locations.push(json_location(item, places)?);
+        }
+    }
     Ok(Parsed {
-        count,
-        locations: Vec::new(),
+        count: items.len(),
+        locations,
     })
+}
+
+fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> {
+    let file = item
+        .get(&places.file)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("a finding has no text under {}", places.file))?
+        .to_owned();
+    let line = item
+        .get(&places.line)
+        .and_then(Value::as_u64)
+        .and_then(|number| u32::try_from(number).ok())
+        .ok_or_else(|| format!("a finding has no line number under {}", places.line))?;
+    let rule = match &places.rule {
+        None => None,
+        Some(key) => Some(
+            item.get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("a finding has no text under {key}"))?
+                .to_owned(),
+        ),
+    };
+    Ok(Location {
+        file,
+        line: Some(line),
+        rule,
+    })
+}
+
+fn parse_oxfmt(text: &str) -> Result<Parsed, String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let (first, last) = match (lines.first(), lines.last()) {
+        (Some(first), Some(last)) if lines.len() >= 3 => (*first, *last),
+        _ => return Err("the report is too short to be a finished check".into()),
+    };
+    if first != "Checking formatting..." {
+        return Err("the report does not start with the check header".into());
+    }
+    let checked: usize = last
+        .strip_prefix("Finished in ")
+        .and_then(|rest| rest.split_once(" on "))
+        .and_then(|(_, rest)| rest.split_once(" files"))
+        .and_then(|(count, _)| count.trim().parse().ok())
+        .ok_or("the report does not end with a finished line")?;
+    if checked == 0 {
+        return Err("the check covered no file".into());
+    }
+    let mut files = Vec::new();
+    let mut all_clean = false;
+    let mut declared: Option<usize> = None;
+    for line in &lines[1..lines.len() - 1] {
+        if *line == "All matched files use the correct format." {
+            all_clean = true;
+        } else if let Some(rest) = line.strip_prefix("Format issues found in above ") {
+            declared = Some(
+                rest.split_once(" files")
+                    .and_then(|(count, _)| count.trim().parse().ok())
+                    .ok_or_else(|| format!("bad summary line: {line}"))?,
+            );
+        } else if let Some(path) = line
+            .strip_suffix("ms)")
+            .and_then(|rest| rest.rsplit_once(" ("))
+            .map(|(path, _)| path)
+            .filter(|path| !path.is_empty())
+        {
+            files.push(path.to_owned());
+        } else {
+            return Err(format!("unknown line in the report: {line}"));
+        }
+    }
+    match (all_clean, declared) {
+        (true, None) if files.is_empty() => Ok(Parsed {
+            count: 0,
+            locations: Vec::new(),
+        }),
+        (false, Some(count)) if count == files.len() && count > 0 => Ok(Parsed {
+            count,
+            locations: files
+                .into_iter()
+                .map(|file| Location {
+                    file,
+                    line: None,
+                    rule: Some("format".into()),
+                })
+                .collect(),
+        }),
+        _ => Err("the files listed and the summary lines do not agree".into()),
+    }
+}
+
+fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String> {
+    let (place, rest) = match line.find("): ") {
+        Some(at) if line[..at].contains('(') => (Some(&line[..at]), &line[at + 3..]),
+        _ => (None, line),
+    };
+    let Some((severity, after)) = rest.split_once(" TS") else {
+        return Ok(None);
+    };
+    if !matches!(severity, "error" | "warning" | "message") {
+        return Ok(None);
+    }
+    let Some((code, _)) = after.split_once(": ") else {
+        return Ok(None);
+    };
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let location = match place {
+        None => None,
+        Some(place) => {
+            let (file, coordinates) = place
+                .rsplit_once('(')
+                .ok_or_else(|| format!("bad place in: {line}"))?;
+            let number = coordinates
+                .split(',')
+                .next()
+                .and_then(|text| text.parse().ok())
+                .ok_or_else(|| format!("bad line number in: {line}"))?;
+            Some(Location {
+                file: file.to_owned(),
+                line: Some(number),
+                rule: Some(format!("TS{code}")),
+            })
+        }
+    };
+    Ok(Some((severity == "error", location)))
+}
+
+fn tsc_statistic(line: &str) -> Option<&str> {
+    let (key, value) = line.split_once(':')?;
+    let plain = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '/' || c == '-');
+    (plain && !value.trim().is_empty()).then_some(key)
+}
+
+fn parse_tsc(text: &str) -> Result<Parsed, String> {
+    let mut parsed = Parsed {
+        count: 0,
+        locations: Vec::new(),
+    };
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let (mut starts, mut ends) = (0, 0);
+    let mut in_diagnostic = false;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        if line.starts_with(char::is_whitespace) {
+            if !in_diagnostic {
+                return Err(format!("a detail line has no diagnostic: {line}"));
+            }
+        } else if let Some((is_error, location)) = tsc_diagnostic(line)? {
+            in_diagnostic = true;
+            if is_error && seen.insert(line) {
+                parsed.count += 1;
+                parsed.locations.extend(location);
+            }
+        } else if let Some(key) = tsc_statistic(line) {
+            in_diagnostic = false;
+            match key {
+                "Files" => starts += 1,
+                "Total time" => ends += 1,
+                _ => {}
+            }
+        } else {
+            return Err(format!("unknown line in the report: {line}"));
+        }
+    }
+    if starts == 0 || starts != ends {
+        return Err("the report has no complete statistics block, so the run is not proven".into());
+    }
+    Ok(parsed)
 }
 
 #[derive(Default)]
@@ -448,6 +646,7 @@ fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
             parsed.locations.push(Location {
                 file: file.clone(),
                 line: case.line,
+                rule: None,
             });
         }
     }
