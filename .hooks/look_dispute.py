@@ -144,17 +144,15 @@ def fail_items(record: dict[str, object]) -> list[str]:
 
 
 def findings_lines(record: dict[str, object]) -> list[str]:
-    """The lines that give each counted Fail item in the form `--dispute` takes."""
+    """The lines that give each counted Fail item in the form `--dispute` takes, and the owner line for any No clutter Fail."""
     items = fail_items(record)
     head = "Hard Eng: look: the counted Fail items, each as `--dispute` takes it:"
-    prefixes = owner_prefixes()
     clutter = any(
         split_rule_line(line)[:2] == ("No clutter", "Fail")
-        and not split_rule_line(line)[2].startswith(prefixes)
         for line in cast(list[str], record.get("rules", []))
     )
-    keep = [ASK_OWNER] if clutter else []
-    return [head, *(f"  {text}" for text in items), *keep] if items else []
+    listed = [head, *(f"  {text}" for text in items)] if items else []
+    return [*listed, *([ASK_OWNER] if clutter else [])]
 
 
 def named_labels(
