@@ -463,3 +463,20 @@ fn a_missing_bun_is_refused_with_both_commands_to_run() -> Result<(), Box<dyn Er
     assert!(errors.contains("bun install --frozen-lockfile"), "{errors}");
     Ok(())
 }
+
+#[test]
+fn a_package_that_the_change_removes_leaves_the_type_job_to_the_packages_that_remain()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-removed-package")?;
+    fs::remove_dir_all(repo.root.join("packages/app-two"))?;
+    let out = repo.run("check")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let found = results(&repo)?;
+    assert_eq!(found.get("js-types"), Some(&Outcome::Success), "{found:?}");
+    Ok(())
+}

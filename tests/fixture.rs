@@ -114,6 +114,7 @@ fn a_widened_pick_deploys_every_unit() -> Result<(), Box<dyn Error>> {
     let widened = Pick::All {
         causes: Vec::new(),
         known: BTreeSet::new(),
+        removed: BTreeSet::new(),
     };
     assert_eq!(
         project.units_for(&widened).len(),

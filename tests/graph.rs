@@ -88,7 +88,7 @@ fn changed_shared() -> Vec<String> {
 
 fn reasons<'a>(pick: &'a Pick, dir: &str) -> Result<&'a BTreeSet<Reason>, Box<dyn Error>> {
     match pick {
-        Pick::Some { entries } => Ok(entries.get(dir).ok_or("package not picked")?),
+        Pick::Some { entries, .. } => Ok(entries.get(dir).ok_or("package not picked")?),
         Pick::All { .. } => Err("the pick runs everything".into()),
     }
 }
@@ -97,6 +97,7 @@ fn all(causes: Vec<Cause>, known: &[&str]) -> Pick {
     Pick::All {
         causes,
         known: known.iter().map(|dir| (*dir).to_owned()).collect(),
+        removed: BTreeSet::new(),
     }
 }
 
@@ -421,6 +422,58 @@ fn a_path_that_leaves_the_workspace_or_names_no_package_does_not_link() -> Resul
 }
 
 #[test]
+fn a_nested_package_that_the_head_adds_does_not_hide_the_old_owner_of_a_file()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture {
+        workspaces: json!(["packages/*", "packages/*/plugins/*"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("nested-owner", &fixture, &fixture)?;
+    rewrite_loner(&base, &head, "dependencies", "@fx/app", "workspace:*");
+    for side in [&base, &head] {
+        write(side, "packages/app/plugins/editor/main.ts", "export {};\n")?;
+    }
+    write(
+        &head,
+        "packages/app/plugins/editor/package.json",
+        &json!({"name": "@fx/editor"}).to_string(),
+    )?;
+    let result = pick(
+        &base,
+        &head,
+        &[],
+        &["packages/app/plugins/editor/main.ts".into()],
+    );
+    assert!(!result.is_all(), "{result:?}");
+    assert_eq!(
+        names(&result),
+        set([APP, LONER, "packages/app/plugins/editor"])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_package_that_only_the_base_has_is_removed_and_its_dependents_are_picked()
+-> Result<(), Box<dyn Error>> {
+    let base = Fixture::new();
+    let head = Fixture {
+        mid_deps: json!({"left-pad": "1.3.0"}),
+        ..Fixture::new()
+    };
+    let (base_dir, head_dir) = states("removed-package", &base, &head)?;
+    std::fs::remove_dir_all(head_dir.join(SHARED))?;
+    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    assert!(!result.is_all(), "{result:?}");
+    assert_eq!(names(&result), set([MID, APP]));
+    assert_eq!(result.removed(), &BTreeSet::from([SHARED.to_owned()]));
+    assert_eq!(
+        reasons(&result, MID)?,
+        &BTreeSet::from([Reason::Dependent { on: SHARED.into() }])
+    );
+    Ok(())
+}
+
+#[test]
 fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture {
         workspaces: json!([
@@ -485,7 +538,8 @@ fn two_unreadable_root_manifests_run_everything_and_never_an_empty_pick()
     assert_ne!(
         result,
         Pick::Some {
-            entries: std::collections::BTreeMap::new()
+            entries: std::collections::BTreeMap::new(),
+            removed: BTreeSet::new()
         }
     );
     Ok(())

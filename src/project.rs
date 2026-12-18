@@ -75,10 +75,10 @@ impl Project {
     pub fn units_for(&self, pick: &Pick) -> Vec<&DeployUnit> {
         match pick {
             Pick::All { .. } => self.deploy_units.iter().collect(),
-            Pick::Some { entries } => self
+            Pick::Some { entries, removed } => self
                 .deploy_units
                 .iter()
-                .filter(|unit| entries.contains_key(&unit.path))
+                .filter(|unit| entries.contains_key(&unit.path) || removed.contains(&unit.path))
                 .collect(),
         }
     }

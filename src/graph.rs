@@ -52,10 +52,12 @@ pub enum Cause {
 pub enum Pick {
     Some {
         entries: BTreeMap<String, BTreeSet<Reason>>,
+        removed: BTreeSet<String>,
     },
     All {
         causes: Vec<Cause>,
         known: BTreeSet<String>,
+        removed: BTreeSet<String>,
     },
 }
 
@@ -73,8 +75,18 @@ impl Pick {
 
     pub fn packages(&self) -> BTreeSet<&str> {
         match self {
-            Pick::Some { entries } => entries.keys().map(String::as_str).collect(),
-            Pick::All { known, .. } => known.iter().map(String::as_str).collect(),
+            Pick::Some { entries, .. } => entries.keys().map(String::as_str).collect(),
+            Pick::All { known, removed, .. } => known
+                .iter()
+                .filter(|dir| !removed.contains(*dir))
+                .map(String::as_str)
+                .collect(),
+        }
+    }
+
+    pub fn removed(&self) -> &BTreeSet<String> {
+        match self {
+            Pick::Some { removed, .. } | Pick::All { removed, .. } => removed,
         }
     }
 }
@@ -100,6 +112,7 @@ pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pic
         .iter()
         .flat_map(|state| state.packages.keys().cloned())
         .collect();
+    let at_head: BTreeSet<String> = states[1].packages.keys().cloned().collect();
 
     let mut extra: BTreeSet<(String, String)> = BTreeSet::new();
     for link in links {
@@ -120,17 +133,19 @@ pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pic
     let mut entries: BTreeMap<String, BTreeSet<Reason>> = BTreeMap::new();
     let mut owners: BTreeSet<String> = BTreeSet::new();
     for path in changed {
-        match owner(&all, path) {
-            Some(dir) => {
-                owners.insert(dir.clone());
-                entries
-                    .entry(dir.clone())
-                    .or_default()
-                    .insert(Reason::Owner { file: path.clone() });
-            }
-            None => {
-                causes.insert(Cause::UnownedFile { path: path.clone() });
-            }
+        let found: BTreeSet<&String> = states
+            .iter()
+            .filter_map(|state| owner(state.packages.keys(), path))
+            .collect();
+        if found.is_empty() {
+            causes.insert(Cause::UnownedFile { path: path.clone() });
+        }
+        for dir in found {
+            owners.insert(dir.clone());
+            entries
+                .entry(dir.clone())
+                .or_default()
+                .insert(Reason::Owner { file: path.clone() });
         }
     }
 
@@ -162,11 +177,19 @@ pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pic
     }
 
     if causes.is_empty() {
-        Pick::Some { entries }
+        let removed = entries
+            .keys()
+            .filter(|dir| !at_head.contains(*dir))
+            .cloned()
+            .collect();
+        entries.retain(|dir, _| at_head.contains(dir));
+        Pick::Some { entries, removed }
     } else {
+        let removed = all.difference(&at_head).cloned().collect();
         Pick::All {
             causes: causes.into_iter().collect(),
             known: all,
+            removed,
         }
     }
 }
@@ -180,7 +203,7 @@ fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn owner<'a>(dirs: &'a BTreeSet<String>, path: &str) -> Option<&'a String> {
+fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
     let clean = path.strip_prefix("./").unwrap_or(path);
     let parts: Vec<&str> = clean.split('/').collect();
     if parts
@@ -189,12 +212,11 @@ fn owner<'a>(dirs: &'a BTreeSet<String>, path: &str) -> Option<&'a String> {
     {
         return None;
     }
-    dirs.iter()
-        .filter(|dir| {
-            let dir_parts: Vec<&str> = dir.split('/').collect();
-            parts.len() >= dir_parts.len() && parts[..dir_parts.len()] == dir_parts[..]
-        })
-        .max_by_key(|dir| dir.len())
+    dirs.filter(|dir| {
+        let dir_parts: Vec<&str> = dir.split('/').collect();
+        parts.len() >= dir_parts.len() && parts[..dir_parts.len()] == dir_parts[..]
+    })
+    .max_by_key(|dir| dir.len())
 }
 
 fn read_json(path: &Path) -> Option<Value> {

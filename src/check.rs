@@ -347,11 +347,31 @@ fn refusal(file: String, why: String) -> Location {
 
 fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
-    let packages: Vec<String> = match &context.pick {
-        Pick::Some { entries } => entries.keys().cloned().collect(),
-        Pick::All { known, .. } => known.iter().cloned().collect(),
-    };
+    let packages: Vec<String> = context
+        .pick
+        .packages()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let evidence = context.dir.join("js-types.txt");
+    if packages.is_empty() && !context.pick.removed().is_empty() {
+        let gone: Vec<&str> = context.pick.removed().iter().map(String::as_str).collect();
+        fs::write(
+            &evidence,
+            format!(
+                "only removed packages are picked, so nothing is compiled: {}\n",
+                gone.join(", ")
+            ),
+        )
+        .map_err(io)?;
+        return Ok(Job {
+            name: NAME,
+            outcome: Outcome::Pass,
+            skipped: false,
+            inputs: identity(&context.root, NAME, &[gone.join(",")], &[]),
+            evidence,
+        });
+    }
     let version = tool_version(&context.root, "typescript");
     let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
