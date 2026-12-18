@@ -248,6 +248,12 @@ fn changed_test_files_and_non_source_files_are_left_out() -> Result<(), Box<dyn 
     );
     let found = outcomes(&repo)?;
     assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.get("js-test"), Some(&Outcome::Success), "{found:?}");
+    assert_eq!(
+        found.get("changed-lines-covered"),
+        Some(&Outcome::Skipped),
+        "{found:?}"
+    );
     Ok(())
 }
 

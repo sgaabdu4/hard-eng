@@ -246,10 +246,38 @@ fn an_archive_without_the_named_binary_is_refused_and_nothing_is_left_behind()
 
 #[test]
 fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
-    let case = good_case("tools-all")?;
+    let mut case = good_case("tools-all")?;
+    let second_archive = zip_with(MEMBER, b"#!/bin/sh\necho second tool\n")?;
+    let second_source = case.source.with_file_name("other.zip");
+    fs::write(&second_source, &second_archive)?;
+    let second_url = "https://downloads.example/other-2.0.0.zip".to_owned();
+    case.lock.tools.insert(
+        "other".to_owned(),
+        Tool {
+            version: "2.0.0".into(),
+            platforms: BTreeMap::from([(
+                PLATFORM.to_owned(),
+                Artifact {
+                    url: second_url.clone(),
+                    sha256: sha256_hex(&second_archive),
+                    binary: MEMBER.into(),
+                },
+            )]),
+        },
+    );
+    case.fetch.files.insert(second_url, second_source);
     let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch)?;
-    assert_eq!(done.len(), 1);
-    assert_eq!(done[0].0, "tool");
+    let names: Vec<&str> = done.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, vec!["other", "tool"]);
+    assert_eq!(case.fetch.calls.get(), 2);
+    assert_eq!(
+        fs::read(case.data.join("tools/other/2.0.0/tool-bin"))?,
+        b"#!/bin/sh\necho second tool\n"
+    );
+    assert_eq!(
+        fs::read(case.data.join("tools/tool/1.0.0/tool-bin"))?,
+        b"#!/bin/sh\necho tool\n"
+    );
     Ok(())
 }
 

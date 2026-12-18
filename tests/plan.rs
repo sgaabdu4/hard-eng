@@ -504,3 +504,75 @@ fn a_change_to_a_file_that_no_preload_setting_names_does_not_widen_the_pick()
     assert_eq!(reached(&repo)?, set(&["app-one"]));
     Ok(())
 }
+
+#[test]
+fn a_pattern_that_is_not_understood_on_both_sides_is_refused_and_no_command_runs_on_a_partial_set()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("plan-pattern-both")?;
+    commit_root_manifest(
+        &mut repo,
+        "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"apps/*\", \"packages/{shared,consumer}\"]}\n",
+    )?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    for command in ["jobs", "units", "check", "verify"] {
+        let out = if matches!(command, "jobs" | "units") {
+            hard_eng(&repo.root, &[command, "--base", &repo.base])?
+        } else {
+            repo.run(command)?
+        };
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(
+            text(&out.stderr).contains("packages/{shared,consumer}"),
+            "{command}: {}",
+            text(&out.stderr)
+        );
+    }
+    assert!(!repo.records.exists());
+    Ok(())
+}
+
+#[test]
+fn two_unreadable_root_manifests_make_every_command_refuse_and_write_no_record()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("plan-no-roots")?;
+    commit_root_manifest(&mut repo, "{ not json")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    for command in ["jobs", "units", "check", "verify"] {
+        let out = if matches!(command, "jobs" | "units") {
+            hard_eng(&repo.root, &[command, "--base", &repo.base])?
+        } else {
+            repo.run(command)?
+        };
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command}");
+        assert!(
+            text(&out.stderr).contains("no package"),
+            "{command}: {}",
+            text(&out.stderr)
+        );
+    }
+    assert!(!repo.records.exists());
+    Ok(())
+}
+
+#[test]
+fn the_expected_jobs_are_what_the_program_lists_for_the_stated_change() -> Result<(), Box<dyn Error>>
+{
+    let repo = repo("plan-fixture-jobs", false)?;
+    let expected = expected_json()?;
+    assert!(!expected.jobs.is_empty());
+    for (number, path) in expected.change.edited.iter().enumerate() {
+        repo.append(
+            path,
+            &format!("\nexport const touched{number} = {number};\n"),
+        )?;
+    }
+    assert_eq!(names(&listed(&repo)?), expected.jobs);
+    Ok(())
+}
