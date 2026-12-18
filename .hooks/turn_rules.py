@@ -531,11 +531,8 @@ def decision_problems(
                 pairs = (asked() or []) if pairs is None else pairs
                 found = any(
                     all(q in normal(question) for q in questions)
-                    and all(
-                        f" {a} " in f" {normal(result).replace(normal(question), ' ')} "
-                        for a in answers
-                    )
-                    for question, result in pairs
+                    and all(f" {a} " in f" {normal(answer)} " for a in answers)
+                    for question, answer in pairs
                 )
             else:
                 found = all(f" {a} " in spoken for a in answers)
