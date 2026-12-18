@@ -147,12 +147,21 @@ def test_no_clutter_fail_whose_fix_removes_a_frame_part_is_refused(
     assert "footer, top bar" in str(record["outcome"])
 
 
-def test_no_clutter_fail_whose_fix_removes_a_helper_line_stands(
-    tmp_path: Path, project: Path
+@pytest.mark.parametrize(
+    "fix",
+    [
+        "remove the helper line",
+        "move the three row actions into a row menu",
+        "use the theme accent dot instead of the New badge",
+        "remove the helper line under the table header",
+    ],
+)
+def test_no_clutter_fail_whose_fix_names_a_page_part_stands(
+    tmp_path: Path, project: Path, fix: str
 ) -> None:
     line = (
         "No clutter: Fail — image-1.png: a helper line repeats the title. "
-        "Fix: remove the helper line (kept 15, removed 1)"
+        f"Fix: {fix} (kept 15, removed 1)"
     )
     record = look_with_line(tmp_path, project, line, "findings")
     assert record["outcome"] == "findings"
