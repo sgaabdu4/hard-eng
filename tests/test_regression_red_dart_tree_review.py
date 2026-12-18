@@ -4,6 +4,7 @@ from pathlib import Path
 
 import dart_test_report
 import pytest
+import regression_dart_tree
 import regression_red
 from conftest import git
 from test_plan_order import write
@@ -181,3 +182,78 @@ def test_an_ios_tree_of_a_flutter_app_gets_no_package_graph(
     config = json.loads((tree / "app/.dart_tool/package_config.json").read_text())
     assert config == {"configVersion": 2}
     assert not (tree / "app/.dart_tool/package_graph.json").exists()
+
+
+VERSION = "app/lib/src/version.dart"
+
+
+def _asset_graph(written: str) -> str:
+    step = ["primaryInput", 1, "phaseNumber", 0]
+    result: list[object] = ["inArtifactTree", False, "outputs", [0], "inputs", []]
+    result += ["errors", []]
+    state = ["sources", [1], "buildStepResults", [step, result]]
+    state += ["postProcessResults", []]
+    return json.dumps(
+        {"version": 48, "ids": [written, "app|$package$"], "buildState": state}
+    )
+
+
+def test_a_one_dot_output_that_the_asset_graph_lists_gets_a_full_build(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = "app/lib/firebase_options.dart"
+    made = 'case "$*" in *--build-filter*) ;; *) echo "// made" > lib/src/version.dart;; esac'
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/.gitignore": "lib/src/version.dart\nlib/firebase_options.dart\n"},
+        outputs=(VERSION, other),
+        dart=f"mkdir -p lib/src\n{made}",
+    )
+    asset_graph = "app/.dart_tool/build/asset_graph.json"
+    write(repository, asset_graph, _asset_graph("app|lib/src/version.dart"))
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert (tree / VERSION).read_text() == "// made\n"
+    assert not (tree / other).exists()
+    assert len(_dart_starts(log)) == 1
+    assert "--build-filter" not in _dart_starts(log)[0]
+
+
+def test_a_tracked_one_dot_output_that_build_runner_deletes_is_put_back(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=True,
+        files={VERSION: "// kept at the pre-fix commit\n"},
+        dart="rm -f lib/src/version.dart",
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert len(_dart_starts(log)) == 1
+    assert (tree / VERSION).read_text() == "// kept at the pre-fix commit\n"
+
+
+def test_a_one_dot_file_under_a_dot_folder_reads_no_asset_graph(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        outputs=("app/.dart_tool/build/entrypoint/build.dart",),
+    )
+    read: list[object] = []
+
+    def _spy(*args: object) -> set[str]:
+        read.append(args)
+        return set()
+
+    monkeypatch.setattr(regression_dart_tree, "_written", _spy)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert read == []
+    assert _dart_starts(log) == []
