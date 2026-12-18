@@ -2,6 +2,10 @@ use crate::graph::Pick;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fs;
+use std::path::Path;
+
+const FILE: &str = "hard-eng.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +33,12 @@ impl fmt::Display for ProjectError {
 impl std::error::Error for ProjectError {}
 
 impl Project {
+    pub fn read(root: &Path) -> Result<Project, ProjectError> {
+        let text = fs::read_to_string(root.join(FILE))
+            .map_err(|error| ProjectError(format!("the file cannot be read: {error}")))?;
+        Project::from_json(&text)
+    }
+
     pub fn from_json(text: &str) -> Result<Project, ProjectError> {
         let project: Project =
             serde_json::from_str(text).map_err(|error| ProjectError(error.to_string()))?;

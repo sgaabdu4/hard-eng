@@ -1,12 +1,13 @@
 use crate::check;
 use crate::jobs;
+use crate::project::Project;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs --base <commit> [--root <dir>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -20,6 +21,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["check", rest @ ..] => run_job_command(rest, check::run),
         ["verify", rest @ ..] => run_job_command(rest, verify::run),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
+        ["units", rest @ ..] => run_plan(rest, plan_units),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -152,6 +154,17 @@ fn plan_jobs(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckErro
         .map(|item| serde_json::json!({ "workflow": item.workflow, "job": item.job }))
         .collect();
     Ok(serde_json::json!({ "jobs": pairs }))
+}
+
+fn plan_units(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
+    let project =
+        Project::read(&loaded.root).map_err(|error| work::CheckError(error.to_string()))?;
+    let units: Vec<serde_json::Value> = project
+        .units_for(&loaded.pick)
+        .iter()
+        .map(|unit| serde_json::json!({ "name": unit.name, "path": unit.path }))
+        .collect();
+    Ok(serde_json::json!({ "units": units }))
 }
 
 fn prepare_job(args: JobArgs) -> Result<work::Options, String> {

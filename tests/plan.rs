@@ -30,6 +30,7 @@ jobs:
 #[derive(Deserialize)]
 struct Stated {
     jobs: BTreeSet<String>,
+    deploy_units: BTreeSet<String>,
     change: Change,
 }
 
@@ -223,5 +224,112 @@ fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_mer
     let mut all = others;
     all.push(ci_record("js-test", &tree, &repo.base));
     assert_eq!(decide(&wanted, &tree, &repo.base, &all), Decision::Allow);
+    Ok(())
+}
+
+fn reached(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let value: Value = serde_json::from_slice(&out.stdout)?;
+    let items = value
+        .get("units")
+        .and_then(Value::as_array)
+        .ok_or("no units list")?;
+    items
+        .iter()
+        .map(|item| match item.get("name").and_then(Value::as_str) {
+            Some(name) => Ok(name.to_owned()),
+            None => Err("a unit has no name".into()),
+        })
+        .collect()
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn the_stated_change_reaches_exactly_the_expected_deploy_units() -> Result<(), Box<dyn Error>> {
+    let repo = repo("units-stated", false)?;
+    let expected = expected_json()?;
+    for (number, path) in expected.change.edited.iter().enumerate() {
+        repo.append(
+            path,
+            &format!("\nexport const touched{number} = {number};\n"),
+        )?;
+    }
+    assert_eq!(reached(&repo)?, expected.deploy_units);
+    assert_eq!(reached(&repo)?, set(&["app-one"]));
+    Ok(())
+}
+
+#[test]
+fn a_change_that_reaches_both_apps_gives_both_units() -> Result<(), Box<dyn Error>> {
+    let repo = repo("units-both", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.append(
+        "packages/app-two/src/words.ts",
+        "\nexport const touched = 2;\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
+fn a_change_that_reaches_no_app_gives_no_unit() -> Result<(), Box<dyn Error>> {
+    let repo = repo("units-none", false)?;
+    repo.append(
+        "packages/consumer/src/summary.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    assert!(reached(&repo)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_widened_pick_gives_every_unit() -> Result<(), Box<dyn Error>> {
+    let repo = repo("units-widened", false)?;
+    fs::write(
+        repo.root.join("NOTES.md"),
+        "a root file that no package owns\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
+fn a_project_file_that_is_missing_or_wrong_is_refused() -> Result<(), Box<dyn Error>> {
+    let repo = repo("units-bad-file", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.edit("hard-eng.json", |body| {
+        body.replace("\"schema_version\": 1", "\"schema_version\": 9")
+    })?;
+    let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(text(&out.stderr).contains("hard-eng.json is not valid"));
+
+    fs::remove_file(repo.root.join("hard-eng.json"))?;
+    let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("hard-eng.json"));
+    Ok(())
+}
+
+#[test]
+fn the_units_need_a_base_and_take_no_records_folder() -> Result<(), Box<dyn Error>> {
+    let none = hard_eng(Path::new(FIXTURE), &["units"])?;
+    assert_eq!(none.status.code(), Some(2));
+    let extra = hard_eng(
+        Path::new(FIXTURE),
+        &["units", "--base", "HEAD", "--records", "x"],
+    )?;
+    assert_eq!(extra.status.code(), Some(2));
     Ok(())
 }

@@ -39,3 +39,5 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - `js-test` is expected when a picked package has a test file.
 - `changed-lines-covered` is expected when a source line of a picked package is added or edited.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
+
+`hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing.
