@@ -105,8 +105,13 @@ def unstructured_reason(path: Path) -> str | None:
     return "Dart test run ended before its first test:\n" + "\n".join(lines[:20])
 
 
+def _says(line: str, words: tuple[str, ...]) -> bool:
+    bare = " ".join(word.partition("/")[0] for word in line.lower().split())
+    return any(word in bare for word in words)
+
+
 def start_error(text: str) -> str | None:
-    """The first line that says why a tool stopped: its first printed line with an error, a failure, an exception or build_runner's `E ` level, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its first line."""
+    """The first line that says why a tool stopped: its first printed line at build_runner's `E ` level, else its first printed line whose words, each cut at its first slash so a file path does not count, name an error, a failure or an exception, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its first line."""
     plain = [line.strip() for line in plain_lines(text)]
     events: list[str] = []
     for event in dart_event_lines(text):
@@ -115,15 +120,19 @@ def start_error(text: str) -> str | None:
         ):
             events += [part.strip() for part in error.splitlines() if part.strip()]
     words = ("error", "fail")
-    for index, line in enumerate(plain):
-        if line.startswith("E ") or any(
-            word in line.lower() for word in (*words, "exception")
-        ):
-            if line.endswith(":") and index + 1 < len(plain):
-                line = f"{line} {plain[index + 1]}"
-            return line[:300]
+    index = next((i for i, line in enumerate(plain) if line.startswith("E ")), None)
+    if index is None:
+        index = next(
+            (i for i, line in enumerate(plain) if _says(line, (*words, "exception"))),
+            None,
+        )
+    if index is not None:
+        line = plain[index]
+        if line.endswith(":") and index + 1 < len(plain):
+            line = f"{line} {plain[index + 1]}"
+        return line[:300]
     for word in words:
-        if found := next((line for line in events if word in line.lower()), None):
+        if found := next((line for line in events if _says(line, (word,))), None):
             return found[:300]
     lines = plain + events
     return lines[0][:300] if lines else None
