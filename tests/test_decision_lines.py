@@ -205,6 +205,21 @@ def test_a_shared_word_in_the_choice_is_not_enough() -> None:
     assert owned(line) == frozenset()
 
 
+@pytest.mark.parametrize(
+    ("said", "names"),
+    [
+        ("Keep the Help menu in the site header", frozenset()),
+        ("Drop the site menu on this page", frozenset({"site menu"})),
+    ],
+    ids=["words-apart", "phrase"],
+)
+def test_a_choice_name_counts_only_as_a_whole_phrase_of_the_owner_words(
+    said: str, names: frozenset[str]
+) -> None:
+    line = f'Decision: the page has no `site menu` — the owner said "{said}" 2026-12-17'
+    assert owned(line) == names
+
+
 def test_yes_to_an_asked_question_that_names_the_choice_answers() -> None:
     line = 'Decision: the `/reset` page has no `footer` — asked "may the reset page drop the footer?", the owner said "yes" 2026-12-17'
     assert owned(line) == frozenset({"reset", "footer"})
