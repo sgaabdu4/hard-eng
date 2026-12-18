@@ -334,7 +334,7 @@ def arb_language(arb: Path) -> str | None:
 
 def localization_outputs(root: Path, directory: Path) -> list[str]:
     import yaml
-    from dart_boundaries import localization_file
+    from dart_boundaries import localization_arbs, localization_file
     from project_files import read_project_file
 
     localization = directory / "l10n.yaml"
@@ -344,10 +344,10 @@ def localization_outputs(root: Path, directory: Path) -> list[str]:
     main = localization_file(options)
     if main is None:
         return []
-    arbs = directory / str(options.get("arb-dir", "lib/l10n"))
     output, name = directory / main.parent, main.name
     stem, _, extension = name.partition(".")  # gen-l10n splits at the first dot.
-    languages = {arb_language(arb) for arb in arbs.glob("*.arb")} - {None}
+    arbs = localization_arbs(directory, options)
+    languages = {arb_language(arb) for arb in arbs} - {None}
     names = [name, *(f"{stem}_{language}.{extension}" for language in languages)]
     relative = [os.path.relpath(output / name, root) for name in sorted(names)]
     return [Path(name).as_posix() for name in relative if not name.startswith("..")]

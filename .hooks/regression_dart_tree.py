@@ -30,20 +30,23 @@ def _git_files(checkout: Path, *args: str) -> list[str]:
     return [n for n in done.stdout.split("\0") if n] if done.returncode == 0 else []
 
 
-def _arb_files(root: Path, folder: PurePosixPath) -> str:
-    from dart_boundaries import localization_arb_dir
-
-    arb_dir = localization_arb_dir(root / folder) or PurePosixPath()
-    return (folder / arb_dir / "*.arb").as_posix()
-
-
 def _same_l10n(root: Path, tree: Path, folder: PurePosixPath) -> bool:
+    import yaml
+
+    from dart_boundaries import localization_arbs
     from ship_actions import _same_bytes
 
-    spec = ("--", (folder / "l10n.yaml").as_posix(), _arb_files(root, folder))
-    names = _git_files(root, *spec)
-    return names == _git_files(tree, *spec) and all(
-        _same_bytes(root / name, tree / name) for name in names
+    config = (folder / "l10n.yaml").as_posix()
+    try:
+        options = yaml.safe_load(_read(root / config))
+    except yaml.YAMLError:
+        return False
+    ours = localization_arbs(root / folder, options)
+    theirs = localization_arbs(tree / folder, options)
+    return (
+        _same_bytes(root / config, tree / config)
+        and [arb.name for arb in ours] == [arb.name for arb in theirs]
+        and all(map(_same_bytes, ours, theirs))
     )
 
 
