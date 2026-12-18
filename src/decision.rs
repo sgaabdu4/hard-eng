@@ -16,7 +16,14 @@ pub enum Reason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expected {
+    pub workflow: String,
+    pub job: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
+    pub workflow: String,
     pub job: String,
     pub reason: Reason,
 }
@@ -30,7 +37,7 @@ pub enum Decision {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let job = &self.job;
+        let job = format!("{} (workflow {})", self.job, self.workflow);
         match &self.reason {
             Reason::NoRecord => write!(out, "job {job}: no record exists"),
             Reason::OtherSubject => {
@@ -50,15 +57,16 @@ impl fmt::Display for Refusal {
     }
 }
 
-pub fn decide(expected: &[String], tree: &str, base: &str, records: &[Record]) -> Decision {
+pub fn decide(expected: &[Expected], tree: &str, base: &str, records: &[Record]) -> Decision {
     if expected.is_empty() {
         return Decision::NoExpectedJobs;
     }
     let refusals: Vec<Refusal> = expected
         .iter()
-        .filter_map(|job| {
-            check(job, tree, base, records).map(|reason| Refusal {
-                job: job.clone(),
+        .filter_map(|wanted| {
+            check(wanted, tree, base, records).map(|reason| Refusal {
+                workflow: wanted.workflow.clone(),
+                job: wanted.job.clone(),
                 reason,
             })
         })
@@ -70,10 +78,13 @@ pub fn decide(expected: &[String], tree: &str, base: &str, records: &[Record]) -
     }
 }
 
-fn check(job: &str, tree: &str, base: &str, records: &[Record]) -> Option<Reason> {
+fn check(wanted: &Expected, tree: &str, base: &str, records: &[Record]) -> Option<Reason> {
     let of_job: Vec<&Record> = records
         .iter()
-        .filter(|record| matches!(&record.kind, Kind::CheckJob { job: name } if name == job))
+        .filter(|record| {
+            matches!(&record.kind, Kind::CheckJob { job } if *job == wanted.job)
+                && !matches!(&record.writer, Writer::CiRun { workflow, .. } if *workflow != wanted.workflow)
+        })
         .collect();
     if of_job.is_empty() {
         return Some(Reason::NoRecord);

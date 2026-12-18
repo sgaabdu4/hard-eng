@@ -19,7 +19,6 @@ pub enum Side {
 pub enum Reason {
     Owner { file: String },
     Dependent { on: String },
-    Widened,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,14 +49,33 @@ pub enum Cause {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pick {
-    pub entries: BTreeMap<String, BTreeSet<Reason>>,
-    pub widened_by: Vec<Cause>,
+pub enum Pick {
+    Some {
+        entries: BTreeMap<String, BTreeSet<Reason>>,
+    },
+    All {
+        causes: Vec<Cause>,
+        known: BTreeSet<String>,
+    },
 }
 
 impl Pick {
+    pub fn is_all(&self) -> bool {
+        matches!(self, Pick::All { .. })
+    }
+
+    pub fn causes(&self) -> &[Cause] {
+        match self {
+            Pick::Some { .. } => &[],
+            Pick::All { causes, .. } => causes,
+        }
+    }
+
     pub fn packages(&self) -> BTreeSet<&str> {
-        self.entries.keys().map(String::as_str).collect()
+        match self {
+            Pick::Some { entries } => entries.keys().map(String::as_str).collect(),
+            Pick::All { known, .. } => known.iter().map(String::as_str).collect(),
+        }
     }
 }
 
@@ -143,14 +161,13 @@ pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pic
         }
     }
 
-    if !causes.is_empty() {
-        for dir in all {
-            entries.entry(dir).or_default().insert(Reason::Widened);
+    if causes.is_empty() {
+        Pick::Some { entries }
+    } else {
+        Pick::All {
+            causes: causes.into_iter().collect(),
+            known: all,
         }
-    }
-    Pick {
-        entries,
-        widened_by: causes.into_iter().collect(),
     }
 }
 

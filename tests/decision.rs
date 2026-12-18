@@ -1,11 +1,28 @@
-use hard_eng::decision::{Decision, Reason, Refusal, decide};
+use hard_eng::decision::{Decision, Expected, Reason, Refusal, decide};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 
 const TREE: &str = "tree-1";
 const BASE: &str = "base-1";
 
-fn jobs() -> Vec<String> {
-    ["lint", "test", "types"].map(String::from).to_vec()
+fn expected(workflow: &str, job: &str) -> Expected {
+    Expected {
+        workflow: workflow.into(),
+        job: job.into(),
+    }
+}
+
+fn jobs() -> Vec<Expected> {
+    ["lint", "test", "types"]
+        .map(|job| expected("ci", job))
+        .to_vec()
+}
+
+fn ci_in(workflow: &str, run_id: &str, attempt: u32) -> Writer {
+    Writer::CiRun {
+        workflow: workflow.into(),
+        run_id: run_id.into(),
+        attempt,
+    }
 }
 
 fn ci(run_id: &str, attempt: u32) -> Writer {
@@ -38,7 +55,7 @@ fn good(job: &str) -> Record {
 }
 
 fn full_set() -> Vec<Record> {
-    jobs().iter().map(|job| good(job)).collect()
+    jobs().iter().map(|wanted| good(&wanted.job)).collect()
 }
 
 fn without(job: &str) -> Vec<Record> {
@@ -53,10 +70,15 @@ fn decision(records: &[Record]) -> Decision {
 }
 
 fn refuse(job: &str, reason: Reason) -> Decision {
-    Decision::Refuse(vec![Refusal {
+    Decision::Refuse(vec![refusal(job, reason)])
+}
+
+fn refusal(job: &str, reason: Reason) -> Refusal {
+    Refusal {
+        workflow: "ci".into(),
         job: job.into(),
         reason,
-    }])
+    }
 }
 
 fn not_success(run_id: &str, attempt: u32, result: Outcome) -> Reason {
@@ -287,18 +309,9 @@ fn each_failed_job_gets_its_own_reason_in_the_order_of_the_expected_list() {
     assert_eq!(
         decision(&records),
         Decision::Refuse(vec![
-            Refusal {
-                job: "lint".into(),
-                reason: Reason::NotCi
-            },
-            Refusal {
-                job: "test".into(),
-                reason: Reason::NoRecord
-            },
-            Refusal {
-                job: "types".into(),
-                reason: not_success("100", 1, Outcome::Cancelled)
-            },
+            refusal("lint", Reason::NotCi),
+            refusal("test", Reason::NoRecord),
+            refusal("types", not_success("100", 1, Outcome::Cancelled)),
         ])
     );
 }
@@ -321,24 +334,63 @@ fn an_empty_list_of_expected_jobs_is_not_an_allow() {
 #[test]
 fn a_refusal_text_names_the_job() {
     let refusals = [
-        Refusal {
-            job: "test".into(),
-            reason: Reason::NoRecord,
-        },
-        Refusal {
-            job: "test".into(),
-            reason: Reason::OtherSubject,
-        },
-        Refusal {
-            job: "test".into(),
-            reason: Reason::NotCi,
-        },
-        Refusal {
-            job: "test".into(),
-            reason: not_success("100", 2, Outcome::Skipped),
-        },
+        refusal("test", Reason::NoRecord),
+        refusal("test", Reason::OtherSubject),
+        refusal("test", Reason::NotCi),
+        refusal("test", not_success("100", 2, Outcome::Skipped)),
     ];
     for refusal in refusals {
         assert!(refusal.to_string().contains("job test"), "{refusal}");
     }
+}
+
+#[test]
+fn a_right_record_from_another_workflow_is_refused() {
+    let mut records = without("test");
+    records.push(record(
+        "test",
+        TREE,
+        BASE,
+        ci_in("release", "100", 1),
+        Outcome::Success,
+    ));
+    assert_eq!(decision(&records), refuse("test", Reason::NoRecord));
+}
+
+#[test]
+fn a_failed_record_from_another_workflow_does_not_count_against_a_right_record() {
+    let mut records = full_set();
+    records.push(record(
+        "test",
+        TREE,
+        BASE,
+        ci_in("release", "100", 1),
+        Outcome::Failure,
+    ));
+    assert_eq!(decision(&records), Decision::Allow);
+}
+
+#[test]
+fn one_job_name_in_two_workflows_needs_one_record_in_each() {
+    let expected_jobs = [expected("ci", "test"), expected("release", "test")];
+    let only_ci = [good("test")];
+    assert_eq!(
+        decide(&expected_jobs, TREE, BASE, &only_ci),
+        Decision::Refuse(vec![Refusal {
+            workflow: "release".into(),
+            job: "test".into(),
+            reason: Reason::NoRecord,
+        }])
+    );
+    let both = [
+        good("test"),
+        record(
+            "test",
+            TREE,
+            BASE,
+            ci_in("release", "200", 1),
+            Outcome::Success,
+        ),
+    ];
+    assert_eq!(decide(&expected_jobs, TREE, BASE, &both), Decision::Allow);
 }
