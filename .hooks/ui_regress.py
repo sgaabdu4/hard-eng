@@ -25,11 +25,21 @@ HIDDEN_REPLAY = (
     "so no absent record can prove its control missing at the base; capture it with a URL and steps that hold no secret."
 )
 NO_START = (
-    "The base records the control of click step {step} as absent, but the route group has no capture of its start route "
+    "The base records the control of click step {step} as absent, but the route group has no capture of {what} "
     "at {width} px that matches a base capture, so one added click would skip the base compare; "
-    "capture the start route with `python3 .hooks/hard-eng.py browser capture <url> --session <fresh-name>` "
-    "at the head and at the base."
+    "capture {it} with {how} at the head and at the base."
 )
+START_CAPTURE = {
+    "what": "its start route",
+    "it": "the start route",
+    "how": "`python3 .hooks/hard-eng.py browser capture <url> --session <fresh-name>`",
+}
+LEAD_CAPTURE = {
+    "what": "the state after the steps before that click",
+    "it": "that state",
+    "how": "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+    "and an entry that holds only those steps",
+}
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
 FindingScope = tuple[str, str, str, str]
@@ -475,6 +485,19 @@ def _absent_step(
     return None
 
 
+def _lead_acts(head: Mapping[str, object], step: int) -> bool:
+    """Whether a step before the absent click can change the page; `browser_notes.INPUT_VERBS` names the step kinds that act on it."""
+    from browser_notes import INPUT_VERBS
+
+    steps = cast(list[list[str]], cast(dict[str, object], head["replay"])["steps"])
+    return any(lead[0] in INPUT_VERBS for lead in steps[:step])
+
+
+def _no_start(head: Mapping[str, object], step: int, width: int) -> str:
+    capture = LEAD_CAPTURE if _lead_acts(head, step) else START_CAPTURE
+    return NO_START.format(step=step + 1, width=width, **capture)
+
+
 def _anchored(
     root: Path,
     base: str,
@@ -483,10 +506,11 @@ def _anchored(
     group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
     items: Records,
 ) -> bool:
-    """Whether the route group holds a head capture at the same width, opened at the same route with no steps or with the steps before the absent one, that matches a base capture; without it, one added click would skip the route's base compare."""
+    """Whether the route group holds a head capture at the same width, opened at the same route, that matches a base capture: with no steps when no step before the absent click acts on the page, else with exactly the steps before it; without it, one added click would skip a base compare."""
     opening = _replay_opening(head)
     steps = cast(list[object], cast(dict[str, object], head["replay"])["steps"])
     stems, by_image = group
+    acts = _lead_acts(head, step)
     for stem in stems:
         peer = by_image.get(f"{stem}-{head.get('width')}.png")
         if peer is None or peer is head or opening is None:
@@ -497,7 +521,7 @@ def _anchored(
         if (
             start is not None
             and start[0] == opening[0]
-            and (not before or before == steps[:step])
+            and ((before or []) == steps[:step] or not (before or acts))
             and _base_record(root, base, stem, peer, items) is not None
         ):
             return True
@@ -763,7 +787,7 @@ def _screen_problem(
                 if isinstance(replay, dict)
                 and (replay.get("steps_hash") or replay.get("steps"))
                 and not replay.get("url")
-                else NO_START.format(step=step + 1, width=width)
+                else _no_start(head, step, width)
                 if step is not None
                 else ABSENT_EXIT.format(name=f"{stem}-base")
             )
