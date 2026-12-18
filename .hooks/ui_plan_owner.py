@@ -127,7 +127,7 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
         )
     routes: list[str] = []
     described_texts: list[tuple[str, bool]] = []
-    read_before = False
+    read_before = seen = False
     for number, part in enumerate(parts):
         described = False
         for index, item in enumerate(_surface_items(part) or []):
@@ -141,9 +141,10 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
                 if token.startswith("/") and not (newly and token in routes):
                     routes.append(token)
                 lead, _, text = text.partition(" rendered by ")
-                if read_before:
+                if seen:
                     described_texts.append((" ".join(lead.split()[1:]), False))
             described_texts.append((text, own))
+            seen = seen or "rendered by" in item
         read_before = read_before or described
     if problem := _unread_problem(described_texts, routes, found[0]):
         return [], problem
