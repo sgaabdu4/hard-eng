@@ -14,6 +14,7 @@ import look
 from challenge import git_text
 from decision_lines import (
     DECISION_ROUTE,
+    QUOTED,
     Decision,
     answered_names,
     exact_route,
@@ -525,7 +526,7 @@ def branch_decisions(root: Path) -> list[tuple[str, Decision]]:
 
 
 def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
-    """Each cited Decision line as its place, the exact names and routes of its choice, and whether it can answer: a real date, quoted owner words that name each name of its choice, and an answer that no other line in `gone` (see `decision_lines.reused`) shares."""
+    """Each cited Decision line as its place, the exact names of its choice, the routes among its quoted names (owner words prove only those), and whether it can answer: a real date, quoted owner words that name each name of its choice, and an answer that no other line in `gone` (see `decision_lines.reused`) shares."""
     found: list[Owner] = []
     for place, line in decisions:
         if decision := read_line(line):
@@ -533,7 +534,11 @@ def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
                 Owner(
                     place,
                     quoted_names(decision.choice),
-                    DECISION_ROUTE.findall(decision.choice),
+                    [
+                        text
+                        for found in QUOTED.findall(decision.choice)
+                        if DECISION_ROUTE.fullmatch(text := next(p for p in found if p))
+                    ],
                     bool(answered_names(decision)) and place not in gone,
                 )
             )
