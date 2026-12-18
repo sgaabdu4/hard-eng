@@ -393,6 +393,28 @@ def _passing_run(
     monkeypatch.setattr(regression_red, "build_run", _run)
 
 
+def _pass_with_copies(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    made: tuple[Path, str],
+    copies: list[str],
+) -> list[object]:
+    tree, pre_fix = made
+    git(repository, "worktree", "remove", "--force", str(tree))
+    ran: list[object] = []
+    _passing_run(monkeypatch, tmp_path, ran)
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
+        (
+            f"`app/test/a_test.dart::a` passes on the pre-fix tree at "
+            f"`{pre_fix[:12]}`, but that tree holds generated files copied from the "
+            "checkout while its Dart sources differ, so they may hold fixed code: "
+            + ", ".join(f"`{rel}`" for rel in copies)
+        )
+    ]
+    return ran
+
+
 def _items(pre_fix: str) -> list[regression_red.Target]:
     return [
         regression_red.Target(
@@ -490,17 +512,9 @@ def test_a_pass_with_copied_outputs_does_not_blame_the_test(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=True)
-    git(repository, "worktree", "remove", "--force", str(tree))
-    ran: list[object] = []
-    _passing_run(monkeypatch, tmp_path, ran)
-    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
-        (
-            f"`app/test/a_test.dart::a` passes on the pre-fix tree at "
-            f"`{pre_fix[:12]}`, but that tree holds generated files copied from the "
-            "checkout while its Dart sources differ, so they may hold fixed code: "
-            "`app/lib/model.g.dart`"
-        )
-    ]
+    ran = _pass_with_copies(
+        repository, tmp_path, monkeypatch, (tree, pre_fix), ["app/lib/model.g.dart"]
+    )
     assert len(ran) == 1
 
 
