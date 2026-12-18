@@ -1,0 +1,346 @@
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Side {
+    Base,
+    Head,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Reason {
+    Owner { file: String },
+    Dependent { on: String },
+    Widened,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Cause {
+    UnownedFile {
+        path: String,
+    },
+    UnreadableManifest {
+        side: Side,
+        path: String,
+    },
+    UnsupportedWorkspacePattern {
+        side: Side,
+        pattern: String,
+    },
+    DuplicateName {
+        side: Side,
+        name: String,
+    },
+    UnknownWorkspaceDependency {
+        side: Side,
+        package: String,
+        dependency: String,
+    },
+    UnknownLink {
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    pub entries: BTreeMap<String, BTreeSet<Reason>>,
+    pub widened_by: Vec<Cause>,
+}
+
+impl Pick {
+    pub fn packages(&self) -> BTreeSet<&str> {
+        self.entries.keys().map(String::as_str).collect()
+    }
+}
+
+struct Package {
+    dir: String,
+    name: String,
+}
+
+struct State {
+    packages: BTreeMap<String, Package>,
+    edges: BTreeMap<String, BTreeSet<String>>,
+    problems: Vec<Cause>,
+}
+
+pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pick {
+    let states = [load(base, Side::Base), load(head, Side::Head)];
+    let mut causes: BTreeSet<Cause> = states
+        .iter()
+        .flat_map(|state| state.problems.iter().cloned())
+        .collect();
+    let all: BTreeSet<String> = states
+        .iter()
+        .flat_map(|state| state.packages.keys().cloned())
+        .collect();
+
+    let mut extra: BTreeSet<(String, String)> = BTreeSet::new();
+    for link in links {
+        let from = dirs_named(&states, &link.from);
+        let to = dirs_named(&states, &link.to);
+        for (name, dirs) in [(&link.from, &from), (&link.to, &to)] {
+            if dirs.is_empty() {
+                causes.insert(Cause::UnknownLink { name: name.clone() });
+            }
+        }
+        for consumer in &from {
+            for dependency in &to {
+                extra.insert((consumer.clone(), dependency.clone()));
+            }
+        }
+    }
+
+    let mut entries: BTreeMap<String, BTreeSet<Reason>> = BTreeMap::new();
+    let mut owners: BTreeSet<String> = BTreeSet::new();
+    for path in changed {
+        match owner(&all, path) {
+            Some(dir) => {
+                owners.insert(dir.clone());
+                entries
+                    .entry(dir.clone())
+                    .or_default()
+                    .insert(Reason::Owner { file: path.clone() });
+            }
+            None => {
+                causes.insert(Cause::UnownedFile { path: path.clone() });
+            }
+        }
+    }
+
+    for state in &states {
+        let mut dependents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (consumer, dependencies) in &state.edges {
+            for dependency in dependencies {
+                dependents.entry(dependency).or_default().insert(consumer);
+            }
+        }
+        for (consumer, dependency) in &extra {
+            dependents.entry(dependency).or_default().insert(consumer);
+        }
+        let mut seen: BTreeSet<&str> = owners.iter().map(String::as_str).collect();
+        let mut queue: Vec<&str> = seen.iter().copied().collect();
+        while let Some(current) = queue.pop() {
+            for &consumer in dependents.get(current).into_iter().flatten() {
+                if seen.insert(consumer) {
+                    entries
+                        .entry(consumer.to_owned())
+                        .or_default()
+                        .insert(Reason::Dependent {
+                            on: current.to_owned(),
+                        });
+                    queue.push(consumer);
+                }
+            }
+        }
+    }
+
+    if !causes.is_empty() {
+        for dir in all {
+            entries.entry(dir).or_default().insert(Reason::Widened);
+        }
+    }
+    Pick {
+        entries,
+        widened_by: causes.into_iter().collect(),
+    }
+}
+
+fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
+    states
+        .iter()
+        .flat_map(|state| state.packages.values())
+        .filter(|package| package.name == name)
+        .map(|package| package.dir.clone())
+        .collect()
+}
+
+fn owner<'a>(dirs: &'a BTreeSet<String>, path: &str) -> Option<&'a String> {
+    let clean = path.strip_prefix("./").unwrap_or(path);
+    let parts: Vec<&str> = clean.split('/').collect();
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || *part == "." || *part == "..")
+    {
+        return None;
+    }
+    dirs.iter()
+        .filter(|dir| {
+            let dir_parts: Vec<&str> = dir.split('/').collect();
+            parts.len() >= dir_parts.len() && parts[..dir_parts.len()] == dir_parts[..]
+        })
+        .max_by_key(|dir| dir.len())
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+}
+
+fn unreadable(side: Side, path: &str) -> Cause {
+    Cause::UnreadableManifest {
+        side,
+        path: path.to_owned(),
+    }
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn load(root: &Path, side: Side) -> State {
+    let mut state = State {
+        packages: BTreeMap::new(),
+        edges: BTreeMap::new(),
+        problems: Vec::new(),
+    };
+    let Some(manifest) = read_json(&root.join("package.json")) else {
+        state.problems.push(unreadable(side, "package.json"));
+        return state;
+    };
+    let Some(patterns) = workspace_patterns(&manifest) else {
+        state.problems.push(unreadable(side, "package.json"));
+        return state;
+    };
+
+    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    for pattern in patterns {
+        match expand(root, &pattern) {
+            Some(found) => dirs.extend(found),
+            None => state
+                .problems
+                .push(Cause::UnsupportedWorkspacePattern { side, pattern }),
+        }
+    }
+
+    let mut dependencies: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, String> = BTreeMap::new();
+    for dir in dirs {
+        let manifest_path = join(&dir, "package.json");
+        let mut name = dir.clone();
+        let mut deps = Vec::new();
+        match read_json(&root.join(&manifest_path)) {
+            None => state.problems.push(unreadable(side, &manifest_path)),
+            Some(manifest) => {
+                match manifest.get("name").and_then(Value::as_str) {
+                    Some(found) => name = found.to_owned(),
+                    None => state.problems.push(unreadable(side, &manifest_path)),
+                }
+                if !collect_deps(&manifest, &mut deps) {
+                    state.problems.push(unreadable(side, &manifest_path));
+                }
+            }
+        }
+        if by_name.insert(name.clone(), dir.clone()).is_some() {
+            state.problems.push(Cause::DuplicateName {
+                side,
+                name: name.clone(),
+            });
+        }
+        dependencies.insert(dir.clone(), deps);
+        state.packages.insert(dir.clone(), Package { dir, name });
+    }
+
+    for (dir, deps) in dependencies {
+        let mut targets = BTreeSet::new();
+        for (dependency, workspace_protocol) in deps {
+            match by_name.get(&dependency) {
+                Some(target) => {
+                    targets.insert(target.clone());
+                }
+                None if workspace_protocol => {
+                    state.problems.push(Cause::UnknownWorkspaceDependency {
+                        side,
+                        package: dir.clone(),
+                        dependency,
+                    });
+                }
+                None => {}
+            }
+        }
+        state.edges.insert(dir, targets);
+    }
+    state
+}
+
+fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
+    let list = match manifest.get("workspaces") {
+        None => return Some(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(Value::Object(object)) => object.get("packages")?.as_array()?,
+        Some(_) => return None,
+    };
+    list.iter()
+        .map(|item| item.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn collect_deps(manifest: &Value, out: &mut Vec<(String, bool)>) -> bool {
+    for section in ["dependencies", "devDependencies"] {
+        match manifest.get(section) {
+            None => {}
+            Some(Value::Object(object)) => {
+                for (name, version) in object {
+                    match version.as_str() {
+                        Some(text) => out.push((name.clone(), text.starts_with("workspace:"))),
+                        None => return false,
+                    }
+                }
+            }
+            Some(_) => return false,
+        }
+    }
+    true
+}
+
+fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
+    let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
+    let segments: Vec<&str> = trimmed.split('/').collect();
+    let supported = segments.iter().all(|segment| {
+        !segment.is_empty()
+            && *segment != "."
+            && *segment != ".."
+            && (*segment == "*" || !segment.contains(['*', '?', '[', ']', '{', '}', '!']))
+    });
+    if !supported {
+        return None;
+    }
+    let mut dirs = vec![String::new()];
+    for segment in segments {
+        let mut next = Vec::new();
+        for dir in &dirs {
+            if segment == "*" {
+                let Ok(entries) = fs::read_dir(root.join(dir)) else {
+                    continue;
+                };
+                let mut names: Vec<String> = entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().is_dir())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .filter(|name| name != "node_modules" && !name.starts_with('.'))
+                    .collect();
+                names.sort();
+                next.extend(names.iter().map(|name| join(dir, name)));
+            } else if root.join(dir).join(segment).is_dir() {
+                next.push(join(dir, segment));
+            }
+        }
+        dirs = next;
+    }
+    Some(
+        dirs.into_iter()
+            .filter(|dir| root.join(dir).join("package.json").is_file())
+            .collect(),
+    )
+}
