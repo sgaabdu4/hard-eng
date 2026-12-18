@@ -1,0 +1,20 @@
+[package]
+name = "hard-eng"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "One program that decides which checks run, runs each one time, and keeps the proof."
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+dbg_macro = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
