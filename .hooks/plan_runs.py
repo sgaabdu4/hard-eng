@@ -408,8 +408,8 @@ def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
 
 
 BARE_REMOVED = (
-    "UX Rules: No clutter names no removed element; name each one, such as "
-    "`2 removed (a badge, a helper line)`"
+    "UX Rules: No clutter names no removed element; name each one right after "
+    "the removed count, such as `2 removed (a badge, a helper line)`"
 )
 
 
