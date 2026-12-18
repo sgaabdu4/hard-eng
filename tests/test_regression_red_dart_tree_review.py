@@ -22,10 +22,12 @@ from test_regression_red_dart_tree import (
 NO_BUILD_RUNNER = '{"packages": []}\n'
 
 
+def _log_text(log: Path) -> str:
+    return log.read_text() if log.is_file() else ""
+
+
 def _dart_starts(log: Path) -> list[str]:
-    if not log.is_file():
-        return []
-    return [line for line in log.read_text().splitlines() if line.startswith("dart ")]
+    return [line for line in _log_text(log).splitlines() if line.startswith("dart ")]
 
 
 def test_an_output_of_a_nested_example_package_is_not_made_for_the_plugin(
@@ -61,3 +63,20 @@ def test_a_part_line_inside_a_test_string_refuses_no_target(
     )
     write(repository, "app/.dart_tool/package_config.json", NO_BUILD_RUNNER)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+
+
+def test_an_arb_fixture_outside_the_arb_folder_starts_no_gen_l10n(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = "app/test/fixtures/x.arb"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={fixture: '{"a": "1"}\n'},
+        fix={fixture: '{"a": "2"}\n'},
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert "flutter gen-l10n" not in _log_text(log)
+    assert all((tree / rel).is_file() for rel in L10N)
