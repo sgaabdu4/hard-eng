@@ -183,8 +183,3 @@ def _route_token(text: str) -> str:
     while token.endswith(")") and token.count(")") > token.count("("):
         token = token[:-1].rstrip(".,:;")
     return token
-
-
-def surface_routes(plan_text: str) -> list[str]:
-    """The route at the start of each item of the plan's `Surface:` line, or an empty list."""
-    return surface_routes_or_problem(plan_text)[0]
