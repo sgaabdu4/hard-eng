@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import time
 from pathlib import Path
 from types import ModuleType
 
@@ -855,8 +854,13 @@ setTimeout(() => {
       execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
     });
   }
+  document.body.dataset.tool = "tried";
 }, 800);
 </script>"""
+TOOL_TRIED = (
+    "new Promise(done => { const look = () => "
+    "document.body.dataset.tool ? done(1) : setTimeout(look, 20); look(); })"
+)
 
 
 def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
@@ -865,9 +869,12 @@ def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
         opened = subprocess.run(
             [*run, "open", url], capture_output=True, text=True, check=True, env=env
         )
-        time.sleep(1.5)
         shown = subprocess.run(
-            [*run, "eval", "1"], capture_output=True, text=True, check=True, env=env
+            [*run, "eval", TOOL_TRIED],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
         )
     finally:
         subprocess.run([*run, "close"], capture_output=True, check=False, env=env)
