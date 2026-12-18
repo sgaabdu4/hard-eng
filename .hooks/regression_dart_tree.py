@@ -39,10 +39,7 @@ def _same_l10n(root: Path, tree: Path, folder: PurePosixPath) -> bool:
 
     config = (folder / "l10n.yaml").as_posix()
     template = template_arb(root, "" if folder == PurePosixPath() else f"{folder}/")
-    try:
-        options = yaml.safe_load(_read(root / config))
-    except yaml.YAMLError:
-        return False
+    options = yaml.safe_load(_read(root / config))
     ours = localization_arbs(root / folder, options)
     theirs = localization_arbs(tree / folder, options)
     return (
