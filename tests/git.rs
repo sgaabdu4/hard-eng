@@ -190,16 +190,37 @@ fn a_repository_setting_cannot_move_the_line_numbers_of_added_lines() -> Result<
     let root = repo("git-hunk-setting")?;
     git(&root, &["config", "diff.interHunkContext", "8"])?;
     git(&root, &["config", "diff.context", "5"])?;
+    git(&root, &["config", "diff.algorithm", "patience"])?;
+    git(&root, &["config", "diff.indentHeuristic", "false"])?;
+    git(&root, &["config", "diff.mnemonicPrefix", "true"])?;
+    write(&root, "first.txt", "dir/b.ts\n")?;
+    git(
+        &root,
+        &[
+            "config",
+            "diff.orderFile",
+            &root.join("first.txt").to_string_lossy(),
+        ],
+    )?;
     let base = resolve(&root, "HEAD")?;
     write(&root, "a.ts", "one\ntwo\ninserted\nthree\nend\n")?;
+    write(&root, "dir/b.ts", "alpha\nbeta\n")?;
     let found = changes(&root, &base)?;
     let added = added_lines(&root, &base, &found)?;
-    let line = |line: u32, text: &str| AddedLine {
-        path: "a.ts".into(),
+    let line = |path: &str, line: u32, text: &str| AddedLine {
+        path: path.into(),
         line,
         text: text.into(),
     };
-    assert_eq!(added.lines, vec![line(3, "inserted"), line(5, "end")]);
+    assert_eq!(
+        added.lines,
+        vec![
+            line("a.ts", 3, "inserted"),
+            line("a.ts", 5, "end"),
+            line("dir/b.ts", 2, "beta"),
+            line("first.txt", 1, "dir/b.ts"),
+        ]
+    );
     Ok(())
 }
 

@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
-const DIFF_OPTIONS: [&str; 10] = [
+const DIFF_OPTIONS: [&str; 13] = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
@@ -17,6 +17,9 @@ const DIFF_OPTIONS: [&str; 10] = [
     "--inter-hunk-context=0",
     "--ignore-submodules=none",
     "--submodule=short",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "-O/dev/null",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
