@@ -377,3 +377,52 @@ fn a_lock_with_an_unknown_field_or_schema_is_refused() {
         Err(ToolsError::BadLock(_))
     ));
 }
+
+#[test]
+fn a_tool_name_or_version_that_could_leave_the_data_folder_is_refused_before_any_path_is_built()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("tools-escape")?;
+    let victim = root.join("victim");
+    fs::create_dir_all(&victim)?;
+    fs::write(victim.join("keep.txt"), "keep")?;
+    let victim_text = victim.to_string_lossy().into_owned();
+    for version in [
+        victim_text.as_str(),
+        "/abs",
+        "..",
+        ".",
+        "1/../2",
+        "1.0.0/x",
+        "",
+        "1.0 0",
+        "1..0",
+    ] {
+        let mut case = good_case("tools-escape-version")?;
+        case.lock.tools.get_mut("tool").ok_or("no tool")?.version = version.to_owned();
+        let data = case.data.clone();
+        let error = install(&case.lock, "tool", PLATFORM, &data, &case.fetch).err();
+        assert!(
+            matches!(error, Some(ToolsError::BadLock(_))),
+            "version {version:?}: {error:?}"
+        );
+        assert_eq!(case.fetch.calls.get(), 0, "version {version:?}");
+        assert!(binary_path(&case.lock, "tool", PLATFORM, &data).is_err());
+    }
+    assert_eq!(fs::read_to_string(victim.join("keep.txt"))?, "keep");
+
+    for name in ["../tool", "/tool", "a/b", "..", ""] {
+        let mut case = good_case("tools-escape-name")?;
+        let tool = case.lock.tools.remove("tool").ok_or("no tool")?;
+        case.lock.tools.insert(name.to_owned(), tool);
+        let data = case.data.clone();
+        let error = install(&case.lock, name, PLATFORM, &data, &case.fetch).err();
+        assert!(
+            matches!(error, Some(ToolsError::BadLock(_))),
+            "name {name:?}: {error:?}"
+        );
+        assert_eq!(case.fetch.calls.get(), 0, "name {name:?}");
+    }
+    let text = r#"{"schema":1,"tools":{"x":{"version":"/abs","platforms":{}}}}"#;
+    assert!(matches!(parse_lock(text), Err(ToolsError::BadLock(_))));
+    Ok(())
+}

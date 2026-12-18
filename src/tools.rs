@@ -145,7 +145,27 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
             lock.schema
         )));
     }
+    for (name, tool) in &lock.tools {
+        plain_word("tool name", name)?;
+        plain_word("version", &tool.version)?;
+    }
     Ok(lock)
+}
+
+fn plain_word(kind: &str, word: &str) -> Result<(), ToolsError> {
+    let plain = !word.is_empty()
+        && !word.contains("..")
+        && word != "."
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if plain {
+        Ok(())
+    } else {
+        Err(ToolsError::BadLock(format!(
+            "the {kind} {word:?} may hold only letters, digits, '.', '_' and '-', and no '..'"
+        )))
+    }
 }
 
 pub fn platform() -> Option<&'static str> {
@@ -288,10 +308,12 @@ fn artifact<'a>(
     name: &str,
     platform: &str,
 ) -> Result<(&'a Tool, &'a Artifact), ToolsError> {
+    plain_word("tool name", name)?;
     let tool = lock
         .tools
         .get(name)
         .ok_or_else(|| ToolsError::UnknownTool(name.to_owned()))?;
+    plain_word("version", &tool.version)?;
     let found = tool
         .platforms
         .get(platform)
