@@ -6,7 +6,7 @@ import agent_hooks
 import pytest
 from conftest import commit
 from gate_config import JsonObject
-from test_turn_text import RELAYED, RELAYED_IDS, claude_log, codex_item, said
+from test_turn_text import RELAYED, RELAYED_IDS, claude_log, codex_item, queued, said
 
 ASKED = "May the reset page drop the footer?"
 MENU = "Keep the site menu?"
@@ -479,8 +479,13 @@ def test_stop_reads_the_base_plan_and_the_transcript_once(
     trace = repository.parent / "git-trace.txt"
     monkeypatch.setenv("GIT_TRACE", str(trace))
     monkeypatch.setattr(person_words, "transcript", counted_read)
-    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
-    turn_text.with_turn_problems(payload, {}, repository, (base, [name]))
+    payload: JsonObject = {
+        "session_id": "known",
+        "transcript_path": str(log),
+        "last_assistant_message": "I can waive the real-service run (Recommended). "
+        "Click Rebase and merge.",
+    }
+    turn_text.with_turn_problems(payload, {}, repository, (base, [name], base))
     shown = [line for line in trace.read_text().splitlines() if "git show" in line]
     assert (sum(f"{base}:{name}" in line for line in shown), len(reads)) == (shows, 1)
 
@@ -499,3 +504,65 @@ def test_a_quote_that_spans_two_messages_of_a_cited_session_blocks_stop(
 ) -> None:
     line = f'the owner said "{SPLIT_WORDS}" (session {CITED}) 2026-12-17'
     assert MADE_UP in cited_reason(repository, monkeypatch, SPLIT, line)
+
+
+def test_a_dated_place_only_line_with_a_path_in_backticks_passes_stop(
+    repository: Path,
+) -> None:
+    line = "Decision: keep the `footer` — see `docs/adr/0003-the-codebase-is-the-agents-own.md`, 2026-12-17"
+    assert MADE_UP not in stop_reason(repository, [said("Go on.")], line)
+
+
+@pytest.mark.parametrize(
+    ("entries", "passed"),
+    [
+        ([agent(ASKED), queued("No"), said("yes")], False),
+        ([agent(ASKED), queued("yes")], True),
+    ],
+    ids=["queued-no-then-a-later-yes", "queued-yes-only"],
+)
+def test_a_queued_typed_reply_answers_one_question_in_chat(
+    repository: Path, entries: list[JsonObject], passed: bool
+) -> None:
+    reason = stop_reason(repository, entries, FOOTER + CHAT_YES)
+    assert (MADE_UP not in reason) is passed
+
+
+def pushed_stop(repository: Path, rebased: bool) -> str:
+    """A Stop after the session commits and pushes its branch; with `rebased`, another person's plan lands on the default branch first and the session rebases onto it."""
+    from conftest import git
+
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    bare = repository.parent / "origin.git"
+    git(repository, "init", "--bare", "-q", str(bare))
+    git(repository, "remote", "add", "origin", str(bare))
+    git(repository, "push", "-q", "origin", "HEAD:main")
+    git(repository, "switch", "-qc", "task")
+    log = claude_log(repository.parent / "worker.jsonl", said("Go on."))
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    assert agent_hooks.record_session(repository, payload)
+    line = FOOTER + 'the owner said "yes, drop the footer on the reset page" 2026-12-17'
+    plan = repository / (
+        "features/other/PLAN.md" if rebased else "features/demo/PLAN.md"
+    )
+    plan.parent.mkdir(parents=True)
+    plan.write_text(f"# Demo\n\n## ux_reference\n\n{line}\n")
+    if rebased:
+        git(repository, "switch", "-q", "-c", "upstream", "origin/main")
+        commit(repository, "another person's plan")
+        git(repository, "push", "-q", "origin", "upstream:main")
+        git(repository, "switch", "-q", "task")
+        git(repository, "rebase", "-q", "upstream")
+        (repository / "notes.txt").write_text("notes\n")
+    commit(repository, "work")
+    git(repository, "push", "-q", "origin", "task")
+    return str(agent_hooks.completion(repository, payload).get("reason", ""))
+
+
+@pytest.mark.parametrize(
+    ("rebased", "held"), [(False, True), (True, False)], ids=["own", "rebased-in"]
+)
+def test_a_pushed_decision_line_of_the_session_still_needs_the_owner_words(
+    repository: Path, rebased: bool, held: bool
+) -> None:
+    assert (MADE_UP in pushed_stop(repository, rebased)) is held

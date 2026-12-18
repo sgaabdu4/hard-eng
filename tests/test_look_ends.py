@@ -227,6 +227,77 @@ def test_a_decision_dispute_does_not_carry_after_another_plan_quotes_its_answer(
     assert look_records.record_files(project, head) == []
 
 
+def test_a_decision_dispute_relies_only_on_the_cited_line_that_cleared_the_item(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_dispute
+
+    branch_off(project)
+    unused = 'Decision: `site menu` goes — the owner said "yes, drop the site menu" 2026-12-01'
+    line = decision_plan(project, CHOICE, unused)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "findings"
+    )
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line + 1}"]) == 0
+    record = stored(project, images)
+    held = cast(list[dict[str, object]], record["disputes"])
+    assert held[-1]["relied"] == f"{PLAN}:{line}"
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(
+        full_plan("Drop the footer.", unused.replace("`site menu`", "`footer`"))
+    )
+    head = commit(project, "menu plan")
+    assert look_dispute.cites_hold(project, head, record)
+
+
+def reuse_in_menu_plan(project: Path) -> None:
+    again = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes"
+    )
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(full_plan("Drop the menu.", again))
+    commit(project, "menu plan")
+
+
+def test_a_rerun_after_another_plan_quotes_the_disputed_answer_reads_the_image_again(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    reuse_in_menu_plan(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert log.exists()
+    assert record["outcome"] == "findings"
+
+
+def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reuse(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    decision_plan(project)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert (
+        run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
+        == "clean"
+    )
+    reuse_in_menu_plan(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink()
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert log.exists()
+    assert "keep it: the close dialog asks for a note" not in prompt_text(log)
+    assert record["outcome"] == "findings"
+
+
 @pytest.mark.parametrize(
     "line",
     [
@@ -624,7 +695,8 @@ def test_a_decision_heading_with_two_spaces_is_read_and_an_en_dash_is_refused() 
 def test_the_dispute_help_names_each_condition_of_a_decision_cite() -> None:
     checks = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
     for text in (" ".join(look.FINDINGS_NOTE.split()), " ".join(checks.split())):
-        assert "no other Decision line of the branch quotes" in text
+        assert "When another Decision line of the branch quotes the same owner" in text
+        assert "asked question" in text
         assert "as one phrase" in text
         assert "route of its image in backticks or quotes" in text
     ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()

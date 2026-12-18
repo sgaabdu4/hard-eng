@@ -432,6 +432,17 @@ def skip_problem(
     )
 
 
+def own_since(root: Path, base: str, start: str) -> list[str]:
+    """The files that the branch's own commits changed after the session start and up to `base`; a commit that the default branch holds is another person's work that a rebase brought in."""
+    from plans import default_branch_point
+
+    point = default_branch_point(root)
+    listing = ["log", "--format=", "--name-only", base, "--not", start]
+    return subprocess.check_output(
+        ["git", *listing, *([point] if point else [])], cwd=root, text=True
+    ).splitlines()
+
+
 def plan_problems(
     root: Path,
     base: str,
@@ -455,8 +466,9 @@ def plan_problems(
         skipped = skips.search(text)
         if not (decides or skipped):
             continue
+        blob = f"{base}:{name}"
         shown = subprocess.run(
-            ["git", "show", f"{base}:{name}"],
+            ["git", "show", blob],
             cwd=root,
             capture_output=True,
             text=True,

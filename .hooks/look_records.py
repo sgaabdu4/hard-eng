@@ -192,7 +192,7 @@ def carried_record(
 def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
-    """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
+    """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes; a record that rests on a Decision line reused since its own head does not count (see `look_dispute.rests_on_reuse`)."""
     found = []
     for path in _newest_paths(root):
         record = json_record(path)
@@ -207,14 +207,15 @@ def branch_records(
         ):
             found.append((path, record, owner))
     owners = {owner for _, _, owner in found}
-    if owners <= {head}:
-        held = owners
-    else:
+    held, void = owners, set()
+    if not owners <= {head}:
         from look_branch import branch_commits
+        from look_dispute import rests_on_reuse
 
         held = branch_commits(root, owners, head)
+        void = {p for p, r, o in found if o != head and rests_on_reuse(root, head, r)}
     for path, record, owner in found:
-        if owner in held:
+        if owner in held and path not in void:
             yield path, record
 
 

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from gate_config import JsonObject
@@ -157,9 +158,9 @@ def merge_refused(data: bytes) -> bool:
     return False
 
 
-def person_in(payload: JsonObject) -> str | None:
-    """The folded words of the person in the transcript that the hook names, or None when it names none that can be read."""
-    data = transcript(payload)
+def person_in(log: Callable[[], bytes | None]) -> str | None:
+    """The folded words of the person in the transcript, or None when there is none that can be read."""
+    data = log()
     return None if data is None else person_words(data)
 
 
@@ -184,9 +185,21 @@ def cited_log(payload: JsonObject, session: str) -> bytes | None:
     return None
 
 
-def refused_in(payload: JsonObject) -> bool:
-    """True when the transcript that the hook names shows that Hard Eng refused a merge of the agent."""
-    data = transcript(payload)
+def read_once(payload: JsonObject) -> Callable[[], bytes | None]:
+    """The transcript reader of one hook call: the first call reads the transcript that the hook names, and each later call gives the same bytes."""
+    read: list[bytes | None] = []
+
+    def log() -> bytes | None:
+        if not read:
+            read.append(transcript(payload))
+        return read[0]
+
+    return log
+
+
+def refused_in(log: Callable[[], bytes | None]) -> bool:
+    """True when the transcript shows that Hard Eng refused a merge of the agent."""
+    data = log()
     return data is not None and merge_refused(data)
 
 
@@ -214,10 +227,15 @@ def person_messages(data: bytes) -> list[str]:
             continue
         if not isinstance(entry, dict):
             continue
-        if entry.get("type") == "user":
-            found.append(_claude_text(entry))
-        elif entry.get("type") == "event_msg":
-            found.append(_codex_text(entry))
-        elif entry.get("type") == "attachment":
-            found.append(_queued_text(entry))
+        found.append(typed_text(entry))
     return found
+
+
+def typed_text(entry: JsonObject) -> str:
+    """The text that the person typed in one log row: a Claude Code user row, a Codex user message or a queued prompt; empty for any other row."""
+    kind = entry.get("type")
+    if kind == "user":
+        return _claude_text(entry)
+    if kind == "event_msg":
+        return _codex_text(entry)
+    return _queued_text(entry) if kind == "attachment" else ""
