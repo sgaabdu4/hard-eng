@@ -98,11 +98,12 @@ def test_an_untracked_arb_file_in_the_arb_folder_makes_gen_l10n_run(
     assert "flutter gen-l10n" in _log_text(log)
 
 
+@pytest.mark.parametrize("key", ["template-arb-file", '"template-arb-file"'])
 def test_a_changed_template_arb_file_in_a_subfolder_makes_gen_l10n_run(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     template = "app/lib/l10n/source/app_en.arb"
-    settings = L10N_YAML + "template-arb-file: source/app_en.arb\n"
+    settings = L10N_YAML + f"{key}: source/app_en.arb\n"
     tree, _, log = _project(
         repository,
         tmp_path,
