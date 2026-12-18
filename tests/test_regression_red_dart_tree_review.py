@@ -98,6 +98,23 @@ def test_an_untracked_arb_file_in_the_arb_folder_makes_gen_l10n_run(
     assert "flutter gen-l10n" in _log_text(log)
 
 
+def test_a_changed_template_arb_file_in_a_subfolder_makes_gen_l10n_run(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template = "app/lib/l10n/source/app_en.arb"
+    settings = L10N_YAML + "template-arb-file: source/app_en.arb\n"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/l10n.yaml": settings, template: '{"hi": "Hi"}\n'},
+        fix={template: '{"hi": "Hello"}\n'},
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert "flutter gen-l10n" in _log_text(log)
+
+
 def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
