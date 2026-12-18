@@ -624,7 +624,7 @@ def test_an_eval_step_and_the_page_cannot_add_an_action(
     board(tmp_path, "plain", "")
     name = session()
     open_board(tmp_path, site, name, "plain")
-    marks = actions_file(browser.output_folder(tmp_path), name)
+    folder = browser.output_folder(tmp_path)
     try:
         plain_step(
             tmp_path,
@@ -632,11 +632,9 @@ def test_an_eval_step_and_the_page_cannot_add_an_action(
             "eval",
             "document.body.click(); localStorage.setItem('click', '1'); 'click'",
         )
-        assert not marks.exists()
+        assert not actions_file(folder, name).exists()
         plain_step(tmp_path, name, "click", "body")
-        stamp, verb = marks.read_text().strip().split(" ", 1)
-        assert stamp.isdigit()
-        assert verb == "click"
+        assert [verb for _, verb in session_actions(folder, name)] == ["click"]
     finally:
         plain_step(tmp_path, name, "close")
 
