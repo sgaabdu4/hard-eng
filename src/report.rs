@@ -474,11 +474,12 @@ fn parse_tsc(text: &str) -> Result<Parsed, String> {
 
 #[derive(Default)]
 struct Suite {
+    root: bool,
     tests: usize,
     declared_failures: Option<usize>,
     declared_errors: Option<usize>,
     declared_skipped: Option<usize>,
-    declared_tests: usize,
+    declared_tests: Option<usize>,
     failures: usize,
     errors: usize,
     skipped: usize,
@@ -536,13 +537,19 @@ impl JunitState {
                 return Err(format!("the root element is {name}, not a JUnit report"));
             }
             self.root_seen = true;
+        } else if name == "testsuites" {
+            return Err("a testsuites element is not the root".into());
         }
         match name.as_str() {
-            "testsuite" => {
+            "testsuites" | "testsuite" => {
                 let attrs = attributes(start)?;
-                let declared =
-                    count_attribute(&attrs, "tests")?.ok_or("a suite has no tests count")?;
+                let root = name == "testsuites";
+                let declared = count_attribute(&attrs, "tests")?;
+                if declared.is_none() && !root {
+                    return Err("a suite has no tests count".into());
+                }
                 self.suites.push(Suite {
+                    root,
                     declared_tests: declared,
                     declared_failures: count_attribute(&attrs, "failures")?,
                     declared_errors: count_attribute(&attrs, "errors")?,
@@ -551,7 +558,7 @@ impl JunitState {
                 });
             }
             "testcase" => {
-                if self.suites.is_empty() || self.case.is_some() {
+                if self.suites.last().is_none_or(|suite| suite.root) || self.case.is_some() {
                     return Err("a test case is outside a suite".into());
                 }
                 let attrs = attributes(start)?;
@@ -585,16 +592,17 @@ impl JunitState {
         match name.as_str() {
             "testcase" => {
                 let case = self.case.take().ok_or("a test case closes twice")?;
-                let suite = self.suites.last_mut().ok_or("a test case has no suite")?;
-                suite.tests += 1;
-                suite.failures += usize::from(case.failed);
-                suite.errors += usize::from(case.errored);
-                suite.skipped += usize::from(case.skipped);
+                for suite in &mut self.suites {
+                    suite.tests += 1;
+                    suite.failures += usize::from(case.failed);
+                    suite.errors += usize::from(case.errored);
+                    suite.skipped += usize::from(case.skipped);
+                }
                 self.cases.push(case);
             }
-            "testsuite" => {
+            "testsuites" | "testsuite" => {
                 let suite = self.suites.pop().ok_or("a suite closes twice")?;
-                if suite.declared_tests != suite.tests
+                if suite.declared_tests.is_some_and(|n| n != suite.tests)
                     || suite.declared_failures.is_some_and(|n| n != suite.failures)
                     || suite.declared_errors.is_some_and(|n| n != suite.errors)
                     || suite.declared_skipped.is_some_and(|n| n != suite.skipped)

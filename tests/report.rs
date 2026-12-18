@@ -167,6 +167,43 @@ fn junit_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+const JUNIT_NESTED: &str = r#"<testsuites tests="3" failures="0" skipped="1"><testsuite name="f" tests="3" failures="0" skipped="1"><testcase name="a"/><testsuite name="g" tests="2" failures="0" skipped="1"><testcase name="b"/><testcase name="c"><skipped/></testcase></testsuite></testsuite></testsuites>"#;
+
+#[test]
+fn junit_totals_on_every_level_count_the_cases_below_them() -> Result<(), Box<dyn Error>> {
+    let result = outcome("junit-nested", &junit(&[]), Some(0), Some(JUNIT_NESTED))?;
+    assert_eq!(result, Outcome::Pass);
+
+    let declared_failure = r#"<testsuites tests="2" failures="1"><testsuite tests="1"><testcase file="a.test.ts" name="ok"/></testsuite></testsuites>"#;
+    invalid_with_exit_zero("junit-root-totals", &junit(&[]), Some(declared_failure))?;
+    let root_tests = JUNIT_NESTED.replace(r#"<testsuites tests="3""#, r#"<testsuites tests="4""#);
+    invalid_with_exit_zero("junit-root-tests", &junit(&[]), Some(root_tests.as_str()))?;
+    let root_skipped = JUNIT_NESTED.replace(
+        r#"<testsuites tests="3" failures="0" skipped="1""#,
+        r#"<testsuites tests="3" failures="0" skipped="0""#,
+    );
+    invalid_with_exit_zero(
+        "junit-root-skipped",
+        &junit(&[]),
+        Some(root_skipped.as_str()),
+    )?;
+    let outer_direct_only = JUNIT_NESTED.replace(
+        r#"<testsuite name="f" tests="3""#,
+        r#"<testsuite name="f" tests="1""#,
+    );
+    invalid_with_exit_zero(
+        "junit-outer-direct",
+        &junit(&[]),
+        Some(outer_direct_only.as_str()),
+    )?;
+    let inner_wrong = JUNIT_NESTED.replace(
+        r#"<testsuite name="g" tests="2""#,
+        r#"<testsuite name="g" tests="3""#,
+    );
+    invalid_with_exit_zero("junit-inner-wrong", &junit(&[]), Some(inner_wrong.as_str()))?;
+    Ok(())
+}
+
 #[test]
 fn junit_report_with_no_test_case_is_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
     invalid_with_exit_zero(
