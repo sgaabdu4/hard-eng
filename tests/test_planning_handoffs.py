@@ -812,7 +812,11 @@ def test_a_bracket_and_colon_in_the_free_text_is_not_a_marker(
 ) -> None:
     path = tmp_path / "PLAN.md"
     line = "- No clutter: Pass — 7 kept, 3 removed (counted on the 375 px image): the history note moved behind a tap"
-    path.write_text(visual_plan.replace("- No clutter: Pass — 4 kept, 4 removed", line))
+    path.write_text(
+        visual_plan.replace(
+            "- No clutter: Pass — 4 kept, 4 removed (helper lines)", line
+        )
+    )
     assert line in path.read_text()
     assert validate_plan(path) == "Complete"
 
@@ -823,7 +827,9 @@ def test_a_failed_rule_with_its_marker_is_judged_as_failed(
     path = tmp_path / "PLAN.md"
     marked = "- No clutter (count: kept, removed): Fail — a helper sentence"
     path.write_text(
-        visual_plan.replace("- No clutter: Pass — 4 kept, 4 removed", marked)
+        visual_plan.replace(
+            "- No clutter: Pass — 4 kept, 4 removed (helper lines)", marked
+        )
     )
     with pytest.raises(ValueError, match="UX Rules: No clutter is Fail"):
         validate_plan(path)

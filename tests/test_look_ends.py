@@ -161,7 +161,9 @@ def menu_plan(project: Path, approval: str) -> None:
     branch_off(project)
     menu = project / "features/menu/PLAN.md"
     menu.parent.mkdir(parents=True)
-    menu.write_text(full_plan("Drop the menu.", f"Decision: `site menu` goes — {approval}"))
+    menu.write_text(
+        full_plan("Drop the menu.", f"Decision: `site menu` goes — {approval}")
+    )
 
 
 def test_one_yes_on_two_plans_of_the_branch_answers_nothing(
