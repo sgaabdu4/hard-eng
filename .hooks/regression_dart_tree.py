@@ -260,14 +260,22 @@ def _build(
 def prepare_generated(
     root: Path, tree: Path, pkg: str, timeout: float, copy: Copy, copies: list[str]
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied parts when Dart sources differ."""
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied files when Dart sources differ."""
     from ship_actions import _same_bytes
 
     own = PurePosixPath(pkg)
     listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
     present = [rel for rel in listed if not _nested(tree, own, rel)]
     needs, uses = _links(tree, present)
-    l10n, make, loose = _ignored_outputs(root, tree, own, needs, set(present), copy)
+    copied: list[str] = []
+
+    def copy_l10n(rel: str) -> None:
+        copy(rel)
+        copied.append(rel)
+
+    l10n, make, loose = _ignored_outputs(
+        root, tree, own, needs, set(present), copy_l10n
+    )
     parts: list[str] = []
     equal: dict[str, bool] = {}
     unheld = {rel for rel in needs if not (root / rel).exists()}
@@ -287,8 +295,9 @@ def prepare_generated(
             return problem
     for rel in parts:
         copy(rel)
-    if parts and not all(_same_bytes(root / rel, tree / rel) for rel in present):
-        copies.extend(parts)
+    copied.extend(parts)
+    if copied and not all(_same_bytes(root / rel, tree / rel) for rel in present):
+        copies.extend(copied)
     return None
 
 
