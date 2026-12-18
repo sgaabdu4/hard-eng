@@ -1,6 +1,8 @@
 """The reviewer's answer: the rule line forms it may write, and the Fail lines that cannot stand."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import look_answer
@@ -154,6 +156,18 @@ def test_no_clutter_fail_whose_fix_removes_a_helper_line_stands(
     )
     record = look_with_line(tmp_path, project, line, "findings")
     assert record["outcome"] == "findings"
+
+
+def test_loading_the_look_records_leaves_the_no_clutter_reader_unloaded() -> None:
+    hooks = Path(look_answer.__file__).parent
+    code = (
+        f"import sys\nsys.path.insert(0, {str(hooks)!r})\nimport look_records\n"
+        "print('no_clutter' in sys.modules)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert done.stdout.strip() == "False"
 
 
 def look_with_line(
