@@ -1,9 +1,11 @@
 use crate::check;
 use crate::tools::{self, Https};
+use crate::verify;
+use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -14,13 +16,8 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => match parse_check(rest) {
-            Some(parsed) => run_check(parsed),
-            None => {
-                eprintln!("{USAGE}");
-                ExitCode::from(2)
-            }
-        },
+        ["check", rest @ ..] => run_job_command(rest, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, verify::run),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -67,13 +64,13 @@ fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
     Ok(())
 }
 
-struct CheckArgs {
+struct JobArgs {
     root: PathBuf,
     base: String,
     records: Option<PathBuf>,
 }
 
-fn parse_check(words: &[&str]) -> Option<CheckArgs> {
+fn parse_job_args(words: &[&str]) -> Option<JobArgs> {
     let mut root = None;
     let mut base = None;
     let mut records = None;
@@ -90,17 +87,22 @@ fn parse_check(words: &[&str]) -> Option<CheckArgs> {
             return None;
         }
     }
-    Some(CheckArgs {
+    Some(JobArgs {
         root: PathBuf::from(root.unwrap_or_else(|| ".".into())),
         base: base?,
         records: records.map(PathBuf::from),
     })
 }
 
-fn run_check(args: CheckArgs) -> ExitCode {
-    match prepare_check(args)
-        .and_then(|options| check::run(&options).map_err(|error| error.to_string()))
-    {
+fn run_job_command(
+    words: &[&str],
+    run: fn(&work::Options) -> Result<work::Summary, work::CheckError>,
+) -> ExitCode {
+    let Some(args) = parse_job_args(words) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match prepare_job(args).and_then(|options| run(&options).map_err(|error| error.to_string())) {
         Ok(summary) => {
             for line in &summary.lines {
                 if summary.passed {
@@ -122,14 +124,14 @@ fn run_check(args: CheckArgs) -> ExitCode {
     }
 }
 
-fn prepare_check(args: CheckArgs) -> Result<check::Options, String> {
+fn prepare_job(args: JobArgs) -> Result<work::Options, String> {
     let lock = tools::embedded_lock().map_err(|error| error.to_string())?;
     let data = tools::data_dir_from_env().map_err(|error| error.to_string())?;
     let platform = current_platform().map_err(|error| error.to_string())?;
     let bun = tools::binary_path(&lock, "bun", platform, &data).map_err(|error| {
         format!("{error} Then run bun install --frozen-lockfile in the project.")
     })?;
-    Ok(check::Options {
+    Ok(work::Options {
         root: args.root,
         base: args.base,
         records: args.records.unwrap_or_else(|| data.join("records")),

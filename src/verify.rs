@@ -1,0 +1,203 @@
+use crate::git::{self, TreeHasher};
+use crate::jobs;
+use crate::report::{self, Format, Outcome};
+use crate::work::{
+    self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
+};
+pub use crate::work::{CheckError, Options, Summary};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const JUNIT: &str = "js-test.junit.xml";
+const COVERAGE: &str = "js-test.coverage";
+const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
+
+struct Ran {
+    code: Option<i32>,
+    junit: PathBuf,
+}
+
+pub fn is_test_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    BUN_TEST_EXTENSIONS.contains(&extension)
+        && ["test", "spec"]
+            .iter()
+            .any(|kind| stem.ends_with(&format!(".{kind}")) || stem.ends_with(&format!("_{kind}")))
+}
+
+pub fn run(options: &Options) -> Result<Summary, CheckError> {
+    let loaded = work::load(&options.root, &options.base)?;
+    if loaded.changes.is_empty() {
+        return Ok(Summary {
+            passed: true,
+            lines: vec!["hard-eng verify: pass, no file changed".into()],
+        });
+    }
+    if !loaded.root.join("node_modules").is_dir() {
+        return Err(CheckError(format!(
+            "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
+            loaded.root.display()
+        )));
+    }
+    let hasher = TreeHasher::new(&loaded.root);
+    let tree = hasher.hash()?;
+    let dir = options.records.join(&tree);
+    fs::create_dir_all(&dir).map_err(io)?;
+
+    let mut tests = BTreeSet::new();
+    for package in loaded.pick.packages() {
+        for file in git::tree_files(&loaded.root, package)? {
+            if is_test_file(&file) && !has_modules_folder(&file) {
+                tests.insert(file);
+            }
+        }
+    }
+    let ran = if tests.is_empty() {
+        None
+    } else {
+        Some(run_tests(options, &loaded, &dir, &tests)?)
+    };
+
+    let job = test_job(&loaded, &dir, &tests, ran.as_ref())?;
+    if hasher.hash()? != tree {
+        return Ok(Summary {
+            passed: false,
+            lines: vec![
+                format!(
+                    "{}: a file changed during the run, so no record was written",
+                    job.name
+                ),
+                "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+            ],
+        });
+    }
+    let stamp = Stamp {
+        dir: &dir,
+        tree: &tree,
+        base: &loaded.base,
+        changes: &loaded.changes,
+    };
+    write_record(&stamp, &job)?;
+    if job.skipped || job.outcome == Outcome::Pass {
+        return Ok(Summary {
+            passed: true,
+            lines: vec![format!(
+                "hard-eng verify: pass (1 job, {} test files, {} packages). Records: {}",
+                tests.len(),
+                loaded.pick.packages().len(),
+                dir.display()
+            )],
+        });
+    }
+    let mut lines = describe(&job);
+    lines.push(format!(
+        "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
+        dir.display()
+    ));
+    Ok(Summary {
+        passed: false,
+        lines,
+    })
+}
+
+fn remove_stale(result: std::io::Result<()>) -> Result<(), CheckError> {
+    match result {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
+        _ => Ok(()),
+    }
+}
+
+fn flag(name: &str, path: &Path) -> String {
+    format!("{name}{}", path.display())
+}
+
+fn run_tests(
+    options: &Options,
+    loaded: &work::Loaded,
+    dir: &Path,
+    tests: &BTreeSet<String>,
+) -> Result<Ran, CheckError> {
+    let junit = dir.join(JUNIT);
+    let coverage = dir.join(COVERAGE);
+    remove_stale(fs::remove_file(&junit))?;
+    remove_stale(fs::remove_dir_all(&coverage))?;
+    let mut command = work::bun_command(&options.bun, &loaded.root);
+    command
+        .args(["test", "--no-install", "--reporter=junit"])
+        .arg(flag("--reporter-outfile=", &junit))
+        .args(["--coverage", "--coverage-reporter=lcov"])
+        .arg(flag("--coverage-dir=", &coverage));
+    for package in loaded.pick.packages() {
+        if tests
+            .iter()
+            .any(|file| file.starts_with(&format!("{package}/")))
+        {
+            command.arg(format!("./{package}/"));
+        }
+    }
+    let output = command.output().map_err(|error| {
+        CheckError(format!(
+            "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
+        ))
+    })?;
+    let mut log = output.stdout;
+    log.extend_from_slice(&output.stderr);
+    fs::write(dir.join("js-test.output.txt"), log).map_err(io)?;
+    Ok(Ran {
+        code: output.status.code(),
+        junit,
+    })
+}
+
+fn test_job(
+    loaded: &work::Loaded,
+    dir: &Path,
+    tests: &BTreeSet<String>,
+    ran: Option<&Ran>,
+) -> Result<Job, CheckError> {
+    let mut files: Vec<String> = tests.iter().cloned().collect();
+    files.extend(
+        loaded
+            .changes
+            .iter()
+            .filter(|change| !change.deleted)
+            .map(|change| change.path.clone()),
+    );
+    files.sort();
+    files.dedup();
+    let inputs = identity(&loaded.root, jobs::TEST, &[], &files);
+    let Some(ran) = ran else {
+        let evidence = dir.join("js-test.txt");
+        fs::write(&evidence, "no test file in a picked package\n").map_err(io)?;
+        return Ok(Job {
+            name: jobs::TEST,
+            outcome: Outcome::Pass,
+            skipped: true,
+            evidence,
+            inputs,
+        });
+    };
+    let mut outcome = report::read(&Format::Junit { needed: Vec::new() }, ran.code, &ran.junit);
+    if !matches!(outcome, Outcome::Findings { .. })
+        && let Ok(seen) = report::junit_ran_files(&ran.junit)
+    {
+        let missing: Vec<&str> = tests.difference(&seen).map(String::as_str).collect();
+        if !missing.is_empty() {
+            outcome = Outcome::Invalid(format!(
+                "no test ran in these files: {}",
+                missing.join(", ")
+            ));
+        }
+    }
+    Ok(Job {
+        name: jobs::TEST,
+        outcome,
+        skipped: false,
+        evidence: ran.junit.clone(),
+        inputs,
+    })
+}

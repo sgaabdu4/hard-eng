@@ -1,171 +1,20 @@
 mod scratch;
+mod ws;
 
-use hard_eng::record::{Evidence, Kind, Outcome, Record, Writer};
+use hard_eng::record::{Evidence, Kind, Outcome, Writer};
 use scratch::scratch;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
+use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const JOBS: [&str; 4] = ["js-format", "js-lint", "switch-offs-added", "js-types"];
-const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace";
-
-fn hard_eng(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(args)
-        .current_dir(dir)
-        .output()?)
-}
-
-fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()?;
-    if !out.status.success() {
-        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)).into());
-    }
-    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
-}
-
-fn require_tools() -> Result<(), Box<dyn Error>> {
-    let bun = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
-    if !bun.status.success() {
-        return Err(format!("bun is not installed: {SETUP}").into());
-    }
-    for tool in ["oxfmt", "oxlint", "tsc"] {
-        if !Path::new(FIXTURE)
-            .join("node_modules/.bin")
-            .join(tool)
-            .exists()
-        {
-            return Err(format!("{tool} is not installed in the fixture: {SETUP}").into());
-        }
-    }
-    Ok(())
-}
-
-fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn Error>> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let target = to.join(&name);
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
-        } else if kind.is_dir() {
-            if name == ".bun" {
-                std::os::unix::fs::symlink(entry.path(), &target)?;
-            } else if name == "node_modules" && !with_modules {
-                continue;
-            } else {
-                copy_tree(&entry.path(), &target, with_modules)?;
-            }
-        } else {
-            fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-struct Repo {
-    root: PathBuf,
-    records: PathBuf,
-    base: String,
-}
-
-fn repo(name: &str, with_modules: bool) -> Result<Repo, Box<dyn Error>> {
-    let top = scratch(name)?;
-    let root = top.join("ws");
-    copy_tree(Path::new(FIXTURE), &root, with_modules)?;
-    git(&root, &["init", "-q"])?;
-    git(&root, &["add", "-A"])?;
-    git(&root, &["commit", "-q", "-m", "base"])?;
-    let base = git(&root, &["rev-parse", "HEAD"])?;
-    Ok(Repo {
-        root,
-        records: top.join("records"),
-        base,
-    })
-}
-
-fn ready(name: &str) -> Result<Repo, Box<dyn Error>> {
-    require_tools()?;
-    repo(name, true)
-}
-
-impl Repo {
-    fn edit(
-        &self,
-        relative: &str,
-        change: impl FnOnce(String) -> String,
-    ) -> Result<(), Box<dyn Error>> {
-        let path = self.root.join(relative);
-        let text = fs::read_to_string(&path)?;
-        fs::write(path, change(text))?;
-        Ok(())
-    }
-
-    fn append(&self, relative: &str, extra: &str) -> Result<(), Box<dyn Error>> {
-        let extra = extra.to_owned();
-        self.edit(relative, move |text| text + &extra)
-    }
-
-    fn check(&self) -> Result<Output, Box<dyn Error>> {
-        hard_eng(
-            &self.root,
-            &[
-                "check",
-                "--base",
-                &self.base,
-                "--records",
-                &self.records.to_string_lossy(),
-            ],
-        )
-    }
-
-    fn records(&self) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
-        let mut found = BTreeMap::new();
-        for tree in fs::read_dir(&self.records)? {
-            for file in fs::read_dir(tree?.path())? {
-                let path = file?.path();
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("")
-                    .to_owned();
-                let is_record = JOBS.iter().any(|job| name == format!("{job}.json"));
-                if is_record {
-                    found.insert(
-                        name.trim_end_matches(".json").to_owned(),
-                        Record::from_json(&fs::read_to_string(&path)?)?,
-                    );
-                }
-            }
-        }
-        Ok(found)
-    }
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
 
 fn results(repo: &Repo) -> Result<BTreeMap<String, Outcome>, Box<dyn Error>> {
     Ok(repo
-        .records()?
+        .records(&JOBS)?
         .into_iter()
         .map(|(job, record)| (job, record.result))
         .collect())
@@ -219,7 +68,7 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
     }
     let index_before = fs::read(repo.root.join(".git/index"))?;
 
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert!(
         out.status.success(),
         "{}{}",
@@ -235,7 +84,7 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "change"])?;
     let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
-    let records = repo.records()?;
+    let records = repo.records(&JOBS)?;
     let written: Vec<&str> = records.keys().map(String::as_str).collect();
     let mut wanted: Vec<&str> = expected.jobs.iter().map(String::as_str).collect();
     wanted.sort_unstable();
@@ -262,11 +111,11 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
 fn the_same_content_gives_the_same_records() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-same")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    assert!(repo.check()?.status.success());
-    let first = repo.records()?;
+    assert!(repo.run("check")?.status.success());
+    let first = repo.records(&JOBS)?;
     fs::remove_dir_all(&repo.records)?;
-    assert!(repo.check()?.status.success());
-    assert_eq!(repo.records()?, first);
+    assert!(repo.run("check")?.status.success());
+    assert_eq!(repo.records(&JOBS)?, first);
     Ok(())
 }
 
@@ -277,7 +126,7 @@ fn a_format_fault_is_refused_by_the_format_job() -> Result<(), Box<dyn Error>> {
         "packages/shared/src/money.ts",
         "\nexport const   untidy  =  {a:1}\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -328,7 +177,7 @@ fn a_lint_fault_is_refused_by_the_lint_job_at_its_line() -> Result<(), Box<dyn E
         "packages/shared/src/list.ts",
         "\nvar counter = 1;\nexport { counter };\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     let expected = format!("packages/shared/src/list.ts:{} eslint(no-var)", before + 2);
@@ -346,7 +195,7 @@ fn an_inline_disable_comment_is_refused_by_the_switch_off_rule() -> Result<(), B
         "packages/shared/src/list.ts",
         "\n// oxlint-disable-next-line no-var\nvar counter = 1;\nexport { counter };\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     let expected = format!("packages/shared/src/list.ts:{} switch-off", before + 2);
@@ -360,7 +209,7 @@ fn a_type_error_in_a_dependent_package_is_refused_by_the_types_job() -> Result<(
     repo.edit("packages/shared/src/index.ts", |text| {
         text.replace("slugify, titleCase", "slugify as toSlug, titleCase")
     })?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -381,7 +230,7 @@ fn a_source_file_left_out_of_the_compile_is_refused() -> Result<(), Box<dyn Erro
     repo.edit("packages/shared/tsconfig.json", |text| {
         text.replace("\"src\"", "\"src/index.ts\"")
     })?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -407,7 +256,7 @@ fn a_no_check_setting_is_refused_even_when_the_code_has_a_type_error() -> Result
         "packages/shared/src/money.ts",
         "\nexport const wrong: number = \"text\";\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -427,7 +276,7 @@ fn a_strict_check_that_is_off_is_refused() -> Result<(), Box<dyn Error>> {
             "\"compilerOptions\": { \"noImplicitAny\": false }, \"include\"",
         )
     })?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -449,12 +298,12 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
          appendFileSync(\"packages/shared/src/clock.ts\", \"\\nexport const late = 1;\\n\");\n\
          console.log(\"Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\");\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(errors.contains("a file changed during the run"), "{errors}");
     assert!(repo.records.exists());
-    assert!(repo.records()?.is_empty());
+    assert!(repo.records(&JOBS)?.is_empty());
     Ok(())
 }
 
@@ -462,7 +311,7 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
 fn a_missing_tool_is_refused_with_the_commands_to_run() -> Result<(), Box<dyn Error>> {
     let repo = repo("check-no-tools", false)?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(errors.contains("hard-eng tools install"), "{errors}");
@@ -473,7 +322,7 @@ fn a_missing_tool_is_refused_with_the_commands_to_run() -> Result<(), Box<dyn Er
 #[test]
 fn a_change_with_no_file_passes_and_runs_nothing() -> Result<(), Box<dyn Error>> {
     let repo = repo("check-nothing", false)?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert!(out.status.success());
     assert!(text(&out.stdout).contains("no file changed"));
     assert!(!repo.records.exists());
@@ -528,7 +377,7 @@ fn project_files_cannot_weaken_the_format_or_lint_jobs() -> Result<(), Box<dyn E
         "packages/shared/src/list.ts",
         "\nvar counter = 1;\nexport { counter };\nexport const   untidy  =  {a:1}\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -550,7 +399,7 @@ fn an_editor_config_does_not_change_what_clean_formatting_is() -> Result<(), Box
         "root = true\n[*]\nindent_style = tab\nmax_line_length = 40\nend_of_line = crlf\n",
     )?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert!(
         out.status.success(),
         "{}{}",
@@ -571,7 +420,7 @@ fn a_config_with_no_strict_setting_is_judged_by_what_the_compiler_does()
         "packages/app-two/src/words.ts",
         "\nexport function identity(value) {\n  return value;\n}\n",
     )?;
-    let out = repo.check()?;
+    let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(

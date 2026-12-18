@@ -150,7 +150,42 @@ fn sarif_location(result: &Value) -> Option<Location> {
     Some(Location { file, line, rule })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LcovFile {
+    pub file: String,
+    pub lines: Vec<(u32, u64)>,
+}
+
+pub fn lcov_files(path: &Path) -> Result<Vec<LcovFile>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
+    if text.trim().is_empty() {
+        return Err("the report is empty".into());
+    }
+    read_lcov(&text)
+}
+
 fn parse_lcov(text: &str) -> Result<Parsed, String> {
+    let mut parsed = Parsed {
+        count: 0,
+        locations: Vec::new(),
+    };
+    for record in read_lcov(text)? {
+        for (number, hits) in &record.lines {
+            if *hits == 0 {
+                parsed.count += 1;
+                parsed.locations.push(Location {
+                    file: record.file.clone(),
+                    line: Some(*number),
+                    rule: None,
+                });
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+fn read_lcov(text: &str) -> Result<Vec<LcovFile>, String> {
     const KNOWN: [&str; 10] = [
         "TN:", "FN:", "FNDA:", "FNF:", "FNH:", "BRDA:", "BRF:", "BRH:", "VER:", "FNL:",
     ];
@@ -160,12 +195,8 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
         found: Option<usize>,
         hit: Option<usize>,
     }
-    let mut parsed = Parsed {
-        count: 0,
-        locations: Vec::new(),
-    };
+    let mut files: Vec<LcovFile> = Vec::new();
     let mut open: Option<Record> = None;
-    let mut records = 0;
     for line in text
         .lines()
         .map(str::trim_end)
@@ -183,17 +214,10 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
             if record.hit.is_some_and(|hit| hit != covered) {
                 return Err(format!("{}: LH does not match the DA lines", record.file));
             }
-            for (number, hits) in &record.lines {
-                if *hits == 0 {
-                    parsed.count += 1;
-                    parsed.locations.push(Location {
-                        file: record.file.clone(),
-                        line: Some(*number),
-                        rule: None,
-                    });
-                }
-            }
-            records += 1;
+            files.push(LcovFile {
+                file: record.file,
+                lines: record.lines,
+            });
         } else if let Some(file) = line.strip_prefix("SF:") {
             if open.is_some() {
                 return Err("a record starts before the last one has end_of_record".into());
@@ -221,10 +245,10 @@ fn parse_lcov(text: &str) -> Result<Parsed, String> {
     if open.is_some() {
         return Err("the last record has no end_of_record".into());
     }
-    if records == 0 {
+    if files.is_empty() {
         return Err("the report holds no record".into());
     }
-    Ok(parsed)
+    Ok(files)
 }
 
 fn lcov_line(rest: &str) -> Result<(u32, u64), String> {
@@ -584,7 +608,17 @@ impl JunitState {
     }
 }
 
-fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
+pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
+    Ok(read_junit(&text)?
+        .into_iter()
+        .filter(|case| !case.skipped)
+        .filter_map(|case| case.file)
+        .collect())
+}
+
+fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     let mut reader = Reader::from_str(text);
     let mut state = JunitState {
         open: Vec::new(),
@@ -617,9 +651,13 @@ fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
     if state.cases.is_empty() {
         return Err("the report holds no test case".into());
     }
+    Ok(state.cases)
+}
+
+fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
+    let cases = read_junit(text)?;
     for name in needed {
-        let mut matching = state
-            .cases
+        let mut matching = cases
             .iter()
             .filter(|case| {
                 case.name == *name || format!("{}.{}", case.classname, case.name) == *name
@@ -636,11 +674,7 @@ fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
         count: 0,
         locations: Vec::new(),
     };
-    for case in state
-        .cases
-        .iter()
-        .filter(|case| case.failed || case.errored)
-    {
+    for case in cases.iter().filter(|case| case.failed || case.errored) {
         parsed.count += 1;
         if let Some(file) = &case.file {
             parsed.locations.push(Location {

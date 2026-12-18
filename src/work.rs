@@ -1,0 +1,215 @@
+use crate::git::{self, Change};
+use crate::graph::{self, Pick};
+use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
+use crate::report::Outcome;
+use crate::tools::sha256_hex;
+use std::ffi::OsString;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
+const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckError(pub String);
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}", self.0)
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+impl From<git::GitError> for CheckError {
+    fn from(error: git::GitError) -> Self {
+        CheckError(error.0)
+    }
+}
+
+pub fn io(error: std::io::Error) -> CheckError {
+    CheckError(format!("a file operation failed: {error}"))
+}
+
+pub struct Options {
+    pub root: PathBuf,
+    pub base: String,
+    pub records: PathBuf,
+    pub bun: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub passed: bool,
+    pub lines: Vec<String>,
+}
+
+pub struct Loaded {
+    pub root: PathBuf,
+    pub base: String,
+    pub changes: Vec<Change>,
+    pub pick: Pick,
+}
+
+pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
+    let root = root.canonicalize().map_err(io)?;
+    let base = git::resolve(&root, base)?;
+    let changes = git::changes(&root, &base)?;
+    let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
+    let pick = pick_packages(&root, &base, &paths)?;
+    Ok(Loaded {
+        root,
+        base,
+        changes,
+        pick,
+    })
+}
+
+pub fn has_modules_folder(path: &str) -> bool {
+    path.split('/').any(|part| part == "node_modules")
+}
+
+struct TempFolder(PathBuf);
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn pick_packages(root: &Path, base: &str, paths: &[String]) -> Result<Pick, CheckError> {
+    let folder = TempFolder(std::env::temp_dir().join(format!(
+        "hard-eng-base-{}-{}",
+        std::process::id(),
+        unique()
+    )));
+    fs::create_dir_all(&folder.0).map_err(io)?;
+    git::write_base_manifests(root, base, &folder.0)?;
+    Ok(graph::pick(&folder.0, root, &[], paths))
+}
+
+pub fn unique() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos())
+}
+
+pub fn bun_command(bun: &Path, root: &Path) -> Command {
+    let mut command = Command::new(bun);
+    command.current_dir(root).env_clear();
+    for name in KEPT_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("DO_NOT_TRACK", "1")
+        .env("BUN_ENABLE_CRASH_REPORTING", "0")
+        .env("NO_COLOR", "1");
+    command
+}
+
+pub fn os(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+pub fn identity(root: &Path, job: &str, parts: &[String], files: &[String]) -> String {
+    let mut text = format!(
+        "hard-eng-check 1\njob {job}\nprogram {}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    for part in parts {
+        text.push_str(&format!("part {}\n", sha256_hex(part.as_bytes())));
+    }
+    for file in files {
+        let digest = fs::read(root.join(file))
+            .map_or_else(|_| "missing".to_owned(), |bytes| sha256_hex(&bytes));
+        text.push_str(&format!("file {file} {digest}\n"));
+    }
+    sha256_hex(text.as_bytes())
+}
+
+pub struct Job {
+    pub name: &'static str,
+    pub outcome: Outcome,
+    pub skipped: bool,
+    pub evidence: PathBuf,
+    pub inputs: String,
+}
+
+pub struct Stamp<'a> {
+    pub dir: &'a Path,
+    pub tree: &'a str,
+    pub base: &'a str,
+    pub changes: &'a [Change],
+}
+
+pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
+    let result = match (&job.outcome, job.skipped) {
+        (_, true) => Verdict::Skipped,
+        (Outcome::Pass, false) => Verdict::Success,
+        _ => Verdict::Failure,
+    };
+    let mut paths: Vec<String> = stamp
+        .changes
+        .iter()
+        .map(|change| change.path.clone())
+        .collect();
+    paths.sort();
+    let record = Record {
+        kind: Kind::CheckJob {
+            job: job.name.to_owned(),
+        },
+        writer: Writer::DeveloperMachine {},
+        subject: Subject {
+            tree: stamp.tree.to_owned(),
+            base: stamp.base.to_owned(),
+            paths,
+        },
+        inputs: job.inputs.clone(),
+        result,
+        evidence: Evidence::ToolReport {
+            path: job.evidence.display().to_string(),
+        },
+    };
+    let text = record
+        .to_json()
+        .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
+    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)
+}
+
+pub fn describe(job: &Job) -> Vec<String> {
+    match &job.outcome {
+        Outcome::Pass => Vec::new(),
+        Outcome::Invalid(reason) => vec![format!(
+            "{}: the result cannot be trusted: {reason}",
+            job.name
+        )],
+        Outcome::Findings { count, locations } => {
+            let mut lines: Vec<String> = locations
+                .iter()
+                .map(|place| {
+                    let at = match place.line {
+                        Some(line) => format!("{}:{line}", place.file),
+                        None => place.file.clone(),
+                    };
+                    match &place.rule {
+                        Some(rule) => format!("{at} {rule} ({})", job.name),
+                        None => format!("{at} ({})", job.name),
+                    }
+                })
+                .collect();
+            if *count > locations.len() {
+                lines.push(format!(
+                    "{}: {} more findings with no place, see {}",
+                    job.name,
+                    count - locations.len(),
+                    job.evidence.display()
+                ));
+            }
+            lines
+        }
+    }
+}

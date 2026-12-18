@@ -1,14 +1,16 @@
 use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
-use crate::graph::{self, Pick};
-use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
+use crate::graph::Pick;
+use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
-use crate::tools::sha256_hex;
 use crate::tsc;
+use crate::work::{
+    self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, os, unique,
+    write_record,
+};
+pub use crate::work::{CheckError, Options, Summary};
 use std::ffi::OsString;
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const SWITCH_OFFS: [&str; 10] = [
     "eslint-disable",
@@ -42,43 +44,6 @@ const OXFMT_SETTINGS: &str = r#"{
 }
 "#;
 
-const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
-const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckError(pub String);
-
-impl fmt::Display for CheckError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{}", self.0)
-    }
-}
-
-impl std::error::Error for CheckError {}
-
-impl From<git::GitError> for CheckError {
-    fn from(error: git::GitError) -> Self {
-        CheckError(error.0)
-    }
-}
-
-fn io(error: std::io::Error) -> CheckError {
-    CheckError(format!("a file operation failed: {error}"))
-}
-
-pub struct Options {
-    pub root: PathBuf,
-    pub base: String,
-    pub records: PathBuf,
-    pub bun: PathBuf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Summary {
-    pub passed: bool,
-    pub lines: Vec<String>,
-}
-
 struct Context<'a> {
     root: PathBuf,
     base: String,
@@ -90,23 +55,18 @@ struct Context<'a> {
     pick: Pick,
 }
 
-struct Job {
-    name: &'static str,
-    outcome: Outcome,
-    skipped: bool,
-    evidence: PathBuf,
-    inputs: String,
-}
-
 struct Exec {
     code: Option<i32>,
     stdout: Vec<u8>,
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
-    let root = options.root.canonicalize().map_err(io)?;
-    let base = git::resolve(&root, &options.base)?;
-    let changes = git::changes(&root, &base)?;
+    let work::Loaded {
+        root,
+        base,
+        changes,
+        pick,
+    } = work::load(&options.root, &options.base)?;
     if changes.is_empty() {
         return Ok(Summary {
             passed: true,
@@ -121,8 +81,6 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         })
         .map(|change| change.path.clone())
         .collect();
-    let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let pick = pick_packages(&root, &base, &paths)?;
 
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -155,7 +113,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
                 lines,
             });
         }
-        write_record(&context, &job)?;
+        write_record(&context.stamp(), &job)?;
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
@@ -178,8 +136,15 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     Ok(Summary { passed, lines })
 }
 
-fn has_modules_folder(path: &str) -> bool {
-    path.split('/').any(|part| part == "node_modules")
+impl Context<'_> {
+    fn stamp(&self) -> Stamp<'_> {
+        Stamp {
+            dir: &self.dir,
+            tree: &self.tree,
+            base: &self.base,
+            changes: &self.changes,
+        }
+    }
 }
 
 fn preflight(root: &Path) -> Result<(), CheckError> {
@@ -194,44 +159,12 @@ fn preflight(root: &Path) -> Result<(), CheckError> {
     Ok(())
 }
 
-struct TempFolder(PathBuf);
-
-impl Drop for TempFolder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn pick_packages(root: &Path, base: &str, paths: &[String]) -> Result<Pick, CheckError> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let folder = TempFolder(
-        std::env::temp_dir().join(format!("hard-eng-base-{}-{nanos}", std::process::id())),
-    );
-    fs::create_dir_all(&folder.0).map_err(io)?;
-    git::write_base_manifests(root, base, &folder.0)?;
-    Ok(graph::pick(&folder.0, root, &[], paths))
-}
-
 fn exec(context: &Context<'_>, tool: &str, args: &[OsString]) -> Result<Exec, CheckError> {
     let script = context.root.join("node_modules/.bin").join(tool);
-    let mut command = Command::new(context.bun);
-    command
+    let output = work::bun_command(context.bun, &context.root)
         .arg("--no-install")
         .arg(&script)
         .args(args)
-        .current_dir(&context.root)
-        .env_clear();
-    for name in KEPT_ENV {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    let output = command
-        .env("DO_NOT_TRACK", "1")
-        .env("BUN_ENABLE_CRASH_REPORTING", "0")
-        .env("NO_COLOR", "1")
         .output()
         .map_err(|error| {
             CheckError(format!(
@@ -246,16 +179,6 @@ fn exec(context: &Context<'_>, tool: &str, args: &[OsString]) -> Result<Exec, Ch
         code: output.status.code(),
         stdout: output.stdout,
     })
-}
-
-fn unique() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos())
-}
-
-fn os(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
 }
 
 fn file_args(files: &[String]) -> Vec<OsString> {
@@ -274,22 +197,6 @@ fn tool_version(root: &Path, package: &str) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-fn identity(context: &Context<'_>, job: &str, parts: &[String], files: &[String]) -> String {
-    let mut text = format!(
-        "hard-eng-check 1\njob {job}\nprogram {}\n",
-        env!("CARGO_PKG_VERSION")
-    );
-    for part in parts {
-        text.push_str(&format!("part {}\n", sha256_hex(part.as_bytes())));
-    }
-    for file in files {
-        let digest = fs::read(context.root.join(file))
-            .map_or_else(|_| "missing".to_owned(), |bytes| sha256_hex(&bytes));
-        text.push_str(&format!("file {file} {digest}\n"));
-    }
-    sha256_hex(text.as_bytes())
-}
-
 fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, CheckError> {
     let evidence = context.dir.join(format!("{name}.txt"));
     fs::write(&evidence, format!("{why}\n")).map_err(io)?;
@@ -298,12 +205,12 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
         outcome: Outcome::Pass,
         skipped: true,
         evidence,
-        inputs: identity(context, name, &[why.to_owned()], &[]),
+        inputs: identity(&context.root, name, &[why.to_owned()], &[]),
     })
 }
 
 fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
-    const NAME: &str = "js-format";
+    const NAME: &str = jobs::FORMAT;
     if context.lintable.is_empty() {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
@@ -325,7 +232,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
         outcome: report::read(&Format::Oxfmt, run.code, &evidence),
         skipped: false,
         inputs: identity(
-            context,
+            &context.root,
             NAME,
             &[
                 OXFMT_SETTINGS.to_owned(),
@@ -338,7 +245,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
 }
 
 fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
-    const NAME: &str = "js-lint";
+    const NAME: &str = jobs::LINT;
     if context.lintable.is_empty() {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
@@ -361,7 +268,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
         outcome: report::read(&Format::Sarif, run.code, &evidence),
         skipped: false,
         inputs: identity(
-            context,
+            &context.root,
             NAME,
             &[
                 OXLINT_SETTINGS.to_owned(),
@@ -374,7 +281,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
 }
 
 fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
-    const NAME: &str = "switch-offs-added";
+    const NAME: &str = jobs::SWITCH_OFFS;
     let added: Vec<AddedLine> = git::added_lines(&context.root, &context.base, &context.changes)?
         .into_iter()
         .filter(|line| tsc::is_source(&line.path) && !has_modules_folder(&line.path))
@@ -415,7 +322,7 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
         name: NAME,
         outcome: report::read(&spec, Some(0), &evidence),
         skipped: false,
-        inputs: identity(context, NAME, &texts, &[]),
+        inputs: identity(&context.root, NAME, &texts, &[]),
         evidence,
     })
 }
@@ -445,7 +352,7 @@ fn refusal(file: String, why: String) -> Location {
 }
 
 fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
-    const NAME: &str = "js-types";
+    const NAME: &str = jobs::TYPES;
     let packages: Vec<String> = match &context.pick {
         Pick::Some { entries } => entries.keys().cloned().collect(),
         Pick::All { known, .. } => known.iter().cloned().collect(),
@@ -544,7 +451,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 locations: refusals,
             },
             skipped: false,
-            inputs: identity(context, NAME, &[version], &identity_files),
+            inputs: identity(&context.root, NAME, &[version], &identity_files),
             evidence,
         });
     }
@@ -585,75 +492,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         name: NAME,
         outcome: report::read(&Format::Tsc, code, &evidence),
         skipped: false,
-        inputs: identity(context, NAME, &[version], &inputs),
+        inputs: identity(&context.root, NAME, &[version], &inputs),
         evidence,
     })
-}
-
-fn write_record(context: &Context<'_>, job: &Job) -> Result<(), CheckError> {
-    let result = match (&job.outcome, job.skipped) {
-        (_, true) => Verdict::Skipped,
-        (Outcome::Pass, false) => Verdict::Success,
-        _ => Verdict::Failure,
-    };
-    let mut paths: Vec<String> = context
-        .changes
-        .iter()
-        .map(|change| change.path.clone())
-        .collect();
-    paths.sort();
-    let record = Record {
-        kind: Kind::CheckJob {
-            job: job.name.to_owned(),
-        },
-        writer: Writer::DeveloperMachine {},
-        subject: Subject {
-            tree: context.tree.clone(),
-            base: context.base.clone(),
-            paths,
-        },
-        inputs: job.inputs.clone(),
-        result,
-        evidence: Evidence::ToolReport {
-            path: job.evidence.display().to_string(),
-        },
-    };
-    let text = record
-        .to_json()
-        .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
-    fs::write(context.dir.join(format!("{}.json", job.name)), text).map_err(io)
-}
-
-fn describe(job: &Job) -> Vec<String> {
-    match &job.outcome {
-        Outcome::Pass => Vec::new(),
-        Outcome::Invalid(reason) => vec![format!(
-            "{}: the result cannot be trusted: {reason}",
-            job.name
-        )],
-        Outcome::Findings { count, locations } => {
-            let mut lines: Vec<String> = locations
-                .iter()
-                .map(|place| {
-                    let at = match place.line {
-                        Some(line) => format!("{}:{line}", place.file),
-                        None => place.file.clone(),
-                    };
-                    match &place.rule {
-                        Some(rule) => format!("{at} {rule} ({})", job.name),
-                        None => format!("{at} ({})", job.name),
-                    }
-                })
-                .collect();
-            if *count > locations.len() {
-                lines.push(format!(
-                    "{}: {} more findings with no place, see {}",
-                    job.name,
-                    count - locations.len(),
-                    job.evidence.display()
-                ));
-            }
-            lines
-        }
-    }
 }

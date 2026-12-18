@@ -1,0 +1,160 @@
+use super::scratch::scratch;
+use hard_eng::record::Record;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
+const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace";
+
+pub fn hard_eng(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(args)
+        .current_dir(dir)
+        .output()?)
+}
+
+pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&out.stderr)).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn require_tools() -> Result<(), Box<dyn Error>> {
+    let bun = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+    if !bun.status.success() {
+        return Err(format!("bun is not installed: {SETUP}").into());
+    }
+    for tool in ["oxfmt", "oxlint", "tsc"] {
+        if !Path::new(FIXTURE)
+            .join("node_modules/.bin")
+            .join(tool)
+            .exists()
+        {
+            return Err(format!("{tool} is not installed in the fixture: {SETUP}").into());
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let target = to.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
+        } else if kind.is_dir() {
+            if name == ".bun" {
+                std::os::unix::fs::symlink(entry.path(), &target)?;
+            } else if name == "node_modules" && !with_modules {
+                continue;
+            } else {
+                copy_tree(&entry.path(), &target, with_modules)?;
+            }
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+pub struct Repo {
+    pub root: PathBuf,
+    pub records: PathBuf,
+    pub base: String,
+}
+
+pub fn repo(name: &str, with_modules: bool) -> Result<Repo, Box<dyn Error>> {
+    let top = scratch(name)?;
+    let root = top.join("ws");
+    copy_tree(Path::new(FIXTURE), &root, with_modules)?;
+    git(&root, &["init", "-q"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    Ok(Repo {
+        root,
+        records: top.join("records"),
+        base,
+    })
+}
+
+pub fn ready(name: &str) -> Result<Repo, Box<dyn Error>> {
+    require_tools()?;
+    repo(name, true)
+}
+
+impl Repo {
+    pub fn edit(
+        &self,
+        relative: &str,
+        change: impl FnOnce(String) -> String,
+    ) -> Result<(), Box<dyn Error>> {
+        let path = self.root.join(relative);
+        let text = fs::read_to_string(&path)?;
+        fs::write(path, change(text))?;
+        Ok(())
+    }
+
+    pub fn append(&self, relative: &str, extra: &str) -> Result<(), Box<dyn Error>> {
+        let extra = extra.to_owned();
+        self.edit(relative, move |text| text + &extra)
+    }
+
+    pub fn run(&self, command: &str) -> Result<Output, Box<dyn Error>> {
+        hard_eng(
+            &self.root,
+            &[
+                command,
+                "--base",
+                &self.base,
+                "--records",
+                &self.records.to_string_lossy(),
+            ],
+        )
+    }
+
+    pub fn records(&self, jobs: &[&str]) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
+        let mut found = BTreeMap::new();
+        for tree in fs::read_dir(&self.records)? {
+            for file in fs::read_dir(tree?.path())? {
+                let path = file?.path();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_owned();
+                if jobs.iter().any(|job| name == format!("{job}.json")) {
+                    found.insert(
+                        name.trim_end_matches(".json").to_owned(),
+                        Record::from_json(&fs::read_to_string(&path)?)?,
+                    );
+                }
+            }
+        }
+        Ok(found)
+    }
+}
