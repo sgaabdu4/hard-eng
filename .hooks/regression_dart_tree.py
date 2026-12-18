@@ -34,9 +34,11 @@ def _same_l10n(root: Path, tree: Path, folder: PurePosixPath) -> bool:
     import yaml
 
     from dart_boundaries import localization_arbs
+    from flutter_screens import template_arb
     from ship_actions import _same_bytes
 
     config = (folder / "l10n.yaml").as_posix()
+    template = template_arb(root, "" if folder == PurePosixPath() else f"{folder}/")
     try:
         options = yaml.safe_load(_read(root / config))
     except yaml.YAMLError:
@@ -45,6 +47,7 @@ def _same_l10n(root: Path, tree: Path, folder: PurePosixPath) -> bool:
     theirs = localization_arbs(tree / folder, options)
     return (
         _same_bytes(root / config, tree / config)
+        and _same_bytes(root / template, tree / template)
         and [arb.name for arb in ours] == [arb.name for arb in theirs]
         and all(map(_same_bytes, ours, theirs))
     )
