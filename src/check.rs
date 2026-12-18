@@ -502,6 +502,18 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 OsString::from("--extendedDiagnostics"),
             ],
         )?;
+        let alone = context.dir.join(format!("js-types.{}.txt", unique()));
+        fs::write(&alone, &run.stdout).map_err(io)?;
+        if let Outcome::Invalid(why) = report::read(&Format::Tsc, run.code, &alone) {
+            fs::write(&evidence, &run.stdout).map_err(io)?;
+            return Ok(Job {
+                name: NAME,
+                outcome: Outcome::Invalid(format!("{}: {why}", generated.display())),
+                skipped: false,
+                inputs: identity(&context.root, NAME, &[version], &identity_files),
+                evidence,
+            });
+        }
         combined.extend_from_slice(&run.stdout);
         if code == Some(0) {
             code = run.code;

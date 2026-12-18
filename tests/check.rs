@@ -581,3 +581,39 @@ fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_added_switch_off
     );
     Ok(())
 }
+
+#[test]
+fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-second-run-empty")?;
+    repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+    let wrapper = repo.root.join("node_modules/.bin/tsc");
+    fs::remove_file(&wrapper)?;
+    let counter = repo.root.join("node_modules/.cache-final-runs");
+    fs::write(
+        &wrapper,
+        format!(
+            "import {{ spawnSync }} from \"node:child_process\";\n\
+             import {{ appendFileSync, readFileSync }} from \"node:fs\";\n\
+             const args = process.argv.slice(2);\n\
+             const real = new URL(\"../typescript/bin/tsc\", import.meta.url).pathname;\n\
+             if (args.includes(\"--extendedDiagnostics\")) {{\n\
+               appendFileSync({counter:?}, \"x\");\n\
+               if (readFileSync({counter:?}, \"utf8\").length > 1) process.exit(0);\n\
+             }}\n\
+             const run = spawnSync(process.execPath, [real, ...args], {{ stdio: \"inherit\" }});\n\
+             process.exit(run.status ?? 1);\n",
+            counter = counter.to_string_lossy()
+        ),
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("js-types: the result cannot be trusted"),
+        "{errors}"
+    );
+    let found = results(&repo)?;
+    assert_eq!(found.get("js-types"), Some(&Outcome::Failure), "{found:?}");
+    Ok(())
+}
