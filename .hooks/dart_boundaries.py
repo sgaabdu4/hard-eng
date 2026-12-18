@@ -365,6 +365,20 @@ def localization_file(options: object) -> PurePosixPath | None:
     return PurePosixPath(str(folder), PurePosixPath(str(name)).name)
 
 
+def localization_arb_dir(directory: Path) -> PurePosixPath | None:
+    """The folder of the `.arb` files that gen-l10n reads in a package folder, from its l10n.yaml."""
+    import yaml
+
+    try:
+        options = yaml.safe_load((directory / "l10n.yaml").read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(options, dict):
+        return None
+    folder = PurePosixPath(str(options.get("arb-dir", "lib/l10n")))
+    return None if folder.is_absolute() or ".." in folder.parts else folder
+
+
 def localization_main(directory: Path) -> PurePosixPath | None:
     """The main file that gen-l10n writes in a package folder, from its l10n.yaml."""
     path = directory / "l10n.yaml"
