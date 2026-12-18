@@ -28,7 +28,9 @@ def asked(*questions: str, name: str = "AskUserQuestion") -> JsonObject:
     return {"type": "assistant", "message": {"role": "assistant", "content": [tool]}}
 
 
-def answered(*pairs: tuple[str, str], in_text: bool = True) -> JsonObject:
+def answered(
+    *pairs: tuple[str, str], in_text: bool = True, field: bool = True
+) -> JsonObject:
     given = ", ".join(f'"{question}"="{answer}"' for question, answer in pairs)
     result: JsonObject = {
         "type": "tool_result",
@@ -36,14 +38,13 @@ def answered(*pairs: tuple[str, str], in_text: bool = True) -> JsonObject:
         "content": f"Your questions have been answered: {given if in_text else ''}. "
         "You can now continue with these answers in mind.",
     }
-    return {
-        "type": "user",
-        "message": {"role": "user", "content": [result]},
-        "toolUseResult": {
+    row: JsonObject = {"type": "user", "message": {"role": "user", "content": [result]}}
+    if field:
+        row["toolUseResult"] = {
             "questions": [{"question": question} for question, _ in pairs],
             "answers": dict(pairs),
-        },
-    }
+        }
+    return row
 
 
 def stop_reason(repository: Path, entries: list[JsonObject], line: str) -> str:
@@ -86,6 +87,14 @@ FOOTER = "Decision: the `/reset` page has no `footer` — "
             [asked(ASKED, MENU), answered((ASKED, "No"), (MENU, "Yes"))],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
+        (
+            [asked(ASKED), answered((ASKED, "Yes"))],
+            'asked "drop the footer", the owner said "Yes" 2026-12-17',
+        ),
+        (
+            [asked(ASKED), answered((ASKED, "Yes"))],
+            'asked "?", the owner said "Yes" 2026-12-17',
+        ),
     ],
     ids=[
         "made-up-words",
@@ -93,6 +102,8 @@ FOOTER = "Decision: the `/reset` page has no `footer` — "
         "option-not-chosen",
         "question-words",
         "another-question",
+        "part-of-question",
+        "empty-question",
     ],
 )
 def test_a_decision_line_with_made_up_owner_words_blocks_stop(
@@ -127,6 +138,10 @@ def test_a_decision_line_with_made_up_owner_words_blocks_stop(
             [asked(ASKED), answered((ASKED, "Yes"), in_text=False)],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
+        (
+            [asked(ASKED), answered((ASKED, "Yes"), field=False)],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
         ([said("Go on.")], "the owner, in session, 2026-12-17"),
     ],
     ids=[
@@ -135,6 +150,7 @@ def test_a_decision_line_with_made_up_owner_words_blocks_stop(
         "dialog-of-two",
         "real-form",
         "answers-field",
+        "text-only",
         "no-quote",
     ],
 )
