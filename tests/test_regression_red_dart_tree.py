@@ -253,6 +253,19 @@ def test_a_dart_run_that_cannot_start_names_the_tool_error() -> None:
     )
 
 
+def test_a_tree_with_copies_that_cannot_start_names_the_copies() -> None:
+    error = "lib/model.g.dart:25:55: Error: Member not found: 'c'."
+    copies = ("lib/model.g.dart", "lib/model.freezed.dart")
+    assert regression_reports.judge_outcome(
+        "dart", 1, error + "\n", "test/a_test.dart", "a", "deadbeef1234", copies
+    ) == (
+        "`test/a_test.dart::a` could not start on the pre-fix tree at "
+        f"`deadbeef1234` (exit 1): {error} That tree holds generated files copied "
+        "from the checkout while its Dart sources differ, so they may be stale: "
+        "`lib/model.g.dart`, `lib/model.freezed.dart`"
+    )
+
+
 def test_a_dart_load_error_event_is_refused_with_its_error_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
