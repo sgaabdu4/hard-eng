@@ -149,17 +149,17 @@ def _copyable(root: Path, tree: Path, rel: str, sources: list[str]) -> bool:
     )
 
 
-def prepare_generated(
-    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy, copies: list[str]
-) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied parts when Dart sources differ."""
+def _ignored_outputs(
+    root: Path,
+    tree: Path,
+    pattern: str,
+    needs: dict[str, str],
+    known: set[str],
+    copy: Copy,
+) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]]]:
+    """Copy each ignored gen-l10n output whose files match; return each gen-l10n folder with whether it matches, and the outputs that no `part` line names to make in each package."""
     from generated_marks import LocalizationOutput, localization_output
-    from ship_actions import _same_bytes
 
-    pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
-    tracked = _git_files(tree, "--", pattern)
-    needs, uses = _links(tree, tracked)
-    known = set(tracked)
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
@@ -179,35 +179,58 @@ def prepare_generated(
         stem = path.parent / f"{path.name.partition('.')[0]}.dart"
         if path.name.count(".") > 1 and stem.as_posix() in known:
             make.setdefault(_home(tree, path), []).append(rel)
+    return l10n, make
+
+
+def _build(
+    root: Path,
+    tree: Path,
+    home: PurePosixPath,
+    outputs: list[str],
+    tracked: list[str],
+    timeout: float,
+) -> str | None:
+    """Run build_runner for `outputs` of the package at `home`, and put back each tracked output that it deletes."""
+    cmd = _build_runner(root, tree, home, sorted(outputs))
+    if isinstance(cmd, str):
+        return cmd
+    held = {
+        rel: (tree / rel).read_bytes()
+        for rel in tracked
+        if PurePosixPath(rel).name.count(".") > 1
+        and PurePosixPath(rel).is_relative_to(home)
+        and (tree / rel).is_file()
+    }
+    problem = _generate("build_runner", cmd, tree, tree / home, timeout)
+    for rel, data in held.items():
+        if not (tree / rel).exists():
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tree / rel).write_bytes(data)
+    return problem
+
+
+def prepare_generated(
+    root: Path, tree: Path, pkg: str, timeout: float, copy: Copy, copies: list[str]
+) -> str | None:
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. `copies` gets the copied parts when Dart sources differ."""
+    from ship_actions import _same_bytes
+
+    pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
+    tracked = _git_files(tree, "--", pattern)
+    needs, uses = _links(tree, tracked)
+    l10n, make = _ignored_outputs(root, tree, pattern, needs, set(tracked), copy)
     parts: list[str] = []
     for rel, source in needs.items():
         if _copyable(root, tree, rel, [source, *uses[source]]):
             parts.append(rel)
         else:
             make.setdefault(_home(tree, PurePosixPath(rel)), []).append(rel)
-    for folder, same in l10n.items():
-        if same:
-            continue
+    for folder in (folder for folder, same in l10n.items() if not same):
         cmd = [*managed_command(["flutter"], root / folder), "gen-l10n"]
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
     for home, outputs in sorted(make.items()):
-        cmd = _build_runner(root, tree, home, sorted(outputs))
-        if isinstance(cmd, str):
-            return cmd
-        held = {
-            rel: (tree / rel).read_bytes()
-            for rel in tracked
-            if PurePosixPath(rel).name.count(".") > 1
-            and PurePosixPath(rel).is_relative_to(home)
-            and (tree / rel).is_file()
-        }
-        problem = _generate("build_runner", cmd, tree, tree / home, timeout)
-        for rel, data in held.items():
-            if not (tree / rel).exists():
-                (tree / rel).parent.mkdir(parents=True, exist_ok=True)
-                (tree / rel).write_bytes(data)
-        if problem:
+        if problem := _build(root, tree, home, outputs, tracked, timeout):
             return problem
     for rel in parts:
         copy(rel)
