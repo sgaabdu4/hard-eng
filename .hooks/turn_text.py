@@ -80,7 +80,7 @@ def with_turn_problems(
     asked = judged(lowered)
     if not plans and not asked:
         return output
-    from person_words import asked_in, cited_words, person_in, refused_in
+    from person_words import asked_in, cited_log, person_in, refused_in
     from turn_rules import FIX, plan_problems, turn_problems
 
     person = partial(person_in, payload)
@@ -93,7 +93,7 @@ def with_turn_problems(
             session[0],
             plans,
             person,
-            partial(cited_words, payload),
+            partial(cited_log, payload),
             partial(asked_in, payload),
         )
     if not problems:
