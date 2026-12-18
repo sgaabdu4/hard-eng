@@ -209,6 +209,8 @@ def _ignored_outputs(
         package = localization_output(root, rel, mains)
         if package is not None:
             folder = PurePosixPath(package.relative_to(root).as_posix())
+            if not (tree / folder / "l10n.yaml").is_file():
+                continue
             if folder not in l10n:
                 l10n[folder] = _same_l10n(root, tree, folder)
             if l10n[folder]:
