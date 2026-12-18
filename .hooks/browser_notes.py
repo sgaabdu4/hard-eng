@@ -359,7 +359,7 @@ def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
 
 
 def noted_steps(folder: Path, session: str, after: float) -> dict[str, list[str]]:
-    """The input steps after `after`: each verb, and the digest of each click's target words (empty for other steps), at most the noted limit."""
+    """The input steps after `after`: each verb, and the digest of each input step's target words (empty for keyboard typing and mouse buttons), at most the noted limit."""
     from browser import MAX_NOTED_STEPS
 
     rows = [
