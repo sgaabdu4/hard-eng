@@ -169,3 +169,25 @@ def test_a_dart_test_command_that_cannot_launch_could_not_start(
     assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
         f"{target} could not start on the pre-fix tree at `{pre_fix[:12]}`: {reason}"
     ]
+
+
+def test_an_ios_tree_of_a_flutter_app_gets_no_package_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, tree = tmp_path / "root", tmp_path / "tree"
+    write(root, "app/pubspec.yaml", "name: app\n")
+    write(root, "app/ios/Flutter/Generated.xcconfig", "")
+    write(root, "app/.dart_tool/package_config.json", '{"configVersion": 2}\n')
+    write(root, "app/.dart_tool/package_graph.json", '{"packages": []}\n')
+    (tree / "app/ios").mkdir(parents=True)
+
+    def _group(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(regression_red, "run_in_group", _group)
+    regression_red._prepare_flutter_ios(
+        root, tree, root / "app/ios", tree / "app/ios", 60.0
+    )
+    config = json.loads((tree / "app/.dart_tool/package_config.json").read_text())
+    assert config == {"configVersion": 2}
+    assert not (tree / "app/.dart_tool/package_graph.json").exists()
