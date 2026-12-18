@@ -218,7 +218,7 @@ def person_words(data: bytes) -> str:
 
 
 def asked_answers(data: bytes) -> list[tuple[str, str]]:
-    """Each question of a question dialog (Claude Code's AskUserQuestion) with the folded text of its result, which holds the answer that the person chose or typed; an option that the agent offered and the person did not choose is not in the result."""
+    """Each question of a question dialog (Claude Code's AskUserQuestion) with the folded answer that its result binds to it, which the person chose or typed; an option that the agent offered and the person did not choose is not in the result."""
     questions: dict[str, list[str]] = {}
     results: list[tuple[str, str]] = []
     for raw in data.splitlines():
@@ -257,8 +257,21 @@ def asked_answers(data: bytes) -> list[tuple[str, str]]:
                 )
                 results.append((str(block.get("tool_use_id")), folded(text)))
     return [
-        (asked, text) for tool, text in results for asked in questions.get(tool, [])
+        (asked, answer)
+        for tool, text in results
+        for asked in questions.get(tool, [])
+        if (answer := _bound(text, asked)) is not None
     ]
+
+
+def _bound(text: str, asked: str) -> str | None:
+    """The answer that a dialog result binds to this question (`"<question>"="<answer>"`), or None when the result binds none to it."""
+    start = text.find(f'"{asked}"="')
+    if start < 0:
+        return None
+    begin = start + len(asked) + 4
+    end = text.find('"', begin)
+    return text[begin:] if end < 0 else text[begin:end]
 
 
 def asked_in(payload: JsonObject) -> list[tuple[str, str]] | None:
