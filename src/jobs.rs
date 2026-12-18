@@ -1,6 +1,37 @@
+use crate::covered;
+use crate::decision::Expected;
+use crate::verify;
+use crate::work::{self, CheckError, Loaded};
+
+pub const WORKFLOW: &str = "ci";
 pub const FORMAT: &str = "js-format";
 pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
 pub const TYPES: &str = "js-types";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
+
+pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
+    if loaded.changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let has_lintable = !work::lintable(&loaded.changes).is_empty();
+    let has_tests = !verify::test_files(loaded)?.is_empty();
+    let has_changed_source = covered::has_changed_source(loaded)?;
+    let wanted = [
+        (FORMAT, has_lintable),
+        (LINT, has_lintable),
+        (SWITCH_OFFS, true),
+        (TYPES, true),
+        (TEST, has_tests),
+        (COVERED, has_changed_source),
+    ];
+    Ok(wanted
+        .into_iter()
+        .filter(|(_, needed)| *needed)
+        .map(|(job, _)| Expected {
+            workflow: WORKFLOW.to_owned(),
+            job: job.to_owned(),
+        })
+        .collect())
+}

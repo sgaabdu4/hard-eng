@@ -47,6 +47,10 @@ fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
         .collect())
 }
 
+pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
+    Ok(!changed_source(loaded)?.is_empty())
+}
+
 fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
     let records = report::lcov_files(lcov)
         .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;

@@ -31,6 +31,18 @@ pub fn is_test_file(path: &str) -> bool {
             .any(|kind| stem.ends_with(&format!(".{kind}")) || stem.ends_with(&format!("_{kind}")))
 }
 
+pub fn test_files(loaded: &work::Loaded) -> Result<BTreeSet<String>, CheckError> {
+    let mut tests = BTreeSet::new();
+    for package in loaded.pick.packages() {
+        for file in git::tree_files(&loaded.root, package)? {
+            if is_test_file(&file) && !has_modules_folder(&file) {
+                tests.insert(file);
+            }
+        }
+    }
+    Ok(tests)
+}
+
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
@@ -50,14 +62,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let dir = options.records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
 
-    let mut tests = BTreeSet::new();
-    for package in loaded.pick.packages() {
-        for file in git::tree_files(&loaded.root, package)? {
-            if is_test_file(&file) && !has_modules_folder(&file) {
-                tests.insert(file);
-            }
-        }
-    }
+    let tests = test_files(&loaded)?;
     let ran = if tests.is_empty() {
         None
     } else {

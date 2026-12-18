@@ -1,0 +1,227 @@
+mod scratch;
+mod ws;
+
+use hard_eng::decision::{Decision, Expected, Reason, Refusal, decide};
+use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
+
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+
+const WORKFLOW_TEXT: &str = r#"name: ci
+on:
+  push:
+jobs:
+  js-format:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: hard-eng check --base "$BASE"
+  js-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: hard-eng verify --base "$BASE"
+"#;
+
+#[derive(Deserialize)]
+struct Stated {
+    jobs: BTreeSet<String>,
+    change: Change,
+}
+
+#[derive(Deserialize)]
+struct Change {
+    edited: Vec<String>,
+}
+
+fn expected_json() -> Result<Stated, Box<dyn Error>> {
+    Ok(serde_json::from_str(&fs::read_to_string(
+        Path::new(FIXTURE).join("expected.json"),
+    )?)?)
+}
+
+fn listed(repo: &Repo) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let value: Value = serde_json::from_slice(&out.stdout)?;
+    let items = value
+        .get("jobs")
+        .and_then(Value::as_array)
+        .ok_or("no jobs list")?;
+    items
+        .iter()
+        .map(|item| {
+            let workflow = item.get("workflow").and_then(Value::as_str);
+            let job = item.get("job").and_then(Value::as_str);
+            match (workflow, job) {
+                (Some(workflow), Some(job)) => Ok((workflow.to_owned(), job.to_owned())),
+                _ => Err("an item has no workflow or no job".into()),
+            }
+        })
+        .collect()
+}
+
+fn names(pairs: &[(String, String)]) -> BTreeSet<String> {
+    pairs.iter().map(|(_, job)| job.clone()).collect()
+}
+
+fn succeeded(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let all = [
+        "js-format",
+        "js-lint",
+        "switch-offs-added",
+        "js-types",
+        "js-test",
+        "changed-lines-covered",
+    ];
+    Ok(repo
+        .records(&all)?
+        .into_iter()
+        .filter(|(_, record)| record.result == Outcome::Success)
+        .map(|(job, _)| job)
+        .collect())
+}
+
+#[test]
+fn the_expected_jobs_are_the_fixture_jobs_and_the_names_the_commands_write()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("plan-tie")?;
+    let expected = expected_json()?;
+    for (number, path) in expected.change.edited.iter().enumerate() {
+        repo.append(
+            path,
+            &format!("\nexport const touched{number} = {number};\n"),
+        )?;
+    }
+    let pairs = listed(&repo)?;
+    assert!(
+        pairs.iter().all(|(workflow, _)| workflow == "ci"),
+        "{pairs:?}"
+    );
+    assert_eq!(names(&pairs), expected.jobs);
+
+    assert!(repo.run("check")?.status.success());
+    assert!(repo.run("verify")?.status.success());
+    assert_eq!(succeeded(&repo)?, expected.jobs);
+    Ok(())
+}
+
+#[test]
+fn a_change_with_no_source_file_expects_only_the_jobs_that_run() -> Result<(), Box<dyn Error>> {
+    let repo = ready("plan-prose")?;
+    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    let pairs = listed(&repo)?;
+    let wanted: BTreeSet<String> = ["switch-offs-added", "js-types", "js-test"]
+        .map(String::from)
+        .into();
+    assert_eq!(names(&pairs), wanted);
+
+    assert!(repo.run("check")?.status.success());
+    assert!(repo.run("verify")?.status.success());
+    assert_eq!(succeeded(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_change_with_no_file_expects_no_job() -> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-nothing", false)?;
+    assert!(listed(&repo)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_list_needs_a_base_and_takes_no_records_folder() -> Result<(), Box<dyn Error>> {
+    let none = hard_eng(Path::new(FIXTURE), &["jobs"])?;
+    assert_eq!(none.status.code(), Some(2));
+    assert!(text(&none.stderr).starts_with("usage: "));
+    let extra = hard_eng(
+        Path::new(FIXTURE),
+        &["jobs", "--base", "HEAD", "--records", "x"],
+    )?;
+    assert_eq!(extra.status.code(), Some(2));
+    Ok(())
+}
+
+fn ci_record(job: &str, tree: &str, base: &str) -> Record {
+    Record {
+        kind: Kind::CheckJob { job: job.into() },
+        writer: Writer::CiRun {
+            workflow: "ci".into(),
+            run_id: "100".into(),
+            attempt: 1,
+        },
+        subject: Subject {
+            tree: tree.into(),
+            base: base.into(),
+            paths: vec!["packages/shared/src/text.ts".into()],
+        },
+        inputs: "key".into(),
+        result: Outcome::Success,
+        evidence: Evidence::HostRun {
+            url: "https://ci.example/run".into(),
+        },
+    }
+}
+
+#[test]
+fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list_and_the_merge_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("plan-removed", false)?;
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    fs::write(repo.root.join(WORKFLOW), WORKFLOW_TEXT)?;
+    git(&repo.root, &["add", WORKFLOW])?;
+    git(&repo.root, &["commit", "-q", "-m", "a workflow"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+
+    repo.edit(WORKFLOW, |body| {
+        let at = body.find("  js-test:").unwrap_or(body.len());
+        body[..at].to_owned()
+    })?;
+    repo.append(
+        "packages/shared/src/text.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    git(
+        &repo.root,
+        &["add", WORKFLOW, "packages/shared/src/text.ts"],
+    )?;
+    git(&repo.root, &["commit", "-q", "-m", "drop the test job"])?;
+    let head_workflow = fs::read_to_string(repo.root.join(WORKFLOW))?;
+    assert!(!head_workflow.contains("js-test"), "{head_workflow}");
+
+    let pairs = listed(&repo)?;
+    assert!(
+        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        "{pairs:?}"
+    );
+    let wanted: Vec<Expected> = pairs
+        .iter()
+        .map(|(workflow, job)| Expected {
+            workflow: workflow.clone(),
+            job: job.clone(),
+        })
+        .collect();
+    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
+    let others: Vec<Record> = wanted
+        .iter()
+        .filter(|item| item.job != "js-test")
+        .map(|item| ci_record(&item.job, &tree, &repo.base))
+        .collect();
+    assert_eq!(others.len() + 1, wanted.len());
+    assert_eq!(
+        decide(&wanted, &tree, &repo.base, &others),
+        Decision::Refuse(vec![Refusal {
+            workflow: "ci".into(),
+            job: "js-test".into(),
+            reason: Reason::NoRecord,
+        }])
+    );
+    let mut all = others;
+    all.push(ci_record("js-test", &tree, &repo.base));
+    assert_eq!(decide(&wanted, &tree, &repo.base, &all), Decision::Allow);
+    Ok(())
+}

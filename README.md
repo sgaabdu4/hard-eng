@@ -31,3 +31,11 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - There is no percentage and no project setting that lowers this. A setting that hides a file from the report only makes the file a finding.
 - A report that is empty, cut off or not consistent is invalid, and so is the job when the test run itself is invalid.
 - Limit: Bun lists no function for a line. A function that fits on one line and is bound at load, such as `export const f = () => 1;`, counts as hit when the file loads. A function with a body on its own lines gets 0 hits when no test calls it.
+
+`hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow name is the constant `ci`.
+
+- `switch-offs-added` and `js-types` are expected for every change that has a file.
+- `js-format` and `js-lint` are expected when a source file is added or edited.
+- `js-test` is expected when a picked package has a test file.
+- `changed-lines-covered` is expected when a source line of a picked package is added or edited.
+- A job that its command would record as skipped is not expected, because the merge decision accepts only a success.

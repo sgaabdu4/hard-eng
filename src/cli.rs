@@ -1,11 +1,12 @@
 use crate::check;
+use crate::jobs;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs --base <commit> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -18,6 +19,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => run_job_command(rest, check::run),
         ["verify", rest @ ..] => run_job_command(rest, verify::run),
+        ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -70,7 +72,7 @@ struct JobArgs {
     records: Option<PathBuf>,
 }
 
-fn parse_job_args(words: &[&str]) -> Option<JobArgs> {
+fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
     let mut root = None;
     let mut base = None;
     let mut records = None;
@@ -80,7 +82,7 @@ fn parse_job_args(words: &[&str]) -> Option<JobArgs> {
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,
-            "--records" => &mut records,
+            "--records" if with_records => &mut records,
             _ => return None,
         };
         if slot.replace((*value).to_owned()).is_some() {
@@ -98,7 +100,7 @@ fn run_job_command(
     words: &[&str],
     run: fn(&work::Options) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words) else {
+    let Some(args) = parse_job_args(words, true) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -122,6 +124,34 @@ fn run_job_command(
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_plan(
+    words: &[&str],
+    plan: fn(&work::Loaded) -> Result<serde_json::Value, work::CheckError>,
+) -> ExitCode {
+    let Some(args) = parse_job_args(words, false) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match work::load(&args.root, &args.base).and_then(|loaded| plan(&loaded)) {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("hard-eng: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn plan_jobs(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckError> {
+    let pairs: Vec<serde_json::Value> = jobs::expected(loaded)?
+        .iter()
+        .map(|item| serde_json::json!({ "workflow": item.workflow, "job": item.job }))
+        .collect();
+    Ok(serde_json::json!({ "jobs": pairs }))
 }
 
 fn prepare_job(args: JobArgs) -> Result<work::Options, String> {

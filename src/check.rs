@@ -74,13 +74,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         });
     }
     preflight(&root)?;
-    let lintable: Vec<String> = changes
-        .iter()
-        .filter(|change| {
-            !change.deleted && tsc::is_source(&change.path) && !has_modules_folder(&change.path)
-        })
-        .map(|change| change.path.clone())
-        .collect();
+    let lintable = work::lintable(&changes);
 
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;

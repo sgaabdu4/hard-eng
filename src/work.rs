@@ -3,6 +3,7 @@ use crate::graph::{self, Pick};
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
+use crate::tsc;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -69,6 +70,16 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
 
 pub fn has_modules_folder(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
+}
+
+pub fn lintable(changes: &[Change]) -> Vec<String> {
+    changes
+        .iter()
+        .filter(|change| {
+            !change.deleted && tsc::is_source(&change.path) && !has_modules_folder(&change.path)
+        })
+        .map(|change| change.path.clone())
+        .collect()
 }
 
 struct TempFolder(PathBuf);

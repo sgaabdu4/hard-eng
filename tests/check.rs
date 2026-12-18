@@ -86,9 +86,13 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
     let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
     let records = repo.records(&JOBS)?;
     let written: Vec<&str> = records.keys().map(String::as_str).collect();
-    let mut wanted: Vec<&str> = expected.jobs.iter().map(String::as_str).collect();
+    let mut wanted: Vec<&str> = JOBS.to_vec();
     wanted.sort_unstable();
     assert_eq!(written, wanted);
+    assert!(
+        JOBS.iter()
+            .all(|job| expected.jobs.iter().any(|name| name == job))
+    );
     let mut paths = expected.change.edited.clone();
     paths.sort();
     for (job, record) in &records {

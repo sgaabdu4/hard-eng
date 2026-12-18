@@ -13,8 +13,10 @@
     "packages/shared"
   ],
   "jobs": [
+    "changed-lines-covered",
     "js-format",
     "js-lint",
+    "js-test",
     "js-types",
     "switch-offs-added"
   ],
