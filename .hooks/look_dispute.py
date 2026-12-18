@@ -468,7 +468,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def decision_cites(
     root: Path, record: dict[str, object], cites: list[Cite]
 ) -> list[tuple[str, str]]:
-    """The place (`<plan>:<line>`) and the line of each Decision line of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
+    """The place (`<plan>:<line>`) and the line of each Decision line of a plan's ux_reference that the cites hold. A cited Decision line that this record does not hold is refused."""
     given = set(cast(list[str], record.get("decisions", [])))
     found: list[tuple[str, str]] = []
     for cite in cites:
@@ -497,7 +497,7 @@ def decision_cites(
                 continue
             if entry not in given:
                 raise problem(
-                    f"the Decision line {place} was not passed to the reviewer of this "
+                    f"the Decision line {place} is not among the Decision lines of this "
                     f"record; run `look --plan {cite.path}` first"
                 )
             found.append((place, entry.partition(" ")[2]))
@@ -672,9 +672,9 @@ def by_decision(
         raise problem(
             f"no cited Decision line answers {named.text}: a line answers when it "
             "names the route and the element in backticks or quotes (the route only "
-            "for a placement item), holds a date, and quotes owner words that name "
-            "them and that no other Decision line of the branch quotes; ask the "
-            "owner and quote the answer"
+            "for a placement item), holds a date, and quotes owner words that hold "
+            "each of those names as one phrase and that no other Decision line of the "
+            "branch quotes; ask the owner and quote the answer"
         )
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),

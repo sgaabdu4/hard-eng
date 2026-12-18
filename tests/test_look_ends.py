@@ -276,7 +276,7 @@ def test_a_decision_line_that_the_reviewer_did_not_get_clears_nothing(
     look.record_path(project, head_of(project), [ui_measure_sha(images[0])]).write_text(
         record
     )
-    with pytest.raises(ValueError, match="not passed to the reviewer"):
+    with pytest.raises(ValueError, match="is not among the Decision lines of this"):
         dispute(project, images, NEW, [f"{other}:{line}-{line}"])
 
 
