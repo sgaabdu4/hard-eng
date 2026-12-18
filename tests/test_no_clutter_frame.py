@@ -166,3 +166,33 @@ def test_a_bare_removed_count_on_a_backticked_route_is_refused(
     path.write_text(rules_plan(page, No_clutter="Pass — 3 kept, 1 removed"))
     with pytest.raises(ValueError, match="No clutter names no removed element"):
         validate_plan(path)
+
+
+@pytest.mark.parametrize(
+    ("line", "counts", "flagged"),
+    [
+        ("Desktop: 4 kept, 1 removed; mobile: kept 3, removed 0", [1, 0], True),
+        ("Desktop: kept 3, removed 0; mobile: 4 kept, 1 removed", [0, 1], True),
+        (
+            "Desktop: kept 3, removed 0; mobile: 4 kept, 1 removed (a badge)",
+            [0, 1],
+            False,
+        ),
+        ("kept 34 removed 0", [0], False),
+        ("1 removed. Mobile: removed the search hint", [1], False),
+    ],
+    ids=[
+        "mixed-forms",
+        "mixed-forms-bare",
+        "mixed-forms-named",
+        "count-after-wins",
+        "label-before-a-verb",
+    ],
+)
+def test_each_removed_count_reads_in_its_own_form(
+    line: str, counts: list[int], flagged: bool
+) -> None:
+    from no_clutter import names_no_removal, removed_counts
+
+    assert removed_counts(line) == counts
+    assert names_no_removal(line) is flagged
