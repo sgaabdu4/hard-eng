@@ -276,6 +276,11 @@ def keep_replay(images: list[Path], page: Page) -> None:
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
+def printed_path(image: Path) -> Path:
+    record = image.with_suffix(".json")
+    return record if "absent" in json.loads(record.read_text()) else image
+
+
 def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
     records = [json.loads(image.with_suffix(".json").read_text()) for image in images]
     taken = [record for record in records if "absent" not in record]
@@ -348,8 +353,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
                 refuse_dead_local_server(args.url)
                 raise
             keep_replay(images, page)
-            shown = [i if i.exists() else i.with_suffix(".json") for i in images]
-            print("\n".join(map(str, shown)), flush=True)
+            print("\n".join(str(printed_path(i)) for i in images), flush=True)
             line, page_found = page_line(page.name, images)
             print(line, file=sys.stderr, flush=True)
             found = found or page_found
