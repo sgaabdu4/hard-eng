@@ -351,6 +351,44 @@ def test_an_output_that_may_hold_fixed_code_is_made_not_copied(
     ]
 
 
+@pytest.mark.parametrize(
+    ("changed", "text"),
+    [
+        ("app/lib/kind.dart", "enum Kind { a, b, c }\n"),
+        ("app/lib/io_kind.dart", "enum Kind { a, c }\n"),
+        ("app/lib/status_part.dart", "part of 'status.dart';\nint shown = 2;\n"),
+    ],
+    ids=["export", "conditional export", "part"],
+)
+def test_an_output_whose_source_reaches_a_differing_file_is_made_not_copied(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+    text: str,
+) -> None:
+    files = {
+        "app/lib/model.dart": "import 'package:app/status.dart';\npart 'model.g.dart';\n",
+        "app/lib/status.dart": (
+            "export 'kind.dart' if (dart.library.io) 'io_kind.dart';\n"
+            "part 'status_part.dart';\n"
+        ),
+        "app/lib/status_part.dart": "part of 'status.dart';\nint shown = 1;\n",
+        "app/lib/kind.dart": "enum Kind { a, b }\n",
+        "app/lib/io_kind.dart": "enum Kind { a }\n",
+    }
+    fix: dict[str, str | None] = {changed: text}
+    tree, _, log = _project(
+        repository, tmp_path, monkeypatch, differ=False, files=files, fix=fix
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / "app/lib/model.g.dart").exists()
+    assert _filters(log) == ["--build-filter=lib/model.g.dart"]
+    assert (tree / "app/lib/cart.freezed.dart").read_text() == _gen(
+        "app/lib/cart.freezed.dart"
+    )
+
+
 def test_a_pass_with_copied_outputs_does_not_blame_the_test(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
