@@ -164,8 +164,8 @@ def person_in(payload: JsonObject) -> str | None:
     return None if data is None else person_words(data)
 
 
-def cited_words(payload: JsonObject, session: str) -> str | None:
-    """The folded words of the person in the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
+def cited_log(payload: JsonObject, session: str) -> bytes | None:
+    """The bytes of the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
     if len(session) != 36 or not session.replace("-", "").isalnum():
         return None
     own = payload.get("transcript_path")
@@ -179,7 +179,7 @@ def cited_words(payload: JsonObject, session: str) -> str | None:
     ):
         for found in place:
             try:
-                return person_words(found.read_bytes())
+                return found.read_bytes()
             except OSError:
                 continue
     return None
@@ -341,4 +341,9 @@ def chat_answers(data: bytes) -> list[tuple[str, str]]:
 def asked_in(payload: JsonObject) -> list[tuple[str, str]] | None:
     """The question dialog answers and the chat question answers of the transcript that the hook names, from one read, or None when it names none that can be read."""
     data = transcript(payload)
-    return None if data is None else asked_answers(data) + chat_answers(data)
+    return None if data is None else answer_pairs(data)
+
+
+def answer_pairs(data: bytes) -> list[tuple[str, str]]:
+    """The question dialog answers and the chat question answers of a transcript."""
+    return asked_answers(data) + chat_answers(data)
