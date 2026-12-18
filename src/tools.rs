@@ -33,6 +33,7 @@ pub struct Artifact {
     pub url: String,
     pub sha256: String,
     pub binary: String,
+    pub binary_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +60,11 @@ pub enum ToolsError {
         actual: String,
     },
     BadArchive(String),
+    BadBinary {
+        tool: String,
+        expected: String,
+        actual: String,
+    },
     Io(String),
     NoDataFolder,
     NotInstalled {
@@ -114,6 +120,14 @@ impl fmt::Display for ToolsError {
                 out,
                 "the archive cannot be used: {reason}. Check the binary path in tools.lock.json."
             ),
+            ToolsError::BadBinary {
+                tool,
+                expected,
+                actual,
+            } => write!(
+                out,
+                "the {tool} binary in the archive has SHA-256 {actual}, not {expected}. Nothing was installed. Check the binary_sha256 entry in tools.lock.json, then run hard-eng tools install again."
+            ),
             ToolsError::Io(reason) => write!(
                 out,
                 "a file operation failed: {reason}. Check the data folder, then run hard-eng tools install again."
@@ -156,6 +170,18 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
     for (name, tool) in &lock.tools {
         plain_word("tool name", name)?;
         plain_word("version", &tool.version)?;
+        for (platform, found) in &tool.platforms {
+            for (kind, value) in [
+                ("sha256", &found.sha256),
+                ("binary_sha256", &found.binary_sha256),
+            ] {
+                if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(ToolsError::BadLock(format!(
+                        "the {kind} of {name} for {platform} is not 64 hexadecimal digits"
+                    )));
+                }
+            }
+        }
     }
     Ok(lock)
 }
@@ -367,7 +393,8 @@ fn file_sha256(path: &Path) -> io::Result<String> {
     }
 }
 
-fn health(dir: &Path, binary: &str, archive: &str, full: bool) -> Health {
+fn health(dir: &Path, found: &Artifact, archive: &str, full: bool) -> Health {
+    let binary = found.binary.as_str();
     let Ok(name) = file_name(binary) else {
         return Health::Missing;
     };
@@ -376,7 +403,7 @@ fn health(dir: &Path, binary: &str, archive: &str, full: bool) -> Health {
         return Health::Missing;
     };
     let mut lines = text.lines();
-    let (Some(recorded), Some(size), Some(sum), None) =
+    let (Some(recorded), Some(size), Some(_), None) =
         (lines.next(), lines.next(), lines.next(), lines.next())
     else {
         return Health::Damaged;
@@ -390,7 +417,10 @@ fn health(dir: &Path, binary: &str, archive: &str, full: bool) -> Health {
     if !metadata.is_file() || size.parse::<u64>().ok() != Some(metadata.len()) {
         return Health::Damaged;
     }
-    if full && file_sha256(&path).ok().as_deref() != Some(sum) {
+    if full
+        && file_sha256(&path).ok().as_deref()
+            != Some(found.binary_sha256.to_ascii_lowercase().as_str())
+    {
         return Health::Damaged;
     }
     Health::Good
@@ -404,12 +434,7 @@ pub fn binary_path(
 ) -> Result<PathBuf, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
     let dir = version_dir(data, name, &tool.version);
-    match health(
-        &dir,
-        &found.binary,
-        &found.sha256.to_ascii_lowercase(),
-        false,
-    ) {
+    match health(&dir, found, &found.sha256.to_ascii_lowercase(), false) {
         Health::Good => Ok(dir.join(file_name(&found.binary)?)),
         Health::Damaged => Err(ToolsError::Damaged {
             tool: name.to_owned(),
@@ -436,7 +461,7 @@ pub fn install(
     let binary_name = file_name(&found.binary)?;
     let expected = found.sha256.to_ascii_lowercase();
     let dir = version_dir(data, name, &tool.version);
-    if matches!(health(&dir, &found.binary, &expected, true), Health::Good) {
+    if matches!(health(&dir, found, &expected, true), Health::Good) {
         return Ok(Installed {
             path: dir.join(binary_name),
             version: tool.version.clone(),
@@ -460,8 +485,8 @@ pub fn install(
     fs::create_dir_all(parent).map_err(io_error)?;
     let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
     fs::create_dir(&staging).map_err(io_error)?;
-    let finished = stage(&staging, &bytes, &found.binary, binary_name, &expected)
-        .and_then(|()| publish(&staging, &dir));
+    let finished =
+        stage(&staging, &bytes, found, binary_name, name).and_then(|()| publish(&staging, &dir));
     if let Err(error) = finished {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
@@ -482,10 +507,12 @@ fn unique() -> u128 {
 fn stage(
     staging: &Path,
     archive_bytes: &[u8],
-    member: &str,
+    found: &Artifact,
     binary_name: &str,
-    sha256: &str,
+    tool: &str,
 ) -> Result<(), ToolsError> {
+    let member = found.binary.as_str();
+    let sha256 = found.sha256.to_ascii_lowercase();
     let mut archive = zip::ZipArchive::new(io::Cursor::new(archive_bytes))
         .map_err(|error| ToolsError::BadArchive(error.to_string()))?;
     let entry = archive
@@ -516,12 +543,17 @@ fn stage(
     }
     file.flush().map_err(io_error)?;
     drop(file);
+    let actual = hex(&hasher.finalize());
+    let expected = found.binary_sha256.to_ascii_lowercase();
+    if actual != expected {
+        return Err(ToolsError::BadBinary {
+            tool: tool.to_owned(),
+            expected,
+            actual,
+        });
+    }
     set_executable(&target)?;
-    fs::write(
-        staging.join(MARKER),
-        marker_text(sha256, copied, &hex(&hasher.finalize())),
-    )
-    .map_err(io_error)
+    fs::write(staging.join(MARKER), marker_text(&sha256, copied, &actual)).map_err(io_error)
 }
 
 #[cfg(unix)]

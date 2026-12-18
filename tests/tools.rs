@@ -50,7 +50,12 @@ struct Case {
     fetch: FileSource,
 }
 
-fn case(name: &str, archive: &[u8], sha256: &str) -> Result<Case, Box<dyn Error>> {
+fn case(
+    name: &str,
+    archive: &[u8],
+    sha256: &str,
+    binary_sha256: &str,
+) -> Result<Case, Box<dyn Error>> {
     let root = scratch(name)?;
     let source = root.join("tool.zip");
     fs::write(&source, archive)?;
@@ -59,6 +64,7 @@ fn case(name: &str, archive: &[u8], sha256: &str) -> Result<Case, Box<dyn Error>
         url: url.clone(),
         sha256: sha256.to_owned(),
         binary: MEMBER.into(),
+        binary_sha256: binary_sha256.to_owned(),
     };
     let lock = Lock {
         schema: 1,
@@ -85,7 +91,7 @@ fn case(name: &str, archive: &[u8], sha256: &str) -> Result<Case, Box<dyn Error>
 fn good_case(name: &str) -> Result<Case, Box<dyn Error>> {
     let archive = zip_with(MEMBER, b"#!/bin/sh\necho tool\n")?;
     let sha = sha256_hex(&archive);
-    case(name, &archive, &sha)
+    case(name, &archive, &sha, &sha256_hex(b"#!/bin/sh\necho tool\n"))
 }
 
 fn entries(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
@@ -125,7 +131,12 @@ fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
 fn a_file_with_a_wrong_checksum_is_refused_and_nothing_is_left_behind() -> Result<(), Box<dyn Error>>
 {
     let archive = zip_with(MEMBER, b"changed content")?;
-    let case = case("tools-bad-sum", &archive, &"0".repeat(64))?;
+    let case = case(
+        "tools-bad-sum",
+        &archive,
+        &"0".repeat(64),
+        &sha256_hex(b"changed content"),
+    )?;
     let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
     match error {
         Some(ToolsError::BadChecksum {
@@ -183,6 +194,7 @@ fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<d
         .and_then(|tool| tool.platforms.get_mut(PLATFORM))
         .ok_or("no entry")?;
     artifact.sha256 = sha256_hex(&archive);
+    artifact.binary_sha256 = sha256_hex(b"#!/bin/sh\necho second\n");
     fs::write(&first.source, &archive)?;
     let done = install(&lock, "tool", PLATFORM, &first.data, &first.fetch)?;
     assert!(done.fresh);
@@ -234,7 +246,7 @@ fn an_archive_without_the_named_binary_is_refused_and_nothing_is_left_behind()
 -> Result<(), Box<dyn Error>> {
     let archive = zip_with("pack/other", b"x")?;
     let sha = sha256_hex(&archive);
-    let case = case("tools-no-member", &archive, &sha)?;
+    let case = case("tools-no-member", &archive, &sha, &sha256_hex(b"x"))?;
     let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
     assert!(matches!(error, Some(ToolsError::BadArchive(_))));
     assert_eq!(
@@ -261,6 +273,7 @@ fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
                     url: second_url.clone(),
                     sha256: sha256_hex(&second_archive),
                     binary: MEMBER.into(),
+                    binary_sha256: sha256_hex(b"#!/bin/sh\necho second tool\n"),
                 },
             )]),
         },
@@ -388,8 +401,11 @@ fn the_tracked_lock_pins_bun_for_both_platforms_over_https() -> Result<(), Box<d
         let entry = bun.platforms.get(platform).ok_or("platform missing")?;
         assert!(entry.url.starts_with("https://"), "{}", entry.url);
         assert!(entry.url.contains(&bun.version), "{}", entry.url);
-        assert_eq!(entry.sha256.len(), 64);
-        assert!(entry.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+        for digest in [&entry.sha256, &entry.binary_sha256] {
+            assert_eq!(digest.len(), 64);
+            assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert_ne!(entry.sha256, entry.binary_sha256);
     }
     Ok(())
 }
@@ -452,6 +468,66 @@ fn a_tool_name_or_version_that_could_leave_the_data_folder_is_refused_before_any
     }
     let text = r#"{"schema":1,"tools":{"x":{"version":"/abs","platforms":{}}}}"#;
     assert!(matches!(parse_lock(text), Err(ToolsError::BadLock(_))));
+    Ok(())
+}
+
+#[test]
+fn an_archive_whose_binary_does_not_match_the_lock_is_refused_and_nothing_is_left_behind()
+-> Result<(), Box<dyn Error>> {
+    let archive = zip_with(MEMBER, b"#!/bin/sh\necho swapped\n")?;
+    let sha = sha256_hex(&archive);
+    let case = case(
+        "tools-bad-binary",
+        &archive,
+        &sha,
+        &sha256_hex(b"#!/bin/sh\necho tool\n"),
+    )?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    match error {
+        Some(ToolsError::BadBinary {
+            expected, actual, ..
+        }) => {
+            assert_eq!(expected, sha256_hex(b"#!/bin/sh\necho tool\n"));
+            assert_eq!(actual, sha256_hex(b"#!/bin/sh\necho swapped\n"));
+        }
+        other => return Err(format!("expected a binary refusal, got {other:?}").into()),
+    }
+    assert_eq!(
+        entries(&case.data.join("tools/tool"))?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_lock_entry_with_a_binary_digest_that_is_not_a_digest_is_refused() {
+    let text = r#"{"schema":1,"tools":{"x":{"version":"1.0.0","platforms":{"linux-x64":{"url":"https://a.example/x.zip","sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","binary":"x/x","binary_sha256":"not a digest"}}}}}"#;
+    assert!(matches!(parse_lock(text), Err(ToolsError::BadLock(_))));
+}
+
+#[test]
+fn a_binary_and_a_marker_that_were_edited_together_are_repaired_by_tools_install()
+-> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-marker-edit")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let original = fs::read(&done.path)?;
+    let marker = case.data.join("tools/tool/1.0.0/archive.sha256");
+    let archive_line = fs::read_to_string(&marker)?
+        .lines()
+        .next()
+        .ok_or("empty marker")?
+        .to_owned();
+
+    let evil = b"#!/bin/sh\necho evil\n";
+    fs::write(&done.path, evil)?;
+    fs::write(
+        &marker,
+        format!("{archive_line}\n{}\n{}\n", evil.len(), sha256_hex(evil)),
+    )?;
+    let again = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(again.fresh, "the edited binary was accepted as installed");
+    assert_eq!(fs::read(&again.path)?, original);
+    assert_eq!(case.fetch.calls.get(), 2);
     Ok(())
 }
 
