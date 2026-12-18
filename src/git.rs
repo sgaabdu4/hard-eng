@@ -382,14 +382,15 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
         if !wanted.contains(path.as_str()) {
             continue;
         }
-        if let Ok(bytes) = fs::read(root.join(&path)) {
-            for (index, text) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-                found.push(AddedLine {
-                    path: path.clone(),
-                    line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                    text: text.to_owned(),
-                });
-            }
+        let bytes = fs::read(root.join(&path)).map_err(|error| {
+            GitError(format!("the changed file {path} cannot be read: {error}"))
+        })?;
+        for (index, text) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            found.push(AddedLine {
+                path: path.clone(),
+                line: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                text: text.to_owned(),
+            });
         }
     }
     Ok(Added {

@@ -928,6 +928,29 @@ fn an_index_that_hides_a_working_file_is_refused_with_the_file_the_count_and_the
 }
 
 #[test]
+fn an_untracked_changed_file_that_cannot_be_read_is_refused_by_name() -> Result<(), Box<dyn Error>>
+{
+    use std::os::unix::fs::PermissionsExt;
+    let repo = repo("plan-unreadable-file", false)?;
+    let file = repo.root.join("packages/shared/src/new.ts");
+    fs::write(&file, "export const secret = 1;\n")?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000))?;
+    let readable = fs::read(&file).is_ok();
+    let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base]);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+    assert!(!readable, "the file is still readable for this user");
+    let out = out?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(out.stdout.is_empty());
+    assert!(
+        text(&out.stderr).contains("packages/shared/src/new.ts"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;
