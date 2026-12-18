@@ -646,10 +646,14 @@ def test_an_output_that_the_test_overlay_brings_is_put_back_after_build_runner(
 
 
 AGGREGATE = ("app/lib/i18n/strings.g.dart", "app/lib/i18n/strings_en.g.dart")
-AGGREGATE_FILTERS = [
-    "--build-filter=lib/i18n/strings.g.dart",
-    "--build-filter=lib/i18n/strings_en.g.dart",
-]
+BUILDS_LIKE_BUILD_RUNNER = (
+    'full=yes; for a in "$@"; do case "$a" in --build-filter=*) full=no; '
+    'f="${a#--build-filter=}"; case "$f" in lib/i18n/*) ;; *) '
+    'mkdir -p "$(dirname "$f")"; echo "// made" > "$f";; esac;; esac; done; '
+    'if [ "$full" = yes ]; then mkdir -p lib/i18n; for f in i18n/strings.g.dart '
+    'i18n/strings_en.g.dart cart.freezed.dart; do echo "// made" > "lib/$f"; '
+    "done; fi"
+)
 
 
 def _aggregate_made(
@@ -660,23 +664,21 @@ def _aggregate_made(
         tmp_path,
         monkeypatch,
         differ=differ,
-        dart=MAKES_FILTERED,
+        dart=BUILDS_LIKE_BUILD_RUNNER,
         outputs=AGGREGATE,
     )
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert [rel for rel in AGGREGATE if (tree / rel).is_file()] == list(AGGREGATE)
+    assert _filters(log) == []
+    assert sum(line.startswith("dart ") for line in log.read_text().splitlines()) == 1
     return tree, pre_fix, log
 
 
-def test_an_output_with_no_same_name_source_joins_the_build_runner_call(
+def test_an_output_with_no_same_name_source_makes_one_full_build_of_its_package(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, _, log = _aggregate_made(repository, tmp_path, monkeypatch, differ=True)
-    assert sorted(_filters(log)) == [
-        "--build-filter=lib/cart.freezed.dart",
-        *AGGREGATE_FILTERS,
-    ]
-    assert sum(line.startswith("dart ") for line in log.read_text().splitlines()) == 1
+    tree, _, _ = _aggregate_made(repository, tmp_path, monkeypatch, differ=True)
+    assert (tree / "app/lib/cart.freezed.dart").read_text() == "// made\n"
 
 
 def test_an_output_with_no_same_name_source_alone_is_made_and_refused_only_on_a_generator_error(
@@ -685,19 +687,24 @@ def test_an_output_with_no_same_name_source_alone_is_made_and_refused_only_on_a_
     tree, pre_fix, log = _aggregate_made(
         repository, tmp_path, monkeypatch, differ=False
     )
-    assert sorted(_filters(log)) == AGGREGATE_FILTERS
     source = "lib/i18n/strings.i18n.json"
     failed = f"build_runner failed (exit 1): E json_serializable (lazy) on {source}"
-    for body, problem in (
-        ("exit 0", None),
-        (f"cat <<'OUT'\n{_rejected(source)}OUT\nexit 1", f"{failed}: {REJECTED}"),
+    for body, limit, problem in (
+        ("exit 0", 60.0, None),
+        ("exec sleep 30", 1.0, "build_runner did not finish within 1 s"),
+        (
+            f"cat <<'OUT'\n{_rejected(source)}OUT\nexit 1",
+            60.0,
+            f"{failed}: {REJECTED}",
+        ),
     ):
         git(repository, "worktree", "remove", "--force", str(tree))
         git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
         write(tmp_path, "bin/dart", f"#!/bin/sh\n{body}\n")
-        assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) == (
+        assert regression_red.prepare_deps(repository, tree, GROUP, GATE, limit) == (
             problem
         )
+        assert not (tree / AGGREGATE[0]).exists()
     git(repository, "worktree", "remove", "--force", str(tree))
     git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     write(repository, "app/.dart_tool/package_config.json", '{"packages": []}\n')
