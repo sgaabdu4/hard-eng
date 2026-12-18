@@ -449,3 +449,34 @@ fn a_picked_package_that_lost_its_last_test_file_is_a_finding_of_the_test_job_na
     assert_eq!(record.result, Outcome::Failure);
     Ok(())
 }
+
+#[test]
+fn a_skipped_or_todo_case_in_a_picked_package_is_a_finding_of_the_test_job_with_file_and_name()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-skipped-case")?;
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/money.test.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/money.test.ts",
+        "\ntest.skipIf(true)(\"hidden by a condition\", () => {});\ntest.todo(\"a case for later\");\n",
+    )?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for (offset, name) in [(2, "hidden by a condition"), (3, "a case for later")] {
+        let wanted = format!(
+            "packages/shared/src/money.test.ts:{} skipped test: {name} (js-test)",
+            before + offset
+        );
+        assert!(errors.contains(&wanted), "{errors}");
+    }
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(record.result, Outcome::Failure);
+    Ok(())
+}

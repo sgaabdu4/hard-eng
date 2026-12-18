@@ -480,3 +480,27 @@ fn a_package_that_the_change_removes_leaves_the_type_job_to_the_packages_that_re
     assert_eq!(found.get("js-types"), Some(&Outcome::Success), "{found:?}");
     Ok(())
 }
+
+#[test]
+fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("check-conditional-skip")?;
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/money.test.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/money.test.ts",
+        "\ntest.skipIf(true)(\"hidden\", () => {});\ntest.todoIf(true)(\"later\", () => {});\ntest.if(false)(\"never\", () => {});\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for offset in [2, 3, 4] {
+        let expected = format!(
+            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            before + offset
+        );
+        assert!(errors.contains(&expected), "{errors}");
+    }
+    Ok(())
+}

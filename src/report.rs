@@ -626,6 +626,20 @@ pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
+pub fn junit_skipped(path: &Path) -> Result<Vec<Location>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
+    Ok(read_junit(&text)?
+        .into_iter()
+        .filter(|case| case.skipped)
+        .map(|case| Location {
+            file: case.file.unwrap_or_default(),
+            line: case.line,
+            rule: Some(format!("skipped test: {}", case.name)),
+        })
+        .collect())
+}
+
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     let mut reader = Reader::from_str(text);
     let mut state = JunitState {

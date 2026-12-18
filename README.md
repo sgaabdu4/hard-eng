@@ -22,6 +22,7 @@ The gate runs the format check, the lints as errors, the switch-off scan and the
 - A run that exits 0 with no report is invalid. The reports of an earlier run are deleted before Bun starts.
 - The package that the change does not reach is not run.
 - A picked package that had test files at the base and has none now is a finding of `js-test`, named by package. The command and the job list use one rule for this.
+- A skipped or todo case in the JUnit report is a finding of `js-test`, with its file, line and test name. The switch-off scan also refuses the conditional forms `.skipIf(`, `.todoIf(` and `.if(`.
 - One record is written for the job `js-test`. Its evidence is the JUnit report.
 
 The same run gives a second record, for the job `changed-lines-covered`.

@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SWITCH_OFFS: [&str; 10] = [
+const SWITCH_OFFS: [&str; 13] = [
     "eslint-disable",
     "oxlint-disable",
     "oxfmt-ignore",
@@ -23,6 +23,9 @@ const SWITCH_OFFS: [&str; 10] = [
     "@ts-expect-error",
     ".only(",
     ".skip(",
+    ".skipIf(",
+    ".todoIf(",
+    ".if(",
 ];
 
 const OXLINT_SETTINGS: &str = r#"{

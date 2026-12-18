@@ -242,6 +242,11 @@ fn test_job(
         });
     };
     let mut outcome = report::read(&Format::Junit { needed: Vec::new() }, ran.code, &ran.junit);
+    if !matches!(outcome, Outcome::Invalid(_))
+        && let Ok(skipped) = report::junit_skipped(&ran.junit)
+    {
+        outcome = with_places(outcome, skipped);
+    }
     if !matches!(outcome, Outcome::Findings { .. })
         && let Ok(seen) = report::junit_ran_files(&ran.junit)
     {
@@ -263,23 +268,33 @@ fn test_job(
 }
 
 fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {
-    let places = vanished.iter().map(|package| Location {
-        file: package.clone(),
-        line: None,
-        rule: Some(LOST.to_owned()),
-    });
+    with_places(
+        outcome,
+        vanished
+            .iter()
+            .map(|package| Location {
+                file: package.clone(),
+                line: None,
+                rule: Some(LOST.to_owned()),
+            })
+            .collect(),
+    )
+}
+
+fn with_places(outcome: Outcome, places: Vec<Location>) -> Outcome {
     match outcome {
-        Outcome::Pass if !vanished.is_empty() => Outcome::Findings {
-            count: vanished.len(),
-            locations: places.collect(),
+        Outcome::Pass if !places.is_empty() => Outcome::Findings {
+            count: places.len(),
+            locations: places,
         },
         Outcome::Findings {
             count,
             mut locations,
         } => {
+            let added = places.len();
             locations.extend(places);
             Outcome::Findings {
-                count: count + vanished.len(),
+                count: count + added,
                 locations,
             }
         }
