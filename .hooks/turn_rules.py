@@ -505,7 +505,7 @@ def decision_problems(
     words: str,
     asked: Callable[[], list[tuple[str, str]] | None],
 ) -> list[str]:
-    """Each Decision line of these plans, not in the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the question of a question dialog and an answer in its result. A line with no quoted owner words is left as it is."""
+    """Each Decision line of these plans, not in the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line with no quoted owner words is left as it is."""
     from decision_lines import normal, owner_quotes, scan_decisions
 
     spoken = f" {normal(words)} "
@@ -531,7 +531,7 @@ def decision_problems(
                 pairs = (asked() or []) if pairs is None else pairs
                 found = any(
                     all(q == normal(question) for q in questions)
-                    and all(f" {a} " in f" {normal(answer)} " for a in answers)
+                    and all(a == normal(answer) for a in answers)
                     for question, answer in pairs
                 )
             else:
