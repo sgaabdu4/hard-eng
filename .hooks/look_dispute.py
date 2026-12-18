@@ -503,18 +503,21 @@ class Owner(NamedTuple):
     proven: bool
 
 
-def branch_decisions(root: Path) -> list[tuple[str, Decision]]:
-    """Each Decision line of the plans that this branch changes, at HEAD, as its place and its parts."""
+def branch_decisions(root: Path, head: str = "HEAD") -> list[tuple[str, Decision]]:
+    """Each Decision line of the plans that this branch changes, at `head`, as its place and its parts."""
     from plans import default_branch_point
 
-    point = default_branch_point(root) or "HEAD"
-    changed = git_text(root, "diff", "--name-only", point, "HEAD", "--").splitlines()
+    point = default_branch_point(root) or head
+    changed = git_text(root, "diff", "--name-only", point, head, "--").splitlines()
     found: list[tuple[str, Decision]] = []
     for name in changed:
         if not is_plan_path(Path(name)):
             continue
         shown = subprocess.run(
-            ["git", "show", f"HEAD:{name}"], cwd=root, capture_output=True, check=False
+            ["git", "show", f"{head}:{name}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
         )
         text = shown.stdout.decode("utf-8", errors="replace")
         found += [
@@ -523,6 +526,26 @@ def branch_decisions(root: Path) -> list[tuple[str, Decision]]:
             if decision
         ]
     return found
+
+
+def gone_places(root: Path | None, entries: list[str], head: str = "HEAD") -> set[str]:
+    """The places of the Decision lines among these entries (`<place> <line>`) and the lines of the branch's plans at `head` whose owner answer another of them shares (see `decision_lines.reused`); a fresh dispute, its carry and the prompt read the same result."""
+    given = [
+        (place, decision)
+        for place, _, line in (entry.partition(" ") for entry in entries)
+        if (decision := read_line(line))
+    ]
+    branch = branch_decisions(root, head) if root is not None else []
+    return reused(list((dict(branch) | dict(given)).items()))
+
+
+def answering(root: Path | None, entries: list[str] | None) -> list[str]:
+    """The Decision entries that can answer a finding at this head (see `owners`); only these go to the reviewer as approved, while the record keeps each entry for a dispute."""
+    if not entries:
+        return []
+    cited = [(place, line) for place, _, line in (e.partition(" ") for e in entries)]
+    proven = {o.place for o in owners(cited, gone_places(root, entries)) if o.proven}
+    return [entry for entry in entries if entry.partition(" ")[0] in proven]
 
 
 def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
@@ -614,13 +637,8 @@ def by_decision(
             "with its measured fact or the markup"
         )
     placement = named.kind in PLACEMENT_KINDS
-    given = [
-        (entry.partition(" ")[0], decision)
-        for entry in cast(list[str], record.get("decisions", []))
-        if (decision := read_line(entry.partition(" ")[2]))
-    ]
-    every = dict(branch_decisions(root)) | dict(given)
-    owned = owners(decisions, reused(list(every.items())))
+    entries = cast(list[str], record.get("decisions", []))
+    owned = owners(decisions, gone_places(root, entries))
     frames = list(
         dict.fromkeys(
             part.frame

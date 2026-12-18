@@ -517,6 +517,7 @@ def review(
     point: str = "",
     start: str,
 ) -> dict[str, object]:
+    from look_dispute import answering
     from look_pictures import capture_records, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line
     from look_repair import finish
@@ -576,7 +577,7 @@ def review(
             earlier=earlier,
             held=held,
             unmeasured=unmeasured,
-            decisions=decisions,
+            decisions=answering(root, decisions),
             ends=ends.note(unmeasured),
         )
         text = measured_lines(values)
