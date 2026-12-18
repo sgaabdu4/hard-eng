@@ -40,6 +40,7 @@ WATCHED = (
 LEADS = (*RELAYED, *(watched[0] for watched in WATCHED))
 HEAD = min(len(lead) for lead in LEADS)
 HEADS = frozenset(lead[:HEAD] for lead in LEADS)
+SENTENCE_END = re.compile(r"[.!]\s|\n")
 REFUSALS = (
     (
         b" hook error: Merge refused: ",
@@ -298,14 +299,15 @@ def _only_question(text: str) -> str | None:
     if text.count("?") != 1:
         return None
     end = text.index("?") + 1
-    start = max(text.rfind(mark, 0, end) for mark in ".!\n") + 1
-    return folded(text[start:end])
+    starts = [0, *(found.end() for found in SENTENCE_END.finditer(text, 0, end))]
+    return folded(text[starts[-1] : end])
 
 
 def chat_answers(data: bytes) -> list[tuple[str, str]]:
-    """Each question that an agent message asks as its only question, with the person's next typed message, both folded; another agent message between them breaks the pair."""
+    """Each question that an agent message asks as its only question, with the person's next typed message, both folded; log rows that share a message id are one message, and another agent message between them breaks the pair."""
     found: list[tuple[str, str]] = []
     question: str | None = None
+    message = text = ""
     for raw in data.splitlines():
         if (
             b'"assistant"' not in raw
@@ -320,13 +322,18 @@ def chat_answers(data: bytes) -> list[tuple[str, str]]:
         if not isinstance(entry, dict):
             continue
         if said := _agent_text(entry).strip():
-            question = _only_question(said)
+            row = entry.get("message")
+            key = str(row.get("id") or "") if isinstance(row, dict) else ""
+            text = f"{text} {said}" if key and key == message else said
+            message = key
+            question = _only_question(text)
         elif said := (
             _claude_text(entry) if entry.get("type") == "user" else _codex_text(entry)
         ).strip():
             if question:
                 found.append((question, folded(said)))
             question = None
+            message = ""
     return found
 
 
