@@ -13,11 +13,11 @@ MENU = "Keep the site menu?"
 MADE_UP = "the owner's words are not found"
 
 
-def asked(*questions: str) -> JsonObject:
+def asked(*questions: str, name: str = "AskUserQuestion") -> JsonObject:
     tool: JsonObject = {
         "type": "tool_use",
         "id": "toolu_1",
-        "name": "AskUserQuestion",
+        "name": name,
         "input": {
             "questions": [
                 {"question": q, "options": [{"label": "Yes"}, {"label": "No"}]}
@@ -28,14 +28,22 @@ def asked(*questions: str) -> JsonObject:
     return {"type": "assistant", "message": {"role": "assistant", "content": [tool]}}
 
 
-def answered(*pairs: tuple[str, str]) -> JsonObject:
+def answered(*pairs: tuple[str, str], in_text: bool = True) -> JsonObject:
     given = ", ".join(f'"{question}"="{answer}"' for question, answer in pairs)
     result: JsonObject = {
         "type": "tool_result",
         "tool_use_id": "toolu_1",
-        "content": f"User has answered your questions: {given}. You can now continue.",
+        "content": f"Your questions have been answered: {given if in_text else ''}. "
+        "You can now continue with these answers in mind.",
     }
-    return {"type": "user", "message": {"role": "user", "content": [result]}}
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": [result]},
+        "toolUseResult": {
+            "questions": [{"question": question} for question, _ in pairs],
+            "answers": dict(pairs),
+        },
+    }
 
 
 def stop_reason(repository: Path, entries: list[JsonObject], line: str) -> str:
@@ -108,9 +116,27 @@ def test_a_decision_line_with_made_up_owner_words_blocks_stop(
             [asked(MENU, ASKED), answered((MENU, "No"), (ASKED, "Yes"))],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
+        (
+            [
+                asked(ASKED, name="mcp__harness__AskUserQuestion"),
+                answered((ASKED, "Yes (Recommended)")),
+            ],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
+        (
+            [asked(ASKED), answered((ASKED, "Yes"), in_text=False)],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
         ([said("Go on.")], "the owner, in session, 2026-12-17"),
     ],
-    ids=["typed-words", "question-dialog", "dialog-of-two", "no-quote"],
+    ids=[
+        "typed-words",
+        "question-dialog",
+        "dialog-of-two",
+        "real-form",
+        "answers-field",
+        "no-quote",
+    ],
 )
 def test_a_decision_line_with_the_owners_words_passes_stop(
     repository: Path, entries: list[JsonObject], approval: str
