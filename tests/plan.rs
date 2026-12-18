@@ -630,6 +630,8 @@ fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
         "[test]\ntest.preload = [\"./packages/shared/setup.ts\"]\n",
         "test = { preload = [\"./packages/shared/setup.ts\"] }\n",
         "[test]\n\"preload\" = [\"./packages/shared/setup.ts\"]\n",
+        "[test]\n\"pre\\u006coad\" = [\"./packages/shared/setup.ts\"]\n",
+        "[test]\n'preload' = [\"./packages/shared/setup.ts\"]\n",
     ];
     for (number, form) in forms.iter().enumerate() {
         let mut repo = repo(&format!("setup-preload-{number}"), false)?;
@@ -642,6 +644,31 @@ fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
             ],
         )?;
         repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "form {number}: {form}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the_pick()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        "[test]\npreload = [\"./a.ts\"\n",
+        "[test]\npreload = 7\n",
+        "[test]\npreload = [\"./a.ts\", 7]\n",
+    ];
+    for (number, form) in forms.iter().enumerate() {
+        let mut repo = repo(&format!("setup-unknown-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(&mut repo, &[("bunfig.toml", &format!("{bunfig}\n{form}"))])?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
         assert_eq!(
             reached(&repo)?,
             set(&["app-one", "app-two"]),
