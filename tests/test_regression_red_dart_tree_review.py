@@ -67,10 +67,14 @@ def test_a_part_line_inside_a_test_string_refuses_no_target(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    ["app/test/fixtures/x.arb", "app/lib/l10n/archive/old.arb"],
+    ids=["test-fixture", "arb-dir-subfolder"],
+)
 def test_an_arb_fixture_outside_the_arb_folder_starts_no_gen_l10n(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fixture: str
 ) -> None:
-    fixture = "app/test/fixtures/x.arb"
     tree, _, log = _project(
         repository,
         tmp_path,
@@ -82,6 +86,15 @@ def test_an_arb_fixture_outside_the_arb_folder_starts_no_gen_l10n(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert "flutter gen-l10n" not in _log_text(log)
     assert all((tree / rel).is_file() for rel in L10N)
+
+
+def test_an_untracked_arb_file_in_the_arb_folder_makes_gen_l10n_run(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, _, log = _project(repository, tmp_path, monkeypatch, differ=False)
+    write(repository, "app/lib/l10n/app_fr.arb", '{"hi": "Salut"}\n')
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert "flutter gen-l10n" in _log_text(log)
 
 
 def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
