@@ -7,7 +7,7 @@ from typing import cast
 import look
 import pytest
 import ui_measure
-from conftest import commit, git
+from conftest import SOURCE, commit, git
 from test_look import (
     PNG,
     full_plan,
@@ -619,3 +619,13 @@ def test_a_decision_heading_with_two_spaces_is_read_and_an_en_dash_is_refused() 
     assert en_dash != text
     with pytest.raises(ValueError, match="Decision line needs"):
         look_ends.decisions_of(PLAN, en_dash.encode())
+
+
+def test_the_dispute_help_names_each_condition_of_a_decision_cite() -> None:
+    checks = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
+    for text in (" ".join(look.FINDINGS_NOTE.split()), " ".join(checks.split())):
+        assert "no other Decision line of the branch quotes" in text
+        assert "as one phrase" in text
+        assert "route of its image in backticks or quotes" in text
+    ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()
+    assert "hold each of those names as one phrase" in " ".join(ux.split())
