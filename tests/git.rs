@@ -181,3 +181,18 @@ fn a_patch_block_that_git_calls_binary_is_unknown_and_an_added_line_that_starts_
         ]
     );
 }
+
+#[test]
+fn a_tracked_file_that_an_ignore_rule_matches_stays_in_the_tree() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-tracked-ignored")?;
+    write(&root, ".gitignore", "node_modules\na.ts\n")?;
+    let hasher = TreeHasher::new(&root);
+    let before = hasher.hash()?;
+    write(&root, "a.ts", "one\nCHANGED\nthree\n")?;
+    let after = hasher.hash()?;
+    assert_ne!(before, after);
+    git(&root, &["add", ".gitignore"])?;
+    git(&root, &["commit", "-q", "-a", "-m", "next"])?;
+    assert_eq!(after, git(&root, &["rev-parse", "HEAD^{tree}"])?);
+    Ok(())
+}

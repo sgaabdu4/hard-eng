@@ -300,6 +300,7 @@ impl TreeHasher {
     }
 
     pub fn hash(&self) -> Result<String, GitError> {
+        git(&self.root, &["read-tree", "HEAD"], Some(&self.index))?;
         git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
         git(
             &self.root,
