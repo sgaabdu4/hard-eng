@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -592,6 +592,61 @@ fn replacing_a_symbolic_link_with_a_file_does_not_block_the_plan_commands()
     )?;
     assert!(names(&listed(&repo)?).contains("changed-lines-covered"));
     assert_eq!(reached(&repo)?, set(&["app-one"]));
+    Ok(())
+}
+
+fn real_git() -> Result<PathBuf, Box<dyn Error>> {
+    let path = std::env::var_os("PATH").ok_or("no PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| "no git on PATH".into())
+}
+
+fn script(path: &Path, body: &str) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, body)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+fn jobs_with_path(repo: &Repo, first: &Path) -> Result<std::process::Output, Box<dyn Error>> {
+    let old = std::env::var_os("PATH").ok_or("no PATH")?;
+    let mut parts = vec![first.to_owned()];
+    parts.extend(std::env::split_paths(&old));
+    Ok(std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["jobs", "--base", &repo.base])
+        .current_dir(&repo.root)
+        .env("PATH", std::env::join_paths(parts)?)
+        .output()?)
+}
+
+#[test]
+fn a_checkout_with_another_owner_is_trusted_for_the_folder_that_was_asked_for()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-owner", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = scratch::scratch("plan-owner-bin")?;
+    script(
+        &tools.join("git"),
+        &format!(
+            "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
+            real_git()?.display()
+        ),
+    )?;
+    let out = jobs_with_path(&repo, &tools)?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).contains("js-types"),
+        "{}",
+        text(&out.stdout)
+    );
     Ok(())
 }
 

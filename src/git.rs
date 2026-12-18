@@ -47,6 +47,13 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             "-c",
             "core.fsmonitor=false",
         ])
+        .arg("-c")
+        .arg(format!(
+            "safe.directory={}",
+            root.canonicalize()
+                .unwrap_or_else(|_| root.to_owned())
+                .display()
+        ))
         .args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
