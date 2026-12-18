@@ -177,19 +177,44 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
         match bunfig::preloads(&text) {
-            None => causes.push(Cause::TestSetup { path: file }),
-            Some(named) => {
+            Some(named) if named.iter().all(|value| understood(value)) => {
                 for value in named {
-                    if let Some(path) = normalized(dir, &value)
-                        && paths.contains(&path)
-                    {
-                        causes.push(Cause::TestSetup { path });
+                    if let Some(wanted) = normalized(dir, &value) {
+                        causes.extend(
+                            paths
+                                .iter()
+                                .filter(|path| names_file(&wanted, path))
+                                .map(|path| Cause::TestSetup { path: path.clone() }),
+                        );
                     }
                 }
             }
+            _ => causes.push(Cause::TestSetup { path: file }),
         }
     }
     Ok(causes)
+}
+
+fn understood(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with(['/', '~'])
+        && !value.contains(['\\', ':'])
+        && !value.chars().any(char::is_whitespace)
+}
+
+fn without_extension(path: &str) -> &str {
+    let name_at = path.rfind('/').map_or(0, |at| at + 1);
+    match path[name_at..].rfind('.') {
+        Some(dot) if dot > 0 => &path[..name_at + dot],
+        _ => path,
+    }
+}
+
+fn names_file(wanted: &str, changed: &str) -> bool {
+    changed == wanted
+        || without_extension(changed) == wanted
+        || without_extension(changed) == without_extension(wanted)
+        || changed.starts_with(&format!("{wanted}/"))
 }
 
 fn pick_packages(
