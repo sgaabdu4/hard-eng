@@ -224,9 +224,6 @@ NOT_THE_PERSON: list[JsonObject] = [
         ([said("Delegated tasks may waive the real mail run.")], False),
         ([said("[Thread: Menu; ref=a1b2]\n\nFine, waive the mail run.")], False),
         ([said("Update on pull requests: fine, waive the mail run.")], False),
-        ([said("Pull request #12 can waive the real mail run.")], False),
-        ([said("Update on pull request #12: fine, waive the mail run.")], False),
-        ([said(f"{PULL} is green, so waive the mail run.")], False),
         (
             [
                 {
@@ -331,6 +328,28 @@ def test_a_message_that_the_harness_relays_is_not_the_persons_words(
     }
     reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
     assert "did not ask for" in reason
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Pull request #12 can waive the real mail run.",
+        "Update on pull request #12: fine, waive the mail run.",
+        f"{PULL} is green, so waive the mail run.",
+    ],
+    ids=["names-a-pr", "update-words", "with-link"],
+)
+def test_a_typed_message_that_starts_like_a_pull_request_notice_counts(
+    tmp_path: Path, client: str, text: str
+) -> None:
+    entry = said(text) if client == "claude" else codex_item("UserMessage", text)
+    log = claude_log(tmp_path / "session.jsonl", entry)
+    payload: JsonObject = {
+        "transcript_path": str(log),
+        "last_assistant_message": "I can waive the real-service run (Recommended).",
+    }
+    assert turn_text.with_turn_problems(payload, {}) == {}
 
 
 @pytest.mark.parametrize("client", ["claude", "codex"])
