@@ -123,3 +123,19 @@ def test_no_clutter_frame_removal_with_owner_decision_passes(
         )
     )
     assert validate_plan(path) == "Complete"
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        "Pass — 9 kept, 2 removed (the row action buttons, now in a row menu; a badge)",
+        "Pass — 9 kept, 1 removed (the New badge, now the theme accent dot)",
+        "Pass — 9 kept, 1 removed (the helper line under the table header)",
+    ],
+)
+def test_a_removed_list_that_names_a_page_part_passes(
+    tmp_path: Path, visual_plan: str, verdict: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter=verdict))
+    assert validate_plan(path) == "Complete"
