@@ -92,7 +92,6 @@ def with_turn_problems(
             root,
             session[0],
             plans,
-            person,
             partial(cited_log, payload),
             partial(transcript, payload),
         )
