@@ -483,3 +483,19 @@ def test_stop_reads_the_base_plan_and_the_transcript_once(
     turn_text.with_turn_problems(payload, {}, repository, (base, [name]))
     shown = [line for line in trace.read_text().splitlines() if "git show" in line]
     assert (sum(f"{base}:{name}" in line for line in shown), len(reads)) == (shows, 1)
+
+
+SPLIT = [said("Yes."), said("Drop the footer on the reset page?")]
+SPLIT_WORDS = "yes, drop the footer on the reset page"
+
+
+def test_a_quote_that_spans_two_typed_messages_blocks_stop(repository: Path) -> None:
+    line = f'the owner said "{SPLIT_WORDS}" 2026-12-17'
+    assert MADE_UP in stop_reason(repository, SPLIT, FOOTER + line)
+
+
+def test_a_quote_that_spans_two_messages_of_a_cited_session_blocks_stop(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = f'the owner said "{SPLIT_WORDS}" (session {CITED}) 2026-12-17'
+    assert MADE_UP in cited_reason(repository, monkeypatch, SPLIT, line)
