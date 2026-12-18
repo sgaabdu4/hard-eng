@@ -9,7 +9,7 @@ import ui_regress
 from conftest import git
 from test_local_ui_proof import clear_ci
 from test_ui_quality import WIDTHS
-from test_ui_regress import WHOLE, captures, every, problem, screen
+from test_ui_regress import CUT, WHOLE, captures, every, problem, screen
 
 URL = "http://127.0.0.1:9/account"
 STEPS = [["click", "#new"], ["wait", "#step"]]
@@ -144,6 +144,24 @@ def test_a_plain_start_capture_of_another_route_width_or_no_base_does_not_anchor
             image.unlink()
             image.with_suffix(".json").unlink()
     assert "capture the start route" in problem(root)
+
+
+def test_the_state_before_an_absent_click_is_judged_only_by_its_own_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    steps = LATER_CLICKS["menu"]
+    replayed(root, "after", steps=steps)
+    base = base_of(root)
+    absent(root, base, steps=steps, step=1)
+    anchor(root, base)
+    assert problem(root) == ""
+    captures(root, "opened", every(CUT), steps=["click"])
+    captures(root, "opened-base", every(WHOLE), commit=base, steps=["click"])
+    replayed(root, "opened", steps=steps[:1])
+    replayed(root, "opened-base", steps=steps[:1])
+    assert "the head makes a changed screen worse than the base" in problem(root)
 
 
 def test_an_absent_record_without_a_matched_start_capture_is_refused(
