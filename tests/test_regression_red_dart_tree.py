@@ -115,7 +115,7 @@ def _project(
             tmp_path,
             f"bin/{name}",
             f'#!/bin/sh\necho "{name} $*" >> {log}\npwd >> {log}\n'
-            f"[ -e lib/model.g.dart ] && echo early >> {log}\n{body}\n",
+            f"if [ -e lib/model.g.dart ]; then echo early >> {log}; fi\n{body}\n",
         )
         (tmp_path / "bin" / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
