@@ -191,10 +191,21 @@ def agent(text: str, message: str = "") -> JsonObject:
     return {"type": "assistant", "message": row}
 
 
+def codex_agent(text: str) -> JsonObject:
+    item: JsonObject = {
+        "type": "AgentMessage",
+        "content": [{"type": "Text", "text": text}],
+        "phase": "final_answer",
+    }
+    return {"type": "event_msg", "payload": {"type": "item_completed", "item": item}}
+
+
 def chat(client: str, *turns: tuple[str, str]) -> list[JsonObject]:
     if client == "codex":
-        kinds = {"agent": "AgentMessage", "person": "UserMessage"}
-        return [codex_item(kinds[who], text) for who, text in turns]
+        return [
+            codex_agent(text) if who == "agent" else codex_item("UserMessage", text)
+            for who, text in turns
+        ]
     return [agent(text) if who == "agent" else said(text) for who, text in turns]
 
 
