@@ -181,3 +181,52 @@ def test_an_unread_dialog_answer_tells_the_agent_to_have_the_person_type_it(
     entries = [codex_item("UserMessage", "Go on.")]
     reason = stop_reason(repository, entries, FOOTER + approval)
     assert "ask the person to type the choice" in reason
+
+
+def agent(text: str) -> JsonObject:
+    content: JsonObject = {"type": "text", "text": text}
+    return {"type": "assistant", "message": {"role": "assistant", "content": [content]}}
+
+
+def chat(client: str, *turns: tuple[str, str]) -> list[JsonObject]:
+    if client == "codex":
+        kinds = {"agent": "AgentMessage", "person": "UserMessage"}
+        return [codex_item(kinds[who], text) for who, text in turns]
+    return [agent(text) if who == "agent" else said(text) for who, text in turns]
+
+
+CHAT_YES = f'asked "{ASKED}", the owner said "yes" 2026-12-17'
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_one_question_in_chat_and_a_typed_yes_pass_stop(
+    repository: Path, client: str
+) -> None:
+    entries = chat(
+        client, ("agent", f"I checked the page. {ASKED}"), ("person", "Yes.")
+    )
+    assert MADE_UP not in stop_reason(repository, entries, FOOTER + CHAT_YES)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("turns", "approval"),
+    [
+        ([("agent", f"{ASKED} Or keep it?"), ("person", "yes")], CHAT_YES),
+        (
+            [("agent", ASKED), ("agent", "I will wait."), ("person", "yes")],
+            CHAT_YES,
+        ),
+        (
+            [("agent", ASKED), ("person", "yes")],
+            'asked "drop the footer?", the owner said "yes" 2026-12-17',
+        ),
+        ([("agent", ASKED), ("person", "yes, and keep the menu")], CHAT_YES),
+    ],
+    ids=["two-questions", "later-message", "part-of-question", "longer-answer"],
+)
+def test_a_chat_answer_that_does_not_fit_the_asked_form_blocks_stop(
+    repository: Path, client: str, turns: list[tuple[str, str]], approval: str
+) -> None:
+    entries = chat(client, *turns)
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + approval)
