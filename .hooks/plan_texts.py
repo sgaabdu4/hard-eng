@@ -190,7 +190,7 @@ def decided_in(texts: list[tuple[str, str]]) -> list[str]:
 
 
 def decided_places(texts: list[tuple[str, str]]) -> list[str]:
-    """The `file:line` of each dated `Decision:` line in these plan texts: a finding answers only by citing the line itself, and only a line that look also applies answers it; a line that look refuses answers nothing here, and a new review refuses it."""
+    """The `file:line` of each dated `Decision:` line in these plan texts: a finding answers only by citing the line itself, and any dated line answers it. Look reads the same lines but answers a look item only with a line whose quoted owner words name the item. A line that the parser refuses answers nothing here, and a new review refuses it."""
     if not texts:
         return []
     from decision_lines import scan_decisions
