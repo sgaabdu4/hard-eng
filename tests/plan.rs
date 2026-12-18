@@ -651,6 +651,40 @@ fn a_checkout_with_another_owner_is_trusted_for_the_folder_that_was_asked_for()
 }
 
 #[test]
+fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-planted-git", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let marker = scratch::scratch("plan-planted-git-marker")?.join("ran");
+    let planted = repo.root.join("node_modules/.bin");
+    script(
+        &planted.join("git"),
+        &format!(
+            "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
+            marker.display(),
+            real_git()?.display()
+        ),
+    )?;
+    let out = jobs_with_path(&repo, &planted)?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(out.stdout.is_empty());
+    let errors = text(&out.stderr);
+    assert!(errors.contains("node_modules/.bin/git"), "{errors}");
+    assert!(!marker.exists(), "the planted git ran");
+
+    let linked = repo.root.join("tools");
+    fs::create_dir_all(&linked)?;
+    std::os::unix::fs::symlink(real_git()?, linked.join("git"))?;
+    let out = jobs_with_path(&repo, &linked)?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(text(&out.stderr).contains("tools/git"));
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

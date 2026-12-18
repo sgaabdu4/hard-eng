@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
@@ -29,8 +30,60 @@ impl std::fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
+static GIT_ON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+fn locate_git() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let here = std::env::current_dir().ok()?;
+    std::env::split_paths(&path)
+        .map(|dir| {
+            if dir.is_absolute() {
+                dir
+            } else {
+                here.join(dir)
+            }
+        })
+        .map(|dir| dir.join("git"))
+        .find(|candidate| {
+            fs::metadata(candidate).is_ok_and(|found| found.is_file() && is_executable(&found))
+        })
+}
+
+#[cfg(unix)]
+fn is_executable(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_metadata: &fs::Metadata) -> bool {
+    true
+}
+
+fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
+    let found = GIT_ON_PATH
+        .get_or_init(locate_git)
+        .clone()
+        .ok_or_else(|| GitError("git cannot start: no git is on PATH. Install git.".into()))?;
+    let folders: Vec<PathBuf> = [Some(root.to_owned()), root.canonicalize().ok()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let resolved = found.canonicalize().unwrap_or_else(|_| found.clone());
+    if folders
+        .iter()
+        .any(|folder| found.starts_with(folder) || resolved.starts_with(folder))
+    {
+        return Err(GitError(format!(
+            "the git found on PATH is {}, which is inside the project folder, so project files could choose what git runs. Next step: put a git outside the project first on PATH, and run hard-eng directly, not through a package script.",
+            found.display()
+        )));
+    }
+    Ok(found)
+}
+
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(trusted_git(root)?);
     command
         .current_dir(root)
         .env_clear()
