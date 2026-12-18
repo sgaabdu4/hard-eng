@@ -43,6 +43,19 @@ pub fn test_files(loaded: &work::Loaded) -> Result<BTreeSet<String>, CheckError>
     Ok(tests)
 }
 
+pub fn had_tests(loaded: &work::Loaded) -> Result<bool, CheckError> {
+    for package in loaded.pick.packages() {
+        let files = git::files_at(&loaded.root, &loaded.base, package)?;
+        if files
+            .iter()
+            .any(|file| is_test_file(file) && !has_modules_folder(file))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {

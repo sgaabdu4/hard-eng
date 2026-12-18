@@ -36,7 +36,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 
 - `switch-offs-added` and `js-types` are expected for every change that has a file.
 - `js-format` and `js-lint` are expected when a source file is added or edited.
-- `js-test` is expected when a picked package has a test file.
+- `js-test` is expected when a picked package has a test file at the base or at the head, so a change that deletes the tests cannot remove it.
 - `changed-lines-covered` is expected when a source line of a picked package is added or edited.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
 

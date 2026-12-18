@@ -333,3 +333,35 @@ fn the_units_need_a_base_and_take_no_records_folder() -> Result<(), Box<dyn Erro
     assert_eq!(extra.status.code(), Some(2));
     Ok(())
 }
+
+#[test]
+fn a_change_that_deletes_every_test_file_still_expects_the_test_job_and_it_has_no_success()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("plan-tests-deleted")?;
+    let files = git(&repo.root, &["ls-files", "--", "*.test.ts"])?;
+    assert!(files.lines().count() >= 8, "{files}");
+    for file in files.lines() {
+        fs::remove_file(repo.root.join(file))?;
+    }
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let pairs = listed(&repo)?;
+    assert!(
+        pairs.contains(&("ci".to_owned(), "js-test".to_owned())),
+        "{pairs:?}"
+    );
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("packages/shared/src/money.ts:"), "{errors}");
+    assert!(
+        errors.contains("no test loads this file (changed-lines-covered)"),
+        "{errors}"
+    );
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(record.result, Outcome::Skipped);
+    Ok(())
+}

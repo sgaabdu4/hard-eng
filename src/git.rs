@@ -119,6 +119,15 @@ pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     Ok(files)
 }
 
+pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitError> {
+    let out = git(
+        root,
+        &["ls-tree", "-r", "-z", "--name-only", rev, "--", under],
+        None,
+    )?;
+    Ok(split_nul(&out))
+}
+
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<(), GitError> {
     let listing = git(
         root,
