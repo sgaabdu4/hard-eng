@@ -476,10 +476,11 @@ def plan_problems(
         ]
     if not (added or decided) or (data := log()) is None:
         return []
-    from person_words import person_words
+    from person_words import folded, person_messages, person_words
 
-    words = person_words(data)
-    problems = decision_problems(decided, words, data, cited) if decided else []
+    messages = person_messages(data)
+    words = folded(" ".join(messages))
+    problems = decision_problems(decided, messages, data, cited) if decided else []
 
     for name, line in added:
         quotes = [
@@ -513,13 +514,16 @@ def cited_session(line: str) -> str:
 
 
 def given(
-    answers: list[str], questions: list[str], spoken: str, pairs: list[tuple[str, str]]
+    answers: list[str],
+    questions: list[str],
+    spoken: list[str],
+    pairs: list[tuple[str, str]],
 ) -> bool:
-    """True when the quoted answers stand in the spoken words, or, with quoted questions, when one question and answer pair matches them whole."""
+    """True when each quoted answer stands inside one spoken message, or, with quoted questions, when one question and answer pair matches them whole."""
     from decision_lines import normal
 
     if not questions:
-        return all(f" {a} " in spoken for a in answers)
+        return all(any(f" {a} " in text for text in spoken) for a in answers)
     return any(
         all(q == normal(question) for q in questions)
         and all(a == normal(answer) for a in answers)
@@ -529,14 +533,14 @@ def given(
 
 def decision_problems(
     plans: list[tuple[str, str, str]],
-    words: str,
+    messages: list[str],
     data: bytes,
     cited: Callable[[str], bytes | None],
 ) -> list[str]:
     """Each Decision line of these plans (each as its name, its text and its text at the session base), not among the Decision lines of the base text, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
     from decision_lines import normal, owner_quotes, scan_decisions
 
-    spoken = f" {normal(words)} "
+    spoken = [f" {normal(text)} " for text in messages]
     pairs: list[tuple[str, str]] | None = None
     logs: dict[str, bytes | None] = {}
     problems: list[str] = []
@@ -581,7 +585,7 @@ def decision_problems(
                         "Ask the owner and quote the answer. When the session log "
                         "holds no dialog answer (Codex), ask the person to type the "
                         "choice and quote it."
-                        if words.strip()
+                        if any(text.strip() for text in messages)
                         else "If the person typed these words in another session, get "
                         "its id from the session that gave you the task and cite it. "
                         "When no session holds the words, remove the quote; the item "
@@ -591,13 +595,15 @@ def decision_problems(
     return problems
 
 
-def cited_words(data: bytes, questions: list[str]) -> tuple[str, list[tuple[str, str]]]:
-    """The spoken words and the question and answer pairs of a cited session's log, each read only when the line needs it."""
+def cited_words(
+    data: bytes, questions: list[str]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """The spoken messages and the question and answer pairs of a cited session's log, each read only when the line needs it."""
     if questions:
         from question_answers import answer_pairs
 
-        return "", answer_pairs(data)
+        return [], answer_pairs(data)
     from decision_lines import normal
-    from person_words import person_words
+    from person_words import person_messages
 
-    return f" {normal(person_words(data))} ", []
+    return [f" {normal(text)} " for text in person_messages(data)], []
