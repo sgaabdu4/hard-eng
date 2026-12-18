@@ -106,7 +106,7 @@ def unstructured_reason(path: Path) -> str | None:
 
 
 def start_error(text: str) -> str | None:
-    """The first line that says why a tool stopped: its first printed line with an error or a failure; else the first error line, then the first failure line, of its reporter error events; else its first line."""
+    """The first line that says why a tool stopped: its first printed line with an error, a failure, an exception or build_runner's `E ` level, with the next line when it ends in a colon; else the first error line, then the first failure line, of its reporter error events; else its first line."""
     plain = [line.strip() for line in plain_lines(text)]
     events: list[str] = []
     for event in dart_event_lines(text):
@@ -115,8 +115,12 @@ def start_error(text: str) -> str | None:
         ):
             events += [part.strip() for part in error.splitlines() if part.strip()]
     words = ("error", "fail")
-    for line in plain:
-        if any(word in line.lower() for word in words):
+    for index, line in enumerate(plain):
+        if line.startswith("E ") or any(
+            word in line.lower() for word in (*words, "exception")
+        ):
+            if line.endswith(":") and index + 1 < len(plain):
+                line = f"{line} {plain[index + 1]}"
             return line[:300]
     for word in words:
         if found := next((line for line in events if word in line.lower()), None):
