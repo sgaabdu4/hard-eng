@@ -177,13 +177,14 @@ def _ignored_outputs(
     needs: dict[str, str],
     known: set[str],
     copy: Copy,
-) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]]]:
-    """Copy each ignored gen-l10n output whose files match; return each gen-l10n folder with whether it matches, and the outputs that no `part` line names to make in each package."""
+) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str]]:
+    """Copy each ignored gen-l10n output whose files match; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, and those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written."""
     from generated_marks import LocalizationOutput, localization_output
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
+    loose: set[str] = set()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
     for rel in _git_files(root, *ignored):
         path = PurePosixPath(rel)
@@ -198,9 +199,16 @@ def _ignored_outputs(
                 copy(rel)
             continue
         stem = path.parent / f"{path.name.partition('.')[0]}.dart"
-        if path.name.count(".") > 1 and stem.as_posix() in known:
-            make.setdefault(_home(tree, path), []).append(rel)
-    return l10n, make
+        if path.name.count(".") < 2:
+            continue
+        home = _home(tree, path)
+        if stem.as_posix() not in known:
+            inner = path.relative_to(home).parts
+            if (root / stem).exists() or any(p.startswith(".") for p in inner):
+                continue
+            loose.add(rel)
+        make.setdefault(home, []).append(rel)
+    return l10n, make, loose
 
 
 def _build(
@@ -210,11 +218,12 @@ def _build(
     outputs: list[str],
     present: list[str],
     timeout: float,
+    needed: bool,
 ) -> str | None:
-    """Run build_runner for `outputs` of the package at `home`, and put back each output of the tree that it deletes."""
+    """Run build_runner for `outputs` of the package at `home`, and put back each output of the tree that it deletes; a package with no build_runner is refused only when an output is `needed`."""
     cmd = _build_runner(root, tree, home, sorted(outputs))
     if isinstance(cmd, str):
-        return cmd
+        return cmd if needed else None
     held = {
         rel: (tree / rel).read_bytes()
         for rel in present
@@ -239,7 +248,7 @@ def prepare_generated(
     pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
     present = _git_files(tree, "--cached", "--others", "--", pattern)
     needs, uses = _links(tree, present)
-    l10n, make = _ignored_outputs(root, tree, pattern, needs, set(present), copy)
+    l10n, make, loose = _ignored_outputs(root, tree, pattern, needs, set(present), copy)
     parts: list[str] = []
     equal: dict[str, bool] = {}
     for rel, source in needs.items():
@@ -252,7 +261,8 @@ def prepare_generated(
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
     for home, outputs in sorted(make.items()):
-        if problem := _build(root, tree, home, outputs, present, timeout):
+        needed = not loose.issuperset(outputs)
+        if problem := _build(root, tree, home, outputs, present, timeout, needed):
             return problem
     for rel in parts:
         copy(rel)
