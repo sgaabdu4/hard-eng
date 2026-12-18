@@ -115,10 +115,10 @@ def _queued_text(entry: JsonObject) -> str:
     return _claude_text({"origin": queued.get("origin"), "message": typed})
 
 
-def _codex_text(entry: JsonObject) -> str:
+def _codex_text(entry: JsonObject, kind: str = "UserMessage") -> str:
     payload = entry.get("payload")
     item = payload.get("item") if isinstance(payload, dict) else None
-    if not isinstance(item, dict) or item.get("type") != "UserMessage":
+    if not isinstance(item, dict) or item.get("type") != kind:
         return ""
     blocks = item.get("content")
     text = " ".join(
@@ -281,7 +281,56 @@ def _bound(text: str, asked: str) -> str | None:
     return text[begin:] if end < 0 else text[begin:end]
 
 
+def _agent_text(entry: JsonObject) -> str:
+    if entry.get("type") == "event_msg":
+        return _codex_text(entry, "AgentMessage")
+    message = entry.get("message") if entry.get("type") == "assistant" else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return " ".join(
+        str(b.get("text", ""))
+        for b in (content if isinstance(content, list) else [])
+        if isinstance(b, dict) and b.get("type") == "text"
+    )
+
+
+def _only_question(text: str) -> str | None:
+    """The folded sentence that ends at the one `?` of the text, or None when the text asks no question or more than one."""
+    if text.count("?") != 1:
+        return None
+    end = text.index("?") + 1
+    start = max(text.rfind(mark, 0, end) for mark in ".!\n") + 1
+    return folded(text[start:end])
+
+
+def chat_answers(data: bytes) -> list[tuple[str, str]]:
+    """Each question that an agent message asks as its only question, with the person's next typed message, both folded; another agent message between them breaks the pair."""
+    found: list[tuple[str, str]] = []
+    question: str | None = None
+    for raw in data.splitlines():
+        if (
+            b'"assistant"' not in raw
+            and b'"user"' not in raw
+            and b"event_msg" not in raw
+        ):
+            continue
+        try:
+            entry = json.loads(raw.decode(errors="replace"))
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if said := _agent_text(entry).strip():
+            question = _only_question(said)
+        elif said := (
+            _claude_text(entry) if entry.get("type") == "user" else _codex_text(entry)
+        ).strip():
+            if question:
+                found.append((question, folded(said)))
+            question = None
+    return found
+
+
 def asked_in(payload: JsonObject) -> list[tuple[str, str]] | None:
-    """The question dialog answers of the transcript that the hook names, or None when it names none that can be read."""
+    """The question dialog answers and the chat question answers of the transcript that the hook names, from one read, or None when it names none that can be read."""
     data = transcript(payload)
-    return None if data is None else asked_answers(data)
+    return None if data is None else asked_answers(data) + chat_answers(data)
