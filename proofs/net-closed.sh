@@ -15,6 +15,8 @@ if [ ! -x "$hard_eng" ]; then
     exit 2
 fi
 bun=$("$hard_eng" tools path bun)
+oxlint=$("$hard_eng" tools path oxlint)
+oxfmt=$("$hard_eng" tools path oxfmt)
 if [ ! -d "$fixture/node_modules" ]; then
     echo "net-closed: run hard-eng tools install, then bun install --frozen-lockfile in $fixture" >&2
     exit 2
@@ -75,11 +77,11 @@ trial() {
 each_tool() {
     run=$1
     trial "bun test" "$run" "$bun" test --no-install
-    trial "oxlint" "$run" "$bun" --no-install node_modules/.bin/oxlint --disable-nested-config \
+    trial "oxlint" "$run" "$oxlint" --disable-nested-config \
         --no-ignore=cli,config -f sarif -c "$work/oxlintrc.json" packages
-    trial "oxfmt" "$run" "$bun" --no-install node_modules/.bin/oxfmt --check --no-ignore=cli,config \
+    trial "oxfmt" "$run" "$oxfmt" --check --no-ignore=cli,config \
         -c "$work/oxfmtrc.json" packages
-    trial "tsc" "$run" "$bun" --no-install node_modules/.bin/tsc -p packages/shared/tsconfig.json \
+    trial "tsc" "$run" "$bun" --no-install node_modules/typescript/bin/tsc -p packages/shared/tsconfig.json \
         --pretty false --extendedDiagnostics
     trial "hard-eng check" "$run" "$hard_eng" check --base "$base" --root "$ws" --records "$work/records-$run"
     trial "hard-eng verify" "$run" "$hard_eng" verify --base "$base" --root "$ws" --records "$work/verify-$run"
