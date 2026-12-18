@@ -304,3 +304,106 @@ def test_a_later_agent_message_that_starts_like_a_notice_blocks_stop(
     ]
     entries = chat(client, *turns)
     assert MADE_UP in stop_reason(repository, entries, FOOTER + CHAT_YES)
+
+
+CITED = "0c5e1d2a-7b3f-4e8a-9d61-2f4a8c7e9b10"
+TYPED_YES = "yes, drop the footer on the reset page"
+FROM_CITED = f'the owner said "{TYPED_YES}" (session {CITED}) 2026-12-17'
+ASKED_CITED = f'asked "{ASKED}", the owner said "Yes" (session {CITED}) 2026-12-17'
+
+
+def cited_reason(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cited: list[JsonObject],
+    line: str,
+    codex: bool = False,
+) -> str:
+    home = repository.parent / "home"
+    own = home / ".claude/projects/worker"
+    own.mkdir(parents=True)
+    folder = home / ".codex/sessions/2026/11/30" if codex else own.parent / "lead"
+    folder.mkdir(parents=True)
+    name = f"rollout-2026-11-30T09-00-00-{CITED}.jsonl" if codex else f"{CITED}.jsonl"
+    claude_log(folder / name, *cited)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    plan = repository / "features/demo/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Demo\n\n## ux_reference\n\n")
+    commit(repository, "plan")
+    log = claude_log(own / "worker.jsonl", said(f"{RELAYED[0]}Go on."))
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    assert agent_hooks.record_session(repository, payload)
+    plan.write_text(f"# Demo\n\n## ux_reference\n\n{FOOTER}{line}\n")
+    return str(agent_hooks.completion(repository, payload).get("reason", ""))
+
+
+@pytest.mark.parametrize(
+    ("cited", "line", "codex"),
+    [
+        ([said(TYPED_YES)], FROM_CITED, False),
+        ([codex_item("UserMessage", TYPED_YES)], FROM_CITED, True),
+        ([asked(ASKED), answered((ASKED, "Yes"))], ASKED_CITED, False),
+        ([agent(f"I checked the page. {ASKED}"), said("Yes")], ASKED_CITED, False),
+    ],
+    ids=["typed", "codex-typed", "dialog", "chat"],
+)
+def test_a_decision_line_may_cite_the_session_where_the_person_gave_the_words(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cited: list[JsonObject],
+    line: str,
+    codex: bool,
+) -> None:
+    reason = cited_reason(repository, monkeypatch, cited, line, codex)
+    assert MADE_UP not in reason
+    assert "no transcript" not in reason
+
+
+@pytest.mark.parametrize(
+    ("cited", "line"),
+    [
+        ([said(f"{RELAYED[0]}{TYPED_YES}")], FROM_CITED),
+        ([said(TYPED_YES)], f'the owner said "{TYPED_YES}" 2026-12-17'),
+        (
+            [asked(ASKED, MENU), answered((ASKED, "No"), (MENU, "Yes"))],
+            ASKED_CITED,
+        ),
+    ],
+    ids=["relayed-in-cited", "not-cited", "other-question"],
+)
+def test_a_cited_session_without_the_persons_words_blocks_stop(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cited: list[JsonObject],
+    line: str,
+) -> None:
+    reason = cited_reason(repository, monkeypatch, cited, line)
+    problem = next(said for said in reason.splitlines() if MADE_UP in said)
+    assert "get its id from the session that gave you the task" in problem
+    assert "ask the" not in problem.lower()
+
+
+def test_a_decision_line_that_cites_a_session_with_no_log_here_blocks_stop(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = FROM_CITED.replace(CITED, "f" * 36)
+    reason = cited_reason(repository, monkeypatch, [said(TYPED_YES)], line)
+    assert "no transcript" in reason
+
+
+def test_the_guidance_and_the_rule_text_count_only_typed_or_cited_words() -> None:
+    from conftest import SOURCE
+    from decision_lines import plan_decisions
+
+    plan = "# Demo\n\n## ux_reference\n\nDecision: keep it\n"
+    with pytest.raises(ValueError) as refused:
+        plan_decisions("features/demo/PLAN.md", plan)
+    ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()
+    cited = "typed in this session or in a session that the line cites"
+    assert cited in str(refused.value)
+    assert "a card or a document do not count on their own" in str(refused.value)
+    assert "in writing" not in str(refused.value)
+    assert ux.count(cited) == 2
