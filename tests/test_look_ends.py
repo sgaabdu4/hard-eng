@@ -45,6 +45,32 @@ def decision_plan(project: Path, decision: str = CHOICE, *others: str) -> int:
     return text.splitlines().index(decision) + 1
 
 
+REVIEWED = "Decision: `the card is cramped` stays — approved in code review 2026-12-01"
+
+
+def reviewed(
+    tmp_path: Path, project: Path, *lines: str
+) -> tuple[int, dict[str, object], str]:
+    """A clean look run on a plan with these Decision lines: the first line's number, the record and the reviewer's prompt."""
+    first = decision_plan(project, *lines)
+    images = make_images(project, 1)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    return first, record, prompt_text(log)
+
+
+def test_the_reviewer_reads_as_approved_only_the_decision_lines_that_can_answer(
+    tmp_path: Path, project: Path
+) -> None:
+    first, record, prompt = reviewed(tmp_path, project, CHOICE, REVIEWED)
+    assert "keep it: the close dialog asks for a note" in prompt
+    assert "approved in code review" not in prompt
+    assert record["decisions"] == [
+        f"{PLAN}:{first} {CHOICE}",
+        f"{PLAN}:{first + 1} {REVIEWED}",
+    ]
+
+
 def not_counted(record: dict[str, object]) -> list[dict[str, object]]:
     return listed(record, "not_counted") if "not_counted" in record else []
 
@@ -52,11 +78,7 @@ def not_counted(record: dict[str, object]) -> list[dict[str, object]]:
 def test_the_reviewer_gets_the_decisions_and_the_block_lists_them(
     tmp_path: Path, project: Path
 ) -> None:
-    line = decision_plan(project)
-    images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    record = run_look(project, "claude", images, extra=["--plan", PLAN])
-    prompt = prompt_text(log)
+    line, record, prompt = reviewed(tmp_path, project, CHOICE)
     assert "keep it: the close dialog asks for a note" in prompt
     assert "goes against a recorded decision is not a fault" in prompt
     assert record["decisions"] == [f"{PLAN}:{line} {CHOICE}"]
