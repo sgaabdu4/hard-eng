@@ -46,3 +46,18 @@ def test_an_output_of_a_nested_example_package_is_not_made_for_the_plugin(
     write(repository, "app/.dart_tool/package_config.json", NO_BUILD_RUNNER)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert _dart_starts(log) == []
+
+
+def test_a_part_line_inside_a_test_string_refuses_no_target(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = "const sample = '''\npart 'example.g.dart';\n''';\n"
+    tree, _, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/test/gen_test.dart": sample},
+    )
+    write(repository, "app/.dart_tool/package_config.json", NO_BUILD_RUNNER)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
