@@ -345,6 +345,13 @@ def test_a_route_token_that_ends_in_a_semicolon_is_read_without_it(
             ["/a", "/products;view=grid"],
             "",
         ),
+        ("/a rendered by X, also /b", [], "/b"),
+        ("/a rendered by A; also /b", [], "/b"),
+        ("/a rendered by A; the page /b, rendered by B", [], "/b"),
+        ("/a rendered by A; the page /b rendered by B", [], "/b"),
+        ("/a; /c rendered by C, also /b", [], "/b"),
+        ("/a rendered by app/a.tsx; the detail view /b, rendered by app/b.tsx", [], "/b"),
+        ("/a rendered by A, /b rendered by B", ["/a", "/b"], ""),
     ],
 )
 def test_no_route_after_rendered_by_is_dropped_in_silence(
