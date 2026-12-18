@@ -191,19 +191,48 @@ def _unnamed(
     root: Path,
     path: PurePosixPath,
     home: PurePosixPath,
-    known: set[str],
-    shown: dict[str, set[str]],
+    links: tuple[set[str], dict[str, set[str]]],
+    graphs: dict[PurePosixPath, set[str]],
 ) -> bool | None:
-    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: one dot, under a dot folder, or its source came with the fix. A file that only exports the output does not drive it."""
+    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, one dot and not in the checkout's asset graph, or its source came with the fix. A file that only exports the output does not drive it."""
     if path.name.count(".") < 2:
-        return None
+        if _dotted(path, home):
+            return None
+        return True if path.as_posix() in _written(root, home, graphs) else None
+    known, shown = links
     stem = (path.parent / f"{path.name.partition('.')[0]}.dart").as_posix()
     if stem in known and path.as_posix() not in shown.get(stem, ()):
         return False
-    inner = path.relative_to(home).parts
     if stem not in known and (root / stem).exists():
         return None
-    return None if any(p.startswith(".") for p in inner) else True
+    return None if _dotted(path, home) else True
+
+
+def _dotted(path: PurePosixPath, home: PurePosixPath) -> bool:
+    return any(part.startswith(".") for part in path.relative_to(home).parts)
+
+
+def _written(
+    root: Path, home: PurePosixPath, graphs: dict[PurePosixPath, set[str]]
+) -> set[str]:
+    """The files that build_runner last wrote into the source of the checkout's package at `home`, from its asset graph; empty when the graph is missing or has another shape."""
+    if home not in graphs:
+        graphs[home] = set()
+        try:
+            graph = json.loads(_read(root / home / ".dart_tool/build/asset_graph.json"))
+            ids, state = graph["ids"], graph["buildState"]
+            results = dict(zip(state[0::2], state[1::2], strict=True))
+            for key in ("buildStepResults", "postProcessResults"):
+                for step in results[key][1::2]:
+                    fields = dict(zip(step[0::2], step[1::2], strict=True))
+                    if fields["inArtifactTree"] is False:
+                        graphs[home].update(
+                            (home / ids[n].partition("|")[2]).as_posix()
+                            for n in fields["outputs"]
+                        )
+        except (ValueError, LookupError, TypeError, AttributeError):
+            graphs[home] = set()
+    return graphs[home]
 
 
 def _ignored_outputs(
@@ -221,6 +250,7 @@ def _ignored_outputs(
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
     loose: set[str] = set()
+    graphs: dict[PurePosixPath, set[str]] = {}
     needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
@@ -239,7 +269,7 @@ def _ignored_outputs(
                 copy(rel)
             continue
         home = _home(tree, path)
-        unnamed = _unnamed(root, path, home, known, shown)
+        unnamed = _unnamed(root, path, home, (known, shown), graphs)
         if unnamed is None:
             continue
         if unnamed:
@@ -264,9 +294,7 @@ def _build(
     held = {
         rel: (tree / rel).read_bytes()
         for rel in present
-        if PurePosixPath(rel).name.count(".") > 1
-        and PurePosixPath(rel).is_relative_to(home)
-        and (tree / rel).is_file()
+        if PurePosixPath(rel).is_relative_to(home) and (tree / rel).is_file()
     }
     problem = _generate("build_runner", cmd, tree, tree / home, timeout)
     for rel, data in held.items():
