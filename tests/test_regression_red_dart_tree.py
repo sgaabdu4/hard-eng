@@ -359,10 +359,14 @@ def _failing_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, output: str) -
     monkeypatch.setattr(regression_red, "build_run", _run)
 
 
+@pytest.mark.parametrize(
+    "loader",
+    ["".join(json.dumps(event) + "\n" for event in LOADER), json.dumps(LOADER) + "\n"],
+    ids=["one-event-a-line", "event-array"],
+)
 def test_a_dart_load_error_event_is_refused_with_its_error_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, loader: str
 ) -> None:
-    loader = "".join(json.dumps(event) + "\n" for event in LOADER)
     _failing_run(monkeypatch, tmp_path, loader)
     item = regression_red.Target(
         "test/a_test.dart", "a", "a", frozenset(), "deadbeef1234", GROUP, GATE
