@@ -232,15 +232,18 @@ LONG_SURFACE = (
 
 def test_a_long_surface_line_returns_exactly_its_routes() -> None:
     plan = f"## ux_reference\n\nResult: Passed\n{LONG_SURFACE}\nBefore: none\n"
-    assert ui_plan_owner.surface_routes(plan) == [
-        "/work/calls",
-        "/work/people",
-        "/work/items/[itemId]/preview",
-        "/work/visits/[visitId]",
-        "/work/leads/[leadId]",
-        "/work/cases",
-        "/work/numbers",
-    ]
+    assert ui_plan_owner.surface_routes_or_problem(plan) == (
+        [
+            "/work/calls",
+            "/work/people",
+            "/work/items/[itemId]/preview",
+            "/work/visits/[visitId]",
+            "/work/leads/[leadId]",
+            "/work/cases",
+            "/work/numbers",
+        ],
+        None,
+    )
 
 
 @pytest.mark.parametrize(
@@ -271,7 +274,127 @@ def test_a_surface_line_gives_every_route_after_a_description_and_inside_backtic
     surface: str, routes: list[str]
 ) -> None:
     plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
-    assert ui_plan_owner.surface_routes(plan) == routes
+    assert ui_plan_owner.surface_routes_or_problem(plan)[0] == routes
+
+
+@pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        (
+            "/a, rendered by app/a.tsx; /b, rendered by app/b.tsx; /c, rendered by app/c.tsx",
+            ["/a", "/b", "/c"],
+        ),
+        (
+            "`/a` panel, rendered by `A.tsx` and `B.tsx`; `/b?tab=c` list",
+            ["/a", "/b?tab=c"],
+        ),
+        ("/a and /b, rendered by `A.tsx`; /b, the list in `B.tsx`", ["/a", "/b"]),
+        ("/a, rendered by `A.tsx`; the list in `B.tsx`", ["/a"]),
+        ("/a, rendered by `x;/b`", ["/a"]),
+    ],
+)
+def test_a_surface_line_reads_a_route_after_each_rendered_by_part(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes_or_problem(plan) == (routes, None)
+
+
+@pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        ("/a; the panel in `A.tsx`", ["/a"]),
+        ("/a, /b; the panels in `B.tsx`", ["/a", "/b"]),
+        ("/a;b", ["/a;b"]),
+        ("/products;view=grid", ["/products;view=grid"]),
+    ],
+)
+def test_a_route_token_that_ends_in_a_semicolon_is_read_without_it(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes_or_problem(plan) == (routes, None)
+
+
+@pytest.mark.parametrize(
+    ("surface", "routes", "unread"),
+    [
+        ("/a rendered by A; /b rendered by B", ["/a", "/b"], ""),
+        ("/a; /b", ["/a", "/b"], ""),
+        ("/a;/b", ["/a", "/b"], ""),
+        ("/a, rendered by A;/b", ["/a", "/b"], ""),
+        ("/products;view=grid", ["/products;view=grid"], ""),
+        ("/a, rendered by `/src/A.tsx` and `/src/B.tsx`", ["/a"], ""),
+        ("/a, rendered by A. /b, rendered by B", [], "/b"),
+        ("/pricing, rendered by `A.tsx`, /", [], "/"),
+        ("/pricing, rendered by `A.tsx`, /, rendered by `Home.tsx`", [], "/"),
+        ("/settings/billing, rendered by `B.tsx`, /settings", [], "/settings"),
+        ("/a, rendered by `A.tsx` at /", [], "/"),
+        ("/a, rendered by `A.tsx` on /a", ["/a"], ""),
+        (
+            "/work/a and /work/b, rendered by `A.tsx` for each /work list",
+            ["/work/a", "/work/b"],
+            "",
+        ),
+        ("/a, rendered by app/a.tsx; also /b, rendered by app/b.tsx", [], "/b"),
+        ("/a, rendered by app/a.tsx; the page /b, rendered by app/b.tsx", [], "/b"),
+        ("/a, rendered by app/a.tsx; also /b", [], "/b"),
+        ("/a, rendered by app/a.tsx; /b, rendered by app/b.tsx", ["/a", "/b"], ""),
+        ("/a, rendered by A; the panel in /src/B.tsx", ["/a"], ""),
+        ("/work/a, rendered by A; the /work list, rendered by B", ["/work/a"], ""),
+        ("/a, rendered by A; /b, also /a, rendered by B", ["/a", "/b"], ""),
+        (
+            "/a, rendered by A; /products;view=grid, rendered by B",
+            ["/a", "/products;view=grid"],
+            "",
+        ),
+        ("/a rendered by X, also /b", [], "/b"),
+        ("/a rendered by A; also /b", [], "/b"),
+        ("/a rendered by A; the page /b, rendered by B", [], "/b"),
+        ("/a rendered by A; the page /b rendered by B", [], "/b"),
+        ("/a; /c rendered by C, also /b", [], "/b"),
+        (
+            "/a rendered by app/a.tsx; the detail view /b, rendered by app/b.tsx",
+            [],
+            "/b",
+        ),
+        ("/a rendered by A, /b rendered by B", ["/a", "/b"], ""),
+    ],
+)
+def test_no_route_after_rendered_by_is_dropped_in_silence(
+    surface: str, routes: list[str], unread: str
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    found, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert found == routes
+    if unread:
+        assert problem is not None
+        assert f"names {unread} after a `rendered by` part" in problem
+    else:
+        assert problem is None
+
+
+def test_the_unchanged_plan_route_reader_returns_the_surface_refusal() -> None:
+    from local_ui_proof import _unchanged_routes
+
+    plan = "## ux_reference\n\nSurface: Existing — /a, rendered by A, /b\n"
+    routes, problem = _unchanged_routes(plan, "N/A — unchanged: /a")
+    assert routes == [] and problem is not None
+    assert "names /b after a `rendered by` part" in problem
+
+
+def test_a_route_item_after_rendered_by_is_refused_by_ship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    surface = "/account, rendered by `src/App.tsx`, /two"
+    plan = f"## ux_reference\n\nSurface: Existing — {surface}\n"
+    routes, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert routes == [] and problem is not None
+    assert "/two after a `rendered by` part" in problem
+    assert "Surface: Existing — /a, /b and /c, rendered by" in problem
+    fixture, _, _ = full_ship(tmp_path, monkeypatch, ux=surface_ux(surface))
+    with pytest.raises(shipping.ShippingError, match="/two after a `rendered by` part"):
+        ready(fixture.root, fixture)
 
 
 @pytest.mark.parametrize(
@@ -290,7 +413,10 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
     captured: str, off: bool
 ) -> None:
     plan = f"## ux_reference\n\n{LONG_SURFACE}\n"
-    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
+    assert (
+        ui_proof.off_surface(captured, ui_plan_owner.surface_routes_or_problem(plan)[0])
+        is off
+    )
 
 
 @pytest.mark.parametrize(
@@ -308,7 +434,10 @@ def test_a_capture_of_a_listed_hash_route_passes_and_other_hash_screens_are_refu
     captured: str, off: bool
 ) -> None:
     plan = "## ux_reference\n\nSurface: Existing — / and /#/orders, rendered by `app/Home.tsx`.\n"
-    assert ui_proof.off_surface(captured, ui_plan_owner.surface_routes(plan)) is off
+    assert (
+        ui_proof.off_surface(captured, ui_plan_owner.surface_routes_or_problem(plan)[0])
+        is off
+    )
 
 
 JWT = (

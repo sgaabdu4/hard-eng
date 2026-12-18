@@ -88,7 +88,8 @@ def surface_line(plan_text: str) -> str | None:
     )
 
 
-def _surface_items(tail: str) -> list[str] | None:
+def _surface_items(tail: str, parts: bool = False) -> list[str] | None:
+    """The comma and "and" items of `tail`, or with `parts` its `;` parts: a `;` that a space, a `/`, a backtick or the end follows; never inside backticks."""
     items: list[str] = []
     start = i = 0
     while i < len(tail):
@@ -97,7 +98,13 @@ def _surface_items(tail: str) -> list[str] | None:
                 return None
             i = end + 1
             continue
-        if tail[i] == "," or tail[i].isspace():
+        if parts:
+            after = tail[i + 1 : i + 2]
+            if tail[i] == ";" and (after in ("", "/", "`") or after.isspace()):
+                items.append(tail[start:i])
+                start = i = i + 1
+                continue
+        elif tail[i] == "," or tail[i].isspace():
             rest = tail[i + 1 :].lstrip()
             has_and = rest.startswith("and") and rest[3:4].isspace()
             if tail[i] == "," or has_and:
@@ -109,32 +116,70 @@ def _surface_items(tail: str) -> list[str] | None:
 
 
 def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
-    """The routes named on the plan's `Surface:` line, or a syntax refusal when a backtick is unclosed."""
+    """The routes named on the plan's `Surface:` line, or a syntax refusal when a backtick is unclosed or a route item follows a `rendered by` part."""
     found = SURFACE_LINE.search(reference_section(plan_text))
     if not found:
         return [], None
-    if (items := _surface_items(found[1])) is None:
+    if (parts := _surface_items(found[1], parts=True)) is None:
         return (
             [],
             f"the plan's Surface line has an unclosed backtick: `{found[0]}`; close every backtick pair",
         )
     routes: list[str] = []
-    for item in items:
-        if not (text := item.strip()):
-            continue
-        if text.startswith("rendered by"):
-            break
-        if text[0] == "`":
-            token = (text[1:].partition("`")[0].strip().split(maxsplit=1) or [""])[0]
-        else:
-            token = text.split(maxsplit=1)[0].rstrip(".,:")
-            while token.endswith(")") and token.count(")") > token.count("("):
-                token = token[:-1].rstrip(".,:")
-        if token.startswith("/"):
-            routes.append(token)
+    described_texts: list[tuple[str, bool]] = []
+    read_before = seen = False
+    for number, part in enumerate(parts):
+        described = False
+        for index, item in enumerate(_surface_items(part) or []):
+            if not (text := item.strip()):
+                continue
+            own = described and not text.startswith("rendered by")
+            described = described or text.startswith("rendered by")
+            if not described:
+                token = _route_token(text)
+                newly = number > 0 and (index == 0 or read_before)
+                if token.startswith("/") and not (newly and token in routes):
+                    routes.append(token)
+                lead, _, text = text.partition(" rendered by ")
+                if seen:
+                    described_texts.append((" ".join(lead.split()[1:]), False))
+            described_texts.append((text, own))
+            seen = seen or "rendered by" in item
+        read_before = read_before or described
+    if problem := _unread_problem(described_texts, routes, found[0]):
+        return [], problem
     return routes, None
 
 
-def surface_routes(plan_text: str) -> list[str]:
-    """The route at the start of each item of the plan's `Surface:` line, or an empty list."""
-    return surface_routes_or_problem(plan_text)[0]
+def _unread_problem(texts: list[tuple[str, bool]], routes: list[str], line: str) -> str:
+    for text, own in texts:
+        if unread := _unread_route(text, routes, own):
+            return (
+                f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{line}`; "
+                "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`, "
+                "or start its own part with `; `, as in `/a, rendered by A; /b, rendered by B`"
+            )
+    return ""
+
+
+def _unread_route(text: str, routes: list[str], own: bool) -> str:
+    """The first word of a `rendered by` text that starts with `/`, has no dot in its last segment, as a file path has, and is not a route that the line reads; inside prose a parent of a read route is kept, but `/` is no parent, and the first word of an item of its own is a route."""
+    for index, word in enumerate(text.split()):
+        word = word.strip("`.,:;()")
+        if not word.startswith("/") or "." in word.rpartition("/")[2] or word in routes:
+            continue
+        parent = word != "/" and any(
+            route.startswith(word.rstrip("/") + "/") for route in routes
+        )
+        if not parent or (own and not index):
+            return word
+    return ""
+
+
+def _route_token(text: str) -> str:
+    if text[0] == "`":
+        return (text[1:].partition("`")[0].strip().split(maxsplit=1) or [""])[0]
+    token = text.split(maxsplit=1)[0].rstrip(".,:;")
+    while token.endswith(")") and token.count(")") > token.count("("):
+        token = token[:-1].rstrip(".,:;")
+    return token

@@ -251,6 +251,26 @@ def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
     assert opened == []
 
 
+def test_look_prepare_stops_on_a_route_item_after_rendered_by(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(
+        tmp_path / "work", ux=surface_ux("/account, rendered by `src/App.tsx`, /two")
+    )
+    fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert (
+        "PLAN.md: the plan's Surface line names /two after a `rendered by` part" in out
+    )
+    assert opened == []
+
+
 def _mixed_web_swift_repo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -12,6 +12,34 @@ KEEP = (
     "approved mock (`Proposed:`, a `browser measure` capture at each width that changes)"
 )
 COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
+ABSENT_EXIT = (
+    "If a click step's control does not exist at the base, take the head state with "
+    "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>`, "
+    "then run it at the base with an entry named {name}, so the head records stay: "
+    "the capture records the missing control, and this check then counts each finding of that state as new. "
+    "A base with an older Hard Eng records nothing, so first update Hard Eng on the base branch, "
+    "then rebase this branch on it, then take the base capture."
+)
+HIDDEN_REPLAY = (
+    "This state's record keeps no URL, or only the hash of its steps, as its URL or a step holds a secret, "
+    "so no absent record can prove its control missing at the base; capture it with a URL and steps that hold no secret."
+)
+NO_START = (
+    "The base records the control of click step {step} as absent, but the route group has no capture of {what} "
+    "at {width} px that matches a base capture, so one added click would skip the base compare; "
+    "capture {it} with {how} at the head and at the base."
+)
+START_CAPTURE = {
+    "what": "its start route",
+    "it": "the start route",
+    "how": "`python3 .hooks/hard-eng.py browser capture <url> --session <fresh-name>`",
+}
+LEAD_CAPTURE = {
+    "what": "the state after the steps before that click",
+    "it": "that state",
+    "how": "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+    "and an entry that holds only those steps",
+}
 Box = list[int]
 Records = list[tuple[Path, dict[str, object]]]
 FindingScope = tuple[str, str, str, str]
@@ -370,8 +398,134 @@ def _same_screen(base: Mapping[str, object], head: Mapping[str, object]) -> bool
     return (
         _same_location(base, head)
         and base.get("steps") == head.get("steps")
-        and _state_key(base) == _state_key(head)
+        and (state := _state_key(base)) == _state_key(head)
+        and (state[0] != "measured" or _same_targets(base, head))
     )
+
+
+def _same_targets(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
+    """Two measured states compare the digests of their step targets; a head with digests needs a base with the same digests, and a head from an older Hard Eng keeps only the verbs."""
+    after = head.get("step_targets")
+    return after is None or base.get("step_targets") == after
+
+
+def _digest_upgrade(
+    root: Path, base: str, head: Mapping[str, object], items: Records
+) -> str:
+    """The update message when the only base capture of a measured head with step digests comes from an older Hard Eng, which kept no digests."""
+    from capture_fresh import capture_current
+
+    if head.get("step_targets") is None or _state_key(head)[0] != "measured":
+        return ""
+    for _, record in items:
+        if (
+            record.get("step_targets") is None
+            and _same_location(record, head)
+            and record.get("steps") == head.get("steps")
+            and _state_key(record)[0] == "measured"
+            and capture_current(root, record, base)
+        ):
+            return (
+                f"the base capture {record['image']} of {head.get('route')} keeps no digest of its step targets, "
+                "as an older Hard Eng took it. Update the base branch to this release, rebase onto it, "
+                "and take the base capture again."
+            )
+    return ""
+
+
+def absent_records(evidence: Path) -> Records:
+    """The records of a click step whose control was absent (see `browser_states.absent_record`); they hold no image, so `browser_record_files` leaves them out."""
+    from project_files import json_record, keep
+    from ui_proof import KEPT_CAPTURES
+
+    folder = KEPT_CAPTURES.get() or evidence / ".hard-eng/browser"
+
+    def read() -> Records:
+        found: Records = []
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            record = json_record(path)
+            if record is not None and isinstance(record.get("absent"), dict):
+                found.append((path, record))
+        return found
+
+    return keep("records", ("absent", str(folder)), read)
+
+
+def _absent_step(
+    root: Path, base: str, head: Mapping[str, object], evidence: Path
+) -> int | None:
+    """The click step whose control a clean capture at the base recorded as absent, replaying the same steps from the same start at the same size; None when no such record exists."""
+    from capture_fresh import capture_current
+    from look_ends import clean_commits
+
+    opening = _replay_opening(head)
+    if opening is None or opening[1]:
+        return None
+    state = _state_key(head)
+    for _, record in absent_records(evidence):
+        replay = cast(dict[str, object], record.get("replay") or {})
+        steps = replay.get("steps")
+        step = cast(dict[str, object], record["absent"]).get("step")
+        if (
+            isinstance(steps, list)
+            and type(step) is int
+            and 0 <= step < len(steps)
+            and cast(list[object], steps[step])[:1] == ["click"]
+            and _state_key(record) == state
+            and _replay_opening(record) == opening
+            and all(
+                record.get(name) == head.get(name)
+                for name in ("width", "viewport_height")
+            )
+            and (record.get("start_scripts") or []) == (head.get("start_scripts") or [])
+            and record.get("commit") in clean_commits(root, base, [record])
+            and capture_current(root, record, base)
+        ):
+            return step
+    return None
+
+
+def _lead_acts(head: Mapping[str, object], step: int) -> bool:
+    """Whether a step before the absent click can change the page; `browser_notes.INPUT_VERBS` names the step kinds that act on it."""
+    from browser_notes import INPUT_VERBS
+
+    steps = cast(list[list[str]], cast(dict[str, object], head["replay"])["steps"])
+    return any(lead[0] in INPUT_VERBS for lead in steps[:step])
+
+
+def _no_start(head: Mapping[str, object], step: int, width: int) -> str:
+    capture = LEAD_CAPTURE if _lead_acts(head, step) else START_CAPTURE
+    return NO_START.format(step=step + 1, width=width, **capture)
+
+
+def _anchored(
+    root: Path,
+    base: str,
+    head: Mapping[str, object],
+    step: int,
+    group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
+    items: Records,
+) -> bool:
+    """Whether the route group holds a head capture at the same width, opened at the same route, that matches a base capture: with no steps when no step before the absent click acts on the page, else with exactly the steps before it; without it, one added click would skip a base compare."""
+    opening = _replay_opening(head)
+    steps = cast(list[object], cast(dict[str, object], head["replay"])["steps"])
+    stems, by_image = group
+    acts = _lead_acts(head, step)
+    for stem in stems:
+        peer = by_image.get(f"{stem}-{head.get('width')}.png")
+        if peer is None or peer is head or opening is None:
+            continue
+        start = _replay_opening(peer)
+        replay = peer.get("replay")
+        before = replay.get("steps") if isinstance(replay, dict) else None
+        if (
+            start is not None
+            and start[0] == opening[0]
+            and ((before or []) == steps[:step] or not (before or acts))
+            and _base_record(root, base, stem, peer, items) is not None
+        ):
+            return True
+    return False
 
 
 def _same_location(base: Mapping[str, object], head: Mapping[str, object]) -> bool:
@@ -534,6 +688,13 @@ def old_finder(
                 phase=phase,
             )
             if found is None:
+                if (step := _absent_step(root, base, record, evidence)) is not None:
+                    return (
+                        f"the state {stem} does not exist at the base {base[:12]}: its click step {step + 1} "
+                        f"finds no element there, so each of its findings is new; {fix}"
+                    )
+                if upgrade := _digest_upgrade(root, base, record, candidates):
+                    return upgrade
                 return f"{fix}. When the base has the same findings, take its capture so they count as old: {_base_steps(base, stem, record, positional=positional)}"
             missing, _ = compare_findings({**record, "findings": findings}, found)
             if recovery := cover_rule_recovery(found, record, missing):
@@ -605,17 +766,34 @@ def _screen_problem(
     heads: Sequence[dict[str, object]],
     mock: Callable[[], tuple[str, list[dict[str, object]]]],
     items: Records,
+    evidence: Path,
+    group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
 ) -> str | list[str]:
-    """The refusal for a head capture with no usable base capture, else the lines where the head is worse; the approved mock is read only when a line is found."""
+    """The refusal for a head capture with no usable base capture, else the lines where the head is worse; a state that the base records as absent has nothing to compare; the approved mock is read only when a line is found."""
     lines: list[str] = []
     mock_set: tuple[str, list[dict[str, object]]] | None = None
     for head in heads:
         found = _base_record(root, base, stem, head, items)
         route, width = head.get("route"), cast(int, head["width"])
         if found is None:
+            step = _absent_step(root, base, head, evidence)
+            if step is not None and _anchored(root, base, head, step, group, items):
+                continue
+            if upgrade := _digest_upgrade(root, base, head, items):
+                return upgrade
+            replay = head.get("replay")
+            exit_text = (
+                HIDDEN_REPLAY
+                if isinstance(replay, dict)
+                and (replay.get("steps_hash") or replay.get("steps"))
+                and not replay.get("url")
+                else _no_start(head, step, width)
+                if step is not None
+                else ABSENT_EXIT.format(name=f"{stem}-base")
+            )
             return (
                 f"the changed screen {route} has no capture of {route} at {width} px taken at the base {base[:12]}, "
-                f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}"
+                f"so nothing shows whether the change makes it worse. {_base_steps(base, stem, head)}. {exit_text}"
             )
         if view_of(found) is None:
             return (
@@ -680,7 +858,7 @@ def regress_problem(
                 is not None
             ]
             if heads:
-                screens.append((stem, heads, texts))
+                screens.append((stem, heads, texts, stems))
     if not screens:
         return None
     if not (base := point()):
@@ -689,7 +867,7 @@ def regress_problem(
 
     ask_changes(root, {str(record.get("commit")) for _, record in items}, base)
     lines: list[str] = []
-    for stem, heads, texts in screens:
+    for stem, heads, texts, stems in screens:
         found = _screen_problem(
             root,
             base,
@@ -697,6 +875,8 @@ def regress_problem(
             heads,
             lambda texts=texts: _mock_set(evidence, texts, items),
             items,
+            evidence,
+            (stems, by_image),
         )
         if isinstance(found, str):
             return found

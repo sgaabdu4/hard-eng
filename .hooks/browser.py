@@ -351,7 +351,7 @@ def hold_script_file() -> str | None:
 
 
 def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
-    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
+    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell with WebMCP off so no tool text joins the eval output, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
     from browser_engine import shell_path
     from browser_notes import route_scripts
 
@@ -361,6 +361,7 @@ def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
         "AGENT_BROWSER_NAMESPACE": "he-" + digest,
         IDLE_LIMIT: IDLE_MS,
         EXECUTABLE: str(shell_path()),
+        "AGENT_BROWSER_NO_WEBMCP": "1",
     }
     scripts = [
         env.get(INIT_SCRIPTS),
@@ -585,7 +586,7 @@ def shoot_page(
     opening: str = "",
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
-    from browser_notes import measure_start, pointer_held, session_actions
+    from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from ui_measure import write_record
 
     folder = output_folder(root)
@@ -637,9 +638,7 @@ def shoot_page(
             measured=measured,
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
             viewport_height=int(viewport_height),
-            steps=[verb for stamp, verb in actions if stamp > loaded_at][
-                -MAX_NOTED_STEPS:
-            ],
+            **noted_steps(folder, session, loaded_at),
             settle_limit=settle_limit,
             pointer_held=held_pointer,
             navigation_steps=(

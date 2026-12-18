@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -107,13 +108,88 @@ def pages_of(args: argparse.Namespace) -> list[Page]:
     return [Page(args.name or "capture", args.url, [])]
 
 
+class ClickFailed(ValueError):
+    def __init__(
+        self, step: int, selector: str, done: subprocess.CompletedProcess[str]
+    ) -> None:
+        super().__init__(f"click step {step + 1} failed on {selector}")
+        self.step, self.selector, self.done = step, selector, done
+
+
 def take_steps(tool: str, folder: Path, session: str, steps: list[list[str]]) -> None:
     from browser import require, run_tool
     from browser_notes import record_action
 
-    for step in steps:
+    for index, step in enumerate(steps):
         record_action(folder, ["--session", session, *step], manual=False)
-        require(run_tool(tool, folder, session, *step))
+        done = run_tool(tool, folder, session, *step)
+        if done.returncode and step[0] == "click":
+            raise ClickFailed(index, step[1], done)
+        require(done)
+
+
+def absent_allowed(url: str, before: tuple[str, bool], after: tuple[str, bool]) -> bool:
+    """Whether the page sat on the asked route and was settled both before the steps and after the failed click, so a missing control is not a slow page, a redirect or a sign-in page at another route."""
+    from urllib.parse import urlsplit
+
+    from route_privacy import route_location
+
+    asked = route_location(urlsplit(url))
+    return all(
+        not busy and route_location(urlsplit(landed)) == asked
+        for landed, busy in (before, after)
+    )
+
+
+def _control_absent(
+    tool: str,
+    folder: Path,
+    args: argparse.Namespace,
+    start: tuple[str, bool],
+    selector: str,
+) -> bool:
+    from browser import run_tool
+    from ui_requests import settle_script
+
+    reply = run_tool(
+        tool, folder, args.session, "eval", "--stdin", text=settle_script()
+    )
+    if reply.returncode:
+        return False
+    _, _, landed, busy = json.loads(json.loads(reply.stdout))
+    if not absent_allowed(args.url, start, (str(landed), bool(busy))):
+        return False
+    # The tool's `get count` answers 0 for a selector it cannot read, so the page counts it.
+    count = run_tool(
+        tool,
+        folder,
+        args.session,
+        "eval",
+        "--stdin",
+        text="(() => { try { return document.querySelectorAll("
+        f"{json.dumps(selector)}).length }} catch {{ return -1 }} }})()",
+    )
+    return count.returncode == 0 and count.stdout.strip() == "0"
+
+
+def absent_record(root: Path, image: Path, width: int, step: int, opening: str) -> Path:
+    """Keep, in place of the image, the record that the click step's control is absent at this commit and width; `keep_replay` adds the steps."""
+    from browser import forget
+    from capture_fresh import engine_pins
+    from ui_measure import checkout_state
+
+    forget([image])
+    payload: dict[str, object] = {
+        "absent": {"step": step},
+        "width": width,
+        "viewport_height": 900,
+        **checkout_state(root),
+        "engine": engine_pins(),
+    }
+    if opening:
+        payload["replay"] = {"opening": opening}
+    image.with_suffix(".json").write_text(json.dumps(payload, indent=2) + "\n")
+    return image
 
 
 def _unescape_css(text: str) -> str:
@@ -200,8 +276,22 @@ def keep_replay(images: list[Path], page: Page) -> None:
         record.write_text(json.dumps(payload, indent=2) + "\n")
 
 
+def printed_path(image: Path) -> Path:
+    record = image.with_suffix(".json")
+    return record if "absent" in json.loads(record.read_text()) else image
+
+
 def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
     records = [json.loads(image.with_suffix(".json").read_text()) for image in images]
+    taken = [record for record in records if "absent" not in record]
+    parts = []
+    if missing := [record for record in records if "absent" in record]:
+        widths = ", ".join(f"{record['width']} px" for record in missing)
+        step = int(missing[0]["absent"]["step"]) + 1
+        parts.append(
+            f"click step {step} finds no element at {widths}, so no image was kept there; "
+            "at a base, the absent record lets the push check pass a state that the base cannot reach"
+        )
     found = [
         f"{record['width']} px "
         + ", ".join(
@@ -210,17 +300,16 @@ def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
                 item["rule"] for item in record["findings"]
             ).items()
         )
-        for record in records
+        for record in taken
         if record["findings"]
     ]
-    first = records[0]
+    first = (taken or records)[0]
     commit = str(first.get("commit") or "no commit")[:12]
     dirty = ", uncommitted screen changes" if first.get("dirty") else ""
-    line = (
-        f"browser: {name} at {first['route']}: {'; '.join(found) or 'clean'} "
-        f"(commit {commit}{dirty})"
-    )
-    return line, bool(found)
+    where = f" at {first['route']}" if taken else ""
+    shown = ["; ".join(found) or "clean"] if taken else []
+    line = f"browser: {name}{where}: {'; '.join([*shown, *parts])} (commit {commit}{dirty})"
+    return line, bool(found or missing)
 
 
 def run_capture(root: Path, argv: list[str]) -> int:
@@ -264,13 +353,33 @@ def run_capture(root: Path, argv: list[str]) -> int:
                 refuse_dead_local_server(args.url)
                 raise
             keep_replay(images, page)
-            print("\n".join(str(image) for image in images), flush=True)
+            print("\n".join(str(printed_path(i)) for i in images), flush=True)
             line, page_found = page_line(page.name, images)
             print(line, file=sys.stderr, flush=True)
             found = found or page_found
     finally:
         run_tool(tool, folder, args.session, "close")
     return 1 if found else 0
+
+
+def _absent_or_error(
+    tool: str,
+    root: Path,
+    args: argparse.Namespace,
+    width: int,
+    start: tuple[str, bool],
+    reused: bool,
+    failed: ClickFailed,
+) -> Path:
+    from browser import output_folder, require
+
+    folder = output_folder(root)
+    if not _control_absent(tool, folder, args, start, failed.selector):
+        require(failed.done)
+        raise failed
+    image = folder / f"{args.name}-{width}.png"
+    opening = "" if reused else "fresh"
+    return absent_record(root, image, width, failed.step, opening)
 
 
 def capture_stepped_page(
@@ -302,15 +411,21 @@ def capture_stepped_page(
     ):
         require(run_tool(tool, folder, args.session, *step))
     limited = False
+    start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
     for taken in rounds:
-        take_steps(tool, folder, args.session, taken)
+        try:
+            take_steps(tool, folder, args.session, taken)
+        except ClickFailed as failed:
+            return _absent_or_error(tool, root, args, width, start, reused, failed)
         reply = require(
             run_tool(
                 tool, folder, args.session, "eval", "--stdin", text=settle_script()
             )
         )
         status, blank, landed, busy = json.loads(json.loads(reply))
+        if not taken:
+            start = (str(landed), bool(busy))
         limited = limited or busy
         if status >= 400:
             raise ValueError(

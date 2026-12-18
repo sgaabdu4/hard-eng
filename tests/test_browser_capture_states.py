@@ -1,6 +1,7 @@
 """`browser capture --states` takes each listed state after its steps, `--again` retakes one from its record, and capture exits 1 on findings."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -58,6 +59,116 @@ def test_a_states_file_captures_a_dialog_after_its_click_and_again_retakes_it(
         "opened-390.png",
         "opened-768.png",
     ]
+
+
+def test_a_click_on_a_control_the_page_lacks_writes_an_absent_record(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    page(tmp_path, "plain.html", "<p>Plain</p>")
+    url = f"{site}/plain.html"
+    steps = [["click", "#gone"], ["wait", "#late"]]
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "gone", "url": url, "steps": steps}]))
+    folder = tmp_path / ".hard-eng/browser"
+
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    seen = capsys.readouterr()
+    assert (
+        "browser: gone: click step 1 finds no element at 390 px, 768 px, 1280 px"
+        in seen.err
+    )
+    assert seen.out.split() == [
+        str(folder / f"gone-{w}.json") for w in (390, 768, 1280)
+    ]
+    assert not list(folder.glob("gone-*.png"))
+    for width in (390, 768, 1280):
+        record = json.loads((folder / f"gone-{width}.json").read_text())
+        assert record["absent"] == {"step": 0}
+        assert record["replay"] == {"url": url, "steps": steps, "opening": "fresh"}
+        assert (record["width"], record["viewport_height"]) == (width, 900)
+        assert "image" not in record and "sha256" not in record
+
+    states.write_text(
+        json.dumps([{"name": "bad", "url": url, "steps": [["click", "#gone["]]}])
+    )
+    assert capture(browser, tmp_path, "--states", str(states)) == 1
+    assert "agent-browser failed" in capsys.readouterr().err
+    assert not list(folder.glob("bad-*"))
+
+
+def test_a_real_absent_record_opens_the_exit_and_marks_findings_new(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ui_regress
+    from test_local_ui_proof import clear_ci
+    from test_ui_regress import WHOLE, every, problem, screen
+    from test_ui_regress_absent import STEPS, anchor, base_of, images, replayed
+
+    clear_ci(monkeypatch)
+    page(tmp_path, "plain.html", "<p>Plain</p>")
+    url = f"{site}/plain.html"
+    root = screen(tmp_path / "repo", every(WHOLE), None)
+    base = base_of(root)
+    replayed(root, "after", url)
+    anchor(root, base, url)
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "after-base", "url": url, "steps": STEPS}]))
+
+    assert capture(browser, root, "--states", str(states)) == 1
+    for image in images(root, "after-base"):
+        record = image.with_suffix(".json")
+        data = json.loads(record.read_text())
+        assert data["absent"] == {"step": 0}
+        data.update(commit=base, dirty=False)
+        record.write_text(json.dumps(data))
+    assert problem(root) == ""
+    head = json.loads(images(root, "after")[0].with_suffix(".json").read_text())
+    head["findings"] = [{"rule": "text-size", "check": "Save"}]
+    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    assert found is not None and "does not exist at the base" in found
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [
+        (("http://h/a", False), ("http://h/a", False), True),
+        (("http://h/b", False), ("http://h/a", False), False),
+        (("http://h/a", True), ("http://h/a", False), False),
+        (("http://h/a", False), ("http://h/a", True), False),
+        (("http://h/a", False), ("http://h/sign-in", False), False),
+        (("http://h/a?next=1", False), ("http://h/a?next=1", False), False),
+    ],
+)
+def test_an_absent_record_needs_the_asked_route_and_a_settled_page(
+    before: tuple[str, bool], after: tuple[str, bool], allowed: bool
+) -> None:
+    from browser_states import absent_allowed
+
+    assert absent_allowed("http://h/a", before, after) is allowed
+
+
+def test_the_page_line_names_absent_and_taken_widths(tmp_path: Path) -> None:
+    from browser_states import absent_record, page_line
+    from ui_measure import write_record
+
+    folder = tmp_path / ".hard-eng/browser"
+    folder.mkdir(parents=True)
+    images = [folder / f"p-{width}.png" for width in (390, 768, 1280)]
+    absent_record(tmp_path, images[0], 390, 0, "fresh")
+    shown: list[list[dict[str, object]]] = [[{"rule": "text-size"}], []]
+    for image, findings in zip(images[1:], shown, strict=True):
+        image.write_bytes(image.name.encode())
+        write_record(tmp_path, image, int(image.stem[2:]), findings, "/a")
+    line, found = page_line("p", images)
+    assert found
+    assert line.startswith("browser: p at /a: 768 px text-size x1; ")
+    assert "click step 1 finds no element at 390 px" in line
 
 
 @pytest.mark.parametrize(
@@ -733,3 +844,65 @@ def test_each_tool_step_runs_in_its_own_process_group(
     browser.require(browser.run_tool(str(tool), folder, "s", "open", "x"))
     process, group = seen.read_text().split()
     assert process == group
+
+
+TOOL_PAGE = """<h1>Plain page</h1>
+<script>
+setTimeout(() => {
+  const context = document.modelContext ?? navigator.modelContext;
+  if (context) {
+    context.registerTool({
+      name: "ping",
+      description: "Answers ok.",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    });
+  }
+  document.body.dataset.tool = "tried";
+}, 800);
+</script>"""
+TOOL_TRIED = (
+    "new Promise(done => { const look = () => "
+    "document.body.dataset.tool ? done(1) : setTimeout(look, 20); look(); })"
+)
+
+
+def raw_eval(tool: str, env: dict[str, str], url: str) -> tuple[str, str]:
+    run = [tool, "--session", session()]
+    try:
+        opened = subprocess.run(
+            [*run, "open", url], capture_output=True, text=True, check=True, env=env
+        )
+        shown = subprocess.run(
+            [*run, "eval", TOOL_TRIED],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+    finally:
+        subprocess.run([*run, "close"], capture_output=True, check=False, env=env)
+    return opened.stdout, shown.stdout
+
+
+def test_a_page_with_a_webmcp_tool_still_gives_capture_plain_eval_output(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page(tmp_path, "tools.html", TOOL_PAGE)
+    url = f"{site}/tools.html"
+    tool = browser.ensure_tool()
+    space = browser.checkout_space(browser.output_folder(tmp_path))
+    bare = {
+        key: value for key, value in space.items() if key != "AGENT_BROWSER_NO_WEBMCP"
+    }
+
+    assert "WebMCP" in raw_eval(tool, bare, url)[1]
+    opened, shown = raw_eval(tool, space, url)
+    assert "WebMCP" not in opened
+    assert json.loads(shown) == 1
+    browser.browser_command(
+        tmp_path, ["capture", url, "--session", session(), "--name", "tools"]
+    )
+    folder = tmp_path / ".hard-eng/browser"
+    for width in (390, 768, 1280):
+        assert json.loads((folder / f"tools-{width}.json").read_text())["sha256"]

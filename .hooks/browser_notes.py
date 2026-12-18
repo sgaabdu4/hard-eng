@@ -26,6 +26,7 @@ INPUT_VERBS = frozenset(
         "download",
     }
 )
+TARGET_WORDS = {"drag": 2}
 KEYBOARD_INPUT = frozenset({"type", "inserttext"})
 MOUSE_INPUT = frozenset({"down", "up"})
 FIND_LOCATORS = frozenset(
@@ -161,6 +162,27 @@ def _action_verb(steps: list[str]) -> str | None:
     return None
 
 
+def _target_digest(verb: str, steps: list[str]) -> str:
+    """The hash of the words that name a step's target, never its typed text or chosen value; typing on the keyboard and a mouse button name no target."""
+    import hashlib
+    import json
+
+    if verb.startswith(("keyboard ", "mouse ")):
+        return ""
+    if verb.startswith("find "):
+        at = 4 if steps[1] == "nth" else 3
+        rest = steps[at + 1 :]
+        named = (
+            rest[rest.index("--name") : rest.index("--name") + 2]
+            if "--name" in rest
+            else []
+        )
+        target = [*steps[: at + 1], *named]
+    else:
+        target = steps[: TARGET_WORDS.get(verb, 1) + 1]
+    return hashlib.sha256(json.dumps(target).encode()).hexdigest()
+
+
 def actions_file(folder: Path, session: str) -> Path:
     return folder / f"actions-{session}.log"
 
@@ -275,7 +297,7 @@ def record_action(
         stamp = time.time_ns() // 1_000_000
         if verb := _action_verb(steps):
             with actions_file(folder, session).open("a") as handle:
-                handle.write(f"{stamp} {verb}\n")
+                handle.write(f"{stamp} {verb}\t{_target_digest(verb, steps)}\n")
         elif manual:
             _note_position(folder, session, steps, stamp, reused)
         if manual:
@@ -316,19 +338,39 @@ def pointer_held(folder: Path, session: str) -> bool:
         return False
 
 
-def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
+def _action_rows(folder: Path, session: str) -> list[tuple[int, str, str]]:
     if not SESSION_NAME.fullmatch(session):
         return []
     try:
         lines = actions_file(folder, session).read_text().splitlines()
     except OSError:
         return []
-    found: list[tuple[int, str]] = []
+    found: list[tuple[int, str, str]] = []
     for line in lines[-MAX_ACTIONS:]:
-        stamp, _, verb = line.partition(" ")
+        stamp, _, noted = line.partition(" ")
+        verb, _, target = noted.partition("\t")
         if stamp.isdigit() and verb:
-            found.append((int(stamp), verb))
+            found.append((int(stamp), verb, target))
     return found
+
+
+def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
+    return [(stamp, verb) for stamp, verb, _ in _action_rows(folder, session)]
+
+
+def noted_steps(folder: Path, session: str, after: float) -> dict[str, list[str]]:
+    """The input steps after `after`: each verb, and the digest of each input step's target words (empty for keyboard typing and mouse buttons), at most the noted limit."""
+    from browser import MAX_NOTED_STEPS
+
+    rows = [
+        (verb, target)
+        for stamp, verb, target in _action_rows(folder, session)
+        if stamp > after
+    ][-MAX_NOTED_STEPS:]
+    return {
+        "steps": [verb for verb, _ in rows],
+        "step_targets": [target for _, target in rows],
+    }
 
 
 def session_position(

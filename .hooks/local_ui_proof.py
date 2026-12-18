@@ -380,15 +380,16 @@ def _active_plan_texts(
     }
 
 
-def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
-    from ui_plan_owner import surface_routes
+def _unchanged_routes(plan_text: str, reference: str) -> tuple[list[str], str | None]:
+    from ui_plan_owner import surface_routes_or_problem
 
-    if routes := surface_routes(plan_text):
-        return routes
+    routes, problem = surface_routes_or_problem(plan_text)
+    if routes or problem:
+        return routes, problem
     tail = reference.rpartition(" — ")[2].strip()
     if match := PLAN_ROUTE_TOKEN.search(tail):
-        return [match[1] or match[2] or match[3] or match[4] or ""]
-    return []
+        return [match[1] or match[2] or match[3] or match[4] or ""], None
+    return [], None
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]

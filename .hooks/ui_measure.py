@@ -949,6 +949,7 @@ def write_record(
     image_height: int = 0,
     viewport_height: int = 0,
     steps: list[str] | None = None,
+    step_targets: list[str] | None = None,
     settle_limit: bool = False,
     pointer_held: bool = False,
     navigation_steps: list[str] | None = None,
@@ -978,6 +979,8 @@ def write_record(
         payload["viewport_height"] = viewport_height
     if steps:
         payload["steps"] = list(steps)
+    if step_targets:
+        payload["step_targets"] = list(step_targets)
     if settle_limit:
         payload["settle_limit"] = True
     if pointer_held:

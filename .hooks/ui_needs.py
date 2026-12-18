@@ -229,6 +229,19 @@ def _plan_routes(
     return plan_routes, None
 
 
+def _unchanged_plans(
+    active: dict[str, str],
+) -> tuple[list[tuple[str, list[str]]], str | None]:
+    unchanged: list[tuple[str, list[str]]] = []
+    for name, text in active.items():
+        if UNCHANGED_LINE.match(ref := reference_section(text)):
+            routes, problem = _unchanged_routes(text, ref)
+            if problem:
+                return [], f"{name}: {problem}"
+            unchanged.append((ref, routes))
+    return unchanged, None
+
+
 def _web_evidence(
     root: Path,
     evidence: Path,
@@ -289,14 +302,10 @@ def ui_evidence(
         return problem
     evidence = evidence_root(root)
     dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
-    unchanged = [
-        (ref, _unchanged_routes(text, ref))
-        for text in active.values()
-        if UNCHANGED_LINE.match(ref := reference_section(text))
-    ]
+    unchanged, unread_problem = _unchanged_plans(active)
     plan_routes, syntax_problem = _plan_routes(active, visible)
-    if syntax_problem:
-        return syntax_problem
+    if unread_problem or syntax_problem:
+        return unread_problem or syntax_problem
     if unchanged:
         if problem := _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
