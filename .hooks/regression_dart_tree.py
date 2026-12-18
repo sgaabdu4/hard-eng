@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
@@ -111,7 +111,7 @@ def _part_of(directive: re.Match[str]) -> bool:
 def _links(
     tree: Path, tracked: list[str]
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Each missing output that a tracked Dart file takes as a part, with that file; and the project files that each such file imports or exports."""
+    """Each missing output that a tracked Dart file takes as a part, with that file; and the project files that each such file imports, exports or takes as a part that the tree holds."""
     from ship_actions import DIRECTIVE, PACKAGE_NAME, QUOTED, dart_target
 
     names: dict[PurePosixPath, tuple[str, str] | None] = {}
@@ -131,21 +131,42 @@ def _links(
             for uri in QUOTED.findall(directive.group(1)):
                 if target := dart_target(uri, path.parent.as_posix(), names[home]):
                     (parts if _is_part(directive) else imported).append(target)
-        needs.update((part, rel) for part in parts if not (tree / part).exists())
-        uses[rel] = imported
+        held = [part for part in parts if (tree / part).exists()]
+        needs.update((part, rel) for part in parts if part not in held)
+        uses[rel] = [*imported, *held]
     return needs, uses
 
 
-def _copyable(root: Path, tree: Path, rel: str, sources: list[str]) -> bool:
-    """The checkout's output is a part of its source, and the source, each project file it imports and its package's build settings are the same in both."""
+def _reached(source: str, uses: dict[str, list[str]]) -> Iterator[str]:
+    """The source, then each project file that it reaches through `uses`, to the end."""
+    order, seen = [source], {source}
+    for rel in order:
+        yield rel
+        for name in uses.get(rel, ()):
+            if name not in seen:
+                seen.add(name)
+                order.append(name)
+
+
+def _copyable(
+    root: Path, tree: Path, rel: str, sources: Iterator[str], equal: dict[str, bool]
+) -> bool:
+    """The checkout's output is a part of its source, and its package's build settings and each file in `sources` are the same in both; `equal` keeps each file's answer."""
     from ship_actions import DIRECTIVE, _same_bytes
+
+    def same(name: str) -> bool:
+        if name not in equal:
+            equal[name] = _same_bytes(root / name, tree / name) or not (
+                (root / name).exists() or (tree / name).exists()
+            )
+        return equal[name]
 
     home = _home(tree, PurePosixPath(rel))
     settings = [(home / name).as_posix() for name in ("pubspec.yaml", "build.yaml")]
-    return any(map(_part_of, DIRECTIVE.finditer(_read(root / rel)))) and all(
-        _same_bytes(root / name, tree / name)
-        or not ((root / name).exists() or (tree / name).exists())
-        for name in (*sources, *settings)
+    return (
+        any(map(_part_of, DIRECTIVE.finditer(_read(root / rel))))
+        and all(map(same, settings))
+        and all(map(same, sources))
     )
 
 
@@ -220,8 +241,9 @@ def prepare_generated(
     needs, uses = _links(tree, tracked)
     l10n, make = _ignored_outputs(root, tree, pattern, needs, set(tracked), copy)
     parts: list[str] = []
+    equal: dict[str, bool] = {}
     for rel, source in needs.items():
-        if _copyable(root, tree, rel, [source, *uses[source]]):
+        if _copyable(root, tree, rel, _reached(source, uses), equal):
             parts.append(rel)
         else:
             make.setdefault(_home(tree, PurePosixPath(rel)), []).append(rel)
