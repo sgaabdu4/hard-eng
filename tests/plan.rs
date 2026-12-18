@@ -529,6 +529,51 @@ fn a_dependency_on_an_absolute_path_or_an_unmapped_path_is_followed_or_widens_in
 }
 
 #[test]
+fn a_package_is_removed_when_every_file_that_remains_in_its_folder_belongs_to_a_nested_package()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("plan-removed-parent", false)?;
+    commit_base(
+        &mut repo,
+        &[
+            (
+                "package.json",
+                "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"packages/*\", \"packages/*/plugins/*\"]}\n",
+            ),
+            (
+                "packages/app-two/plugins/editor/package.json",
+                "{\"name\": \"@fixture/editor\"}\n",
+            ),
+            ("packages/app-two/plugins/editor/main.ts", "export {};\n"),
+        ],
+    )?;
+    fs::remove_file(repo.root.join("packages/app-two/package.json"))?;
+    for file in [
+        "src/counter.ts",
+        "src/counter.test.ts",
+        "src/index.ts",
+        "src/words.ts",
+        "src/words.test.ts",
+        "tsconfig.json",
+    ] {
+        fs::remove_file(repo.root.join("packages/app-two").join(file))?;
+    }
+    let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    fs::write(
+        repo.root.join("packages/app-two/src/left.ts"),
+        "export {};\n",
+    )?;
+    let out = hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("packages/app-two"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

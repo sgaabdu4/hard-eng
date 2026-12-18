@@ -69,6 +69,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base,
         changes,
         pick,
+        ..
     } = work::load(&options.root, &options.base)?;
     if changes.is_empty() {
         return Ok(Summary {

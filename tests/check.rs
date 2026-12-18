@@ -482,6 +482,30 @@ fn a_package_that_the_change_removes_leaves_the_type_job_to_the_packages_that_re
 }
 
 #[test]
+fn a_package_whose_manifest_is_deleted_while_its_source_stays_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-manifest-only")?;
+    fs::remove_file(repo.root.join("packages/app-two/package.json"))?;
+    repo.append(
+        "packages/app-two/src/counter.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("packages/app-two"), "{errors}");
+    assert!(!repo.records.exists());
+    Ok(())
+}
+
+#[test]
 fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("check-conditional-skip")?;

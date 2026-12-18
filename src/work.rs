@@ -5,6 +5,7 @@ use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer}
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
 use crate::tsc;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -54,6 +55,8 @@ pub struct Loaded {
     pub base: String,
     pub changes: Vec<Change>,
     pub pick: Pick,
+    pub head_packages: BTreeSet<String>,
+    pub base_packages: BTreeSet<String>,
 }
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
@@ -62,14 +65,36 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let forced = test_setup_causes(&root, &paths)?;
-    let pick = pick_packages(&root, &base, &paths, forced)?;
+    let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
+    let head_packages = graph::packages(&root);
+    refuse_orphans(&root, &head_packages, &base_packages)?;
     Ok(Loaded {
         root,
         base,
         changes,
         pick,
+        head_packages,
+        base_packages,
     })
+}
+
+fn refuse_orphans(
+    root: &Path,
+    head: &BTreeSet<String>,
+    base: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    for dir in base.difference(head) {
+        let left = git::tree_files(root, dir)?
+            .into_iter()
+            .any(|file| !has_modules_folder(&file) && graph::owner(head.iter(), &file).is_none());
+        if left {
+            return Err(CheckError(format!(
+                "the folder {dir} is no longer a package, but files that no package owns remain in it, so their checks and tests would vanish. Next step: restore {dir}/package.json, or delete the files that remain."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
@@ -172,7 +197,7 @@ fn pick_packages(
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
-) -> Result<Pick, CheckError> {
+) -> Result<(Pick, BTreeSet<String>), CheckError> {
     let folder = TempFolder(std::env::temp_dir().join(format!(
         "hard-eng-base-{}-{}",
         std::process::id(),
@@ -180,7 +205,10 @@ fn pick_packages(
     )));
     fs::create_dir_all(&folder.0).map_err(io)?;
     git::write_base_manifests(root, base, &folder.0)?;
-    Ok(graph::pick_with(&folder.0, root, &[], paths, forced))
+    Ok((
+        graph::pick_with(&folder.0, root, &[], paths, forced),
+        graph::packages(&folder.0),
+    ))
 }
 
 pub fn unique() -> u128 {

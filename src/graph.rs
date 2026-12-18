@@ -225,7 +225,15 @@ fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
+pub fn packages(root: &Path) -> BTreeSet<String> {
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    load(root, &real_root, Side::Head)
+        .packages
+        .into_keys()
+        .collect()
+}
+
+pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
     let clean = path.strip_prefix("./").unwrap_or(path);
     let parts: Vec<&str> = clean.split('/').collect();
     if parts
