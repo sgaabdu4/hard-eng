@@ -408,6 +408,33 @@ fn a_folder_that_cannot_be_read_during_the_walk_widens_the_pick_with_the_folder_
 }
 
 #[test]
+fn a_matched_folder_whose_manifest_cannot_be_looked_up_widens_the_pick_with_the_folder_named()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture {
+        workspaces: json!(["packages/*", "apps/*"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("unreadable-lookup", &fixture, &fixture)?;
+    write(
+        &head,
+        "apps/blocked/package.json",
+        "{\"name\": \"blocked\"}",
+    )?;
+    write(&head, "apps/open/package.json", "{\"name\": \"open\"}")?;
+    let _closed = Unreadable::new(head.join("apps/blocked"))?;
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(result.is_all(), "{result:?}");
+    assert!(
+        result.causes().contains(&Cause::UnreadableFolder {
+            side: Side::Head,
+            path: "apps/blocked".into()
+        }),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_literal_workspace_folder_that_is_a_symbolic_link_is_not_followed() -> Result<(), Box<dyn Error>>
 {
     let linked = Fixture {

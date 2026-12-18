@@ -459,10 +459,16 @@ fn expand(root: &Path, pattern: &str) -> Result<Vec<String>, Failure> {
         }
         dirs = next;
     }
-    Ok(dirs
-        .into_iter()
-        .filter(|dir| !dir.is_empty() && root.join(dir).join("package.json").is_file())
-        .collect())
+    let mut found = Vec::new();
+    for dir in dirs.into_iter().filter(|dir| !dir.is_empty()) {
+        match fs::metadata(root.join(&dir).join("package.json")) {
+            Ok(manifest) if manifest.is_file() => found.push(dir),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Failure::Folder(dir)),
+        }
+    }
+    Ok(found)
 }
 
 fn subdirs(root: &Path, dir: &str) -> Result<Vec<String>, Failure> {
