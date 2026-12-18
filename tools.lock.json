@@ -17,6 +17,40 @@
           "binary_sha256": "e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f"
         }
       }
+    },
+    "oxfmt": {
+      "version": "0.83.0",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "a5c76f580e4f57e4a853af57b6d4d8a217b1be25ad1736f5887fd64b62cd7df9",
+          "binary": "oxfmt-x86_64-unknown-linux-gnu",
+          "binary_sha256": "653d926bd350aa590c48e46f2627871369e54d473bf1cf6925b90c9cdb212491"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-aarch64-apple-darwin.tar.gz",
+          "sha256": "7586663017faa8b9183e867aeaf9641294131ecca81441b9fce422df06d9d03d",
+          "binary": "oxfmt-aarch64-apple-darwin",
+          "binary_sha256": "d14f33f41875de4b12e9c57a98c6a565fc00d895e2d58eb641a8f87f72a52c4c"
+        }
+      }
+    },
+    "oxlint": {
+      "version": "1.98.0",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "d2164b6549c2caf308ea755ca5aeab486fe7a0132e1bdc7f29d5f9423d1c559f",
+          "binary": "oxlint-x86_64-unknown-linux-gnu",
+          "binary_sha256": "9e5a9fd4119f2b0bb18f0bdd7491b21f41aa80f02b1ee211adb3195120334f67"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-aarch64-apple-darwin.tar.gz",
+          "sha256": "4502b0981bdcb2baf3742da4a360dd27698e203b71efc40356967bbb5e9297e4",
+          "binary": "oxlint-aarch64-apple-darwin",
+          "binary_sha256": "c662f91d32f817d0589d5852ad9eb0e6f486f927e07a87f4fd9a28e2dc604b41"
+        }
+      }
     }
   }
 }

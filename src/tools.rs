@@ -355,6 +355,7 @@ fn artifact<'a>(
             tool: name.to_owned(),
             platform: platform.to_owned(),
         })?;
+    archive_kind(&found.url)?;
     Ok((tool, found))
 }
 
@@ -513,16 +514,73 @@ fn stage(
 ) -> Result<(), ToolsError> {
     let member = found.binary.as_str();
     let sha256 = found.sha256.to_ascii_lowercase();
-    let mut archive = zip::ZipArchive::new(io::Cursor::new(archive_bytes))
-        .map_err(|error| ToolsError::BadArchive(error.to_string()))?;
+    let target = staging.join(binary_name);
+    let (copied, actual) = match archive_kind(&found.url)? {
+        Kind::Zip => copy_from_zip(archive_bytes, member, &target)?,
+        Kind::TarGz => copy_from_tar_gz(archive_bytes, member, &target)?,
+    };
+    let expected = found.binary_sha256.to_ascii_lowercase();
+    if actual != expected {
+        return Err(ToolsError::BadBinary {
+            tool: tool.to_owned(),
+            expected,
+            actual,
+        });
+    }
+    set_executable(&target)?;
+    fs::write(staging.join(MARKER), marker_text(&sha256, copied, &actual)).map_err(io_error)
+}
+
+fn bad_archive(error: impl fmt::Display) -> ToolsError {
+    ToolsError::BadArchive(error.to_string())
+}
+
+fn copy_from_zip(
+    archive_bytes: &[u8],
+    member: &str,
+    target: &Path,
+) -> Result<(u64, String), ToolsError> {
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(bad_archive)?;
     let entry = archive
         .by_name(member)
         .map_err(|error| ToolsError::BadArchive(format!("{member}: {error}")))?;
     if entry.is_dir() {
         return Err(ToolsError::BadArchive(format!("{member} is a folder")));
     }
-    let target = staging.join(binary_name);
-    let mut file = fs::File::create(&target).map_err(io_error)?;
+    copy_limited(entry, member, target)
+}
+
+fn copy_from_tar_gz(
+    archive_bytes: &[u8],
+    member: &str,
+    target: &Path,
+) -> Result<(u64, String), ToolsError> {
+    let mut archive =
+        tar::Archive::new(flate2::read::GzDecoder::new(io::Cursor::new(archive_bytes)));
+    for entry in archive.entries().map_err(bad_archive)? {
+        let entry = entry.map_err(bad_archive)?;
+        let named = entry.path().map_err(bad_archive)?.as_ref() == Path::new(member);
+        if !named {
+            continue;
+        }
+        if !entry.header().entry_type().is_file() {
+            return Err(ToolsError::BadArchive(format!(
+                "{member} is not a regular file"
+            )));
+        }
+        return copy_limited(entry, member, target);
+    }
+    Err(ToolsError::BadArchive(format!(
+        "{member} is not in the archive"
+    )))
+}
+
+fn copy_limited(
+    entry: impl Read,
+    member: &str,
+    target: &Path,
+) -> Result<(u64, String), ToolsError> {
+    let mut file = fs::File::create(target).map_err(io_error)?;
     let mut limited = entry.take(MAX_BINARY + 1);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
@@ -542,18 +600,24 @@ fn stage(
         file.write_all(&buffer[..read]).map_err(io_error)?;
     }
     file.flush().map_err(io_error)?;
-    drop(file);
-    let actual = hex(&hasher.finalize());
-    let expected = found.binary_sha256.to_ascii_lowercase();
-    if actual != expected {
-        return Err(ToolsError::BadBinary {
-            tool: tool.to_owned(),
-            expected,
-            actual,
-        });
+    Ok((copied, hex(&hasher.finalize())))
+}
+
+enum Kind {
+    Zip,
+    TarGz,
+}
+
+fn archive_kind(url: &str) -> Result<Kind, ToolsError> {
+    if url.ends_with(".zip") {
+        Ok(Kind::Zip)
+    } else if url.ends_with(".tar.gz") {
+        Ok(Kind::TarGz)
+    } else {
+        Err(ToolsError::BadLock(format!(
+            "the address {url} ends in neither .zip nor .tar.gz, so the archive kind is not known"
+        )))
     }
-    set_executable(&target)?;
-    fs::write(staging.join(MARKER), marker_text(&sha256, copied, &actual)).map_err(io_error)
 }
 
 #[cfg(unix)]

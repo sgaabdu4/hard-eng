@@ -94,6 +94,51 @@ fn good_case(name: &str) -> Result<Case, Box<dyn Error>> {
     case(name, &archive, &sha, &sha256_hex(b"#!/bin/sh\necho tool\n"))
 }
 
+fn tar_gz_with(
+    member: &str,
+    content: &[u8],
+    kind: tar::EntryType,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(kind);
+    header.set_mode(0o755);
+    if kind.is_symlink() {
+        header.set_size(0);
+        builder.append_link(&mut header, member, "/bin/sh")?;
+    } else {
+        header.set_size(content.len() as u64);
+        builder.append_data(&mut header, member, content)?;
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&builder.into_inner()?)?;
+    Ok(gz.finish()?)
+}
+
+fn retarget(mut case: Case, archive: &[u8], url: &str) -> Result<Case, Box<dyn Error>> {
+    let source = case.source.with_file_name("tool.tar.gz");
+    fs::write(&source, archive)?;
+    let artifact = case
+        .lock
+        .tools
+        .get_mut("tool")
+        .and_then(|tool| tool.platforms.get_mut(PLATFORM))
+        .ok_or("no entry")?;
+    artifact.url = url.to_owned();
+    artifact.sha256 = sha256_hex(archive);
+    case.fetch.files = BTreeMap::from([(url.to_owned(), source.clone())]);
+    case.source = source;
+    Ok(case)
+}
+
+const TAR_URL: &str = "https://downloads.example/tool-1.0.0-linux.tar.gz";
+
+fn tar_case(name: &str, kind: tar::EntryType) -> Result<Case, Box<dyn Error>> {
+    let case = good_case(name)?;
+    let archive = tar_gz_with(MEMBER, b"#!/bin/sh\necho tool\n", kind)?;
+    retarget(case, &archive, TAR_URL)
+}
+
 fn entries(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     if !dir.exists() {
         return Ok(Vec::new());
@@ -200,6 +245,90 @@ fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<d
     assert!(done.fresh);
     assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho second\n");
     assert_eq!(entries(&first.data.join("tools/tool"))?, vec!["1.0.0"]);
+    Ok(())
+}
+
+#[test]
+fn a_tar_gz_archive_installs_its_binary_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
+    let case = tar_case("tools-tar-install", tar::EntryType::Regular)?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(done.fresh);
+    assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho tool\n");
+    let output = std::process::Command::new(&done.path).output()?;
+    assert_eq!(String::from_utf8(output.stdout)?.trim(), "tool");
+    assert_eq!(
+        binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
+        done.path
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tar_gz_member_that_is_a_link_is_refused_and_nothing_is_left_behind()
+-> Result<(), Box<dyn Error>> {
+    let case = tar_case("tools-tar-link", tar::EntryType::Symlink)?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(
+        matches!(&error, Some(ToolsError::BadArchive(why)) if why.contains("not a regular file")),
+        "{error:?}"
+    );
+    assert_eq!(
+        entries(&case.data.join("tools/tool"))?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tar_gz_with_a_changed_binary_is_refused_by_the_binary_hash() -> Result<(), Box<dyn Error>> {
+    let mut case = tar_case("tools-tar-swapped", tar::EntryType::Regular)?;
+    let archive = tar_gz_with(
+        MEMBER,
+        b"#!/bin/sh\necho swapped\n",
+        tar::EntryType::Regular,
+    )?;
+    case = retarget(case, &archive, TAR_URL)?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(
+        matches!(error, Some(ToolsError::BadBinary { .. })),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_address_with_an_unknown_archive_kind_is_refused_before_any_download()
+-> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-kind")?;
+    let case = retarget(case, b"x", "https://downloads.example/tool-1.0.0.rar")?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::BadLock(_))), "{error:?}");
+    assert_eq!(case.fetch.calls.get(), 0);
+    Ok(())
+}
+
+#[test]
+fn the_tracked_lock_pins_oxlint_and_oxfmt_for_both_platforms_over_https()
+-> Result<(), Box<dyn Error>> {
+    let lock = embedded_lock()?;
+    for name in ["oxlint", "oxfmt"] {
+        let tool = lock.tools.get(name).ok_or("tool missing from the lock")?;
+        assert!(tool.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        for platform in ["linux-x64", "darwin-arm64"] {
+            let entry = tool.platforms.get(platform).ok_or("platform missing")?;
+            assert!(
+                entry
+                    .url
+                    .starts_with("https://github.com/oxc-project/oxc/releases/download/"),
+                "{}",
+                entry.url
+            );
+            assert!(entry.url.contains(&tool.version), "{}", entry.url);
+            assert!(entry.url.ends_with(".tar.gz"), "{}", entry.url);
+            assert!(entry.binary.starts_with(name), "{}", entry.binary);
+            assert_ne!(entry.sha256, entry.binary_sha256);
+        }
+    }
     Ok(())
 }
 
