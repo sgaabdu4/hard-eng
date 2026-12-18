@@ -216,10 +216,16 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
 def test_a_dart_run_that_cannot_start_names_the_tool_error() -> None:
     graph = (
         'Flutter failed to read file at "/t/.dart_tool/package_graph.json". '
-        "PathNotFoundException"
+        "The file or directory could not be found."
+    )
+    output = (
+        f"{graph}\nPathNotFoundException: Cannot open file, path = "
+        "'/t/.dart_tool/package_graph.json' (OS Error: No such file or directory, "
+        "errno = 2)\nThis can sometimes happen if the file was deleted or moved while "
+        'the tool was running. Try running "flutter clean" and try again.\n'
     )
     assert regression_reports.judge_outcome(
-        "dart", 1, graph + "\n", "test/a_test.dart", "a", "deadbeef1234"
+        "dart", 1, output, "test/a_test.dart", "a", "deadbeef1234"
     ) == (
         "`test/a_test.dart::a` could not start on the pre-fix tree at "
         f"`deadbeef1234` (exit 1): {graph}"
