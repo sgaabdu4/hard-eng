@@ -125,7 +125,7 @@ def _codex_text(entry: JsonObject, kind: str = "UserMessage") -> str:
     text = " ".join(
         str(b.get("text", ""))
         for b in (blocks if isinstance(blocks, list) else [])
-        if isinstance(b, dict) and b.get("type") == "text"
+        if isinstance(b, dict) and str(b.get("type", "")).lower() == "text"
     )
     return "" if text[:HEAD] in HEADS and _relayed(text) else text
 
