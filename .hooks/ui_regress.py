@@ -497,7 +497,7 @@ def _anchored(
         if (
             start is not None
             and start[0] == opening[0]
-            and (before or []) == steps[:step]
+            and (not before or before == steps[:step])
             and _base_record(root, base, stem, peer, items) is not None
         ):
             return True
