@@ -80,10 +80,13 @@ fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u3
             |_| record.file.trim_start_matches("./").to_owned(),
             |relative| relative.to_string_lossy().into_owned(),
         );
+        if record.lines.is_empty() {
+            continue;
+        }
         let slot = listed.entry(name).or_default();
         for (number, hits) in record.lines {
             let known = slot.entry(number).or_insert(0);
-            *known = (*known).max(hits);
+            *known = known.saturating_add(hits);
         }
     }
     Ok(listed)

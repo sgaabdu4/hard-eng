@@ -32,6 +32,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - A changed file that the LCOV report does not list is a finding at its first changed line. The one exception is a file with no executable line: Bun's own transpiler (`bun build --no-bundle`) prints nothing for it, for example a file of types only.
 - There is no percentage. A setting that hides a file from the report makes the file a finding.
 - A test setup file is test code, and the review stage reads test code. A change to any `bunfig.toml`, or to a file that a `preload` setting names, widens the pick to every package, so every test runs and the change is in the reviewed diff. A `preload` setting that the program cannot read in full widens the pick the same way.
+- An LCOV record with no line data counts as a file that the report does not list, so the rule for an unlisted file decides. Hits from several records of one file add up, so a line that any test reaches is reached.
 - A report that is empty, cut off or not consistent is invalid, and so is the job when the test run itself is invalid.
 - Limit: Bun lists no function for a line. A function that fits on one line and is bound at load, such as `export const f = () => 1;`, counts as hit when the file loads. A function with a body on its own lines gets 0 hits when no test calls it.
 

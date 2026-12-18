@@ -1,9 +1,12 @@
 mod scratch;
 mod ws;
 
+use hard_eng::covered::{self, Source};
 use hard_eng::record::{Evidence, Kind, Outcome, Writer};
+use hard_eng::report::Outcome as Judged;
 use hard_eng::report::junit_ran_files;
 use hard_eng::verify::{Options, run};
+use hard_eng::work;
 use scratch::scratch;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -495,5 +498,42 @@ fn a_project_attribute_that_turns_the_diff_off_does_not_hide_an_uncalled_functio
         before + 2
     );
     assert!(errors.contains(&wanted), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-empty-record")?;
+    append_uncalled_function(&repo)?;
+    let bun = text(&hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?.stdout);
+    let loaded = work::load(&repo.root, &repo.base)?;
+    for (number, lcov) in [
+        "SF:packages/shared/src/list.ts\nend_of_record\n",
+        "TN:\nSF:packages/shared/src/list.ts\nFNF:0\nFNH:0\nLF:0\nLH:0\nend_of_record\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = scratch(&format!("covered-empty-record-{number}"))?;
+        fs::write(dir.join("lcov.info"), lcov)?;
+        let job = covered::job(
+            &loaded,
+            Path::new(bun.trim()),
+            &dir,
+            &Source::Report(dir.join("lcov.info")),
+        )?;
+        match &job.outcome {
+            Judged::Findings { locations, .. } => {
+                assert_eq!(locations.len(), 1, "{locations:?}");
+                assert_eq!(locations[0].file, "packages/shared/src/list.ts");
+                assert_eq!(
+                    locations[0].rule.as_deref(),
+                    Some("no test loads this file")
+                );
+            }
+            other => return Err(format!("case {number}: {other:?}").into()),
+        }
+    }
     Ok(())
 }
