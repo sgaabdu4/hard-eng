@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Repository-local engineering gates and agent integration"
 requires-python = ">=3.12"
 dependencies = [
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
 ]
 
 [dependency-groups]
@@ -12,7 +12,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7",
     "pytest-xdist>=3.8.0",
-    "types-pyyaml>=6.0.12.20261206",
+    "types-pyyaml>=6.0.12.20261215",
 ]
 
 [tool.uv]
