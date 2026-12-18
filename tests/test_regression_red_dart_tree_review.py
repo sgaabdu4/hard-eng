@@ -80,3 +80,19 @@ def test_an_arb_fixture_outside_the_arb_folder_starts_no_gen_l10n(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert "flutter gen-l10n" not in _log_text(log)
     assert all((tree / rel).is_file() for rel in L10N)
+
+
+def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        l10n=False,
+        fix={"app/l10n.yaml": L10N_YAML, "app/lib/l10n/app_en.arb": '{"hi": "Hi"}\n'},
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert "flutter gen-l10n" not in _log_text(log)
+    assert not any((tree / rel).exists() for rel in L10N)
