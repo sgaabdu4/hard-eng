@@ -56,3 +56,17 @@ def test_other_fail_has_no_owner_line() -> None:
         ]
     }
     assert not any("ask the owner" in line for line in findings_lines(record))
+
+
+def test_a_measured_no_clutter_fail_alone_says_ask_the_owner() -> None:
+    from look_dispute import ASK_OWNER, findings_lines
+
+    record: dict[str, object] = {
+        "rules": [
+            (
+                "No clutter: Fail — measured: image-1.png has findings (extra-text); "
+                "fix the screen and capture it again"
+            )
+        ]
+    }
+    assert ASK_OWNER in findings_lines(record)
