@@ -28,15 +28,8 @@ static GIT_ON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 fn locate_git() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let here = std::env::current_dir().ok()?;
     std::env::split_paths(&path)
-        .map(|dir| {
-            if dir.is_absolute() {
-                dir
-            } else {
-                here.join(dir)
-            }
-        })
+        .filter_map(|dir| dir.canonicalize().ok())
         .map(|dir| dir.join("git"))
         .find(|candidate| {
             fs::metadata(candidate).is_ok_and(|found| found.is_file() && is_executable(&found))
@@ -59,15 +52,9 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
         .get_or_init(locate_git)
         .clone()
         .ok_or_else(|| GitError("git cannot start: no git is on PATH. Install git.".into()))?;
-    let folders: Vec<PathBuf> = [Some(root.to_owned()), root.canonicalize().ok()]
-        .into_iter()
-        .flatten()
-        .collect();
+    let folder = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let resolved = found.canonicalize().unwrap_or_else(|_| found.clone());
-    if folders
-        .iter()
-        .any(|folder| found.starts_with(folder) || resolved.starts_with(folder))
-    {
+    if found.starts_with(&folder) || resolved.starts_with(&folder) {
         return Err(GitError(format!(
             "the git found on PATH is {}, which is inside the project folder, so project files could choose what git runs. Next step: put a git outside the project first on PATH, and run hard-eng directly, not through a package script.",
             found.display()

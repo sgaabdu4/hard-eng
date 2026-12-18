@@ -891,6 +891,25 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
 }
 
 #[test]
+fn a_relative_path_entry_that_leaves_the_project_folder_finds_a_git_outside_it()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-relative-git", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let outside = repo.root.parent().ok_or("no parent")?.join("outside-tools");
+    script(
+        &outside.join("git"),
+        &format!("#!/bin/sh\nexec {} \"$@\"\n", real_git()?.display()),
+    )?;
+    let home = scratch::scratch("plan-relative-git-home")?;
+    let out = jobs_with_path(&repo, Path::new("../outside-tools"), &home)?;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    Ok(())
+}
+
+#[test]
 fn an_index_that_hides_a_working_file_is_refused_with_the_file_the_count_and_the_command()
 -> Result<(), Box<dyn Error>> {
     for (case, flag, clear) in [
