@@ -492,6 +492,43 @@ fn a_pattern_that_matches_the_workspace_root_never_makes_the_root_a_package()
 }
 
 #[test]
+fn a_dependency_on_an_absolute_path_or_an_unmapped_path_is_followed_or_widens_in_the_units_command()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("units-absolute-path", false)?;
+    let shared = repo.root.canonicalize()?.join("packages/shared");
+    let manifest = |dependency: &str| {
+        format!(
+            "{{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {{\"alias\": \"{dependency}\"}}}}\n"
+        )
+    };
+    let absolute = format!("file:{}", shared.display());
+    commit_base(
+        &mut repo,
+        &[("packages/app-two/package.json", &manifest(&absolute))],
+    )?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+
+    let mut repo = self::repo("units-unmapped-path", false)?;
+    commit_base(
+        &mut repo,
+        &[(
+            "packages/app-two/package.json",
+            &manifest("file:../../../elsewhere"),
+        )],
+    )?;
+    repo.append(
+        "packages/consumer/src/summary.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

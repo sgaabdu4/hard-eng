@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
@@ -120,7 +120,11 @@ pub fn pick_with(
     changed: &[String],
     forced: Vec<Cause>,
 ) -> Pick {
-    let states = [load(base, Side::Base), load(head, Side::Head)];
+    let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
+    let states = [
+        load(base, &real_root, Side::Base),
+        load(head, &real_root, Side::Head),
+    ];
     let mut causes: BTreeSet<Cause> = states
         .iter()
         .flat_map(|state| state.problems.iter().cloned())
@@ -256,7 +260,7 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-fn load(root: &Path, side: Side) -> State {
+fn load(root: &Path, real_root: &Path, side: Side) -> State {
     let mut state = State {
         packages: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -315,11 +319,18 @@ fn load(root: &Path, side: Side) -> State {
     for (dir, deps) in dependencies {
         let mut targets = BTreeSet::new();
         for dependency in deps {
-            let by_path = path_target(&dir, &dependency.spec)
-                .filter(|target| state.packages.contains_key(target));
             let named = by_name.get(&dependency.name);
-            targets.extend(by_path.iter().chain(named).cloned());
-            if by_path.is_none() && named.is_none() && dependency.spec.starts_with("workspace:") {
+            let unmapped = match path_in_spec(&dependency.spec) {
+                Some(rest) => {
+                    let target = map_path(root, real_root, &dir, rest)
+                        .filter(|to| state.packages.contains_key(to));
+                    targets.extend(target.iter().cloned());
+                    target.is_none()
+                }
+                None => named.is_none() && dependency.spec.starts_with("workspace:"),
+            };
+            targets.extend(named.cloned());
+            if unmapped {
                 state.problems.push(Cause::UnknownWorkspaceDependency {
                     side,
                     package: dir.clone(),
@@ -337,24 +348,29 @@ struct Dependency {
     spec: String,
 }
 
-fn path_target(from: &str, spec: &str) -> Option<String> {
-    let rest = if let Some(rest) = spec.strip_prefix("workspace:") {
-        rest.starts_with('.').then_some(rest)?
-    } else {
-        spec.strip_prefix("file:")
-            .or_else(|| spec.strip_prefix("link:"))?
-    };
-    let mut parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
-    for part in rest.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
+fn path_in_spec(spec: &str) -> Option<&str> {
+    match spec.strip_prefix("workspace:") {
+        Some(rest) => rest.starts_with('.').then_some(rest),
+        None => spec
+            .strip_prefix("file:")
+            .or_else(|| spec.strip_prefix("link:")),
     }
-    Some(parts.join("/"))
+}
+
+fn map_path(root: &Path, real_root: &Path, from: &str, rest: &str) -> Option<String> {
+    let (target, base) = if rest.starts_with('/') {
+        (PathBuf::from(rest), real_root.to_owned())
+    } else {
+        (root.join(from).join(rest), root.canonicalize().ok()?)
+    };
+    let resolved = target.canonicalize().ok()?;
+    let parts: Vec<String> = resolved
+        .strip_prefix(&base)
+        .ok()?
+        .components()
+        .map(|part| part.as_os_str().to_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {

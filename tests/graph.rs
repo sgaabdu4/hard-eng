@@ -506,19 +506,53 @@ fn optional_and_peer_dependencies_link_like_ordinary_ones() -> Result<(), Box<dy
 }
 
 #[test]
-fn a_path_that_leaves_the_workspace_or_names_no_package_does_not_link() -> Result<(), Box<dyn Error>>
-{
+fn a_path_that_leaves_the_workspace_or_names_no_package_widens_the_pick_with_the_dependency_named()
+-> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
-    let (base, head) = states("path-outside", &fixture, &fixture)?;
-    rewrite_loner(
-        &base,
-        &head,
-        "dependencies",
-        "far",
-        "file:../../../elsewhere",
-    );
+    for (case, spec) in [
+        ("path-outside", "file:../../../elsewhere"),
+        ("path-not-a-package", "link:../nothing"),
+        ("path-archive", "file:./vendor.tgz"),
+    ] {
+        let (base, head) = states(case, &fixture, &fixture)?;
+        rewrite_loner(&base, &head, "dependencies", "far", spec);
+        let result = pick(&base, &head, &[], &changed_shared());
+        assert!(result.is_all(), "{case}: {result:?}");
+        for side in [Side::Base, Side::Head] {
+            assert!(
+                result
+                    .causes()
+                    .contains(&Cause::UnknownWorkspaceDependency {
+                        side,
+                        package: LONER.into(),
+                        dependency: "far".into(),
+                    }),
+                "{case}: {result:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_absolute_path_under_the_workspace_root_and_a_symbolic_link_map_to_their_package()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new();
+    let (base, head) = states("path-absolute", &fixture, &fixture)?;
+    let absolute = format!("file:{}", head.canonicalize()?.join(SHARED).display());
+    rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
     let result = pick(&base, &head, &[], &changed_shared());
-    assert_eq!(names(&result), set([SHARED, MID, APP]));
+    assert!(!result.is_all(), "{result:?}");
+    assert!(names(&result).contains(LONER), "{result:?}");
+
+    let (base, head) = states("path-symlink", &fixture, &fixture)?;
+    for side in [&base, &head] {
+        std::os::unix::fs::symlink("shared", side.join("packages/alias"))?;
+    }
+    rewrite_loner(&base, &head, "dependencies", "local-lib", "link:../alias");
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(!result.is_all(), "{result:?}");
+    assert!(names(&result).contains(LONER), "{result:?}");
     Ok(())
 }
 
