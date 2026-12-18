@@ -47,11 +47,13 @@ def answered(
     return row
 
 
-def stop_reason(repository: Path, entries: list[JsonObject], line: str) -> str:
+def stop_reason(
+    repository: Path, entries: list[JsonObject], line: str, before: str = ""
+) -> str:
     (repository / ".git/info/exclude").write_text(".hard-eng/\n")
     plan = repository / "features/demo/PLAN.md"
     plan.parent.mkdir(parents=True)
-    plan.write_text("# Demo\n\n## ux_reference\n\n")
+    plan.write_text(f"# Demo\n\n{before}## ux_reference\n\n")
     commit(repository, "plan")
     log = claude_log(repository.parent / "worker.jsonl", said("Go on."))
     payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
@@ -275,6 +277,19 @@ def test_a_chat_question_that_names_a_file_passes_stop(
     entries = chat(client, ("agent", f"I read it. {question}"), ("person", "yes"))
     line = f'asked "{question}", the owner said "yes" 2026-12-17'
     assert MADE_UP not in stop_reason(repository, entries, FOOTER + line)
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["```\n{line}\n```\n\n", "## Notes\n\n{line}\n\n"],
+    ids=["fenced", "other-section"],
+)
+def test_a_decision_line_moved_into_the_ux_reference_needs_the_owner_words(
+    repository: Path, before: str
+) -> None:
+    line = FOOTER + YES_FOOTER
+    shown = before.format(line=line)
+    assert MADE_UP in stop_reason(repository, [said("Go on.")], line, shown)
 
 
 US_QUESTION = "For the U.S. site, may the reset page drop the footer?"
