@@ -324,6 +324,46 @@ fn a_workspace_pattern_that_is_not_supported_widens_the_pick() -> Result<(), Box
 }
 
 #[test]
+fn a_literal_scope_folder_is_a_supported_pattern_and_an_extended_glob_is_not()
+-> Result<(), Box<dyn Error>> {
+    let scoped = Fixture {
+        workspaces: json!(["packages/@scope/pkg"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("scope-literal", &scoped, &scoped)?;
+    for side in [&base, &head] {
+        write(
+            side,
+            "packages/@scope/pkg/package.json",
+            &json!({"name": "@scope/pkg"}).to_string(),
+        )?;
+    }
+    let found = pick(&base, &head, &[], &["packages/@scope/pkg/a.ts".into()]);
+    assert!(!found.is_all(), "{found:?}");
+    assert_eq!(names(&found), set(["packages/@scope/pkg"]));
+
+    let glob = Fixture {
+        workspaces: json!(["packages/@(shared|mid)"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("scope-extglob", &glob, &glob)?;
+    let found = pick(&base, &head, &[], &changed_shared());
+    assert!(found.is_all());
+    for side in [Side::Base, Side::Head] {
+        assert!(
+            found
+                .causes()
+                .contains(&Cause::UnsupportedWorkspacePattern {
+                    side,
+                    pattern: "packages/@(shared|mid)".into()
+                }),
+            "{found:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture {
         workspaces: json!(["apps/*", "packages/**"]),

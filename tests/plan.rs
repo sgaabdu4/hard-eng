@@ -405,6 +405,42 @@ fn a_workspace_pattern_that_is_not_understood_is_refused_by_name_in_every_plan_c
 }
 
 #[test]
+fn a_workspace_pattern_with_any_other_glob_form_is_refused_by_name() -> Result<(), Box<dyn Error>> {
+    let patterns = [
+        "packages/@(shared|consumer)",
+        "packages/+(shared)",
+        "packages/?hared",
+        "packages/[s]hared",
+        "packages/shared|consumer",
+        "packages/shar\\ed",
+        "packages/(shared)",
+        "packages/node_modules",
+        "!packages/consumer",
+    ];
+    for (number, pattern) in patterns.iter().enumerate() {
+        let repo = repo(&format!("plan-glob-{number}"), false)?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        repo.edit("package.json", |body| {
+            body.replace("\"packages/*\"", &Value::from(*pattern).to_string())
+        })?;
+        for command in ["jobs", "units"] {
+            let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
+            assert_eq!(out.status.code(), Some(1), "{command} {pattern}");
+            assert!(out.stdout.is_empty(), "{command} {pattern}");
+            assert!(
+                text(&out.stderr).contains(pattern),
+                "{command} {pattern}: {}",
+                text(&out.stderr)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

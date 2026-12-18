@@ -395,9 +395,10 @@ fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
         !segment.is_empty()
             && *segment != "."
             && *segment != ".."
+            && *segment != "node_modules"
             && (*segment == "*"
                 || *segment == "**"
-                || !segment.contains(['*', '?', '[', ']', '{', '}', '!']))
+                || !segment.contains(['*', '?', '[', ']', '{', '}', '(', ')', '!', '|', '\\']))
     });
     if !supported {
         return None;
