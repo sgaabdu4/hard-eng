@@ -482,6 +482,90 @@ def test_a_part_that_only_the_tree_names_is_made(
     assert not (tree / "app/lib/new.g.dart").exists()
 
 
+MAKES_FILTERED = (
+    'for a in "$@"; do case "$a" in --build-filter=*) f="${a#--build-filter=}"; '
+    'mkdir -p "$(dirname "$f")"; echo "// made" > "$f";; esac; done'
+)
+FAILED = "".join(
+    json.dumps(event) + "\n"
+    for event in (
+        {"type": "testStart", "test": {"id": 2, "name": "cart", "line": 3}},
+        {"type": "testDone", "testID": 2, "result": "failure", "hidden": False},
+    )
+)
+
+
+def test_a_new_test_file_gets_its_ignored_mocks_and_reaches_a_red_verdict(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mocks = "app/test/cart_test.mocks.dart"
+    fix: dict[str, str | None] = {
+        "app/test/cart_test.dart": "import 'cart_test.mocks.dart';\n",
+        "app/lib/extra.dart": "int extra = 1;\n",
+    }
+    tree, pre_fix, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        fix=fix,
+        dart=MAKES_FILTERED,
+        outputs=(mocks, "app/lib/extra.g.dart"),
+    )
+    git(repository, "worktree", "remove", "--force", str(tree))
+
+    def _run(
+        _root: Path, tree: Path, *_args: object, **_kw: object
+    ) -> tuple[list[str], dict[str, str], Path]:
+        made = (tree / mocks).as_posix()
+        script = (
+            f"import pathlib, sys\nif pathlib.Path({made!r}).is_file():\n"
+            f"    sys.stdout.write({FAILED!r})\nelse:\n"
+            '    print("test/cart_test.dart:1:8: Error: Error when reading '
+            "'test/cart_test.mocks.dart': No such file or directory\")\nsys.exit(1)\n"
+        )
+        return ([sys.executable, "-c", script], {}, tmp_path)
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+    item = regression_red.Target(
+        "app/test/cart_test.dart", "cart", "cart", frozenset(), pre_fix, GROUP, GATE
+    )
+    assert regression_red._run_group(repository, pre_fix, [item], 60.0) == []
+    assert _filters(log) == ["--build-filter=test/cart_test.mocks.dart"]
+
+
+def test_an_output_that_the_test_overlay_brings_is_put_back_after_build_runner(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = "app/test/kept_test.mocks.dart"
+    tree, pre_fix, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=True,
+        dart="rm -f test/kept_test.mocks.dart",
+    )
+    git(repository, "worktree", "remove", "--force", str(tree))
+    write(repository, kept, "// kept at the fix\n")
+    git(repository, "add", "-f", kept)
+    git(repository, "commit", "-qm", "tracked mocks")
+    seen: list[str] = []
+
+    def _run(
+        _root: Path, tree: Path, *_args: object, **_kw: object
+    ) -> tuple[list[str], dict[str, str], Path]:
+        seen.append((tree / kept).read_text() if (tree / kept).is_file() else "")
+        return (
+            [sys.executable, "-c", f"import sys; sys.stdout.write({FAILED!r})"],
+            {},
+            tmp_path,
+        )
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == []
+    assert seen == ["// kept at the fix\n"]
+
+
 def test_the_dart_tree_counts_its_process_starts(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
