@@ -181,7 +181,10 @@ FINDINGS_NOTE = (
     "measured value, the markup, a quoted DESIGN.md line or a Decision line of the plan; "
     "then dispute that item: "
     "`look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`. "
-    "A cite of a Decision line in the plan's ux_reference that the reviewer got clears a [judgement] item. "
+    "A cite of a Decision line in the plan's ux_reference clears a [judgement] item when the "
+    "line names the element in backticks or quotes, holds a date, and quotes owner words that "
+    "hold that name as one phrase and that no other Decision line of the branch quotes; a far, "
+    "align or gap item also needs the route of its image in backticks or quotes. "
     "One dispute covers each item of that element, in every image. "
     "No declined, answered or skip line clears a Fail; only the dispute command does."
 )
@@ -756,7 +759,7 @@ def plan_inputs(
 def with_plan(
     record: dict[str, object], rel: str, digest: str, decisions: list[str]
 ) -> None:
-    """Set the plan of this run on its record, and the Decision lines that the reviewer got; a record carried from an earlier run keeps none of its own."""
+    """Set the plan of this run on its record, and the Decision lines of the plan; a record carried from an earlier run keeps none of its own."""
     record.pop("decisions", None)
     if rel:
         record.update(plan=rel, plan_sha256=digest)
