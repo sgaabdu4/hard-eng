@@ -439,3 +439,47 @@ def test_the_guidance_and_the_rule_text_count_only_typed_or_cited_words() -> Non
     assert "a card or a document do not count on their own" in str(refused.value)
     assert "in writing" not in str(refused.value)
     assert ux.count(cited) == 2
+
+
+SKIP = 'E2E: N/A — user, "skip the browser run" 2026-12-17'
+
+
+@pytest.mark.parametrize(
+    ("lines", "shows"),
+    [
+        ([SKIP, "Each `Decision:` line quotes the owner."], 1),
+        ([SKIP, FOOTER + CHAT_YES], 1),
+        ([FOOTER + CHAT_YES], 1),
+    ],
+    ids=["skip-and-prose", "skip-and-decision", "decision-only"],
+)
+def test_stop_reads_the_base_plan_and_the_transcript_once(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, lines: list[str], shows: int
+) -> None:
+    import person_words
+    import turn_text
+
+    name = "features/demo/PLAN.md"
+    plan = repository / name
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Demo\n\n## ux_reference\n\n")
+    base = commit(repository, "plan")
+    log = claude_log(
+        repository.parent / "worker.jsonl",
+        *chat("claude", ("agent", ASKED), ("person", "yes")),
+    )
+    plan.write_text("# Demo\n\n## ux_reference\n\n" + "\n".join(lines) + "\n")
+    reads: list[JsonObject] = []
+    read = person_words.transcript
+
+    def counted_read(payload: JsonObject) -> bytes | None:
+        reads.append(payload)
+        return read(payload)
+
+    trace = repository.parent / "git-trace.txt"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    monkeypatch.setattr(person_words, "transcript", counted_read)
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    turn_text.with_turn_problems(payload, {}, repository, (base, [name]))
+    shown = [line for line in trace.read_text().splitlines() if "git show" in line]
+    assert (sum(f"{base}:{name}" in line for line in shown), len(reads)) == (shows, 1)
