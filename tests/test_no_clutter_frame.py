@@ -69,7 +69,9 @@ def test_the_count_message_example_passes_on_a_page(
 ) -> None:
     path = tmp_path / "PLAN.md"
     path.write_text(rules_plan(visual_plan, No_clutter="Pass — 7 kept"))
-    with pytest.raises(ValueError, match="write the line like `- No clutter: ") as found:
+    with pytest.raises(
+        ValueError, match="write the line like `- No clutter: "
+    ) as found:
         validate_plan(path)
     example = str(found.value).split("write the line like `- No clutter: ")[1]
     path.write_text(rules_plan(visual_plan, No_clutter=example.split("`")[0]))
