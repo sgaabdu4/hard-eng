@@ -22,6 +22,7 @@ L10N = (
     "app/lib/l10n/app_localizations_en.g.dart",
 )
 PARTS = ("app/lib/model.g.dart", "app/lib/cart.freezed.dart")
+L10N_YAML = "output-localization-file: app_localizations.g.dart\n"
 CONFIG = {
     "configVersion": 2,
     "packages": [
@@ -73,13 +74,16 @@ def _project(
     files: dict[str, str] | None = None,
     fix: dict[str, str | None] | None = None,
     outputs: tuple[str, ...] = (),
+    l10n: bool = True,
+    flutter: str = "",
 ) -> tuple[Path, str, Path]:
     write(
         root, ".gitignore", "**.g.dart\n**.freezed.dart\n**.mocks.dart\n.dart_tool/\n"
     )
     write(root, "app/pubspec.yaml", "name: app\n")
-    write(root, "app/l10n.yaml", "output-localization-file: app_localizations.g.dart\n")
-    write(root, "app/lib/l10n/app_en.arb", '{"hi": "Hi"}\n')
+    if l10n:
+        write(root, "app/l10n.yaml", L10N_YAML)
+        write(root, "app/lib/l10n/app_en.arb", '{"hi": "Hi"}\n')
     write(root, "app/lib/model.dart", "part 'model.g.dart';\n")
     write(root, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 1;\n")
     for rel, text in (files or {}).items():
@@ -111,7 +115,7 @@ def _project(
     tree = tmp_path / "tree"
     git(root, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     log = tmp_path / "tools.log"
-    for name, body in (("dart", dart), ("flutter", "")):
+    for name, body in (("dart", dart), ("flutter", flutter)):
         write(
             tmp_path,
             f"bin/{name}",
