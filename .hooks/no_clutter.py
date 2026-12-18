@@ -8,9 +8,16 @@ REMOVED_AFTER = re.compile(rf"(?i)\bremoved\s*:?\s*({COUNT_LIST})")
 REMOVED_BEFORE = re.compile(rf"(?i)\b({COUNT_LIST})\s+removed\b")
 
 
+def count_matches(line: str) -> list[re.Match[str]]:
+    """Each removed count of the line in reading order. Where one word `removed` has a count on each side, the count after it wins, so `kept 34 removed 0` reads 0."""
+    found = {match.end() - 7: match for match in REMOVED_BEFORE.finditer(line)}
+    found |= {match.start(): match for match in REMOVED_AFTER.finditer(line)}
+    return [found[start] for start in sorted(found)]
+
+
 def removed_counts(line: str) -> list[int]:
-    """The removed counts of the line, one for each screen. A count after the word `removed` wins over one before it, so `kept 34 removed 0` reads 0."""
-    found = list(REMOVED_AFTER.finditer(line)) or list(REMOVED_BEFORE.finditer(line))
+    """The removed counts of the line, one for each screen (see `count_matches`)."""
+    found = count_matches(line)
     return [int(number) for match in found for number in NUMBER.findall(match[1])]
 
 
@@ -22,6 +29,7 @@ def nothing_removed(line: str) -> bool:
 
 BOUND_END = re.compile(
     rf"(?i){COUNT_LIST}\s+(?:kept|added)\b|\b(?:kept|added)\s*:?\s*\d|\bkept\s*:"
+    rf"|\b[a-z]+:\s*(?:{COUNT_LIST}\s+(?:kept|added|removed)\b|(?:kept|added|removed)\s*:?\s*\d)"
 )
 REMOVED_LABEL = re.compile(r"(?i)\bremoved\s*(?:\([^)]*\)\s*)?:(?!\s*\d)")
 COUNT_WORDS = frozenset(("kept", "removed", "added"))
@@ -33,8 +41,8 @@ def plain_words(text: str) -> str:
 
 
 def bound_texts(line: str) -> list[str]:
-    """The text after each removed count and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label or the line end."""
-    counts = list(REMOVED_AFTER.finditer(line)) or list(REMOVED_BEFORE.finditer(line))
+    """The text after each removed count above 0 and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label, a screen label such as `mobile:` before the next counts, or the line end."""
+    counts = [m for m in count_matches(line) if any(map(int, NUMBER.findall(m[1])))]
     starts = [match.end() for match in (*counts, *REMOVED_LABEL.finditer(line))]
     ends = [BOUND_END.search(line, start) for start in starts]
     return [
