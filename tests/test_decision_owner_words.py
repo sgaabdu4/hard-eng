@@ -14,13 +14,15 @@ MADE_UP = "the owner's words are not found"
 
 
 def asked(*questions: str) -> JsonObject:
-    options = [{"label": "Yes"}, {"label": "No"}]
     tool: JsonObject = {
         "type": "tool_use",
         "id": "toolu_1",
         "name": "AskUserQuestion",
         "input": {
-            "questions": [{"question": q, "options": options} for q in questions]
+            "questions": [
+                {"question": q, "options": [{"label": "Yes"}, {"label": "No"}]}
+                for q in questions
+            ]
         },
     }
     return {"type": "assistant", "message": {"role": "assistant", "content": [tool]}}
