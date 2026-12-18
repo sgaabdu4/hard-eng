@@ -9,28 +9,29 @@ from gate_config import JsonObject
 from test_turn_text import claude_log, said
 
 ASKED = "May the reset page drop the footer?"
+MENU = "Keep the site menu?"
 MADE_UP = "the owner's words are not found"
 
 
-def asked(question: str, options: list[str]) -> JsonObject:
+def asked(*questions: str) -> JsonObject:
+    options = [{"label": "Yes"}, {"label": "No"}]
     tool: JsonObject = {
         "type": "tool_use",
         "id": "toolu_1",
         "name": "AskUserQuestion",
         "input": {
-            "questions": [
-                {"question": question, "options": [{"label": o} for o in options]}
-            ]
+            "questions": [{"question": q, "options": options} for q in questions]
         },
     }
     return {"type": "assistant", "message": {"role": "assistant", "content": [tool]}}
 
 
-def answered(question: str, answer: str) -> JsonObject:
+def answered(*pairs: tuple[str, str]) -> JsonObject:
+    given = ", ".join(f'"{question}"="{answer}"' for question, answer in pairs)
     result: JsonObject = {
         "type": "tool_result",
         "tool_use_id": "toolu_1",
-        "content": f'User has answered your questions: "{question}"="{answer}". You can now continue.',
+        "content": f"User has answered your questions: {given}. You can now continue.",
     }
     return {"type": "user", "message": {"role": "user", "content": [result]}}
 
@@ -64,15 +65,25 @@ FOOTER = "Decision: the `/reset` page has no `footer` — "
             f'asked "{ASKED}", the owner said "yes" 2026-12-17',
         ),
         (
-            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "No")],
+            [asked(ASKED), answered((ASKED, "No"))],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
         (
-            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "No")],
+            [asked(ASKED), answered((ASKED, "No"))],
             f'asked "{ASKED}", the owner said "drop the footer" 2026-12-17',
         ),
+        (
+            [asked(ASKED, MENU), answered((ASKED, "No"), (MENU, "Yes"))],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
     ],
-    ids=["made-up-words", "made-up-question", "option-not-chosen", "question-words"],
+    ids=[
+        "made-up-words",
+        "made-up-question",
+        "option-not-chosen",
+        "question-words",
+        "another-question",
+    ],
 )
 def test_a_decision_line_with_made_up_owner_words_blocks_stop(
     repository: Path, entries: list[JsonObject], approval: str
@@ -88,12 +99,16 @@ def test_a_decision_line_with_made_up_owner_words_blocks_stop(
             'the owner said "yes, drop the footer on the reset page" 2026-12-17',
         ),
         (
-            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "Yes")],
+            [asked(ASKED), answered((ASKED, "Yes"))],
+            f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
+        ),
+        (
+            [asked(MENU, ASKED), answered((MENU, "No"), (ASKED, "Yes"))],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
         ([said("Go on.")], "the owner, in session, 2026-12-17"),
     ],
-    ids=["typed-words", "question-dialog", "no-quote"],
+    ids=["typed-words", "question-dialog", "dialog-of-two", "no-quote"],
 )
 def test_a_decision_line_with_the_owners_words_passes_stop(
     repository: Path, entries: list[JsonObject], approval: str
