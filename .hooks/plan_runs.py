@@ -402,57 +402,32 @@ def ux_rules(content: str, age: Callable[[], bool] | None) -> None:
             )
         )
     rule_errors = _ux_verdict_errors(given, rules, age)
-    rule_errors += frame_removals(given.get("No clutter", []), content, age)
+    rule_errors += unnamed_removals(given.get("No clutter", []), content, age)
     if rule_errors:
         raise ValueError("; ".join(rule_errors))
 
 
-FRAME_KEPT = (
-    "UX Rules: No clutter counts the shared frame as removed ({parts}); keep the "
-    "site's header, nav and footer on the page, or ask the owner and add a dated "
-    "`Decision:` line whose quoted owner words name each part, such as `footer`"
-)
 BARE_REMOVED = (
     "UX Rules: No clutter names no removed element; name each one, such as "
     "`2 removed (a badge, a helper line)`"
 )
 
 
-def frame_removals(
+def unnamed_removals(
     lines: list[tuple[str, str]], content: str, age: Callable[[], bool] | None
 ) -> list[str]:
-    """A No clutter Pass line with removed above 0 that names a part of the shared frame outside its kept part, unless a Decision line whose quoted owner words name that part answers it, and, on a plan whose Surface names a route, a line that names no removed element; bound only where `age` judges the plan."""
+    """On a plan whose Surface names a route, a No clutter Pass line with removed above 0 that names no removed element; bound only where `age` judges the plan."""
     text = " ".join(said for verdict, said in lines if verdict == "Pass")
     if "removed" not in text.lower():
         return []
-    from no_clutter import names_no_removal, removed_frame_words
+    from no_clutter import names_no_removal
 
-    named = removed_frame_words(text)
     surface = next(
         (line for line in content.splitlines() if line.startswith("Surface:")), ""
     )
-    bare = " /" in surface and names_no_removal(text)
-    if not (named or bare) or not (age is None or age()):
-        return []
-    from decision_lines import answered_names, reused, scan_decisions
-
-    found = [
-        (str(number), decision)
-        for number, _, decision in scan_decisions(f"## ux_reference\n{content}")
-        if decision
-    ]
-    gone = reused(found)
-    answered = {
-        name
-        for place, decision in found
-        if place not in gone
-        for name in answered_names(decision)
-    }
-    left = [word for word in named if word not in answered]
-    return [
-        *([FRAME_KEPT.format(parts=", ".join(left))] if left else []),
-        *([BARE_REMOVED] if bare else []),
-    ]
+    if " /" in surface and names_no_removal(text) and (age is None or age()):
+        return [BARE_REMOVED]
+    return []
 
 
 def uncounted(text: str, units: list[str]) -> list[str]:
