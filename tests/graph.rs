@@ -440,7 +440,8 @@ fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn
         write(
             side,
             "packages/group/deep/node_modules/hidden/package.json",
-            &json!({"name": "@fx/hidden"}).to_string(),
+            &json!({"name": "@fx/hidden", "dependencies": {"@fx/shared": "workspace:*"}})
+                .to_string(),
         )?;
     }
     let result = pick(&base, &head, &[], &changed_shared());
@@ -639,7 +640,7 @@ fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn
 }
 
 #[test]
-fn two_unreadable_root_manifests_run_everything_and_never_an_empty_pick()
+fn two_unreadable_root_manifests_widen_the_pick_with_their_causes_and_never_give_an_empty_one()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("no-roots", &fixture, &fixture)?;
@@ -647,7 +648,6 @@ fn two_unreadable_root_manifests_run_everything_and_never_an_empty_pick()
     std::fs::remove_file(head.join("package.json"))?;
     let result = pick(&base, &head, &[], &changed_shared());
     assert!(result.is_all());
-    assert!(result.packages().is_empty());
     assert_eq!(
         result,
         all(

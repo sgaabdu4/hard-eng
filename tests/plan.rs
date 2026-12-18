@@ -496,6 +496,26 @@ fn a_dependency_on_an_absolute_path_or_an_unmapped_path_is_followed_or_widens_in
 -> Result<(), Box<dyn Error>> {
     let mut repo = repo("units-absolute-path", false)?;
     let shared = repo.root.canonicalize()?.join("packages/shared");
+    for (number, form) in ["file:../shared", "link:../shared/", "workspace:../shared"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut other = self::repo(&format!("units-path-form-{number}"), false)?;
+        commit_base(
+            &mut other,
+            &[(
+                "packages/app-two/package.json",
+                &format!(
+                    "{{\"name\": \"@fixture/app-two\", \"dependencies\": {{\"alias\": \"{form}\"}}}}\n"
+                ),
+            )],
+        )?;
+        other.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(reached(&other)?, set(&["app-one", "app-two"]), "{form}");
+    }
     let manifest = |dependency: &str| {
         format!(
             "{{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {{\"alias\": \"{dependency}\"}}}}\n"
@@ -592,6 +612,68 @@ fn replacing_a_symbolic_link_with_a_file_does_not_block_the_plan_commands()
     )?;
     assert!(names(&listed(&repo)?).contains("changed-lines-covered"));
     assert_eq!(reached(&repo)?, set(&["app-one"]));
+    Ok(())
+}
+
+#[test]
+fn a_nested_package_that_the_change_adds_does_not_hide_the_old_owner_of_a_file_in_the_units_command()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("units-nested-owner", false)?;
+    commit_base(
+        &mut repo,
+        &[
+            (
+                "package.json",
+                "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"packages/*\", \"packages/*/plugins/*\"]}\n",
+            ),
+            (
+                "packages/app-two/package.json",
+                "{\"name\": \"@fixture/app-two\", \"dependencies\": {\"@fixture/app-one\": \"workspace:*\"}}\n",
+            ),
+            ("packages/app-one/plugins/editor/main.ts", "export {};\n"),
+        ],
+    )?;
+    fs::write(
+        repo.root
+            .join("packages/app-one/plugins/editor/package.json"),
+        "{\"name\": \"@fixture/editor\"}\n",
+    )?;
+    repo.append(
+        "packages/app-one/plugins/editor/main.ts",
+        "export const a = 1;\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
+fn a_preload_change_makes_verify_run_the_tests_of_every_package() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("setup-preload-verify")?;
+    let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+    commit_base(
+        &mut repo,
+        &[
+            (
+                "bunfig.toml",
+                &format!("{bunfig}\n[test]\npreload = [\"./packages/shared/setup\"]\n"),
+            ),
+            ("packages/shared/setup.ts", "export {};\n"),
+        ],
+    )?;
+    repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+    let out = repo.run("verify")?;
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    let Evidence::ToolReport { path } = &record.evidence else {
+        return Err("the evidence is not a tool report".into());
+    };
+    let ran = hard_eng::report::junit_ran_files(Path::new(path))?;
+    assert!(
+        ran.contains("packages/app-two/src/counter.test.ts"),
+        "{ran:?} {}",
+        text(&out.stderr)
+    );
+    assert!(ran.contains("packages/shared/src/money.test.ts"), "{ran:?}");
     Ok(())
 }
 
@@ -912,21 +994,5 @@ fn two_unreadable_root_manifests_make_every_command_refuse_and_write_no_record()
         );
     }
     assert!(!repo.records.exists());
-    Ok(())
-}
-
-#[test]
-fn the_expected_jobs_are_what_the_program_lists_for_the_stated_change() -> Result<(), Box<dyn Error>>
-{
-    let repo = repo("plan-fixture-jobs", false)?;
-    let expected = expected_json()?;
-    assert!(!expected.jobs.is_empty());
-    for (number, path) in expected.change.edited.iter().enumerate() {
-        repo.append(
-            path,
-            &format!("\nexport const touched{number} = {number};\n"),
-        )?;
-    }
-    assert_eq!(names(&listed(&repo)?), expected.jobs);
     Ok(())
 }

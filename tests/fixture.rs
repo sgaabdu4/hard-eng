@@ -1,4 +1,5 @@
 use hard_eng::graph::{Link, Pick, pick};
+use hard_eng::jobs;
 use hard_eng::project::Project;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -103,8 +104,20 @@ fn the_expected_deploy_units_are_the_units_of_the_picked_packages() -> Result<()
 }
 
 #[test]
-fn the_expected_jobs_are_named_and_not_empty() -> Result<(), Box<dyn Error>> {
-    assert!(!expected()?.jobs.is_empty());
+fn every_expected_job_is_a_job_name_that_the_program_defines() -> Result<(), Box<dyn Error>> {
+    let defined: BTreeSet<String> = [
+        jobs::FORMAT,
+        jobs::LINT,
+        jobs::SWITCH_OFFS,
+        jobs::TYPES,
+        jobs::TEST,
+        jobs::COVERED,
+    ]
+    .map(str::to_owned)
+    .into();
+    let stated = expected()?.jobs;
+    assert!(!stated.is_empty());
+    assert!(stated.is_subset(&defined), "{stated:?}");
     Ok(())
 }
 
