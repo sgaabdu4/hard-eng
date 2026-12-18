@@ -207,6 +207,26 @@ def test_a_yes_of_its_own_answers_beside_another_plan_of_the_branch(
     assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
 
 
+def test_a_decision_dispute_does_not_carry_after_another_plan_quotes_its_answer(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    (project / "notes.txt").write_text("unrelated\n")
+    assert len(look_records.record_files(project, commit(project, "notes"))) == 1
+    again = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes"
+    )
+    menu = project / "features/menu/PLAN.md"
+    menu.parent.mkdir(parents=True)
+    menu.write_text(full_plan("Drop the menu.", again))
+    head = commit(project, "menu plan")
+    assert look_records.record_files(project, head) == []
+
+
 @pytest.mark.parametrize(
     "line",
     [
