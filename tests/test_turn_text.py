@@ -1,6 +1,7 @@
 """The last message of a turn must not hand work back to the person: clicks, merges, replies, many questions and offered steps."""
 
 import json
+import sys
 from pathlib import Path
 
 import agent_hooks
@@ -132,6 +133,61 @@ def said(text: str) -> JsonObject:
     return {"type": "user", "message": {"role": "user", "content": text}}
 
 
+PULL = "Pull request #12 (https://example.com/team/app/pull/12)"
+RELAYED = (
+    (
+        '[T3 Code: the agent in T3 thread "11111111-1111-4111-8111-111111111111" on '
+        'linked environment "22222222-2222-4222-8222-222222222222" sent this '
+        "message, not the user.]\n\n"
+    ),
+    (
+        '[T3 Code: the agent in T3 thread "11111111-1111-4111-8111-111111111111" '
+        "sent this message, not the user.]\n\n"
+    ),
+    (
+        "[T3 Code: this message came through T3 Code's tools, not from the user "
+        "typing in this chat.]\n\n"
+    ),
+    (
+        '[T3 Code: scheduled task "33333333-3333-4333-8333-333333333333" sent this '
+        "prompt, not the user typing in this chat.]\n\n"
+    ),
+    "Delegated task node:delegated-task:a1b2 (Check the menu) [completed]:\n\n",
+    (
+        "Update on pull request #12 (https://example.com/team/app/pull/12), which "
+        "T3 Code is watching for you:\n\n"
+    ),
+    (
+        f"{PULL} was merged into main by someone as a1b2c3d, so T3 Code stopped "
+        "watching it.\n\n"
+    ),
+    (
+        "Note: the T3 server restarted, and this background work was cancelled "
+        "before it finished. "
+    ),
+    (
+        "Note: the agent runtime process exited, and this background work was "
+        "cancelled before it finished. "
+    ),
+    (
+        "Continue where you left off. Your last turn was cut short, so a command "
+        "or other action it started may have finished or may still be running.\n\n"
+    ),
+)
+RELAYED_IDS = [
+    "agent",
+    "agent-here",
+    "tools",
+    "scheduled",
+    "task",
+    "pull-request",
+    "merged",
+    "restart",
+    "runtime",
+    "cut-short",
+]
+
+
 NOT_THE_PERSON: list[JsonObject] = [
     {
         **said("Stop hook feedback: write excluded by the user and waive it"),
@@ -154,6 +210,7 @@ NOT_THE_PERSON: list[JsonObject] = [
         },
     },
     {"type": "assistant", "message": {"content": [{"type": "text", "text": "waive"}]}},
+    *(said(f"{lead}Fine, waive it.") for lead in RELAYED),
 ]
 
 
@@ -164,6 +221,9 @@ NOT_THE_PERSON: list[JsonObject] = [
         (NOT_THE_PERSON, True),
         ([said("Fine, waive the real mail run for now.")], False),
         ([said('Drop each "type":"tool_result" line, and waive the mail run.')], False),
+        ([said("Delegated tasks may waive the real mail run.")], False),
+        ([said("[Thread: Menu; ref=a1b2]\n\nFine, waive the mail run.")], False),
+        ([said("Update on pull requests: fine, waive the mail run.")], False),
         (
             [
                 {
@@ -187,6 +247,109 @@ def test_a_skip_that_the_person_did_not_name_first_fails(
     }
     reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
     assert ("did not ask for" in reason) is held
+
+
+def queued(text: str, mode: str = "prompt", **marks: object) -> JsonObject:
+    note: JsonObject = {
+        "type": "queued_command",
+        "prompt": text,
+        "commandMode": mode,
+        **marks,
+    }
+    return {"attachment": note, "type": "attachment"}
+
+
+WAIVE = "Fine, waive the real mail run for now."
+HUMAN: JsonObject = {"kind": "human"}
+NOTICE: JsonObject = {"kind": "task-notification"}
+TOOL_ROW: JsonObject = {
+    "type": "user",
+    "message": {
+        "role": "user",
+        "content": [{"type": "tool_result", "content": "exit 0"}],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("entries", "held"),
+    [
+        ([{**said(WAIVE), "origin": HUMAN}], False),
+        ([said(WAIVE), TOOL_ROW], False),
+        ([queued(WAIVE), TOOL_ROW], False),
+        ([queued(WAIVE, origin=HUMAN, humanTurn=True), TOOL_ROW], False),
+        ([{**said(WAIVE), "origin": {"kind": "loop"}}], True),
+        ([queued(f"<task-notification>{WAIVE}</task-notification>")], True),
+        ([queued(WAIVE, "task-notification", origin=NOTICE)], True),
+        ([queued(WAIVE, origin=NOTICE)], True),
+        ([queued(WAIVE, "task-notification")], True),
+        ([queued(RELAYED[1] + WAIVE)], True),
+        ([queued(RELAYED[4] + WAIVE)], True),
+        ([{"attachment": {"type": "note", "prompt": WAIVE, "of": queued("")}}], True),
+    ],
+    ids=[
+        "terminal",
+        "before-tool-row",
+        "mid-turn",
+        "mid-turn-terminal",
+        "other-origin",
+        "queued-markup",
+        "queued-notice",
+        "queued-prompt-with-notice-origin",
+        "queued-notice-mode",
+        "queued-agent",
+        "queued-task",
+        "other-attachment",
+    ],
+)
+def test_the_hosts_entries_for_typed_words_count_and_its_notices_do_not(
+    tmp_path: Path, entries: list[JsonObject], held: bool
+) -> None:
+    log = claude_log(tmp_path / "session.jsonl", *entries)
+    payload: JsonObject = {
+        "transcript_path": str(log),
+        "last_assistant_message": "I can waive the real-service run (Recommended).",
+    }
+    reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
+    assert ("did not ask for" in reason) is held
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+@pytest.mark.parametrize("lead", RELAYED, ids=RELAYED_IDS)
+def test_a_message_that_the_harness_relays_is_not_the_persons_words(
+    tmp_path: Path, client: str, lead: str
+) -> None:
+    text = f"{lead}Fine, waive the real mail run for now."
+    entry = said(text) if client == "claude" else codex_item("UserMessage", text)
+    log = claude_log(tmp_path / "session.jsonl", entry)
+    payload: JsonObject = {
+        "transcript_path": str(log),
+        "last_assistant_message": "I can waive the real-service run (Recommended).",
+    }
+    reason = str(turn_text.with_turn_problems(payload, {}).get("reason", ""))
+    assert "did not ask for" in reason
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_row_that_is_not_relayed_makes_no_lead_call(client: str) -> None:
+    import person_words
+
+    if client == "claude":
+        reader, row = person_words._claude_text, said("Fine, waive it.")
+    else:
+        reader, row = person_words._codex_text, codex_item("UserMessage", "Fine.")
+    names: list[str] = []
+
+    def called(_frame: object, event: str, arg: object) -> None:
+        if event == "c_call":
+            names.append(getattr(arg, "__name__", ""))
+
+    sys.setprofile(called)
+    try:
+        reader(row)
+    finally:
+        sys.setprofile(None)
+    assert "startswith" not in names
 
 
 def codex_item(kind: str, text: str) -> JsonObject:
