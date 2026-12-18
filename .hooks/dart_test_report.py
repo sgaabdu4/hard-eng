@@ -106,16 +106,22 @@ def unstructured_reason(path: Path) -> str | None:
 
 
 def start_error(text: str) -> str | None:
-    """The first line that says why a tool stopped: an error line, else a failure line, else its first line."""
-    lines = [line.strip() for line in plain_lines(text)]
+    """The first line that says why a tool stopped: its first printed line with an error or a failure; else the first error line, then the first failure line, of its reporter error events; else its first line."""
+    plain = [line.strip() for line in plain_lines(text)]
+    events: list[str] = []
     for event in dart_event_lines(text):
         if event.get("type") == "error" and isinstance(
             error := event.get("error"), str
         ):
-            lines += [part.strip() for part in error.splitlines() if part.strip()]
-    for word in ("error", "fail"):
-        if found := next((line for line in lines if word in line.lower()), None):
+            events += [part.strip() for part in error.splitlines() if part.strip()]
+    words = ("error", "fail")
+    for line in plain:
+        if any(word in line.lower() for word in words):
+            return line[:300]
+    for word in words:
+        if found := next((line for line in events if word in line.lower()), None):
             return found[:300]
+    lines = plain + events
     return lines[0][:300] if lines else None
 
 
