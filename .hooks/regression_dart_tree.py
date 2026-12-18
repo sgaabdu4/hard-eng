@@ -109,15 +109,15 @@ def _part_of(directive: re.Match[str]) -> bool:
 
 
 def _links(
-    tree: Path, tracked: list[str]
+    tree: Path, present: list[str]
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Each missing output that a tracked Dart file takes as a part, with that file; and the project files that each such file imports, exports or takes as a part that the tree holds."""
+    """Each missing output that a Dart file of the tree takes as a part, with that file; and the project files that each such file imports, exports or takes as a part that the tree holds."""
     from ship_actions import DIRECTIVE, PACKAGE_NAME, QUOTED, dart_target
 
     names: dict[PurePosixPath, tuple[str, str] | None] = {}
     needs: dict[str, str] = {}
     uses: dict[str, list[str]] = {}
-    for rel in tracked:
+    for rel in present:
         path = PurePosixPath(rel)
         home = _home(tree, path)
         if home not in names:
@@ -208,16 +208,16 @@ def _build(
     tree: Path,
     home: PurePosixPath,
     outputs: list[str],
-    tracked: list[str],
+    present: list[str],
     timeout: float,
 ) -> str | None:
-    """Run build_runner for `outputs` of the package at `home`, and put back each tracked output that it deletes."""
+    """Run build_runner for `outputs` of the package at `home`, and put back each output of the tree that it deletes."""
     cmd = _build_runner(root, tree, home, sorted(outputs))
     if isinstance(cmd, str):
         return cmd
     held = {
         rel: (tree / rel).read_bytes()
-        for rel in tracked
+        for rel in present
         if PurePosixPath(rel).name.count(".") > 1
         and PurePosixPath(rel).is_relative_to(home)
         and (tree / rel).is_file()
@@ -237,9 +237,9 @@ def prepare_generated(
     from ship_actions import _same_bytes
 
     pattern = (PurePosixPath(pkg) / "*.dart").as_posix()
-    tracked = _git_files(tree, "--", pattern)
-    needs, uses = _links(tree, tracked)
-    l10n, make = _ignored_outputs(root, tree, pattern, needs, set(tracked), copy)
+    present = _git_files(tree, "--cached", "--others", "--", pattern)
+    needs, uses = _links(tree, present)
+    l10n, make = _ignored_outputs(root, tree, pattern, needs, set(present), copy)
     parts: list[str] = []
     equal: dict[str, bool] = {}
     for rel, source in needs.items():
@@ -252,11 +252,11 @@ def prepare_generated(
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
     for home, outputs in sorted(make.items()):
-        if problem := _build(root, tree, home, outputs, tracked, timeout):
+        if problem := _build(root, tree, home, outputs, present, timeout):
             return problem
     for rel in parts:
         copy(rel)
-    if parts and not all(_same_bytes(root / rel, tree / rel) for rel in tracked):
+    if parts and not all(_same_bytes(root / rel, tree / rel) for rel in present):
         copies.extend(parts)
     return None
 
