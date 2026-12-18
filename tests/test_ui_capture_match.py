@@ -348,6 +348,36 @@ def test_no_route_after_rendered_by_is_dropped_in_silence(
         assert problem is None
 
 
+@pytest.mark.parametrize(
+    ("surface", "routes", "unread"),
+    [
+        ("/a, rendered by app/a.tsx; also /b, rendered by app/b.tsx", [], "/b"),
+        ("/a, rendered by app/a.tsx; the page /b, rendered by app/b.tsx", [], "/b"),
+        ("/a, rendered by app/a.tsx; also /b", [], "/b"),
+        ("/a, rendered by app/a.tsx; /b, rendered by app/b.tsx", ["/a", "/b"], ""),
+        ("/a, rendered by A; the panel in /src/B.tsx", ["/a"], ""),
+        ("/work/a, rendered by A; the /work list, rendered by B", ["/work/a"], ""),
+        ("/a, rendered by A; /b, also /a, rendered by B", ["/a", "/b"], ""),
+        (
+            "/a, rendered by A; /products;view=grid, rendered by B",
+            ["/a", "/products;view=grid"],
+            "",
+        ),
+    ],
+)
+def test_a_route_inside_an_item_of_a_later_part_is_read_or_refused(
+    surface: str, routes: list[str], unread: str
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    found, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert found == routes
+    if unread:
+        assert problem is not None
+        assert f"names {unread} after a `rendered by` part" in problem
+    else:
+        assert problem is None
+
+
 def test_the_unchanged_plan_route_reader_returns_the_surface_refusal() -> None:
     from local_ui_proof import _unchanged_routes
 
