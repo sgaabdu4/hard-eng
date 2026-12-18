@@ -184,10 +184,15 @@ def test_a_missing_template_arb_file_gives_the_gen_l10n_reason() -> None:
     assert dart_test_report.start_error(output) == reason
 
 
+@pytest.mark.parametrize("copied", [False, True], ids=["no-copies", "l10n-copies"])
 def test_a_dart_test_command_that_cannot_launch_could_not_start(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copied: bool
 ) -> None:
-    tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=False)
+    tree, pre_fix = (
+        _only_l10n_copied(repository, tmp_path, monkeypatch)
+        if copied
+        else _project(repository, tmp_path, monkeypatch, differ=False)[:2]
+    )
     git(repository, "worktree", "remove", "--force", str(tree))
     missing = tmp_path / "sdk/bin/flutter"
 
@@ -197,8 +202,15 @@ def test_a_dart_test_command_that_cannot_launch_could_not_start(
     monkeypatch.setattr(regression_red, "build_run", _run)
     reason = f"[Errno 2] No such file or directory: '{missing}'"
     target = "`app/test/a_test.dart::a`"
+    stale = (
+        " That tree holds generated files copied from the checkout while its Dart "
+        "sources differ, so they may be stale: " + ", ".join(f"`{rel}`" for rel in L10N)
+        if copied
+        else ""
+    )
+    refusal = f"{target} could not start on the pre-fix tree at `{pre_fix[:12]}`: "
     assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
-        f"{target} could not start on the pre-fix tree at `{pre_fix[:12]}`: {reason}"
+        refusal + reason + stale
     ]
 
 
