@@ -96,12 +96,18 @@ fn sarif_with_no_version_or_no_tool_name_is_invalid_even_with_exit_zero()
     let no_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{}},"results":[]}]}"#;
     let empty_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":""}},"results":[]}]}"#;
     let second_run_bare = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[]},{"results":[]}]}"#;
+    let blank_version =
+        r#"{"version":"  ","runs":[{"tool":{"driver":{"name":"t"}},"results":[]}]}"#;
+    let blank_name =
+        r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":" \t"}},"results":[]}]}"#;
     for (case, text) in [
         ("reviewer", reviewer),
         ("version", no_version),
         ("name", no_name),
         ("empty-name", empty_name),
         ("second-run", second_run_bare),
+        ("blank-version", blank_version),
+        ("blank-name", blank_name),
     ] {
         invalid_with_exit_zero(&format!("sarif-{case}"), &Format::Sarif, Some(text))?;
     }
@@ -542,6 +548,30 @@ fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
     )?;
     let one_bad = TSC_STATS.replace("104966", "many");
     invalid_with_exit_zero("tsc-one-bad", &Format::Tsc, Some(one_bad.as_str()))?;
+    for (case, text) in [
+        ("reviewer", "Files: 1.5garbage\nTotal time: 2nonsense\n"),
+        ("fraction", "Files: 1.5\nTotal time: 0.031s\n"),
+        ("count-unit", "Files: 12K\nTotal time: 0.031s\n"),
+        ("time-no-unit", "Files: 228\nTotal time: 0.031\n"),
+        ("time-whole", "Files: 228\nTotal time: 31s\n"),
+        ("time-memory-unit", "Files: 228\nTotal time: 0.031K\n"),
+        (
+            "memory-no-unit",
+            "Files: 228\nMemory used: 44170\nTotal time: 0.031s\n",
+        ),
+        (
+            "memory-fraction",
+            "Files: 228\nMemory used: 1.5K\nTotal time: 0.031s\n",
+        ),
+        (
+            "memory-time-unit",
+            "Files: 228\nMemory used: 44170s\nTotal time: 0.031s\n",
+        ),
+        ("unit-letters", "Files: 228\nTotal time: 0.031sx\n"),
+        ("sign", "Files: -228\nTotal time: 0.031s\n"),
+    ] {
+        invalid_with_exit_zero(&format!("tsc-form-{case}"), &Format::Tsc, Some(text))?;
+    }
     let real = "Files:             228\nMemory used:    44170K\nTotal time:     0.031s\n";
     assert_eq!(
         outcome("tsc-units", &Format::Tsc, Some(0), Some(real))?,

@@ -98,7 +98,7 @@ fn parse_sarif(text: &str) -> Result<Parsed, String> {
     if !value
         .get("version")
         .and_then(Value::as_str)
-        .is_some_and(|text| !text.is_empty())
+        .is_some_and(|text| !text.trim().is_empty())
     {
         return Err("the report has no SARIF version".into());
     }
@@ -119,7 +119,7 @@ fn parse_sarif(text: &str) -> Result<Parsed, String> {
             .and_then(|tool| tool.get("driver"))
             .and_then(|driver| driver.get("name"))
             .and_then(Value::as_str)
-            .is_some_and(|name| !name.is_empty());
+            .is_some_and(|name| !name.trim().is_empty());
         if !named {
             return Err("a run does not name its tool".into());
         }
@@ -449,20 +449,22 @@ fn tsc_statistic(line: &str) -> Option<(&str, bool)> {
         && key
             .chars()
             .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '/' || c == '-');
-    (plain && !value.trim().is_empty()).then(|| (key, is_measure(value.trim())))
+    (plain && !value.trim().is_empty()).then(|| (key, is_measure(key, value.trim())))
 }
 
-fn is_measure(value: &str) -> bool {
-    let (number, unit) = value.split_at(
-        value
-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-            .unwrap_or(value.len()),
-    );
-    !number.is_empty()
-        && number.matches('.').count() <= 1
-        && !number.starts_with('.')
-        && !number.ends_with('.')
-        && unit.chars().all(|c| c.is_ascii_alphabetic())
+fn is_measure(key: &str, value: &str) -> bool {
+    let whole = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    if key == "Memory used" {
+        return value.strip_suffix('K').is_some_and(whole);
+    }
+    if key.ends_with(" time") {
+        return value.strip_suffix('s').is_some_and(|number| {
+            number
+                .split_once('.')
+                .is_some_and(|(units, parts)| whole(units) && whole(parts))
+        });
+    }
+    whole(value)
 }
 
 fn parse_tsc(text: &str) -> Result<Parsed, String> {
