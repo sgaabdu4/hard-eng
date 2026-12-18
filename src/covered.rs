@@ -1,0 +1,145 @@
+use crate::git;
+use crate::jobs;
+use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::tsc;
+use crate::verify::is_test_file;
+use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const UNCOVERED: &str = "no test reaches this line";
+const NOT_LOADED: &str = "no test loads this file";
+
+pub enum Source {
+    NoRun,
+    NotProven(String),
+    Report(PathBuf),
+}
+
+struct Changed {
+    file: String,
+    lines: Vec<u32>,
+}
+
+fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
+    let packages: Vec<String> = loaded
+        .pick
+        .packages()
+        .into_iter()
+        .map(|package| format!("{package}/"))
+        .collect();
+    let mut found: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for line in git::added_lines(&loaded.root, &loaded.base, &loaded.changes)? {
+        let counted = tsc::is_source(&line.path)
+            && !is_test_file(&line.path)
+            && !has_modules_folder(&line.path)
+            && packages
+                .iter()
+                .any(|package| line.path.starts_with(package));
+        if counted {
+            found.entry(line.path).or_default().push(line.line);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|(file, lines)| Changed { file, lines })
+        .collect())
+}
+
+fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
+    let records = report::lcov_files(lcov)
+        .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
+    let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+    for record in records {
+        let name = Path::new(&record.file).strip_prefix(root).map_or_else(
+            |_| record.file.trim_start_matches("./").to_owned(),
+            |relative| relative.to_string_lossy().into_owned(),
+        );
+        let slot = listed.entry(name).or_default();
+        for (number, hits) in record.lines {
+            let known = slot.entry(number).or_insert(0);
+            *known = (*known).max(hits);
+        }
+    }
+    Ok(listed)
+}
+
+fn has_no_code(bun: &Path, root: &Path, file: &str) -> bool {
+    work::bun_command(bun, root)
+        .args(["build", "--no-bundle", file])
+        .output()
+        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty())
+}
+
+fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
+    serde_json::json!({ "file": file, "line": line, "rule": rule })
+}
+
+pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<Job, CheckError> {
+    let changed = changed_source(loaded)?;
+    let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
+    let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
+    let evidence = dir.join("changed-lines-covered.json");
+    if changed.is_empty() {
+        fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
+        return Ok(Job {
+            name: jobs::COVERED,
+            outcome: Outcome::Pass,
+            skipped: true,
+            evidence,
+            inputs,
+        });
+    }
+    let listed = match source {
+        Source::NoRun => Ok(BTreeMap::new()),
+        Source::NotProven(why) => Err(format!(
+            "the test run is not proven, so no line is judged: {why}"
+        )),
+        Source::Report(lcov) => listed_lines(&loaded.root, lcov),
+    };
+    let outcome = match listed {
+        Err(why) => {
+            fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+            Outcome::Invalid(why)
+        }
+        Ok(listed) => {
+            let mut findings = Vec::new();
+            for item in &changed {
+                match listed.get(&item.file) {
+                    Some(hits) => findings.extend(
+                        item.lines
+                            .iter()
+                            .filter(|line| hits.get(line) == Some(&0))
+                            .map(|line| finding(&item.file, *line, UNCOVERED)),
+                    ),
+                    None if has_no_code(bun, &loaded.root, &item.file) => {}
+                    None => {
+                        let first = item.lines.first().copied().unwrap_or(1);
+                        findings.push(finding(&item.file, first, NOT_LOADED));
+                    }
+                }
+            }
+            let total: usize = changed.iter().map(|item| item.lines.len()).sum();
+            let body = serde_json::json!({ "changed_lines": total, "findings": findings });
+            fs::write(&evidence, body.to_string()).map_err(io)?;
+            let spec = Format::Json(JsonSpec {
+                required: vec![("changed_lines".into(), JsonType::Number)],
+                findings: "findings".into(),
+                places: Some(JsonPlaces {
+                    file: "file".into(),
+                    line: "line".into(),
+                    rule: Some("rule".into()),
+                }),
+            });
+            report::read(&spec, Some(0), &evidence)
+        }
+    };
+    Ok(Job {
+        name: jobs::COVERED,
+        outcome,
+        skipped: false,
+        evidence,
+        inputs,
+    })
+}

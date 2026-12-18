@@ -1,5 +1,6 @@
 pub mod check;
 pub mod cli;
+pub mod covered;
 pub mod decision;
 pub mod git;
 pub mod graph;

@@ -6,12 +6,14 @@ use hard_eng::report::junit_ran_files;
 use hard_eng::verify::{Options, run};
 use scratch::scratch;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use ws::{FIXTURE, hard_eng, ready, repo, text};
+use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
+
+const JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
 
 #[derive(Deserialize)]
 struct Expected {
@@ -59,24 +61,177 @@ fn the_stated_change_runs_exactly_the_expected_test_files_and_writes_one_record(
     assert_eq!(line.lines().count(), 1, "{line}");
     assert!(line.starts_with("hard-eng verify: pass"), "{line}");
 
-    let records = repo.records(&["js-test"])?;
-    let record = records.get("js-test").ok_or("no js-test record")?;
-    assert_eq!(
-        record.kind,
-        Kind::CheckJob {
-            job: "js-test".into()
-        }
-    );
-    assert_eq!(record.writer, Writer::DeveloperMachine {});
-    assert_eq!(record.result, Outcome::Success);
-    assert_eq!(record.subject.base, repo.base);
+    let records = repo.records(&JOBS)?;
+    assert_eq!(records.len(), 2, "{records:?}");
     let mut paths = expected.change.edited.clone();
     paths.sort();
-    assert_eq!(record.subject.paths, paths);
-    assert_eq!(record.inputs.len(), 64);
+    for (job, record) in &records {
+        assert_eq!(record.kind, Kind::CheckJob { job: job.clone() });
+        assert_eq!(record.writer, Writer::DeveloperMachine {});
+        assert_eq!(record.result, Outcome::Success);
+        assert_eq!(record.subject.base, repo.base);
+        assert_eq!(record.subject.paths, paths);
+        assert_eq!(record.inputs.len(), 64);
+    }
+    let record = records.get("js-test").ok_or("no js-test record")?;
     let ran = junit_ran_files(evidence_of(record)?)?;
     assert_eq!(ran, expected.tests);
     assert!(!ran.iter().any(|file| file.contains("app-two")), "{ran:?}");
+    Ok(())
+}
+
+fn outcomes(repo: &Repo) -> Result<BTreeMap<String, Outcome>, Box<dyn Error>> {
+    Ok(repo
+        .records(&JOBS)?
+        .into_iter()
+        .map(|(job, record)| (job, record.result))
+        .collect())
+}
+
+fn append_uncalled_function(repo: &Repo) -> Result<usize, Box<dyn Error>> {
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nexport function lastOf<T>(items: readonly T[]): T | undefined {\n  return items[items.length - 1];\n}\n",
+    )?;
+    Ok(before)
+}
+
+#[test]
+fn a_changed_function_that_no_test_reaches_is_refused_with_its_lines() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("covered-uncalled")?;
+    let before = append_uncalled_function(&repo)?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for line in [before + 2, before + 3] {
+        let wanted = format!(
+            "packages/shared/src/list.ts:{line} no test reaches this line (changed-lines-covered)"
+        );
+        assert!(errors.contains(&wanted), "{errors}");
+    }
+    assert!(!errors.contains("(js-test)"), "{errors}");
+    let found = outcomes(&repo)?;
+    assert_eq!(found.get("js-test"), Some(&Outcome::Success), "{found:?}");
+    assert_eq!(
+        found.get("changed-lines-covered"),
+        Some(&Outcome::Failure),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_changed_lines_count_when_the_file_has_other_uncovered_lines()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-old-gap")?;
+    append_uncalled_function(&repo)?;
+    git(&repo.root, &["add", "packages/shared/src/list.ts"])?;
+    git(&repo.root, &["commit", "-q", "-m", "an old gap"])?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(
+        "packages/shared/src/clock.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = hard_eng(
+        &repo.root,
+        &[
+            "verify",
+            "--base",
+            &base,
+            "--records",
+            &repo.records.to_string_lossy(),
+        ],
+    )?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_source_file_that_no_test_loads_is_refused() -> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-orphan")?;
+    fs::write(
+        repo.root.join("packages/shared/src/orphan.ts"),
+        "export function orphan(value: number): number {\n  return value + 1;\n}\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains(
+            "packages/shared/src/orphan.ts:1 no test loads this file (changed-lines-covered)"
+        ),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_with_no_executable_line_is_not_refused() -> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-types-only")?;
+    fs::write(
+        repo.root.join("packages/shared/src/shapes.ts"),
+        "export type Shape = { readonly sides: number };\n\nexport interface Named {\n  readonly name: string;\n}\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-hidden")?;
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.append(
+        "bunfig.toml",
+        "\n[test]\ncoveragePathIgnorePatterns = [\"**/list.ts\"]\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("packages/shared/src/list.ts:"), "{errors}");
+    assert!(errors.contains("(changed-lines-covered)"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn changed_test_files_and_non_source_files_are_left_out() -> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-left-out")?;
+    repo.append(
+        "packages/shared/src/money.test.ts",
+        "\ntest(\"zero cents format with two digits\", () => {\n  expect(formatCents(toCents(0))).toBe(\"0.00\");\n});\n",
+    )?;
+    repo.append("packages/shared/package.json", "\n")?;
+    fs::write(
+        repo.root.join("packages/shared/NOTES.md"),
+        "words, not code\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let found = outcomes(&repo)?;
+    assert_eq!(found.len(), 2, "{found:?}");
     Ok(())
 }
 

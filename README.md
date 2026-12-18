@@ -22,3 +22,12 @@ The gate runs the format check, the lints as errors, the switch-off scan and the
 - A run that exits 0 with no report is invalid. The reports of an earlier run are deleted before Bun starts.
 - The package that the change does not reach is not run.
 - One record is written for the job `js-test`. Its evidence is the JUnit report.
+
+The same run gives a second record, for the job `changed-lines-covered`.
+
+- Changed lines are the lines that git shows as added, from the base to the working tree, in source files of the picked packages. Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*` with a `js`, `jsx`, `ts` or `tsx` extension) and files that are not source are left out.
+- A changed line that the LCOV report lists as executable with 0 hits is a finding, with its file and line.
+- A changed file that the LCOV report does not list is a finding at its first changed line. The one exception is a file with no executable line: Bun's own transpiler (`bun build --no-bundle`) prints nothing for it, for example a file of types only.
+- There is no percentage and no project setting that lowers this. A setting that hides a file from the report only makes the file a finding.
+- A report that is empty, cut off or not consistent is invalid, and so is the job when the test run itself is invalid.
+- Limit: Bun lists no function for a line. A function that fits on one line and is bound at load, such as `export const f = () => 1;`, counts as hit when the file loads. A function with a body on its own lines gets 0 hits when no test calls it.

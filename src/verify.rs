@@ -1,3 +1,4 @@
+use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
 use crate::jobs;
 use crate::report::{self, Format, Outcome};
@@ -16,6 +17,7 @@ const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
 struct Ran {
     code: Option<i32>,
     junit: PathBuf,
+    lcov: PathBuf,
 }
 
 pub fn is_test_file(path: &str) -> bool {
@@ -62,15 +64,18 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         Some(run_tests(options, &loaded, &dir, &tests)?)
     };
 
-    let job = test_job(&loaded, &dir, &tests, ran.as_ref())?;
+    let tested = test_job(&loaded, &dir, &tests, ran.as_ref())?;
+    let source = match (&ran, &tested.outcome) {
+        (None, _) => Source::NoRun,
+        (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
+        (Some(ran), _) => Source::Report(ran.lcov.clone()),
+    };
+    let covered = covered::job(&loaded, &options.bun, &dir, &source)?;
     if hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
             lines: vec![
-                format!(
-                    "{}: a file changed during the run, so no record was written",
-                    job.name
-                ),
+                "a file changed during the run, so no record was written".to_owned(),
                 "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
             ],
         });
@@ -81,19 +86,27 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base: &loaded.base,
         changes: &loaded.changes,
     };
-    write_record(&stamp, &job)?;
-    if job.skipped || job.outcome == Outcome::Pass {
+    let finished = [tested, covered];
+    for job in &finished {
+        write_record(&stamp, job)?;
+    }
+    let mut lines: Vec<String> = finished
+        .iter()
+        .filter(|job| !job.skipped)
+        .flat_map(describe)
+        .collect();
+    if lines.is_empty() {
         return Ok(Summary {
             passed: true,
             lines: vec![format!(
-                "hard-eng verify: pass (1 job, {} test files, {} packages). Records: {}",
+                "hard-eng verify: pass ({} jobs, {} test files, {} packages). Records: {}",
+                finished.len(),
                 tests.len(),
                 loaded.pick.packages().len(),
                 dir.display()
             )],
         });
     }
-    let mut lines = describe(&job);
     lines.push(format!(
         "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
         dir.display()
@@ -150,6 +163,7 @@ fn run_tests(
     Ok(Ran {
         code: output.status.code(),
         junit,
+        lcov: coverage.join("lcov.info"),
     })
 }
 
