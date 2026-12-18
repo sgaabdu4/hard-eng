@@ -29,14 +29,16 @@ def images(root: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> list[Path
     return [folder / f"{name}-{width}.png" for width in widths]
 
 
-def replayed(root: Path, name: str, url: str = URL) -> None:
+def replayed(
+    root: Path, name: str, url: str = URL, steps: list[list[str]] = STEPS
+) -> None:
     found = images(root, name)
     for image in found:
         record = image.with_suffix(".json")
         data = json.loads(record.read_text())
         data.update(replay={"opening": "fresh"}, viewport_height=900)
         record.write_text(json.dumps(data))
-    browser_states.keep_replay(found, browser_states.Page(name, url, STEPS))
+    browser_states.keep_replay(found, browser_states.Page(name, url, steps))
 
 
 def anchor(root: Path, base: str, url: str = URL) -> None:
@@ -104,6 +106,44 @@ def test_a_state_absent_at_the_base_passes_the_push_check(
     assert REFUSED in problem(root)
     absent(root, base_of(root))
     assert problem(root) == ""
+
+
+LATER_CLICKS = {
+    "menu": [["click", "#menu"], ["click", "#new-item"]],
+    "wait": [["wait", "#app"], ["click", "#new"]],
+}
+
+
+@pytest.mark.parametrize("entry", LATER_CLICKS)
+def test_a_plain_start_capture_anchors_a_later_absent_click(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after", steps=LATER_CLICKS[entry])
+    base = base_of(root)
+    absent(root, base, steps=LATER_CLICKS[entry], step=1)
+    assert "capture the start route" in problem(root)
+    anchor(root, base)
+    assert problem(root) == ""
+
+
+@pytest.mark.parametrize("change", ["route", "width", "base"])
+def test_a_plain_start_capture_of_another_route_width_or_no_base_does_not_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    replayed(root, "after", steps=LATER_CLICKS["menu"])
+    base = base_of(root)
+    absent(root, base, steps=LATER_CLICKS["menu"], step=1)
+    anchor(root, base, url="http://127.0.0.1:9/other" if change == "route" else URL)
+    dropped = {"width": ["start"], "base": ["start-base"]}.get(change, [])
+    for name in dropped:
+        for image in images(root, name, (WIDTHS[0],) if change == "width" else WIDTHS):
+            image.unlink()
+            image.with_suffix(".json").unlink()
+    assert "capture the start route" in problem(root)
 
 
 def test_an_absent_record_without_a_matched_start_capture_is_refused(
@@ -336,3 +376,9 @@ def test_an_old_base_record_without_a_digest_gets_the_update_message(
         "Update the base branch to this release, rebase onto it, "
         "and take the base capture again" in found
     )
+    for image in images(root, "after-base"):
+        record = image.with_suffix(".json")
+        data = json.loads(record.read_text())
+        data.update(step_targets=[DIGEST])
+        record.write_text(json.dumps(data))
+    assert problem(root) == ""
