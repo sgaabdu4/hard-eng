@@ -89,6 +89,26 @@ fn sarif_whole_report_with_findings_gives_the_count_and_the_places() -> Result<(
 }
 
 #[test]
+fn sarif_with_no_version_or_no_tool_name_is_invalid_even_with_exit_zero()
+-> Result<(), Box<dyn Error>> {
+    let reviewer = r#"{"runs":[{"results":[]}]}"#;
+    let no_version = r#"{"runs":[{"tool":{"driver":{"name":"t"}},"results":[]}]}"#;
+    let no_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{}},"results":[]}]}"#;
+    let empty_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":""}},"results":[]}]}"#;
+    let second_run_bare = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[]},{"results":[]}]}"#;
+    for (case, text) in [
+        ("reviewer", reviewer),
+        ("version", no_version),
+        ("name", no_name),
+        ("empty-name", empty_name),
+        ("second-run", second_run_bare),
+    ] {
+        invalid_with_exit_zero(&format!("sarif-{case}"), &Format::Sarif, Some(text))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn sarif_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
     let no_results = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}}}]}"#;
     let no_runs = r#"{"version":"2.1.0","runs":[]}"#;
@@ -507,6 +527,24 @@ const TSC_ERRORS: &str = "packages/app/src/a.ts(1,33): error TS2305: Module has 
 fn tsc_clean_run_with_statistics_is_a_pass() -> Result<(), Box<dyn Error>> {
     assert_eq!(
         outcome("tsc-pass", &Format::Tsc, Some(0), Some(TSC_STATS))?,
+        Outcome::Pass
+    );
+    Ok(())
+}
+
+#[test]
+fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
+-> Result<(), Box<dyn Error>> {
+    invalid_with_exit_zero(
+        "tsc-nonsense",
+        &Format::Tsc,
+        Some("Files: nonsense\nTotal time: nonsense\n"),
+    )?;
+    let one_bad = TSC_STATS.replace("104966", "many");
+    invalid_with_exit_zero("tsc-one-bad", &Format::Tsc, Some(one_bad.as_str()))?;
+    let real = "Files:             228\nMemory used:    44170K\nTotal time:     0.031s\n";
+    assert_eq!(
+        outcome("tsc-units", &Format::Tsc, Some(0), Some(real))?,
         Outcome::Pass
     );
     Ok(())

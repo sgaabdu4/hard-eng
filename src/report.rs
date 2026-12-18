@@ -95,6 +95,13 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
 
 fn parse_sarif(text: &str) -> Result<Parsed, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    if !value
+        .get("version")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.is_empty())
+    {
+        return Err("the report has no SARIF version".into());
+    }
     let runs = value
         .get("runs")
         .and_then(Value::as_array)
@@ -107,6 +114,15 @@ fn parse_sarif(text: &str) -> Result<Parsed, String> {
         locations: Vec::new(),
     };
     for run in runs {
+        let named = run
+            .get("tool")
+            .and_then(|tool| tool.get("driver"))
+            .and_then(|driver| driver.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty());
+        if !named {
+            return Err("a run does not name its tool".into());
+        }
         let results = run
             .get("results")
             .and_then(Value::as_array)
@@ -427,13 +443,26 @@ fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String
     Ok(Some((severity == "error", location)))
 }
 
-fn tsc_statistic(line: &str) -> Option<&str> {
+fn tsc_statistic(line: &str) -> Option<(&str, bool)> {
     let (key, value) = line.split_once(':')?;
     let plain = !key.is_empty()
         && key
             .chars()
             .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '/' || c == '-');
-    (plain && !value.trim().is_empty()).then_some(key)
+    (plain && !value.trim().is_empty()).then(|| (key, is_measure(value.trim())))
+}
+
+fn is_measure(value: &str) -> bool {
+    let (number, unit) = value.split_at(
+        value
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(value.len()),
+    );
+    !number.is_empty()
+        && number.matches('.').count() <= 1
+        && !number.starts_with('.')
+        && !number.ends_with('.')
+        && unit.chars().all(|c| c.is_ascii_alphabetic())
 }
 
 fn parse_tsc(text: &str) -> Result<Parsed, String> {
@@ -455,7 +484,10 @@ fn parse_tsc(text: &str) -> Result<Parsed, String> {
                 parsed.count += 1;
                 parsed.locations.extend(location);
             }
-        } else if let Some(key) = tsc_statistic(line) {
+        } else if let Some((key, numeric)) = tsc_statistic(line) {
+            if !numeric {
+                return Err(format!("a statistic is not a number: {line}"));
+            }
             in_diagnostic = false;
             match key {
                 "Files" => starts += 1,
