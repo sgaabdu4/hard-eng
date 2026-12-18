@@ -35,6 +35,7 @@ from regression_reports import (
     judge_outcome,
     judge_xcode_summary,
     resolve_head_node,
+    stale_copies,
 )
 from regression_shell import expand_shell_value as _expand_shell_value
 from regression_shell import shell_segments
@@ -643,6 +644,7 @@ def _run_one_target(
         return (
             f"`{item.path}::{item.name}` {verb} on the "
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
+            f"{stale_copies(copies) if launch else ''}"
         )
     if is_xcode:
         if not bundle.exists():
