@@ -142,6 +142,94 @@ fn added_lines_carry_their_line_numbers_for_edited_and_untracked_files()
 }
 
 #[test]
+fn a_repository_setting_cannot_move_the_line_numbers_of_added_lines() -> Result<(), Box<dyn Error>>
+{
+    let root = repo("git-hunk-setting")?;
+    git(&root, &["config", "diff.interHunkContext", "8"])?;
+    git(&root, &["config", "diff.context", "5"])?;
+    let base = resolve(&root, "HEAD")?;
+    write(&root, "a.ts", "one\ntwo\ninserted\nthree\nend\n")?;
+    let found = changes(&root, &base)?;
+    let added = added_lines(&root, &base, &found)?;
+    let line = |line: u32, text: &str| AddedLine {
+        path: "a.ts".into(),
+        line,
+        text: text.into(),
+    };
+    assert_eq!(added.lines, vec![line(3, "inserted"), line(5, "end")]);
+    Ok(())
+}
+
+#[test]
+fn a_context_line_in_a_patch_moves_the_line_counter() {
+    let patch = "diff --git a/x.ts b/x.ts\nindex 1..2 100644\n--- a/x.ts\n+++ b/x.ts\n@@ -2,0 +3,3 @@\n+first\n kept\n-removed\n+last\n\\ No newline at end of file\n";
+    assert_eq!(
+        parse_patch(patch),
+        vec![PatchBlock {
+            lines: vec![(3, "first".into()), (5, "last".into())],
+            binary: false
+        }]
+    );
+}
+
+#[test]
+fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
+-> Result<(), Box<dyn Error>> {
+    let top = scratch("git-submodule")?;
+    let inner = top.join("inner");
+    let root = top.join("outer");
+    fs::create_dir_all(&inner)?;
+    fs::create_dir_all(&root)?;
+    git(&inner, &["init", "-q"])?;
+    write(&inner, "lib.ts", "one\n")?;
+    git(&inner, &["add", "-A"])?;
+    git(&inner, &["commit", "-q", "-m", "first"])?;
+    git(&root, &["init", "-q"])?;
+    write(&root, "a.ts", "one\n")?;
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &inner.to_string_lossy(),
+            "sub",
+        ],
+    )?;
+    git(
+        &root,
+        &["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"],
+    )?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    let base = resolve(&root, "HEAD")?;
+
+    write(&root.join("sub"), "lib.ts", "two\n")?;
+    git(&root.join("sub"), &["commit", "-q", "-a", "-m", "second"])?;
+    let moved = git(&root.join("sub"), &["rev-parse", "HEAD"])?;
+    let found = changes(&root, &base)?;
+    assert_eq!(
+        found,
+        vec![Change {
+            path: "sub".into(),
+            deleted: false
+        }]
+    );
+    let added = added_lines(&root, &base, &found)?;
+    assert_eq!(
+        added.lines,
+        vec![AddedLine {
+            path: "sub".into(),
+            line: 1,
+            text: format!("Subproject commit {moved}"),
+        }]
+    );
+    Ok(())
+}
+
+#[test]
 fn tree_files_skip_deleted_files_and_ignored_ones() -> Result<(), Box<dyn Error>> {
     let root = repo("git-files")?;
     fs::remove_file(root.join("dir/b.ts"))?;

@@ -5,7 +5,7 @@ use std::process::Command;
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
-const DIFF_OPTIONS: [&str; 7] = [
+const DIFF_OPTIONS: [&str; 10] = [
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
@@ -13,6 +13,9 @@ const DIFF_OPTIONS: [&str; 7] = [
     "--relative",
     "--src-prefix=a/",
     "--dst-prefix=b/",
+    "--inter-hunk-context=0",
+    "--ignore-submodules=none",
+    "--submodule=short",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +279,8 @@ pub fn parse_patch(diff: &str) -> Vec<PatchBlock> {
             && let Some(block) = blocks.last_mut()
         {
             block.lines.push((next_line, text.to_owned()));
+            next_line += 1;
+        } else if !in_header && (line.starts_with(' ') || line.is_empty()) {
             next_line += 1;
         }
     }
