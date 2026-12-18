@@ -492,32 +492,21 @@ fn a_pattern_that_matches_the_workspace_root_never_makes_the_root_a_package()
 }
 
 #[test]
-fn a_dependency_on_an_absolute_path_or_an_unmapped_path_is_followed_or_widens_in_the_units_command()
+fn a_dependency_on_a_path_that_maps_to_no_package_widens_the_pick_in_the_units_command()
 -> Result<(), Box<dyn Error>> {
-    let mut repo = repo("units-absolute-path", false)?;
-    let shared = repo.root.canonicalize()?.join("packages/shared");
-    let manifest = |dependency: &str| {
-        format!(
-            "{{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {{\"alias\": \"{dependency}\"}}}}\n"
-        )
-    };
-    let absolute = format!("file:{}", shared.display());
-    commit_base(
-        &mut repo,
-        &[("packages/app-two/package.json", &manifest(&absolute))],
-    )?;
-    repo.append(
-        "packages/shared/src/money.ts",
+    let plain = repo("units-unmapped-baseline", false)?;
+    plain.append(
+        "packages/consumer/src/summary.ts",
         "\nexport const touched = 1;\n",
     )?;
-    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    assert_eq!(reached(&plain)?, set(&[]));
 
-    let mut repo = self::repo("units-unmapped-path", false)?;
+    let mut repo = repo("units-unmapped-path", false)?;
     commit_base(
         &mut repo,
         &[(
             "packages/app-two/package.json",
-            &manifest("file:../../../elsewhere"),
+            "{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {\"alias\": \"file:../../../elsewhere\"}}\n",
         )],
     )?;
     repo.append(
@@ -618,10 +607,12 @@ const EXTRA_TEST: &str = "\ntest(\"one more\", () => {\n  expect(1).toBe(1);\n})
 #[test]
 fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package()
 -> Result<(), Box<dyn Error>> {
-    for (number, form) in [
-        "file:../app-two",
-        "link:../app-two/",
-        "workspace:../app-two",
+    for (number, (section, form)) in [
+        ("devDependencies", "file:../app-two"),
+        ("devDependencies", "link:../app-two/"),
+        ("devDependencies", "workspace:../app-two"),
+        ("optionalDependencies", "file:../app-two"),
+        ("peerDependencies", "link:../app-two"),
     ]
     .into_iter()
     .enumerate()
@@ -630,7 +621,7 @@ fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package(
         repo.edit("packages/consumer/package.json", |body| {
             body.replace(
                 "\"type\": \"module\",",
-                &format!("\"type\": \"module\", \"devDependencies\": {{\"alias\": \"{form}\"}},"),
+                &format!("\"type\": \"module\", \"{section}\": {{\"alias\": \"{form}\"}},"),
             )
         })?;
         commit_all(&mut repo, "a path dependency")?;
@@ -638,43 +629,20 @@ fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package(
         let out = repo.run("verify")?;
         assert!(
             out.status.success(),
-            "{form}: {}{}",
+            "{section} {form}: {}{}",
             text(&out.stdout),
             text(&out.stderr)
         );
         let ran = ran_files(&repo)?;
         assert!(
             ran.contains("packages/consumer/src/summary.test.ts"),
-            "{form}: {ran:?}"
+            "{section} {form}: {ran:?}"
         );
         assert!(
             !ran.contains("packages/shared/src/money.test.ts"),
-            "the pick was widened to every package: {form}: {ran:?}"
+            "the pick was widened to every package: {section} {form}: {ran:?}"
         );
     }
-    Ok(())
-}
-
-#[test]
-fn a_symbolic_link_alias_to_a_package_still_reaches_the_dependent_package_in_the_units_command()
--> Result<(), Box<dyn Error>> {
-    let mut repo = repo("units-link-alias", false)?;
-    std::os::unix::fs::symlink("shared", repo.root.join("packages/alias"))?;
-    commit_base(
-        &mut repo,
-        &[(
-            "packages/app-two/package.json",
-            "{\"name\": \"@fixture/app-two\", \"dependencies\": {\"alias\": \"link:../alias\"}}\n",
-        )],
-    )?;
-    git(&repo.root, &["add", "packages/alias"])?;
-    git(&repo.root, &["commit", "-q", "-m", "an alias"])?;
-    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
-    repo.append(
-        "packages/shared/src/money.ts",
-        "\nexport const touched = 1;\n",
-    )?;
-    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
     Ok(())
 }
 

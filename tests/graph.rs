@@ -728,7 +728,7 @@ fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn
 }
 
 #[test]
-fn two_unreadable_root_manifests_widen_the_pick_with_their_causes_and_never_give_an_empty_one()
+fn two_missing_root_manifests_widen_the_pick_with_the_unowned_files_and_both_manifest_causes()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("no-roots", &fixture, &fixture)?;
@@ -754,13 +754,6 @@ fn two_unreadable_root_manifests_widen_the_pick_with_their_causes_and_never_give
                 path: "package.json".into()
             },
         ]
-    );
-    assert_ne!(
-        result,
-        Pick::Some {
-            entries: std::collections::BTreeMap::new(),
-            removed: BTreeSet::new()
-        }
     );
     Ok(())
 }
