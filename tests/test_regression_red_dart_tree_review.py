@@ -96,3 +96,26 @@ def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert "flutter gen-l10n" not in _log_text(log)
     assert not any((tree / rel).exists() for rel in L10N)
+
+
+def test_a_pass_with_only_copied_localization_files_names_them(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix: dict[str, str | None] = {
+        "app/lib/model.dart": "part 'model.g.dart';\nint m = 2;\n",
+        "app/lib/cart.dart": "part 'cart.freezed.dart';\nint tax = 2;\n",
+    }
+    tree, pre_fix, _ = _project(
+        repository, tmp_path, monkeypatch, differ=False, fix=fix, dart=MAKES_FILTERED
+    )
+    git(repository, "worktree", "remove", "--force", str(tree))
+    ran: list[object] = []
+    _passing_run(monkeypatch, tmp_path, ran)
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
+        (
+            f"`app/test/a_test.dart::a` passes on the pre-fix tree at "
+            f"`{pre_fix[:12]}`, but that tree holds generated files copied from the "
+            "checkout while its Dart sources differ, so they may hold fixed code: "
+            + ", ".join(f"`{rel}`" for rel in L10N)
+        )
+    ]
