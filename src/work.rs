@@ -176,20 +176,24 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
             .unwrap_or("")
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
-        match bunfig::preloads(&text) {
-            Some(named) if named.iter().all(|value| understood(value)) => {
-                for value in named {
-                    if let Some(wanted) = normalized(dir, &value) {
-                        causes.extend(
-                            paths
-                                .iter()
-                                .filter(|path| names_file(&wanted, path))
-                                .map(|path| Cause::TestSetup { path: path.clone() }),
-                        );
-                    }
+        let wanted: Option<Vec<String>> = bunfig::preloads(&text).and_then(|named| {
+            named
+                .iter()
+                .map(|value| understood(value).then(|| normalized(dir, value)).flatten())
+                .collect()
+        });
+        match wanted {
+            Some(wanted) => {
+                for name in wanted {
+                    causes.extend(
+                        paths
+                            .iter()
+                            .filter(|path| names_file(&name, path))
+                            .map(|path| Cause::TestSetup { path: path.clone() }),
+                    );
                 }
             }
-            _ => causes.push(Cause::TestSetup { path: file }),
+            None => causes.push(Cause::TestSetup { path: file }),
         }
     }
     Ok(causes)

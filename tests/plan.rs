@@ -859,6 +859,8 @@ fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the
         "[test]\npreload = [\"/abs/setup.ts\"]\n",
         "[test]\npreload = [\"~/setup.ts\"]\n",
         "[test]\npreload = [\"file:///setup.ts\"]\n",
+        "[test]\npreload = [\"../outside.ts\"]\n",
+        "[test]\npreload = [\"./a/../../outside.ts\"]\n",
         "[test]\npreload = [\"\"]\n",
     ];
     for (number, form) in forms.iter().enumerate() {
