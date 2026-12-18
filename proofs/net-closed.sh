@@ -38,14 +38,17 @@ base=$(git -C "$ws" rev-parse HEAD)
 rows=$work/rows
 : >"$rows"
 
+quiet_vars="DO_NOT_TRACK=1 BUN_ENABLE_CRASH_REPORTING=0"
+vars=$quiet_vars
+
 closed() {
     out=$1
     shift
     if [ -n "$strace_bin" ]; then
-        sudo -n unshare -n sudo -n -u "$user" env DO_NOT_TRACK=1 BUN_ENABLE_CRASH_REPORTING=0 NO_COLOR=1 \
+        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING $vars NO_COLOR=1 \
             "$strace_bin" -f -qq -e trace=connect -o "$out.trace" "$@" >"$out" 2>"$out.err"
     else
-        sudo -n unshare -n sudo -n -u "$user" env DO_NOT_TRACK=1 BUN_ENABLE_CRASH_REPORTING=0 NO_COLOR=1 \
+        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING $vars NO_COLOR=1 \
             "$@" >"$out" 2>"$out.err"
     fi
 }
@@ -79,11 +82,15 @@ each_tool() {
     trial "tsc" "$run" "$bun" --no-install node_modules/.bin/tsc -p packages/shared/tsconfig.json \
         --pretty false --extendedDiagnostics
     trial "hard-eng check" "$run" "$hard_eng" check --base "$base" --root "$ws" --records "$work/records-$run"
+    trial "hard-eng verify" "$run" "$hard_eng" verify --base "$base" --root "$ws" --records "$work/verify-$run"
 }
 
-printf '\nexport function negate(value: number): number {\n  return -value;\n}\n' >>"$ws/packages/shared/src/money.ts"
+printf '\nexport const negativeOne = -1;\n' >>"$ws/packages/shared/src/money.ts"
 each_tool clean
 each_tool second
+vars=
+each_tool plain
+vars=$quiet_vars
 
 printf 'var   wrong:number = "text";\nexport { wrong };\n' >"$ws/packages/shared/src/planted.ts"
 printf 'import { expect, test } from "bun:test";\n\ntest("planted", () => {\n  expect(1).toBe(2);\n});\n' >"$ws/packages/shared/src/planted.test.ts"
@@ -94,6 +101,7 @@ printf '%-16s %-8s %-10s %s\n' tool run exit_code connection_attempts
 while IFS="$(printf '\t')" read -r name run code count; do
     printf '%-16s %-8s %-10s %s\n' "$name" "$run" "$code" "$count"
 done <"$rows"
+echo "In the plain rows the caller sets neither DO_NOT_TRACK nor BUN_ENABLE_CRASH_REPORTING. hard-eng sets both for the tools itself, so only the direct tool rows show a difference."
 if [ -z "$strace_bin" ]; then
     echo "strace is not installed, so connection attempts were not counted. A tool that called out would have failed the call, because the network was closed."
 fi
