@@ -75,10 +75,14 @@ def test_a_click_on_a_control_the_page_lacks_writes_an_absent_record(
     folder = tmp_path / ".hard-eng/browser"
 
     assert capture(browser, tmp_path, "--states", str(states)) == 1
+    seen = capsys.readouterr()
     assert (
         "browser: gone: click step 1 finds no element at 390 px, 768 px, 1280 px"
-        in capsys.readouterr().err
+        in seen.err
     )
+    assert seen.out.split() == [
+        str(folder / f"gone-{w}.json") for w in (390, 768, 1280)
+    ]
     assert not list(folder.glob("gone-*.png"))
     for width in (390, 768, 1280):
         record = json.loads((folder / f"gone-{width}.json").read_text())
