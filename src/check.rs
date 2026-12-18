@@ -296,7 +296,7 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
             })
         })
         .collect();
-    let evidence = context.dir.join("switch-offs-added.json");
+    let evidence = context.dir.join("switch-offs-added.evidence.json");
     let body = serde_json::json!({ "scanned": added.len(), "findings": findings });
     fs::write(&evidence, body.to_string()).map_err(io)?;
     let spec = Format::Json(JsonSpec {

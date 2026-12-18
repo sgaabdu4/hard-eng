@@ -84,7 +84,7 @@ pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<J
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
-    let evidence = dir.join("changed-lines-covered.json");
+    let evidence = dir.join("changed-lines-covered.evidence.json");
     if changed.is_empty() {
         fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
         return Ok(Job {

@@ -204,7 +204,17 @@ fn an_inline_disable_comment_is_refused_by_the_switch_off_rule() -> Result<(), B
     let errors = text(&out.stderr);
     let expected = format!("packages/shared/src/list.ts:{} switch-off", before + 2);
     assert!(errors.contains(&expected), "{errors}");
-    refused_only(&repo, "switch-offs-added")
+    refused_only(&repo, "switch-offs-added")?;
+    let records = repo.records(&JOBS)?;
+    let record = records
+        .get("switch-offs-added")
+        .ok_or("no switch-offs-added record")?;
+    let Evidence::ToolReport { path } = &record.evidence else {
+        return Err("the evidence is not a tool report".into());
+    };
+    assert!(!path.ends_with("/switch-offs-added.json"), "{path}");
+    assert!(fs::read_to_string(path)?.contains("oxlint-disable-next-line"));
+    Ok(())
 }
 
 #[test]

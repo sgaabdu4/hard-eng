@@ -121,6 +121,19 @@ fn a_changed_function_that_no_test_reaches_is_refused_with_its_lines() -> Result
         Some(&Outcome::Failure),
         "{found:?}"
     );
+    let records = repo.records(&JOBS)?;
+    let record = records
+        .get("changed-lines-covered")
+        .ok_or("no changed-lines-covered record")?;
+    let evidence = evidence_of(record)?;
+    assert_ne!(
+        evidence.file_name(),
+        Some("changed-lines-covered.json".as_ref())
+    );
+    let body = fs::read_to_string(evidence)?;
+    for line in [before + 2, before + 3] {
+        assert!(body.contains(&format!("\"line\":{line}")), "{body}");
+    }
     Ok(())
 }
 
@@ -239,19 +252,16 @@ fn changed_test_files_and_non_source_files_are_left_out() -> Result<(), Box<dyn 
 fn a_failing_test_in_a_dependent_package_is_refused_by_verify_and_turn_end_does_not_run_it()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-dependent")?;
-    repo.edit("packages/shared/src/text.ts", |text| {
+    repo.edit("packages/shared/src/money.ts", |text| {
         text.replace(
-            ".replace(/^-+|-+$/g, \"\");",
-            ".replace(/^-+|-+$/g, \"\")\n    .slice(0, 20);",
+            "  return `${sign}${whole}.${fraction}`;",
+            "  return fraction === \"00\" ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;",
         )
     })?;
     let before = fs::read_to_string(repo.root.join("packages/consumer/src/summary.test.ts"))?
         .lines()
-        .count();
-    repo.append(
-        "packages/consumer/src/summary.test.ts",
-        "\ntest(\"a long line name keeps its whole slug\", () => {\n  const text = summarize([{ name: \"Quarterly Maintenance Agreement\", amount: 1 }]);\n  expect(text).toContain(\"quarterly-maintenance-agreement: 1.00\");\n});\n",
-    )?;
+        .position(|line| line.starts_with("test(\"a summary lists each line"))
+        .ok_or("the consumer test is not in the file")?;
 
     let turn_end = repo.run("check")?;
     assert!(
@@ -267,12 +277,14 @@ fn a_failing_test_in_a_dependent_package_is_refused_by_verify_and_turn_end_does_
     let errors = text(&out.stderr);
     let wanted = format!(
         "packages/consumer/src/summary.test.ts:{} (js-test)",
-        before + 2
+        before + 1
     );
     assert!(errors.contains(&wanted), "{errors}");
     assert!(!errors.contains("packages/shared/"), "{errors}");
+    assert!(!errors.contains("packages/app-one/"), "{errors}");
     let records = repo.records(&["js-test"])?;
     let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(record.subject.paths, ["packages/shared/src/money.ts"]);
     assert_eq!(record.result, Outcome::Failure);
     Ok(())
 }
