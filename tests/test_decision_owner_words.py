@@ -183,9 +183,12 @@ def test_an_unread_dialog_answer_tells_the_agent_to_have_the_person_type_it(
     assert "ask the person to type the choice" in reason
 
 
-def agent(text: str) -> JsonObject:
+def agent(text: str, message: str = "") -> JsonObject:
     content: JsonObject = {"type": "text", "text": text}
-    return {"type": "assistant", "message": {"role": "assistant", "content": [content]}}
+    row: JsonObject = {"role": "assistant", "content": [content]}
+    if message:
+        row["id"] = message
+    return {"type": "assistant", "message": row}
 
 
 def chat(client: str, *turns: tuple[str, str]) -> list[JsonObject]:
@@ -244,3 +247,20 @@ def test_the_printed_asked_form_passes_stop_after_one_question_in_chat(
     question = example.split('asked "')[1].split('"')[0]
     entries = chat("claude", ("agent", question), ("person", "yes"))
     assert MADE_UP not in stop_reason(repository, entries, example)
+
+
+def test_two_questions_in_one_agent_message_split_over_two_rows_block_stop(
+    repository: Path,
+) -> None:
+    entries = [agent("Keep the footer?", "msg_1"), agent(ASKED, "msg_1"), said("yes")]
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + CHAT_YES)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_chat_question_that_names_a_file_passes_stop(
+    repository: Path, client: str
+) -> None:
+    question = "May the reset page drop footer.html?"
+    entries = chat(client, ("agent", f"I read it. {question}"), ("person", "yes"))
+    line = f'asked "{question}", the owner said "yes" 2026-12-17'
+    assert MADE_UP not in stop_reason(repository, entries, FOOTER + line)
