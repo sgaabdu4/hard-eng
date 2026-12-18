@@ -891,6 +891,43 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
 }
 
 #[test]
+fn an_index_that_hides_a_working_file_is_refused_with_the_file_the_count_and_the_command()
+-> Result<(), Box<dyn Error>> {
+    for (case, flag, clear) in [
+        ("assume", "--assume-unchanged", "--no-assume-unchanged"),
+        ("skip", "--skip-worktree", "--no-skip-worktree"),
+    ] {
+        let repo = repo(&format!("plan-index-mark-{case}"), false)?;
+        for file in [
+            "packages/shared/src/money.ts",
+            "packages/shared/src/text.ts",
+        ] {
+            git(&repo.root, &["update-index", flag, file])?;
+        }
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        for command in ["jobs", "units"] {
+            let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
+            assert_eq!(out.status.code(), Some(1), "{case} {command}");
+            assert!(out.stdout.is_empty(), "{case} {command}");
+            let errors = text(&out.stderr);
+            assert!(
+                errors.contains("packages/shared/src/money.ts"),
+                "{case} {command}: {errors}"
+            );
+            assert!(errors.contains("2 "), "{case} {command}: {errors}");
+            assert!(
+                errors.contains(&format!("git update-index {clear}")),
+                "{case} {command}: {errors}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

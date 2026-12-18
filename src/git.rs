@@ -238,6 +238,33 @@ pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
     Ok(found.into_iter().collect())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hidden {
+    AssumeUnchanged,
+    SkipWorktree,
+}
+
+pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
+    let out = git(root, &["ls-files", "-v", "-z"], None)?;
+    let mut found = Vec::new();
+    for record in out.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
+        let text = String::from_utf8_lossy(record);
+        let Some((tag, path)) = text.split_once(' ') else {
+            return Err(GitError(format!(
+                "git ls-files printed a record that cannot be read: {text}"
+            )));
+        };
+        match tag {
+            "S" => found.push((Hidden::SkipWorktree, path.to_owned())),
+            tag if tag.len() == 1 && tag.chars().all(|c| c.is_ascii_lowercase()) => {
+                found.push((Hidden::AssumeUnchanged, path.to_owned()));
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,
