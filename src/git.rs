@@ -6,20 +6,11 @@ use std::sync::OnceLock;
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
-const DIFF_OPTIONS: [&str; 13] = [
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
+const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
     "--relative",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--inter-hunk-context=0",
     "--ignore-submodules=none",
-    "--submodule=short",
-    "--diff-algorithm=myers",
-    "--indent-heuristic",
-    "-O/dev/null",
+    "--no-abbrev",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,27 +198,65 @@ pub struct Change {
     pub deleted: bool,
 }
 
-pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
-    let tracked = git(
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    status: char,
+    src_mode: String,
+    dst_mode: String,
+    src_sha: String,
+    path: String,
+}
+
+fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
+    let out = git(
         root,
-        &[
-            &["diff", "--name-status", "-z"],
-            &DIFF_OPTIONS[..],
-            &[base, "--"],
-        ]
-        .concat(),
+        &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
         None,
     )?;
-    let words = split_nul(&tracked);
-    let mut found: BTreeSet<Change> = BTreeSet::new();
+    let words = split_nul(&out);
+    let mut entries = Vec::new();
     for pair in words.chunks(2) {
-        if let [status, path] = pair {
-            found.insert(Change {
-                path: path.clone(),
-                deleted: status.starts_with('D'),
-            });
+        let bad = || {
+            GitError(format!(
+                "git diff printed a record that cannot be read: {pair:?}"
+            ))
+        };
+        let [meta, path] = pair else {
+            return Err(bad());
+        };
+        let fields: Vec<&str> = meta.strip_prefix(':').ok_or_else(bad)?.split(' ').collect();
+        let [src_mode, dst_mode, src_sha, _, status] = fields[..] else {
+            return Err(bad());
+        };
+        let mode = |text: &str| text.len() == 6 && text.chars().all(|c| c.is_ascii_digit());
+        let sha = |text: &str| text.len() >= 40 && text.chars().all(|c| c.is_ascii_hexdigit());
+        let mut letters = status.chars();
+        let (Some(letter), None) = (letters.next(), letters.next()) else {
+            return Err(bad());
+        };
+        if !mode(src_mode) || !mode(dst_mode) || !sha(src_sha) || !letter.is_ascii_uppercase() {
+            return Err(bad());
         }
+        entries.push(Entry {
+            status: letter,
+            src_mode: src_mode.to_owned(),
+            dst_mode: dst_mode.to_owned(),
+            src_sha: src_sha.to_owned(),
+            path: path.clone(),
+        });
     }
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries)
+}
+
+pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
+    let mut found: BTreeSet<Change> = raw_entries(root, base)?
+        .into_iter()
+        .map(|entry| Change {
+            deleted: entry.status == 'D',
+            path: entry.path,
+        })
+        .collect();
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     for path in split_nul(&untracked) {
         found.insert(Change {
@@ -322,58 +351,63 @@ pub struct Added {
     pub unknown: Vec<String>,
 }
 
-pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
-    let listing = git(
-        root,
-        &[
-            &["diff", "--name-status", "-z"],
-            &DIFF_OPTIONS[..],
-            &[base, "--"],
-        ]
-        .concat(),
-        None,
-    )?;
-    let patch = git(
-        root,
-        &[&["diff", "-U0", "--text"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
-        None,
-    )?;
-    let words = split_nul(&listing);
-    let names: Vec<(&str, &str)> = words
-        .chunks(2)
-        .filter_map(|pair| match pair {
-            [status, path] => Some((status.as_str(), path.as_str())),
-            _ => None,
+const GITLINK: &str = "160000";
+const SYMLINK: &str = "120000";
+
+fn text_lines(text: &str) -> Vec<String> {
+    text.replace("\r\n", "\n")
+        .split_inclusive('\n')
+        .map(|line| line.trim_end_matches('\n').to_owned())
+        .collect()
+}
+
+fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
+    let base = base.replace("\r\n", "\n");
+    let head = head.replace("\r\n", "\n");
+    similar::TextDiff::from_lines(&base, &head)
+        .iter_all_changes()
+        .filter(|change| change.tag() == similar::ChangeTag::Insert)
+        .filter_map(|change| {
+            let number = u32::try_from(change.new_index()? + 1).ok()?;
+            Some((number, change.value().trim_end_matches('\n').to_owned()))
         })
-        .collect();
-    let expected: usize = names
-        .iter()
-        .map(|(status, _)| if status.starts_with('T') { 2 } else { 1 })
-        .sum();
-    let blocks = parse_patch(&String::from_utf8_lossy(&patch));
-    if blocks.len() != expected || names.len() * 2 != words.len() {
-        return Err(GitError(format!(
-            "git printed {} patches for {} changed files, so the added lines cannot be matched to file names",
-            blocks.len(),
-            names.len()
-        )));
-    }
+        .collect()
+}
+
+pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added, GitError> {
     let mut found = Vec::new();
     let mut unknown = Vec::new();
-    let mut blocks = blocks.into_iter();
-    for (status, path) in names {
-        let own = if status.starts_with('T') { 2 } else { 1 };
-        for block in blocks.by_ref().take(own) {
-            if block.binary {
-                unknown.push(path.to_owned());
+    for entry in raw_entries(root, base)? {
+        let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
+        let kind_unknown = match entry.status {
+            'D' => continue,
+            'A' => opaque(&entry.dst_mode),
+            'M' => opaque(&entry.src_mode) || opaque(&entry.dst_mode),
+            'T' => opaque(&entry.dst_mode),
+            _ => true,
+        };
+        if kind_unknown {
+            unknown.push(entry.path.clone());
+            continue;
+        }
+        let head = read_text(root, &entry.path)?;
+        let before = if matches!(entry.status, 'M') {
+            let blob = git(root, &["cat-file", "blob", &entry.src_sha], None)?;
+            String::from_utf8(blob).ok()
+        } else {
+            Some(String::new())
+        };
+        match (before, head) {
+            (Some(before), Some(head)) => {
+                for (line, text) in inserted(&before, &head) {
+                    found.push(AddedLine {
+                        path: entry.path.clone(),
+                        line,
+                        text,
+                    });
+                }
             }
-            for (line, text) in block.lines {
-                found.push(AddedLine {
-                    path: path.to_owned(),
-                    line,
-                    text,
-                });
-            }
+            _ => unknown.push(entry.path.clone()),
         }
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
@@ -382,15 +416,17 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
         if !wanted.contains(path.as_str()) {
             continue;
         }
-        let bytes = fs::read(root.join(&path)).map_err(|error| {
-            GitError(format!("the changed file {path} cannot be read: {error}"))
-        })?;
-        for (index, text) in String::from_utf8_lossy(&bytes).lines().enumerate() {
-            found.push(AddedLine {
-                path: path.clone(),
-                line: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                text: text.to_owned(),
-            });
+        match read_text(root, &path)? {
+            Some(text) => {
+                for (index, line) in text_lines(&text).into_iter().enumerate() {
+                    found.push(AddedLine {
+                        path: path.clone(),
+                        line: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                        text: line,
+                    });
+                }
+            }
+            None => unknown.push(path),
         }
     }
     Ok(Added {
@@ -399,48 +435,10 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PatchBlock {
-    pub lines: Vec<(u32, String)>,
-    pub binary: bool,
-}
-
-pub fn parse_patch(diff: &str) -> Vec<PatchBlock> {
-    let mut blocks: Vec<PatchBlock> = Vec::new();
-    let mut in_header = true;
-    let mut next_line = 0u32;
-    for line in diff.lines() {
-        if line.starts_with("diff --git ") {
-            blocks.push(PatchBlock {
-                lines: Vec::new(),
-                binary: false,
-            });
-            in_header = true;
-        } else if in_header
-            && (line.starts_with("Binary files ") || line.starts_with("GIT binary patch"))
-        {
-            if let Some(block) = blocks.last_mut() {
-                block.binary = true;
-            }
-        } else if let Some(rest) = line.strip_prefix("@@ ") {
-            in_header = false;
-            let plus = rest
-                .split(' ')
-                .find(|part| part.starts_with('+'))
-                .unwrap_or("+0");
-            let start = plus[1..].split(',').next().unwrap_or("0");
-            next_line = start.parse().unwrap_or(0);
-        } else if !in_header
-            && let Some(text) = line.strip_prefix('+')
-            && let Some(block) = blocks.last_mut()
-        {
-            block.lines.push((next_line, text.to_owned()));
-            next_line += 1;
-        } else if !in_header && (line.starts_with(' ') || line.is_empty()) {
-            next_line += 1;
-        }
-    }
-    blocks
+fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
+    let bytes = fs::read(root.join(path))
+        .map_err(|error| GitError(format!("the changed file {path} cannot be read: {error}")))?;
+    Ok(String::from_utf8(bytes).ok())
 }
 
 pub struct TreeHasher {

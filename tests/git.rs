@@ -1,10 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::git::{
-    AddedLine, Change, PatchBlock, TreeHasher, added_lines, changes, parse_patch, resolve,
-    tree_files,
-};
+use hard_eng::git::{AddedLine, Change, TreeHasher, added_lines, changes, resolve, tree_files};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
@@ -225,18 +222,6 @@ fn a_repository_setting_cannot_move_the_line_numbers_of_added_lines() -> Result<
 }
 
 #[test]
-fn a_context_line_in_a_patch_moves_the_line_counter() {
-    let patch = "diff --git a/x.ts b/x.ts\nindex 1..2 100644\n--- a/x.ts\n+++ b/x.ts\n@@ -2,0 +3,3 @@\n+first\n kept\n-removed\n+last\n\\ No newline at end of file\n";
-    assert_eq!(
-        parse_patch(patch),
-        vec![PatchBlock {
-            lines: vec![(3, "first".into()), (5, "last".into())],
-            binary: false
-        }]
-    );
-}
-
-#[test]
 fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
 -> Result<(), Box<dyn Error>> {
     let top = scratch("git-submodule")?;
@@ -282,14 +267,8 @@ fn a_submodule_that_a_project_setting_ignores_still_shows_its_changed_checkout()
         }]
     );
     let added = added_lines(&root, &base, &found)?;
-    assert_eq!(
-        added.lines,
-        vec![AddedLine {
-            path: "sub".into(),
-            line: 1,
-            text: format!("Subproject commit {moved}"),
-        }]
-    );
+    assert!(added.lines.is_empty(), "{:?}", added.lines);
+    assert_eq!(added.unknown, vec!["sub"], "the submodule moved to {moved}");
     Ok(())
 }
 
@@ -324,6 +303,28 @@ fn replacing_a_symbolic_link_with_a_file_is_a_removal_and_an_addition_of_that_na
 }
 
 #[test]
+fn a_changed_file_that_is_not_text_has_unknown_lines_and_line_endings_are_not_changes()
+-> Result<(), Box<dyn Error>> {
+    let root = repo("git-not-text")?;
+    let base = resolve(&root, "HEAD")?;
+    fs::write(root.join("a.ts"), b"one\r\ntwo\r\nthree\r\nfour\r\n")?;
+    fs::write(root.join("dir/b.ts"), b"alpha\n\xff\xfe\n")?;
+    fs::write(root.join("fresh.ts"), b"\xff\n")?;
+    let found = changes(&root, &base)?;
+    let added = added_lines(&root, &base, &found)?;
+    assert_eq!(
+        added.lines,
+        vec![AddedLine {
+            path: "a.ts".into(),
+            line: 4,
+            text: "four".into(),
+        }]
+    );
+    assert_eq!(added.unknown, vec!["dir/b.ts", "fresh.ts"]);
+    Ok(())
+}
+
+#[test]
 fn tree_files_skip_deleted_files_and_ignored_ones() -> Result<(), Box<dyn Error>> {
     let root = repo("git-files")?;
     fs::remove_file(root.join("dir/b.ts"))?;
@@ -340,28 +341,6 @@ fn a_revision_that_does_not_exist_is_refused() -> Result<(), Box<dyn Error>> {
     assert!(resolve(&root, "--help").is_err());
     assert_eq!(resolve(&root, "HEAD")?.len(), 40);
     Ok(())
-}
-
-#[test]
-fn a_patch_block_that_git_calls_binary_is_unknown_and_an_added_line_that_starts_with_plus_signs_is_kept()
- {
-    let patch = "diff --git a/x.ts b/x.ts\nindex 1..2 100644\nBinary files a/x.ts and b/x.ts differ\ndiff --git a/y.ts b/y.ts\nindex 1..2 100644\n--- a/y.ts\n+++ b/y.ts\n@@ -1,0 +2,2 @@\n+++ not a header\n+--- not a header\n";
-    assert_eq!(
-        parse_patch(patch),
-        vec![
-            PatchBlock {
-                lines: vec![],
-                binary: true
-            },
-            PatchBlock {
-                lines: vec![
-                    (2, "++ not a header".into()),
-                    (3, "--- not a header".into())
-                ],
-                binary: false
-            },
-        ]
-    );
 }
 
 #[test]
