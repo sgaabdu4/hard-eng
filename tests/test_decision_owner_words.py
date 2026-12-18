@@ -277,6 +277,23 @@ def test_a_chat_question_that_names_a_file_passes_stop(
     assert MADE_UP not in stop_reason(repository, entries, FOOTER + line)
 
 
+US_QUESTION = "For the U.S. site, may the reset page drop the footer?"
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+@pytest.mark.parametrize(
+    ("quoted", "blocked"),
+    [(US_QUESTION, False), (US_QUESTION.split("U.S. ")[1], True)],
+    ids=["whole-question", "cut-at-the-initial"],
+)
+def test_a_chat_question_with_an_initial_keeps_its_whole_sentence(
+    repository: Path, client: str, quoted: str, blocked: bool
+) -> None:
+    entries = chat(client, ("agent", f"I read it. {US_QUESTION}"), ("person", "yes"))
+    line = f'asked "{quoted}", the owner said "yes" 2026-12-17'
+    assert (MADE_UP in stop_reason(repository, entries, FOOTER + line)) is blocked
+
+
 @pytest.mark.parametrize("lead", RELAYED, ids=RELAYED_IDS)
 def test_owner_words_in_a_relayed_message_block_stop(
     repository: Path, lead: str
