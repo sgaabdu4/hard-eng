@@ -549,7 +549,10 @@ fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
     let one_bad = TSC_STATS.replace("104966", "many");
     invalid_with_exit_zero("tsc-one-bad", &Format::Tsc, Some(one_bad.as_str()))?;
     for (case, text) in [
-        ("reviewer", "Files: 1.5garbage\nTotal time: 2nonsense\n"),
+        (
+            "garbage-suffix",
+            "Files: 1.5garbage\nTotal time: 2nonsense\n",
+        ),
         ("fraction", "Files: 1.5\nTotal time: 0.031s\n"),
         ("count-unit", "Files: 12K\nTotal time: 0.031s\n"),
         ("time-no-unit", "Files: 228\nTotal time: 0.031\n"),
