@@ -350,18 +350,20 @@ def test_a_tree_with_copies_that_cannot_start_names_the_copies() -> None:
     )
 
 
+def _failing_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, output: str) -> None:
+    script = f"import sys; sys.stdout.write({output!r}); sys.exit(1)"
+
+    def _run(*_args: object, **_kw: object) -> tuple[list[str], dict[str, str], Path]:
+        return ([sys.executable, "-c", script], {}, tmp_path)
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+
+
 def test_a_dart_load_error_event_is_refused_with_its_error_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     loader = "".join(json.dumps(event) + "\n" for event in LOADER)
-    script = f"import sys; sys.stdout.write({loader!r}); sys.exit(1)"
-
-    def _loader_run(
-        *_args: object, **_kw: object
-    ) -> tuple[list[str], dict[str, str], Path]:
-        return ([sys.executable, "-c", script], {}, tmp_path)
-
-    monkeypatch.setattr(regression_red, "build_run", _loader_run)
+    _failing_run(monkeypatch, tmp_path, loader)
     item = regression_red.Target(
         "test/a_test.dart", "a", "a", frozenset(), "deadbeef1234", GROUP, GATE
     )
