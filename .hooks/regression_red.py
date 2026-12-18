@@ -636,8 +636,10 @@ def _run_one_target(
             errors="replace",
         )
     except (subprocess.TimeoutExpired, OSError) as error:
+        launch = lang == "dart" and isinstance(error, OSError)
+        verb = "could not start" if launch else "did not run and fail"
         return (
-            f"`{item.path}::{item.name}` did not run and fail on the "
+            f"`{item.path}::{item.name}` {verb} on the "
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
         )
     if is_xcode:
