@@ -71,3 +71,88 @@ def test_a_removed_list_that_names_a_page_part_passes(
     path = tmp_path / "PLAN.md"
     path.write_text(rules_plan(visual_plan, No_clutter=verdict))
     assert validate_plan(path) == "Complete"
+
+
+REAL_SHAPES = (
+    (
+        "12 kept, 1 removed; each new line answers a question the person has and "
+        "the old sign-in hint is gone."
+    ),
+    (
+        "3 kept, 1 removed; the box, the title and the Book button stay on each "
+        "card, and the one repeated helper line is gone."
+    ),
+    (
+        "5 kept, 1 removed; removed the helper line under `Sign in` per "
+        "`DESIGN.md`, kept button, heading, label, input."
+    ),
+    (
+        "8 kept, 1 removed; each new line answers a question shown here, and the "
+        "old link-and-sign-in line is gone."
+    ),
+    (
+        "10 kept, 4 removed. Kept: name, list, row, button. Removed (Before "
+        'picture): the "1 of 1" counter, the price on each row, and the status line.'
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("line", "flagged"),
+    [
+        ("2 removed: the tip box and its hint on New page", False),
+        ("1 removed (the old helper line).", False),
+        ("1 removed (the status box), 4 added (four number tiles)", False),
+        ("2 removed, 30 kept on the list page: the list page drops the banner", True),
+        ("3 removed. Kept: the title row, the header, the table", True),
+        ("1 removed. Kept: the row. Removed: the note box and its link", False),
+        ("2 removed on the settings screen (kept: heading, input)", False),
+        ("0 removed, 0 added on Today; 1 removed on Orders and Staff", False),
+        ("removed 1 row header in favour of a label", False),
+        ("the settings page shows only task parts: 3 kept, 2 removed", True),
+        ("3 kept, 2 removed", True),
+        ("kept 34 removed 0", False),
+        ("2/0/1 removed (a badge, a hint); 4 kept", False),
+        ("the list keeps its rows: 2/0/1 removed; 4 kept", True),
+        ("2 removed; the badge and the hint", False),
+        *((line, False) for line in REAL_SHAPES),
+    ],
+    ids=[
+        "colon-list",
+        "bracket-list",
+        "added-ends",
+        "words-bound-to-kept",
+        "kept-label-only",
+        "removed-label",
+        "words-before-kept-label",
+        "per-screen",
+        "count-after-word",
+        "words-before-counts",
+        "bare",
+        "nothing-removed",
+        "screen-list-named",
+        "screen-list-bare",
+        "semicolon-list",
+        "semicolon-sentence",
+        "semicolon-stay",
+        "semicolon-removed-word",
+        "semicolon-gone",
+        "removed-label-with-note",
+    ],
+)
+def test_removal_names_come_only_from_text_bound_to_a_removed_count(
+    line: str, flagged: bool
+) -> None:
+    from no_clutter import names_no_removal
+
+    assert names_no_removal(line) is flagged
+
+
+def test_words_before_the_counts_do_not_name_a_removal_on_a_page(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    verdict = "Pass — the settings page shows only task parts: 3 kept, 2 removed"
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter=verdict))
+    with pytest.raises(ValueError, match="No clutter names no removed element"):
+        validate_plan(path)
