@@ -424,7 +424,7 @@ def items_text(found: list[Found], items: list[str]) -> str:
 
 
 def cites_hold(root: Path, head: str, record: dict[str, object]) -> bool:
-    """True when each disproved dispute of the record still has its cited bytes at this head; a clean record that rests on a dispute carries to a later head only while they hold."""
+    """True when each disproved dispute of the record still has its cited bytes at this head and no Decision line that a dispute relied on shares its owner answer with another line at this head (see `gone_places`); a clean record that rests on a dispute carries to a later head only while both hold."""
     for entry in cast(list[dict[str, object]], record.get("disputes", [])):
         if entry.get("verdict") not in ("disproved", "decision"):
             continue
@@ -436,7 +436,15 @@ def cites_hold(root: Path, head: str, record: dict[str, object]) -> bool:
                 return False
             if hashlib.sha256(now.text.encode()).hexdigest() != cite["sha256"]:
                 return False
-    return True
+    relied = {
+        place
+        for entry in cast(list[dict[str, object]], record.get("disputes", []))
+        if entry.get("verdict") == "decision"
+        for place in str(entry.get("relied", "")).split(", ")
+        if place
+    }
+    entries = cast(list[str], record.get("decisions", []))
+    return not relied or not relied & gone_places(root, entries, head)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
