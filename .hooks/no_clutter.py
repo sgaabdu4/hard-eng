@@ -20,8 +20,11 @@ def nothing_removed(line: str) -> bool:
     return bool(counts) and not any(counts)
 
 
-KEPT_PART = re.compile(r"(?i)\bkept\b.*?(?=\d|\bremoved\b|$)")
-COUNT_WORDS = frozenset(("kept", "removed"))
+BOUND_END = re.compile(
+    rf"(?i){COUNT_LIST}\s+(?:kept|added)\b|\b(?:kept|added)\s*:?\s*\d|\bkept\s*:"
+)
+REMOVED_LABEL = re.compile(r"(?i)\bremoved\s*(?:\([^)]*\)\s*)?:(?!\s*\d)")
+COUNT_WORDS = frozenset(("kept", "removed", "added"))
 
 
 def plain_words(text: str) -> str:
@@ -29,9 +32,20 @@ def plain_words(text: str) -> str:
     return " ".join("".join(c if c.isalpha() else " " for c in text.lower()).split())
 
 
+def bound_texts(line: str) -> list[str]:
+    """The text after each removed count and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label or the line end."""
+    counts = list(REMOVED_AFTER.finditer(line)) or list(REMOVED_BEFORE.finditer(line))
+    starts = [match.end() for match in (*counts, *REMOVED_LABEL.finditer(line))]
+    ends = [BOUND_END.search(line, start) for start in starts]
+    return [
+        line[start : end.start() if end else len(line)]
+        for start, end in zip(starts, ends, strict=True)
+    ]
+
+
 def names_no_removal(line: str) -> bool:
-    """True when the line removes something but names no element outside its kept part."""
-    words = plain_words(KEPT_PART.sub(" ", line)).split()
+    """True when the line removes something but no text bound to a removed count or a `Removed:` label holds a word of three letters or more."""
+    words = plain_words(" ".join(bound_texts(line))).split()
     return any(removed_counts(line)) and not [
         word for word in words if len(word) > 2 and word not in COUNT_WORDS
     ]
