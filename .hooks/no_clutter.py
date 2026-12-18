@@ -20,19 +20,6 @@ def nothing_removed(line: str) -> bool:
     return bool(counts) and not any(counts)
 
 
-FRAME_WORDS = (
-    "menu",
-    "header",
-    "nav",
-    "navigation",
-    "navbar",
-    "footer",
-    "sidebar",
-    "top bar",
-    "bottom bar",
-    "site links",
-    "theme",
-)
 KEPT_PART = re.compile(r"(?i)\bkept\b.*?(?=\d|\bremoved\b|$)")
 COUNT_WORDS = frozenset(("kept", "removed"))
 
@@ -40,17 +27,6 @@ COUNT_WORDS = frozenset(("kept", "removed"))
 def plain_words(text: str) -> str:
     """The lowercase letter words of the text, one space apart."""
     return " ".join("".join(c if c.isalpha() else " " for c in text.lower()).split())
-
-
-def frame_words(text: str) -> list[str]:
-    """The shared frame words that the text names, in `FRAME_WORDS` order."""
-    words = f" {plain_words(text)} "
-    return [word for word in FRAME_WORDS if f" {word} " in words]
-
-
-def removed_frame_words(line: str) -> list[str]:
-    """The frame words of a line with a removed count above 0, outside its kept part (from the word `kept` to the next number or the word `removed`)."""
-    return frame_words(KEPT_PART.sub(" ", line)) if any(removed_counts(line)) else []
 
 
 def names_no_removal(line: str) -> bool:
