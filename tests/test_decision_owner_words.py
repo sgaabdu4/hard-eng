@@ -6,7 +6,7 @@ import agent_hooks
 import pytest
 from conftest import commit
 from gate_config import JsonObject
-from test_turn_text import claude_log, codex_item, said
+from test_turn_text import RELAYED, RELAYED_IDS, claude_log, codex_item, said
 
 ASKED = "May the reset page drop the footer?"
 MENU = "Keep the site menu?"
@@ -275,3 +275,19 @@ def test_a_chat_question_that_names_a_file_passes_stop(
     entries = chat(client, ("agent", f"I read it. {question}"), ("person", "yes"))
     line = f'asked "{question}", the owner said "yes" 2026-12-17'
     assert MADE_UP not in stop_reason(repository, entries, FOOTER + line)
+
+
+@pytest.mark.parametrize("lead", RELAYED, ids=RELAYED_IDS)
+def test_owner_words_in_a_relayed_message_block_stop(
+    repository: Path, lead: str
+) -> None:
+    entries = [said(f"{lead}yes, drop the footer on the reset page")]
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + YES_FOOTER)
+
+
+@pytest.mark.parametrize("lead", RELAYED, ids=RELAYED_IDS)
+def test_a_relayed_yes_to_one_question_in_chat_blocks_stop(
+    repository: Path, lead: str
+) -> None:
+    entries = [agent(f"I checked the page. {ASKED}"), said(f"{lead}yes")]
+    assert MADE_UP in stop_reason(repository, entries, FOOTER + CHAT_YES)
