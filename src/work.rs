@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -192,12 +193,7 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
             .unwrap_or("")
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
-        let wanted: Option<Vec<String>> = bunfig::preloads(&text).and_then(|named| {
-            named
-                .iter()
-                .map(|value| understood(value).then(|| normalized(dir, value)).flatten())
-                .collect()
-        });
+        let wanted = bunfig::preloads(&text).and_then(|named| preload_files(root, dir, &named));
         match wanted {
             Some(wanted) => {
                 for name in wanted {
@@ -213,6 +209,87 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
         }
     }
     Ok(causes)
+}
+
+const SOURCE_ENDINGS: [&str; 9] = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "json"];
+
+enum Resolved {
+    Missing,
+    Broken,
+    Found(PathBuf),
+}
+
+fn resolve(path: &Path) -> Resolved {
+    let mut prefix = PathBuf::new();
+    for part in path.components() {
+        prefix.push(part);
+        match fs::symlink_metadata(&prefix) {
+            Ok(found) => {
+                if found.file_type().is_symlink() && fs::canonicalize(&prefix).is_err() {
+                    return Resolved::Broken;
+                }
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                return Resolved::Missing;
+            }
+            Err(_) => return Resolved::Broken,
+        }
+    }
+    fs::canonicalize(path).map_or(Resolved::Broken, Resolved::Found)
+}
+
+fn preload_candidates(root: &Path, dir: &str, value: &str) -> Vec<PathBuf> {
+    let mut bases = vec![root.join(dir).join(value)];
+    if !value.starts_with('.') {
+        let mut here = PathBuf::from(dir);
+        loop {
+            bases.push(root.join(&here).join("node_modules").join(value));
+            if !here.pop() {
+                break;
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for base in bases {
+        for ending in SOURCE_ENDINGS {
+            let mut named = base.clone().into_os_string();
+            named.push(format!(".{ending}"));
+            all.push(PathBuf::from(named));
+            all.push(base.join(format!("index.{ending}")));
+        }
+        all.push(base);
+    }
+    all
+}
+
+fn preload_files(root: &Path, dir: &str, values: &[String]) -> Option<Vec<String>> {
+    let real_root = root.canonicalize().ok()?;
+    let mut names = BTreeSet::new();
+    for value in values {
+        if !understood(value) {
+            return None;
+        }
+        names.insert(normalized(dir, value)?);
+        for candidate in preload_candidates(root, dir, value) {
+            match resolve(&candidate) {
+                Resolved::Missing => {}
+                Resolved::Broken => return None,
+                Resolved::Found(real) => {
+                    if let Ok(inside) = real.strip_prefix(&real_root) {
+                        let parts: Option<Vec<&str>> =
+                            inside.iter().map(|part| part.to_str()).collect();
+                        let name = parts?.join("/");
+                        if !name.is_empty() {
+                            names.insert(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(names.into_iter().collect())
 }
 
 fn understood(value: &str) -> bool {

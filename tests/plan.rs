@@ -1053,6 +1053,66 @@ fn a_file_that_a_preload_setting_names_widens_the_pick_to_every_package()
 }
 
 #[test]
+fn a_preload_that_goes_through_a_symbolic_link_widens_when_the_target_changes()
+-> Result<(), Box<dyn Error>> {
+    for (case, value) in [
+        ("tracked", "./setup.ts"),
+        ("installed", "@fixture/shared/setup.ts"),
+    ] {
+        let mut repo = repo(&format!("setup-preload-link-{case}"), false)?;
+        fs::write(repo.root.join("packages/shared/setup.ts"), "export {};\n")?;
+        git(&repo.root, &["add", "packages/shared/setup.ts"])?;
+        if case == "tracked" {
+            std::os::unix::fs::symlink("packages/shared/setup.ts", repo.root.join("setup.ts"))?;
+            git(&repo.root, &["add", "setup.ts"])?;
+        } else {
+            fs::create_dir_all(repo.root.join("node_modules/@fixture"))?;
+            std::os::unix::fs::symlink(
+                "../../packages/shared",
+                repo.root.join("node_modules/@fixture/shared"),
+            )?;
+        }
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(
+            &mut repo,
+            &[(
+                "bunfig.toml",
+                &format!("{bunfig}\n[test]\npreload = [\"{value}\"]\n"),
+            )],
+        )?;
+        repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "{case}: {value}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preload_that_ends_in_a_link_that_cannot_be_followed_widens_the_pick()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("setup-preload-broken-link", false)?;
+    std::os::unix::fs::symlink("nowhere.ts", repo.root.join("setup.ts"))?;
+    git(&repo.root, &["add", "setup.ts"])?;
+    let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+    commit_base(
+        &mut repo,
+        &[(
+            "bunfig.toml",
+            &format!("{bunfig}\n[test]\npreload = [\"./setup.ts\"]\n"),
+        )],
+    )?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
 fn a_bunfig_that_does_not_parse_or_holds_a_preload_of_an_unknown_form_widens_the_pick()
 -> Result<(), Box<dyn Error>> {
     let forms = [
