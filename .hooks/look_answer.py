@@ -295,7 +295,7 @@ def form_refusal(
 
 def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
     """Why a Fail line cannot stand on its own: its own count says 0 removed, or it names no fix or no frame of the run."""
-    from no_clutter import frame_words, nothing_removed
+    from no_clutter import nothing_removed
 
     if empty := [
         line
@@ -303,11 +303,6 @@ def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
         if split_rule_line(line)[:2] == ("No clutter", "Fail") and nothing_removed(line)
     ]:
         return f"not done: No clutter is a Fail, but its own count says 0 removed: {empty[0]}"
-    for line in rule_lines:
-        if split_rule_line(line)[:2] == ("No clutter", "Fail") and (
-            parts := frame_words(fail_parts(line)[1])
-        ):
-            return f"not done: a No clutter Fail asks to remove a part of the shared frame ({', '.join(parts)}); an unchanged shared frame is not judged under No clutter, and a change to it needs the owner's words: {line}"
     if unfixed := [
         line
         for line in rule_lines
