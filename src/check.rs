@@ -3,11 +3,13 @@ use crate::graph::Pick;
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::tsc;
+use crate::verify::owns;
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, os, unique,
     write_record,
 };
 pub use crate::work::{CheckError, Options, Summary};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,6 +58,7 @@ struct Context<'a> {
     changes: Vec<Change>,
     lintable: Vec<String>,
     pick: Pick,
+    head_packages: BTreeSet<String>,
 }
 
 struct Exec {
@@ -69,6 +72,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base,
         changes,
         pick,
+        head_packages,
         ..
     } = work::load(&options.root, &options.base)?;
     if changes.is_empty() {
@@ -93,6 +97,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         changes,
         lintable,
         pick,
+        head_packages,
     };
 
     let mut lines = Vec::new();
@@ -452,7 +457,11 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         )?;
         let sources: Vec<String> = git::tree_files(&context.root, package)?
             .into_iter()
-            .filter(|file| tsc::is_source(file) && !has_modules_folder(file))
+            .filter(|file| {
+                tsc::is_source(file)
+                    && !has_modules_folder(file)
+                    && owns(&context.head_packages, package, file)
+            })
             .collect();
         let listed = String::from_utf8_lossy(&listing.stdout).into_owned();
         let missing = tsc::left_out(&context.root, &listed, &sources);

@@ -459,6 +459,61 @@ fn a_picked_package_that_lost_its_last_test_file_is_a_finding_of_the_test_job_na
     Ok(())
 }
 
+fn put(root: &Path, relative: &str, body: &str) -> Result<(), Box<dyn Error>> {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, body)?;
+    Ok(())
+}
+
+#[test]
+fn the_test_files_of_a_nested_package_are_not_the_test_files_of_its_parent()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-nested-owner")?;
+    let editor = "packages/app-one/plugins/editor";
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/*\", \"packages/*/plugins/*\"")
+    })?;
+    put(
+        &repo.root,
+        &format!("{editor}/package.json"),
+        "{\"name\": \"@fixture/editor\", \"version\": \"1.0.0\", \"private\": true}\n",
+    )?;
+    put(
+        &repo.root,
+        &format!("{editor}/src/editor.ts"),
+        "export const editor = () => 1;\n",
+    )?;
+    put(
+        &repo.root,
+        &format!("{editor}/src/editor.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { editor } from \"./editor\";\n\ntest(\"editor\", () => {\n  expect(editor()).toBe(1);\n});\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "a nested package"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+
+    fs::remove_file(repo.root.join("packages/app-one/src/invoice.test.ts"))?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains(
+            "packages/app-one this package had test files at the base and has none now (js-test)"
+        ),
+        "{errors}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_skipped_or_todo_case_in_a_picked_package_is_a_finding_of_the_test_job_with_file_and_name()
 -> Result<(), Box<dyn Error>> {

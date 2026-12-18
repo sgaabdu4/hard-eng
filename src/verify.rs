@@ -1,5 +1,6 @@
 use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
+use crate::graph;
 use crate::jobs;
 use crate::report::{self, Format, Location, Outcome};
 use crate::work::{
@@ -55,17 +56,21 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     for package in loaded.pick.packages() {
         let now: Vec<String> = git::tree_files(&loaded.root, package)?
             .into_iter()
-            .filter(|file| is_counted_test(file))
+            .filter(|file| is_counted_test(file) && owns(&loaded.head_packages, package, file))
             .collect();
         let had = git::files_at(&loaded.root, &loaded.base, package)?
             .iter()
-            .any(|file| is_counted_test(file));
+            .any(|file| is_counted_test(file) && owns(&loaded.base_packages, package, file));
         if now.is_empty() && had {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
     }
     Ok(found)
+}
+
+pub fn owns(packages: &BTreeSet<String>, package: &str, file: &str) -> bool {
+    graph::owner(packages.iter(), file).is_some_and(|owner| owner == package)
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {

@@ -506,6 +506,52 @@ fn a_package_whose_manifest_is_deleted_while_its_source_stays_is_refused_by_name
 }
 
 #[test]
+fn the_source_files_of_a_nested_package_are_not_required_in_its_parents_compiled_set()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("check-nested-sources")?;
+    let editor = "packages/app-one/plugins/editor";
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/*\", \"packages/*/plugins/*\"")
+    })?;
+    for (path, body) in [
+        (
+            format!("{editor}/package.json"),
+            "{\"name\": \"@fixture/editor\", \"version\": \"1.0.0\", \"private\": true}\n",
+        ),
+        (
+            format!("{editor}/tsconfig.json"),
+            "{\"extends\": \"../../../../tsconfig.base.json\", \"include\": [\"src\"]}\n",
+        ),
+        (
+            format!("{editor}/src/editor.ts"),
+            "export const editor = (): number => 1;\n",
+        ),
+    ] {
+        let file = repo.root.join(&path);
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(file, body)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "a nested package"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+
+    repo.append(
+        "packages/app-one/src/invoice.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run("check")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("check-conditional-skip")?;
