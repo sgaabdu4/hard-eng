@@ -174,7 +174,13 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     failing = (
-        "echo '[INFO] Generating build script'\necho '[SEVERE] Error: boom'\nexit 1"
+        "cat <<'OUT'\n  compiling builders/aot\n  18s compiling builders/aot\n"
+        "  0s source_gen:combining_builder on 2 inputs; lib/legacy.dart\n"
+        "E json_serializable (lazy) on lib/legacy.dart:\n"
+        "  Could not generate `fromJson` code for `value`.\n"
+        "  To support the type `Opaque` you can:\n  * Use `JsonConverter`\n"
+        "  0s source_gen:combining_builder on 2 inputs: 1 output, 1 no-op\n"
+        "  Failed to build with build_runner/aot in 19s; wrote 3 outputs.\nOUT\nexit 1"
     )
     tree, pre_fix, log = _project(
         repository, tmp_path, monkeypatch, differ=True, dart=failing
@@ -195,7 +201,8 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     problems = regression_red._run_group(repository, pre_fix, items, 60.0)
     assert problems == [
         f"`app/test/{n}_test.dart::{n}` could not start on the pre-fix tree at "
-        f"`{pre_fix[:12]}`: build_runner failed (exit 1): [SEVERE] Error: boom"
+        f"`{pre_fix[:12]}`: build_runner failed (exit 1): E json_serializable "
+        "(lazy) on lib/legacy.dart: Could not generate `fromJson` code for `value`."
         for n in ("a", "b")
     ]
     assert ran == []
@@ -210,6 +217,20 @@ def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     write(repository, "app/.dart_tool/package_config.json", '{"packages": []}\n')
     assert regression_red.prepare_deps(repository, stopped, GROUP, GATE, 60.0) == (
         "`app/.dart_tool/package_config.json` has no build_runner"
+    )
+    write(
+        tmp_path,
+        "bin/flutter",
+        "#!/bin/sh\ncat <<'OUT'\nBecause l10n.yaml exists, the options defined "
+        "there will be used instead.\nTo use the command line arguments, delete the "
+        "l10n.yaml file in the Flutter project.\n\n\nThe arb file "
+        "/t/app/lib/l10n/app_en.arb has the following formatting issue: \n"
+        "FormatException: Control character in string (at line 3, character 25)\n"
+        '  "total": "Total {count\n                        ^\n\nOUT\nexit 1\n',
+    )
+    assert regression_red.prepare_deps(repository, stopped, GROUP, GATE, 60.0) == (
+        "flutter gen-l10n failed (exit 1): FormatException: Control character in "
+        "string (at line 3, character 25)"
     )
 
 
