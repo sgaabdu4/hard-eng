@@ -156,3 +156,13 @@ def test_words_before_the_counts_do_not_name_a_removal_on_a_page(
     path.write_text(rules_plan(visual_plan, No_clutter=verdict))
     with pytest.raises(ValueError, match="No clutter names no removed element"):
         validate_plan(path)
+
+
+def test_a_bare_removed_count_on_a_backticked_route_is_refused(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    page = visual_plan.replace("Existing — /account,", "Existing — `/settings`,")
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(page, No_clutter="Pass — 3 kept, 1 removed"))
+    with pytest.raises(ValueError, match="No clutter names no removed element"):
+        validate_plan(path)
