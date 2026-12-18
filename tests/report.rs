@@ -584,6 +584,35 @@ fn tsc_statistics_that_are_not_numbers_are_invalid_even_with_exit_zero()
 }
 
 #[test]
+fn tsc_files_and_total_time_must_come_once_each_in_order_in_every_block()
+-> Result<(), Box<dyn Error>> {
+    for (case, text) in [
+        ("reversed", "Total time: 0.031s\nErrors: 1\nFiles: 228\n"),
+        (
+            "duplicate-files",
+            "Files: 228\nFiles: 229\nTotal time: 0.031s\nTotal time: 0.032s\n",
+        ),
+        (
+            "total-twice-first",
+            "Total time: 0.031s\nTotal time: 0.032s\nFiles: 228\nFiles: 229\n",
+        ),
+        (
+            "second-block-reversed",
+            "Files: 228\nTotal time: 0.031s\nTotal time: 0.032s\nFiles: 229\n",
+        ),
+    ] {
+        invalid_with_exit_zero(&format!("tsc-order-{case}"), &Format::Tsc, Some(text))?;
+    }
+    let two_blocks =
+        "Files: 228\nErrors: 0\nTotal time: 0.031s\nFiles: 12\nLines: 40\nTotal time: 0.5s\n";
+    assert_eq!(
+        outcome("tsc-two-blocks", &Format::Tsc, Some(0), Some(two_blocks))?,
+        Outcome::Pass
+    );
+    Ok(())
+}
+
+#[test]
 fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error>> {
     let text = format!("{TSC_ERRORS}{TSC_STATS}");
     assert_eq!(

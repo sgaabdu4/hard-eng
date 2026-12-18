@@ -473,7 +473,8 @@ fn parse_tsc(text: &str) -> Result<Parsed, String> {
         locations: Vec::new(),
     };
     let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let (mut starts, mut ends) = (0, 0);
+    let mut blocks = 0;
+    let mut in_block = false;
     let mut in_diagnostic = false;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         if line.starts_with(char::is_whitespace) {
@@ -481,6 +482,11 @@ fn parse_tsc(text: &str) -> Result<Parsed, String> {
                 return Err(format!("a detail line has no diagnostic: {line}"));
             }
         } else if let Some((is_error, location)) = tsc_diagnostic(line)? {
+            if in_block {
+                return Err(format!(
+                    "a diagnostic sits inside a statistics block: {line}"
+                ));
+            }
             in_diagnostic = true;
             if is_error && seen.insert(line) {
                 parsed.count += 1;
@@ -491,16 +497,22 @@ fn parse_tsc(text: &str) -> Result<Parsed, String> {
                 return Err(format!("a statistic is not a number: {line}"));
             }
             in_diagnostic = false;
-            match key {
-                "Files" => starts += 1,
-                "Total time" => ends += 1,
+            match (key, in_block) {
+                ("Files", false) => in_block = true,
+                ("Total time", true) => {
+                    in_block = false;
+                    blocks += 1;
+                }
+                ("Files" | "Total time", _) => {
+                    return Err(format!("a statistic is repeated or out of order: {line}"));
+                }
                 _ => {}
             }
         } else {
             return Err(format!("unknown line in the report: {line}"));
         }
     }
-    if starts == 0 || starts != ends {
+    if blocks == 0 || in_block {
         return Err("the report has no complete statistics block, so the run is not proven".into());
     }
     Ok(parsed)
