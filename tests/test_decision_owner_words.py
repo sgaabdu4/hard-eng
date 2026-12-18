@@ -6,7 +6,7 @@ import agent_hooks
 import pytest
 from conftest import commit
 from gate_config import JsonObject
-from test_turn_text import claude_log, said
+from test_turn_text import claude_log, codex_item, said
 
 ASKED = "May the reset page drop the footer?"
 MENU = "Keep the site menu?"
@@ -142,3 +142,26 @@ def test_a_decision_line_with_the_owners_words_passes_stop(
     repository: Path, entries: list[JsonObject], approval: str
 ) -> None:
     assert MADE_UP not in stop_reason(repository, entries, FOOTER + approval)
+
+
+YES_FOOTER = 'the owner said "yes, drop the footer on the reset page" 2026-12-17'
+
+
+@pytest.mark.parametrize(
+    ("kind", "blocked"), [("UserMessage", False), ("AgentMessage", True)]
+)
+def test_a_codex_session_counts_only_the_words_the_person_typed(
+    repository: Path, kind: str, blocked: bool
+) -> None:
+    said_it = codex_item(kind, "Yes, drop the footer on the reset page.")
+    reason = stop_reason(repository, [said_it], FOOTER + YES_FOOTER)
+    assert (MADE_UP in reason) is blocked
+
+
+def test_an_unread_dialog_answer_tells_the_agent_to_have_the_person_type_it(
+    repository: Path,
+) -> None:
+    approval = f'asked "{ASKED}", the owner said "Yes" 2026-12-17'
+    entries = [codex_item("UserMessage", "Go on.")]
+    reason = stop_reason(repository, entries, FOOTER + approval)
+    assert "ask the person to type the choice" in reason
