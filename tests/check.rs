@@ -295,6 +295,30 @@ fn a_format_fault_is_refused_by_the_format_job() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_color_setting_of_the_caller_does_not_reach_a_tool_report() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-color")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["check", "--base", &repo.base, "--records"])
+        .arg(&repo.records)
+        .current_dir(&repo.root)
+        .env("CI", "true")
+        .env("FORCE_COLOR", "1")
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/shared/src/money.ts format"),
+        "{errors}"
+    );
+    assert!(!errors.contains('\u{1b}'), "{errors}");
+    refused_only(&repo, "js-format")
+}
+
+#[test]
 fn a_lint_fault_is_refused_by_the_lint_job_at_its_line() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-lint")?;
     let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?

@@ -43,6 +43,7 @@ const OXFMT_SETTINGS: &str = r#"{
 "#;
 
 const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
+const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckError(pub String);
@@ -215,14 +216,19 @@ fn pick_packages(root: &Path, base: &str, paths: &[String]) -> Result<Pick, Chec
 
 fn exec(context: &Context<'_>, tool: &str, args: &[OsString]) -> Result<Exec, CheckError> {
     let script = context.root.join("node_modules/.bin").join(tool);
-    let output = Command::new(context.bun)
+    let mut command = Command::new(context.bun);
+    command
         .arg("--no-install")
         .arg(&script)
         .args(args)
         .current_dir(&context.root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+        .env_clear();
+    for name in KEPT_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let output = command
         .env("DO_NOT_TRACK", "1")
         .env("BUN_ENABLE_CRASH_REPORTING", "0")
         .env("NO_COLOR", "1")
