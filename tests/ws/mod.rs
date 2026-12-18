@@ -41,18 +41,14 @@ pub fn text(bytes: &[u8]) -> String {
 }
 
 fn require_tools() -> Result<(), Box<dyn Error>> {
-    let bun = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
-    if !bun.status.success() {
-        return Err(format!("bun is not installed: {SETUP}").into());
-    }
-    for tool in ["oxfmt", "oxlint", "tsc"] {
-        if !Path::new(FIXTURE)
-            .join("node_modules/.bin")
-            .join(tool)
-            .exists()
-        {
-            return Err(format!("{tool} is not installed in the fixture: {SETUP}").into());
+    for tool in ["bun", "oxfmt", "oxlint"] {
+        let found = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
+        if !found.status.success() {
+            return Err(format!("{tool} is not installed: {SETUP}").into());
         }
+    }
+    if !Path::new(FIXTURE).join("node_modules/.bin/tsc").exists() {
+        return Err(format!("tsc is not installed in the fixture: {SETUP}").into());
     }
     Ok(())
 }

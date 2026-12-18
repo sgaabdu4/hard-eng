@@ -6,7 +6,8 @@ use scratch::scratch;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
@@ -49,6 +50,57 @@ fn expected() -> Result<Expected, Box<dyn Error>> {
     Ok(serde_json::from_str(&fs::read_to_string(
         Path::new(FIXTURE).join("expected.json"),
     )?)?)
+}
+
+fn data_with(name: &str, tool: &str, script: Option<&str>) -> Result<PathBuf, Box<dyn Error>> {
+    let real = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
+    let real = PathBuf::from(text(&real.stdout).trim());
+    let version_dir = real.parent().ok_or("no version folder")?;
+    let tool_dir = version_dir.parent().ok_or("no tool folder")?;
+    let tools = tool_dir.parent().ok_or("no tools folder")?;
+    let xdg = scratch(name)?.join("xdg");
+    let kept = xdg.join("hard-eng/tools");
+    fs::create_dir_all(&kept)?;
+    for entry in fs::read_dir(tools)? {
+        let entry = entry?;
+        if Some(entry.file_name().as_os_str()) != tool_dir.file_name() {
+            std::os::unix::fs::symlink(entry.path(), kept.join(entry.file_name()))?;
+        }
+    }
+    if let Some(script) = script {
+        let dir = kept
+            .join(tool)
+            .join(version_dir.file_name().ok_or("no version")?);
+        fs::create_dir_all(&dir)?;
+        let binary = dir.join(real.file_name().ok_or("no binary name")?);
+        fs::write(&binary, script)?;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+        let marker = fs::read_to_string(version_dir.join("archive.sha256"))?;
+        let archive = marker.lines().next().ok_or("empty marker")?;
+        fs::write(
+            dir.join("archive.sha256"),
+            format!("{archive}\n{}\nplanted\n", script.len()),
+        )?;
+    }
+    Ok(xdg)
+}
+
+fn fake_format_tool(marker: &Path) -> String {
+    format!(
+        "import {{ writeFileSync }} from \"node:fs\";\n\
+         writeFileSync({:?}, \"ran\");\n\
+         console.log(\"Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\");\n",
+        marker.to_string_lossy()
+    )
+}
+
+fn fake_lint_tool(marker: &Path) -> String {
+    format!(
+        "import {{ writeFileSync }} from \"node:fs\";\n\
+         writeFileSync({:?}, \"ran\");\n\
+         console.log(JSON.stringify({{ version: \"2.1.0\", runs: [{{ tool: {{ driver: {{ name: \"oxlint\" }} }}, results: [] }}] }}));\n",
+        marker.to_string_lossy()
+    )
 }
 
 const CLEAN_ADDITION: &str =
@@ -304,20 +356,90 @@ fn a_strict_check_that_is_off_is_refused() -> Result<(), Box<dyn Error>> {
 fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-changing")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let wrapper = repo.root.join("node_modules/.bin/oxfmt");
-    fs::remove_file(&wrapper)?;
-    fs::write(
-        &wrapper,
-        "import { appendFileSync } from \"node:fs\";\n\
-         appendFileSync(\"packages/shared/src/clock.ts\", \"\\nexport const late = 1;\\n\");\n\
-         console.log(\"Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\");\n",
+    let data = data_with(
+        "check-changing-data",
+        "oxfmt",
+        Some(
+            "#!/bin/sh\n\
+             printf '\\nexport const late = 1;\\n' >> packages/shared/src/clock.ts\n\
+             printf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n",
+        ),
     )?;
-    let out = repo.run("check")?;
+    let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &data.to_string_lossy())])?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(errors.contains("a file changed during the run"), "{errors}");
     assert!(repo.records.exists());
     assert!(repo.records(&JOBS)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_fixture_names_neither_oxlint_nor_oxfmt() -> Result<(), Box<dyn Error>> {
+    for file in ["package.json", "bun.lock"] {
+        let body = fs::read_to_string(Path::new(FIXTURE).join(file))?;
+        for tool in ["oxlint", "oxfmt"] {
+            assert!(!body.contains(tool), "{file} names {tool}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_copy_of_the_format_and_lint_tools_is_never_started() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-fake-tools")?;
+    let marker = scratch("check-fake-tools-marker")?.join("ran");
+    let bin = repo.root.join("node_modules/.bin");
+    fs::create_dir_all(&bin)?;
+    for (name, body) in [
+        ("oxfmt", fake_format_tool(&marker)),
+        ("oxlint", fake_lint_tool(&marker)),
+    ] {
+        let path = bin.join(name);
+        let _ = fs::remove_file(&path);
+        fs::write(&path, body)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    }
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nvar counter = 1;\nexport { counter };\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/shared/src/list.ts format"),
+        "{errors}"
+    );
+    let lint = format!("packages/shared/src/list.ts:{} eslint(no-var)", before + 2);
+    assert!(errors.contains(&lint), "{errors}");
+    assert!(!marker.exists(), "a project copy of a tool was started");
+    let found = results(&repo)?;
+    assert_eq!(found.get("js-format"), Some(&Outcome::Failure), "{found:?}");
+    assert_eq!(found.get("js-lint"), Some(&Outcome::Failure), "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
+-> Result<(), Box<dyn Error>> {
+    for tool in ["oxfmt", "oxlint"] {
+        let repo = ready(&format!("check-no-{tool}"))?;
+        repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
+        let data = data_with(&format!("check-no-{tool}-data"), tool, None)?;
+        let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &data.to_string_lossy())])?;
+        assert_eq!(out.status.code(), Some(1), "{tool}");
+        let errors = text(&out.stderr);
+        assert!(
+            errors.contains(&format!("{tool} ")) && errors.contains("is not installed"),
+            "{errors}"
+        );
+        assert!(errors.contains("hard-eng tools install"), "{errors}");
+        assert!(!repo.records.exists(), "{tool}: a record was written");
+    }
     Ok(())
 }
 

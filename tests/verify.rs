@@ -391,7 +391,9 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        bun: stub,
+        bun: stub.clone(),
+        oxlint: stub.clone(),
+        oxfmt: stub,
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");

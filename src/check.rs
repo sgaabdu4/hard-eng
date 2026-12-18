@@ -2,6 +2,7 @@ use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
 use crate::work::{
@@ -65,6 +66,10 @@ struct Context<'a> {
     tree: String,
     dir: PathBuf,
     bun: &'a Path,
+    oxlint: &'a Path,
+    oxfmt: &'a Path,
+    oxlint_pin: String,
+    oxfmt_pin: String,
     changes: Vec<Change>,
     lintable: Vec<String>,
     pick: Pick,
@@ -104,6 +109,10 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         tree,
         dir,
         bun: &options.bun,
+        oxlint: &options.oxlint,
+        oxfmt: &options.oxfmt,
+        oxlint_pin: pinned("oxlint")?,
+        oxfmt_pin: pinned("oxfmt")?,
         changes,
         lintable,
         pick,
@@ -160,30 +169,52 @@ impl Context<'_> {
     }
 }
 
+fn pinned(name: &str) -> Result<String, CheckError> {
+    let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
+    let platform = tools::platform()
+        .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
+    tools::pin(&lock, name, platform).map_err(|error| CheckError(error.to_string()))
+}
+
 fn preflight(root: &Path) -> Result<(), CheckError> {
-    for tool in ["oxfmt", "oxlint", "tsc"] {
-        if !root.join("node_modules/.bin").join(tool).exists() {
-            return Err(CheckError(format!(
-                "{tool} is not installed in {}. Next step: {INSTALL_STEPS}.",
-                root.display()
-            )));
-        }
+    if !root.join("node_modules/.bin/tsc").exists() {
+        return Err(CheckError(format!(
+            "tsc is not installed in {}. Next step: {INSTALL_STEPS}.",
+            root.display()
+        )));
     }
     Ok(())
 }
 
 fn exec(context: &Context<'_>, tool: &str, args: &[OsString]) -> Result<Exec, CheckError> {
     let script = context.root.join("node_modules/.bin").join(tool);
-    let output = work::bun_command(context.bun, &context.root)
-        .arg("--no-install")
-        .arg(&script)
-        .args(args)
-        .output()
-        .map_err(|error| {
-            CheckError(format!(
-                "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
-            ))
-        })?;
+    let mut command = work::tool_command(context.bun, &context.root);
+    command.arg("--no-install").arg(&script).args(args);
+    run_command(context, tool, command, "bun")
+}
+
+fn exec_pinned(
+    context: &Context<'_>,
+    tool: &str,
+    program: &Path,
+    args: &[OsString],
+) -> Result<Exec, CheckError> {
+    let mut command = work::tool_command(program, &context.root);
+    command.args(args);
+    run_command(context, tool, command, tool)
+}
+
+fn run_command(
+    context: &Context<'_>,
+    tool: &str,
+    mut command: std::process::Command,
+    starter: &str,
+) -> Result<Exec, CheckError> {
+    let output = command.output().map_err(|error| {
+        CheckError(format!(
+            "{starter} cannot start: {error}. Next step: {INSTALL_STEPS}."
+        ))
+    })?;
     if !output.stderr.is_empty() {
         let name = format!("{tool}-{}.stderr.txt", unique());
         fs::write(context.dir.join(name), &output.stderr).map_err(io)?;
@@ -237,7 +268,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     ]);
     args.push(settings.clone().into_os_string());
     args.extend(file_args(&context.lintable));
-    let run = exec(context, "oxfmt", &args)?;
+    let run = exec_pinned(context, "oxfmt", context.oxfmt, &args)?;
     let evidence = context.dir.join("js-format.txt");
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
@@ -247,10 +278,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
         inputs: identity(
             &context.root,
             NAME,
-            &[
-                OXFMT_SETTINGS.to_owned(),
-                tool_version(&context.root, "oxfmt"),
-            ],
+            &[OXFMT_SETTINGS.to_owned(), context.oxfmt_pin.clone()],
             &context.lintable,
         ),
         evidence,
@@ -273,7 +301,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
     ]);
     args.push(settings.clone().into_os_string());
     args.extend(file_args(&context.lintable));
-    let run = exec(context, "oxlint", &args)?;
+    let run = exec_pinned(context, "oxlint", context.oxlint, &args)?;
     let evidence = context.dir.join("js-lint.sarif");
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
@@ -283,10 +311,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
         inputs: identity(
             &context.root,
             NAME,
-            &[
-                OXLINT_SETTINGS.to_owned(),
-                tool_version(&context.root, "oxlint"),
-            ],
+            &[OXLINT_SETTINGS.to_owned(), context.oxlint_pin.clone()],
             &context.lintable,
         ),
         evidence,

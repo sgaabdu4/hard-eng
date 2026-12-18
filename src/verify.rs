@@ -174,7 +174,7 @@ fn run_tests(
     let coverage = dir.join(COVERAGE);
     remove_stale(fs::remove_file(&junit))?;
     remove_stale(fs::remove_dir_all(&coverage))?;
-    let mut command = work::bun_command(&options.bun, &loaded.root);
+    let mut command = work::tool_command(&options.bun, &loaded.root);
     command
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(flag("--reporter-outfile=", &junit))

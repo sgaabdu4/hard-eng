@@ -43,6 +43,8 @@ pub struct Options {
     pub base: String,
     pub records: PathBuf,
     pub bun: PathBuf,
+    pub oxlint: PathBuf,
+    pub oxfmt: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,8 +341,8 @@ pub fn unique() -> u128 {
         .map_or(0, |elapsed| elapsed.as_nanos())
 }
 
-pub fn bun_command(bun: &Path, root: &Path) -> Command {
-    let mut command = Command::new(bun);
+pub fn tool_command(program: &Path, root: &Path) -> Command {
+    let mut command = Command::new(program);
     command.current_dir(root).env_clear();
     for name in KEPT_ENV {
         if let Some(value) = std::env::var_os(name) {

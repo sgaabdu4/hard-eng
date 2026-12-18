@@ -427,6 +427,15 @@ fn health(dir: &Path, found: &Artifact, archive: &str, full: bool) -> Health {
     Health::Good
 }
 
+pub fn pin(lock: &Lock, name: &str, platform: &str) -> Result<String, ToolsError> {
+    let (tool, found) = artifact(lock, name, platform)?;
+    Ok(format!(
+        "{name} {} {}",
+        tool.version,
+        found.binary_sha256.to_ascii_lowercase()
+    ))
+}
+
 pub fn binary_path(
     lock: &Lock,
     name: &str,

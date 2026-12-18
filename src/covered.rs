@@ -93,7 +93,7 @@ fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u3
 }
 
 fn has_no_code(bun: &Path, root: &Path, file: &str) -> bool {
-    work::bun_command(bun, root)
+    work::tool_command(bun, root)
         .args(["build", "--no-bundle", file])
         .output()
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty())

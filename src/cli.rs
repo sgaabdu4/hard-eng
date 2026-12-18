@@ -171,13 +171,17 @@ fn prepare_job(args: JobArgs) -> Result<work::Options, String> {
     let lock = tools::embedded_lock().map_err(|error| error.to_string())?;
     let data = tools::data_dir_from_env().map_err(|error| error.to_string())?;
     let platform = current_platform().map_err(|error| error.to_string())?;
-    let bun = tools::binary_path(&lock, "bun", platform, &data).map_err(|error| {
-        format!("{error} Then run bun install --frozen-lockfile in the project.")
-    })?;
+    let path = |name: &str| {
+        tools::binary_path(&lock, name, platform, &data).map_err(|error| {
+            format!("{error} Then run bun install --frozen-lockfile in the project.")
+        })
+    };
     Ok(work::Options {
         root: args.root,
         base: args.base,
         records: args.records.unwrap_or_else(|| data.join("records")),
-        bun,
+        bun: path("bun")?,
+        oxlint: path("oxlint")?,
+        oxfmt: path("oxfmt")?,
     })
 }
