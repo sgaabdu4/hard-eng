@@ -471,6 +471,27 @@ fn a_folder_that_cannot_be_read_during_the_package_walk_is_refused_by_name()
 }
 
 #[test]
+fn a_pattern_that_matches_the_workspace_root_never_makes_the_root_a_package()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-root-pattern", false)?;
+    fs::write(repo.root.join("README.md"), "a root file\n")?;
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"**\"")
+    })?;
+    for command in ["jobs", "units"] {
+        let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
+        assert!(out.status.success(), "{command}: {}", text(&out.stderr));
+    }
+    let pairs = listed(&repo)?;
+    assert!(
+        pairs.contains(&("ci".to_owned(), "js-types".to_owned())),
+        "{pairs:?}"
+    );
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

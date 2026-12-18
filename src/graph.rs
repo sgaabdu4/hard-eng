@@ -437,7 +437,7 @@ fn expand(root: &Path, pattern: &str) -> Result<Vec<String>, Failure> {
     }
     Ok(dirs
         .into_iter()
-        .filter(|dir| root.join(dir).join("package.json").is_file())
+        .filter(|dir| !dir.is_empty() && root.join(dir).join("package.json").is_file())
         .collect())
 }
 
