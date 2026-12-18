@@ -33,10 +33,7 @@ def _git_files(checkout: Path, *args: str) -> list[str]:
 def _arb_files(root: Path, folder: PurePosixPath) -> str:
     from dart_boundaries import localization_arb_dir
 
-    try:
-        arb_dir = localization_arb_dir(root / folder) or PurePosixPath()
-    except ImportError:
-        arb_dir = PurePosixPath()
+    arb_dir = localization_arb_dir(root / folder) or PurePosixPath()
     return (folder / arb_dir / "*.arb").as_posix()
 
 
