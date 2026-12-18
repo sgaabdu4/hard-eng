@@ -34,6 +34,10 @@ pub enum Cause {
         side: Side,
         pattern: String,
     },
+    UnreadableFolder {
+        side: Side,
+        path: String,
+    },
     DuplicateName {
         side: Side,
         name: String,
@@ -270,10 +274,13 @@ fn load(root: &Path, side: Side) -> State {
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     for pattern in patterns {
         match expand(root, &pattern) {
-            Some(found) => dirs.extend(found),
-            None => state
+            Ok(found) => dirs.extend(found),
+            Err(Failure::Pattern) => state
                 .problems
                 .push(Cause::UnsupportedWorkspacePattern { side, pattern }),
+            Err(Failure::Folder(path)) => {
+                state.problems.push(Cause::UnreadableFolder { side, path })
+            }
         }
     }
 
@@ -388,7 +395,12 @@ fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
     true
 }
 
-fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
+enum Failure {
+    Pattern,
+    Folder(String),
+}
+
+fn expand(root: &Path, pattern: &str) -> Result<Vec<String>, Failure> {
     let trimmed = pattern.trim_start_matches("./").trim_end_matches('/');
     let segments: Vec<&str> = trimmed.split('/').collect();
     let supported = segments.iter().all(|segment| {
@@ -401,48 +413,58 @@ fn expand(root: &Path, pattern: &str) -> Option<Vec<String>> {
                 || !segment.contains(['*', '?', '[', ']', '{', '}', '(', ')', '!', '|', '\\']))
     });
     if !supported {
-        return None;
+        return Err(Failure::Pattern);
     }
     let mut dirs = BTreeSet::from([String::new()]);
     for segment in segments {
         let mut next = BTreeSet::new();
         for dir in &dirs {
             match segment {
-                "*" => next.extend(subdirs(root, dir)),
-                "**" => descend(root, dir, &mut next),
-                literal => {
-                    if root.join(dir).join(literal).is_dir() {
+                "*" => next.extend(subdirs(root, dir)?),
+                "**" => descend(root, dir, &mut next)?,
+                literal => match fs::symlink_metadata(root.join(dir).join(literal)) {
+                    Ok(found) if found.is_dir() => {
                         next.insert(join(dir, literal));
                     }
-                }
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(Failure::Folder(join(dir, literal)));
+                    }
+                    _ => {}
+                },
             }
         }
         dirs = next;
     }
-    Some(
-        dirs.into_iter()
-            .filter(|dir| root.join(dir).join("package.json").is_file())
-            .collect(),
-    )
+    Ok(dirs
+        .into_iter()
+        .filter(|dir| root.join(dir).join("package.json").is_file())
+        .collect())
 }
 
-fn subdirs(root: &Path, dir: &str) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name != "node_modules" && !name.starts_with('.'))
-        .map(|name| join(dir, &name))
-        .collect()
-}
-
-fn descend(root: &Path, dir: &str, found: &mut BTreeSet<String>) {
-    if found.insert(dir.to_owned()) {
-        for child in subdirs(root, dir) {
-            descend(root, &child, found);
+fn subdirs(root: &Path, dir: &str) -> Result<Vec<String>, Failure> {
+    let failed = || Failure::Folder(dir.to_owned());
+    let mut found = Vec::new();
+    for entry in fs::read_dir(root.join(dir)).map_err(|_| failed())? {
+        let entry = entry.map_err(|_| failed())?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| Failure::Folder(join(dir, &name.to_string_lossy())))?;
+        if entry.file_type().map_err(|_| failed())?.is_dir()
+            && name != "node_modules"
+            && !name.starts_with('.')
+        {
+            found.push(join(dir, &name));
         }
     }
+    Ok(found)
+}
+
+fn descend(root: &Path, dir: &str, found: &mut BTreeSet<String>) -> Result<(), Failure> {
+    if found.insert(dir.to_owned()) {
+        for child in subdirs(root, dir)? {
+            descend(root, &child, found)?;
+        }
+    }
+    Ok(())
 }

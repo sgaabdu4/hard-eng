@@ -441,6 +441,36 @@ fn a_workspace_pattern_with_any_other_glob_form_is_refused_by_name() -> Result<(
 }
 
 #[test]
+fn a_folder_that_cannot_be_read_during_the_package_walk_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = repo("plan-unreadable", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/**\"")
+    })?;
+    let blocked = repo.root.join("packages/blocked");
+    fs::create_dir_all(&blocked)?;
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000))?;
+    let readable = fs::read_dir(&blocked).is_ok();
+    let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base]);
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755))?;
+    assert!(!readable, "the folder is still readable for this user");
+    let out = out?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(out.stdout.is_empty());
+    assert!(
+        text(&out.stderr).contains("packages/blocked"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;

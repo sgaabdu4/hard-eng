@@ -363,6 +363,67 @@ fn a_literal_scope_folder_is_a_supported_pattern_and_an_extended_glob_is_not()
     Ok(())
 }
 
+struct Unreadable(std::path::PathBuf);
+
+impl Unreadable {
+    fn new(path: std::path::PathBuf) -> Result<Unreadable, Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+        let closed = Unreadable(path);
+        assert!(
+            std::fs::read_dir(&closed.0).is_err(),
+            "the folder is still readable, so this test cannot run as this user"
+        );
+        Ok(closed)
+    }
+}
+
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_during_the_walk_widens_the_pick_with_the_folder_named()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture {
+        workspaces: json!(["packages/**"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("unreadable-walk", &fixture, &fixture)?;
+    write(&head, "packages/blocked/inner/package.json", "{}")?;
+    let _closed = Unreadable::new(head.join("packages/blocked"))?;
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(result.is_all(), "{result:?}");
+    assert!(
+        result.causes().contains(&Cause::UnreadableFolder {
+            side: Side::Head,
+            path: "packages/blocked".into()
+        }),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_literal_workspace_folder_that_is_a_symbolic_link_is_not_followed() -> Result<(), Box<dyn Error>>
+{
+    let linked = Fixture {
+        workspaces: json!(["packages/alias"]),
+        ..Fixture::new()
+    };
+    let (base, head) = states("literal-link", &linked, &linked)?;
+    for side in [&base, &head] {
+        std::os::unix::fs::symlink("shared", side.join("packages/alias"))?;
+    }
+    let result = pick(&base, &head, &[], &["packages/alias/a.ts".into()]);
+    assert!(result.is_all(), "{result:?}");
+    assert!(names(&result).is_empty(), "{result:?}");
+    Ok(())
+}
+
 #[test]
 fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture {

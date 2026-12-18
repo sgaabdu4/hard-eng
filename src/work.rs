@@ -74,10 +74,18 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
 
 fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
     for cause in pick.causes() {
-        if let Cause::UnsupportedWorkspacePattern { side, pattern } = cause {
-            return Err(CheckError(format!(
-                "the workspace pattern {pattern} ({side:?}) is not understood, so the packages are not known. Next step: list the package folders in the workspaces field, or use only * and ** segments."
-            )));
+        match cause {
+            Cause::UnsupportedWorkspacePattern { side, pattern } => {
+                return Err(CheckError(format!(
+                    "the workspace pattern {pattern} ({side:?}) is not understood, so the packages are not known. Next step: list the package folders in the workspaces field, or use only literal folders, * and ** segments."
+                )));
+            }
+            Cause::UnreadableFolder { side, path } => {
+                return Err(CheckError(format!(
+                    "the folder {path} ({side:?}) cannot be read, so the packages are not known. Next step: make the folder readable, or list the package folders in the workspaces field."
+                )));
+            }
+            _ => {}
         }
     }
     if pick.is_all() && pick.packages().is_empty() {
