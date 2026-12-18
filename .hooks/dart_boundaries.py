@@ -366,9 +366,20 @@ def localization_file(options: object) -> PurePosixPath | None:
 
 
 def localization_arbs(directory: Path, options: object) -> list[Path]:
-    """The `.arb` files that gen-l10n reads in a package folder: those on disk directly in the `arb-dir` of its l10n.yaml options."""
-    folder = options.get("arb-dir", "lib/l10n") if isinstance(options, dict) else None
-    return sorted((directory / str(folder or "lib/l10n")).glob("*.arb"))
+    """The `.arb` files that gen-l10n reads in a package folder: those on disk directly in the `arb-dir` of its l10n.yaml options, and its `template-arb-file`."""
+    settings = options if isinstance(options, dict) else {}
+    folder = directory / str(settings.get("arb-dir") or "lib/l10n")
+    arbs = sorted(folder.glob("*.arb"))
+    name = PurePosixPath(str(settings.get("template-arb-file") or "app_en.arb"))
+    template = folder / name
+    if (
+        not name.is_absolute()
+        and ".." not in name.parts
+        and template.is_file()
+        and template not in arbs
+    ):
+        arbs.append(template)
+    return sorted(arbs)
 
 
 def localization_main(directory: Path) -> PurePosixPath | None:
