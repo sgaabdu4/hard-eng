@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import dart_test_report
 import pytest
 import regression_dart_tree
 import regression_red
@@ -251,6 +252,72 @@ def test_a_dart_run_that_cannot_start_names_the_tool_error() -> None:
         "`test/a_test.dart::a` could not start on the pre-fix tree at "
         f"`deadbeef1234` (exit 1): {graph}"
     )
+
+
+REJECTED = "Could not generate `fromJson` code for `value`."
+MISSING_L10N = "'lib/l10n/app_localizations.g.dart': No such file or directory"
+
+
+def _rejected(source: str) -> str:
+    return (
+        "  compiling builders/aot\n  18s compiling builders/aot\n"
+        f"  0s source_gen:combining_builder on 2 inputs; {source}\n"
+        f"E json_serializable (lazy) on {source}:\n"
+        "  Could not generate `fromJson` code for `value`.\n"
+        "  To support the type `Opaque` you can:\n  * Use `JsonConverter`\n"
+        "  0s source_gen:combining_builder on 2 inputs: 1 output, 1 no-op\n"
+        "  Failed to build with build_runner/aot in 19s; wrote 3 outputs.\n"
+    )
+
+
+ARB_ERROR = (
+    "Because l10n.yaml exists, the options defined there will be used instead.\n"
+    "To use the command line arguments, delete the l10n.yaml file in the Flutter "
+    "project.\n\n\nThe arb file /t/error_app/lib/l10n/app_en.arb has the following "
+    "formatting issue: \nFormatException: Control character in string (at line 3, "
+    'character 25)\n  "total": "Total {count\n                        ^\n'
+)
+GRAPH_ERROR = (
+    'Flutter failed to read file at "/t/error_app/.dart_tool/package_graph.json". '
+    "The file or directory could not be found."
+)
+LOAD_ERROR = json.dumps(
+    {
+        "type": "error",
+        "testID": 1,
+        "error": 'Failed to load "/t/error_app/test/a_test.dart":\nlib/a.dart:1:8: '
+        "Error: Error when reading 'lib/l10n/app_localizations.g.dart': "
+        "No such file or directory",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "first"),
+    [
+        (
+            _rejected(source),
+            f"E json_serializable (lazy) on {source}: {REJECTED}",
+        )
+        for source in ("lib/failure.dart", "lib/core/error/legacy.dart")
+    ]
+    + [
+        (
+            ARB_ERROR,
+            "FormatException: Control character in string (at line 3, character 25)",
+        ),
+        (f"{GRAPH_ERROR}\nPathNotFoundException: Cannot open file\n", GRAPH_ERROR),
+        (
+            LOAD_ERROR,
+            f"lib/a.dart:1:8: Error: Error when reading {MISSING_L10N}",
+        ),
+    ],
+    ids=["fail-file", "error-folder", "gen-l10n", "package-graph", "load-event"],
+)
+def test_a_path_that_holds_error_or_fail_does_not_hide_the_error_line(
+    output: str, first: str
+) -> None:
+    assert dart_test_report.start_error(output) == first
 
 
 def test_a_tree_with_copies_that_cannot_start_names_the_copies() -> None:
