@@ -487,19 +487,31 @@ def test_a_pass_with_copied_outputs_does_not_blame_the_test(
     assert len(ran) == 1
 
 
+@pytest.mark.parametrize(
+    ("differ", "outputs"),
+    [(True, ()), (False, ("app/lib/i18n/strings.g.dart",))],
+    ids=["part-differs", "no-same-name-source-only"],
+)
 def test_a_tracked_output_that_build_runner_deletes_is_put_back(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    differ: bool,
+    outputs: tuple[str, ...],
 ) -> None:
     kept = "app/test/kept.gr.dart"
-    tree, _, _ = _project(
+    tree, _, log = _project(
         repository,
         tmp_path,
         monkeypatch,
-        differ=True,
+        differ=differ,
         files={kept: "// kept at the pre-fix commit\n"},
         dart="rm -f test/kept.gr.dart",
+        outputs=outputs,
     )
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert log.is_file()
+    assert sum(line.startswith("dart ") for line in log.read_text().splitlines()) == 1
     assert (tree / kept).read_text() == "// kept at the pre-fix commit\n"
 
 
@@ -631,6 +643,68 @@ def test_an_output_that_the_test_overlay_brings_is_put_back_after_build_runner(
     monkeypatch.setattr(regression_red, "build_run", _run)
     assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == []
     assert seen == ["// kept at the fix\n"]
+
+
+AGGREGATE = ("app/lib/i18n/strings.g.dart", "app/lib/i18n/strings_en.g.dart")
+AGGREGATE_FILTERS = [
+    "--build-filter=lib/i18n/strings.g.dart",
+    "--build-filter=lib/i18n/strings_en.g.dart",
+]
+
+
+def _aggregate_made(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, differ: bool
+) -> tuple[Path, str, Path]:
+    tree, pre_fix, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=differ,
+        dart=MAKES_FILTERED,
+        outputs=AGGREGATE,
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert [rel for rel in AGGREGATE if (tree / rel).is_file()] == list(AGGREGATE)
+    return tree, pre_fix, log
+
+
+def test_an_output_with_no_same_name_source_joins_the_build_runner_call(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, log = _aggregate_made(repository, tmp_path, monkeypatch, differ=True)
+    assert sorted(_filters(log)) == [
+        "--build-filter=lib/cart.freezed.dart",
+        *AGGREGATE_FILTERS,
+    ]
+    assert sum(line.startswith("dart ") for line in log.read_text().splitlines()) == 1
+
+
+def test_an_output_with_no_same_name_source_alone_is_made_and_refused_only_on_a_generator_error(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, pre_fix, log = _aggregate_made(
+        repository, tmp_path, monkeypatch, differ=False
+    )
+    assert sorted(_filters(log)) == AGGREGATE_FILTERS
+    source = "lib/i18n/strings.i18n.json"
+    failed = f"build_runner failed (exit 1): E json_serializable (lazy) on {source}"
+    for body, problem in (
+        ("exit 0", None),
+        (f"cat <<'OUT'\n{_rejected(source)}OUT\nexit 1", f"{failed}: {REJECTED}"),
+    ):
+        git(repository, "worktree", "remove", "--force", str(tree))
+        git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
+        write(tmp_path, "bin/dart", f"#!/bin/sh\n{body}\n")
+        assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) == (
+            problem
+        )
+    git(repository, "worktree", "remove", "--force", str(tree))
+    git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
+    write(repository, "app/.dart_tool/package_config.json", '{"packages": []}\n')
+    write(tmp_path, "bin/dart", f'#!/bin/sh\necho "dart $*" >> {log}\nexit 1\n')
+    log.write_text("")
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert log.read_text() == ""
 
 
 def test_the_dart_tree_counts_its_process_starts(
