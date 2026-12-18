@@ -67,8 +67,12 @@ FOOTER = "Decision: the `/reset` page has no `footer` — "
             [asked(ASKED, ["Yes", "No"]), answered(ASKED, "No")],
             f'asked "{ASKED}", the owner said "Yes" 2026-12-17',
         ),
+        (
+            [asked(ASKED, ["Yes", "No"]), answered(ASKED, "No")],
+            f'asked "{ASKED}", the owner said "drop the footer" 2026-12-17',
+        ),
     ],
-    ids=["made-up-words", "made-up-question", "option-not-chosen"],
+    ids=["made-up-words", "made-up-question", "option-not-chosen", "question-words"],
 )
 def test_a_decision_line_with_made_up_owner_words_blocks_stop(
     repository: Path, entries: list[JsonObject], approval: str
