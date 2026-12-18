@@ -15,6 +15,7 @@ from test_regression_red_dart_tree import (
     L10N,
     L10N_YAML,
     MAKES_FILTERED,
+    PARTS,
     _failing_run,
     _items,
     _pass_with_copies,
@@ -114,14 +115,24 @@ def test_a_fix_that_first_enables_gen_l10n_starts_no_gen_l10n_in_the_tree(
 
 
 def _only_l10n_copied(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    l10n: bool = True,
 ) -> tuple[Path, str]:
     fix: dict[str, str | None] = {
         "app/lib/model.dart": "part 'model.g.dart';\nint m = 2;\n",
         "app/lib/cart.dart": "part 'cart.freezed.dart';\nint tax = 2;\n",
     }
     tree, pre_fix, _ = _project(
-        repository, tmp_path, monkeypatch, differ=False, fix=fix, dart=MAKES_FILTERED
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        fix=fix,
+        dart=MAKES_FILTERED,
+        l10n=l10n,
     )
     return tree, pre_fix
 
@@ -184,15 +195,30 @@ def test_a_missing_template_arb_file_gives_the_gen_l10n_reason() -> None:
     assert dart_test_report.start_error(output) == reason
 
 
-@pytest.mark.parametrize("copied", [False, True], ids=["no-copies", "l10n-copies"])
+LOCALES = tuple(
+    f"app/lib/l10n/app_localizations_{code}.g.dart" for code in ("de", "es", "fr")
+)
+
+
+@pytest.mark.parametrize("case", ["no-copies", "l10n-copies", "asset-only"], ids=str)
 def test_a_dart_test_command_that_cannot_launch_could_not_start(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copied: bool
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    tree, pre_fix = (
-        _only_l10n_copied(repository, tmp_path, monkeypatch)
-        if copied
-        else _project(repository, tmp_path, monkeypatch, differ=False)[:2]
-    )
+    named: dict[str, list[str]] = {"no-copies": [], "l10n-copies": list(L10N)}
+    copied = named.get(case, [*L10N, *LOCALES, *PARTS])
+    if case == "asset-only":
+        tree, pre_fix, _ = _project(
+            repository,
+            tmp_path,
+            monkeypatch,
+            differ=False,
+            fix={"app/assets/logo.txt": "2\n"},
+            outputs=LOCALES,
+        )
+    else:
+        tree, pre_fix = _only_l10n_copied(
+            repository, tmp_path, monkeypatch, l10n=case == "l10n-copies"
+        )
     git(repository, "worktree", "remove", "--force", str(tree))
     missing = tmp_path / "sdk/bin/flutter"
 
@@ -202,16 +228,15 @@ def test_a_dart_test_command_that_cannot_launch_could_not_start(
     monkeypatch.setattr(regression_red, "build_run", _run)
     reason = f"[Errno 2] No such file or directory: '{missing}'"
     target = "`app/test/a_test.dart::a`"
-    stale = (
-        " That tree holds generated files copied from the checkout while its Dart "
-        "sources differ, so they may be stale: " + ", ".join(f"`{rel}`" for rel in L10N)
-        if copied
-        else ""
-    )
     refusal = f"{target} could not start on the pre-fix tree at `{pre_fix[:12]}`: "
-    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
-        refusal + reason + stale
-    ]
+    [problem] = regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0)
+    head, _, names = problem.partition(
+        " That tree holds generated files copied from the checkout: "
+    )
+    assert head == refusal + reason
+    assert sorted(name.strip("`") for name in names.split(", ") if name) == sorted(
+        copied
+    )
 
 
 def test_an_ios_tree_of_a_flutter_app_gets_no_package_graph(
