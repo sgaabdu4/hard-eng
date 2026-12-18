@@ -1,3 +1,4 @@
+pub mod bunfig;
 pub mod check;
 pub mod cli;
 pub mod covered;

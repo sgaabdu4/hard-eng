@@ -46,6 +46,9 @@ pub enum Cause {
     UnknownLink {
         name: String,
     },
+    TestSetup {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +106,21 @@ struct State {
 }
 
 pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pick {
+    pick_with(base, head, links, changed, Vec::new())
+}
+
+pub fn pick_with(
+    base: &Path,
+    head: &Path,
+    links: &[Link],
+    changed: &[String],
+    forced: Vec<Cause>,
+) -> Pick {
     let states = [load(base, Side::Base), load(head, Side::Head)];
     let mut causes: BTreeSet<Cause> = states
         .iter()
         .flat_map(|state| state.problems.iter().cloned())
+        .chain(forced)
         .collect();
     let all: BTreeSet<String> = states
         .iter()

@@ -1,3 +1,4 @@
+use crate::bunfig;
 use crate::git::{self, Change};
 use crate::graph::{self, Cause, Pick};
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
+const BUNFIG: &str = "bunfig.toml";
 const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +61,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let base = git::resolve(&root, base)?;
     let changes = git::changes(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let pick = pick_packages(&root, &base, &paths)?;
+    let forced = test_setup_causes(&root, &paths)?;
+    let pick = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
     Ok(Loaded {
         root,
@@ -107,7 +110,61 @@ impl Drop for TempFolder {
     }
 }
 
-fn pick_packages(root: &Path, base: &str, paths: &[String]) -> Result<Pick, CheckError> {
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn normalized(dir: &str, value: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for part in value.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckError> {
+    let mut causes: Vec<Cause> = paths
+        .iter()
+        .filter(|path| base_name(path) == BUNFIG)
+        .map(|path| Cause::TestSetup { path: path.clone() })
+        .collect();
+    for file in git::tree_files(root, ".")? {
+        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+            continue;
+        }
+        let dir = file
+            .strip_suffix(BUNFIG)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        let text = fs::read_to_string(root.join(&file)).map_err(io)?;
+        match bunfig::preloads(&text) {
+            None => causes.push(Cause::TestSetup { path: file }),
+            Some(named) => {
+                for value in named {
+                    if let Some(path) = normalized(dir, &value)
+                        && paths.contains(&path)
+                    {
+                        causes.push(Cause::TestSetup { path });
+                    }
+                }
+            }
+        }
+    }
+    Ok(causes)
+}
+
+fn pick_packages(
+    root: &Path,
+    base: &str,
+    paths: &[String],
+    forced: Vec<Cause>,
+) -> Result<Pick, CheckError> {
     let folder = TempFolder(std::env::temp_dir().join(format!(
         "hard-eng-base-{}-{}",
         std::process::id(),
@@ -115,7 +172,7 @@ fn pick_packages(root: &Path, base: &str, paths: &[String]) -> Result<Pick, Chec
     )));
     fs::create_dir_all(&folder.0).map_err(io)?;
     git::write_base_manifests(root, base, &folder.0)?;
-    Ok(graph::pick(&folder.0, root, &[], paths))
+    Ok(graph::pick_with(&folder.0, root, &[], paths, forced))
 }
 
 pub fn unique() -> u128 {
