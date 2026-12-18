@@ -258,6 +258,7 @@ def prepare_generated(
     l10n, make, loose = _ignored_outputs(root, tree, own, needs, set(present), copy)
     parts: list[str] = []
     equal: dict[str, bool] = {}
+    unheld = {rel for rel in needs if not (root / rel).exists()}
     for rel, source in needs.items():
         if _copyable(root, tree, rel, _reached(source, uses), equal):
             parts.append(rel)
@@ -268,7 +269,7 @@ def prepare_generated(
         if problem := _generate("flutter gen-l10n", cmd, tree, tree / folder, timeout):
             return problem
     for home, outputs in sorted(make.items()):
-        needed = not loose.issuperset(outputs)
+        needed = not (loose | unheld).issuperset(outputs)
         named = [] if loose.intersection(outputs) else outputs
         if problem := _build(root, tree, home, named, present, timeout, needed):
             return problem
