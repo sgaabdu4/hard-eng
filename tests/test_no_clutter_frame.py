@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import ux_rules_block
+from conftest import SOURCE, ux_rules_block
 from plans import validate_plan
 from test_planning_handoffs import rules_plan
 
@@ -75,6 +75,16 @@ def test_the_count_message_example_passes_on_a_page(
         validate_plan(path)
     example = str(found.value).split("write the line like `- No clutter: ")[1]
     path.write_text(rules_plan(visual_plan, No_clutter=example.split("`")[0]))
+    assert validate_plan(path) == "Complete"
+
+
+def test_the_rule_text_count_example_passes_on_a_page(
+    tmp_path: Path, visual_plan: str
+) -> None:
+    ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()
+    example = ux.split("`2 clicks`; `")[1].split("`)")[0]
+    path = tmp_path / "PLAN.md"
+    path.write_text(rules_plan(visual_plan, No_clutter=f"Pass — {example}"))
     assert validate_plan(path) == "Complete"
 
 
