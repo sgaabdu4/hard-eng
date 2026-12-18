@@ -119,3 +119,22 @@ def test_a_pass_with_only_copied_localization_files_names_them(
             + ", ".join(f"`{rel}`" for rel in L10N)
         )
     ]
+
+
+def test_an_output_that_its_same_name_file_only_exports_gets_a_full_build(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    strings = "app/lib/i18n/strings.g.dart"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        dart=BUILDS_LIKE_BUILD_RUNNER,
+        files={"app/lib/i18n/strings.dart": "export 'strings.g.dart';\n"},
+        outputs=(strings,),
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert (tree / strings).is_file()
+    assert len(_dart_starts(log)) == 1
+    assert "--build-filter" not in _dart_starts(log)[0]
