@@ -1,0 +1,32 @@
+{
+  "change": {
+    "edited": [
+      "packages/shared/src/clock.ts",
+      "packages/shared/src/list.ts",
+      "packages/shared/src/money.ts",
+      "packages/shared/src/text.ts"
+    ]
+  },
+  "packages": [
+    "packages/app-one",
+    "packages/consumer",
+    "packages/shared"
+  ],
+  "jobs": [
+    "js-format",
+    "js-lint",
+    "js-types",
+    "switch-offs-added"
+  ],
+  "tests": [
+    "packages/app-one/src/invoice.test.ts",
+    "packages/consumer/src/summary.test.ts",
+    "packages/shared/src/clock.test.ts",
+    "packages/shared/src/list.test.ts",
+    "packages/shared/src/money.test.ts",
+    "packages/shared/src/text.test.ts"
+  ],
+  "deploy_units": [
+    "app-one"
+  ]
+}

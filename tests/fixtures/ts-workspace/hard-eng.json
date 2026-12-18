@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "deploy_units": [
+    {
+      "name": "app-one",
+      "path": "packages/app-one"
+    },
+    {
+      "name": "app-two",
+      "path": "packages/app-two"
+    }
+  ]
+}
