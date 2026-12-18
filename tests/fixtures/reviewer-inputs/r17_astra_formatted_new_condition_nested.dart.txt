@@ -1,3 +1,0 @@
-Future<void> work(List<int> ids) async {
-  for (var i = 0; await more(await load(i)); i++) {}
-}

@@ -1,4 +1,0 @@
-async function run(items, op, settings) {
-  const width = 1;
-  const execute = ({ settings: { width } }) => mapLimit(items, width, op);
-}

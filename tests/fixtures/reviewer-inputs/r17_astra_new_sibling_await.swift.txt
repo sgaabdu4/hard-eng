@@ -1,5 +1,0 @@
-func work(_ items: [Int]) async {
-  for item in items {
-    tasks.append(Task(priority: .utility) { await save(item) }); await sync(item)
-  }
-}

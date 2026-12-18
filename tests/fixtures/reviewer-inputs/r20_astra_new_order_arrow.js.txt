@@ -1,3 +1,0 @@
-const inOrder = async (items, step, { reason }) => {
-  for (const item of items) { await step(item); }
-};

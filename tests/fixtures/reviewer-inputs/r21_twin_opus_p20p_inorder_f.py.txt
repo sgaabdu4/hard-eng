@@ -1,4 +1,0 @@
-# CASE py_inorder_or_fallback expect=fire
-async def in_order(items, step, *, reason):
-    for item in items:
-        (await step(item)) or (await fallback(item))

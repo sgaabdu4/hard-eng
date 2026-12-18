@@ -1,3 +1,0 @@
-async function work(ids) {
-	for (let i = 0; i < 4; handlers.push(async () => await save(i)), i++) {}
-}

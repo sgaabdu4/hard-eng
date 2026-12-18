@@ -1,4 +1,0 @@
-async def run(items):
-    while True:
-        for item in items:
-            await save(item)

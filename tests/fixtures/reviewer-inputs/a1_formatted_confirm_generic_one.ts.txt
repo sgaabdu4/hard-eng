@@ -1,3 +1,0 @@
-async function run(items, op) {
-	await mapLimit<string>(items, 1, op);
-}

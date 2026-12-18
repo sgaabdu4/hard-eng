@@ -1,3 +1,0 @@
-async function run(items, width, op, options) {
-  await mapLimit(items, op, { ...options }, 1);
-}

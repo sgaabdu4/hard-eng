@@ -1,5 +1,0 @@
-async function inOrderSteps(items, {reason}) { for (const item of items) {
-  await item();
-} }
-
-inOrderSteps([], {reason: "Each update reads the previous write"});

@@ -1,3 +1,0 @@
-async function run(items, op, overrides, fast) {
-	await mapLimit(items, op, { "concurrency": 1 });
-}

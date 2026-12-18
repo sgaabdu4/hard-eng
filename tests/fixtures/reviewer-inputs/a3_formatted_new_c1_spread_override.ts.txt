@@ -1,3 +1,0 @@
-async function run(items, operation, requested, options) {
-	await mapLimit(items, operation, { concurrency: 1, ...options });
-}

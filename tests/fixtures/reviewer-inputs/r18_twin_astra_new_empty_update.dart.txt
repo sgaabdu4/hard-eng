@@ -1,3 +1,0 @@
-Future<void> run(List<int> items) async {
-  for (var i = 0; i < items.length; await save(items[i]), i++) ;
-}

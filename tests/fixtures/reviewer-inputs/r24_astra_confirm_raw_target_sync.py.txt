@@ -1,3 +1,0 @@
-async def fill(items, step):
-    for item in items:
-        (await get_cache())[item] = item

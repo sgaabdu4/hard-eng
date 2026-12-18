@@ -1,3 +1,0 @@
-async function run(items, op) {
-  for (let rows = await op(items); rows.length; rows.pop()) { consume(rows); }
-}
