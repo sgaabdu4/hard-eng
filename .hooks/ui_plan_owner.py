@@ -140,17 +140,25 @@ def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
                 newly = number > 0 and (index == 0 or read_before)
                 if token.startswith("/") and not (newly and token in routes):
                     routes.append(token)
-                text = text.partition(" rendered by ")[2]
+                lead, _, text = text.partition(" rendered by ")
+                if read_before:
+                    described_texts.append((" ".join(lead.split()[1:]), False))
             described_texts.append((text, own))
         read_before = read_before or described
-    for text, own in described_texts:
+    if problem := _unread_problem(described_texts, routes, found[0]):
+        return [], problem
+    return routes, None
+
+
+def _unread_problem(texts: list[tuple[str, bool]], routes: list[str], line: str) -> str:
+    for text, own in texts:
         if unread := _unread_route(text, routes, own):
-            return [], (
-                f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{found[0]}`; "
+            return (
+                f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{line}`; "
                 "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`, "
                 "or start its own part with `; `, as in `/a, rendered by A; /b, rendered by B`"
             )
-    return routes, None
+    return ""
 
 
 def _unread_route(text: str, routes: list[str], own: bool) -> str:
