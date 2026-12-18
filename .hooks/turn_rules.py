@@ -63,6 +63,7 @@ SKIPS = (
     ),
 )
 PARAGRAPH = re.compile(r"\n\s*\n")
+DECISION_START = re.compile(r"(?m)^[ \t]*Decision:")
 QUOTED = re.compile(
     r"^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1[^\n]*$|\"[^\"\n]*\"|“[^”\n]*”"
     r"|`(?![^`\n]*--no-verify)[^`\n]*`|^[ \t]*>[^\n]*$",
@@ -435,7 +436,6 @@ def plan_problems(
     root: Path,
     base: str,
     names: list[str],
-    person: Callable[[], str | None],
     cited: Callable[[str], bytes | None],
     log: Callable[[], bytes | None],
 ) -> list[str]:
@@ -445,35 +445,41 @@ def plan_problems(
 
     skips = PATTERNS["user_skip"]
     added: list[tuple[str, str]] = []
-    decided: list[tuple[str, str]] = []
+    decided: list[tuple[str, str, str]] = []
     for name in names:
         path = root / name
         if not is_plan_path(Path(name)) or not path.is_file():
             continue
         text = path.read_text(errors="replace")
-        if "Decision:" in text:
-            decided.append((name, text))
-        if not skips.search(text):
+        decides = DECISION_START.search(text)
+        skipped = skips.search(text)
+        if not (decides or skipped):
             continue
-        blob = f"{base}:{name}"
         shown = subprocess.run(
-            ["git", "show", blob],
+            ["git", "show", f"{base}:{name}"],
             cwd=root,
             capture_output=True,
             text=True,
             errors="replace",
             check=False,
         )
-        before = set(shown.stdout.splitlines()) if shown.returncode == 0 else set()
+        old = shown.stdout if shown.returncode == 0 else ""
+        if decides:
+            decided.append((name, text, old))
+        if not skipped:
+            continue
+        before = set(old.splitlines())
         added += [
             (name, line.strip())
             for line in text.splitlines()
             if skips.search(line) and line not in before
         ]
-    if not (added or decided) or (words := person()) is None:
+    if not (added or decided) or (data := log()) is None:
         return []
-    problems = decision_problems(root, base, decided, words, log, cited)
     from person_words import person_words
+
+    words = person_words(data)
+    problems = decision_problems(decided, words, data, cited) if decided else []
 
     for name, line in added:
         quotes = [
@@ -522,30 +528,20 @@ def given(
 
 
 def decision_problems(
-    root: Path,
-    base: str,
-    plans: list[tuple[str, str]],
+    plans: list[tuple[str, str, str]],
     words: str,
-    log: Callable[[], bytes | None],
+    data: bytes,
     cited: Callable[[str], bytes | None],
 ) -> list[str]:
-    """Each Decision line of these plans, not among the Decision lines of the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
+    """Each Decision line of these plans (each as its name, its text and its text at the session base), not among the Decision lines of the base text, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
     from decision_lines import normal, owner_quotes, scan_decisions
 
     spoken = f" {normal(words)} "
     pairs: list[tuple[str, str]] | None = None
     logs: dict[str, bytes | None] = {}
     problems: list[str] = []
-    for name, text in plans:
-        shown = subprocess.run(
-            ["git", "show", f"{base}:{name}"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        before = {line for _, line, _ in scan_decisions(shown.stdout)}
+    for name, text, old in plans:
+        before = {line for _, line, _ in scan_decisions(old)}
         for number, line, decision in scan_decisions(text):
             if decision is None or line in before:
                 continue
@@ -555,8 +551,8 @@ def decision_problems(
             if session := cited_session(line):
                 if session not in logs:
                     logs[session] = cited(session)
-                data = logs[session]
-                if data is None:
+                other = logs[session]
+                if other is None:
                     problems.append(
                         f"{name}:{number}: the Decision line `{line[:80]}` cites "
                         f"session {session}, but no transcript of that session was "
@@ -565,11 +561,9 @@ def decision_problems(
                         "coordinator."
                     )
                     continue
-                found = given(answers, questions, *cited_words(data, questions))
+                found = given(answers, questions, *cited_words(other, questions))
             elif questions:
-                pairs = (
-                    cited_words(log() or b"", questions)[1] if pairs is None else pairs
-                )
+                pairs = cited_words(data, questions)[1] if pairs is None else pairs
                 found = given(answers, questions, spoken, pairs)
             else:
                 found = given(answers, questions, spoken, [])
