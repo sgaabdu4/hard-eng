@@ -575,6 +575,42 @@ fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result
     Ok(())
 }
 
+#[test]
+fn an_if_call_on_application_code_is_not_a_switch_off_and_a_conditional_run_form_on_a_test_function_is()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-if-call")?;
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nconst chain = {\n  if(value: boolean): boolean {\n    return value;\n  },\n};\nexport const submit = chain;\nexport const checked = submit.if(true);\nexport const contest = chain;\nexport const other = contest.if(false);\n",
+    )?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr);
+    assert!(!errors.contains("switch-off"), "{errors}");
+    assert_eq!(
+        results(&repo)?.get("switch-offs-added"),
+        Some(&Outcome::Success)
+    );
+
+    let repo = ready("check-if-forms")?;
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/money.test.ts"))?
+        .lines()
+        .count();
+    repo.append(
+        "packages/shared/src/money.test.ts",
+        "\nit.if(false)(\"a\", () => {});\ndescribe.if(false)(\"b\", () => {});\nconst x = test.if(false);\n",
+    )?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr);
+    for offset in [2, 3, 4] {
+        let expected = format!(
+            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            before + offset
+        );
+        assert!(errors.contains(&expected), "{errors}");
+    }
+    Ok(())
+}
+
 const PLANTED: &str = "\n// @ts-ignore\nexport const planted = 1;\n";
 
 fn assert_switch_off_at(errors: &str, file: &str, line: usize) {

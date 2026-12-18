@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SWITCH_OFFS: [&str; 13] = [
+const SWITCH_OFFS: [&str; 12] = [
     "eslint-disable",
     "oxlint-disable",
     "oxfmt-ignore",
@@ -27,8 +27,18 @@ const SWITCH_OFFS: [&str; 13] = [
     ".skip(",
     ".skipIf(",
     ".todoIf(",
-    ".if(",
 ];
+
+const CONDITIONAL_RUNS: [&str; 3] = ["test.if(", "it.if(", "describe.if("];
+
+fn is_switch_off(text: &str) -> bool {
+    SWITCH_OFFS.iter().any(|pattern| text.contains(pattern))
+        || CONDITIONAL_RUNS.iter().any(|form| {
+            text.match_indices(form).any(|(at, _)| {
+                !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+            })
+        })
+}
 
 const OXLINT_SETTINGS: &str = r#"{
   "categories": { "correctness": "error", "suspicious": "error" },
@@ -305,11 +315,7 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
         });
     let findings: Vec<serde_json::Value> = added
         .iter()
-        .filter(|line| {
-            SWITCH_OFFS
-                .iter()
-                .any(|pattern| line.text.contains(pattern))
-        })
+        .filter(|line| is_switch_off(&line.text))
         .map(|line| {
             serde_json::json!({
                 "file": line.path,
