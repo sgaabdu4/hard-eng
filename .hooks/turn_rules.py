@@ -529,7 +529,7 @@ def decision_problems(
     log: Callable[[], bytes | None],
     cited: Callable[[str], bytes | None],
 ) -> list[str]:
-    """Each Decision line of these plans, not in the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
+    """Each Decision line of these plans, not among the Decision lines of the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
     from decision_lines import normal, owner_quotes, scan_decisions
 
     spoken = f" {normal(words)} "
@@ -545,7 +545,7 @@ def decision_problems(
             errors="replace",
             check=False,
         )
-        before = {line.strip() for line in shown.stdout.splitlines()}
+        before = {line for _, line, _ in scan_decisions(shown.stdout)}
         for number, line, decision in scan_decisions(text):
             if decision is None or line in before:
                 continue
