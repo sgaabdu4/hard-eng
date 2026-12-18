@@ -649,26 +649,23 @@ fn two_unreadable_root_manifests_widen_the_pick_with_their_causes_and_never_give
     let result = pick(&base, &head, &[], &changed_shared());
     assert!(result.is_all());
     assert_eq!(
-        result,
-        all(
-            vec![
-                Cause::UnownedFile {
-                    path: "packages/shared/src/a.ts".into()
-                },
-                Cause::UnownedFile {
-                    path: "packages/shared/src/b.ts".into()
-                },
-                Cause::UnreadableManifest {
-                    side: Side::Base,
-                    path: "package.json".into()
-                },
-                Cause::UnreadableManifest {
-                    side: Side::Head,
-                    path: "package.json".into()
-                },
-            ],
-            &[]
-        )
+        result.causes(),
+        [
+            Cause::UnownedFile {
+                path: "packages/shared/src/a.ts".into()
+            },
+            Cause::UnownedFile {
+                path: "packages/shared/src/b.ts".into()
+            },
+            Cause::UnreadableManifest {
+                side: Side::Base,
+                path: "package.json".into()
+            },
+            Cause::UnreadableManifest {
+                side: Side::Head,
+                path: "package.json".into()
+            },
+        ]
     );
     assert_ne!(
         result,

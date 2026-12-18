@@ -496,26 +496,6 @@ fn a_dependency_on_an_absolute_path_or_an_unmapped_path_is_followed_or_widens_in
 -> Result<(), Box<dyn Error>> {
     let mut repo = repo("units-absolute-path", false)?;
     let shared = repo.root.canonicalize()?.join("packages/shared");
-    for (number, form) in ["file:../shared", "link:../shared/", "workspace:../shared"]
-        .into_iter()
-        .enumerate()
-    {
-        let mut other = self::repo(&format!("units-path-form-{number}"), false)?;
-        commit_base(
-            &mut other,
-            &[(
-                "packages/app-two/package.json",
-                &format!(
-                    "{{\"name\": \"@fixture/app-two\", \"dependencies\": {{\"alias\": \"{form}\"}}}}\n"
-                ),
-            )],
-        )?;
-        other.append(
-            "packages/shared/src/money.ts",
-            "\nexport const touched = 1;\n",
-        )?;
-        assert_eq!(reached(&other)?, set(&["app-one", "app-two"]), "{form}");
-    }
     let manifest = |dependency: &str| {
         format!(
             "{{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {{\"alias\": \"{dependency}\"}}}}\n"
@@ -615,34 +595,123 @@ fn replacing_a_symbolic_link_with_a_file_does_not_block_the_plan_commands()
     Ok(())
 }
 
+fn ran_files(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    let Evidence::ToolReport { path } = &record.evidence else {
+        return Err("the evidence is not a tool report".into());
+    };
+    Ok(hard_eng::report::junit_ran_files(Path::new(path))?
+        .into_iter()
+        .collect())
+}
+
+fn commit_all(repo: &mut Repo, message: &str) -> Result<(), Box<dyn Error>> {
+    git(&repo.root, &["add", "."])?;
+    git(&repo.root, &["commit", "-q", "-m", message])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+const EXTRA_TEST: &str = "\ntest(\"one more\", () => {\n  expect(1).toBe(1);\n});\n";
+
 #[test]
-fn a_nested_package_that_the_change_adds_does_not_hide_the_old_owner_of_a_file_in_the_units_command()
+fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package()
 -> Result<(), Box<dyn Error>> {
-    let mut repo = repo("units-nested-owner", false)?;
+    for (number, form) in [
+        "file:../app-two",
+        "link:../app-two/",
+        "workspace:../app-two",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut repo = ready(&format!("verify-path-form-{number}"))?;
+        repo.edit("packages/consumer/package.json", |body| {
+            body.replace(
+                "\"type\": \"module\",",
+                &format!("\"type\": \"module\", \"devDependencies\": {{\"alias\": \"{form}\"}},"),
+            )
+        })?;
+        commit_all(&mut repo, "a path dependency")?;
+        repo.append("packages/app-two/src/counter.test.ts", EXTRA_TEST)?;
+        let out = repo.run("verify")?;
+        assert!(
+            out.status.success(),
+            "{form}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        let ran = ran_files(&repo)?;
+        assert!(
+            ran.contains("packages/consumer/src/summary.test.ts"),
+            "{form}: {ran:?}"
+        );
+        assert!(
+            !ran.contains("packages/shared/src/money.test.ts"),
+            "the pick was widened to every package: {form}: {ran:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_symbolic_link_alias_to_a_package_still_reaches_the_dependent_package_in_the_units_command()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("units-link-alias", false)?;
+    std::os::unix::fs::symlink("shared", repo.root.join("packages/alias"))?;
     commit_base(
         &mut repo,
-        &[
-            (
-                "package.json",
-                "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"packages/*\", \"packages/*/plugins/*\"]}\n",
-            ),
-            (
-                "packages/app-two/package.json",
-                "{\"name\": \"@fixture/app-two\", \"dependencies\": {\"@fixture/app-one\": \"workspace:*\"}}\n",
-            ),
-            ("packages/app-one/plugins/editor/main.ts", "export {};\n"),
-        ],
+        &[(
+            "packages/app-two/package.json",
+            "{\"name\": \"@fixture/app-two\", \"dependencies\": {\"alias\": \"link:../alias\"}}\n",
+        )],
     )?;
-    fs::write(
-        repo.root
-            .join("packages/app-one/plugins/editor/package.json"),
-        "{\"name\": \"@fixture/editor\"}\n",
-    )?;
+    git(&repo.root, &["add", "packages/alias"])?;
+    git(&repo.root, &["commit", "-q", "-m", "an alias"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     repo.append(
-        "packages/app-one/plugins/editor/main.ts",
-        "export const a = 1;\n",
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
     )?;
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
+#[test]
+fn a_nested_package_that_the_change_adds_does_not_hide_the_old_owner_in_verify()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-nested-owner-plan")?;
+    let editor = "packages/app-one/plugins/editor";
+    repo.edit("package.json", |body| {
+        body.replace("\"packages/*\"", "\"packages/*\", \"packages/*/plugins/*\"")
+    })?;
+    fs::create_dir_all(repo.root.join(editor))?;
+    fs::write(
+        repo.root.join(editor).join("editor.test.ts"),
+        "import { expect, test } from \"bun:test\";\n\ntest(\"editor\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    commit_all(&mut repo, "a folder that becomes a package")?;
+    fs::write(
+        repo.root.join(editor).join("package.json"),
+        "{\"name\": \"@fixture/editor\"}\n",
+    )?;
+    repo.append(&format!("{editor}/editor.test.ts"), EXTRA_TEST)?;
+    let out = repo.run("verify")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let ran = ran_files(&repo)?;
+    for file in [
+        "packages/app-one/plugins/editor/editor.test.ts",
+        "packages/app-one/src/invoice.test.ts",
+        "packages/consumer/src/summary.test.ts",
+    ] {
+        assert!(ran.contains(file), "{file}: {ran:?}");
+    }
     Ok(())
 }
 
@@ -662,18 +731,12 @@ fn a_preload_change_makes_verify_run_the_tests_of_every_package() -> Result<(), 
     )?;
     repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
     let out = repo.run("verify")?;
-    let records = repo.records(&["js-test"])?;
-    let record = records.get("js-test").ok_or("no js-test record")?;
-    let Evidence::ToolReport { path } = &record.evidence else {
-        return Err("the evidence is not a tool report".into());
-    };
-    let ran = hard_eng::report::junit_ran_files(Path::new(path))?;
-    assert!(
-        ran.contains("packages/app-two/src/counter.test.ts"),
-        "{ran:?} {}",
-        text(&out.stderr)
-    );
-    assert!(ran.contains("packages/shared/src/money.test.ts"), "{ran:?}");
+    let all: BTreeSet<String> = git(&repo.root, &["ls-files", "--", "*.test.ts"])?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(all.len(), 8, "{all:?}");
+    assert_eq!(ran_files(&repo)?, all, "{}", text(&out.stderr));
     Ok(())
 }
 
