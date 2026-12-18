@@ -358,6 +358,26 @@ def run_capture(root: Path, argv: list[str]) -> int:
     return 1 if found else 0
 
 
+def _absent_or_error(
+    tool: str,
+    root: Path,
+    args: argparse.Namespace,
+    width: int,
+    start: tuple[str, bool],
+    reused: bool,
+    failed: ClickFailed,
+) -> Path:
+    from browser import output_folder, require
+
+    folder = output_folder(root)
+    if not _control_absent(tool, folder, args, start, failed.selector):
+        require(failed.done)
+        raise failed
+    image = folder / f"{args.name}-{width}.png"
+    opening = "" if reused else "fresh"
+    return absent_record(root, image, width, failed.step, opening)
+
+
 def capture_stepped_page(
     tool: str, root: Path, args: argparse.Namespace, width: int
 ) -> Path:
@@ -393,12 +413,7 @@ def capture_stepped_page(
         try:
             take_steps(tool, folder, args.session, taken)
         except ClickFailed as failed:
-            if not _control_absent(tool, folder, args, start, failed.selector):
-                require(failed.done)
-                raise
-            image = folder / f"{args.name}-{width}.png"
-            opening = "" if reused else "fresh"
-            return absent_record(root, image, width, failed.step, opening)
+            return _absent_or_error(tool, root, args, width, start, reused, failed)
         reply = require(
             run_tool(
                 tool, folder, args.session, "eval", "--stdin", text=settle_script()
