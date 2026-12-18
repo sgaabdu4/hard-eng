@@ -220,7 +220,7 @@ def _build(
     timeout: float,
     needed: bool,
 ) -> str | None:
-    """Run build_runner for `outputs` of the package at `home`, and put back each output of the tree that it deletes; a package with no build_runner is refused only when an output is `needed`."""
+    """Run build_runner for `outputs` of the package at `home`, or for the whole package when `outputs` is empty, and put back each output of the tree that it deletes; a package with no build_runner is refused only when an output is `needed`."""
     cmd = _build_runner(root, tree, home, sorted(outputs))
     if isinstance(cmd, str):
         return cmd if needed else None
@@ -262,7 +262,8 @@ def prepare_generated(
             return problem
     for home, outputs in sorted(make.items()):
         needed = not loose.issuperset(outputs)
-        if problem := _build(root, tree, home, outputs, present, timeout, needed):
+        named = [] if loose.intersection(outputs) else outputs
+        if problem := _build(root, tree, home, named, present, timeout, needed):
             return problem
     for rel in parts:
         copy(rel)
