@@ -192,6 +192,11 @@ def refused_in(payload: JsonObject) -> bool:
 
 def person_words(data: bytes) -> str:
     """The folded text of the person's messages."""
+    return folded(" ".join(person_messages(data)))
+
+
+def person_messages(data: bytes) -> list[str]:
+    """The text of each message that the person typed, in order."""
     found: list[str] = []
     end = 0
     while match := PERSON_LINE.search(data, end):
@@ -215,4 +220,4 @@ def person_words(data: bytes) -> str:
             found.append(_codex_text(entry))
         elif entry.get("type") == "attachment":
             found.append(_queued_text(entry))
-    return folded(" ".join(found))
+    return found
