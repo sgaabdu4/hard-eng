@@ -758,7 +758,11 @@ fn script(path: &Path, body: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn jobs_with_path(repo: &Repo, first: &Path) -> Result<std::process::Output, Box<dyn Error>> {
+fn jobs_with_path(
+    repo: &Repo,
+    first: &Path,
+    home: &Path,
+) -> Result<std::process::Output, Box<dyn Error>> {
     let old = std::env::var_os("PATH").ok_or("no PATH")?;
     let mut parts = vec![first.to_owned()];
     parts.extend(std::env::split_paths(&old));
@@ -766,18 +770,12 @@ fn jobs_with_path(repo: &Repo, first: &Path) -> Result<std::process::Output, Box
         .args(["jobs", "--base", &repo.base])
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)
+        .env("HOME", home)
         .output()?)
 }
 
-#[test]
-fn a_checkout_with_another_owner_is_trusted_for_the_folder_that_was_asked_for()
--> Result<(), Box<dyn Error>> {
-    let repo = repo("plan-owner", false)?;
-    repo.append(
-        "packages/shared/src/money.ts",
-        "\nexport const touched = 1;\n",
-    )?;
-    let tools = scratch::scratch("plan-owner-bin")?;
+fn owner_wrapper(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let tools = scratch::scratch(name)?;
     script(
         &tools.join("git"),
         &format!(
@@ -785,13 +783,75 @@ fn a_checkout_with_another_owner_is_trusted_for_the_folder_that_was_asked_for()
             real_git()?.display()
         ),
     )?;
-    let out = jobs_with_path(&repo, &tools)?;
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(
-        text(&out.stdout).contains("js-types"),
-        "{}",
-        text(&out.stdout)
-    );
+    Ok(tools)
+}
+
+#[test]
+fn a_checkout_with_another_owner_is_refused_unless_the_users_own_settings_trust_the_folder()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-owner", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = owner_wrapper("plan-owner-bin")?;
+    let root = repo.root.canonicalize()?;
+
+    let bare = scratch::scratch("plan-owner-home-none")?;
+    let out = jobs_with_path(&repo, &tools, &bare)?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("dubious ownership"), "{errors}");
+    assert!(errors.contains("safe.directory"), "{errors}");
+
+    for (case, value, trusted) in [
+        ("exact", root.display().to_string(), true),
+        ("star", "*".to_owned(), true),
+        ("other", "/somewhere/else".to_owned(), false),
+        (
+            "parent",
+            root.parent()
+                .map_or(String::new(), |p| p.display().to_string()),
+            false,
+        ),
+        ("slash-star", format!("{}/*", root.display()), false),
+        ("empty", String::new(), false),
+    ] {
+        let home = scratch::scratch(&format!("plan-owner-home-{case}"))?;
+        fs::write(
+            home.join(".gitconfig"),
+            format!("[safe]\n\tdirectory = {value}\n"),
+        )?;
+        let out = jobs_with_path(&repo, &tools, &home)?;
+        assert_eq!(
+            out.status.success(),
+            trusted,
+            "{case}: {}",
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_hook_never_runs_during_a_check() -> Result<(), Box<dyn Error>> {
+    let marker = scratch::scratch("plan-hook-marker")?.join("ran");
+    let repo = ready("plan-hook")?;
+    for name in ["post-index-change", "pre-commit", "post-checkout"] {
+        script(
+            &repo.root.join(".git/hooks").join(name),
+            &format!("#!/bin/sh\ntouch {}\n", marker.display()),
+        )?;
+    }
+    repo.append(
+        "packages/shared/src/money.test.ts",
+        "\ntest(\"one more\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    for command in ["check", "verify"] {
+        let out = repo.run(command)?;
+        assert!(out.status.code().is_some(), "{command}");
+        assert!(!marker.exists(), "a project hook ran during {command}");
+    }
     Ok(())
 }
 
@@ -813,7 +873,8 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
             real_git()?.display()
         ),
     )?;
-    let out = jobs_with_path(&repo, &planted)?;
+    let home = scratch::scratch("plan-planted-git-home")?;
+    let out = jobs_with_path(&repo, &planted, &home)?;
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
     assert!(out.stdout.is_empty());
     let errors = text(&out.stderr);
@@ -823,7 +884,7 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
     let linked = repo.root.join("tools");
     fs::create_dir_all(&linked)?;
     std::os::unix::fs::symlink(real_git()?, linked.join("git"))?;
-    let out = jobs_with_path(&repo, &linked)?;
+    let out = jobs_with_path(&repo, &linked, &home)?;
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
     assert!(text(&out.stderr).contains("tools/git"));
     Ok(())

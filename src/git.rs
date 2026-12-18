@@ -85,8 +85,50 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     Ok(found)
 }
 
+static USER_TRUST: OnceLock<Vec<String>> = OnceLock::new();
+
+fn user_safe_directories(program: &Path) -> &'static [String] {
+    USER_TRUST.get_or_init(|| {
+        let mut found = Vec::new();
+        for scope in ["--global", "--system"] {
+            let mut command = Command::new(program);
+            command
+                .args(["config", scope, "--get-all", "-z", "safe.directory"])
+                .current_dir("/")
+                .env_clear();
+            for name in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+            if let Ok(output) = command.output()
+                && output.status.success()
+            {
+                found.extend(split_nul_all(&output.stdout));
+            }
+        }
+        found
+    })
+}
+
+fn split_nul_all(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|byte| *byte == 0)
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
+}
+
+fn user_trusts(program: &Path, folder: &Path) -> bool {
+    let wanted = folder.display().to_string();
+    user_safe_directories(program)
+        .iter()
+        .any(|value| value == "*" || *value == wanted)
+}
+
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
-    let mut command = Command::new(trusted_git(root)?);
+    let program = trusted_git(root)?;
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let mut command = Command::new(&program);
     command
         .current_dir(root)
         .env_clear()
@@ -103,14 +145,13 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             "-c",
             "core.fsmonitor=false",
         ])
-        .arg("-c")
-        .arg(format!(
-            "safe.directory={}",
-            root.canonicalize()
-                .unwrap_or_else(|_| root.to_owned())
-                .display()
-        ))
-        .args(args);
+        .args(["-c", "core.hooksPath=/dev/null"]);
+    if user_trusts(&program, &canonical) {
+        command
+            .arg("-c")
+            .arg(format!("safe.directory={}", canonical.display()));
+    }
+    command.args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -125,10 +166,19 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     if output.status.success() {
         Ok(output.stdout)
     } else {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        let advice = if reason.contains("dubious ownership") {
+            format!(
+                "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
+                canonical.display()
+            )
+        } else {
+            String::new()
+        };
         Err(GitError(format!(
-            "git {} failed: {}",
+            "git {} failed: {}{advice}",
             args.first().copied().unwrap_or(""),
-            String::from_utf8_lossy(&output.stderr).trim()
+            reason.trim()
         )))
     }
 }
