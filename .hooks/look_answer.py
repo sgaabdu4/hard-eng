@@ -12,7 +12,6 @@ from look_facts import (
     decided_by_code,
     one_part_comparison,
 )
-from no_clutter import frame_words, nothing_removed
 from plans import split_rule_line, usability_lines, usability_rules
 from ui_measure import NO_REACH_CONTROLS
 
@@ -296,6 +295,8 @@ def form_refusal(
 
 def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
     """Why a Fail line cannot stand on its own: its own count says 0 removed, or it names no fix or no frame of the run."""
+    from no_clutter import frame_words, nothing_removed
+
     if empty := [
         line
         for line in rule_lines
