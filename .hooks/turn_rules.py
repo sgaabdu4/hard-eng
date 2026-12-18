@@ -437,7 +437,7 @@ def plan_problems(
     names: list[str],
     person: Callable[[], str | None],
     cited: Callable[[str], bytes | None],
-    asked: Callable[[], list[tuple[str, str]] | None],
+    log: Callable[[], bytes | None],
 ) -> list[str]:
     """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`)."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
@@ -472,7 +472,7 @@ def plan_problems(
         ]
     if not (added or decided) or (words := person()) is None:
         return []
-    problems = decision_problems(root, base, decided, words, asked, cited)
+    problems = decision_problems(root, base, decided, words, log, cited)
     from person_words import person_words
 
     for name, line in added:
@@ -526,7 +526,7 @@ def decision_problems(
     base: str,
     plans: list[tuple[str, str]],
     words: str,
-    asked: Callable[[], list[tuple[str, str]] | None],
+    log: Callable[[], bytes | None],
     cited: Callable[[str], bytes | None],
 ) -> list[str]:
     """Each Decision line of these plans, not in the plan at `base`, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
@@ -567,7 +567,9 @@ def decision_problems(
                     continue
                 found = given(answers, questions, *cited_words(data, questions))
             elif questions:
-                pairs = (asked() or []) if pairs is None else pairs
+                pairs = (
+                    cited_words(log() or b"", questions)[1] if pairs is None else pairs
+                )
                 found = given(answers, questions, spoken, pairs)
             else:
                 found = given(answers, questions, spoken, [])
@@ -597,9 +599,11 @@ def decision_problems(
 
 def cited_words(data: bytes, questions: list[str]) -> tuple[str, list[tuple[str, str]]]:
     """The spoken words and the question and answer pairs of a cited session's log, each read only when the line needs it."""
-    from decision_lines import normal
-    from person_words import answer_pairs, person_words
-
     if questions:
+        from question_answers import answer_pairs
+
         return "", answer_pairs(data)
+    from decision_lines import normal
+    from person_words import person_words
+
     return f" {normal(person_words(data))} ", []
