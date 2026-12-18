@@ -65,6 +65,10 @@ pub enum ToolsError {
         tool: String,
         version: String,
     },
+    Damaged {
+        tool: String,
+        version: String,
+    },
 }
 
 impl fmt::Display for ToolsError {
@@ -121,6 +125,10 @@ impl fmt::Display for ToolsError {
             ToolsError::NotInstalled { tool, version } => write!(
                 out,
                 "{tool} {version} is not installed. Run hard-eng tools install."
+            ),
+            ToolsError::Damaged { tool, version } => write!(
+                out,
+                "the installed {tool} {version} does not match its install record. Run hard-eng tools install to repair it."
             ),
         }
     }
@@ -336,12 +344,56 @@ fn version_dir(data: &Path, name: &str, version: &str) -> PathBuf {
     data.join("tools").join(name).join(version)
 }
 
-fn is_installed(dir: &Path, binary: &str, sha256: &str) -> bool {
+enum Health {
+    Missing,
+    Damaged,
+    Good,
+}
+
+fn marker_text(archive: &str, size: u64, binary: &str) -> String {
+    format!("{archive}\n{size}\n{binary}\n")
+}
+
+fn file_sha256(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        hasher.update(&buffer[..read]);
+    }
+}
+
+fn health(dir: &Path, binary: &str, archive: &str, full: bool) -> Health {
     let Ok(name) = file_name(binary) else {
-        return false;
+        return Health::Missing;
     };
-    dir.join(name).is_file()
-        && fs::read_to_string(dir.join(MARKER)).is_ok_and(|text| text.trim() == sha256)
+    let path = dir.join(name);
+    let Ok(text) = fs::read_to_string(dir.join(MARKER)) else {
+        return Health::Missing;
+    };
+    let mut lines = text.lines();
+    let (Some(recorded), Some(size), Some(sum), None) =
+        (lines.next(), lines.next(), lines.next(), lines.next())
+    else {
+        return Health::Damaged;
+    };
+    if recorded != archive {
+        return Health::Missing;
+    }
+    let Ok(metadata) = fs::metadata(&path) else {
+        return Health::Damaged;
+    };
+    if !metadata.is_file() || size.parse::<u64>().ok() != Some(metadata.len()) {
+        return Health::Damaged;
+    }
+    if full && file_sha256(&path).ok().as_deref() != Some(sum) {
+        return Health::Damaged;
+    }
+    Health::Good
 }
 
 pub fn binary_path(
@@ -352,13 +404,21 @@ pub fn binary_path(
 ) -> Result<PathBuf, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
     let dir = version_dir(data, name, &tool.version);
-    if is_installed(&dir, &found.binary, &found.sha256) {
-        Ok(dir.join(file_name(&found.binary)?))
-    } else {
-        Err(ToolsError::NotInstalled {
+    match health(
+        &dir,
+        &found.binary,
+        &found.sha256.to_ascii_lowercase(),
+        false,
+    ) {
+        Health::Good => Ok(dir.join(file_name(&found.binary)?)),
+        Health::Damaged => Err(ToolsError::Damaged {
             tool: name.to_owned(),
             version: tool.version.clone(),
-        })
+        }),
+        Health::Missing => Err(ToolsError::NotInstalled {
+            tool: name.to_owned(),
+            version: tool.version.clone(),
+        }),
     }
 }
 
@@ -376,7 +436,7 @@ pub fn install(
     let binary_name = file_name(&found.binary)?;
     let expected = found.sha256.to_ascii_lowercase();
     let dir = version_dir(data, name, &tool.version);
-    if is_installed(&dir, &found.binary, &expected) {
+    if matches!(health(&dir, &found.binary, &expected, true), Health::Good) {
         return Ok(Installed {
             path: dir.join(binary_name),
             version: tool.version.clone(),
@@ -437,16 +497,31 @@ fn stage(
     let target = staging.join(binary_name);
     let mut file = fs::File::create(&target).map_err(io_error)?;
     let mut limited = entry.take(MAX_BINARY + 1);
-    let copied = io::copy(&mut limited, &mut file).map_err(io_error)?;
-    if copied > MAX_BINARY {
-        return Err(ToolsError::BadArchive(format!(
-            "{member} is larger than {MAX_BINARY} bytes"
-        )));
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let read = limited.read(&mut buffer).map_err(io_error)?;
+        if read == 0 {
+            break;
+        }
+        copied += read as u64;
+        if copied > MAX_BINARY {
+            return Err(ToolsError::BadArchive(format!(
+                "{member} is larger than {MAX_BINARY} bytes"
+            )));
+        }
+        hasher.update(&buffer[..read]);
+        file.write_all(&buffer[..read]).map_err(io_error)?;
     }
     file.flush().map_err(io_error)?;
     drop(file);
     set_executable(&target)?;
-    fs::write(staging.join(MARKER), format!("{sha256}\n")).map_err(io_error)
+    fs::write(
+        staging.join(MARKER),
+        marker_text(sha256, copied, &hex(&hasher.finalize())),
+    )
+    .map_err(io_error)
 }
 
 #[cfg(unix)]

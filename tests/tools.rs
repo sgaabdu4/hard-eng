@@ -426,3 +426,37 @@ fn a_tool_name_or_version_that_could_leave_the_data_folder_is_refused_before_any
     assert!(matches!(parse_lock(text), Err(ToolsError::BadLock(_))));
     Ok(())
 }
+
+#[test]
+fn a_binary_that_no_longer_matches_its_marker_is_refused_and_tools_install_repairs_it()
+-> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-damaged")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let original = fs::read(&done.path)?;
+
+    fs::write(&done.path, &original[..4])?;
+    let refused = binary_path(&case.lock, "tool", PLATFORM, &case.data);
+    assert!(refused.is_err(), "{refused:?}");
+    let message = refused
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    assert!(message.contains("hard-eng tools install"), "{message}");
+    let repaired = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(repaired.fresh);
+    assert_eq!(fs::read(&repaired.path)?, original);
+    assert_eq!(case.fetch.calls.get(), 2);
+    assert_eq!(
+        binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
+        repaired.path
+    );
+
+    let mut same_size = original.clone();
+    same_size[2] ^= 1;
+    fs::write(&repaired.path, &same_size)?;
+    let again = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(again.fresh);
+    assert_eq!(fs::read(&again.path)?, original);
+    assert_eq!(case.fetch.calls.get(), 3);
+    Ok(())
+}
