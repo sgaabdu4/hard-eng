@@ -504,3 +504,61 @@ fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result
     }
     Ok(())
 }
+
+const PLANTED: &str = "\n// @ts-ignore\nexport const planted = 1;\n";
+
+fn assert_switch_off_at(errors: &str, file: &str, line: usize) {
+    let wanted = format!("{file}:{line} switch-off");
+    assert!(errors.contains(&wanted), "{errors}");
+}
+
+#[test]
+fn a_git_setting_of_the_user_does_not_hide_an_added_switch_off() -> Result<(), Box<dyn Error>> {
+    let settings = scratch("check-user-git")?.join("gitconfig");
+    fs::write(&settings, "[diff]\n\tnoprefix = true\n")?;
+    let settings = settings.to_string_lossy().into_owned();
+    let cases: [Vec<(&str, &str)>; 3] = [
+        vec![
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "diff.noprefix"),
+            ("GIT_CONFIG_VALUE_0", "true"),
+        ],
+        vec![
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "diff.mnemonicPrefix"),
+            ("GIT_CONFIG_VALUE_0", "true"),
+        ],
+        vec![("GIT_CONFIG_GLOBAL", settings.as_str())],
+    ];
+    for (number, env) in cases.iter().enumerate() {
+        let repo = ready(&format!("check-user-git-{number}"))?;
+        let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
+            .lines()
+            .count();
+        repo.append("packages/shared/src/list.ts", PLANTED)?;
+        let out = repo.run_with_env("check", env)?;
+        assert_eq!(out.status.code(), Some(1), "case {number}");
+        assert_switch_off_at(
+            &text(&out.stderr),
+            "packages/shared/src/list.ts",
+            before + 2,
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_name_with_a_space_a_tab_and_a_non_ascii_letter_is_checked_by_its_own_name()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("check-odd-name")?;
+    let name = "packages/shared/src/odd name\tna\u{ef}ve.ts";
+    fs::write(repo.root.join(name), "export const odd = 1;\n")?;
+    git(&repo.root, &["add", name])?;
+    git(&repo.root, &["commit", "-q", "-m", "an odd name"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(name, PLANTED)?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    assert_switch_off_at(&text(&out.stderr), name, 3);
+    Ok(())
+}

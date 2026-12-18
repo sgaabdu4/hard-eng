@@ -44,3 +44,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
 
 `hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing.
+
+## Limits
+
+- Git runs with a cleared environment, with the user and system settings switched off, and with fixed diff options. It runs by name through `PATH`: a machine that controls `PATH` controls every program, so trust comes from the CI origin of a record, not from the local machine.

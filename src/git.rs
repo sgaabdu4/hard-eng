@@ -5,6 +5,16 @@ use std::process::Command;
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
+const DIFF_OPTIONS: [&str; 7] = [
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitError(pub String);
 
@@ -20,12 +30,26 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     let mut command = Command::new("git");
     command
         .current_dir(root)
-        .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+        .env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "core.excludesFile=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args);
+    for name in ["PATH", "HOME"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
     if let Some(file) = index {
         command.env("GIT_INDEX_FILE", file);
     }
@@ -71,17 +95,11 @@ pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
     let tracked = git(
         root,
         &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--name-status",
-            "-z",
-            "--no-renames",
-            "--no-ext-diff",
-            "--relative",
-            base,
-            "--",
-        ],
+            &["diff", "--name-status", "-z"],
+            &DIFF_OPTIONS[..],
+            &[base, "--"],
+        ]
+        .concat(),
         None,
     )?;
     let words = split_nul(&tracked);
@@ -160,23 +178,40 @@ pub fn added_lines(
     base: &str,
     changes: &[Change],
 ) -> Result<Vec<AddedLine>, GitError> {
-    let tracked_diff = git(
+    let names = git(
         root,
         &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "-U0",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-renames",
-            "--relative",
-            base,
-            "--",
-        ],
+            &["diff", "--name-only", "-z"],
+            &DIFF_OPTIONS[..],
+            &[base, "--"],
+        ]
+        .concat(),
         None,
     )?;
-    let mut found = parse_added(&String::from_utf8_lossy(&tracked_diff));
+    let patch = git(
+        root,
+        &[&["diff", "-U0"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
+        None,
+    )?;
+    let names = split_nul(&names);
+    let blocks = parse_patch(&String::from_utf8_lossy(&patch));
+    if blocks.len() != names.len() {
+        return Err(GitError(format!(
+            "git printed {} patches for {} changed files, so the added lines cannot be matched to file names",
+            blocks.len(),
+            names.len()
+        )));
+    }
+    let mut found = Vec::new();
+    for (path, lines) in names.into_iter().zip(blocks) {
+        for (line, text) in lines {
+            found.push(AddedLine {
+                path: path.clone(),
+                line,
+                text,
+            });
+        }
+    }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     let wanted: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
     for path in split_nul(&untracked) {
@@ -196,34 +231,31 @@ pub fn added_lines(
     Ok(found)
 }
 
-fn parse_added(diff: &str) -> Vec<AddedLine> {
-    let mut found = Vec::new();
-    let mut path: Option<String> = None;
+fn parse_patch(diff: &str) -> Vec<Vec<(u32, String)>> {
+    let mut blocks: Vec<Vec<(u32, String)>> = Vec::new();
+    let mut in_header = true;
     let mut next_line = 0u32;
     for line in diff.lines() {
-        if let Some(rest) = line.strip_prefix("+++ ") {
-            path = rest.strip_prefix("b/").map(str::to_owned);
-        } else if line.starts_with("--- ") || line.starts_with("diff --git ") {
-            continue;
+        if line.starts_with("diff --git ") {
+            blocks.push(Vec::new());
+            in_header = true;
         } else if let Some(rest) = line.strip_prefix("@@ ") {
+            in_header = false;
             let plus = rest
                 .split(' ')
                 .find(|part| part.starts_with('+'))
                 .unwrap_or("+0");
             let start = plus[1..].split(',').next().unwrap_or("0");
             next_line = start.parse().unwrap_or(0);
-        } else if let Some(text) = line.strip_prefix('+')
-            && let Some(file) = &path
+        } else if !in_header
+            && let Some(text) = line.strip_prefix('+')
+            && let Some(block) = blocks.last_mut()
         {
-            found.push(AddedLine {
-                path: file.clone(),
-                line: next_line,
-                text: text.to_owned(),
-            });
+            block.push((next_line, text.to_owned()));
             next_line += 1;
         }
     }
-    found
+    blocks
 }
 
 pub struct TreeHasher {

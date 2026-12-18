@@ -125,16 +125,25 @@ impl Repo {
     }
 
     pub fn run(&self, command: &str) -> Result<Output, Box<dyn Error>> {
-        hard_eng(
-            &self.root,
-            &[
+        self.run_with_env(command, &[])
+    }
+
+    pub fn run_with_env(
+        &self,
+        command: &str,
+        env: &[(&str, &str)],
+    ) -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+            .args([
                 command,
                 "--base",
                 &self.base,
                 "--records",
                 &self.records.to_string_lossy(),
-            ],
-        )
+            ])
+            .envs(env.iter().copied())
+            .current_dir(&self.root)
+            .output()?)
     }
 
     pub fn records(&self, jobs: &[&str]) -> Result<BTreeMap<String, Record>, Box<dyn Error>> {
