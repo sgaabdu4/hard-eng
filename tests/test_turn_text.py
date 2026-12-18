@@ -337,10 +337,31 @@ def test_a_message_that_the_harness_relays_is_not_the_persons_words(
         "Pull request #12 can waive the real mail run.",
         "Update on pull request #12: fine, waive the mail run.",
         f"{PULL} is green, so waive the mail run.",
+        "Pull request #12 is merged, so T3 Code stopped watching it. Waive the mail run.",
+        (
+            f"{PULL} was merged into main, so T3 Code stopped watching it. "
+            "Now waive the mail run."
+        ),
+        (
+            "Update on pull request #12, which T3 Code is watching for you: "
+            "waive the mail run."
+        ),
+        (
+            "Continue where you left off. Your last turn was cut short, so waive "
+            "the mail run for now."
+        ),
     ],
-    ids=["names-a-pr", "update-words", "with-link"],
+    ids=[
+        "names-a-pr",
+        "update-words",
+        "with-link",
+        "stopped-words",
+        "stopped-then-typed",
+        "watching-words",
+        "cut-short-opening",
+    ],
 )
-def test_a_typed_message_that_starts_like_a_pull_request_notice_counts(
+def test_a_typed_message_that_starts_like_a_harness_notice_counts(
     tmp_path: Path, client: str, text: str
 ) -> None:
     entry = said(text) if client == "claude" else codex_item("UserMessage", text)
