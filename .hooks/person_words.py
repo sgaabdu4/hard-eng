@@ -218,9 +218,9 @@ def person_words(data: bytes) -> str:
 
 
 def asked_answers(data: bytes) -> list[tuple[str, str]]:
-    """Each question of a question dialog (Claude Code's AskUserQuestion) with the folded answer that its result binds to it, which the person chose or typed; an option that the agent offered and the person did not choose is not in the result."""
+    """Each question of a question dialog (a Claude Code tool whose name ends in AskUserQuestion) with the folded answer that its result gives for it: the row's `toolUseResult.answers` entry, else the `"<question>"="<answer>"` pair of the result text. The answer is what the person chose or typed; an option that the person did not choose is not in the result."""
     questions: dict[str, list[str]] = {}
-    results: list[tuple[str, str]] = []
+    results: list[tuple[str, str, dict[str, str]]] = []
     for raw in data.splitlines():
         if b"AskUserQuestion" not in raw and b"tool_result" not in raw:
             continue
@@ -233,9 +233,8 @@ def asked_answers(data: bytes) -> list[tuple[str, str]]:
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict):
                 continue
-            if (
-                block.get("type") == "tool_use"
-                and block.get("name") == "AskUserQuestion"
+            if block.get("type") == "tool_use" and str(block.get("name", "")).endswith(
+                "AskUserQuestion"
             ):
                 given = block.get("input")
                 listed = given.get("questions") if isinstance(given, dict) else None
@@ -255,12 +254,20 @@ def asked_answers(data: bytes) -> list[tuple[str, str]]:
                         if isinstance(part, dict)
                     )
                 )
-                results.append((str(block.get("tool_use_id")), folded(text)))
+                given = entry.get("toolUseResult")
+                answers = given.get("answers") if isinstance(given, dict) else None
+                chosen = {
+                    folded(str(question)): folded(str(answer))
+                    for question, answer in (
+                        answers.items() if isinstance(answers, dict) else []
+                    )
+                }
+                results.append((str(block.get("tool_use_id")), folded(text), chosen))
     return [
         (asked, answer)
-        for tool, text in results
+        for tool, text, chosen in results
         for asked in questions.get(tool, [])
-        if (answer := _bound(text, asked)) is not None
+        if (answer := chosen.get(asked) or _bound(text, asked)) is not None
     ]
 
 
