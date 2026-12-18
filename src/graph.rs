@@ -330,7 +330,9 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
             let named = by_name.get(&dependency.name);
             let unmapped = match path_in_spec(&dependency.spec) {
                 Some(rest) => {
-                    let target = map_path(root, real_root, &dir, rest)
+                    let target = (side == Side::Head || !rest.starts_with('/'))
+                        .then(|| map_path(root, real_root, &dir, rest))
+                        .flatten()
                         .filter(|to| state.packages.contains_key(to));
                     targets.extend(target.iter().cloned());
                     target.is_none()

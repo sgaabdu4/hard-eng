@@ -563,16 +563,8 @@ fn a_path_that_leaves_the_workspace_or_names_no_package_widens_the_pick_with_the
 }
 
 #[test]
-fn an_absolute_path_under_the_workspace_root_and_a_symbolic_link_map_to_their_package()
--> Result<(), Box<dyn Error>> {
+fn a_symbolic_link_maps_to_its_package() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
-    let (base, head) = states("path-absolute", &fixture, &fixture)?;
-    let absolute = format!("file:{}", head.canonicalize()?.join(SHARED).display());
-    rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
-    let result = pick(&base, &head, &[], &changed_shared());
-    assert!(!result.is_all(), "{result:?}");
-    assert!(names(&result).contains(LONER), "{result:?}");
-
     let (base, head) = states("path-symlink", &fixture, &fixture)?;
     for side in [&base, &head] {
         std::os::unix::fs::symlink("shared", side.join("packages/alias"))?;
@@ -581,6 +573,75 @@ fn an_absolute_path_under_the_workspace_root_and_a_symbolic_link_map_to_their_pa
     let result = pick(&base, &head, &[], &changed_shared());
     assert!(!result.is_all(), "{result:?}");
     assert!(names(&result).contains(LONER), "{result:?}");
+    Ok(())
+}
+
+#[test]
+fn an_absolute_path_dependency_widens_the_base_side_and_keeps_its_mapping_at_the_head()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new();
+    let (base, head) = states("path-absolute", &fixture, &fixture)?;
+    let absolute = format!("file:{}", head.canonicalize()?.join(SHARED).display());
+    rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(result.is_all(), "{result:?}");
+    assert!(
+        result
+            .causes()
+            .contains(&Cause::UnknownWorkspaceDependency {
+                side: Side::Base,
+                package: LONER.into(),
+                dependency: "local-lib".into()
+            }),
+        "{result:?}"
+    );
+    assert!(
+        !result.causes().iter().any(|cause| matches!(
+            cause,
+            Cause::UnknownWorkspaceDependency {
+                side: Side::Head,
+                ..
+            }
+        )),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_absolute_path_through_a_link_that_was_retargeted_widens_the_pick()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new();
+    let (base, head) = states("path-retarget", &fixture, &fixture)?;
+    for side in [&base, &head] {
+        write(
+            side,
+            "packages/extra/package.json",
+            "{\"name\": \"@fx/extra\"}",
+        )?;
+        write(side, "packages/redirect/readme.md", "link folder\n")?;
+    }
+    std::os::unix::fs::symlink("../shared", base.join("packages/redirect/current"))?;
+    std::os::unix::fs::symlink("../extra", head.join("packages/redirect/current"))?;
+    let absolute = format!(
+        "file:{}",
+        head.canonicalize()?
+            .join("packages/redirect/current")
+            .display()
+    );
+    rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
+    let result = pick(&base, &head, &[], &changed_shared());
+    assert!(result.is_all(), "{result:?}");
+    assert!(
+        result
+            .causes()
+            .contains(&Cause::UnknownWorkspaceDependency {
+                side: Side::Base,
+                package: LONER.into(),
+                dependency: "local-lib".into()
+            }),
+        "{result:?}"
+    );
     Ok(())
 }
 
