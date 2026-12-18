@@ -606,6 +606,17 @@ def _failed_output(lang: str | None, output: str) -> bool:
     return False
 
 
+def stale_copies(copies: Sequence[str]) -> str:
+    """The sentence that names the generated files a pre-fix tree that could not start got as copies."""
+    if not copies:
+        return ""
+    return (
+        " That tree holds generated files copied from the checkout while its "
+        "Dart sources differ, so they may be stale: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )
+
+
 def judge_outcome(
     lang: str | None,
     returncode: int,
@@ -633,16 +644,10 @@ def judge_outcome(
                 f"`{path}::{name}` passes on the code before the fix at "
                 f"`{short}`; it does not reproduce the bug."
             )
-        stale = (
-            " That tree holds generated files copied from the checkout while its "
-            "Dart sources differ, so they may be stale: "
-            + ", ".join(f"`{copy}`" for copy in copies[:5])
-            if copies
-            else ""
-        )
         return (
             f"`{path}::{name}` could not start on the pre-fix tree at `{short}` "
-            f"(exit {returncode}): {start_error(output) or 'no output'}{stale}"
+            f"(exit {returncode}): {start_error(output) or 'no output'}"
+            f"{stale_copies(copies)}"
         )
     if returncode == 0 and _passed_output(lang, output):
         return (
