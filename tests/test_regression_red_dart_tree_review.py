@@ -15,7 +15,7 @@ from test_regression_red_dart_tree import (
     L10N_YAML,
     MAKES_FILTERED,
     _items,
-    _passing_run,
+    _pass_with_copies,
     _project,
 )
 
@@ -108,17 +108,7 @@ def test_a_pass_with_only_copied_localization_files_names_them(
     tree, pre_fix, _ = _project(
         repository, tmp_path, monkeypatch, differ=False, fix=fix, dart=MAKES_FILTERED
     )
-    git(repository, "worktree", "remove", "--force", str(tree))
-    ran: list[object] = []
-    _passing_run(monkeypatch, tmp_path, ran)
-    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == [
-        (
-            f"`app/test/a_test.dart::a` passes on the pre-fix tree at "
-            f"`{pre_fix[:12]}`, but that tree holds generated files copied from the "
-            "checkout while its Dart sources differ, so they may hold fixed code: "
-            + ", ".join(f"`{rel}`" for rel in L10N)
-        )
-    ]
+    _pass_with_copies(repository, tmp_path, monkeypatch, (tree, pre_fix), list(L10N))
 
 
 def test_an_output_that_its_same_name_file_only_exports_gets_a_full_build(
