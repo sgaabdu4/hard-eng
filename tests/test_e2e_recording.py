@@ -525,14 +525,21 @@ def test_the_rule_for_a_server_only_failure_names_each_step() -> None:
     assert rule.is_file()
     text = " ".join(rule.read_text().split())
     for step in (
-        "Read the failed run's recording first",
-        "a job with no recording gets an upload step before any other change",
+        "A recording is the saved evidence of the failed case",
+        "only when the suite writes it and the job uploads it",
+        "Get the recording first, and check both parts",
+        "First move the steps that read the secret to a job that uploads nothing, then add the upload",
+        "A hand-written GitLab job that reads no secret can keep one",
         "Make one fix, with a test that fails first on the cause that the recording shows",
         "Never guess a second cause without new evidence",
-        "open an issue with the run link and the recording link",
-        "then rerun the job once",
-        "A failure on that rerun blocks",
-        "Add no retry setting, and never rerun without that issue",
+        "open an issue with the run link and the recording link, then rerun the job once",
+        "the one diagnostic rerun for that issue",
+        "If that rerun fails, the merge is blocked",
+        "Add the new run link and recording link to the same issue, and do not rerun again",
+        "If that rerun passes, the work may merge, but the pass does not resolve the defect",
+        "It closes only with a fix whose failing test shows the cause",
+        "a new server-only failure of the same case, on any branch, gets no rerun",
+        "Add no retry setting",
     ):
         assert step in text, step
 
