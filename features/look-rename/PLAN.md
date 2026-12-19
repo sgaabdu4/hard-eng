@@ -1,6 +1,6 @@
 # Look follows an unambiguous rename on the same known route
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -48,6 +48,7 @@ Limits: A judgement item that quotes a new design rule is dropped on an equal re
 Limits: A second run that replaces the rename record at the same head stores no link. The next rename of those bytes gets an open read, as on develop.
 Limits: When an old name returns with equal bytes, its link breaks. A finding under the newer name need not follow it back, as on develop.
 Limits: When two families swap bytes and are renamed again, neither gets an alias. Earlier reads of each set of bytes span two families. The result matches develop on the same files.
+Limits: The measured rounds of the issue were not replayed on the new code. A worker looked for their capture records: none of the 33 pictures of round 3 has a capture record under its file name and bytes, and the alias needs that record. The simulated round of 33 pictures stands in for it.
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/adr/0003; one outcome; no push, no PR.
@@ -67,7 +68,6 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 - [x] A kept file name has an empty alias map → `tests/test_look_rename.py::test_a_kept_name_has_no_alias`
 - [x] A clean renamed picture keeps priority when its earlier name has a capture of older bytes → `tests/test_look_rename_cases.py::test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name`
 - [x] All 33 pictures are sent in the simulated round. The 20 equal pictures drop the new item and the 13 changed pictures count it → `tests/test_look_rename_cases.py::test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones`
-- [ ] Logic: the replay of the measured rounds 2 to 3 on the new code gives the closing and counted numbers → N/A — a private replay of real records outside the repository; the coordinator runs it
 - [x] Regression: an equal rename gets a closing read and a second rename stores the previous real name → `tests/test_look_rename.py::test_a_renamed_picture_on_the_same_route_is_a_closing_read`; fixes `.hooks/look_pictures.py`, `.hooks/look_ends.py`, `.hooks/look_records.py`, `.hooks/look.py`
 - [x] The renamed file keeps its recheck when its bytes change or another picture takes its old bytes. A clean answer must address it → `tests/test_look_rename_cases.py::test_after_a_rename_the_real_name_keeps_its_recheck` and `tests/test_look_rename_cases.py::test_a_clean_answer_must_recheck_the_changed_file_after_a_rename`
 - [x] Logic: after a rename and change with the old capture retained, skipping an open recheck gives "not done" → `tests/test_look_rename_cases.py::test_lost_recheck`
@@ -79,7 +79,8 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 
 ## Baseline + execution
 
-Result: The original rename regression reproduced on develop. The round 4 recheck cases failed on the branch head before the round 4 fixes. The two round 5 command cases failed on the head before the round 5 fixes, only in the renamed arms.
+Result: Passed
+Evidence: The branch is on develop 4c1d78ca1, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) and [Canary run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133422) passed. The original rename regression reproduced on develop. The round 4 recheck cases failed on the branch head before the round 4 fixes. The two round 5 command cases failed on the head before the round 5 fixes, only in the renamed arms.
 Evidence: The round 4 test run had 19 failures and 36 passes. Its eight command cases passed on develop at `17f491410`. The four round 5 command arms passed with the develop modules at `4c1d78ca1`.
 Execution: Regression test commits preceded the alias fix. Local proof uses focused tests and the rest shard. The coordinator owns the challenge rounds and the private replay.
 
@@ -93,14 +94,15 @@ N/A — no screen changes; `look` is a review command.
 
 ## Verification
 
-Result: The focused tests passed. Independent review and the private replay remain open.
+Result: Passed
+Evidence: Linux, Python 3.14.4. At the head with the round 6 fix, the 95 test files that name a changed module or a look module passed (2,771 tests) with the Liberation Sans font. With this machine's default font, one browser test of the reach measure fails by a 141 px gap; it fails the same way on develop (#1529) and reads no file of this change. `check --base origin/develop --shard rest` passed its 22 gates. The commit-order check found nothing. The regression test failed by assertion on the tree before the first fix. The round 6 reader's 17 earlier cases and 18 new chains gave the allowed results, and its command tests passed on a copy of the head. Hook work: not measured; not passed. Not run: the replay on real records (see Limits).
 Evidence: The two command tests passed with kept and renamed files. The lost recheck case uses a synthetic Fail before the rename. Nine of the 50 paired runs failed before the route fix. All 50 passed afterward. The carried entry test failed before the carry fix and passed afterward.
 Evidence: The round 6 command test uses a synthetic Fail under the middle name. Before the ranking fix, the last run asked for R1 again. After the fix it was clean with no recheck. All 50 pairs agreed at every run, including the setup reads.
 Removed test: tests/test_look_rename.py :: test_equal_bytes_with_no_known_route_are_not_the_same_picture :: The "neither" case of `test_an_earlier_read_without_a_route_stays_open` proves the same behavior.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.
 AI calls: N/A — no new AI call; the reviewer is a fake program in tests.
-Retro: Pending
+Retro: (1) The first build made the family the identity of a picture, so a capture record kept after a rename gave a lost recheck and a revived Fail → `tests/test_look_rename_cases.py::test_lost_recheck` and `tests/test_look_rename_cases.py::test_fix_rename_change`. (2) Hiding the older capture records of a family lifted an older read over a newer one → `tests/test_look_rename_cases.py::test_a_closed_fail_stays_closed_when_the_middle_name_returns`. (3) The paired-run test compared only the last run, so a difference in an earlier run could pass → `tests/test_look_rename.py::test_a_renamed_picture_gives_the_items_that_a_kept_name_gives`. (4) The replay on the measured rounds was planned before anyone checked that their capture records still exist → None — no test can hold private records; the row left the plan and a Limits line states what was not run.
 
 Delivery target: Merge
 Delivery: Pending — CI, then the merge into `develop`.
