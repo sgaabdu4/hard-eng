@@ -246,7 +246,7 @@ def test_the_upload_condition_must_cover_a_failed_run(
         assert found == []
     else:
         (hit,) = found
-        assert "`failure()`, `always()` or `!cancelled()`" in hit
+        assert "`if: failure()`, `if: always()` or `if: ${{ !cancelled() }}`" in hit
 
 
 def test_each_printed_upload_condition_works_as_written(tmp_path: Path) -> None:
