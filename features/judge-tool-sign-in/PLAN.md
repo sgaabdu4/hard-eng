@@ -30,12 +30,13 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the builder brief of 19 Dec 2026 authorizes local edits, commits, checks and one live case. Review and delivery stay with the coordinator.
 Decision: Keep project and local sources. Carry only the helper alongside the existing plugin exclusions and sandbox. Keep the fixed isolation description in results.
+Decision: A helper may depend on a [custom service address](https://code.claude.com/docs/en/llm-gateway). Block preflight if isolation drops that address. Never copy the user's environment into the run.
 
 ## Acceptance + steps
 
 - [ ] Regression: The isolated run takes only the helper and preserves settings without it → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Regression: Preflight sees the run's sign-in and handles missing or malformed settings → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Regression: A judge login or quota error blocks with its text and a wrong grade still fails calibration → `tests/test_judge_cache.py::test_judge_blocker_survives_calibration` (fails before the fix in `tests/agent_checks.py`).
+- [x] Regression: Preflight sees the run's sign-in and handles missing or malformed settings. The check also refuses a helper whose configured service would change → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
+- [x] Regression: A judge login or quota error blocks with its text and a wrong grade still fails calibration → `tests/test_judge_cache.py::test_judge_blocker_survives_calibration` (fails before the fix in `tests/agent_checks.py`).
 
 ## Baseline + execution
 
@@ -54,11 +55,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending focused tests and one live case.
+Evidence: The focused login and calibration tests passed. Regression replay failed each named test on its pre-fix tree. The live CLI selected the helper but the service returned HTTP 401. Its configured service address was outside the permitted settings. Preflight now reports the mismatch. Successful live sign-in remains unverified.
 E2E: N/A — no application journey. Run the command-line case by hand.
 Real service: Required — Claude: one run of `readme-look-carry` with `--judge`. Check the sign-in and the reason the judge blocks.
 AI calls: N/A — no new model call. The existing case uses the same rubric and cache.
-Retro: Pending.
+Retro: The live run revealed that status can report login while the isolated service rejects the credential → `tests/test_agent_results.py::test_claude_preflight_blocks_a_helper_sent_to_a_different_service`. The diagnostic leak is covered by `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
