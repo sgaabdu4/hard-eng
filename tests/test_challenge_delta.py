@@ -104,8 +104,9 @@ def test_a_rebase_that_changes_a_blob_of_the_branch_change_reviews_the_whole_bra
     on_main(branch, "app.py", "header = 0\nvalue = 1\n")
     git(branch, "rebase", "-q", "main")
     prompt = run_after(branch, tmp_path, "later")
-    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
-    assert "+header = 0" in prompt
+    assert f"since the last review at {reviewed}" in prompt
+    assert "later.py:1: later = 1" in prompt
+    assert "header = 0" not in prompt
 
 
 def test_a_rebase_with_no_new_commit_onto_a_base_with_a_project_file_runs_a_full_review(
@@ -118,5 +119,6 @@ def test_a_rebase_with_no_new_commit_onto_a_base_with_a_project_file_runs_a_full
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
-    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
-    assert "+base = 1" in prompt
+    assert f"since the last review at {reviewed}" in prompt
+    assert "No branch line is new since the last review" in prompt
+    assert "base = 1" not in prompt

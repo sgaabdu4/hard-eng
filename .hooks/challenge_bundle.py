@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from challenge import (
@@ -51,7 +52,15 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+HUNK_BODY = re.compile(
+    r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n((?:[-+ \\][^\n]*\n?)*)",
+    re.MULTILINE,
+)
+DELTA_ROUND = "<delta round>"
+NO_NEW_LINE = (
+    "No branch line is new since the last review: check the points of that review only."
+)
+NEW_LINES = "Branch lines that are new since the last review; lines that only the base changed are left out:"
 LATER_ROUND = (
     "with the decisions "
     "recorded in the plans, the diff since that review and numbered lines around each "
@@ -85,8 +94,8 @@ DELTA = (
     + LATER_ROUND
     + ", and read full files, callers and "
     "tests when a point or a changed line needs more context. " + RECHECK + "Then hunt "
-    "openly in the diff since that review, in every file that it changes: list every "
-    "new fault that you can prove in its added or changed lines, not only the first, "
+    "openly in the lines that the bundle shows as changed since that review, in every "
+    "file: list every new fault that you can prove in those lines, not only the first, "
     "and begin each with the file:line of a changed line at {revision}, then `must fix` "
     "or `worth fixing`. Report a fault in an older line only when the diff makes it "
     "reachable, and name on the same line the changed file:line that does so. A new "
@@ -252,6 +261,8 @@ def closing_prompt(
     ):
         parts.append(messages)
         room -= len(messages.encode()) + 2
+    rebased = patches is None and not _is_ancestor(root, commit, span[1])
+    listed = (new_lines(root, commit, span[1], span[0]) or []) if rebased else None
     if bundle := closing_bundle(
         root,
         span[0] if patches is not None else commit,
@@ -259,6 +270,7 @@ def closing_prompt(
         _cited_places(root, points),
         budget=room,
         patches=patches,
+        listed=listed,
     ):
         parts.append(bundle)
     nonce = os.urandom(8).hex()
@@ -267,7 +279,12 @@ def closing_prompt(
         if patches is not None
         else (
             "Delta round",
-            f"a new point counts only on a line changed since {commit[:12]}",
+            f"a new point counts only on a line changed since {commit[:12]}"
+            + (
+                ", and after the rebase only on the branch's own new lines"
+                if rebased
+                else ""
+            ),
         )
     )
     print(
@@ -277,6 +294,8 @@ def closing_prompt(
     target = (
         JOIN_TARGET
         if patches is not None
+        else f"the branch lines that are new since the last review at {commit}"
+        if rebased
         else f"the change since the last review: `git diff {commit} {span[1]}`"
     )
     task = (TASK + KINDS).format(target=target)
@@ -303,10 +322,10 @@ def closing_scope(
         patches = join_patches(root, revision, (*inherited, last), changed)
         names = changed if changed is not None else {patch.path for patch in patches}
         return closing_files(root, points, names), patches
-    if not _delta_round(root, reviews, revision, cover):
+    if not _delta_round(root, reviews, revision):
         return [], None
-    changed = _changed_since(root, last, revision)
-    return ([], None) if changed is None else ([*points, *changed], None)
+    changed = new_lines(root, last, revision, cover)
+    return ([], None) if changed is None else ([*points, *changed, DELTA_ROUND], None)
 
 
 def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
@@ -314,9 +333,9 @@ def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
 
 
 def _delta_round(
-    root: Path, reviews: list[tuple[str, str, str]], revision: str, cover: str | None
+    root: Path, reviews: list[tuple[str, str, str]], revision: str
 ) -> bool:
-    """Whether a later round is a delta round: after findings that name places, or after a clean review once a rebase has moved the last open round's head out of the branch; never after findings that name no place, nor after a rebase onto a base that changes a review input."""
+    """Whether a later round is a delta round: after findings that name places, or after a clean review once a rebase has moved the last open round's head out of the branch; never after findings that name no place."""
     last, _, text = reviews[0]
     points = closing_points(reviews)
     if text.rstrip().endswith("VERDICT: findings") and not points:
@@ -324,33 +343,36 @@ def _delta_round(
     if _is_ancestor(root, last, revision):
         head = open_head(root, reviews, None)
         return bool(points) or not _is_ancestor(root, head, revision)
-    return not _review_input_moved(root, last, cover, revision)
+    return True
 
 
-def _review_input_moved(
-    root: Path, last: str, cover: str | None, revision: str
-) -> bool:
-    """Whether the base moved, since the review of `last`, through a file that the review reads, or cannot be compared."""
-    from challenge_carry import linked_files, reads_review
-
+def new_lines(
+    root: Path, last: str, revision: str, cover: str | None
+) -> list[str] | None:
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes; after a rebase, only the lines of the branch's own change whose text the change that the review read did not hold, so no line that only the base changed. None when Git cannot give a diff."""
+    if _is_ancestor(root, last, revision):
+        found = _changed_lines(root, last, revision)
+        return None if found is None else [place for place, _ in found]
     record = json.loads(store(root, last).with_suffix(".json").read_text())
     old = record.get("covers")
-    if not (isinstance(old, str) and cover):
-        return True
-    listed = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", "-z", old, cover],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if listed.returncode != 0:
-        return True
-    linked = linked_files(root, cover, revision)
-    return any(reads_review(name, linked) for name in listed.stdout.split("\0") if name)
+    before = _changed_lines(root, old, last) if isinstance(old, str) else None
+    after = _changed_lines(root, cover, revision) if cover else None
+    if before is None or after is None:
+        return None
+    seen = Counter(key for _, key in before)
+    places = []
+    for place, key in after:
+        if seen[key]:
+            seen[key] -= 1
+        else:
+            places.append(place)
+    return places
 
 
-def _changed_since(root: Path, last: str, revision: str) -> list[str] | None:
+def _changed_lines(
+    root: Path, start: str, revision: str
+) -> list[tuple[str, tuple[str, str]]] | None:
+    """Each head-side place that the diff from `start` adds or changes, or that sits beside lines it deletes, with its file and text as the key; None when Git cannot give the diff."""
     listed = subprocess.run(
         [
             "git",
@@ -365,7 +387,7 @@ def _changed_since(root: Path, last: str, revision: str) -> list[str] | None:
             "--src-prefix=a/",
             "--dst-prefix=b/",
             SUBMODULES,
-            last,
+            start,
             revision,
         ],
         cwd=root,
@@ -374,17 +396,27 @@ def _changed_since(root: Path, last: str, revision: str) -> list[str] | None:
         errors="replace",
         check=False,
     )
-    return _changed_places(listed.stdout) if listed.returncode == 0 else None
-
-
-def _changed_places(raw: str) -> list[str]:
-    places: list[str] = []
-    for name, body in diff_sections(raw)[1]:
-        for found in HUNK.finditer(body):
-            start, size = int(found[1]), int(found[2] or "1")
-            numbers = range(start, start + size) if size else (start, start + 1)
-            places += (f"{name}:{number}" for number in numbers if number > 0)
-    return places
+    if listed.returncode != 0:
+        return None
+    found: list[tuple[str, tuple[str, str]]] = []
+    for name, body in diff_sections(listed.stdout)[1]:
+        for hunk in HUNK_BODY.finditer(body):
+            start_line, size = int(hunk[1]), int(hunk[2] or "1")
+            lines = hunk[3].splitlines()
+            if not size:
+                gone = "\n".join(line for line in lines if line.startswith("-"))
+                found += (
+                    (f"{name}:{number}", (name, gone))
+                    for number in (start_line, start_line + 1)
+                    if number > 0
+                )
+                continue
+            added = [line[1:] for line in lines if line.startswith("+")]
+            found += (
+                (f"{name}:{start_line + index}", (name, text))
+                for index, text in enumerate(added)
+            )
+    return found
 
 
 def closing_files(root: Path, points: list[str], names: set[str]) -> list[str]:
@@ -806,6 +838,30 @@ def _cited_excerpts(
     )
 
 
+def _listed_lines(root: Path, revision: str, places: list[str], limit: int) -> str:
+    """Each listed `file:line` with its text at `revision`, cut with the read rule when long."""
+    by_file: dict[str, list[int]] = {}
+    for place in places:
+        name, _, number = place.rpartition(":")
+        if name and number.isdigit():
+            by_file.setdefault(name, []).append(int(number))
+    if not by_file:
+        return NO_NEW_LINE
+    try:
+        blobs = batch_git_blobs(root, [f"{revision}:{name}" for name in by_file])
+    except subprocess.CalledProcessError:
+        blobs = {}
+    shown = []
+    for name, numbers in by_file.items():
+        blob = blobs.get(f"{revision}:{name}") or b""
+        lines = blob.decode(errors="replace").splitlines()
+        shown += (
+            f"{name}:{n}: {lines[n - 1] if n <= len(lines) else ''}" for n in numbers
+        )
+    note = f"{CUT_MARK}{limit} bytes; read the listed files: {', '.join(by_file)}]"
+    return _clip_lines("\n".join([NEW_LINES, *shown]), limit, note)
+
+
 def closing_bundle(
     root: Path,
     diff_base: str,
@@ -814,17 +870,22 @@ def closing_bundle(
     budget: int = CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES,
     *,
     patches: list[MergePatch] | None = None,
+    listed: list[str] | None = None,
 ) -> str:
-    """Fix diff and numbered lines at `revision` around cited findings."""
+    """Fix diff, or after a rebase the `listed` branch lines that are new, and numbered lines at `revision` around cited findings."""
     if budget <= 200:
         return ""
     cited_files = {path for path, _ in places}
     sections: list[str] = []
     used = 0
 
+    if listed is not None:
+        part = _listed_lines(root, revision, listed, min(budget, CLOSING_DIFF_BYTES))
+        sections.append(part)
+        used += len(part.encode()) + 2
     raw = (
         ""
-        if patches is not None
+        if patches is not None or listed is not None
         else _git_output(
             root,
             "diff",
