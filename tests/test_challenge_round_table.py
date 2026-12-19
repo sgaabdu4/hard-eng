@@ -72,6 +72,16 @@ def reviewed(branch: Path) -> str:
     return last
 
 
+def fixed_after_review(branch: Path) -> str:
+    """A saved review of a branch that adds `src/a.py`, then a commit that changes it; the reviewed head."""
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(FIVE)
+    last = reviewed(branch)
+    changed(branch / "src/a.py", "hunk")
+    commit(branch, "the fix")
+    return last
+
+
 NAME_CASES = [
     (moved, owner, since, kind, citable)
     for moved, owner, since, kind, citable in itertools.product(
@@ -221,11 +231,7 @@ def findings_uses(branch: Path, line: str, placed: bool, text: str) -> tuple[str
 def test_only_a_findings_line_that_starts_with_must_fix_and_names_no_place_opens_the_round(
     branch: Path, outcome: str, line: str, placed: bool
 ) -> None:
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(FIVE)
-    last = reviewed(branch)
-    changed(branch / "src/a.py", "hunk")
-    commit(branch, "the fix")
+    last = fixed_after_review(branch)
     text = saved(outcome, line, placed)
     unplaced = outcome == "findings" and LINES[line][1]
     no_place = outcome == "findings" and not placed
@@ -270,11 +276,7 @@ STALE_URL = "must fix The response contains a stale URL."
 def test_a_finding_line_whose_file_name_holds_no_letter_is_no_placeless_point(
     branch: Path, line: str, kind: str
 ) -> None:
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(FIVE)
-    last = reviewed(branch)
-    changed(branch / "src/a.py", "hunk")
-    commit(branch, "the fix")
+    last = fixed_after_review(branch)
     text = f"{line}\nVERDICT: findings\n"
     assert challenge.unplaced_must_fix(text) == (kind == "open")
     assert round_kind(branch, last, text) == kind
@@ -305,11 +307,7 @@ def test_a_finding_line_whose_file_name_holds_no_letter_is_no_placeless_point(
 def test_a_must_fix_right_after_a_place_that_no_finding_line_reads_is_a_placeless_point(
     branch: Path, line: str, unplaced: bool, outcome: str, kind: str
 ) -> None:
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(FIVE)
-    last = reviewed(branch)
-    changed(branch / "src/a.py", "hunk")
-    commit(branch, "the fix")
+    last = fixed_after_review(branch)
     text = f"{line}\nVERDICT: findings\n"
     beside = f"src/app.py:3 worth fixing extra line\n{text}"
     assert challenge.unplaced_must_fix(text) == unplaced
