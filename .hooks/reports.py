@@ -27,6 +27,7 @@ from gate_config import Gate, Group, JsonObject
 from gate_schedule import (
     CI_LEAVES,
     QUICK_ROLES,
+    SCAN_ROLES,
     STATIC_ROLES,
     STATIC_RUN,
     leave_out,
@@ -85,6 +86,7 @@ def quick_groups(
     installed: frozenset[str] = frozenset(),
     static: bool = False,
     ci_owned: bool = False,
+    combined: bool = False,
 ) -> list[Group]:
     (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
     (STATIC_RUN.set if static else STATIC_RUN.clear)()
@@ -93,6 +95,8 @@ def quick_groups(
     from process_group import INSTALL_ROLES, install_key
 
     roles = STATIC_ROLES if static else QUICK_ROLES
+    if combined:
+        roles = QUICK_ROLES | STATIC_ROLES | SCAN_ROLES
 
     chosen: list[Group] = [
         {

@@ -153,7 +153,7 @@ def test_re_review_and_host_output_guard_against_synthetic_chaining(
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
-    assert "The open hunt is over: a new point does not count" in prompt
+    assert "A new point with no changed file:line on its line does not count" in prompt
 
 
 def record_of(root: Path) -> dict[str, str]:
@@ -655,7 +655,9 @@ def test_a_narrow_rerun_after_a_full_review_covers_the_branch(
     (branch / "extra.py").write_text("value = 4\n")
     head = commit(branch, "fix")
     assert challenge.challenge(branch, reviewed, None) == 0
-    assert challenge.shipping_note(branch, head) == "Independent review by codex: clean"
+    assert challenge.shipping_note(branch, head) == (
+        "Independent review by codex: clean, closing round"
+    )
 
 
 def test_a_failed_rerun_replaces_a_completed_review_that_does_not_cover_the_branch(
@@ -703,12 +705,13 @@ def test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review
     commit(branch, "main moves")
     git(branch, "checkout", "-q", "feature")
     git(branch, "merge", "-q", "--no-edit", "main")
-    head = git(branch, "rev-parse", "HEAD")
-    fake_cli(tmp_path / "bin", "codex", "src/a.py:3 breaks\nVERDICT: findings")
+    (branch / "extra.py").write_text("value = 6\n")
+    head = commit(branch, "branch code after the merge")
+    fake_cli(tmp_path / "bin", "codex", "extra.py:1 breaks\nVERDICT: findings")
     assert challenge.challenge(branch, None, None) == 0
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, old, None) == 0
-    with pytest.raises(ValueError, match=r"src/a\.py:3"):
+    with pytest.raises(ValueError, match=r"extra\.py:1"):
         challenge.shipping_note(branch, head)
 
 
@@ -819,9 +822,12 @@ def test_a_later_run_gets_the_earlier_findings_and_focuses_on_the_new_commits(
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
-    assert "This is a closing round" in prompt
+    assert "This is a delta round" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
-    assert f"git diff {git(branch, 'merge-base', 'HEAD', 'main')} {head}`" in prompt
+    assert (
+        f"git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {reviewed} {head}`"
+        in prompt
+    )
     assert "stays settled" in prompt
     assert f"Review by codex at {reviewed}" in prompt
 
@@ -838,7 +844,7 @@ def test_a_declined_finding_in_the_plan_reaches_the_next_run_with_its_reason(
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
     assert "src/a.py:3 empty list :: the caller never passes one" in prompt
-    assert "Not a record." not in prompt
+    assert "\nNot a record." not in prompt
 
 
 def test_earlier_findings_survive_a_rebase_onto_a_moved_base(
@@ -882,7 +888,7 @@ def test_the_command_prints_how_many_earlier_reviews_and_decisions_it_passed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch)
+    reviewed = first_review(branch, tmp_path, monkeypatch)
     point = git(branch, "merge-base", "HEAD", "main")
     assert (
         f"Earlier reviews passed: 0; plan decisions passed: 0; focus starts at {point[:12]}"
@@ -893,8 +899,8 @@ def test_the_command_prints_how_many_earlier_reviews_and_decisions_it_passed(
     commit(branch, "decide")
     assert challenge.challenge(branch, None, None) == 0
     assert (
-        "Closing round: 1 lines of the last review are checked again and no new point "
-        "counts; plan decisions passed: 1"
+        "Delta round: 1 lines of the last review are checked again and a new point counts "
+        f"only on a line changed since {reviewed[:12]}; plan decisions passed: 1"
     ) in capsys.readouterr().out
 
 

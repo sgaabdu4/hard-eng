@@ -84,12 +84,13 @@ def test_the_round_after_findings_only_checks_the_points_of_the_last_review(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
-    assert "This is a closing round" in prompt
-    assert "a new point does not count, in old code or in a fix" in prompt
+    assert "This is a delta round" in prompt
+    assert "A new point with no changed file:line on its line does not count" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
     assert "sort it again into the three kinds" in prompt
     assert "stays open until it is removed or declined" in prompt
-    assert "list every fault you can prove" not in prompt
+    assert "list every new fault that you can prove in those lines" in prompt
+    assert "Read the whole change" not in prompt
 
 
 def test_a_new_point_in_a_closing_round_is_not_counted_and_the_round_is_clean(
@@ -100,7 +101,7 @@ def test_a_new_point_in_a_closing_round_is_not_counted_and_the_round_is_clean(
     record = record_of(branch)
     text = Path(record["output"]).read_text()
     assert record["outcome"] == "clean"
-    assert "Not counted, new in a closing round: src/z.py:1" in text
+    assert f"{challenge.NOT_COUNTED}src/z.py:1" in text
     assert text.endswith("VERDICT: clean\n")
     note = challenge.shipping_note(branch, git(branch, "rev-parse", "HEAD"))
     assert note == "Independent review by codex: clean, closing round"
@@ -166,9 +167,7 @@ def test_a_closing_round_gets_the_whole_last_review_and_every_point_of_a_cut_one
     assert "That review is cut for size. Its points: src/a.py:3" in prompt
 
 
-@pytest.mark.parametrize(
-    "first", ["VERDICT: clean", "It breaks somewhere.\nVERDICT: findings"]
-)
+@pytest.mark.parametrize("first", ["It breaks somewhere.\nVERDICT: findings"])
 def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
@@ -192,7 +191,10 @@ def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machine
     assert "a check in the faulty code and a test are fine" in shown
     assert "a new mode, option, fallback or stored state is not" in shown
     assert "every file:line of the finding before the `::`" in shown
-    assert "`must fix` and `worth fixing` both need a fix or a decline" in shown
+    assert (
+        "`must fix` needs a fix or a decline; a `worth fixing` point does not block"
+        in shown
+    )
     assert "cannot tell whether the outcome needs a part, keep it" in shown
     assert "review rounds with findings" not in shown
 
@@ -227,9 +229,10 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     next_round(branch, tmp_path, 3, "VERDICT: clean")
-    next_round(branch, tmp_path, 4)
+    on_fix = FINDING.replace("src/a.py:3", "src/a.py:1")
+    next_round(branch, tmp_path, 4, on_fix)
     assert "This change has had 2 review rounds" in capsys.readouterr().out
-    next_round(branch, tmp_path, 5)
+    next_round(branch, tmp_path, 5, on_fix)
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
     assert "does the intended outcome need the part" in third
@@ -266,7 +269,7 @@ def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
     big(branch)
     head = review_with(branch, tmp_path, monkeypatch, PLACES)
     assert "every file:line of the finding before the `::`" in capsys.readouterr().out
-    with pytest.raises(ValueError, match=r"src/a\.py:3, src/b\.py:9, src/c\.py:12\."):
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\. "):
         challenge.shipping_note(branch, head)
     fallback = "src/c.py:12 the fallback :: the plan needs it"
     declined_plan(branch, "src/a.py:3 the empty read :: no caller passes one", fallback)
@@ -325,7 +328,7 @@ def test_closing_round_bundle_includes_fix_diff_and_cited_lines(
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
-    assert "This is a closing round" in prompt
+    assert "This is a delta round" in prompt
     assert "+    if not xs:" in prompt
     assert "3:         return 0" in prompt
     fences = [line for line in prompt.splitlines() if line.startswith("FENCE ")]

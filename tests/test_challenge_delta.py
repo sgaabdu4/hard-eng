@@ -25,6 +25,11 @@ def run_after(branch: Path, tmp_path: Path, name: str, output: str = CLEAN) -> s
     """One more commit on the branch, then a plain review of it; the prompt that the reviewer got."""
     (branch / f"{name}.py").write_text(f"{name} = 1\n")
     commit(branch, name)
+    return review_now(branch, tmp_path, output)
+
+
+def review_now(branch: Path, tmp_path: Path, output: str = CLEAN) -> str:
+    """Review HEAD with a stand-in reviewer that prints `output`; the prompt it got."""
     log = fake_cli(tmp_path / "bin", "codex", output)
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
@@ -42,14 +47,18 @@ def diff_line(start: str, end: str) -> str:
     return f"review the change on this branch: `git diff {start} {end}`"
 
 
+def delta_line(start: str, end: str) -> str:
+    return f"review the change since the last review: `git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {start} {end}`"
+
+
 def test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(reviewed, head(branch)) in prompt
+    assert delta_line(reviewed, head(branch)) in prompt
     assert challenge.shipping_note(branch, head(branch)) == (
-        "Independent review by codex: clean"
+        "Independent review by codex: clean, closing round"
     )
     assert json.loads(
         challenge.store(branch, head(branch)).with_suffix(".json").read_text()
@@ -59,9 +68,12 @@ def test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits(
 def test_a_plain_run_after_a_review_with_findings_reviews_the_whole_branch(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch, FINDING)
+    reviewed = first_review(branch, tmp_path, monkeypatch, FINDING)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert (
+        f"since the last review: `git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {reviewed} {head(branch)}`"
+        in prompt
+    )
 
 
 def test_a_plain_run_with_no_review_reviews_the_whole_branch(
@@ -89,9 +101,9 @@ def test_the_clean_base_survives_a_rebase_that_leaves_the_branch_change_as_it_wa
     git(branch, "rebase", "-q", "main")
     rebased = head(branch)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(rebased, head(branch)) in prompt
+    assert delta_line(rebased, head(branch)) in prompt
     assert challenge.shipping_note(branch, head(branch)) == (
-        "Independent review by codex: clean"
+        "Independent review by codex: clean, closing round"
     )
 
 
@@ -100,21 +112,25 @@ def test_a_rebase_that_changes_a_blob_of_the_branch_change_reviews_the_whole_bra
 ) -> None:
     (branch / "app.py").write_text("value = 1\nextra = 2\n")
     commit(branch, "app")
-    first_review(branch, tmp_path, monkeypatch, CLEAN)
+    reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     on_main(branch, "app.py", "header = 0\nvalue = 1\n")
     git(branch, "rebase", "-q", "main")
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert f"since the last review at {reviewed}" in prompt
+    assert "later.py:1: later = 1" in prompt
+    assert "header = 0" not in prompt
 
 
 def test_a_rebase_with_no_new_commit_onto_a_base_with_a_project_file_runs_a_full_review(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch, CLEAN)
+    reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     on_main(branch, "base.py", "base = 1\n")
     git(branch, "rebase", "-q", "main")
     log = fake_cli(tmp_path / "bin", "codex", CLEAN)
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert f"since the last review at {reviewed}" in prompt
+    assert "No branch line is new since the last review" in prompt
+    assert "base = 1" not in prompt

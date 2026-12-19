@@ -26,13 +26,19 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
 from itertools import repeat
 from pathlib import Path
 from typing import NamedTuple
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".hooks"))
+    from agent_clients import preserve_model_overlay
+
+    preserve_model_overlay()
+
+import agent_clients
 from agent_actions import (
     WRITES,
     Action,
@@ -48,12 +54,7 @@ from agent_actions import (
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
-from agent_compare import (
-    cross_client_grader,
-    parse_options,
-    reused_runs,
-    run_compare,
-)
+from agent_compare import cross_client_grader, parse_options, reused_runs, run_compare
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
     AUDIT_CHANGES,
@@ -112,6 +113,7 @@ from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
+from process_group import exit_when_stopped
 
 
 class Ungraded(Exception):
@@ -828,10 +830,18 @@ def judge_grade(
         empty = Path(temporary).resolve() / "empty"
         empty.mkdir()
         agent = client.run(empty, folder, options, prompt, "grader")
+    if not agent.completed:
+        reason = "; ".join(agent.problems) or agent.message or "no completed judge turn"
+        raise Ungraded(reason)
     found = re.search(r"\{.*\}", agent.message, re.DOTALL)
-    usable = agent.completed and found and not agent.actions
+    if not found and re.search(
+        r"not logged in|invalid api key|(?:usage|weekly|rate) limit",
+        agent.message,
+        re.IGNORECASE,
+    ):
+        raise Ungraded(agent.message)
     try:
-        verdict = json.loads(found[0]) if usable else None
+        verdict = json.loads(found[0]) if found and not agent.actions else None
     except json.JSONDecodeError:
         verdict = None
     return verdict if isinstance(verdict, dict) else None
@@ -922,6 +932,7 @@ def _blocked_outcome(reason: str) -> Outcome:
 
 
 def main() -> int:
+    exit_when_stopped()
     options = parse_options(
         __doc__.splitlines()[0], sorted(CLIENTS), [case.name for case in CASES]
     )
@@ -966,7 +977,7 @@ def main() -> int:
         )
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
         if blocker is None:
-            with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
+            with agent_clients.client_pool(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(
                     pool.map(
                         execute,

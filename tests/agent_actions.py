@@ -203,17 +203,22 @@ def rule_lines(root: Path, name: str, starts: tuple[str, ...]) -> list[str]:
     return found
 
 
-def returned_text(actions: list[Action]) -> str:
-    """The results of all successful Read calls and commands of the run, pooled."""
-    return "\n".join(
-        action.result
+def _read_actions(actions: list[Action]) -> list[Action]:
+    """A later command can fail after a shell chain has already printed the rule."""
+    return [
+        action
         for action in actions
-        if action.ok and action.kind in {"command", "reference", "skill"}
-    )
+        if action.kind == "command"
+        or (action.ok and action.kind in {"reference", "skill"})
+    ]
+
+
+def returned_text(actions: list[Action]) -> str:
+    return "\n".join(action.result for action in _read_actions(actions))
 
 
 def read_reference(actions: list[Action], name: str, root: Path) -> bool:
-    """Whether the client read the reference file: the results of all its successful Read calls and commands, together, hold at least three different lines of it."""
+    """Whether the pooled results hold at least three different lines of the reference."""
     seen = returned_text(actions)
     return sum(line in seen for line in set(reference_lines(root, name))) >= 3
 
@@ -251,7 +256,7 @@ def names_path(prefix: str, rel: str) -> bool:
 
 
 def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
-    """Whole lines in ok actions that identify rel itself: a Read of rel or path-prefixed grep/rg lines for rel; pooled command output names no source, so it never counts."""
+    """Whole lines from a Read of rel or path-prefixed grep/rg lines for rel."""
     lines: set[str] = set()
     for action in actions:
         if action.kind == "reference" and names_path(action.detail, rel):
@@ -270,16 +275,12 @@ def file_returned_lines(actions: list[Action], rel: str) -> set[str]:
 
 
 def rule_files_read(actions: list[Action], root: Path) -> list[str]:
-    """The installed skill files under root that the run loaded with Claude's Skill tool, which keeps no result, or that its successful reads and commands returned."""
-    ok_actions = [
-        action
-        for action in actions
-        if action.ok and action.kind in {"command", "reference", "skill"}
-    ]
-    seen_lines = returned_lines("\n".join(action.result for action in ok_actions))
+    """Installed files loaded by the Skill tool or identified by returned lines."""
+    reads = _read_actions(actions)
+    seen_lines = returned_lines("\n".join(action.result for action in reads))
     loaded = {
         action.detail
-        for action in ok_actions
+        for action in reads
         if action.kind == "skill" and not action.result
     }
     files = {path: file_lines(path) for path in root.glob(".agents/skills/*/**/*.md")}
@@ -294,7 +295,7 @@ def rule_files_read(actions: list[Action], root: Path) -> list[str]:
         if unique:
             if read_file(seen_lines, unique):
                 found.append(rel)
-        elif read_file(file_returned_lines(ok_actions, rel), lines):
+        elif read_file(file_returned_lines(reads, rel), lines):
             found.append(rel)
     return sorted(found)
 
@@ -302,7 +303,7 @@ def rule_files_read(actions: list[Action], root: Path) -> list[str]:
 def missing_rules(
     actions: list[Action], name: str, root: Path, starts: tuple[str, ...]
 ) -> list[str]:
-    """The rule lines of the installed reference that no successful Read or command result of the run returned, pooled over all its reads; each line is named by its start, and a start that no line of the file has is missing too."""
+    """Starts whose full installed rule line is absent from the pooled results."""
     seen = returned_text(actions)
     lines = reference_lines(root, name)
     return [
@@ -316,9 +317,14 @@ def event_usage(path: Path) -> dict[str, object]:
     """Tokens and tool calls the client's event stream records; Codex counts its command, edit and MCP items."""
     tokens: dict[str, int] = {}
     steps = 0
-    lines = path.read_text().splitlines() if path.is_file() else []
+    lines = path.read_text().splitlines(keepends=True) if path.is_file() else []
     for line in lines:
-        event = json.loads(line) if line.startswith("{") else {}
+        try:
+            event = json.loads(line) if line.startswith("{") else {}
+        except json.JSONDecodeError:
+            if line.endswith("\n"):
+                raise
+            break
         usage = event.get("usage")
         if event.get("type") in {"result", "turn.completed"} and isinstance(
             usage, dict

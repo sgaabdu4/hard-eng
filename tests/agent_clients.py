@@ -3,11 +3,16 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import quote, urlsplit
 
 from agent_actions import (
     Action,
@@ -17,7 +22,8 @@ from agent_actions import (
     codex_subagent_actions,
 )
 from challenge import without_host_markers
-from process_group import run_in_group
+from models import local_override_path, role_config
+from process_group import STOPPED, run_in_group, stop_groups
 from turn_text import REVIEWER
 
 Access = Literal["grader", "sandboxed", "approved"]
@@ -42,10 +48,28 @@ class Ready(NamedTuple):
 
 
 class Client(NamedTuple):
-    model: str
+    default_model: str | Callable[[], str]
     preflight: Callable[[], Ready]
     run: Callable[[Path, Path, argparse.Namespace, str, Access], Agent]
     isolation: str
+
+    @property
+    def model(self) -> str:
+        default = self.default_model
+        return default() if callable(default) else default
+
+
+@contextmanager
+def client_pool(workers: int) -> Generator[ThreadPoolExecutor]:
+    try:
+        with ThreadPoolExecutor(workers) as pool:
+            try:
+                yield pool
+            except (SystemExit, KeyboardInterrupt):
+                stop_groups()
+                raise
+    finally:
+        STOPPED.clear()
 
 
 def events(path: Path) -> list[dict[str, object]]:
@@ -63,14 +87,15 @@ def stream(
     evidence: Path,
     timeout: int,
     overrides: dict[str, str] | None = None,
+    redact: re.Pattern[str] | None = None,
 ) -> list[dict[str, object]] | None:
     """The client's JSON event stream, or None when it exceeded the timeout."""
-    try:
-        with (
-            (evidence / "events.jsonl").open("w") as out,
-            (evidence / "stderr.log").open("w") as err,
-        ):
-            run_in_group(
+    with (
+        (evidence / "events.jsonl").open("w") as out,
+        (evidence / "stderr.log").open("w") as err,
+    ):
+        try:
+            result = run_in_group(
                 command,
                 cwd=root,
                 env={
@@ -82,12 +107,19 @@ def stream(
                     **(overrides or {}),
                 },
                 stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
+                stdout=subprocess.PIPE if redact else out,
+                stderr=subprocess.PIPE if redact else err,
                 timeout=timeout,
             )
-    except subprocess.TimeoutExpired:
-        return None
+        except subprocess.TimeoutExpired as expired:
+            result = expired
+        if redact:
+            for target, text in ((out, result.stdout), (err, result.stderr)):
+                if isinstance(text, bytes):
+                    text = text.decode(errors="replace")
+                target.write(redact.sub("[redacted]", text or ""))
+        if isinstance(result, subprocess.TimeoutExpired):
+            return None
     return events(evidence / "events.jsonl")
 
 
@@ -238,16 +270,48 @@ def claude_access(access: Access) -> tuple[str, str]:
     """The settings and permission mode; an approved case runs unsandboxed in auto mode."""
     approved = access == "approved"
     return claude_isolation(
-        sandboxed=not approved
+        claude_user_settings(), sandboxed=not approved
     ), "auto" if approved else "acceptEdits"
 
 
-def claude_isolation(*, sandboxed: bool) -> str:
-    """Turn off the user's plugins and keep Bash in a sandbox without network."""
-    user = Path.home() / ".claude/settings.json"
-    plugins = (
-        json.loads(user.read_text()).get("enabledPlugins") if user.exists() else None
-    )
+def claude_user_settings() -> dict[str, object]:
+    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        raw = json.loads((user / "settings.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def usable_endpoint(endpoint: str) -> bool:
+    try:
+        parsed = urlsplit(endpoint)
+        return (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and not parsed.netloc.endswith(":")
+            and parsed.port != 0
+            and not any(c.isspace() for c in endpoint)
+        )
+    except ValueError:
+        return False
+
+
+def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
+    plugins = settings.get("enabledPlugins")
+    helper = settings.get("apiKeyHelper")
+    login: dict[str, object] = {}
+    if isinstance(helper, str) and helper.strip():
+        login["apiKeyHelper"] = helper
+    env = settings.get("env", {})
+    if not isinstance(env, dict):
+        raise TypeError("claude is not signed in: invalid env")
+    if "ANTHROPIC_BASE_URL" in env or "ANTHROPIC_BASE_URL" in os.environ:
+        endpoint = env.get("ANTHROPIC_BASE_URL", os.environ.get("ANTHROPIC_BASE_URL"))
+        if not isinstance(endpoint, str) or not usable_endpoint(endpoint):
+            raise TypeError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
+        if "ANTHROPIC_BASE_URL" in env:
+            login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
             "enabledPlugins": dict.fromkeys(plugins, False)
@@ -261,14 +325,61 @@ def claude_isolation(*, sandboxed: bool) -> str:
             }
             if sandboxed
             else {"enabled": False},
+            **login,
         }
     )
+
+
+def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
+    parsed = urlsplit(endpoint)
+    encoded = quote(endpoint, safe="")
+    secrets = (helper, endpoint, encoded)
+    values = {
+        value
+        for secret in secrets
+        if secret
+        for value in (
+            json.dumps(secret)[1:-1],
+            json.dumps(secret, ensure_ascii=False)[1:-1],
+            secret,
+        )
+    }
+    if not values:
+        return None
+    boundary = ""
+    if parsed.netloc and endpoint.endswith(parsed.netloc):
+        has_port = re.search(r":[0-9]+$", parsed.netloc)
+        boundary = r"(?![0-9])" if has_port else r"(?!(?::|%3A)[0-9])"
+    pattern = "|".join(
+        re.escape(s) + (boundary if s in (endpoint, encoded) else "")
+        for s in sorted(values, key=len, reverse=True)
+    )
+    return re.compile(pattern, re.IGNORECASE)
+
+
+@contextmanager
+def claude_flags(settings: str) -> Generator[tuple[list[str], re.Pattern[str] | None]]:
+    flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
+    config = json.loads(settings)
+    helper = config.get("apiKeyHelper", "")
+    endpoint = config.get("env", os.environ).get("ANTHROPIC_BASE_URL", "")
+    redact = private_values(helper, endpoint)
+    if not helper and "env" not in config:
+        yield [*flags, settings], redact
+        return
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as private:
+        private.write(settings)
+        private.flush()
+        yield [*flags, private.name], redact
 
 
 def claude_run(
     root: Path, evidence: Path, options: argparse.Namespace, prompt: str, access: Access
 ) -> Agent:
-    isolation, permission = claude_access(access)
+    try:
+        isolation, permission = claude_access(access)
+    except TypeError as error:
+        return Agent(False, "", {}, [str(error)], [])
     command = [
         "claude",
         "--print",
@@ -280,18 +391,14 @@ def claude_run(
         options.model,
         "--effort",
         options.effort,
-        # Project settings load the installed hooks; user settings, memory and MCP stay out.
-        "--setting-sources",
-        "project,local",
-        "--strict-mcp-config",
-        "--settings",
-        isolation,
-        "--permission-mode",
-        permission,
-        "--no-session-persistence",
-        *([] if access != "grader" else ["--tools", ""]),
     ]
-    found = stream(command, root, evidence, options.timeout)
+    with claude_flags(isolation) as (flags, redact):
+        command.extend(
+            [*flags, "--permission-mode", permission, "--no-session-persistence"]
+        )
+        if access == "grader":
+            command.extend(["--tools", ""])
+        found = stream(command, root, evidence, options.timeout, redact=redact)
     if found is None:
         return Agent(False, "", {}, [f"claude --print exceeded {options.timeout}s"], [])
     nothing: dict[str, object] = {}
@@ -339,16 +446,47 @@ def claude_preflight() -> Ready:
         return Ready(None, "claude is not on PATH")
     version = output(["claude", "--version"]).stdout.strip()
     try:
-        status = json.loads(output(["claude", "auth", "status"]).stdout)
-        logged_in = status.get("loggedIn") is True
+        isolation = claude_isolation(claude_user_settings(), sandboxed=True)
+    except TypeError as error:
+        return Ready(version, str(error))
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="hard-eng-status-") as empty,
+            claude_flags(isolation) as (flags, _),
+        ):
+            login = run_in_group(
+                ["claude", *flags, "auth", "status"],
+                cwd=Path(empty),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60,
+            )
+        status = json.loads(login.stdout)
+        logged_in = login.returncode == 0 and status.get("loggedIn") is True
+    except subprocess.TimeoutExpired:
+        return Ready(version, "claude auth status exceeded 60s")
     except (json.JSONDecodeError, AttributeError):
         logged_in = False
-    return Ready(version, None if logged_in else "claude is not logged in")
+    return Ready(
+        version, None if logged_in else "claude is not logged in with isolated settings"
+    )
+
+
+def preserve_model_overlay() -> None:
+    """Take only the caller's model settings into the sealed fixture config."""
+    caller = local_override_path()
+    if caller.is_file():
+        from conftest import SEAL
+
+        sealed = SEAL / "config/hard-eng"
+        sealed.mkdir()
+        (sealed / caller.name).write_bytes(caller.read_bytes())
 
 
 CLIENTS = {
     "codex": Client(
-        "gpt-6-astra",
+        lambda: role_config("codex", "reasoning")["model"],
         codex_preflight,
         codex_run,
         "codex exec; workspace-write sandbox plus writable .git; fresh CODEX_HOME sharing only the login; fixture trusted; project hooks run without review; an approved case adds --approve-for-me",

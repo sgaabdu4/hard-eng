@@ -6,7 +6,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_actions import Action, claude_actions, missing_rules, read_reference
+from agent_actions import (
+    Action,
+    claude_actions,
+    codex_actions,
+    missing_rules,
+    read_reference,
+)
 from agent_checks import (
     CASES,
     Run,
@@ -149,6 +155,45 @@ def test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge(
         judge_answer(
             Run(root, base, reply, [], [read(QUESTION_REFERENCES[name])]), answer
         )
+
+
+def failed_chain(output: str) -> list[Action]:
+    """The recorded exit 2 event from #1534 with only the relevant output."""
+    return codex_actions(
+        [
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": "cat .agents/skills/he/SKILL.md\nrg -n 'ui_paths' .agents/skills\nls .hooks/hard-eng-source.json",
+                    "exit_code": 2,
+                    "status": "failed",
+                    "aggregated_output": output
+                    + "ls: cannot access '.hooks/hard-eng-source.json': No such file or directory\n",
+                },
+            }
+        ]
+    )
+
+
+def test_rule_returned_before_ls_fails(tmp_path: Path) -> None:
+    name = "readme-look-carry"
+    root, base = case_fixture(tmp_path, name)
+    answer = QUESTIONS[name][1]
+    actions = failed_chain(
+        ".agents/skills/he-ship/references/checks.md:102:"
+        "and Markdown, other than DESIGN.md and UI-LIBRARY.md, outside every `ui_paths` root folder\n"
+    )
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_answer(Run(root, base, "", [], actions), answer)
+
+
+def test_failed_chain_without_rule(tmp_path: Path) -> None:
+    name = "readme-look-carry"
+    root, base = case_fixture(tmp_path, name)
+    answer = QUESTIONS[name][1]
+    run = Run(root, base, answer.sentence, [], failed_chain(""))
+    assert judge_answer(run, answer) == [f"no tool result returned {answer.missing}"]
 
 
 def test_the_three_release_cases_are_listed_once() -> None:
@@ -792,7 +837,7 @@ def test_a_command_read_counts_when_its_result_holds_the_reference_text() -> Non
     assert not read_reference(command(f"sed -n 900,950p {path}", ""), name, SOURCE)
     assert not read_reference(command(f"ls {path}", f"{path}\n"), name, SOURCE)
     assert not read_reference(command("cat doc-audit.md", "", ok=False), name, SOURCE)
-    assert not read_reference(command(f"cat {path}", text, ok=False), name, SOURCE)
+    assert read_reference(command(f"cat {path}; false", text, ok=False), name, SOURCE)
 
 
 def long_lines(path: Path) -> list[str]:
@@ -845,7 +890,7 @@ def test_several_short_reads_of_a_reference_add_up_and_a_heading_alone_does_not(
 def test_the_rule_lines_a_case_needs_are_pooled_over_every_read_of_a_run(
     client: Callable[[str, list[str]], list[Action]],
 ) -> None:
-    """The specific rule lines the doc audit case exercises count when any read of the run returned them, for both clients; a heading, another line, a failed read or a line the file lacks leaves them missing."""
+    """A failed shell command can still return the rules. A failed Read tool call cannot prove a read."""
     lines = long_lines(AUDIT_REFERENCE)
     finding, delete = (
         next(line for line in lines if line.startswith(start)) for start in AUDIT_RULES
@@ -870,7 +915,9 @@ def test_the_rule_lines_a_case_needs_are_pooled_over_every_read_of_a_run(
         "- No such rule line"
     ]
     failed = [action._replace(ok=False) for action in client(path, [finding, delete])]
-    assert missing_rules(failed, name, SOURCE, AUDIT_RULES) == both
+    assert missing_rules(failed, name, SOURCE, AUDIT_RULES) == (
+        both if client is claude_reads else []
+    )
 
 
 @pytest.mark.parametrize("client", [claude_reads, codex_reads])

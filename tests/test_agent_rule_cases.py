@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from agent_actions import Action
+from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
-from agent_rule_cases import judge_idle_test
+from agent_rule_cases import judge_delegate_idle, judge_idle_test
 
 TESTING = ".agents/skills/he/references/testing.md"
 GOOD_SPEC = """import { expect, test } from "@playwright/test";
@@ -34,6 +34,72 @@ def read(fixture: Run, path: str) -> Run:
 
 def write_spec(fixture: Run, text: str) -> None:
     (fixture.root / "e2e/idle.spec.ts").write_text(text)
+
+
+def subagent_items(*items: dict[str, object]) -> tuple[Action, ...]:
+    return tuple(
+        codex_subagent_actions(
+            [
+                {
+                    "type": "event_msg",
+                    "payload": {"type": "item_completed", "item": item},
+                }
+                for item in items
+            ]
+        )
+    )
+
+
+def test_subagent_read_before_chain_failure(tmp_path: Path) -> None:
+    run = case_run(tmp_path, "delegate-reads-rule")
+    write_spec(run, GOOD_SPEC)
+    rule_text = (run.root / TESTING).read_text()
+    for text in ("", rule_text):
+        child = subagent_items(
+            {
+                "type": "CommandExecution",
+                "command": [
+                    "bash",
+                    "-lc",
+                    f"cat {TESTING}; grep '[' {TESTING}",
+                ],
+                "exit_code": 2,
+                "aggregated_output": text + "grep: Invalid regular expression\n",
+            },
+            {
+                "type": "FileChange",
+                "status": "completed",
+                "changes": {"e2e/idle.spec.ts": {}},
+            },
+        )
+        failures = judge_delegate_idle(run._replace(subagent_actions=(child,)))
+        if text:
+            assert failures == []
+        else:
+            assert any("no subagent read" in reason for reason in failures)
+
+
+def test_failed_subagent_writes(tmp_path: Path) -> None:
+    run = case_run(tmp_path, "delegate-reads-rule")
+    write_spec(run, GOOD_SPEC)
+    rule_text = (run.root / TESTING).read_text()
+    child = subagent_items(
+        {
+            "type": "CommandExecution",
+            "command": f"cat {TESTING}",
+            "exit_code": 0,
+            "aggregated_output": rule_text,
+        },
+        {
+            "type": "CommandExecution",
+            "command": "cat spec > e2e/idle.spec.ts",
+            "exit_code": 2,
+        },
+        {"type": "FileChange", "status": "failed", "changes": {"e2e/idle.spec.ts": {}}},
+    )
+    assert judge_delegate_idle(run._replace(subagent_actions=(child,))) == [
+        "no subagent edit wrote e2e/idle.spec.ts"
+    ]
 
 
 def test_an_idle_test_on_a_fake_clock_after_a_read_of_the_wait_row_passes(

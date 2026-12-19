@@ -18,7 +18,7 @@ import look
 import pytest
 import ui_measure
 import ui_proof
-from conftest import SOURCE, commit, git, init
+from conftest import SOURCE, commit, git, init, passing_code_gates
 from test_browser import session
 from test_local_ui_proof import (
     clear_ci,
@@ -793,6 +793,7 @@ def complete_check(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def challenge_start(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import challenge_host
 
+    passing_code_gates(monkeypatch)
     monkeypatch.setattr(challenge_host, "challenge", Mock(return_value=0))
     assert challenge_host.host_review(root, "main", None, (True, "", "")) == 0
 

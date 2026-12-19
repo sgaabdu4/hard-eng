@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+from project_files import OUTPUT_FOLDERS
 from shipping import ShippingError, git
 from tidy_guards import (
     ITEM_ERRORS,
@@ -156,16 +157,6 @@ def log_work(
 PROOF_FOLDER = "!! .hard-eng/"
 IGNORED = "!! "
 TAGS = ("CACHEDIR.TAG", "pyvenv.cfg")
-OUTPUT_FOLDERS = {
-    "node_modules": ("package.json",),
-    ".dart_tool": ("pubspec.yaml",),
-    "build": ("pubspec.yaml", "build.gradle", "build.gradle.kts"),
-    ".gradle": ("build.gradle", "build.gradle.kts"),
-    "target": ("Cargo.toml",),
-    "Pods": ("Podfile",),
-    "vendor": ("composer.json",),
-    ".next": ("package.json",),
-}
 
 
 def _local_status(root: Path, checkout: Path) -> tuple[set[str], set[str]]:

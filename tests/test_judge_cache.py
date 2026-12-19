@@ -5,8 +5,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_checks import Run, Ungraded, calibration, judge_rubric
+from agent_checks import Run, Ungraded, calibration, judge_grade, judge_rubric
+from agent_clients import CLIENTS, Agent, Client, Ready
 from judge_cache import Calibrated
+from models import role_config
 
 CONTROLS = {"approve": ("\nREPORT: right", True), "deny": ("\nREPORT: wrong", False)}
 KEYS = ("ok",)
@@ -62,6 +64,51 @@ def test_a_changed_rubric_or_another_judge_asks_the_controls_again(
     assert other == ["approve", "deny", "report"]
 
 
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (
+            Agent(False, "Not logged in · Please run /login", {}, [], []),
+            "Not logged in · Please run /login",
+        ),
+        (
+            Agent(True, "You've hit your weekly limit", {}, [], []),
+            "You've hit your weekly limit",
+        ),
+        (Agent(False, "", {}, ["Usage limit reached"], []), "Usage limit reached"),
+        (Agent(False, "partial", {}, ["timeout"], []), "timeout"),
+        (Agent(False, "authentication_error", {}, [], []), "authentication_error"),
+        (
+            Agent(False, "partial", {}, ["rate_limit_error", "no credit"], []),
+            "rate_limit_error; no credit",
+        ),
+        (Agent(True, "Not logged in", {}, [], []), "Not logged in"),
+        (Agent(True, "Usage limit reached", {}, [], []), "Usage limit reached"),
+        (Agent(True, "Rate limit", {}, [], []), "Rate limit"),
+        (Agent(True, "Invalid API key", {}, [], []), "Invalid API key"),
+        (
+            Agent(True, '{"ok":false}', {}, [], []),
+            "the judge misgraded the sound calibration report",
+        ),
+    ],
+)
+def test_judge_blocker_survives_calibration(
+    tmp_path: Path, reply: Agent, reason: str
+) -> None:
+    def run_judge(*_: object) -> Agent:
+        return reply
+
+    client = Client("m", lambda: Ready("1", None), run_judge, "none")
+
+    def grade(prompt: str, name: str) -> dict[str, object] | None:
+        return judge_grade(client, Namespace(), tmp_path, prompt, name)
+
+    fixture = Run(tmp_path, "", "", [], [], grade)
+    with pytest.raises(Ungraded) as blocked:
+        judge_rubric(fixture, "Rubric.", {"sound": ("right", True)}, KEYS, "ok", "it")
+    assert str(blocked.value) == reason
+
+
 def test_a_misgraded_control_is_never_kept(tmp_path: Path) -> None:
     with pytest.raises(Ungraded, match="misgraded the deny"):
         run(tmp_path, [], misgrade="deny")
@@ -76,6 +123,11 @@ def test_without_a_cache_every_control_is_asked(tmp_path: Path) -> None:
     for _ in range(2):
         judge_rubric(fixture, "Rubric.", CONTROLS, KEYS, "\nREPORT: right", "it")
     assert asked == ["approve", "deny", "report"] * 2
+
+
+def test_codex_judge_uses_the_reasoning_model() -> None:
+    assert CLIENTS["codex"].model == role_config("codex", "reasoning")["model"]
+    assert CLIENTS["claude"].model == "claude-opus-5-5"
 
 
 def test_the_cache_keys_on_the_model_the_run_reports() -> None:

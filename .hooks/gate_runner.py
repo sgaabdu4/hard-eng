@@ -35,6 +35,8 @@ from tool_setup import gate_scanner, lost_scanner_note, managed_command, provisi
 if TYPE_CHECKING:
     from argparse import Namespace
 
+    from build_output_note import BuildNote
+
 ROOT = Path(__file__).resolve().parents[1]
 FAILED_GATES: list[str] = []
 CONFIGURED: list[Group] = []
@@ -244,9 +246,12 @@ def run_gate(
             limit,
         ):
             return False
+    role = gate.get("role")
+    build_note = role == "build" and build_note_maker(group, gate)
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
         failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+    build_note = failed and build_note
     if gate_config.cached_role(gate):
         from gate_cache import skipped
 
@@ -262,17 +267,20 @@ def run_gate(
         from gate_cache import settle
 
         settle(failed)
-    note_install(install_key(group), gate.get("role"), failed)
+    note_install(install_key(group), role, failed)
     if failed:
         FAILED_GATES.append(key)
-        emit_rerun(
-            output_lock,
-            group,
-            gate,
-            all_groups or groups,
-            lost_scanner_note(OUTPUTS.get(name, "")),
-        )
+        rerun_groups = all_groups or groups
+        note = lost_scanner_note(OUTPUTS.get(name, ""))
+        note += build_note(key, rerun_groups) if build_note else ""
+        emit_rerun(output_lock, group, gate, rerun_groups, note)
     return failed
+
+
+def build_note_maker(group: Group, gate: Gate) -> "BuildNote":
+    from build_output_note import note_maker
+
+    return note_maker(ROOT / group["path"], group, gate)
 
 
 def passes_alone(
@@ -658,6 +666,7 @@ def check(
     languages: LanguageFilter = NO_LANGUAGES,
     shard: str | None = None,
     static: bool = False,
+    combined: bool = False,
     full: bool = False,
     gate: str | None = None,
 ) -> int:
@@ -718,6 +727,7 @@ def check(
                     installed,
                     static,
                     ci_owned,
+                    combined,
                 ),
                 gate,
                 shard,
@@ -890,6 +900,7 @@ def check_command(args: "Namespace") -> int:
         languages=ci_jobs.language_filter(args),
         shard=args.shard,
         static=args.static,
+        combined=args.static and args.quick,
         full=args.full,
         gate=getattr(args, "gate", None),
     )

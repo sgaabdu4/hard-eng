@@ -1,4 +1,4 @@
-"""A review round after new code is open for that code, not closing (#1093)."""
+"""A review round after new code hunts that code openly (#1093, #1533)."""
 
 from pathlib import Path
 
@@ -6,10 +6,11 @@ import challenge
 import pytest
 from challenge_bundle import checked_verdict
 from conftest import commit, git
+from test_challenge_delta_round import lose_tree
 from test_gate_speed import counted_git, started
 
 FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
-CLOSING = "This is a closing round."
+DELTA = "This is a delta round."
 
 
 def save_checked_review(
@@ -28,11 +29,26 @@ def reviewed_with_findings(branch: Path) -> str:
     return point
 
 
+def new_code_counts(
+    branch: Path, point: str, head: tuple[str, str], place: str
+) -> None:
+    """The round after new code hunts it openly: its added line is in the prompt, and a finding on it counts."""
+    later, added = head
+    prompt = challenge.prompt_for(branch, point, later)
+    assert DELTA in prompt
+    assert added in prompt
+    save_checked_review(
+        branch, (later, point), f"{place} must fix — new\nVERDICT: findings"
+    )
+    record = challenge.store(branch, later).with_suffix(".json").read_text()
+    assert '"outcome": "findings"' in record
+
+
 def test_a_round_after_new_code_is_open(branch: Path) -> None:
     point = reviewed_with_findings(branch)
     (branch / "extra.py").write_text("value = 5\n")
     later = commit(branch, "new code")
-    assert CLOSING not in challenge.prompt_for(branch, point, later)
+    new_code_counts(branch, point, (later, "+value = 5"), "extra.py:1")
 
 
 def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
@@ -45,6 +61,7 @@ def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
     save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "extra.py").write_text("value = 5\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     capsys.readouterr()
     challenge.prompt_for(branch, point, later)
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
@@ -60,8 +77,12 @@ def test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_roun
         (branch / "app.py").write_text(f"value = {value}\n")
         fixed = commit(branch, "fix")
         save_checked_review(branch, (fixed, point), long)
+    (branch / "app.py").write_text("value = 6\n")
+    fixed = commit(branch, "fix")
+    save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "extra.py").write_text("value = 9\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     capsys.readouterr()
     challenge.prompt_for(branch, point, later)
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
@@ -76,6 +97,7 @@ def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
     save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "billing.py").write_text("value = 5\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     start, _ = challenge.covered_point(branch, None, later)
     prompt = challenge.prompt_for(branch, start or point, later)
     assert f"`git diff --name-only {point} {later}`" in prompt
@@ -91,7 +113,7 @@ def test_a_round_after_fixes_to_the_cited_files_stays_closing(branch: Path) -> N
     later = commit(branch, "fix")
     with counted_git() as starts:
         prompt = challenge.prompt_for(branch, point, later)
-    assert CLOSING in prompt
+    assert DELTA in prompt
     assert "1: value = 3" in prompt
     assert started(starts, "hash-object") == 0, starts
     assert started(starts, "--numstat") == 0, starts
@@ -128,7 +150,7 @@ def test_ordinary_closing_review_shows_a_changed_image_as_binary(
     later = commit(branch, "change the image")
     with counted_git() as starts:
         prompt = challenge.prompt_for(branch, point, later)
-    assert CLOSING in prompt
+    assert DELTA in prompt
     assert ("Binary files " in prompt) is (change != "mode")
     assert ("image.png (binary file" in prompt) is (change not in {"deletion", "text"})
     assert ("1: text wrapper" in prompt) is (change == "text")
@@ -145,4 +167,4 @@ def test_a_round_after_moving_uncited_code_into_tests_is_open(branch: Path) -> N
     git(branch, "mv", "helper.py", "tests/helper.py")
     (branch / "app.py").write_text("value = 3\n")
     later = commit(branch, "fix")
-    assert CLOSING not in challenge.prompt_for(branch, point, later)
+    new_code_counts(branch, point, (later, "+def helper():"), "tests/helper.py:1")
