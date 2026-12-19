@@ -37,6 +37,10 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
+pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
+    std::path::absolute(path).map_err(io)
+}
+
 pub struct Tool {
     resolve: Box<dyn Fn() -> Result<PathBuf, String>>,
     cached: std::cell::RefCell<Option<PathBuf>>,
@@ -196,8 +200,11 @@ pub struct TempFolder(PathBuf);
 
 impl TempFolder {
     pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
-        let path =
-            std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+        let path = absolute(&std::env::temp_dir())?.join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            unique()
+        ));
         fs::create_dir_all(&path).map_err(io)?;
         Ok(TempFolder(path))
     }

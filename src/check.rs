@@ -109,7 +109,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
 
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
-    let dir = options.records.join(&tree);
+    let dir = work::absolute(&options.records)?.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let context = Context {
         writer,

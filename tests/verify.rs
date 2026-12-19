@@ -887,3 +887,33 @@ fn a_bunfig_in_a_third_place_is_refused_by_name_with_the_two_supported_places()
     }
     Ok(())
 }
+
+#[test]
+fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-relative-records")?;
+    own_settings_package(&repo)?;
+    let top = repo
+        .root
+        .parent()
+        .ok_or("the repository has no parent folder")?;
+    let out = ws::program()
+        .args(["verify", "--base", &repo.base, "--root", "ws", "--records"])
+        .arg("records")
+        .current_dir(top)
+        .output()?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    assert!(tree.join("js-test.1.junit.xml").is_file());
+    assert!(!repo.root.join("packages/app-two/records").exists());
+    Ok(())
+}
