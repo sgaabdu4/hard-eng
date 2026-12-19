@@ -48,6 +48,7 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
+NOT_BLOCKING = "Not blocking: record each `worth fixing` point below as a follow-up after the merge."
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 LATER_ROUND = (
     "The last review of this branch ended with the points "
@@ -122,6 +123,33 @@ def verdict_of(reviewer: str, cut: bool, output: str) -> str:
     return VERDICTS[lines[-1]]
 
 
+def finding_lines(text: str) -> list[tuple[str, str, bool]]:
+    """Each finding line of a review with its file:line and whether it blocks: a `must fix` line and the place lines after it block; a `worth fixing` line and the place lines after it do not."""
+    found: list[tuple[str, str, bool]] = []
+    blocks = True
+    for line in text.splitlines():
+        if start := FINDING_START.match(line):
+            lowered = line.lower()
+            if "must fix" in lowered:
+                blocks = True
+            elif "worth fixing" in lowered:
+                blocks = False
+            found.append((start[1], line, blocks))
+    return found
+
+
+def blocking(text: str) -> tuple[str, str]:
+    """A review's text and outcome when only `must fix` points block: findings that name places, none of which blocks, give a clean round that keeps its `worth fixing` points under the line that says they do not block."""
+    lines = finding_lines(text)
+    if not lines or any(blocks for _, _, blocks in lines):
+        return text, "findings"
+    body = text.rstrip().splitlines()
+    first = body.index(lines[0][1])
+    body[first:first] = [NOT_BLOCKING]
+    body[-1:] = ["VERDICT: clean"]
+    return "\n".join(body) + "\n", "clean"
+
+
 def checked_verdict(
     root: Path,
     reviewer: str,
@@ -132,9 +160,9 @@ def checked_verdict(
 ) -> tuple[str, list[str]]:
     outcome = verdict_of(reviewer, cut, output)
     points = review_closing(root, reviewed, outcome, common)
-    if cut and outcome == "findings" and points:
-        normalized, _ = closed(root, output, points)
-        final = verdict_of(reviewer, cut, normalized)
+    if cut and outcome == "findings":
+        normalized = closed(root, output, points)[0] if points else output
+        final = verdict_of(reviewer, cut, blocking(normalized)[0])
         if final.startswith("not done"):
             return final, []
     return outcome, points
@@ -239,7 +267,7 @@ def closing_prompt(
     target = (
         JOIN_TARGET
         if patches is not None
-        else f"the change on this branch: `git diff {span[0]} {span[1]}`"
+        else f"the change since the last review: `git diff {commit} {span[1]}`"
     )
     task = (TASK + KINDS).format(target=target)
     if any(CUT_MARK in part for part in parts):
