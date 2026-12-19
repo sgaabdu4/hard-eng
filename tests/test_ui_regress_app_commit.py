@@ -286,6 +286,20 @@ def test_the_refusal_names_the_update_commit_and_prints_no_rebase_advice(
 
 
 @pytest.mark.parametrize("old_base", [True, False])
+def test_missing_screen_evidence_does_not_tell_the_user_to_fix_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_base: bool
+) -> None:
+    root, base, first, head = branch(tmp_path, monkeypatch, old_base=old_base)
+    take(root, "after", OLD, every(WHOLE))
+    found = ui_regress.regress_problem(
+        root, root, [(["after"], [])], {}, lambda: base, head
+    )
+    assert found and ("has no view facts" if old_base else "has no capture") in found
+    assert first[:12] in found
+    assert "fix the screen" not in found
+
+
+@pytest.mark.parametrize("old_base", [True, False])
 def test_an_old_base_record_gets_the_update_refusal_before_fix_the_screen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_base: bool
 ) -> None:
