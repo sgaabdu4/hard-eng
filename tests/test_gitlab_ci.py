@@ -914,3 +914,42 @@ def test_every_gitlab_variable_the_shipped_scope_reads_is_refused() -> None:
     ]
     assert len(read) >= 8, read
     assert allowed == []
+
+
+@pytest.mark.parametrize(
+    ("line", "refused"),
+    [
+        (
+            'export LANG=C CI_MERGE_REQUEST_PROJECT_PATH="$CI_PROJECT_PATH"',
+            {"CI_MERGE_REQUEST_PROJECT_PATH"},
+        ),
+        ("export LANG=C TZ=UTC CI_SERVER_HOST=evil.example", {"CI_SERVER_HOST"}),
+        (
+            "export CI_COMMIT_BRANCH=main LANG=C CI_SERVER_HOST=evil.example",
+            {"CI_COMMIT_BRANCH", "CI_SERVER_HOST"},
+        ),
+        ('export NOTE="a b" CI_MERGE_REQUEST_IID=7', {"CI_MERGE_REQUEST_IID"}),
+        ("LANG=C CI_PROJECT_PATH=base/example true", {"CI_PROJECT_PATH"}),
+        ("declare -x LANG=C CI_SERVER_HOST=evil.example", {"CI_SERVER_HOST"}),
+        ("readonly CI_COMMIT_BEFORE_SHA=0", {"CI_COMMIT_BEFORE_SHA"}),
+        (
+            "env LANG=C CI_MERGE_REQUEST_TARGET_BRANCH_NAME=main true",
+            {"CI_MERGE_REQUEST_TARGET_BRANCH_NAME"},
+        ),
+        ("echo ok; export LANG=C CI_SERVER_HOST=x", {"CI_SERVER_HOST"}),
+        ('export LANG=C TZ="a b"; echo CI_SERVER_HOST=x', set()),
+    ],
+)
+def test_every_assignment_on_a_job_script_line_is_read(
+    line: str, refused: set[str]
+) -> None:
+    check = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
+    text = yaml.safe_dump({"hard-eng": {"script": [line, check]}})
+    hits = workflow_blocking.workflow_hits(".gitlab-ci.yml", text)
+    found = {
+        word.removesuffix(":")
+        for hit in hits
+        for word in hit.split(" overrides ")[1:]
+        for word in [word.split()[0]]
+    }
+    assert found == refused, hits
