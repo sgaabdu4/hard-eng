@@ -35,6 +35,7 @@ from challenge import (
 )
 from challenge_carry import SUBMODULES
 from challenge_tree import (
+    DIFF_ALGORITHM,
     MergePatch,
     inherited_tips,
     new_lines,
@@ -325,7 +326,7 @@ def closing_prompt(
         if patches is not None
         else f"the branch lines that are new since the last review at {commit}"
         if moved
-        else f"the change since the last review: `git diff {commit} {span[1]}`"
+        else f"the change since the last review: `git diff {DIFF_ALGORITHM[0]} {commit} {span[1]}`"
     )
     task = (TASK + KINDS).format(target=target)
     if any(CUT_MARK in part for part in parts):
@@ -880,6 +881,7 @@ def closing_bundle(
             "--src-prefix=a/",
             "--dst-prefix=b/",
             SUBMODULES,
+            *DIFF_ALGORITHM,
             "-U3",
             diff_base,
             revision,
