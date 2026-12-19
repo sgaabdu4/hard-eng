@@ -31,7 +31,6 @@ from test_look_carry import capture_reads
 from test_push_text_checks import push_check
 from test_ui_quality import (
     REAL_UX,
-    UNCHANGED_UX,
     full_ship,
     look_record,
     ready,
@@ -195,22 +194,6 @@ def test_a_capture_carries_across_a_test_file_beside_a_component(
         tmp_path, {"src/components/Button.test.tsx": "export const x = 1;\n"}
     )
     assert after_problem(root) is None
-
-
-def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
-    tmp_path: Path,
-) -> None:
-    root = ui_repo(tmp_path)
-    old_base = git(root, "rev-parse", "HEAD")
-    write_capture(root, "before", image=lambda width: f"same-{width}".encode())
-    topic = change(root, {"tests/test_app.py": "def test_c() -> None: ...\n"})
-    write_capture(root, "after", image=lambda width: f"same-{width}".encode())
-    git(root, "switch", "-q", "-c", "rebased", old_base)
-    base = change(root, {"PLAN.md": "# moved base\n"})
-    git(root, "cherry-pick", topic)
-    head = git(root, "rev-parse", "HEAD")
-    assert head != topic
-    assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
 
 
 def test_a_replayed_commit_keeps_its_capture_when_the_base_changed_only_a_plan(

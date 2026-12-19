@@ -4,12 +4,13 @@ import fnmatch
 import hashlib
 import re
 import subprocess
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 from flutter_screens import dart_import_visible, guideline_problem, resolve_dart_pending
 from gate_config import JsonValue
@@ -281,122 +282,6 @@ def measure_found(
     ]
 
 
-def _unchanged_width_problem(
-    root: Path,
-    by_image: Mapping[str, tuple[Path, dict[str, object]]],
-    stems: list[str],
-    width: int,
-    head: str,
-    base: str,
-    *,
-    routes: Sequence[str],
-    allow_dirty_after: bool,
-    min_mtime_ns: int,
-) -> str | None:
-    from capture_fresh import capture_current
-
-    before_entry = by_image.get(f"{stems[0]}-{width}.png")
-    after_entry = by_image.get(f"{stems[1]}-{width}.png")
-    if before_entry is None or after_entry is None:
-        return f"the unchanged pair has no measured record at {width} px; capture it at every width"
-    _, before = before_entry
-    after_path, after = after_entry
-    for side, record in (("Before", before), ("After", after)):
-        if off_surface(str(record.get("route", "")), routes):
-            return (
-                f"the unchanged {side} capture {record['image']} is of the page "
-                f"{record.get('route') or 'unknown'}, but the plan names {', '.join(routes)}; capture the changed screen"
-            )
-    if before["sha256"] != after["sha256"]:
-        return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
-    if not (
-        capture_current(root, before, base, allow_dirty=True)
-        and capture_current(root, after, head, allow_dirty=True)
-    ):
-        return (
-            f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
-            "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
-        )
-    if before.get("dirty") or (not allow_dirty_after and after.get("dirty")):
-        return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
-    if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
-        return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    return _unchanged_findings_problem(before, after, width)
-
-
-def _unchanged_findings_problem(
-    before: Mapping[str, object], after: Mapping[str, object], width: int
-) -> str | None:
-    import ui_regress
-
-    if ui_regress.cover_rule_recovery(before, after):
-        return f"the unchanged pair uses different cover rules at {width} px. {ui_regress.COVER_RULE_UPGRADE}"
-    new, same_screen = ui_regress.compare_findings(after, before)
-    if recovery := ui_regress.position_replay_recovery(after, new, base=before):
-        return recovery
-    if not same_screen:
-        return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
-    if new:
-        return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
-    return None
-
-
-def pair_stems(source: Path, found: re.Match[str]) -> tuple[list[str], str]:
-    """The capture names of the plan's unchanged pair, or the first link that names no capture in `.hard-eng/browser`."""
-    folder = (source / ".hard-eng/browser").resolve()
-    stems = []
-    for link in (found[1], found[2]):
-        path = (source / link).resolve()
-        name = CAPTURE_NAME.fullmatch(path.name)
-        if path.parent != folder or name is None:
-            return [], link
-        stems.append(name[1])
-    return stems, ""
-
-
-def unchanged_problem(
-    root: Path,
-    reference: str,
-    head: str,
-    base: str,
-    *,
-    routes: Sequence[str] = (),
-    allow_dirty_after: bool = False,
-    min_mtime_ns: int = 0,
-    evidence: Path | None = None,
-) -> str | None:
-    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
-    from browser import WIDTHS
-
-    found = UNCHANGED_LINE.match(reference)
-    if found is None:
-        return None
-    source = evidence or root
-    stems, wrong = pair_stems(source, found)
-    if wrong:
-        return (
-            f"the unchanged pair must name captures in .hard-eng/browser, not {wrong}"
-        )
-    by_image = {
-        str(record["image"]): (path, record)
-        for path, record in browser_record_files(source)
-    }
-    for width in WIDTHS:
-        if problem := _unchanged_width_problem(
-            root,
-            by_image,
-            stems,
-            width,
-            head,
-            base,
-            routes=routes,
-            allow_dirty_after=allow_dirty_after,
-            min_mtime_ns=min_mtime_ns,
-        ):
-            return problem
-    return None
-
-
 def on_route(captured: str, route: str) -> bool:
     """Whether a captured page is the route itself or a path, query or fragment below it; a `[name]` segment of the route matches any one path segment; the home route `/` is the home page only; a hash that starts with `/` is part of the route, not a fragment."""
     if "#/" in captured or "#/" in route:
@@ -429,6 +314,126 @@ def _stem(record: Mapping[str, object]) -> str:
     return name[1] if name else str(record["image"])
 
 
+class Problem(NamedTuple):
+    label: str
+    sentence: str
+    step: str = ""
+
+
+Problems = list[Problem]
+
+
+def _whole(problem: Problem) -> str:
+    return f"{problem.sentence}; {problem.step}" if problem.step else problem.sentence
+
+
+def problem_text(heading: str, problems: Sequence[Problem]) -> str | None:
+    """The one text for problems: the old sentence alone for one problem, else a count line and a line for each, identical lines once; a step that two or more lines share is printed once, after them."""
+    unique = list(dict.fromkeys(problems))
+    if len(unique) < 2:
+        return _whole(unique[0]) if unique else None
+    labels: dict[str, list[str]] = {}
+    for problem in unique:
+        if problem.step:
+            labels.setdefault(problem.step, []).append(problem.label)
+    shared = {step: names for step, names in labels.items() if len(names) > 1}
+    lines = []
+    for problem in unique:
+        text = problem.sentence if problem.step in shared else _whole(problem)
+        lines.append(f"- {problem.label}: {text}" if problem.label else f"- {text}")
+    for step, names in shared.items():
+        target = (
+            "the lines above that name none"
+            if len(shared) == 1
+            else f"findings at {', '.join(names)}"
+        )
+        lines.append(f"- step for {target}: {step}")
+    return "\n".join([f"{len(unique)} problems with {heading}:", *lines])
+
+
+def set_problems(stem: str, problems: Problems) -> Problems:
+    return [problem._replace(label=f"`{stem}` {problem.label}") for problem in problems]
+
+
+def _off_surface_sentence(peer: Mapping[str, object], routes: Sequence[str]) -> str:
+    return f"the After capture {peer['image']} is of the page {peer.get('route') or 'unknown'}, but the plan's Surface names {', '.join(routes)}; capture the changed screen"
+
+
+def off_surface_problem(
+    by_image: Mapping[str, tuple[Path, dict[str, object]]],
+    stem: str,
+    routes: Sequence[str],
+) -> Problem | None:
+    """The first record of the set that shows a page other than `routes`, as a problem."""
+    from browser import WIDTHS
+
+    for width in WIDTHS:
+        entry = by_image.get(f"{stem}-{width}.png")
+        if entry is not None and off_surface(str(entry[1].get("route", "")), routes):
+            return Problem(f"{width} px", _off_surface_sentence(entry[1], routes))
+    return None
+
+
+def _set_problems(
+    root: Path,
+    by_image: Mapping[str, tuple[Path, dict[str, object]]],
+    stem: str,
+    head: str,
+    routes: Sequence[str],
+    hashes: set[str],
+    *,
+    allow_dirty: bool,
+    min_mtime_ns: int,
+    new_findings: NewFindings,
+    own_only: bool,
+) -> Iterator[Problem]:
+    from browser import WIDTHS
+    from capture_fresh import capture_current, not_current_reason
+
+    seen = False
+    pending: Problems = []
+    for width in WIDTHS:
+        label = f"{width} px"
+        entry = by_image.get(f"{stem}-{width}.png")
+        if entry is None:
+            missing = Problem(
+                label,
+                f"the After capture {stem} has no measured record at {width} px; capture it at every width",
+            )
+            if own_only and not seen:
+                pending.append(missing)
+            else:
+                yield missing
+            continue
+        path, peer = entry
+        off = off_surface(str(peer.get("route", "")), routes)
+        if own_only and off and not seen:
+            return
+        seen = True
+        yield from pending
+        pending.clear()
+        if off:
+            yield Problem(label, _off_surface_sentence(peer, routes))
+        if not capture_current(root, peer, head, allow_dirty=allow_dirty):
+            yield Problem(
+                label,
+                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
+                + not_current_reason(root, peer, head),
+            )
+        if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
+            yield Problem(
+                label,
+                f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
+            )
+        if peer.get("findings") and (step := new_findings(peer)):
+            yield Problem(
+                label,
+                f"the measured capture {peer['image']} has findings ({finding_rules(peer)})",
+                step,
+            )
+        hashes.add(str(peer["sha256"]))
+
+
 def capture_set_problem(
     root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
@@ -439,43 +444,25 @@ def capture_set_problem(
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
     new_findings: NewFindings,
-) -> tuple[str | None, set[str]]:
-    """Why one capture set is not a clean measured set of the head, plus its image hashes when clean; findings for which `new_findings` gives no step, as the base capture of the screen records them, block nothing."""
-    from browser import WIDTHS
-    from capture_fresh import capture_current, not_current_reason
-
+    own_only: bool = False,
+    collect: bool = True,
+) -> tuple[Problems, set[str]]:
+    """The problems of one capture set at every width, each as (width, sentence), plus its image hashes when clean; with `collect` off, only the first problem, after the same calls that stop at it; findings for which `new_findings` gives no step, as the base capture of the screen records them, block nothing. With `own_only`, a set whose first record is not on `routes` gives neither a problem nor hashes."""
     hashes: set[str] = set()
-    for width in WIDTHS:
-        entry = by_image.get(f"{stem}-{width}.png")
-        if entry is None:
-            return (
-                f"the After capture {stem} has no measured record at {width} px; capture it at every width",
-                set(),
-            )
-        path, peer = entry
-        if off_surface(str(peer.get("route", "")), routes):
-            return (
-                f"the After capture {peer['image']} is of the page {peer.get('route') or 'unknown'}, but the plan's Surface names {', '.join(routes)}; capture the changed screen",
-                set(),
-            )
-        if not capture_current(root, peer, head, allow_dirty=allow_dirty):
-            return (
-                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
-                + not_current_reason(root, peer, head),
-                set(),
-            )
-        if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
-            return (
-                f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
-                set(),
-            )
-        if peer.get("findings") and (step := new_findings(peer)):
-            return (
-                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); {step}",
-                set(),
-            )
-        hashes.add(str(peer["sha256"]))
-    return None, hashes
+    found = _set_problems(
+        root,
+        by_image,
+        stem,
+        head,
+        routes,
+        hashes,
+        allow_dirty=allow_dirty,
+        min_mtime_ns=min_mtime_ns,
+        new_findings=new_findings,
+        own_only=own_only,
+    )
+    problems = list(found if collect else islice(found, 1))
+    return problems, set() if problems else hashes
 
 
 def measured_digest_problem(
@@ -497,31 +484,34 @@ def measured_digest_problem(
         digest: _capture_stems(root, records, digest, head, allow_dirty=allow_dirty)
         for digest in sorted(set(digests))
     }
+    problems: Problems = []
     if unmatched := [digest[:12] for digest, stems in found.items() if not stems]:
         names = (
             f"an After image (sha256 {unmatched[0]}) matches"
             if len(unmatched) == 1
             else f"{len(unmatched)} After images (sha256 {', '.join(unmatched)}) match"
         )
-        return (
-            f"{names} no measured capture in .hard-eng/browser; "
-            "take After images with `browser capture` or `browser measure`, and draw rings only with --ring"
-        )
-    for stems in found.values():
-        for stem in stems:
-            problem, _ = capture_set_problem(
-                root,
-                by_image,
-                stem,
-                head,
-                routes,
-                allow_dirty=allow_dirty,
-                min_mtime_ns=min_mtime_ns,
-                new_findings=new_findings,
+        problems.append(
+            Problem(
+                "",
+                f"{names} no measured capture in .hard-eng/browser; "
+                "take After images with `browser capture` or `browser measure`, and draw rings only with --ring",
             )
-            if problem:
-                return problem
-    return None
+        )
+    for stem in dict.fromkeys(stem for stems in found.values() for stem in stems):
+        lines, _ = capture_set_problem(
+            root,
+            by_image,
+            stem,
+            head,
+            routes,
+            allow_dirty=allow_dirty,
+            min_mtime_ns=min_mtime_ns,
+            new_findings=new_findings,
+        )
+        if lines:
+            problems += set_problems(stem, lines)
+    return problem_text("the After images", problems) if problems else None
 
 
 def measured_problem(
@@ -765,16 +755,16 @@ def ship_problem(
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
         return problem
-    unchanged = visible and UNCHANGED_LINE.match(reference_section(plan_text))
-    if unchanged and (
-        problem := unchanged_problem(
+    if visible and UNCHANGED_LINE.match(reference_section(plan_text)):
+        from ui_unchanged import unchanged_problem
+
+        if problem := unchanged_problem(
             root,
             reference_section(plan_text),
             head,
             merge_base(root, base_ref, head=head, base_sha=base_sha),
-        )
-    ):
-        return problem
+        ):
+            return problem
     if problem := guideline_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):

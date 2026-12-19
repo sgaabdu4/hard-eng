@@ -38,7 +38,7 @@ def test_shipped_models_json_loads_with_expected_defaults_and_flags() -> None:
             "service_tier": "default",
         },
         "implementation": {
-            "model": "gpt-6.2-sol",
+            "model": "gpt-6.3-astra",
             "effort": "high",
             "service_tier": "default",
         },
