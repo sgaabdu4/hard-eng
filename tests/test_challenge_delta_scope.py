@@ -502,3 +502,20 @@ def test_a_must_fix_marker_at_the_line_start_with_no_place_gives_an_open_round(
     edit(branch, "src/a.py", 4, "line_4 = 44\n")
     prompt = run(branch, tmp_path, "the fix", "VERDICT: clean")
     assert "This is a delta round" not in prompt
+
+
+PLACELESS_FORM = "A fault with no file and line starts its line with `must fix`, then states the fault."
+
+
+def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_place(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text("".join(f"line_{n} = {n}\n" for n in range(1, 7)))
+    hunt = run(branch, tmp_path, "the change", "VERDICT: clean")
+    edit(branch, "src/a.py", 4, "line_4 = 44\n")
+    delta = run(branch, tmp_path, "the fix", "VERDICT: clean")
+    assert "This is a delta round" in delta
+    assert PLACELESS_FORM in hunt
+    assert PLACELESS_FORM in delta
