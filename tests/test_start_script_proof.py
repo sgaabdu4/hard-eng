@@ -105,7 +105,10 @@ def test_the_old_finder_accepts_equal_start_scripts(
     base = git(root, "rev-parse", "origin/main")
     hand_record(root, "after-base", ["a" * 64], commit=base)
     head = hand_record(root, "after", head_scripts)
-    assert (old_finder(root, root, lambda: base)(head) is None) is old
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(head)
+        is None
+    ) is old
 
 
 MEASURE_BASE = "set a fresh session to 1280 x 900, open /account, then run `python3 .hooks/hard-eng.py browser measure --session <name> --name after-base`"
@@ -176,7 +179,10 @@ def test_the_base_steps_name_the_start_scripts_of_the_head(
     }
     if scripts:
         record["start_scripts"] = ["a" * 64]
-    text = old_finder(root, root, lambda: base)(record) or ""
+    text = (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        or ""
+    )
     assert "take its capture so they count as old" in text
     assert named in text
     assert (SAME_SCRIPTS in text) is scripts

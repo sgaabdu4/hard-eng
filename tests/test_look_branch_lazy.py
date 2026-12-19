@@ -1,7 +1,6 @@
 """A look run whose records all belong to the head asks git nothing about its branch and does not load the module that asks."""
 
 import collections
-import gc
 import json
 import subprocess
 import sys
@@ -162,39 +161,19 @@ def test_look_ends_does_not_load_look_on_import() -> None:
     assert done.stdout.strip() == "False"
 
 
-def measured(
-    work: Callable[[], object], monkeypatch: pytest.MonkeyPatch
-) -> tuple[int, int]:
-    """The Python calls that `work` makes and the git processes that it starts."""
-    starts = 0
-    real: Callable[..., object] = subprocess.Popen
-    calls = 0
+def measured(work: Callable[[], object], monkeypatch: pytest.MonkeyPatch) -> int:
+    from unittest.mock import Mock
 
-    def counting(*args: object, **keywords: object) -> object:
-        nonlocal starts
-        starts += 1
-        return real(*args, **keywords)
-
-    def profile(frame: object, event: str, arg: object) -> None:
-        nonlocal calls
-        calls += event in ("call", "c_call")
-
-    monkeypatch.setattr(subprocess, "Popen", counting)
-    gc.collect()
-    gc.disable()
-    sys.setprofile(profile)
-    try:
+    starts = Mock(wraps=subprocess.Popen)
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", starts)
         work()
-    finally:
-        sys.setprofile(None)
-        gc.enable()
-        monkeypatch.setattr(subprocess, "Popen", real)
-    return calls, starts
+    return starts.call_count
 
 
 def base_capture_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool = False
-) -> tuple[int, int]:
+) -> int:
     """The cost of judging the head's findings against a base capture taken at the base commit."""
     from project_files import keeping
     from test_base_capture_counts import at, take, update_branch

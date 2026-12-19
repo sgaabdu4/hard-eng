@@ -335,7 +335,9 @@ def test_every_finding_in_a_state_absent_at_the_base_is_new(
     absent(root, base)
     head = json.loads((root / f".hard-eng/browser/after-{WIDTHS[0]}.json").read_text())
     head["findings"] = [{"rule": "text-size", "check": "Save"}]
-    assert ui_regress.old_finder(root, root, lambda: base)(head) == (
+    assert ui_regress.old_finder(
+        root, root, lambda: base, git(root, "rev-parse", "HEAD")
+    )(head) == (
         f"the state after does not exist at the base {base[:12]}: its click step 1 "
         "finds no element there, so each of its findings is new; "
         "fix the screen and capture it again"
@@ -378,7 +380,9 @@ def test_a_matched_base_reads_no_absent_record(
     assert problem(matched) == ""
     head = json.loads(images(matched, "after")[0].with_suffix(".json").read_text())
     head["findings"] = [{"rule": "text-size", "check": "Save"}]
-    finder = ui_regress.old_finder(matched, matched, lambda: base_of(matched))
+    finder = ui_regress.old_finder(
+        matched, matched, lambda: base_of(matched), git(matched, "rev-parse", "HEAD")
+    )
     assert finder(head) == "fix the screen and capture it again"
     assert reads == []
     refused = screen(tmp_path / "refused", every(WHOLE), None)
@@ -465,7 +469,9 @@ def test_old_finder_gives_the_update_message_for_an_older_base(
         step_targets=[DIGEST],
         findings=[{"rule": "text-size", "check": "Save"}],
     )
-    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    found = ui_regress.old_finder(
+        root, root, lambda: base, git(root, "rev-parse", "HEAD")
+    )(head)
     assert found is not None
     assert "keeps no digest of its step targets, as an older Hard Eng took it" in found
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import agent_hooks
 import hook_chain
+import release_history
 import source_trees
 from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
 from local_edits import (
@@ -24,13 +25,7 @@ from local_edits import (
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import (
-    COMMIT_ID,
-    StaleRelease,
-    ordered,
-    reached_main,
-    recorded_revisions,
-)
+from release_history import COMMIT_ID, StaleRelease, recorded_revisions
 from submodules import update_submodules
 from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
@@ -135,7 +130,7 @@ def verified_revision(revision: str) -> bool:
 
 def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
     """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main."""
-    return reached_main(
+    return release_history.reached_main(
         previous,
         lambda page: github_json(
             f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
@@ -223,7 +218,7 @@ def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, 
         check=True,
         timeout=60,
     )
-    ordered(source, revision, previous)
+    release_history.ordered(source, revision, previous)
     subprocess.run(
         ["git", "worktree", "add", "--quiet", "--detach", str(old), previous],
         cwd=source,
@@ -841,9 +836,13 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
         return None
     revision, previous = found
     try:
-        diff = ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"]
-        paths = subprocess.check_output(diff, cwd=root, text=True)
-        names = set(paths.split("\0")) - {""}
+        names = set(
+            subprocess.check_output(
+                ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"],
+                cwd=root,
+                text=True,
+            ).split("\0")
+        ) - {""}
         subjects = commit_subjects(root, base)
     except subprocess.CalledProcessError:
         return None
@@ -887,10 +886,12 @@ def release_installed(
     env = hook_chain.own_hooks_env(root)
     key = ("tree_plan", str(root), str(source))
     made = keep("listings", key, lambda: update_plan(root, source, source, env))
+    changes, links = made[:2]
     if (
         not names <= allowed
         or (env is not None and ".husky/pre-push" in names)
-        or any(made[:2])
+        or changes
+        or links
         or any(
             (root / name).exists()
             for name in scaffold_files(old) - scaffold_files(source)

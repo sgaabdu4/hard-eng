@@ -509,33 +509,31 @@ def branch_base(root: Path, base_branch: str, head: str) -> str:
 
 
 def old_finder(
-    root: Path, evidence: Path, point: Callable[[], str], head: str = ""
+    root: Path, evidence: Path, point: Callable[[], str], head: str
 ) -> Callable[[Mapping[str, object]], str | None]:
     """How to clear the findings of a record: None when the base capture of its screen records each of them, so none is new and none blocks; the base steps when that capture is missing; else fix the screen."""
     fix = FIX_SCREEN
 
     def new_findings(record: Mapping[str, object]) -> str | None:
-        from capture_fresh import checkout_head
         from ui_position import position_replay_recovery
         from ui_proof import _stem, browser_record_files
 
         if not (base := point()):
             return fix
-        tip = head or checkout_head(root)
         stem = _stem(record)
 
         if recovery := position_replay_recovery(
             record, cast(list[dict[str, object]], record.get("findings") or [])
         ):
             advice = base_capture_recovery(
-                root, base, tip, stem, record, positional=True
+                root, base, head, stem, record, positional=True
             )
             return f"{advice}. {recovery}" if advice else recovery
         items = browser_record_files(evidence)
         changed = False
         for key, findings in _finding_groups(record).items():
             problem, worse = _group_problem(
-                (root, base, tip),
+                (root, base, head),
                 record,
                 findings,
                 (stem, evidence, items),
@@ -837,7 +835,7 @@ def regress_problem(
     groups: Sequence[tuple[Sequence[str], Sequence[str]]],
     plans: Mapping[str, str],
     point: Callable[[], str],
-    head: str = "",
+    head: str,
 ) -> str | None:
     """For each route group, given as its clean capture names and plan names, each head capture against the base capture of the same screen; a plan whose Surface is New has no base screen, and a head capture with no view facts has nothing to compare."""
     from browser import WIDTHS
@@ -863,10 +861,10 @@ def regress_problem(
         return None
     if not (base := point()):
         return "the base commit of this branch is unknown, so no capture can show whether the change makes a screen worse; fetch the base branch"
-    from capture_fresh import ask_changes, checkout_head
+    from capture_fresh import ask_changes
 
     ask_changes(root, {str(record.get("commit")) for _, record in items}, base)
-    commits = (root, base, head or checkout_head(root))
+    commits = (root, base, head)
     lines: list[str] = []
     for stem, heads, texts, stems in screens:
         found = _screen_problem(
