@@ -14,6 +14,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Generator
+from fractions import Fraction
 from pathlib import Path
 from types import FrameType
 from typing import NamedTuple
@@ -123,8 +124,8 @@ def _sampler_read(path):
         path = bytes.decode(path, "utf-8", "surrogateescape")
     if not isinstance(path, str) or not path.endswith("/stat"):
         return False
-    _, slash, pid = path[:-5].rpartition("/")
-    if not slash or not pid.isascii() or not pid.isdecimal():
+    root, _, pid = path[:-5].rpartition("/")
+    if root != "/proc" or not pid.isascii() or not pid.isdecimal():
         return False
     frame = sys._getframe().f_back.f_back
     while frame is not None:
@@ -618,8 +619,17 @@ def verdict(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
+    base, head, control = (
+        Fraction(
+            sum(values(counted, side, "sampler reads")),
+            sum(values(counted, side, "sampler scans")) or 1,
+        )
+        for side in SIDES
+    )
+    excess = head > base + abs(base - control)
+    reason = "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
-    return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
+    return f"{name}: counts head <= base: {'yes' if fewer and not excess else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}{reason}"
 
 
 def counted_runs(
