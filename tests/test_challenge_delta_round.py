@@ -91,7 +91,9 @@ def test_a_new_finding_on_an_unchanged_line_is_not_counted(
     reviewed(branch, tmp_path, monkeypatch)
     edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
     (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
-    output = "src/other.py:2 `must fix` an old read that no review named\nVERDICT: findings"
+    output = (
+        "src/other.py:2 `must fix` an old read that no review named\nVERDICT: findings"
+    )
     run(branch, tmp_path, "fix with a new helper", output)
     outcome, _, text = counted(branch)
     assert outcome == "clean"

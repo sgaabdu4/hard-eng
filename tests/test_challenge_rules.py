@@ -89,7 +89,10 @@ def test_the_round_after_findings_only_checks_the_points_of_the_last_review(
     assert "src/a.py:3 breaks when the list is empty" in prompt
     assert "sort it again into the three kinds" in prompt
     assert "stays open until it is removed or declined" in prompt
-    assert "list every new fault that you can prove in its added or changed lines" in prompt
+    assert (
+        "list every new fault that you can prove in its added or changed lines"
+        in prompt
+    )
     assert "Read the whole change" not in prompt
 
 
@@ -193,7 +196,10 @@ def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machine
     assert "a check in the faulty code and a test are fine" in shown
     assert "a new mode, option, fallback or stored state is not" in shown
     assert "every file:line of the finding before the `::`" in shown
-    assert "`must fix` needs a fix or a decline; a `worth fixing` point does not block" in shown
+    assert (
+        "`must fix` needs a fix or a decline; a `worth fixing` point does not block"
+        in shown
+    )
     assert "cannot tell whether the outcome needs a part, keep it" in shown
     assert "review rounds with findings" not in shown
 
