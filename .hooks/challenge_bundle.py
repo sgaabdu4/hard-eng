@@ -35,7 +35,7 @@ from challenge import (
 )
 from challenge_carry import SUBMODULES
 from challenge_tree import (
-    DIFF_ALGORITHM,
+    LINE_OPTIONS,
     MergePatch,
     inherited_tips,
     new_lines,
@@ -62,7 +62,7 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
-SHOWN_DIFF = "git diff " + " ".join(DIFF_ALGORITHM)
+SHOWN_DIFF = "git diff " + " ".join(LINE_OPTIONS)
 DELTA_ROUND = "<delta round>"
 WRAPPED_PLACE = re.compile(
     rf"(?:^|(?<=[\s\]]))[(\[]((?=[^\s:]*[A-Za-z]){PLACE_PATH}:\d+)(?!\d)"
@@ -875,14 +875,11 @@ def closing_bundle(
         else _git_output(
             root,
             "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
             "--no-color",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             SUBMODULES,
-            *DIFF_ALGORITHM,
+            *LINE_OPTIONS,
             "-U3",
             diff_base,
             revision,

@@ -432,7 +432,7 @@ def test_asking_again_with_no_base_keeps_a_request_that_was_made_with_a_base(
         monkeypatch,
         capsys,
         first,
-        "git diff --diff-algorithm=myers --indent-heuristic",
+        "git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic",
     )
 
 
