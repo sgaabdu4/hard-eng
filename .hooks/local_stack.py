@@ -57,7 +57,7 @@ WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
 KEEP_TITLE = "Keep the E2E recording of a failed run"
 NO_RECORDING = f"runs `{CI_RUN}` but keeps no recording when it fails"
 GITLAB_FIX = "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)"
-ONE_PLAYWRIGHT_RUN = r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
+SHELL_CHARACTERS = frozenset(";&|<>()`$\\")
 TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
 FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
 FAILURE_CONDITIONS = ("failure()", "always()", "!cancelled()")
@@ -512,6 +512,20 @@ def _gitlab_paths(artifacts: object) -> list[str]:
     ]
 
 
+def one_playwright_run(script: str) -> bool:
+    """`script` is one `playwright test` command (`bunx`, `npx` or `bun x` before it is fine) whose arguments hold no shell character, no newline and no `--`, so flags added after it reach Playwright."""
+    if script != script.lstrip() or any(end in script for end in "\n\r\f\v"):
+        return False
+    words = script.split()
+    for prefix in (["bunx"], ["npx"], ["bun", "x"]):
+        if words[: len(prefix)] == prefix:
+            words = words[len(prefix) :]
+            break
+    return words[:2] == ["playwright", "test"] and all(
+        word != "--" and SHELL_CHARACTERS.isdisjoint(word) for word in words[2:]
+    )
+
+
 def _suite_arguments(script: str, suite: Suite) -> list[set[str]]:
     """The whole arguments after the suite command on each start script line that runs it; `--name value` reads as `--name=value`."""
     import shlex
@@ -548,9 +562,7 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
     ):
         return []
     name = suite.command.split()[-1]
-    if not re.fullmatch(
-        ONE_PLAYWRIGHT_RUN, str(manifest.get("scripts", {}).get(name, ""))
-    ):
+    if not one_playwright_run(str(manifest.get("scripts", {}).get(name, ""))):
         why = (
             f"{where}:1 script `{name}` is not one `playwright test` command, so `{CI_RUN}` "
             f"cannot add `{TRACE_FLAGS.strip()}` and a failed run keeps no trace; make `{name}` "
