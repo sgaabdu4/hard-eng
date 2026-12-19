@@ -249,9 +249,10 @@ def test_the_untouched_note_names_both_design_files(
     run_look(project, "claude", images)
     assert (
         "Code does not count a [judgement] item on them. An item of a measured kind "
-        "other than [colour] does not count when that capture has the same measured "
-        "value for its key (for a [weight] or [line] item, also for each element its "
-        "note names) and DESIGN.md and UI-LIBRARY.md did not change; else it counts."
+        "other than [colour] does not count when a base capture of the same screen "
+        "has the same measured value for its key (for a [weight] or [line] item, "
+        "also for each element its note names) and DESIGN.md and UI-LIBRARY.md "
+        "did not change; else it counts."
     ) in re.sub(r"\s+", " ", prompt_text(log))
 
 
@@ -398,6 +399,25 @@ def test_tied_base_captures_with_conflicting_facts_cannot_clear_an_item(
     next_head(project)
     ui_measure.write_record(project, images[0], 390, [], "/leads", measured=LEFT)
     assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "findings"
+
+
+def test_equal_bytes_on_another_route_clear_only_the_judgement_item(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT, base_route="/other")
+    judgement = "image-1.png: the card is cramped [judgement]"
+    record = read_item(tmp_path, project, images, f"{judgement}; {NOT_CENTRED}")
+    assert not_counted(record) == [
+        {
+            "rule": "Alignment",
+            "item": judgement,
+            "reason": "picture not touched by this change",
+        }
+    ]
+    assert record["outcome"] == "findings"
+    rules = record["rules"]
+    assert isinstance(rules, list)
+    assert f"Alignment: Fail — {NOT_CENTRED} Fix: change it." in rules
 
 
 @pytest.mark.parametrize(("route", "steps"), [("/other", None), ("/leads", ["click"])])
