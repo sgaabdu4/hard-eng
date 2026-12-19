@@ -371,6 +371,17 @@ def test_indexeddb_measure_restores_on_the_first_step(
     assert _same_position_state(*records)
 
 
+def test_expired_indexeddb_signin_names_login(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    signed_account(tmp_path, browser)
+    assert COPY in json.loads(role.read_text())
+    account_page(tmp_path, 'location.replace("/login");')
+    assert capture(browser, tmp_path, f"{site}/app.html", "expired", "--state", str(role)) == 1
+    assert f"the page went to the admin sign-in page {site}/login" in capsys.readouterr().err
+    assert kept(tmp_path, "expired") == []
+
+
 @pytest.mark.parametrize("fault", ["bad-copy", "deleted-db", "empty-store"])
 def test_indexeddb_restore_failure_keeps_no_image(
     tmp_path: Path,
