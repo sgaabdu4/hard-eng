@@ -131,14 +131,8 @@ DELAY_SECONDS = {
 }
 PLACE_PATH = r"[\w./][\w./\-\[\]()@]*"
 PLACE = rf"{PLACE_PATH}:\d+"
-MARKUP = r"^(?:[\s>*#`\[\-]|\d+[.)])*"
-FINDING_START = re.compile(rf"{MARKUP}({PLACE})")
-MUST_FIX_LABEL = (
-    r"[*`_\s]*:?[*`_\s]*(?:$|\d|(?:count|total|items|findings|issues|points|none|no)\b)"
-)
-MUST_FIX_START = re.compile(
-    rf"{MARKUP}must fix\b(?![\W_]*(?:none[\W_]*)?$|{MUST_FIX_LABEL})", re.IGNORECASE
-)
+FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
+LABEL_WORDS = {"count", "total", "items", "findings", "issues", "points", "none", "no"}
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
 
 
@@ -497,10 +491,20 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a review that ended with findings has a point with no file:line: a line whose first word after list or markup characters is `must fix`, and no heading or label: nothing but `none`, or after the marker and an optional colon nothing, a digit or a label word, is no point."""
+    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line; a finding line starts with its file:line, which holds no space, so it never starts with `must fix`."""
     return text.rstrip().endswith("VERDICT: findings") and any(
-        MUST_FIX_START.match(line) for line in text.splitlines()
+        map(_placeless_point, text.splitlines())
     )
+
+
+def _placeless_point(line: str) -> bool:
+    """Whether `line`, after its leading characters that are not letters, starts with `must fix` in any case, not followed by a letter, and then holds a word that is no label word; a line with only digits, punctuation and label words after the marker is a heading or a count."""
+    start = next((index for index, char in enumerate(line) if char.isalpha()), 0)
+    after = line[start + 8 :]
+    if line[start : start + 8].lower() != "must fix" or after[:1].isalpha():
+        return False
+    words = "".join(char if char.isalpha() else " " for char in after).lower().split()
+    return not set(words) <= LABEL_WORDS
 
 
 def prompt_for(
