@@ -1,0 +1,66 @@
+# Check code before independent review
+
+Status: Ready
+
+## Outcome + scope
+
+Refuse a new review until code gates pass. Keep review scope, findings, screen proof and shipping rules unchanged.
+Journeys: N/A — local command with no screen or message journey.
+
+## Sources + coverage
+
+Sources: Issue #1533, read in full (body, no comments).
+Reviewer: N/A — one short issue.
+Deliverables: None
+
+- #1533 late complexity failure and repeated rounds: In scope — A failing head gets all findings before a reviewer or task
+- #1533 no weaker checks: In scope — Quick, static and scan gates run together
+- #1533 no extra hook work: In scope — Hook entries retain their module and process budgets
+- #1533 trace, review scope, helper edits, missed or repeated findings, screen evidence and release size: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), part A covers late gates only
+
+## Repository context
+
+Owners: `.hooks/challenge_host.py` dispatches both review routes. It is the only changed review input. `.hooks/gate_runner.py` runs the check. `.hooks/reports.py` selects its gates.
+Same cause: Searched review entry points in deliver, challenge, challenge_host and ship_actions. #1093 narrowed some review rounds but had no effect on late code failures. Both new host requests and local reviewers need this check.
+Single source: Searched gate_schedule, reports and gate_runner. Use the existing quick, static and scan role sets in quick_groups with its install and coverage rules. Use the current request and finished record for HEAD.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous local implementation and commits for #1533 part A. The coordinator owns review and delivery.
+Run the combined check at Ready before a new host task or local review, including outside a host session. Reading a pending or completed round starts none. The reviewing session takes and answers an existing task, so neither `--task` nor `--answer` checks code again.
+
+## Acceptance + steps
+
+- [ ] Regression: A failing head gets all findings before a reviewer or task, with one rerun command and no record. After repair that command passes and review starts. Fix `.hooks/challenge_host.py`, `.hooks/gate_runner.py` and `.hooks/reports.py` → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [ ] Quick, static and scan gates run together even with CI checks, without suites or measured coverage. A Ready plan suffices → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [ ] Reading a running or finished round and taking or answering a task start no gate → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [ ] Hook entries retain their module and process budgets → `tests/test_gate_speed.py::test_stop_after_a_source_edit_starts_few_git_processes`, `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import`, `tests/test_pre_push_challenge_and_speed.py::test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_calls`, `tests/test_worktree_guards.py::test_a_sibling_command_does_not_load_its_hook`.
+- [ ] Hook timing → N/A — coordinator measures all four entries with `hook_work.py`.
+- [ ] Independent review → N/A — coordinator runs `challenge` on the committed change.
+- [ ] Complete → N/A — coordinator verifies the integrated change and closes the plan.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --plan-stage Draft` reused [passing checks](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513111) on develop 4c1d78ca1. Both secret scans passed.
+Execution: One builder. First reproduce the refusal gap with stand-in reviewers, then run focused tests, regression replay, order, quick and rest checks.
+
+## Risks + recovery
+
+Local review can start with uncommitted changes. Check the committed revision so an unstaged repair cannot hide a failure. Commit the fix and rerun the printed command.
+
+## ux_reference
+
+N/A — command output only.
+
+## Verification
+
+Result: Pending
+Evidence: Focused proof and timing pending.
+E2E: N/A — no application journey. Tests drive the command with local fixtures.
+Real service: N/A — no change to an outside call. Tests use stand-in reviewers.
+AI calls: N/A — no new model call.
+Delivery target: Merge
+Delivery: Pending — coordinator owns remote checks and merge.
