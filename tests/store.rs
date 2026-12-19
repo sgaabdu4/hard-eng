@@ -1055,6 +1055,69 @@ fn the_store_path_has_no_part_that_starts_with_a_dot() -> Fine {
     Ok(())
 }
 
+fn pin_misses(
+    name: &str,
+    jobs: &[&str],
+    run: impl Fn(
+        &hard_eng::verify::Options,
+    ) -> Result<hard_eng::work::Summary, hard_eng::work::CheckError>,
+) -> Fine {
+    let repo = ready(name)?;
+    change(&repo)?;
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    let old = "d61e75fbbac28d556deaa6fe7c7cbc23c18b873a6e957ec85376a49b1c709f8c";
+    let current = hard_eng::tools::pin(
+        &hard_eng::tools::embedded_lock()?,
+        "bun",
+        hard_eng::tools::platform().ok_or("unsupported platform")?,
+    )?;
+    let mut keys = std::collections::BTreeMap::new();
+    for (hash, hit) in [
+        (old, false),
+        (old, true),
+        (&current.content_sha256, false),
+        (&current.content_sha256, true),
+    ] {
+        let path = PathBuf::from(real.trim());
+        let pin = hash.to_owned();
+        let options = hard_eng::verify::Options {
+            root: repo.root.clone(),
+            base: repo.base.clone(),
+            records: repo.records.clone(),
+            tools: hard_eng::verify::Tools {
+                bun: hard_eng::work::Tool::pinned(
+                    move || Ok(path.clone()),
+                    move || Ok(pin.clone()),
+                ),
+                store: Some(repo.store()),
+            },
+        };
+        let result = run(&options)?;
+        assert!(result.passed, "{result:?}");
+        for job in jobs {
+            let record = record_of(&repo, job)?;
+            assert_eq!(
+                matches!(record.evidence, Evidence::StoreHit { .. }),
+                hit,
+                "{job}"
+            );
+            if let Some(previous) = keys.insert(*job, record.inputs.clone()) {
+                assert_eq!(previous == record.inputs, hit, "{job}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
+    pin_misses(
+        "store-verify-pin",
+        &["js-test", "changed-lines-covered"],
+        |options| hard_eng::verify::run_as(options, Writer::DeveloperMachine {}, None),
+    )
+}
+
 const COVER: &str = "changed-lines-covered";
 const EVIDENCE: &str = "changed-lines-covered.evidence.json";
 const TYPES: &str = "packages/shared/src/types.ts";
