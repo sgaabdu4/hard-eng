@@ -92,3 +92,82 @@ def test_oversized_dump_stops_reading_before_the_last_row(
         assert int(step("eval", "window.rowsRead")) == 4
     finally:
         step("close")
+
+
+@pytest.mark.parametrize("stage", ["restore", "check"])
+def test_signin_reports_a_gap_when_its_own_check_fails(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    import browser_signin
+
+    app.login_page(tmp_path, app.write_account(app.TOKEN, app.move_to("/app.html")))
+    app.account_page(tmp_path)
+    real = browser_signin.run_tool
+
+    def fail(
+        tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        marker = "const saved = JSON.parse" if stage == "restore" else ".count()"
+        if text and marker in text:
+            place = ["account", "people"]
+            result = place if stage == "restore" else {"error": place}
+            return subprocess.CompletedProcess(
+                arguments, 0, json.dumps(json.dumps(result)), ""
+            )
+        return real(tool, folder, name, *arguments, text=text)
+
+    monkeypatch.setattr(browser_signin, "run_tool", fail)
+    assert app.signin(browser, tmp_path) == 1
+    error = capsys.readouterr().err
+    assert all(
+        word in error
+        for word in ("account", "people", "with the facts in this message")
+    )
+    assert not any(
+        word in error for word in ("capture again", "no image was kept", app.TOKEN)
+    )
+    assert not role.exists()
+
+
+def test_signin_names_the_http_error_and_role_url(
+    tmp_path: Path, browser: ModuleType, role: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app.login_page(tmp_path, app.move_to("/missing.html"))
+    assert app.signin(browser, tmp_path) == 1
+    error = capsys.readouterr().err
+    assert "HTTP 404" in error and "role URL" in error and "credential" not in error
+    assert not role.exists()
+
+
+def test_dump_reports_only_the_named_databases_size(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from browser_indexed_db import dump_indexed_db
+    from ui_load_frames import tool_steps
+
+    step, _, _ = tool_steps(browser.ensure_tool(), tmp_path, session())
+    try:
+        step("open", site + "/cached")
+        step(
+            "eval",
+            "--stdin",
+            text="""
+          Promise.all(["one", "two"].map(name => new Promise((resolve) => {
+            const open = indexedDB.open(name);
+            open.onupgradeneeded = () => open.result.createObjectStore("items").put("x".repeat(600000), 1);
+            open.onsuccess = () => { open.result.close(); resolve(true); };
+          })))
+        """,
+        )
+        with pytest.raises(
+            ValueError, match=r'database "(one|two)".*600\d{3} bytes'
+        ) as error:
+            dump_indexed_db(step)
+        assert "1000000-byte" in str(error.value)
+    finally:
+        step("close")
