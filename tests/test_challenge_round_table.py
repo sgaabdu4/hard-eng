@@ -278,3 +278,40 @@ def test_a_finding_line_whose_file_name_holds_no_letter_is_no_placeless_point(
     text = f"{line}\nVERDICT: findings\n"
     assert challenge.unplaced_must_fix(text) == (kind == "open")
     assert round_kind(branch, last, text) == kind
+
+
+@pytest.mark.parametrize(
+    ("line", "unplaced", "outcome", "kind"),
+    [
+        ("src/my notes.py:1 must fix the import is missing", True, "findings", "open"),
+        ("(app.py:3) must fix the guard is gone", True, "findings", "open"),
+        (
+            "**src/my notes.py:1** must fix the import is missing",
+            True,
+            "findings",
+            "open",
+        ),
+        ("src/app.py:4 must fix the value is wrong", False, "findings", "delta"),
+        (
+            "I found two problems, one is must fix: see src/a.py:3",
+            False,
+            "clean",
+            "open",
+        ),
+        ("Nothing in src/a.py:3 is a must fix.", False, "clean", "open"),
+    ],
+    ids=["spaced-name", "bracketed", "bold", "parsed", "prose", "marker-later"],
+)
+def test_a_must_fix_right_after_a_place_that_no_finding_line_reads_is_a_placeless_point(
+    branch: Path, line: str, unplaced: bool, outcome: str, kind: str
+) -> None:
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(FIVE)
+    last = reviewed(branch)
+    changed(branch / "src/a.py", "hunk")
+    commit(branch, "the fix")
+    text = f"{line}\nVERDICT: findings\n"
+    beside = f"src/app.py:3 worth fixing extra line\n{text}"
+    assert challenge.unplaced_must_fix(text) == unplaced
+    assert challenge_bundle.blocking(beside)[1] == outcome
+    assert round_kind(branch, last, text) == kind
