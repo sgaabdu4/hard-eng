@@ -570,6 +570,23 @@ def test_an_earlier_read_of_equal_bytes_twice_gives_the_full_read(
     assert record["outcome"] == "clean"
 
 
+def test_a_newer_failure_at_the_head_is_kept_as_on_develop(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project, count=1)
+    add_line(project)
+    clipped = "image-1.png: the save button [judgement] is clipped"
+    record, prompt = next_round(
+        tmp_path, project, images, {"Widths": clipped}, ["--all"]
+    )
+    assert DELTA_NOTE not in prompt and record["outcome"] == "findings"
+    log = tmp_path / "claude.log"
+    log.unlink()
+    record = run_look(project, "claude", images)
+    assert not log.exists()
+    assert record["outcome"] == "findings"
+
+
 def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     tmp_path: Path, project: Path
 ) -> None:
