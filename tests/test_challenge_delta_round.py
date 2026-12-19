@@ -1,0 +1,237 @@
+"""A round after a review with findings checks its points again and hunts openly only in the lines changed since that review (#1533)."""
+
+import json
+from pathlib import Path
+
+import challenge
+import pytest
+from conftest import commit, fake_cli, git
+from test_challenge import record_of
+
+FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
+LINES = "".join(f"line_{number} = {number}\n" for number in range(1, 7))
+DELTA = "This is a delta round"
+WHOLE = "Read the whole change"
+
+
+def reviewed(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A first open review with one point at `src/a.py:3`; the reviewed head."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(LINES)
+    (branch / "src/other.py").write_text(LINES)
+    (branch / "tests").mkdir(exist_ok=True)
+    (branch / "tests/tool_helper.py").write_text(LINES)
+    run(branch, tmp_path, "the change", FIRST)
+    return git(branch, "rev-parse", "HEAD")
+
+
+def run(branch: Path, tmp_path: Path, message: str, output: str) -> str:
+    """Commit the work tree and review it with a stand-in reviewer that prints `output`; the prompt it got."""
+    commit(branch, message)
+    log = fake_cli(tmp_path / "bin", "codex", output)
+    log.unlink(missing_ok=True)
+    assert challenge.challenge(branch, None, None) == 0
+    return str(json.loads(log.read_text())["argv"][-1])
+
+
+def counted(branch: Path) -> tuple[str, list[str], str]:
+    """The outcome, the places that still need an answer, and the stored text of the review of HEAD."""
+    record = record_of(branch)
+    head = git(branch, "rev-parse", "HEAD")
+    text = Path(record["output"]).read_text()
+    return record["outcome"], challenge.unanswered_findings(branch, record, head), text
+
+
+def edit(branch: Path, name: str, number: int, text: str) -> None:
+    path = branch / name
+    lines = path.read_text().splitlines(keepends=True)
+    lines[number - 1] = text
+    path.write_text("".join(lines))
+
+
+def test_a_fix_in_an_uncited_new_file_gets_a_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
+    (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
+    (branch / "features/fix").mkdir(parents=True)
+    (branch / "features/fix/PLAN.md").write_text("# Fix\n")
+    prompt = run(branch, tmp_path, "fix with a new helper", "VERDICT: clean")
+    assert DELTA in prompt
+    assert "src/a.py:3 `must fix` the list is read while it is empty" in prompt
+    assert "+line_3 = guard(3)" in prompt
+    assert "+def guard(value):" in prompt
+    assert WHOLE not in prompt
+    assert "This is the one open round" not in prompt
+
+
+@pytest.mark.parametrize("helper", [False, True], ids=["cited-file", "uncited-file"])
+def test_a_must_fix_on_a_line_the_fix_added_ends_the_round_with_findings(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, helper: bool
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 3\nguard = values or None\n")
+    place = "src/a.py:4"
+    if helper:
+        (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
+        place = "src/guard.py:2"
+    output = f"{place} `must fix` the fix passes None on\nVERDICT: findings"
+    run(branch, tmp_path, "fix", output)
+    outcome, open_places, text = counted(branch)
+    assert outcome == "findings"
+    assert open_places == [place]
+    assert "Not counted" not in text
+
+
+def test_a_new_finding_on_an_unchanged_line_is_not_counted(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
+    (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
+    output = "src/other.py:2 `must fix` an old read that no review named\nVERDICT: findings"
+    run(branch, tmp_path, "fix with a new helper", output)
+    outcome, _, text = counted(branch)
+    assert outcome == "clean"
+    assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
+    assert text.endswith("VERDICT: clean\n")
+
+
+def test_a_new_finding_on_changed_tool_code_under_tests_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    edit(branch, "tests/tool_helper.py", 2, "line_2 = read()\n")
+    output = "tests/tool_helper.py:2 `must fix` the tool reads a closed file\nVERDICT: findings"
+    run(branch, tmp_path, "fix the tool too", output)
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["tests/tool_helper.py:2"]
+
+
+def test_a_finding_that_names_an_older_line_and_a_changed_line_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 4, "line_4 = None\n")
+    output = (
+        "src/other.py:2 `must fix` the old read now gets None from src/a.py:4\n"
+        "VERDICT: findings"
+    )
+    run(branch, tmp_path, "fix", output)
+    outcome, open_places, text = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/other.py:2"]
+    assert "Not counted" not in text
+
+
+def test_line_numbers_are_read_on_the_head_side(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    other = branch / "src/other.py"
+    other.write_text("first = 0\nsecond = 0\n" + other.read_text())
+    output = (
+        "src/other.py:4 `must fix` a line that the insertion only moved\n"
+        "src/other.py:2 `must fix` the inserted line hides the first\n"
+        "VERDICT: findings"
+    )
+    run(branch, tmp_path, "insert above", output)
+    outcome, open_places, text = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/other.py:2"]
+    assert f"{challenge.NOT_COUNTED}src/other.py:4" in text
+
+
+def test_a_finding_beside_deleted_lines_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    path = branch / "src/a.py"
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text("".join(lines[:3] + lines[5:]))
+    output = "src/a.py:4 `must fix` the guard that the fix removed is gone\nVERDICT: findings"
+    run(branch, tmp_path, "remove two lines", output)
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/a.py:4"]
+
+
+def test_a_round_after_a_rebase_is_open(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    git(branch, "checkout", "-q", "main")
+    (branch / "NOTES.md").write_text("notes\n")
+    commit(branch, "main moves")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "rebase", "-q", "main")
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
+    assert DELTA not in prompt
+    assert "This is a closing round" not in prompt
+    assert "src/a.py:3 `must fix` the list is read while it is empty" in prompt
+
+
+def test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    opened = reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
+    (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
+    run(branch, tmp_path, "fix with a new helper", "VERDICT: clean")
+    (branch / "src/extra.py").write_text("extra = 1\n")
+    capsys.readouterr()
+    prompt = run(branch, tmp_path, "new code", "VERDICT: clean")
+    assert DELTA not in prompt
+    assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
+
+
+def test_a_round_whose_diff_git_cannot_give_is_open(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    commit(branch, "fix")
+    tree = git(branch, "rev-parse", f"{head}^{{tree}}")
+    (branch / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    assert challenge.challenge(branch, None, None) == 0
+    prompt = str(json.loads(log.read_text())["argv"][-1])
+    assert DELTA not in prompt
+    assert "This is a closing round" not in prompt
+    assert "list every fault you can prove" in prompt
+
+
+def test_an_old_point_that_is_still_open_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
+    output = "src/a.py:3 `must fix` the list is still read while it is empty\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "a helper that is not called yet", output)
+    assert DELTA in prompt
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/a.py:3"]
+
+
+def test_a_cut_delta_diff_needs_the_cut_read_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    path = branch / "src/a.py"
+    path.write_text(path.read_text() + "".join(f"x_{n} = {n}\n" for n in range(3000)))
+    commit(branch, "a long fix")
+    fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    assert challenge.challenge(branch, None, None) == 1
+    assert "did not write `CUT FILES: all read`" in record_of(branch)["outcome"]
+    path.write_text(path.read_text() + "y = 1\n")
+    run(branch, tmp_path, "one more line", f"{challenge.CUT_READ}\nVERDICT: clean")
+    assert record_of(branch)["outcome"] == "clean"
