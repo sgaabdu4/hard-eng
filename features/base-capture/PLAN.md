@@ -1,6 +1,6 @@
 # Base capture: a capture at the update commit counts as the base capture, decided by the reader
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -77,7 +77,7 @@ Commit order: the plan, then the failing tests, then the changes to the readers 
 - [x] Logic: A passing absent-click proof uses at most 17 Git process starts. The same fixture used 19 on the baseline → `tests/test_ui_regress_absent.py::test_passing_absent_click_stays_within_the_git_process_budget`.
 - [x] Logic: The base predicate accepts a separate capture at the head when the diff holds only allowed update paths and refuses project content for the file change itself with readable releases. A later screen edit still stops head-side carry → `tests/test_base_capture_counts.py::test_a_head_capture_counts_when_the_diff_only_has_update_paths`, `tests/test_base_capture_counts.py::test_project_content_is_not_an_update_path` and `tests/test_base_capture_counts.py::test_a_capture_at_the_update_commit_never_stands_for_the_head`.
 - [x] Logic: No gate, setting, flag or environment variable is added, removed or switched off; the debt record code is unchanged → N/A — a test cannot prove that a file did not change; proof: `git diff --stat origin/develop -- hard-eng.gates.json .hooks/gate_config.py '.hooks/debt*.py'` is empty.
-- [ ] Logic: Hook timing → N/A — the coordinator will record the measurement for the reviewed head.
+- [x] Logic: Hook timing → N/A — a repository test cannot time the hooks; the coordinator measured the reviewed head against `develop` with the timing tool: all five entries gave counts head <= base: yes and CPU inside the control band: yes.
 - [x] Logic: A renamed copy of a lone update picture keeps its judgement failures → `tests/test_look_ends.py::test_a_renamed_copy_of_the_only_update_capture_keeps_judgement_failures`.
 - [x] Logic: When a merge brings in the update through its second parent, the same commit qualifies for recovery and for the capture → `tests/test_ui_regress_app_commit.py::test_recovery_finds_the_update_on_the_second_parent`.
 - [x] Logic: Delivered compares the saved record and the recovery commit against the browser pins at the saved head, even from a later checkout → `tests/test_ui_regress.py::test_delivered_uses_the_browser_pins_of_the_saved_head`.
@@ -123,7 +123,7 @@ N/A — no screen changes; these are command-line tool changes, and the printed 
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: Linux, Python 3.12.16. The 141 focused files passed 5,026 tests, including all 115 named acceptance cases. All 19 regression cases failed by assertion before the fix and passed after it. Both sets of four refusal messages matched the expected bytes. Commit order passed. The static check passed five checks, the quick check passed seven and the rest shard passed 22. Each command exited 1 on Draft. The sweep compared six readers on 8,081 layouts over 3,906 linear histories of up to five commits in 138.96 seconds. It sampled up to three records at 390 px and supplied verified releases, setup and formatting results locally. Every ordinary choice and refusal matched develop 8c2b99e25. There were 4,861 ordinary comparisons with fewer Git starts and 240 Before refusals with one extra diff to select recovery. All update differences fit the decisions above. Two additional histories exposed both the renamed-copy error and the missing second-parent recovery on the reviewed code and passed after the fixes. The earlier real GitHub run accepted the update capture and refused both unreadable sources. Hook timing remains open.
 E2E: N/A — no user journey; the flows are proved by real-git fixture tests.
 Real service: Passed — GitHub: installed release 638b9d1a9 over HTTPS and updated to 7bfac2653 in one commit. Both revisions had successful hard-eng checks and clean trees. After an app edit, the proof fetched both trees and accepted a clean update record with a synthetic picture and finding. The revision order, verification, paths and committed setup content agreed with local fixtures. A missing revision and a tree object supplied as a commit both failed checkout with exit 128 and were refused as unreadable. The fixture now reproduces that exception.
