@@ -395,7 +395,6 @@ def capture_stepped_page(
         shoot_page,
     )
     from browser_notes import pointer_file
-    from ui_load_frames import set_viewport, tool_steps
     from ui_requests import settle_script
 
     folder = output_folder(root)
@@ -404,14 +403,21 @@ def capture_stepped_page(
         if width == WIDTHS[0]
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
-    step_tool, _, _ = tool_steps(tool, root, args.session)
-    restored = set_viewport(step_tool, width, args.state)
-    reused = reused and not restored
+    if args.state:
+        from ui_load_frames import set_viewport, tool_steps
+
+        step_tool, _, _ = tool_steps(tool, root, args.session)
+        restored = set_viewport(step_tool, width, args.state)
+        reused = reused and not restored
+    else:
+        require(
+            run_tool(tool, folder, args.session, "set", "viewport", str(width), "900")
+        )
     for step in (
         ("open", args.url),
         ("wait", "--load", "load"),
     ):
-        step_tool(*step)
+        require(run_tool(tool, folder, args.session, *step))
     limited = False
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
