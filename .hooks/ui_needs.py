@@ -30,6 +30,7 @@ from ui_proof import (
     UNCHANGED_LINE,
     NewFindings,
     Problem,
+    Problems,
     guideline_problem,
     is_native,
     problem_text,
@@ -321,7 +322,7 @@ def _web_evidence(
     return None, groups
 
 
-def _plans_text(plan_problems: list[str], web: UiEvidence | str | None) -> str:
+def _plans_text(plan_problems: Problems, web: UiEvidence | str | None) -> str:
     """The plan problems in one text, then what the other valid plans' captures still lack; the look record waits, as it needs captures that these plans may still change."""
     shown: str | None = web if isinstance(web, str) else None
     if isinstance(web, UiEvidence):
@@ -331,9 +332,7 @@ def _plans_text(plan_problems: list[str], web: UiEvidence | str | None) -> str:
             if missing
             else web.drift
         )
-    text = problem_text(
-        "the plans", [Problem("", problem) for problem in plan_problems]
-    )
+    text = problem_text("the plans", plan_problems)
     return "\n".join(part for part in (text, shown) if part)
 
 
@@ -343,18 +342,16 @@ def _plan_state(
     active: dict[str, str],
     visible: list[str],
     when: tuple[str, str, bool, int],
-) -> tuple[list[tuple[str, str, list[str]]], dict[str, tuple[str, ...]], list[str]]:
+) -> tuple[list[tuple[str, str, list[str]]], dict[str, tuple[str, ...]], Problems]:
     """The unchanged plans, the routes of the other plans and the problems of all of them that no capture fixes: a Surface line that cannot be read, and an unchanged pair that does not hold."""
     head, base_branch, dirty_ui, min_mtime_ns = when
     unchanged, unread_problems = _unchanged_plans(active)
     plan_routes, syntax_problems = _plan_routes(active, visible)
-    problems = [*unread_problems, *syntax_problems]
-    if unchanged and (
-        pairs := _unchanged_plans_problem(
+    problems = [Problem("", text) for text in (*unread_problems, *syntax_problems)]
+    if unchanged:
+        problems += _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
         )
-    ):
-        problems.append(pairs)
     return unchanged, plan_routes, problems
 
 
