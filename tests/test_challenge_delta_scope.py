@@ -1,12 +1,15 @@
 """A later round's scope and verdict: a must fix with no place always blocks, places count in every wrapper, and the changed lines do not depend on Git settings (#1533)."""
 
 import json
+import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import challenge
 import challenge_tree
 import pytest
+from comments import changed_lines
 from conftest import commit, fake_cli, git
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta import review_now
@@ -25,6 +28,9 @@ from test_join_review_workflow import find_join_error, refreshed_join
 
 type Round = Callable[[Path, Path, pytest.MonkeyPatch, bool], tuple[Path, str]]
 UNPLACED = "`must fix` The cache is never cleared.\n"
+LINE_OPTIONS = (
+    "--no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic"
+)
 
 
 def first_round(
@@ -346,6 +352,34 @@ def test_a_cut_list_of_new_branch_lines_names_each_cut_line_range(
     assert "1000" not in shown
 
 
+def test_the_command_of_the_cut_notice_adds_each_counted_line_of_a_moved_file(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = (f"value_{number} = {number:>20}\n" for number in range(1, 1001))
+    (branch / "big.py").write_text("".join(lines))
+    reviewed(branch, tmp_path, monkeypatch)
+    last = git(branch, "rev-parse", "HEAD")
+    git(branch, "mv", "big.py", "moved.py")
+    edit(branch, "moved.py", 44, "value_44 = 0\n")
+    prompt = run(
+        branch, tmp_path, "move the file", f"{challenge.CUT_READ}\nVERDICT: clean"
+    )
+    counted_lines = challenge_tree.new_lines(
+        branch, last, git(branch, "rev-parse", "HEAD"), None
+    )
+    words = shlex.split(cut_note(prompt).split("`")[1])
+    shown = subprocess.run(
+        [*words[:2], "-U0", *words[2:]],
+        cwd=branch,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    added = {f"moved.py:{number}" for number, _ in changed_lines(shown)[0]["moved.py"]}
+    assert "moved.py:44" in (counted_lines or [])
+    assert {place for place in counted_lines or [] if "moved.py" in place} <= added
+
+
 def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -367,7 +401,7 @@ def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
     prompt = run(branch, tmp_path, "bump the package", output)
     assert "This is a delta round" in prompt
     assert "package-lock.json" in cut_note(prompt)
-    command = "`git diff --diff-algorithm=myers --indent-heuristic "
+    command = f"`git diff {LINE_OPTIONS} "
     assert command in cut_note(prompt)
     assert f"the change since the last review: {command}" in prompt
     outcome, open_places, text = counted(branch)
