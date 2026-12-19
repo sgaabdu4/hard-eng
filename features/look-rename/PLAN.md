@@ -16,13 +16,13 @@ Reviewer: Round 6 confirmed the round 5 fixes. All 17 round 5 cases and 15 of 18
 Deliverables: None
 
 - Renamed capture of equal bytes on one known route: In scope — A picture with equal bytes on the same known route under a new file name is a closing read
-- No weaker rule on a renamed picture: In scope — Compare kept and renamed runs for five kinds of answers, with and without old capture records
+- No weaker rule on a renamed picture: In scope — Each run in the 50 paired sequences agrees on verdict, counted and dropped items, rechecks and closing frames
 - Near miss, changed bytes: In scope — A new file name with changed bytes is an open read
-- Near miss, two known routes: In scope — A capture record on a second route rules out the alias, even when the new name has an exact capture record
-- Near miss, no known route: In scope — Equal bytes with no known route are not the same picture
-- Near miss, duplicate bytes: In scope — Multiple earlier identities or current copies rule out the alias for closing reads and rechecks
+- Near miss, two known routes: In scope — Captures of equal bytes on two known routes keep an open read, even with an exact new capture
+- Near miss, no known route: In scope — The earlier read must have stored a known route, whether the new picture has a route or neither does
+- Near miss, duplicate bytes: In scope — Copies with equal bytes keep the repeated Fail and send the failing picture again on retry
 - Near miss, a name taken again: In scope — A name that a capture of other bytes took again keeps the result that develop gives
-- Near miss, off the branch: In scope — An earlier read at a head that is not on this branch does not close a renamed picture
+- Near miss, off the branch: In scope — An off-branch read and a read at the branch point provide no alias
 - The changed-lines read and the quote filter (R2): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); the reviews found 12 then 16 required fixes, including wrong passes, wrong blocks and extra reads; the measured case needs only the closing read
 - The Fail carry (R3): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); a picture with a counted Fail has a visual issue, so a new read of it is allowed
 - The UI-LIBRARY.md hold-back (R8) and the dispute carry (R5): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md); same reason as R2; the token cost of the second read stays open on #1495
@@ -65,6 +65,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 - [x] In a three-read case, a reused name keeps its newer Fail when another image takes those bytes → `tests/test_look_rename_cases.py::test_an_older_clean_read_does_not_hide_a_newer_fail_under_a_reused_name`
 - [x] A current picture keeps its earlier finding when another copy has its old bytes → `tests/test_look_rename_cases.py::test_a_renamed_copy_does_not_take_the_earlier_point_of_a_changed_picture`
 - [x] An off-branch read and a read at the branch point provide no alias. A kept name still gets its branch-point recheck → `tests/test_look_rename.py::test_an_earlier_read_off_the_branch_does_not_close_a_renamed_picture`, `tests/test_look_rename_cases.py::test_a_read_before_the_branch_point_gives_a_renamed_picture_no_recheck` and `tests/test_look_rename_cases.py::test_a_name_read_at_the_branch_point_keeps_its_earlier_fail`
+- [x] A name that a capture of other bytes took again keeps the result that develop gives → `tests/test_look_rename.py::test_a_name_that_other_bytes_took_again_keeps_the_develop_result`
 - [x] A kept file name has an empty alias map → `tests/test_look_rename.py::test_a_kept_name_has_no_alias`
 - [x] A clean renamed picture keeps priority when its earlier name has a capture of older bytes → `tests/test_look_rename_cases.py::test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name`
 - [x] All 33 pictures are sent in the simulated round. The 20 equal pictures drop the new item and the 13 changed pictures count it → `tests/test_look_rename_cases.py::test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones`
@@ -80,8 +81,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 ## Baseline + execution
 
 Result: Passed
-Evidence: The branch is on develop 4c1d78ca1, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) and [Canary run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133422) passed. The original rename regression reproduced on develop. The round 4 recheck cases failed on the branch head before the round 4 fixes. The two round 5 command cases failed on the head before the round 5 fixes, only in the renamed arms.
-Evidence: The round 4 test run had 19 failures and 36 passes. Its eight command cases passed on develop at `17f491410`. The four round 5 command arms passed with the develop modules at `4c1d78ca1`.
+Evidence: The branch is on develop 4c1d78ca1, whose [Hard Eng run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133434) and [Canary run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488133422) passed. The original rename regression reproduced on develop. The round 4 recheck cases failed on the branch head before the round 4 fixes. The two round 5 command cases failed on the head before the round 5 fixes, only in the renamed arms. The round 4 test run had 19 failures and 36 passes. Its eight command cases passed on develop at `17f491410`. The four round 5 command arms passed with the develop modules at `4c1d78ca1`.
 Execution: Regression test commits preceded the alias fix. Local proof uses focused tests and the rest shard. The coordinator owns the challenge rounds and the private replay.
 
 ## Risks + recovery
@@ -95,9 +95,7 @@ N/A — no screen changes; `look` is a review command.
 ## Verification
 
 Result: Passed
-Evidence: Linux, Python 3.14.4. At the head with the round 6 fix, the 95 test files that name a changed module or a look module passed (2,771 tests) with the Liberation Sans font. With this machine's default font, one browser test of the reach measure fails by a 141 px gap; it fails the same way on develop (#1529) and reads no file of this change. `check --base origin/develop --shard rest` passed its 22 gates. The commit-order check found nothing. The regression test failed by assertion on the tree before the first fix. The round 6 reader's 17 earlier cases and 18 new chains gave the allowed results, and its command tests passed on a copy of the head. Hook work: not measured; not passed. Not run: the replay on real records (see Limits).
-Evidence: The two command tests passed with kept and renamed files. The lost recheck case uses a synthetic Fail before the rename. Nine of the 50 paired runs failed before the route fix. All 50 passed afterward. The carried entry test failed before the carry fix and passed afterward.
-Evidence: The round 6 command test uses a synthetic Fail under the middle name. Before the ranking fix, the last run asked for R1 again. After the fix it was clean with no recheck. All 50 pairs agreed at every run, including the setup reads.
+Evidence: Linux, Python 3.14.4. At the head with the round 6 fix, the 95 test files that name a changed module or a look module passed (2,771 tests) with the Liberation Sans font. With this machine's default font, one browser test of the reach measure fails by a 141 px gap; it fails the same way on develop (#1529) and reads no file of this change. `check --base origin/develop --shard rest` passed its 22 gates. The commit-order check found nothing. The regression test failed by assertion on the tree before the first fix. The round 6 reader's 17 earlier cases and 18 new chains gave the allowed results, and its command tests passed on a copy of the head. Hook work: not measured; not passed. Not run: the replay on real records (see Limits). The two command tests passed with kept and renamed files. The lost recheck case uses a synthetic Fail before the rename. Nine of the 50 paired runs failed before the route fix. All 50 passed afterward. The carried entry test failed before the carry fix and passed afterward. The round 6 command test uses a synthetic Fail under the middle name. Before the ranking fix, the last run asked for R1 again. After the fix it was clean with no recheck. All 50 pairs agreed at every run, including the setup reads.
 Removed test: tests/test_look_rename.py :: test_equal_bytes_with_no_known_route_are_not_the_same_picture :: The "neither" case of `test_an_earlier_read_without_a_route_stays_open` proves the same behavior.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.
