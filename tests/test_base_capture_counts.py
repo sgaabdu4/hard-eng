@@ -302,20 +302,27 @@ def test_project_content_is_not_an_update_path(
     )
 
 
-def test_a_first_install_points_to_the_base_capture(
+def test_a_base_without_a_source_file_keeps_the_base_capture_steps(
     tmp_path: Path, release_revisions: tuple[str, str]
 ) -> None:
     from ui_regress import old_finder
 
     root = ui_repo(tmp_path)
+    assert not (root / SOURCE_FILE).exists()
     base = head_of(root)
     update(root, {**UPDATE, SOURCE_FILE: revision_file(release_revisions[1])})
     head = save(root, SCREEN)
     take(root, "after", {390: [{"rule": "type-scale", "count": 9}]})
     why = old_finder(root, root, lambda: base, head)(read(root, "after")) or ""
-    assert "no Hard Eng installation" in why and "no update route" in why
-    assert "capture at the base" in why and base[:12] in why
-    assert "Check the recorded revisions" not in why
+    assert why == (
+        "The base records no Hard Eng revision, so no update route exists. "
+        "fix the screen and capture it again. When the base has the same findings, "
+        "take its capture so they count as old: Commit your work, check out the base "
+        f"with `git switch --detach {base[:12]}`, serve it with the same data and signed-in role, "
+        "run `python3 .hooks/hard-eng.py browser capture '<url>/account' --session <fresh-name> --name after-base`, "
+        "with `--state <file>` when the page needs a sign-in, then switch back to the branch and serve it again. "
+        "If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
+    )
 
 
 @pytest.mark.parametrize("missing", ["revisions", "trees"])
