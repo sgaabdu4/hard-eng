@@ -77,7 +77,9 @@ const exceedsLimit = (value, preceding) => {
   return bytes > SIZE_LIMIT;
 };
 for (const { name, version } of await indexedDB.databases()) {
-  if (exceedsLimit({ name, version, stores: [] }, databases.length)) return JSON.stringify({ tooLarge: [name], bytes });
+  const start = bytes + (databases.length ? 1 : 0);
+  const tooLarge = (...place) => JSON.stringify({ tooLarge: place, bytes: bytes - start });
+  if (exceedsLimit({ name, version, stores: [] }, databases.length)) return tooLarge(name);
   let db;
   try {
     db = await request(indexedDB.open(name, version));
@@ -85,7 +87,7 @@ for (const { name, version } of await indexedDB.databases()) {
     for (const storeName of db.objectStoreNames) {
       try {
         const store = await readStore(db, storeName, stores.length);
-        if (!store) return JSON.stringify({ tooLarge: [name, storeName], bytes });
+        if (!store) return tooLarge(name, storeName);
         if (store.kind) return JSON.stringify({ error: [name, storeName], kind: store.kind });
         stores.push(store);
       } catch {
@@ -229,8 +231,8 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
         )
     if "tooLarge" in copy:
         raise CopyRefused(
-            f"IndexedDB {_place(copy['tooLarge'])} needs {copy['bytes']} bytes, over the "
-            f"{TRANSPORT_BYTES}-byte browser transfer limit"
+            f"IndexedDB {_place(copy['tooLarge'])} needs at least {copy['bytes']} bytes. "
+            f"The full copy exceeds the {TRANSPORT_BYTES}-byte browser transfer limit"
         )
     if not isinstance(copy.get("origin"), str) or not isinstance(
         copy.get("databases"), list
@@ -334,11 +336,18 @@ def _load_behind_routes(
     return routes
 
 
-def restore_indexed_db(step: Callable[..., str], state: str, copy: IndexedDB) -> None:
+def restore_indexed_db(
+    step: Callable[..., str],
+    state: str,
+    copy: IndexedDB,
+    *,
+    recovery: str | None = None,
+) -> None:
     marker = uuid.uuid4().hex
     origin = copy.origin
     route = f"{origin}/.hard-eng-state-{uuid.uuid4().hex}"
-    problem = f"{RESTORE_FAILED}. {_retry(state)}"
+    recovery = recovery if recovery is not None else _retry(state)
+    problem = f"{RESTORE_FAILED}. {recovery}"
     routes = _load_behind_routes(step, state, origin, marker, problem)
     safe_step(step, problem, "open", route)
     script = (
@@ -352,11 +361,11 @@ def restore_indexed_db(step: Callable[..., str], state: str, copy: IndexedDB) ->
     if result == "already-open":
         raise ValueError(
             f"{RESTORE_FAILED}: a start script or the page opened a database first. "
-            f"Check the session's start scripts. {_retry(state)}"
+            f"Check the session's start scripts. {recovery}"
         )
     if result is not True:
         place = f": IndexedDB {_place(result)}" if isinstance(result, list) else ""
-        raise ValueError(f"{RESTORE_FAILED}{place}. {_retry(state)}")
+        raise ValueError(f"{RESTORE_FAILED}{place}. {recovery}")
     for pattern in routes:
         safe_step(step, problem, "network", "unroute", pattern)
 
@@ -455,7 +464,11 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
 
 
 def nonempty_stores(
-    step: Callable[..., str], origin: str, wanted: list[list[str]], problem: str
+    step: Callable[..., str],
+    origin: str,
+    wanted: list[list[str]],
+    problem: str,
+    recovery: str,
 ) -> list[list[str]]:
     stores: dict[str, list[str]] = {}
     for database, store in wanted:
@@ -465,12 +478,12 @@ def nonempty_stores(
         CHECK_JS.replace("ORIGIN", json.dumps(origin)).replace(
             "WANTED", json.dumps(list(stores.items()))
         ),
-        problem,
+        f"{problem}. {recovery}",
     )
     if isinstance(result, dict) and "error" in result:
-        raise ValueError(f"{problem}: IndexedDB {_place(result['error'])}")
+        raise ValueError(f"{problem}: IndexedDB {_place(result['error'])}. {recovery}")
     if not isinstance(result, list):
-        raise ValueError(problem)
+        raise ValueError(f"{problem}. {recovery}")
     return result
 
 
@@ -490,7 +503,7 @@ def check_restored(
     if copy.origin != origin:
         return True
     problem = "the saved IndexedDB could not be verified after the page opened; no image was kept"
-    present = nonempty_stores(step, origin, copy.kept, f"{problem}. {_retry(state)}")
+    present = nonempty_stores(step, origin, copy.kept, problem, _retry(state))
     remaining = {tuple(pair) for pair in present}
     for pair in copy.kept:
         if tuple(pair) not in remaining:

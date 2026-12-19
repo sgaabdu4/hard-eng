@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 import uuid
@@ -24,7 +25,8 @@ LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
   .some((input) => input.checkVisibility())"""
 GAP = (
     "Hard Eng cannot keep this sign-in. Prove the signed-in pages with the project's own browser "
-    "tests, report the signed-in captures as not checked, and report this as a Hard Eng gap."
+    "tests, report the signed-in captures as not checked, and report this as a Hard Eng gap "
+    "with the facts in this message."
 )
 
 
@@ -48,11 +50,12 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
         while time.monotonic() < deadline:
             status, _, landed, _ = settled_after_moves(step)
             parts = urlsplit(landed)
-            if (
-                status >= 400
-                or parts.scheme not in ("http", "https")
-                or not parts.hostname
-            ):
+            if status >= 400:
+                incomplete = (
+                    f"The landing page answered HTTP {status}. Check the role URL."
+                )
+                break
+            if parts.scheme not in ("http", "https") or not parts.hostname:
                 break
             if login_place(landed) != login or not json.loads(step("eval", LOGIN_FORM)):
                 return parts._replace(
@@ -74,29 +77,31 @@ def check_saved(
     from browser_indexed_db import nonempty_stores, restore_indexed_db
     from ui_load_frames import settled_after_moves
 
-    problem = "the browser could not reopen the page to check the saved sign-in"
+    problem = f"the browser could not reopen the page to check the saved sign-in. {GAP}"
 
     def verify_step(*arguments: str, text: str | None = None) -> str:
         return safe_step(step, problem, *arguments, text=text)
 
     if copy:
-        restore_indexed_db(verify_step, str(state), copy)
+        restore_indexed_db(verify_step, str(state), copy, recovery=GAP)
         verify_step("open", landing)
     else:
         verify_step("--state", str(state), "open", landing)
     try:
-        step("wait", "--load", "load")
+        verify_step("wait", "--load", "load")
         status, _, where, _ = settled_after_moves(step)
-    except (ValueError, TypeError):
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         raise ValueError(problem) from None
+    if status >= 400:
+        raise ValueError(
+            f"The landing page answered HTTP {status}. Check the role URL. {GAP}"
+        )
     at_login = login_place(where) == login_place(login_url)
     if at_login and login_place(landing) != login_place(login_url):
         raise ValueError(
             "the saved state can hold cookies, localStorage, sessionStorage and supported IndexedDB; "
             f"this app keeps its sign-in in a place that could not be saved. {GAP}"
         )
-    if status >= 400:
-        raise ValueError(f"{problem}; the page answered HTTP {status}")
     if copy:
         wanted = [
             [db["name"], store["name"]]
@@ -105,7 +110,7 @@ def check_saved(
         ]
         copy.kept.extend(
             nonempty_stores(
-                step, copy.origin, wanted, "the browser could not check IndexedDB"
+                step, copy.origin, wanted, "the browser could not check IndexedDB", GAP
             )
         )
     return not at_login
