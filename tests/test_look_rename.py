@@ -58,9 +58,11 @@ def move(image: Path, project: Path, name: str, route: str = ROUTE) -> Path:
     return moved
 
 
-def rename_keeping_record(image: Path, project: Path, name: str) -> Path:
+def rename_keeping_record(
+    image: Path, project: Path, name: str, route: str = ROUTE
+) -> Path:
     moved = image.rename(image.with_name(name))
-    capture(moved, project)
+    capture(moved, project, route)
     return moved
 
 
@@ -322,6 +324,40 @@ def test_a_copy_of_the_previous_version_does_not_revive_a_closed_fail(
     log = install_agent(tmp_path, "claude", 2, good_answer(2))
     record = run_look(project, "codex", [image, copy], ["--all"])
     assert (record["outcome"], rechecks(log)) == ("clean", [])
+
+
+@pytest.mark.parametrize("rename", [move, rename_keeping_record])
+def test_an_unrelated_copy_keeps_the_route_of_a_reused_capture_name(
+    tmp_path: Path, project: Path, rename: Callable[[Path, Path, str, str], Path]
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
+    copy = image.with_name("after.png")
+    copy.write_bytes(image.read_bytes())
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    first = run_look(project, "codex", [copy], ["--all"])
+    assert listed(first, "images")[0]["picture"] == "after.png /leads"
+
+    design(project, KEPT, NEW)
+    image.write_bytes(image.read_bytes() + b"dashboard")
+    capture(image, project, "/dashboard")
+    assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
+    design(project, KEPT, OLD, "Cards use borders.")
+    moved = rename(image, project, "dashboard-390.png", "/dashboard")
+    assert run_look(project, "codex", [moved], ["--all"])["outcome"] == "clean"
+
+    design(project, KEPT, NEW, "Cards use borders.")
+    image.write_bytes(moved.read_bytes() + b"deals")
+    capture(image, project, "/deals")
+    copy.write_bytes(image.read_bytes())
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [copy], ["--all"])
+    assert (record["outcome"], listed(record, "images")[0]["picture"]) == (
+        "findings",
+        "after.png /deals",
+    )
+    assert "not_counted" not in record
 
 
 def test_a_kept_name_has_no_alias() -> None:
