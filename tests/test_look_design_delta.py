@@ -408,13 +408,14 @@ def test_an_open_point_counts_again_in_a_delta_read(
     ]
 
 
-def test_a_settled_dispute_stays_settled_in_a_delta_read(
-    tmp_path: Path, project: Path
-) -> None:
+DISPUTED = "image-1.png: the close dialog asks for a note"
+
+
+def settled_round(tmp_path: Path, project: Path) -> list[Path]:
+    """A findings read of one picture whose item a plan Decision line then clears."""
     from test_look_dispute import dispute
 
     designed(project)
-    disputed = "image-1.png: the close dialog asks for a note"
     ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{CHOICE}"
     text = full_plan("Close a lead with a note.", ux)
     (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
@@ -422,19 +423,41 @@ def test_a_settled_dispute_stays_settled_in_a_delta_read(
     commit(project, "plan")
     line = text.splitlines().index(CHOICE) + 1
     images = make_images(project, 1)
-    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": disputed}))
+    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": DISPUTED}))
     found = run_look(project, "claude", images, ["--plan", PLAN])
     assert found["outcome"] == "findings"
-    assert dispute(project, images, disputed, [f"{PLAN}:{line}-{line}"]) == 0
+    assert dispute(project, images, DISPUTED, [f"{PLAN}:{line}-{line}"]) == 0
+    return images
+
+
+def test_a_settled_dispute_stays_settled_in_a_delta_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images = settled_round(tmp_path, project)
     add_line(project)
     record, prompt = next_round(
-        tmp_path, project, images, {"Alignment": disputed}, ["--plan", PLAN]
+        tmp_path, project, images, {"Alignment": DISPUTED}, ["--plan", PLAN]
     )
     assert DELTA_NOTE in prompt
     assert record["outcome"] == "clean"
     assert not_counted(record) == [
-        {"rule": "Alignment", "item": disputed, "reason": DELTA}
+        {"rule": "Alignment", "item": DISPUTED, "reason": DELTA}
     ]
+
+
+def test_a_new_complaint_about_a_settled_element_counts_when_it_quotes_a_new_line(
+    tmp_path: Path, project: Path
+) -> None:
+    images = settled_round(tmp_path, project)
+    add_line(project)
+    complaint = f'{DISPUTED} [judgement] breaks "{ADDED}"'
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": complaint}, ["--plan", PLAN]
+    )
+    assert DELTA_NOTE in prompt
+    assert record["outcome"] == "findings"
+    assert complaint in fail_line(record, "Alignment")
+    assert not_counted(record) == []
 
 
 def test_a_second_design_change_reads_only_its_own_lines(
