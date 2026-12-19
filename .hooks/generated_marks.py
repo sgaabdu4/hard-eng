@@ -642,6 +642,7 @@ def generated_sources(
 
 
 type LocalizationOutput = tuple[PurePosixPath | None, str] | None
+FLUTTER_GENERATE = re.compile(r"(?m)^[ \t]+generate:[ \t]*true\b")
 
 
 def written_by_generator(
@@ -670,15 +671,40 @@ def localization_output(
             if main is None:
                 return None
             output, file = main
-            relative = path.relative_to(folder)
-            stem, _, extension = file.partition(".")
-            # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
-            pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
-            written = output in (None, relative.parent) and (
-                relative.name == file or re.fullmatch(pat, relative.name) is not None
-            )
+            written = _gen_l10n_writes(output, file, path.relative_to(folder))
             return package if written else None
     return None
+
+
+def _gen_l10n_writes(
+    output: PurePosixPath | None, file: str, relative: PurePosixPath
+) -> bool:
+    stem, _, extension = file.partition(".")
+    # gen-l10n writes `<stem>_<language>.<extension>` only for each bare language code.
+    pat = rf"{re.escape(stem)}_[a-z]{{2,3}}\.{re.escape(extension)}"
+    return output in (None, relative.parent) and (
+        relative.name == file or re.fullmatch(pat, relative.name) is not None
+    )
+
+
+def default_localization_output(checkout: Path, name: str) -> bool:
+    """A file that `flutter gen-l10n` writes with its defaults in a package that has no l10n.yaml and whose pubspec sets `generate: true`: Flutter 3.50.2 writes `lib/l10n/app_localizations.dart` and a file for each language there."""
+    from dart_boundaries import localization_file
+
+    main = localization_file({})
+    path = PurePosixPath(name)
+    package = next(
+        (f for f in path.parents if (checkout / f / "pubspec.yaml").is_file()), None
+    )
+    if main is None or package is None or (checkout / package / "l10n.yaml").exists():
+        return False
+    if not _gen_l10n_writes(main.parent, main.name, path.relative_to(package)):
+        return False
+    try:
+        pubspec = (checkout / package / "pubspec.yaml").read_text(errors="replace")
+    except OSError:
+        return False
+    return FLUTTER_GENERATE.search(pubspec) is not None
 
 
 def main_localization_file(package: Path) -> LocalizationOutput:
