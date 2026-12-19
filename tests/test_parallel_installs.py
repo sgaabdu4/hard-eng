@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tool_setup import TOOL_VERSIONS
+
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
 WORKER = """
 import sys, time
@@ -43,7 +45,7 @@ import json, os, sys, time
 from pathlib import Path
 state = Path(os.environ["STATE"])
 data = Path(os.environ["MISE_DATA_DIR"])
-tool = data / "installs/npm-agent-browser/0.45.0/bin/agent-browser"
+tool = data / "installs/npm-agent-browser" / os.environ["PIN"] / "bin/agent-browser"
 arguments = sys.argv[1:]
 if arguments[1:2] == ["install"]:
     with (state / "install-commands").open("a") as log:
@@ -106,6 +108,7 @@ def fake_tools(tmp_path: Path) -> dict[str, str]:
         },
         "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}",
         "STATE": str(state),
+        "PIN": TOOL_VERSIONS["agent-browser"],
         "HOME": str(tmp_path / "home"),
         "TMPDIR": str(tmp_path / "temporary"),
     }
