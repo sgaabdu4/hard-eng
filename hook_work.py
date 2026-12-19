@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
 from types import FrameType
@@ -167,10 +168,11 @@ def equal_installed_paths(
                 compileall.compile_file(path, quiet=2, force=True)
 
 
+FILE_OPENS = "file opens"
 COUNTS = (
     "calls",
     "imports",
-    "file opens",
+    FILE_OPENS,
     "process starts",
     "git starts",
     "regex compiles",
@@ -180,6 +182,7 @@ SESSION_ID = "hook-work"
 COUNTER = """import sys
 
 _names = set()
+_opened = []
 _state = {"calls": 0, "opens": 0, "starts": 0, "git": 0, "regex": 0, "gates": 0}
 _live = [True]
 
@@ -213,6 +216,8 @@ def _audit(event, args):
         _names.add(args[0])
     elif event == "open":
         _state["opens"] += 1
+        if args and isinstance(args[0], (str, bytes)):
+            _opened.append(args[0])
     elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
         _state["starts"] += 1
         if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
@@ -241,6 +246,7 @@ def _profile(frame, event, argument):
 
 def _reset():
     _names.clear()
+    _opened.clear()
     for key in _state:
         _state[key] = 0
     _live[0] = True
@@ -255,6 +261,11 @@ def _flush(last=True):
     )
     with open(path, "a") as out:
         out.write(line)
+        for opened in _opened:
+            if isinstance(opened, bytes):
+                out.write(f"b {bytes.hex(opened)}\\n")
+            else:
+                out.write(f"s {str.encode(opened, 'utf-8', 'surrogatepass').hex()}\\n")
     if last:
         posix.unlink(path + ".live")
 
@@ -292,6 +303,9 @@ def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...], bool]:
     )
 
 
+OpenCounts = Counter[tuple[str, str]]
+
+
 class Once(NamedTuple):
     code: int
     outcome: str
@@ -300,6 +314,7 @@ class Once(NamedTuple):
     cpu: float
     failed: str
     ending: str
+    opened: OpenCounts | None = None
 
 
 def session_payload(clone: Path) -> str:
@@ -409,16 +424,35 @@ def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
         time.sleep(0.02)
 
 
-def read_counts(folder: Path) -> dict[str, int]:
-    """The sum of the lines that every Python process of one run wrote."""
+def open_name(path: str, roots: dict[str, str]) -> tuple[str, str]:
+    for scope, root in roots.items():
+        if path == root or path.startswith(root + "/"):
+            return scope, path[len(root) :]
+    return "", path
+
+
+def read_counts(
+    folder: Path, roots: dict[str, str]
+) -> tuple[dict[str, int], OpenCounts]:
+    """The total work and named opens from every Python process of one run."""
     total = dict.fromkeys(COUNTS, 0)
+    opened: OpenCounts = Counter()
     for path in folder.iterdir():
         if path.suffix == ".live":
             continue
         for line in path.read_text().splitlines():
+            if line.startswith(("b ", "s ")):
+                raw = bytes.fromhex(line[2:])
+                name = (
+                    os.fsdecode(raw)
+                    if line[0] == "b"
+                    else raw.decode("utf-8", "surrogatepass")
+                )
+                opened[open_name(name, roots)] += 1
+                continue
             for name, number in zip(COUNTS, line.split(), strict=True):
                 total[name] += int(number)
-    return total
+    return total, opened
 
 
 def last_line(stdout: str, stderr: str) -> str:
@@ -518,20 +552,25 @@ class Clone(NamedTuple):
             counts.mkdir()
         self.restore_state()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        env = environment(self.path, self.counter if count else None, counts)
         done = subprocess.run(
             self.command(),
             cwd=self.path,
             input=self.entry.stdin(self.path),
             text=True,
             capture_output=True,
-            env=environment(self.path, self.counter if count else None, counts),
+            env=env,
             check=False,
         )
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
         if count:
             wait_for_processes(counts)
-        work = read_counts(counts) if count else dict.fromkeys(COUNTS, 0)
+        work, opened = (
+            read_counts(counts, {"clone ": str(self.path), "temp ": env["TMPDIR"]})
+            if count
+            else (dict.fromkeys(COUNTS, 0), None)
+        )
         return Once(
             done.returncode,
             outcome_of(done.returncode, done.stdout, done.stderr),
@@ -540,11 +579,13 @@ class Clone(NamedTuple):
             cpu * 1000,
             failed_gates(done.stdout),
             ending_of(done.returncode, done.stdout, done.stderr),
+            opened,
         )
 
 
 SIDES = ("base", "head", "control")
-STRICT = ("imports", "file opens", "process starts", "regex compiles")
+STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
+BASE_DISAGREES = "two copies of the base disagree on "
 SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
@@ -562,6 +603,7 @@ class Measured(NamedTuple):
     timing: Timings | None
     last_lines: dict[str, str]
     timed: str | None = None
+    opened: dict[str, OpenCounts] | None = None
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -620,7 +662,7 @@ def blocker(counted: Counted, gates: bool) -> str | None:
     for name in STRICT:
         low = lows(counted, name)
         if low["base"] != low["control"]:
-            return f"two copies of the base disagree on {name} ({low['base']} and {low['control']})"
+            return f"{BASE_DISAGREES}{name} ({low['base']} and {low['control']})"
     return None
 
 
@@ -641,13 +683,18 @@ def verdict(
 
 def counted_runs(
     clones: dict[str, Clone], count_runs: int
-) -> tuple[Counted, dict[str, str]]:
-    """The counted runs of each side in turns, and the last line of each side whose run did not end as a real run of its entry does."""
+) -> tuple[Counted, dict[str, str], dict[str, OpenCounts]]:
+    """The counts in turn order, last lines of unusual outcomes and named opens from each lowest file-open count."""
     counted: Counted = {side: [] for side in SIDES}
     last_lines: dict[str, str] = {}
+    opened: dict[str, OpenCounts] = {}
     for round_number in range(count_runs):
         for side in turn(round_number):
             done = clones[side].once(count=True)
+            if not counted[side] or done.work[FILE_OPENS] < min(
+                values(counted, side, FILE_OPENS)
+            ):
+                opened[side] = done.opened or Counter()
             counted[side].append(
                 {
                     **done.work,
@@ -661,7 +708,7 @@ def counted_runs(
             reached = done.work["gate runs"] or not clones[side].entry.gates
             if done.code or " " in done.outcome or not reached:
                 last_lines[side] = done.last_line
-    return counted, last_lines
+    return counted, last_lines, opened
 
 
 def unlike_ends(counted: Counted) -> tuple[str, str] | None:
@@ -680,9 +727,9 @@ def measure(
 ) -> Measured:
     for side in SIDES:
         clones[side].once(count=False)
-    counted, last_lines = counted_runs(clones, count_runs)
+    counted, last_lines, opened = counted_runs(clones, count_runs)
     if blocker(counted, clones["base"].entry.gates):
-        return Measured(counted, None, last_lines)
+        return Measured(counted, None, last_lines, opened=opened)
     if unlike := unlike_ends(counted):
         side, why = unlike
         last_lines[side] = str(counted[side][-1]["last line"])
@@ -705,7 +752,22 @@ def measure(
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return Measured(counted, Timings(bests, band), last_lines)
+    return Measured(counted, Timings(bests, band), last_lines, opened=opened)
+
+
+def open_lines(opened: dict[str, OpenCounts], side: str) -> list[str]:
+    base, other = opened["base"], opened[side]
+    diffs = other - base
+    if side == "control":
+        diffs += base - other
+    paths = sorted(diffs, key=lambda path: (-diffs[path], path))
+    lines = [
+        f"    {scope}{name!r}: base {base[scope, name]}, {side} {other[scope, name]}"
+        for scope, name in paths[:20]
+    ]
+    if len(paths) > 20:
+        lines.append(f"    ... {len(paths) - 20} more paths")
+    return ["  file opens by path:", *lines] if lines else []
 
 
 def count_lines(name: str, measured: Measured) -> list[str]:
@@ -727,6 +789,14 @@ def count_lines(name: str, measured: Measured) -> list[str]:
         lines.append(
             f"  {count:<16}{low['base']:>12}{low['head']:>12}{low['control']:>12}{noise(counted, count):>10}"
         )
+    if measured.opened is not None:
+        opened = lows(counted, FILE_OPENS)
+        if measured.timing is not None and opened["head"] > opened["base"]:
+            lines.extend(open_lines(measured.opened, "head"))
+        elif opened["base"] != opened["control"] and (
+            blocker(counted, ENTRIES[name].gates) or ""
+        ).startswith(f"{BASE_DISAGREES}{FILE_OPENS} "):
+            lines.extend(open_lines(measured.opened, "control"))
     return lines
 
 
