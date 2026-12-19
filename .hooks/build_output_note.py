@@ -2,7 +2,6 @@
 
 import os
 import shlex
-import stat
 import time
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -14,25 +13,29 @@ from process_group import STOPPED, rerun_note
 from project_files import BUILD_OUTPUT_FOLDERS
 
 DEV_FOLDERS = {".next": "dev"}
+TYPEGEN_ONLY = {".next": frozenset({"types"})}
 CONDITION = "If the error names no file that you changed"
 AGES = ((86400, "day"), (3600, "hour"), (60, "minute"))
 BuildNote = Callable[[str, Sequence[Group] | None], str]
+Folder = tuple[str, float, bool]
 
 
-def folders_before(directory: Path, language: str | None) -> list[tuple[str, float]]:
-    """Each build output folder that the package's manifest names, with its time, read by one `stat` per name before the build rewrites it."""
-    found: list[tuple[str, float]] = []
+def folders_before(directory: Path, language: str | None) -> list[Folder]:
+    """Each build output folder that the package's manifest names and that holds more than `next typegen` writes, with its time and whether a development server folder is inside; one listing per name, and one `stat` only for a folder that holds earlier output."""
+    found: list[Folder] = []
     if language is None:
         return found
     for name, manifests in BUILD_OUTPUT_FOLDERS.items():
         if not any(LANGUAGES.get(manifest) == language for manifest in manifests):
             continue
         try:
-            info = os.stat(directory / name)
+            entries = set(os.listdir(directory / name))
+            if entries <= TYPEGEN_ONLY.get(name, frozenset()):
+                continue
+            changed = os.stat(directory / name).st_mtime
         except OSError:
             continue
-        if stat.S_ISDIR(info.st_mode):
-            found.append((name, info.st_mtime))
+        found.append((name, changed, DEV_FOLDERS.get(name) in entries))
     return found
 
 
@@ -47,12 +50,11 @@ def age(seconds: float) -> str:
 def note_maker(directory: Path, group: Group, gate: Gate) -> BuildNote:
     """Reads the folders now, before the build runs; the call it returns writes the note after a failure."""
     before = folders_before(directory, group.get("language"))
-    return partial(build_output_note, before, directory, (group, gate))
+    return partial(build_output_note, before, (group, gate))
 
 
 def build_output_note(
-    before: list[tuple[str, float]],
-    directory: Path,
+    before: list[Folder],
     owner: tuple[Group, Gate],
     key: str,
     groups: Sequence[Group] | None,
@@ -62,22 +64,21 @@ def build_output_note(
     if not before or STOPPED.is_set() or key in STOPPED_AT_LIMIT:
         return ""
     package = PurePosixPath(group["path"])
-    folders = [str(package / name) for name, _ in before]
+    folders = [str(package / name) for name, _, _ in before]
     lines = [
         f"{CONDITION}, the build output in "
         + " and ".join(f"`{folder}`" for folder in folders)
         + " may have failed this build."
     ]
     now = time.time()
-    for folder, (name, changed) in zip(folders, before, strict=True):
+    for folder, (name, changed, served) in zip(folders, before, strict=True):
         lines.append(
             f"`{folder}` was there before this run and last changed {age(now - changed)}."
         )
-        dev = DEV_FOLDERS.get(name)
-        if dev and (directory / name / dev).is_dir():
+        if served:
             lines.append(
-                f"A development server used this folder (`{folder}/{dev}` exists). "
-                "Stop that server first."
+                f"A development server used this folder (`{folder}/{DEV_FOLDERS[name]}`"
+                " exists). Stop that server first."
             )
     rerun = rerun_note(group, gate, groups=groups).removeprefix("\nRerun: ")
     lines += [
