@@ -386,6 +386,14 @@ def test_a_default_name_reused_across_routes_keeps_the_develop_recheck(
         assert (record["outcome"], rechecks(log)) == ("clean", [])
 
 
+def default_capture(project: Path) -> tuple[Path, dict[str, bytes]]:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
+    original = image.read_bytes()
+    return image, {key: original + key.encode() for key in "WXYZ"}
+
+
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
 @pytest.mark.parametrize("failed", ["W", "X"])
 def test_a_rename_after_route_and_byte_reuse_keeps_the_develop_recheck(
@@ -394,10 +402,7 @@ def test_a_rename_after_route_and_byte_reuse_keeps_the_develop_recheck(
     rename: Callable[[Path, Path, str, str], Path],
     failed: str,
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
-    data = {key: image.read_bytes() + key.encode() for key in "WXY"}
+    image, data = default_capture(project)
     gone = "Recheck R1: gone. image-1.png: the card has room"
     still = f"Recheck R1: still shown. {MEASURED}"
     for version, route, moved in [
@@ -528,10 +533,7 @@ def test_an_unrelated_copy_keeps_the_route_of_a_reused_capture_name(
     route: str,
     expected: str,
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
-    data = {key: image.read_bytes() + key.encode() for key in "WXYZ"}
+    image, data = default_capture(project)
     image.write_bytes(data["W"])
     capture(image, project, "/leads")
     copy = image.with_name("after.png")
