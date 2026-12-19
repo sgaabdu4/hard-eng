@@ -438,3 +438,14 @@ def test_a_branch_that_merges_its_base_hunts_no_base_line(
     outcome, _, text = counted(branch)
     assert outcome == "clean"
     assert f"{challenge.NOT_COUNTED}base_code.py:2" in text
+
+
+def test_a_must_fix_in_a_file_with_a_non_ascii_name_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    (branch / "src/caf\u00e9.py").write_text("value = 1\n")
+    output = "src/caf\u00e9.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    run(branch, tmp_path, "a new file", output)
+    outcome, open_places, _ = counted(branch)
+    assert (outcome, open_places) == ("findings", ["src/caf\u00e9.py:1"])
