@@ -64,7 +64,7 @@ def build_output_note(
     package = PurePosixPath(group["path"])
     folders = [str(package / name) for name, _ in before]
     lines = [
-        f"{CONDITION}, the old build output in "
+        f"{CONDITION}, the build output in "
         + " and ".join(f"`{folder}`" for folder in folders)
         + " may have failed this build."
     ]

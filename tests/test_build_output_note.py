@@ -11,6 +11,7 @@ from types import ModuleType
 
 import failed_gates
 import gate_times
+import process_group
 import pytest
 import worktree_cleanup
 from conftest import SOURCE, commit, configure, gate, git
@@ -187,9 +188,28 @@ def test_a_build_stopped_at_its_time_limit_prints_no_note(
     monkeypatch.setattr(gate_times, "GATE_FLOOR_SECONDS", 1)
     package(tmp_path, "web", ".next")
     assert run_build(runner, "web", "import time; time.sleep(30)", timeout=1) is True
-    out = capsys.readouterr().out
-    assert "build" in out
-    assert CONDITION not in out
+    assert "web/build" in gate_times.STOPPED_AT_LIMIT
+    assert CONDITION not in capsys.readouterr().out
+
+
+def test_a_stopped_check_prints_no_note(tmp_path: Path) -> None:
+    from build_output_note import build_output_note
+
+    directory = package(tmp_path, "web", ".next")
+    build: Gate = {"name": "build", "role": "build", "command": ["bun", "run", "build"]}
+    group: Group = {"path": "web", "language": "javascript", "checks": [build]}
+    before = [(".next", NOW)]
+    assert build_output_note(
+        before, directory, (group, build), "web/stop-test", [group]
+    )
+    process_group.STOPPED.set()
+    try:
+        note = build_output_note(
+            before, directory, (group, build), "web/stop-test", None
+        )
+    finally:
+        process_group.STOPPED.clear()
+    assert note == ""
 
 
 def test_the_note_changes_no_result_and_no_other_output(
