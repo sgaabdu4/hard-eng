@@ -7,8 +7,9 @@ from pathlib import Path
 import challenge
 import challenge_bundle
 import pytest
-from conftest import commit, git
+from conftest import commit, fake_cli, git
 from test_challenge_closing_scope import save_checked_review
+from test_challenge_delta import review_now
 from test_challenge_delta_round import counted, edit, on_main, reviewed, run
 from test_challenge_worth_fixing import first
 from test_join_review_workflow import find_join_error, refreshed_join
@@ -259,3 +260,27 @@ def test_a_block_moved_with_no_text_change_is_hunted_where_it_went_and_beside_wh
         "a = 0\nd = 0\ne = 0\nb = 0\nc = 0\n",
     )
     assert found == ["app.py:1", "app.py:2", "app.py:4", "app.py:5"]
+
+
+def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_count(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review = reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 2, "line_2 = 22\n")
+    git(branch, "commit", "-qa", "--amend", "--no-edit")
+    review_now(branch, tmp_path, "VERDICT: clean")
+    amended = git(branch, "rev-parse", "HEAD")
+    edit(branch, "src/a.py", 2, "line_2 = 2\n")
+    head = commit(branch, "restore a line of the first commit")
+    log = fake_cli(
+        tmp_path / "bin",
+        "codex",
+        "src/a.py:2 `must fix` the restored value is wrong\nVERDICT: findings",
+    )
+    log.unlink(missing_ok=True)
+    assert challenge.challenge(branch, first_review, None) == 0
+    prompt = str(json.loads(log.read_text())["argv"][-1])
+    assert f"`git diff {amended} {head}`" in prompt
+    assert "+line_2 = 2" in prompt
+    outcome, open_places, _ = counted(branch)
+    assert (outcome, open_places) == ("findings", ["src/a.py:2"])
