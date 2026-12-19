@@ -201,6 +201,8 @@ def test_signin_names_the_http_error_and_role_url(
     error = capsys.readouterr().err
     assert "HTTP 404" in error and "role URL" in error and "credential" not in error
     assert not role.exists()
+    app.page(tmp_path, "missing.html", "<p>Account</p>")
+    assert app.signin(browser, tmp_path) == 0
 
 
 def test_dump_reports_only_the_named_databases_size(
@@ -241,8 +243,10 @@ def test_plain_restore_recovers_after_removing_the_start_script(
     name = session()
     start = ("--state", str(role), "set", "viewport", "390", "900")
     try:
-        with pytest.raises(AssertionError, match="start script"):
+        with pytest.raises(AssertionError, match="start script") as failed:
             plain_step(tmp_path, name, "--init-script", str(script), *start)
+        assert "remove" in str(failed.value).lower()
+        assert "browser signin" not in str(failed.value)
     finally:
         plain_step(tmp_path, name, "close")
     name = session()
