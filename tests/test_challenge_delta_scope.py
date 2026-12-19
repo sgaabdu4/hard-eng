@@ -302,7 +302,7 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
     assert challenge.challenge(branch, first_review, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
     assert (
-        f"`git diff --diff-algorithm=myers --indent-heuristic {amended} {head}`"
+        f"`git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {amended} {head}`"
         in prompt
     )
     assert "+line_2 = 2" in prompt
