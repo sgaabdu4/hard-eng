@@ -215,6 +215,22 @@ def earlier_ends(
     )
 
 
+def clean_captures(
+    root: Path, point: str, captures: list[dict[str, object]], head: str
+) -> list[dict[str, object]]:
+    if not point or not captures:
+        return []
+    from capture_fresh import newest_captures
+
+    return newest_captures(
+        root,
+        point,
+        head,
+        (r for r in captures if r.get("dirty") is False),
+        require_ancestor=True,
+    )
+
+
 def clean_commits(
     root: Path, point: str, captures: list[dict[str, object]]
 ) -> set[str]:
@@ -250,16 +266,32 @@ def base_records(
 
 def untouched(
     digest: str,
-    captures: list[dict[str, object]],
-    base: set[str],
+    base: list[dict[str, object]],
     found: Mapping[str, object] | None = None,
+    branch: tuple[Path, str, str] | None = None,
 ) -> bool:
-    """True when a clean base capture has the same bytes and records any findings of `found`."""
+    """Whether an eligible base picture has the same bytes and evidence as this picture."""
     from ui_regress import compare_findings
 
+    if found is not None:
+        from ui_position import same_location, state_key
+
+        base = [
+            record
+            for record in base
+            if (not found.get("image") or record.get("image") != found.get("image"))
+            and same_location(record, found)
+            and state_key(record) == state_key(found)
+        ]
+    else:
+        base = [record for record in base if record.get("sha256") == digest]
+    if branch is not None:
+        root, point, head = branch
+        base = clean_captures(root, point, base, head)
     return any(
-        not (found and compare_findings(found, record, same_bytes=True)[0])
-        for record in base_records(digest, captures, base)
+        record.get("sha256") == digest
+        and not (found and compare_findings(found, record, same_bytes=True)[0])
+        for record in base
     )
 
 
@@ -301,18 +333,22 @@ def ends_of(
     if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
+    pictured = {
+        (record.get("image"), record.get("sha256")): record for record in known.captures
+    }
     base = clean_commits(root, start, known.captures) if start else set()
     untouched_frames: set[str] = set()
     pairs: dict[str, tuple[dict[str, object], ...]] = {}
     for name, file, digest in pictures:
-        if not base or not (
-            candidates := base_records(digest, known.by_digest.get(digest, []), base)
+        if not untouched(
+            digest, known.captures, pictured.get((Path(file).name, digest)), (root, start, head)
         ):
             continue
         untouched_frames.add(name)
         own = known.current(root, head, file, digest, unique=True)
         if not own or not own.get("measured"):
             continue
+        candidates = base_records(digest, known.by_digest.get(digest, []), base)
         same = [record for record in candidates if _same_screen(record, own)]
         if same and (pair := measurements_of(own, nearest_captures(root, start, same))):
             pairs[name] = pair

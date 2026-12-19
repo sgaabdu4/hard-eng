@@ -680,6 +680,7 @@ def setup_written(
     sources: tuple[Path, Path],
     *,
     formatter: bool = False,
+    commit: str = "",
 ) -> set[str]:
     """The changed paths the release's setup writes exactly when it updates the base tree."""
     from hook_chain import matches_planned, tracked_hooks_path
@@ -691,6 +692,10 @@ def setup_written(
     planned, staged = keep(
         "references", key, lambda: base_plan(root, base, sources, hooks)
     )
+    if commit:
+        from update_gates import committed_setup_files
+
+        return committed_setup_files(root, commit, names, planned)
     formatted = set(staged) if formatter else set()
     if formatted:
         from update_runner import tree_entries

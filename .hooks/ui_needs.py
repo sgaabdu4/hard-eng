@@ -306,7 +306,7 @@ def _web_evidence(
                         for route in group.routes
                     },
                 ),
-                regress_problem(root, evidence, screens, active, point)
+                regress_problem(root, evidence, screens, active, point, head)
                 if screens
                 else None,
             ),
@@ -384,7 +384,7 @@ def ui_evidence(
     from ui_regress import branch_base, old_finder
 
     point = partial(branch_base, root, base_branch, head)
-    new_findings = old_finder(root, evidence, point)
+    new_findings = old_finder(root, evidence, point, head)
     groups: tuple[RouteGroup, ...] = ()
     early: UiEvidence | str | None = None
     if not is_native(list(dict.fromkeys((*visible, *candidates))), root):

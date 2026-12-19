@@ -11,7 +11,7 @@ def old_findings(
     root: Path, head: str, point: str, images: list[Path], digests: list[str]
 ) -> tuple[set[str], set[str], dict[str, str]]:
     """The digests whose measure record at the head holds findings that a clean capture at the branch point or before it records too, so the findings are old and fail nothing: a capture with the same bytes (see `look_ends.untouched`), or the base capture of the same screen (see `ui_regress.old_finder`). Second, the digests of the first kind: the change did not draw them. Third, for each other digest, the reason and recovery that `old_finder` gives. A finding that capture did not record is new, and its image fails. One line for each old image. A head with no branch point has none."""
-    from look_ends import clean_commits, untouched
+    from look_ends import untouched
     from ui_proof import browser_record_files, measure_found
 
     if not point:
@@ -25,27 +25,18 @@ def old_findings(
     from ui_regress import old_finder
 
     captures = [record for _, record in browser_record_files(root)]
-    base = clean_commits(root, point, captures)
-    new_findings = old_finder(root, root, lambda: point)
-    same = {
-        digest
-        for digest, records in flagged.items()
-        if all(untouched(digest, captures, base, record) for record in records)
-    }
+    new_findings = old_finder(root, root, lambda: point, head)
+    same: set[str] = set()
     reasons: dict[str, str] = {}
     for digest, records in flagged.items():
-        if digest in same:
-            continue
-        reason = next(
-            (
-                why
-                for record in records
-                if not untouched(digest, captures, base, record)
-                and (why := new_findings(record)) is not None
-            ),
-            None,
-        )
-        if reason is not None:
+        changed = [
+            r
+            for r in records
+            if not untouched(digest, captures, r, (root, point, head))
+        ]
+        if not changed:
+            same.add(digest)
+        elif reason := next((why for r in changed if (why := new_findings(r))), None):
             reasons[digest] = reason
     old = set(flagged) - set(reasons)
     for image, digest in zip(images, digests, strict=True):

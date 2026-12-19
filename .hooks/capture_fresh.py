@@ -3,7 +3,7 @@
 import fnmatch
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
@@ -53,6 +53,8 @@ TOOL_FILES = frozenset(
 )
 TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
 CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
+ROUTES: dict[tuple[str, str, str, str], bool] = {}
+UPDATES: dict[tuple[str, str, str], tuple[str, str]] = {}
 SCREEN_CHANGES: dict[tuple[str, str, str, tuple[str, ...]], tuple[str, ...]] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
@@ -275,6 +277,269 @@ def capture_current(
     if record.get("commit") == head:
         return allow_dirty or not record.get("dirty")
     return carry_changes(root, record, head) == []
+
+
+def git_lines(root: Path, *arguments: str) -> list[str] | None:
+    done = subprocess.run(
+        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+    )
+    return done.stdout.splitlines() if done.returncode == 0 else None
+
+
+def checkout_head(root: Path) -> str:
+    lines = git_lines(root, "rev-parse", "HEAD") or []
+    return lines[0] if lines else ""
+
+
+def newest_captures(
+    root: Path,
+    base: str,
+    head: str,
+    records: Iterable[dict[str, object]],
+    *,
+    require_ancestor: bool,
+) -> list[dict[str, object]]:
+    from update import COMMIT_ID
+
+    commits: dict[str, list[dict[str, object]]] = {}
+    for record in records:
+        commit = record.get("commit")
+        if isinstance(commit, str) and COMMIT_ID.fullmatch(commit):
+            commits.setdefault(commit, []).append(record)
+
+    def distance(commit: str) -> tuple[float, str]:
+        if commit == head or len(commits) == 1:
+            return 0, commit
+        lines = keep(
+            "records",
+            ("capture_distance", str(root), commit, head),
+            lambda: git_lines(root, "rev-list", "--count", f"{commit}..{head}"),
+        )
+        return (int(lines[0]) if lines else float("inf"), commit)
+
+    for commit in sorted(commits, key=distance):
+        eligible = [
+            record
+            for record in commits[commit]
+            if base_capture_counts(
+                root, record, base, head, require_ancestor=require_ancestor
+            )
+        ]
+        if eligible:
+            return eligible
+    return []
+
+
+def update_chain(root: Path, base: str, head: str) -> list[list[str]]:
+    """The first-parent history in order from the base, with each commit's parents."""
+    rows = [
+        line.split()
+        for line in git_lines(
+            root, "rev-list", "--first-parent", "--parents", f"{base}..{head}"
+        )
+        or []
+    ]
+    return rows[::-1] if rows and rows[-1][1:2] == [base] else []
+
+
+FIRST_COMMIT = "Make the Hard Eng update the first commit of the branch, alone, then take the base capture at that commit"
+
+
+def update_path_problem(root: Path, base: str, commit: str) -> str:
+    from gate_config import DEBT_FILE, SOURCE_FILE
+
+    names = tree_changes(root, base, commit)
+    if names is None:
+        return "git could not read the changed files"
+    left = [
+        name
+        for name in names
+        if name not in TAKING_FILES and name not in (TOOL_SETUP, DEBT_FILE)
+    ]
+    if not left:
+        return ""
+    from update import UNPROVEN, recorded_revisions, release_scaffold
+
+    if not (revisions := recorded_revisions(root, base, commit)):
+        return f"The installed revisions are missing or invalid. Check the recorded revisions in {SOURCE_FILE} at the base and the update commit, then run the check again"
+    try:
+        installed, source, old = keep(
+            "references",
+            ("installed_paths", *revisions),
+            lambda: release_scaffold(*revisions),
+        )
+    except (*UNPROVEN, ValueError):
+        return "The installed source trees could not be read. Check the network connection and the recorded revisions, then run the check again"
+    import source_trees
+    from ci_setup import setup_written
+    from local_edits import setup_may_write
+    from local_ui_proof import format_only_names
+    from update import maybe_installed, verified_revision
+
+    required = installed.intersection(left)
+    setup = {n for n in left if not maybe_installed(n) and setup_may_write(n)}
+    written: set[str] = set()
+    if required or setup:
+        try:
+            if not source_trees.verified(revisions[0], verified_revision):
+                return "The release has no verified check. Check the recorded revision and run the check again"
+            written = setup_written(
+                root, base, required | setup, (source, old), commit=commit
+            )
+        except (*UNPROVEN, ValueError, TypeError):
+            return "The release setup could not be verified. Check the network and recorded source, then run the check again"
+    if changed := required - written:
+        return f"{min(changed)} differs from the file installed by this release. {FIRST_COMMIT}"
+    pending = [name for name in left if name not in written]
+    formatted = format_only_names(root, base, pending, commit) if pending else ()
+    return next(
+        (
+            f"{name} is neither installed by the update nor format-only. It is not a file of this release. {FIRST_COMMIT}"
+            for name in pending
+            if name not in formatted
+        ),
+        "",
+    )
+
+
+def tool_file(name: str) -> bool:
+    return name in TAKING_FILES or name == TOOL_SETUP
+
+
+def _update_route(root: Path, base: str, commit: str, head: str) -> bool:
+    key = (str(root), base, commit, head)
+    if key not in ROUTES:
+        names = tree_changes(root, commit, base) or ()
+        chain = (
+            update_chain(root, base, commit)
+            if any(tool_file(name) for name in names)
+            else []
+        )
+        ROUTES[key] = bool(
+            chain
+            and all(len(row) == 2 for row in chain)
+            and (
+                commit == head
+                or (
+                    (after := tree_changes(root, commit, head)) is not None
+                    and TAKING_FILES.isdisjoint(after)
+                    and ancestor(root, commit, head)
+                )
+            )
+            and not update_path_problem(root, base, commit)
+        )
+    return ROUTES[key]
+
+
+def ancestor(root: Path, commit: str, head: str) -> bool:
+    return git_lines(root, "merge-base", "--is-ancestor", commit, head) is not None
+
+
+def _update_route_counts(
+    root: Path, record: Mapping[str, object], base: str, head: str
+) -> bool:
+    """Whether a clean branch capture follows the update route and uses the head's browser engine."""
+    from update import COMMIT_ID
+
+    commit = record.get("commit")
+    if (
+        record.get("dirty") is not False
+        or not isinstance(commit, str)
+        or commit == base
+        or not all(COMMIT_ID.fullmatch(each) for each in (commit, base, head))
+    ):
+        return False
+    return _update_route(root, base, commit, head) and (
+        commit == head
+        or TOOL_SETUP not in (tree_changes(root, commit, head) or ())
+        or record.get("engine") == engine_pins()
+    )
+
+
+def base_capture_counts(
+    root: Path,
+    record: Mapping[str, object],
+    base: str,
+    head: str,
+    *,
+    allow_dirty: bool = False,
+    require_ancestor: bool = True,
+) -> bool:
+    """Whether a record counts as the capture of the base app: by the rule of `capture_current` at the base, else by the update route."""
+    if capture_current(root, record, base, allow_dirty=allow_dirty):
+        taken = str(record.get("commit"))
+        if not require_ancestor or taken == base or ancestor(root, taken, base):
+            return True
+    return _update_route_counts(root, record, base, head)
+
+
+def update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
+    """The newest commit on the first-parent line from the base to the head at which a capture shows the base app and the head's capture tool, and the empty text; else no commit and the reason when this branch changes the capture tool, else both empty."""
+    key = (str(root), base, head)
+    if key not in UPDATES:
+        UPDATES[key] = _find_update_commit(root, base, head)
+    return UPDATES[key]
+
+
+def _find_update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
+    changed = tree_changes(root, base, head) or ()
+    tool = next((name for name in changed if tool_file(name)), "")
+    if not tool:
+        return "", ""
+    chain = update_chain(root, base, head)
+    for commit, *_ in reversed(chain):
+        names = tree_changes(root, base, commit) or ()
+        if not any(tool_file(name) for name in names):
+            continue
+        record: dict[str, object] = {"commit": commit, "dirty": False}
+        if TOOL_SETUP in (tree_changes(root, commit, head) or ()):
+            record["engine"] = committed_engine(root, commit)
+        if base_capture_counts(root, record, base, head):
+            return commit, ""
+    return "", _blocked_update(root, base, chain, tool)
+
+
+def _blocked_update(root: Path, base: str, chain: list[list[str]], tool: str) -> str:
+    for commit, parent, *_ in reversed(chain):
+        names = tree_changes(root, parent, commit) or ()
+        if file := next((name for name in names if tool_file(name)), ""):
+            if problem := update_path_problem(root, base, commit):
+                return f"{file} changes in commit {commit[:12]}. {problem}"
+            return f"The change to {file} in commit {commit[:12]} has no matching capture tool on a straight line from the base. {FIRST_COMMIT}"
+    return f"The base is not on the first-parent line of the changes to {tool}. {FIRST_COMMIT}"
+
+
+def committed_engine(root: Path, commit: str) -> dict[str, str] | None:
+    import ast
+
+    from project_files import git_file
+
+    text = git_file(root, commit, TOOL_SETUP)
+    if text is None:
+        return None
+    values = {}
+    names = {"PACKAGES", "TOOL_VERSIONS", "SHELL_VERSION", "SHELL_SHA256"}
+    try:
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            value = node.value
+            if value is None:
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id in names:
+                    values[target.id] = ast.literal_eval(value)
+        return {
+            "shell": values["SHELL_VERSION"],
+            "shell_sha256": ",".join(sorted(values["SHELL_SHA256"].values())),
+            "tool": f"{values['PACKAGES']['agent-browser']}@{values['TOOL_VERSIONS']['agent-browser']}",
+        }
+    except (AttributeError, KeyError, SyntaxError, TypeError, ValueError):
+        return None
 
 
 def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> str:

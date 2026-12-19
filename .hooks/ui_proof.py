@@ -523,7 +523,7 @@ def measured_problem(
 ) -> str | None:
     from ui_regress import old_finder
 
-    new_findings = old_finder(root, root, lambda: point)
+    new_findings = old_finder(root, root, lambda: point, head)
     digests = [sha256(data) for data in after]
     return measured_digest_problem(
         root, head, digests, routes, new_findings=new_findings

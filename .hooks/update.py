@@ -841,13 +841,9 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
         return None
     revision, previous = found
     try:
-        names = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"],
-                cwd=root,
-                text=True,
-            ).split("\0")
-        ) - {""}
+        diff = ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"]
+        paths = subprocess.check_output(diff, cwd=root, text=True)
+        names = set(paths.split("\0")) - {""}
         subjects = commit_subjects(root, base)
     except subprocess.CalledProcessError:
         return None
@@ -868,13 +864,7 @@ def update_since(root: Path, base: str) -> tuple[str, str] | None:
     return found if repair else None
 
 
-def release_installed(
-    root: Path, base: str, names: set[str], revision: str, previous: str
-) -> bool:
-    """Whether these paths hold exactly what the verified release installs."""
-    from agent_hooks import preserved_instructions
-    from ci_setup import setup_installed
-
+def release_scaffold(revision: str, previous: str) -> tuple[set[str], Path, Path]:
     source, old = shared_sources(revision, previous)
     allowed = scaffold_files(source) | scaffold_files(old) | INSTALLED_FILES
     allowed |= {
@@ -883,15 +873,24 @@ def release_installed(
         for path in (tree / ".agents/skills").iterdir()
         if path.is_dir()
     }
+    return allowed, source, old
+
+
+def release_installed(
+    root: Path, base: str, names: set[str], revision: str, previous: str
+) -> bool:
+    """Whether these paths hold exactly what the verified release installs."""
+    from agent_hooks import preserved_instructions
+    from ci_setup import setup_installed
+
+    allowed, source, old = release_scaffold(revision, previous)
     env = hook_chain.own_hooks_env(root)
     key = ("tree_plan", str(root), str(source))
     made = keep("listings", key, lambda: update_plan(root, source, source, env))
-    changes, links = made[:2]
     if (
         not names <= allowed
         or (env is not None and ".husky/pre-push" in names)
-        or changes
-        or links
+        or any(made[:2])
         or any(
             (root / name).exists()
             for name in scaffold_files(old) - scaffold_files(source)
