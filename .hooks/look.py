@@ -498,7 +498,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
     start: str,
-    other: list[tuple[str, str]] | None = None,
+    other: list[tuple[str, str]],
 ) -> dict[str, object]:
     from look_dispute import answering, framed
     from look_pictures import Pictures, image_inputs, key_lines, measured_of
@@ -547,7 +547,7 @@ def review(
             judged_names(unmeasured),
             frames,
             start,
-            other or [],
+            other,
         )
         ends.mark(listed)
         earlier = [
