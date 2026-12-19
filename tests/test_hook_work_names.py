@@ -53,6 +53,27 @@ def test_open_diagnostics_mask_home_and_source_checkout_prefixes(
     }
 
 
+def test_open_diagnostics_mask_a_linked_home_and_its_target(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.symlink_to(tmp_path / "target", target_is_directory=True)
+    home.resolve().mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    body = (
+        f"open({str(home / 'one')!r}, 'a').close()\n"
+        f"    open({str(home.resolve() / 'two')!r}, 'a').close()"
+    )
+    source, base, head = hooks_repository(tmp_path, body)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    assert {line for line in lines if line.startswith("    ")} == {
+        "    '~/one': base 0, head 1, control 0",
+        "    '~/two': base 0, head 1, control 0",
+    }
+
+
 def test_count_diagnostics_group_random_folders_and_pid_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
