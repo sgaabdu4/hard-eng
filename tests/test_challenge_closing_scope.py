@@ -6,6 +6,7 @@ import challenge
 import pytest
 from challenge_bundle import checked_verdict
 from conftest import commit, git
+from test_challenge_delta_round import lose_tree
 from test_gate_speed import counted_git, started
 
 FINDINGS = "app.py:1 must fix — the value is wrong\nVERDICT: findings"
@@ -60,6 +61,7 @@ def test_an_open_round_after_a_closing_round_focuses_from_the_last_open_round(
     save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "extra.py").write_text("value = 5\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     capsys.readouterr()
     challenge.prompt_for(branch, point, later)
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
@@ -76,9 +78,11 @@ def test_an_open_round_after_long_closing_rounds_focuses_from_the_last_open_roun
         fixed = commit(branch, "fix")
         save_checked_review(branch, (fixed, point), long)
     (branch / "app.py").write_text("value = 6\n")
-    save_checked_review(branch, (commit(branch, "fix"), point), "VERDICT: clean")
+    fixed = commit(branch, "fix")
+    save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "extra.py").write_text("value = 9\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     capsys.readouterr()
     challenge.prompt_for(branch, point, later)
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
@@ -93,6 +97,7 @@ def test_a_plain_round_after_a_clean_closing_round_lists_the_fixed_files(
     save_checked_review(branch, (fixed, point), "VERDICT: clean")
     (branch / "billing.py").write_text("value = 5\n")
     later = commit(branch, "new code")
+    lose_tree(branch, fixed)
     start, _ = challenge.covered_point(branch, None, later)
     prompt = challenge.prompt_for(branch, start or point, later)
     assert f"`git diff --name-only {point} {later}`" in prompt

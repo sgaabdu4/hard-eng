@@ -36,6 +36,12 @@ def run(branch: Path, tmp_path: Path, message: str, output: str) -> str:
     return review_now(branch, tmp_path, output)
 
 
+def lose_tree(branch: Path, revision: str) -> None:
+    """Remove the tree object of `revision`, so Git cannot give a diff from it."""
+    tree = git(branch, "rev-parse", f"{revision}^{{tree}}")
+    (branch / ".git/objects" / tree[:2] / tree[2:]).unlink()
+
+
 def counted(branch: Path) -> tuple[str, list[str], str]:
     """The outcome, the places that still need an answer, and the stored text of the review of HEAD."""
     record = record_of(branch)
@@ -189,9 +195,12 @@ def test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round(
     edit(branch, "src/a.py", 3, "line_3 = guard(3)\n")
     (branch / "src/guard.py").write_text("def guard(value):\n    return value\n")
     run(branch, tmp_path, "fix with a new helper", "VERDICT: clean")
+    delta = git(branch, "rev-parse", "HEAD")
     (branch / "src/extra.py").write_text("extra = 1\n")
+    commit(branch, "new code")
+    lose_tree(branch, delta)
     capsys.readouterr()
-    prompt = run(branch, tmp_path, "new code", "VERDICT: clean")
+    prompt = review_now(branch, tmp_path, "VERDICT: clean")
     assert DELTA not in prompt
     assert f"focus starts at {opened[:12]}" in capsys.readouterr().out
 
@@ -202,8 +211,7 @@ def test_a_round_whose_diff_git_cannot_give_is_open(
     head = reviewed(branch, tmp_path, monkeypatch)
     edit(branch, "src/a.py", 3, "line_3 = 33\n")
     commit(branch, "fix")
-    tree = git(branch, "rev-parse", f"{head}^{{tree}}")
-    (branch / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    lose_tree(branch, head)
     log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
