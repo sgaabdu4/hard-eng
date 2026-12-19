@@ -34,6 +34,9 @@ from typing import NamedTuple
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".hooks"))
+    from agent_clients import preserve_model_overlay
+
+    preserve_model_overlay()
 
 import agent_clients
 from agent_actions import (
