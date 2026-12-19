@@ -1,9 +1,9 @@
-"""Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
+"""Which screen a look picture shows: its file name, the route of its capture and its bytes, from the capture records read once, and how a stored picture matches a new one."""
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-Picture = tuple[str, str]
 Capture = dict[str, object]
 Captures = list[Capture]
 
@@ -13,6 +13,15 @@ class CaptureInputs(NamedTuple):
     values: str
     note: str
     measurement_key: str
+
+
+class Picture(NamedTuple):
+    """A picture: its file name, the route that its capture names now, its bytes and, for a stored entry, the route that the earlier read stored."""
+
+    file: str
+    route: str
+    digest: str
+    stored: str = ""
 
 
 class Pictures:
@@ -113,36 +122,57 @@ class Pictures:
         return next(iter(routes))
 
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
-        return file, self.route(file, digest, stored)
+        return Picture(file, self.route(file, digest, stored), digest)
 
     def entry(self, item: dict[str, object]) -> Picture:
         """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
         file = str(item.get("file"))
         shown = str(item.get("picture") or "")
         stored = shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
-        return self.picture(file, str(item.get("sha256") or ""), stored)
+        found = self.picture(file, str(item.get("sha256") or ""), stored)
+        return found._replace(stored=stored or found.route)
 
 
 def shown_picture(picture: Picture) -> str:
     """The picture as an image entry stores it."""
-    file, route = picture
-    return f"{file} {route}" if route else file
+    return f"{picture.file} {picture.route}" if picture.route else picture.file
 
 
-def same_picture(stored: Picture, new: Picture) -> int:
-    """2 when both have the same file name and the same known route, 1 for the same file name where a route is not known (a fallback), else 0."""
-    if stored[0] != new[0]:
-        return 0
-    if stored[1] and stored[1] == new[1]:
+def twins(pictures: Iterable[Picture]) -> frozenset[str]:
+    """The bytes that more than one of these pictures hold."""
+    seen: set[str] = set()
+    return frozenset(
+        each.digest for each in pictures if each.digest in seen or seen.add(each.digest)
+    )
+
+
+def same_picture(stored: Picture, new: Picture, by_bytes: bool = True) -> int:
+    """2 when both have the same file name and the same known route, or (when `by_bytes`) the same bytes and the same known route under any file name, for a stored entry both by its capture now and by the route that its read stored; 1 for the same file name where a route is not known (a fallback); else 0."""
+    if (
+        by_bytes
+        and stored.digest == new.digest
+        and new.route
+        and stored.route == new.route
+        and stored.stored in ("", new.route)
+    ):
         return 2
-    return int(not stored[1] or not new[1])
+    if stored.file != new.file:
+        return 0
+    if stored.route and stored.route == new.route:
+        return 2
+    return int(not stored.route or not new.route)
 
 
-def best_match(picture: Picture, held: list[list[Picture]]) -> int | None:
-    """The first of `held` (newest first) that holds the same picture; with none, the first that holds a fallback match."""
+def best_match(
+    picture: Picture, held: list[list[Picture]], twinned: frozenset[str] = frozenset()
+) -> int | None:
+    """The first of `held` (newest first) that holds the same picture; with none, the first that holds a fallback match. Bytes match only when no list of `held` and no picture of `twinned` holds them twice, so no Fail text moves to another frame."""
     fallback = None
     for index, pictures in enumerate(held):
-        level = max((same_picture(each, picture) for each in pictures), default=0)
+        by_bytes = picture.digest not in twinned | twins(pictures)
+        level = max(
+            (same_picture(each, picture, by_bytes) for each in pictures), default=0
+        )
         if level == 2:
             return index
         if level and fallback is None:
@@ -150,9 +180,15 @@ def best_match(picture: Picture, held: list[list[Picture]]) -> int | None:
     return fallback
 
 
-def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
-    """The name of the picture of this run that a stored entry is, preferring a match over a fallback; empty for none."""
-    levels = {name: same_picture(stored, picture) for name, picture in current.items()}
+def matched_name(
+    stored: Picture, current: dict[str, Picture], twinned: frozenset[str] = frozenset()
+) -> str:
+    """The name of the picture of this run that a stored entry is, preferring a match over a fallback; empty for none. Bytes match only when no picture of `twinned` and no two pictures of this run hold them."""
+    by_bytes = stored.digest not in twinned | twins(current.values())
+    levels = {
+        name: same_picture(stored, picture, by_bytes)
+        for name, picture in current.items()
+    }
     best = max(levels.values(), default=0)
     return (
         next((name for name, level in levels.items() if level == best), "")

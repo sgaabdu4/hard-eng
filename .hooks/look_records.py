@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, matched_name, with_bytes
+from look_pictures import Pictures, best_match, matched_name, twins, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -512,12 +512,18 @@ def earlier_findings(
         for record in records
     ]
     pictures = [[picture for _, picture in entries] for entries in held]
-    decider = {name: best_match(picture, pictures) for name, picture in current.items()}
+    doubled = twins(current.values())
+    decider = {
+        name: best_match(picture, pictures, doubled)
+        for name, picture in current.items()
+    }
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
         then = {
-            str(item.get("name")): matched_name(picture, current)
+            str(item.get("name")): matched_name(
+                picture, current, twins(each for _, each in held[index])
+            )
             for item, picture in held[index]
             if "carried_from" not in item
         }
