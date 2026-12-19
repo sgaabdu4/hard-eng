@@ -7,7 +7,10 @@ from typing import cast
 
 from decision_lines import plan_decisions
 from look_answer import (
+    CITE_MIN,
+    QUOTE,
     Item,
+    _folded,
     fail_parts,
     part_item,
     reviewer_measured_names,
@@ -24,6 +27,17 @@ from look_records import branch_records
 from plans import split_rule_line
 
 NEW = "new in a closing read"
+DELTA = "new in a design-delta read and quotes no added or changed design line"
+DELTA_NOTE = (
+    "\n\nThe design documents changed since these images had their read on this "
+    "branch: {names}. This is a design-delta read of them. These are the only design "
+    "lines that were added or changed since that read, each after its file name:\n{lines}\n"
+    "Report again an earlier point that is still shown, under the same rule and with its "
+    "element written exactly as before. Report a new item on them only when one of these "
+    "lines makes the image fail, and quote that line in double quotes in the item. Judge "
+    "the `Design system` rule against these lines. Code does not count a new [judgement] "
+    "item on them that quotes none of these lines; an item of a measured kind still counts."
+)
 UNTOUCHED = "picture not touched by this change"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
 CLOSING_NOTE = (
@@ -79,8 +93,65 @@ def held(part: str) -> str:
 
 
 @dataclass(frozen=True)
+class Delta:
+    """The design lines added or changed since an earlier read, each with its file name, and each current design document as folded text with the places of those lines in it."""
+
+    lines: tuple[tuple[str, str], ...] = ()
+    texts: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = ()
+
+    def holds(self, said: str) -> bool:
+        """True when a double-quoted text in `said`, of `CITE_MIN` characters or more, occurs in a current design document at a place that overlaps an added or changed line, so a quote that runs on from an old line counts too."""
+        for quote in QUOTE.findall(said):
+            words = _folded(quote)
+            if len(words) >= CITE_MIN and any(
+                self._overlaps(text, spans, words) for text, spans in self.texts
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _overlaps(text: str, spans: tuple[tuple[int, int], ...], words: str) -> bool:
+        start = text.find(words)
+        while start >= 0:
+            end = start + len(words)
+            if any(start < high and low < end for low, high in spans):
+                return True
+            start = text.find(words, start + 1)
+        return False
+
+
+def design_delta(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> Delta:
+    """The new side of a line diff of each design document, (file name, text) each: its inserted and replaced lines with their places in the folded text; blank lines are left out, and a moved line counts as added."""
+    from difflib import SequenceMatcher
+
+    before = dict(old)
+    lines: list[tuple[str, str]] = []
+    texts: list[tuple[str, tuple[tuple[int, int], ...]]] = []
+    for name, body in new:
+        rows = body.splitlines()
+        matcher = SequenceMatcher(
+            None, before.get(name, "").splitlines(), rows, autojunk=False
+        )
+        changed = {
+            index
+            for tag, _, _, low, high in matcher.get_opcodes()
+            if tag in ("insert", "replace")
+            for index in range(low, high)
+        }
+        spans: list[tuple[int, int]] = []
+        cursor = 0
+        for index, words in enumerate(_folded(row) for row in rows):
+            if words and index in changed:
+                spans.append((cursor, cursor + len(words)))
+                lines.append((name, rows[index].strip()))
+            cursor += len(words) + 1 if words else 0
+        texts.append((_folded(body), tuple(spans)))
+    return Delta(tuple(lines), tuple(texts))
+
+
+@dataclass(frozen=True)
 class Ends:
-    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, the earlier points (rule, frame, folded element) that a closing read may keep, the identity of the picture of each frame, the measured values of the head and of the base capture for each untouched frame that has both, and a test of whether a design file changed on the branch."""
+    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, the earlier points (rule, frame, folded element) that a closing read may keep, the identity of the picture of each frame, the measured values of the head and of the base capture for each untouched frame that has both, a test of whether a design file changed on the branch, and the design lines of each frame in a design-delta read."""
 
     closing: frozenset[str] = frozenset()
     untouched: frozenset[str] = frozenset()
@@ -90,6 +161,7 @@ class Ends:
     previous: dict[tuple[str, str], str] = field(default_factory=dict)
     measured: dict[str, tuple[dict[str, object], ...]] = field(default_factory=dict)
     design_moved: Callable[[], bool] | None = None
+    delta: dict[str, Delta] = field(default_factory=dict)
 
     def old(self, item: Item) -> bool:
         """True when the base capture of the item's untouched picture holds the same measured value for the item's key as the head, and neither design file changed. A `weight` or `line` claim also reads the elements that its note names, so each of them is compared too."""
@@ -118,8 +190,8 @@ class Ends:
             and not self.design_moved()
         )
 
-    def reason(self, label: str, item: Item) -> str | None:
-        """Why a judgement item does not count, or None when it counts. An item of a measured kind counts, unless the picture is untouched and its base capture holds the same measured value (`old`); a `colour` item always counts, and so does an item under a measured rule that the reviewer judges on a screen with no measure record."""
+    def reason(self, label: str, item: Item, said: str = "") -> str | None:
+        """Why a judgement item does not count, or None when it counts. An item of a measured kind counts, unless the picture is untouched and its base capture holds the same measured value (`old`); a `colour` item always counts, and so does an item under a measured rule that the reviewer judges on a screen with no measure record. A new item in a design-delta read counts only when `said`, its part and the opening words of its line, quotes an added or changed line of its frame."""
         from ui_measure import MEASURED_KINDS
 
         if item.kind in MEASURED_KINDS:
@@ -129,6 +201,8 @@ class Ends:
         if item.frame in self.untouched:
             return UNTOUCHED
         point = (label, item.frame, folded(item.element))
+        if item.frame in self.delta and point not in self.points:
+            return None if self.delta[item.frame].holds(said) else DELTA
         return NEW if item.frame in self.closing and point not in self.points else None
 
     def mark(self, entries: list[dict[str, object]]) -> None:
@@ -140,10 +214,23 @@ class Ends:
                 if old := self.aliases.get(file) or self.previous.get((file, digest)):
                     entry["was"] = old
 
+    def judged(self, design: str) -> str:
+        """The design text for the prompt: none when every image of the run is in a design-delta read, so the reviewer judges them against their own lines only."""
+        return "" if self.delta and set(self.ids) <= set(self.delta) else design
+
     def note(self, unmeasured: bool = False) -> str:
-        """The text that tells the reviewer which images are in a closing read and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
-        closing = sorted(self.closing - self.untouched)
+        """The text that tells the reviewer which images are in a closing read, which ones are in a design-delta read with their lines, and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
+        shown = {
+            name: self.delta[name] for name in sorted(set(self.delta) - self.untouched)
+        }
+        closing = sorted(self.closing - self.untouched - set(shown))
         text = CLOSING_NOTE.format(names=", ".join(closing)) if closing else ""
+        groups: dict[Delta, list[str]] = {}
+        for name, delta in shown.items():
+            groups.setdefault(delta, []).append(name)
+        for delta, names in groups.items():
+            lines = "\n".join(f"{file}: {line}" for file, line in delta.lines)
+            text += DELTA_NOTE.format(names=", ".join(names), lines=lines)
         if self.untouched:
             text += UNTOUCHED_NOTE.format(names=", ".join(sorted(self.untouched)))
         if text and unmeasured:
@@ -153,17 +240,30 @@ class Ends:
         return text
 
 
-def read_entries(
+def heads_before(
     root: Path, head: str, point: str, records: list[dict[str, object]]
-) -> tuple[list[list[dict[str, object]]], set[str]]:
-    """Entries read by their own run, divided at the branch point."""
+) -> set[str]:
+    """The heads of these records at or before the branch point."""
     owners = {str(record["head"]) for record in records}
     if point and owners - {head}:
         from look_branch import held_by
 
-        before = held_by(root, owners, point)
-    else:
-        before = set()
+        return held_by(root, owners, point)
+    return set()
+
+
+def branch_reads(root: Path, head: str, point: str) -> list[dict[str, object]]:
+    """The clean and findings records on this branch, newest first, of the heads after the branch point."""
+    records = [record for _, record in branch_records(root, head)]
+    before = heads_before(root, head, point, records)
+    return [record for record in records if str(record["head"]) not in before]
+
+
+def read_entries(
+    root: Path, head: str, point: str, records: list[dict[str, object]]
+) -> tuple[list[list[dict[str, object]]], set[str]]:
+    """Entries read by their own run, divided at the branch point."""
+    before = heads_before(root, head, point, records)
     read: list[list[dict[str, object]]] = []
     base: set[str] = set()
     for record in records:
@@ -188,6 +288,7 @@ def earlier_ends(
     frames: dict[str, dict[str, object] | None],
     start: str,
     other: list[tuple[str, str]],
+    deltas: Mapping[str, Delta] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
     if not root or not head:
         return [], [], Ends()
@@ -211,7 +312,7 @@ def earlier_ends(
     return (
         items,
         fails,
-        ends_of(root, head, pictures, items, known, start, done, previous),
+        ends_of(root, head, pictures, items, known, start, done, previous, deltas),
     )
 
 
@@ -324,8 +425,9 @@ def ends_of(
     start: str,
     done: set[Picture],
     previous: dict[tuple[str, str], str],
+    deltas: Mapping[str, Delta] | None = None,
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when an eligible base capture has its bytes and findings."""
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when an eligible base capture has its bytes and findings. A frame in a closing read whose digest has lines in `deltas` (see `look_pictures.design_deltas`) is in a design-delta read."""
     from project_files import keep
 
     if not start:
@@ -345,12 +447,18 @@ def ends_of(
             continue
         if pair := measurements_of(digest, known.captures, own, branch):
             pairs[name] = pair
+    closing = frozenset(
+        name
+        for name, picture in ids.items()
+        if any(same_picture(each, picture) for each in done)
+    )
     return Ends(
-        closing=frozenset(
-            name
-            for name, picture in ids.items()
-            if any(same_picture(each, picture) for each in done)
-        ),
+        closing=closing,
+        delta={
+            name: deltas[digest]
+            for name, _, digest in pictures
+            if deltas and digest in deltas and name in closing
+        },
         untouched=frozenset(untouched_frames),
         measured=pairs,
         design_moved=lambda: keep(
@@ -399,11 +507,18 @@ def drop_parts(
 def without_uncounted(
     outcome: str, rule_lines: list[str], ends: Ends
 ) -> tuple[str, list[str], list[dict[str, str]]]:
-    """The outcome and rule lines once each judgement item that does not count has left its Fail line, and the entries of those items. With no Fail line left the outcome is clean."""
+    """The outcome and rule lines once each judgement item that does not count has left its Fail line, and the entries of those items. With no Fail line left the outcome is clean. Each part is read with the opening words of its own line, which may hold the quote of all its items."""
+    said: dict[tuple[str, str], str] = {}
+    for line in rule_lines:
+        label, verdict = split_rule_line(line)[:2]
+        parts = fail_parts(line)[0] if verdict == "Fail" else []
+        opening = part_item(parts[0])[0] if parts else ""
+        for part in parts:
+            said[(label, part)] = f"{said.get((label, part), '')} {opening} {part}"
 
     def reason_of(label: str, part: str) -> str | None:
         item = part_item(part)[1]
-        return None if item is None else ends.reason(label, item)
+        return None if item is None else ends.reason(label, item, said[(label, part)])
 
     lines, moved = drop_parts(rule_lines, reason_of)
     if not moved:

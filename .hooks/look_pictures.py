@@ -1,11 +1,20 @@
 """Which screen a look picture shows: its file name and the route of its capture, from the capture records read once, and how a stored picture matches a new one."""
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
+
+if TYPE_CHECKING:
+    from look_ends import Delta
 
 Picture = tuple[str, str]
 Capture = dict[str, object]
 Captures = list[Capture]
+Read = tuple[dict[str, object], dict[str, object]]
+DELTA_NOTICE = (
+    "Hard Eng: look: the design documents changed since the read of {count} pictures "
+    "whose own inputs are equal; each gets a design-delta read of the added and changed lines."
+)
 
 
 class CaptureInputs(NamedTuple):
@@ -215,6 +224,139 @@ def matched_name(stored: Picture, current: dict[str, Picture]) -> str:
         if best
         else ""
     )
+
+
+def design_deltas(
+    root: Path,
+    head: str,
+    point: str,
+    images: list[Path],
+    digests: list[str],
+    keys: list[str],
+    keyed: Callable[[str], list[str]],
+    design: str,
+    every: bool = False,
+) -> tuple[dict[str, "Delta"], dict[str, str]]:
+    """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change; every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. With `every` (`look --all`) each picture gets a full read."""
+    from functools import cache, partial
+
+    from look_records import unambiguous_keys
+
+    wanted = unambiguous_keys(digests, keys)
+    single = {digest for digest in digests if digests.count(digest) == 1}
+    reads: dict[str, Read] = {} if every else _newest_reads(root, head, point, single)
+    if not reads:
+        return {}, wanted
+    known = Pictures.read(root)
+    rekeyed = cache(keyed)
+    since = cache(partial(_delta_since, root))
+    deltas: dict[str, Delta] = {}
+    for index, (image, digest) in enumerate(zip(images, digests, strict=True)):
+        record, item = reads.get(digest, ({}, {}))
+        old = str(record.get("design_doc") or "")
+        if (
+            not item
+            or old == design
+            or not _same_inputs(known, image.name, digest, item)
+            or rekeyed(old)[index] != item.get("inputs")
+        ):
+            continue
+        delta = since(str(record["head"]), old)
+        if delta is not None and delta.lines:
+            deltas[digest] = delta
+        elif delta is not None:
+            wanted[digest] = str(item["inputs"])
+    if deltas:
+        print(DELTA_NOTICE.format(count=len(deltas)))
+    return deltas, wanted
+
+
+def keys_under(
+    root: Path | None,
+    scope: str,
+    digests: list[str],
+    unmeasured: bool,
+    decisions: list[str] | None,
+    files: list[str],
+    head: str,
+) -> Callable[[str], list[str]]:
+    """The keys of these images under any design digest (see `look_records.image_keys`), so a picture can be matched with a read under other design documents."""
+    from look_records import image_keys
+
+    return lambda design: image_keys(
+        root, scope, design, digests, unmeasured, decisions, files, head
+    )
+
+
+def _newest_reads(
+    root: Path, head: str, point: str, digests: set[str]
+) -> dict[str, Read]:
+    """The record and entry of the newest read on this branch of each of these digests; a newer entry that its run did not read, or skipped, leaves the digest with none."""
+    from look_ends import branch_reads
+
+    found: dict[str, Read] = {}
+    seen: set[str] = set()
+    for record in branch_reads(root, head, point):
+        for item in cast(list[dict[str, object]], record.get("images", [])):
+            digest = str(item.get("sha256"))
+            if digest in digests and digest not in seen:
+                seen.add(digest)
+                if item.get("read") is True and "skipped" not in item:
+                    found[digest] = (record, item)
+    return found
+
+
+def _same_inputs(
+    known: "Pictures", file: str, digest: str, item: dict[str, object]
+) -> bool:
+    """Whether a stored entry shows the same picture as this file (see `same_picture`) with the same measured values; the key holds only their printed text, which leaves out most values, so the entry keeps their fingerprint."""
+    return bool(
+        same_picture(known.entry(item), known.picture(file, digest))
+    ) and item.get("measured") == measured_digest(known.captures, digest)
+
+
+def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
+    """The design lines added or changed since the commit `owner`, when its committed design documents have the digest `old` that its read used; None when they cannot be read back."""
+    import look
+    from look_ends import design_delta
+
+    try:
+        if look.design_hash(root, owner) != old:
+            return None
+        return design_delta(
+            look._raw_design_sections(root, owner), look._raw_design_sections(root)
+        )
+    except ValueError:
+        return None
+
+
+def measured_digest(captures: Captures, digest: str) -> str:
+    """The SHA-256 of the measured values of every capture record of this digest, empty when none has any."""
+    import hashlib
+    import json
+
+    held = sorted(
+        json.dumps(item["measured"], sort_keys=True)
+        for item in captures
+        if item.get("sha256") == digest and isinstance(item.get("measured"), dict)
+    )
+    return hashlib.sha256("\n".join(held).encode()).hexdigest() if held else ""
+
+
+def stamped(
+    record: dict[str, object], keys: list[str], design: str, root: Path | None
+) -> None:
+    """Give each entry of the record that a run writes the key of this run, and each entry that it did not carry the fingerprint of its measured values (see `_same_inputs`); a record that names a design digest names the one of this run. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
+    captures = capture_records(root)
+    entries = cast(list[dict[str, object]], record["images"])
+    for entry, key in zip(entries, keys, strict=True):
+        entry["inputs"] = key
+        if "carried_from" not in entry:
+            entry["measured"] = measured_digest(captures, str(entry["sha256"]))
+    if design and "design_doc" in record:
+        record["design_doc"] = design
+    elif not design:
+        record.pop("design_doc", None)
 
 
 def _valid_ring_box(box: object) -> dict[str, int] | None:
