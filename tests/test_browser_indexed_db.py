@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 import test_browser_signin as app
-from test_browser import plain_step, session
+from test_browser import SOURCE, plain_step, session
 
 role = app.role
 
@@ -741,6 +741,68 @@ def test_capture_checks_related_hosts(
     )
     assert check_restored(str(state), f"https://{host}/app")
     assert ("IndexedDB" in capsys.readouterr().err) != related
+
+
+def test_plain_restore_cleans_up_on_sigterm(
+    tmp_path: Path, browser: ModuleType, role: Path, site: str
+) -> None:
+    import os
+    import signal
+    import sys
+
+    app.cookie_with_cache(tmp_path, browser)
+    name = session()
+    script = """
+import signal, sys
+from pathlib import Path
+import browser
+real = browser.run_tool
+def pause(tool, folder, name, *args, text=None):
+    if args[:3] == ("--json", "state", "load"):
+        print("routed", flush=True)
+        signal.pause()
+    result = real(tool, folder, name, *args, text=text)
+    if args[:2] == ("network", "unroute") or args == ("close",):
+        print(args[-1], result.returncode, flush=True)
+    return result
+browser.run_tool = pause
+raise SystemExit(browser.browser_command(Path(sys.argv[1]), sys.argv[2:]))
+"""
+    args = ["--session", name, "--state", str(role), "open", site + "/app.html"]
+    try:
+        with subprocess.Popen(
+            [sys.executable, "-c", script, str(tmp_path), *args],
+            env={**os.environ, "PYTHONPATH": str(SOURCE / ".hooks")},
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as child:
+            assert child.stdout is not None
+            assert child.stdout.readline().strip() == "routed"
+            child.send_signal(signal.SIGTERM)
+            output, _ = child.communicate(timeout=30)
+            assert output.splitlines() == [site + "/** 0", "close 0"]
+            assert child.returncode == 128 + signal.SIGTERM
+    finally:
+        plain_step(tmp_path, name, "close")
+
+
+def test_plain_state_keeps_the_requested_namespace(
+    tmp_path: Path, browser: ModuleType, role: Path, site: str
+) -> None:
+    app.cookie_with_cache(tmp_path, browser)
+    name = session()
+    options = ["--namespace", session()]
+    try:
+        plain_step(
+            tmp_path, name, *options, "--state", str(role), "open", site + "/app.html"
+        )
+        assert not browser.limit_sessions(
+            browser.ensure_tool(), browser.output_folder(tmp_path), name
+        )
+        plain_step(tmp_path, name, *options, "wait", '[data-signed="yes"]')
+    finally:
+        plain_step(tmp_path, name, *options, "close")
+        plain_step(tmp_path, name, "close")
 
 
 @pytest.mark.parametrize("interrupt", [True, False])
