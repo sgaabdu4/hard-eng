@@ -189,7 +189,8 @@ def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
     assert record["outcome"] == "findings"
     out = " ".join(capsys.readouterr().out.split())
     assert "a new one in a closing read, is not counted" not in out
-    assert "quotes such a line counts: like every counted Fail, it needs a fix" in out
+    counts = "quotes an added or changed design line counts: like every counted Fail"
+    assert counts in out
 
 
 def test_an_added_library_line_gives_a_delta_read(
@@ -561,15 +562,21 @@ def test_a_mixed_run_checks_each_quote_against_its_own_picture(
     ]
 
 
-def test_measured_items_count_in_a_delta_read(tmp_path: Path, project: Path) -> None:
+def test_measured_items_count_in_a_delta_read(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     images = clean_round(tmp_path, project, count=1)
     add_line(project)
     clipped = "image-1.png: the save button [judgement] is clipped"
+    capsys.readouterr()
     record, prompt = next_round(tmp_path, project, images, {"Widths": clipped})
     assert DELTA_NOTE in prompt
     assert record["outcome"] == "findings"
     assert clipped in fail_line(record, "Widths")
     assert not_counted(record) == []
+    out = " ".join(capsys.readouterr().out.split())
+    assert "that quotes no added or changed design line, is not counted" not in out
+    assert "needs no fix only when the result lists it as `not counted`" in out
 
 
 @pytest.mark.parametrize("read", ["delta", "full"])
