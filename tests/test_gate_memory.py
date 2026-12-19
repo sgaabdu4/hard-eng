@@ -217,7 +217,9 @@ def stat_line(pid: int, session: int, pages: int, name: str = "node") -> str:
 
 
 def fake_proc(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: list[tuple[int, int, int, str]]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[tuple[int, int, int, str]],
 ) -> Path:
     proc = tmp_path / "proc"
     proc.mkdir()
