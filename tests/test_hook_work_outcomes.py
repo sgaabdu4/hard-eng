@@ -153,6 +153,7 @@ def test_base_disagreement_explains_only_the_lowest_runs(
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
+    assert "  file opens by path:" in lines
     start = lines.index("  file opens by path:")
     assert lines[start + 1 : start + 22] == [
         "    'base-only.log': base 3, control 0",
