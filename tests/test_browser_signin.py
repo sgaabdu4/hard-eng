@@ -181,15 +181,9 @@ def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
     from browser_indexed_db import saved_indexed_db
 
     state = tmp_path / "admin.json"
+    db = {"name": "account", "stores": list[str]()}
     state.write_text(
-        json.dumps(
-            {
-                COPY: {
-                    "origin": "https://app.test",
-                    "databases": [{"name": "account", "stores": []}],
-                }
-            }
-        )
+        json.dumps({COPY: {"origin": "https://app.test", "databases": [db]}})
     )
     if old_list:
         data = json.loads(state.read_text())
@@ -320,6 +314,8 @@ def test_signin_saves_only_landing_origin(
     error = capsys.readouterr().err
     assert site in error and landing in error and "use the same host" in error.lower()
     assert kept(tmp_path, "other") == []
+    capture(browser, tmp_path, f"{landing}/app.html", "other", "--state", str(role))
+    check_images(kept(tmp_path, "other"))
     data = json.loads(role.read_text())
     data["cookies"] = [
         {
@@ -695,8 +691,13 @@ def test_indexeddb_restore_failure_keeps_no_image(
         capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role))
         == 1
     )
-    assert "IndexedDB" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "hard-eng.py browser signin admin --session" in error
+    assert "project's own browser tests" in error and "again" in error
     assert kept(tmp_path, "broken") == []
+    assert signin(browser, tmp_path) == 0
+    capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role))
+    check_images(kept(tmp_path, "broken"))
 
 
 @pytest.mark.parametrize("clicked", [True, False], ids=["on-click", "on-load"])
@@ -760,6 +761,7 @@ def test_signin_refresh_recovers_from_an_app_database_upgrade(
             """reading.onupgradeneeded = () => {
           if (reading.result.objectStoreNames.contains("people")) {
             reading.transaction.objectStore("people").clear();
+            reading.transaction.oncomplete = () => location.replace("/login");
           }
         };
         reading.onsuccess""",
@@ -770,7 +772,7 @@ def test_signin_refresh_recovers_from_an_app_database_upgrade(
         == 1
     )
     assert kept(tmp_path, "stale") == []
-    assert "browser signin admin" in capsys.readouterr().err
+    assert "hard-eng.py browser signin admin --session" in capsys.readouterr().err
     login_page(
         tmp_path,
         write_account(TOKEN, move_to("/app.html")).replace(
@@ -778,8 +780,8 @@ def test_signin_refresh_recovers_from_an_app_database_upgrade(
         ),
     )
     assert signin(browser, tmp_path) == 0
-    capture(browser, tmp_path, f"{site}/app.html", "updated", "--state", str(role))
-    check_images(kept(tmp_path, "updated"))
+    capture(browser, tmp_path, f"{site}/app.html", "stale", "--state", str(role))
+    check_images(kept(tmp_path, "stale"))
 
 
 def test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session(
