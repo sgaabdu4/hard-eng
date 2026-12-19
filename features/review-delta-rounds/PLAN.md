@@ -61,6 +61,10 @@ Deliverables: None
 - Review round 1, C6, every hunted line shown or named: In scope — A changed plan line is in the delta prompt, and a cut list of new branch lines names each cut line range
 - A manifest and lock change after a clean review: In scope — A manifest and lock change after a clean review is a delta round, a must fix on a changed manifest line counts, one on unchanged code does not, and the cut notice names the lock file
 - Review round 1, point 10, the cut line: In scope — The challenge reference says that only a review that would end clean needs the cut line
+- Review round 2, F1, a placeless blocker beside a placed point: In scope — A last review that holds a must fix with no place gives an open round, also when another point has a place, so the rerun counts the blocker where the reviewer now locates it
+- Review round 2, F3, a base-only file with an uncitable name: In scope — After a rebase a file that only the base changed never opens the round, also when no finding line can cite its name
+- Review round 2, F4, a change with no hunk: In scope — A mode-only or binary branch change to a file that no finding line can cite gives an open round
+- Review round 2, F5, the hunt-set code is a review input: In scope — A verified update whose hook change is challenge_tree.py or challenge_bundle.py does not carry a review
 - No hook entry loads a new module or does more work: In scope — Hook timing shows no added work in any hook entry
 
 ## Repository context
@@ -74,7 +78,8 @@ Single source: the counted places come from `closing_scope` only; `closed` is th
 Blockers: None
 Handoff: Approval
 Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 part B; the owner wants it released today.
-Coordinator decision of 19 Dec: after a rebase or a merge of the base, a line that only the base changed is never in the hunt set, in every case. This replaces the words "a finding on a base-changed line counts" of the first text of outcome (g). With a clean last review, no conflict and no new branch commit, no finding with a place can count, so the result of that round is fixed and a rebase alone brings no real new review, also when the base changed a review input. Authority: the owner's table of 19 Dec 2026, "Rechecking unchanged work: reuse valid results and review only affected changes".
+Coordinator decision of 19 Dec: after a rebase or a merge of the base, a line that only the base changed is never in the hunt set, in every case. One limit: a line beside a branch deletion and beside a base deletion may count; the cost is one extra line read. This replaces the words "a finding on a base-changed line counts" of the first text of outcome (g). With a clean last review, no conflict and no new branch commit, no finding with a place can count, so the result of that round is fixed and a rebase alone brings no real new review, also when the base changed a review input. Authority: the owner's table of 19 Dec 2026, "Rechecking unchanged work: reuse valid results and review only affected changes".
+Review declined: .hooks/challenge_tree.py:278 a branch deletion and a base deletion one line apart make their shared neighbour count :: a line beside a branch deletion and beside a base deletion may count; the cost is one extra line read. No blocker is lost and no open round follows, and a fix must change how the line sets hold deletions, a larger change with its own risk this late.
 Coordinator decision of 19 Dec: a finding on a line beside lines that a fix deleted counts, because a deletion can cause a fault and the reviewer needs a place to cite. Develop's closing round counts no new finding, so this refuses more than develop.
 Coordinator decision of 19 Dec: a cut delta bundle needs the line `CUT FILES: all read` before a clean verdict counts, as every cut bundle does on develop.
 Coordinator decision of 19 Dec: a finding line with no weight word blocks. On develop every finding line blocks, so this keeps develop's refusal for that line.
@@ -128,6 +133,10 @@ Outcome (f), authority: the owner's table of 19 Dec 2026, "Optional improvements
 - [x] Logic: A changed plan line is in the delta prompt, and a cut list of new branch lines names each cut line range → `tests/test_challenge_delta_scope.py::test_a_changed_plan_line_is_in_the_delta_prompt` and `tests/test_challenge_delta_scope.py::test_a_cut_list_of_new_branch_lines_names_each_cut_line_range`; `tests/test_challenge.py::test_a_declined_finding_in_the_plan_reaches_the_next_run_with_its_reason` now checks that a plan line is not a decision, because the plan diff is in the delta
 - [x] Logic: A manifest and lock change after a clean review is a delta round, a must fix on a changed manifest line counts, one on unchanged code does not, and the cut notice names the lock file → `tests/test_challenge_delta_scope.py::test_a_round_after_a_manifest_and_lock_change_is_a_delta_round`
 - [x] Logic: The challenge reference says that only a review that would end clean needs the cut line → `tests/test_skill_links.py::test_distributed_skill_links_resolve` and the doc cases pass on the changed text
+- [x] Logic: A last review that holds a must fix with no place gives an open round, also when another point has a place, so the rerun counts the blocker where the reviewer now locates it → `tests/test_challenge_delta_scope.py::test_a_must_fix_with_no_place_keeps_every_kind_of_round_at_findings`
+- [x] Logic: After a rebase a file that only the base changed never opens the round, also when no finding line can cite its name → `tests/test_challenge_delta_scope.py::test_a_base_only_file_with_an_uncitable_name_keeps_the_delta_round` and `tests/test_challenge_delta_scope.py::test_a_base_only_change_with_no_hunk_keeps_the_delta_round`
+- [x] Logic: A mode-only or binary branch change to a file that no finding line can cite gives an open round → `tests/test_challenge_delta_scope.py::test_a_branch_change_with_no_hunk_to_an_uncitable_name_gives_an_open_round`
+- [x] Logic: A verified update whose hook change is challenge_tree.py or challenge_bundle.py does not carry a review → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_review_input`
 - [ ] Logic: Hook timing shows no added work in any hook entry → N/A — the coordinator measures every entry with `hook_work.py` at the final head.
 - [ ] Independent review → N/A — the coordinator runs `challenge` on the committed change.
 - [ ] Complete → N/A — the coordinator verifies the integrated change and closes the plan.
@@ -142,7 +151,7 @@ Execution: one builder in its own worktree: this plan first, then each red test 
 
 A later round no longer counts a fault in code that the delta did not change and does not make reachable. On 19 Dec, later open reads found 13 such faults on record; 11 were in a design that was dropped. The first open round still reads the whole change.
 A real fault that the reviewer marks `worth fixing` no longer blocks a merge. See the authority line for outcome (f) above.
-After a rebase or a merge of the base, the reviewer gets no line that only the base changed. Review does not find a fault that only the base change and unchanged branch code cause together; the gates and CI on the rebased head must find it. The carry guard for a review input still refuses the carry, but the round that follows cannot end with a placed finding when the branch has no new line.
+After a rebase or a merge of the base, the reviewer gets no line that only the base changed, except that a line beside a branch deletion and beside a base deletion may count; the cost is one extra line read. Review does not find a fault that only the base change and unchanged branch code cause together; the gates and CI on the rebased head must find it. The carry guard for a review input still refuses the carry, but the round that follows cannot end with a placed finding when the branch has no new line.
 A delta round reads more than a closing round did, so it can find more new faults in a fix. The place of a finding does not prove that the fix caused the fault. Recovery: revert the commits.
 
 ## ux_reference
