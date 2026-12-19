@@ -850,8 +850,8 @@ def _listed_lines(root: Path, revision: str, places: list[str], limit: int) -> s
     try:
         blobs = batch_git_blobs(root, [f"{revision}:{name}" for name in by_file])
     except subprocess.CalledProcessError:
-        blobs = {}
-    shown = []
+        blobs = dict[str, bytes]()
+    shown: list[str] = []
     for name, numbers in by_file.items():
         blob = blobs.get(f"{revision}:{name}") or b""
         lines = blob.decode(errors="replace").splitlines()

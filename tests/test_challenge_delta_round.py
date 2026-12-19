@@ -9,6 +9,7 @@ import challenge_carry
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
+from test_challenge_delta import review_now
 
 FIRST = "src/a.py:3 `must fix` the list is read while it is empty\nVERDICT: findings"
 LINES = "".join(f"line_{number} = {number}\n" for number in range(1, 7))
@@ -33,14 +34,6 @@ def run(branch: Path, tmp_path: Path, message: str, output: str) -> str:
     """Commit the work tree and review it with a stand-in reviewer that prints `output`; the prompt it got."""
     commit(branch, message)
     return review_now(branch, tmp_path, output)
-
-
-def review_now(branch: Path, tmp_path: Path, output: str) -> str:
-    """Review HEAD with a stand-in reviewer that prints `output`; the prompt it got."""
-    log = fake_cli(tmp_path / "bin", "codex", output)
-    log.unlink(missing_ok=True)
-    assert challenge.challenge(branch, None, None) == 0
-    return str(json.loads(log.read_text())["argv"][-1])
 
 
 def counted(branch: Path) -> tuple[str, list[str], str]:
@@ -395,3 +388,27 @@ def test_a_rebase_after_findings_with_no_place_gives_an_open_round(
     prompt = review_now(branch, tmp_path, "VERDICT: clean")
     assert DELTA not in prompt
     assert "This is the one open round" in prompt
+
+
+def test_a_round_after_a_clean_review_and_new_code_is_a_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(LINES)
+    run(branch, tmp_path, "the change", "VERDICT: clean")
+    last = git(branch, "rev-parse", "HEAD")
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    output = (
+        "src/a.py:5 `must fix` an old line that no change reaches\n"
+        "src/a.py:3 `must fix` the new value is wrong\n"
+        "VERDICT: findings"
+    )
+    prompt = run(branch, tmp_path, "one fix", output)
+    head = git(branch, "rev-parse", "HEAD")
+    assert DELTA in prompt
+    assert f"`git diff {last} {head}`" in prompt
+    assert WHOLE not in prompt
+    outcome, open_places, text = counted(branch)
+    assert (outcome, open_places) == ("findings", ["src/a.py:3"])
+    assert f"{challenge.NOT_COUNTED}src/a.py:5" in text
