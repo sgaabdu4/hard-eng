@@ -1496,3 +1496,64 @@ fn format_of_a_file_name_that_looks_like_a_failure_line_gives_no_count()
     assert!(!errors.contains("files changed"), "{errors}");
     Ok(())
 }
+
+fn plant_up_to_date_build_info(
+    repo: &Repo,
+    config: &str,
+    info: &str,
+) -> Result<(), Box<dyn Error>> {
+    let tsc = tool_path("typescript")?;
+    let made = Command::new(&tsc)
+        .args(["-p", config, "--noCheck", "--pretty", "false"])
+        .current_dir(&repo.root)
+        .output()?;
+    assert!(made.status.success(), "{}", text(&made.stdout));
+    let path = repo.root.join(info);
+    let mut body: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+    let map = body
+        .as_object_mut()
+        .ok_or("the build info is not an object")?;
+    map.remove("checkPending");
+    map.remove("semanticDiagnosticsPerFile");
+    fs::write(&path, body.to_string())?;
+    let plain = Command::new(&tsc)
+        .args(["-p", config, "--pretty", "false"])
+        .current_dir(&repo.root)
+        .output()?;
+    assert!(
+        plain.status.success(),
+        "the planted file must hide the error from a plain run: {}",
+        text(&plain.stdout)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_info_file_that_says_up_to_date_never_shortens_the_compile() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("check-planted-build-info")?;
+    repo.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace(
+            "\"include\"",
+            "\"compilerOptions\": { \"incremental\": true, \"tsBuildInfoFile\": \"./planted.tsbuildinfo\" }, \"include\"",
+        )
+    })?;
+    repo.append(
+        "packages/app-two/src/words.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    plant_up_to_date_build_info(
+        &repo,
+        "packages/app-two/tsconfig.json",
+        "packages/app-two/planted.tsbuildinfo",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/app-two/src/words.ts:"),
+        "{errors}"
+    );
+    assert!(errors.contains("TS2322"), "{errors}");
+    refused_only(&repo, "js-types")
+}

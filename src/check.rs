@@ -453,7 +453,7 @@ fn write_tsconfig(context: &Context<'_>, package: &str) -> Result<PathBuf, Check
     let depth = GENERATED_DIR.matches('/').count() + 1 + package.matches('/').count() + 1;
     let body = serde_json::json!({
         "extends": format!("{}{package}/tsconfig.json", "../".repeat(depth)),
-        "compilerOptions": { "noEmit": true }
+        "compilerOptions": { "noEmit": true, "incremental": false, "composite": false }
     });
     fs::write(&path, body.to_string()).map_err(io)?;
     Ok(path)
