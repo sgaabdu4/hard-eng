@@ -1,4 +1,4 @@
-"""A GitLab check job's file may not set or print a variable that the check relies on, also through its script text; a read of the same name stays allowed."""
+"""A GitLab check job's file may not set or print a variable that the check relies on, also through its script text, whatever follows the name."""
 
 from __future__ import annotations
 
@@ -141,15 +141,17 @@ def _text_findings(hits: list[str]) -> set[str]:
         ),
         (
             'printf "%s\\n" \\\n  "LANG=C" "CI_SERVER_HOST=$CI_SERVER_HOST"',
-            set(),
+            {"CI_SERVER_HOST"},
         ),
         (': "${CI_PROJECT_PATH:=a/b}"', {"CI_PROJECT_PATH"}),
         ("export CI_SERVER_HOST\\\n=evil.example", {"CI_SERVER_HOST"}),
         ("export NOTE='x\n# y' CI_SERVER_HOST=evil.example", {"CI_SERVER_HOST"}),
         ("docker run -e CI=true image", {"CI"}),
-        ("echo CI_SERVER_HOST=$CI_SERVER_HOST", set()),
-        ("export CI_SERVER_HOST=$CI_SERVER_HOST", set()),
-        ('export CI_SERVER_HOST="${CI_SERVER_HOST}"', set()),
+        ("echo CI_SERVER_HOST=$CI_SERVER_HOST", {"CI_SERVER_HOST"}),
+        ("export CI_SERVER_HOST=$CI_SERVER_HOST", {"CI_SERVER_HOST"}),
+        ('export CI_SERVER_HOST="${CI_SERVER_HOST}"', {"CI_SERVER_HOST"}),
+        ("export 'CI_SERVER_HOST=$CI_SERVER_HOST'", {"CI_SERVER_HOST"}),
+        ("export CI_SERVER_HOST==evil.example", {"CI_SERVER_HOST"}),
         ("echo CI_SERVER_HOST=x", {"CI_SERVER_HOST"}),
         ("CI_SERVER_HOST=${CI_SERVER_HOST}x", {"CI_SERVER_HOST"}),
         ("CI_SERVER_HOST=$CI_SERVER_HOSTS", {"CI_SERVER_HOST"}),
@@ -168,6 +170,22 @@ def _text_findings(hits: list[str]) -> set[str]:
         ("export BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA", set()),
         ("export BASE_SHA=abc", {"BASE_SHA"}),
         ('BASE_SHA+="$CI_MERGE_REQUEST_DIFF_BASE_SHA"', {"BASE_SHA"}),
+        ("export BASE_SHA==x", {"BASE_SHA"}),
+        (': "${BASE_SHA:=$CI_MERGE_REQUEST_DIFF_BASE_SHA}"', {"BASE_SHA"}),
+        ('export BASE_SHA="$CI_MERGE_REQUEST_DIFF_BASE_SHA"^', {"BASE_SHA"}),
+        (
+            'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"~1',
+            {"BASE_SHA"},
+        ),
+        (
+            'export "BASE_SHA=${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"',
+            {"BASE_SHA"},
+        ),
+        ('export BASE_SHA="$CI_MERGE_REQUEST_DIFF_BASE_SHA"; echo ok', set()),
+        (
+            'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}" && echo ok',
+            set(),
+        ),
     ],
 )
 def test_a_refused_name_set_anywhere_in_check_job_text_is_a_finding(
