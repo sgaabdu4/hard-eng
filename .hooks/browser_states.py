@@ -336,7 +336,9 @@ def run_capture(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     pages = pages_of(args)
     if args.state:
-        args.state = str(Path(args.state).resolve())
+        from browser_indexed_db import CaptureState
+
+        args.state = CaptureState(str(Path(args.state).resolve()))
     tool, folder = ensure_tool(), output_folder(root)
     args.reused = limit_sessions(tool, folder, args.session)
     found = False
@@ -407,8 +409,8 @@ def capture_stepped_page(
         from ui_load_frames import set_viewport, tool_steps
 
         step_tool, _, _ = tool_steps(tool, root, args.session)
-        restored = set_viewport(step_tool, width, args.state)
-        reused = reused and not restored
+        set_viewport(step_tool, width, args.state, close=width != WIDTHS[0])
+        reused = reused and not args.state.replaced
     else:
         require(
             run_tool(tool, folder, args.session, "set", "viewport", str(width), "900")

@@ -87,9 +87,9 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 - [x] Login checks ignore host case and default ports and distinguish a different port → `tests/test_browser_indexed_db.py::test_login_place_matches_browser_origins`.
 - [x] SIGTERM during a plain restore unwinds the active routes and closes the session → `tests/test_browser_indexed_db.py::test_plain_restore_cleans_up_on_sigterm`.
 - [x] A plain open in a named namespace keeps its native state and starts no restore in the default namespace → `tests/test_browser_indexed_db.py::test_plain_state_keeps_the_requested_namespace`.
-- [ ] The viewport step records a replaced session even if restoring the copy fails → `tests/test_browser_indexed_db.py::test_viewport_tracks_replacement_after_fallback`.
-- [ ] After fallback in a reused session the stepped capture records a fresh opening at every width → `tests/test_browser_indexed_db.py::test_capture_records_replacement_after_fallback`.
-- [ ] After fallback in a reused session the unstepped capture records a plain batch at every width → `tests/test_browser_indexed_db.py::test_capture_records_replacement_after_fallback`.
+- [x] The viewport step records a replaced session even if restoring the copy fails → `tests/test_browser_indexed_db.py::test_viewport_tracks_replacement_after_fallback`.
+- [x] After fallback in a reused session the stepped capture records a fresh opening at every width → `tests/test_browser_indexed_db.py::test_capture_records_replacement_after_fallback`.
+- [x] After fallback in a reused session the unstepped capture records a plain batch at every width → `tests/test_browser_indexed_db.py::test_capture_records_replacement_after_fallback`.
 - [ ] Missing capture guidance includes the encrypted sign-in path → `tests/test_look_prepare.py::test_look_prepare_passes_the_saved_sign_in_so_a_signed_in_route_passes_the_push_check`.
 - [ ] A stepped capture with a copy closes the previous session only once between widths → `tests/test_browser_indexed_db.py::test_stepped_capture_records_a_fresh_open_after_replacing_a_session`.
 

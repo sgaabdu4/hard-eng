@@ -107,21 +107,22 @@ def page_frame(step: Callable[..., str]) -> Frame:
 
 def set_viewport(
     step: Callable[..., str], width: int, state: str | None, *, close: bool = False
-) -> bool:
+) -> None:
     command = ("set", "viewport", str(width), "900")
-    if close:
-        step("close")
     if state:
-        from browser_indexed_db import saved_indexed_db, try_restore
+        from browser_indexed_db import CaptureState, try_restore
 
-        copy = saved_indexed_db(state)
-        if copy is not None and not close:
+        if not isinstance(state, CaptureState):
+            state = CaptureState(state)
+        if close or state.copy is not None:
             step("close")
-        if copy is None or not try_restore(step, state, copy):
+            state.replaced = True
+        if state.copy is None or not try_restore(step, state, state.copy):
             step("--state", state, *command)
-            return False
+            return
+    elif close:
+        step("close")
     step(*command)
-    return bool(state)
 
 
 def fresh_open(

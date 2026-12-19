@@ -726,14 +726,17 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    restored = False
     if args.state:
         from browser_indexed_db import check_restored
 
-        restored = check_restored(args.state, landed)
+        check_restored(args.state, landed)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    opening = "" if args.reused and not restored else "plain-batch"
+    opening = (
+        ""
+        if args.reused and not (args.state and args.state.replaced)
+        else "plain-batch"
+    )
     image = shoot_page(
         tool,
         root,
@@ -851,11 +854,6 @@ def capture_widths(
     tool: str, root: Path, folder: Path, args: argparse.Namespace
 ) -> list[Path]:
     """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture with no click step only opens, waits and reads a page; a click step can send a form, so a page with a click step is not taken again."""
-    if args.state:
-        from browser_indexed_db import CaptureState
-
-        if not isinstance(args.state, CaptureState):
-            args.state = CaptureState(args.state)
     try:
         return capture_all(tool, root, args)
     except ValueError as error:
