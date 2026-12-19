@@ -4,7 +4,6 @@ import fnmatch
 import hashlib
 import re
 import subprocess
-from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -333,13 +332,22 @@ def problem_text(heading: str, problems: Sequence[Problem]) -> str | None:
     unique = list(dict.fromkeys(problems))
     if len(unique) < 2:
         return _whole(unique[0]) if unique else None
-    counts = Counter(problem.step for problem in unique if problem.step)
-    shared = [step for step, count in counts.items() if count > 1]
+    labels: dict[str, list[str]] = {}
+    for problem in unique:
+        if problem.step:
+            labels.setdefault(problem.step, []).append(problem.label)
+    shared = {step: names for step, names in labels.items() if len(names) > 1}
     lines = []
     for problem in unique:
         text = problem.sentence if problem.step in shared else _whole(problem)
         lines.append(f"- {problem.label}: {text}" if problem.label else f"- {text}")
-    lines += [f"- step for the lines above that name none: {step}" for step in shared]
+    for step, names in shared.items():
+        target = (
+            "the lines above that name none"
+            if len(shared) == 1
+            else f"findings at {', '.join(names)}"
+        )
+        lines.append(f"- step for {target}: {step}")
     return "\n".join([f"{len(unique)} problems with {heading}:", *lines])
 
 
