@@ -167,9 +167,7 @@ def test_a_closing_round_gets_the_whole_last_review_and_every_point_of_a_cut_one
     assert "That review is cut for size. Its points: src/a.py:3" in prompt
 
 
-@pytest.mark.parametrize(
-    "first", ["VERDICT: clean", "It breaks somewhere.\nVERDICT: findings"]
-)
+@pytest.mark.parametrize("first", ["It breaks somewhere.\nVERDICT: findings"])
 def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
@@ -231,9 +229,10 @@ def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     next_round(branch, tmp_path, 3, "VERDICT: clean")
-    next_round(branch, tmp_path, 4)
+    on_fix = FINDING.replace("src/a.py:3", "src/a.py:1")
+    next_round(branch, tmp_path, 4, on_fix)
     assert "This change has had 2 review rounds" in capsys.readouterr().out
-    next_round(branch, tmp_path, 5)
+    next_round(branch, tmp_path, 5, on_fix)
     third = capsys.readouterr().out
     assert "This change has had 3 review rounds with findings" in third
     assert "does the intended outcome need the part" in third

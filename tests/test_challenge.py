@@ -655,7 +655,9 @@ def test_a_narrow_rerun_after_a_full_review_covers_the_branch(
     (branch / "extra.py").write_text("value = 4\n")
     head = commit(branch, "fix")
     assert challenge.challenge(branch, reviewed, None) == 0
-    assert challenge.shipping_note(branch, head) == "Independent review by codex: clean"
+    assert challenge.shipping_note(branch, head) == (
+        "Independent review by codex: clean, closing round"
+    )
 
 
 def test_a_failed_rerun_replaces_a_completed_review_that_does_not_cover_the_branch(
@@ -703,12 +705,13 @@ def test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review
     commit(branch, "main moves")
     git(branch, "checkout", "-q", "feature")
     git(branch, "merge", "-q", "--no-edit", "main")
-    head = git(branch, "rev-parse", "HEAD")
-    fake_cli(tmp_path / "bin", "codex", "src/a.py:3 breaks\nVERDICT: findings")
+    (branch / "extra.py").write_text("value = 6\n")
+    head = commit(branch, "branch code after the merge")
+    fake_cli(tmp_path / "bin", "codex", "extra.py:1 breaks\nVERDICT: findings")
     assert challenge.challenge(branch, None, None) == 0
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, old, None) == 0
-    with pytest.raises(ValueError, match=r"src/a\.py:3"):
+    with pytest.raises(ValueError, match=r"extra\.py:1"):
         challenge.shipping_note(branch, head)
 
 

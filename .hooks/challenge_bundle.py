@@ -322,7 +322,7 @@ def closing_scope(
         patches = join_patches(root, revision, (*inherited, last), changed)
         names = changed if changed is not None else {patch.path for patch in patches}
         return closing_files(root, points, names), patches
-    if not _delta_round(root, reviews, revision):
+    if not _delta_round(reviews):
         return [], None
     changed = new_lines(root, last, revision, cover)
     return ([], None) if changed is None else ([*points, *changed, DELTA_ROUND], None)
@@ -332,18 +332,11 @@ def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
     return bool(commit) and bundle_start(root, "", commit, revision) == commit
 
 
-def _delta_round(
-    root: Path, reviews: list[tuple[str, str, str]], revision: str
-) -> bool:
-    """Whether a later round is a delta round: after findings that name places, or after a clean review once a rebase has moved the last open round's head out of the branch; never after findings that name no place."""
-    last, _, text = reviews[0]
-    points = closing_points(reviews)
-    if text.rstrip().endswith("VERDICT: findings") and not points:
-        return False
-    if _is_ancestor(root, last, revision):
-        head = open_head(root, reviews, None)
-        return bool(points) or not _is_ancestor(root, head, revision)
-    return True
+def _delta_round(reviews: list[tuple[str, str, str]]) -> bool:
+    """Whether a later round is a delta round: after every finished review, except one that ended with findings that name no place."""
+    return bool(closing_points(reviews)) or not (
+        reviews[0][2].rstrip().endswith("VERDICT: findings")
+    )
 
 
 def new_lines(

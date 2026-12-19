@@ -47,14 +47,18 @@ def diff_line(start: str, end: str) -> str:
     return f"review the change on this branch: `git diff {start} {end}`"
 
 
+def delta_line(start: str, end: str) -> str:
+    return f"review the change since the last review: `git diff {start} {end}`"
+
+
 def test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(reviewed, head(branch)) in prompt
+    assert delta_line(reviewed, head(branch)) in prompt
     assert challenge.shipping_note(branch, head(branch)) == (
-        "Independent review by codex: clean"
+        "Independent review by codex: clean, closing round"
     )
     assert json.loads(
         challenge.store(branch, head(branch)).with_suffix(".json").read_text()
@@ -94,9 +98,9 @@ def test_the_clean_base_survives_a_rebase_that_leaves_the_branch_change_as_it_wa
     git(branch, "rebase", "-q", "main")
     rebased = head(branch)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(rebased, head(branch)) in prompt
+    assert delta_line(rebased, head(branch)) in prompt
     assert challenge.shipping_note(branch, head(branch)) == (
-        "Independent review by codex: clean"
+        "Independent review by codex: clean, closing round"
     )
 
 

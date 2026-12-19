@@ -517,7 +517,8 @@ def test_an_open_request_is_reported_and_not_an_older_review_of_the_revision(
     assert challenge_host.ask(branch, None, None) == 1
     assert "A codex session took the task" in capsys.readouterr().out
     session(monkeypatch, CODEX)
-    assert challenge_host.answer(branch, token, FINDING) == 0
+    on_new_code = FINDING.replace("extra.py:1", "more.py:1")
+    assert challenge_host.answer(branch, token, on_new_code) == 0
     capsys.readouterr()
     session(monkeypatch, ASKER)
     assert challenge_host.ask(branch, None, None) == 0
