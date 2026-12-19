@@ -1,0 +1,441 @@
+"""A design change gives a picture whose own inputs equal its earlier read a design-delta read: the reviewer gets the added and changed design lines, and a new item counts only when it quotes one of them."""
+
+from pathlib import Path
+from typing import cast
+
+import look
+import pytest
+from conftest import commit, git
+from plans import usability_rules
+from test_look import (
+    PNG,
+    full_plan,
+    good_answer,
+    install_agent,
+    listed,
+    look_project,
+    make_images,
+    prompt_text,
+    run_look,
+)
+from test_look_facts import MEASURED, values
+from test_look_full_read import head_of, look_problem_at
+
+project = pytest.fixture(look_project)
+
+DESIGN = (
+    "# Design\n\n## Overview\nBrand navy on every header bar.\n"
+    "Cards use a soft shadow on a white surface.\nAll icons have labels.\n"
+)
+LIBRARY = "# UI Library\n\nUse the Button atom for every action.\n"
+ADDED = "Every card shows its status chip at the top right."
+LIBRARY_ADDED = "Every list row uses the Row atom with a leading icon."
+OLD = "Cards use a soft shadow on a white surface."
+REWORDED = "Cards use a flat border on a white surface."
+FULL = "Brand navy on every header bar."
+DELTA_NOTE = "This is a design-delta read"
+DELTA = "new in a design-delta read and quotes no added or changed design line"
+NEW = "new in a closing read"
+PLAN = "features/leads/PLAN.md"
+CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note" 2026-12-01'
+OTHER_CHOICE = 'Decision: `the close dialog asks for a reason` stays — the owner said "keep it: the close dialog asks for a reason" 2026-12-02'
+
+
+def item(frame: int, element: str, quote: str = "") -> str:
+    said = f'breaks "{quote}"' if quote else "looks off"
+    return f"image-{frame}.png: {element} [judgement] {said}"
+
+
+def answer(images: int, fails: dict[str, str], recheck: str = "") -> str:
+    rules = [
+        f"- {name}: Fail — {fails[name]} Fix: change it."
+        if name in fails
+        else f"- {name}: Pass — looked at it"
+        for name, _ in usability_rules()
+    ]
+    details = [f"Image image-{n}.png: a card" for n in range(1, images + 1)]
+    verdict = "findings" if fails else "clean"
+    return "\n".join(
+        [*rules, *details, *([recheck] if recheck else []), f"VERDICT: {verdict}"]
+    )
+
+
+def fail_line(record: dict[str, object], rule: str) -> str:
+    return next(
+        line for line in cast(list[str], record["rules"]) if line.startswith(rule)
+    )
+
+
+def not_counted(record: dict[str, object]) -> list[dict[str, object]]:
+    return listed(record, "not_counted") if "not_counted" in record else []
+
+
+def designed(project: Path, library: bool = False) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    (project / "DESIGN.md").write_text(DESIGN)
+    if library:
+        (project / "UI-LIBRARY.md").write_text(LIBRARY)
+    commit(project, "design")
+
+
+def clean_round(
+    tmp_path: Path, project: Path, count: int = 2, library: bool = False
+) -> list[Path]:
+    """The design documents, then a clean read of `count` pictures with no capture record."""
+    designed(project, library)
+    images = make_images(project, count)
+    install_agent(tmp_path, "claude", count, good_answer(count))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    return images
+
+
+def edit(project: Path, name: str, old: str, new: str) -> None:
+    path = project / name
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+    commit(project, f"{name} changes")
+
+
+def add_line(project: Path, name: str = "DESIGN.md", line: str = ADDED) -> None:
+    path = project / name
+    edit(project, name, path.read_text(), f"{path.read_text()}{line}\n")
+
+
+def next_round(
+    tmp_path: Path,
+    project: Path,
+    images: list[Path],
+    fails: dict[str, str],
+    extra: list[str] | None = None,
+) -> tuple[dict[str, object], str]:
+    log = install_agent(tmp_path, "claude", len(images), answer(len(images), fails))
+    log.unlink(missing_ok=True)
+    return run_look(project, "claude", images, extra), prompt_text(log)
+
+
+def test_an_added_design_line_counts_only_an_item_that_quotes_it(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    counted = item(1, "status chip", ADDED)
+    dropped = item(2, "card shadow", OLD)
+    capsys.readouterr()
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": f"{counted}; {dropped}"}
+    )
+    assert DELTA_NOTE in prompt and ADDED in prompt
+    assert FULL not in prompt
+    assert record["outcome"] == "findings"
+    assert counted in fail_line(record, "Alignment")
+    assert dropped not in fail_line(record, "Alignment")
+    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+    assert f"- not counted: Alignment: {dropped} ({DELTA})" in capsys.readouterr().out
+
+
+def test_an_added_library_line_gives_a_delta_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project, library=True)
+    add_line(project, "UI-LIBRARY.md", LIBRARY_ADDED)
+    counted = item(1, "list row", LIBRARY_ADDED)
+    dropped = item(2, "header bar", FULL)
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": f"{counted}; {dropped}"}
+    )
+    assert DELTA_NOTE in prompt and LIBRARY_ADDED in prompt
+    assert FULL not in prompt
+    assert counted in fail_line(record, "Alignment")
+    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+
+
+def test_a_reworded_line_counts_its_new_wording_only(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    edit(project, "DESIGN.md", OLD, REWORDED)
+    counted = item(1, "card edge", REWORDED)
+    dropped = item(2, "card edge", OLD)
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": f"{counted}; {dropped}"}
+    )
+    assert DELTA_NOTE in prompt and REWORDED in prompt
+    assert OLD not in prompt
+    assert counted in fail_line(record, "Alignment")
+    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+
+
+def test_a_quote_across_an_old_and_an_added_line_counts(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    edit(
+        project,
+        "DESIGN.md",
+        "All icons have labels.\n",
+        "All icons have labels.\nExcept the icon on the Search bar.\n",
+    )
+    across = item(1, "search icon", "All icons have labels. Except the icon on the Search bar.")
+    record, _ = next_round(tmp_path, project, images, {"Alignment": across})
+    assert record["outcome"] == "findings"
+    assert across in fail_line(record, "Alignment")
+    assert not_counted(record) == []
+
+
+def test_an_opening_quote_counts_for_its_own_line_only(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    first, second = item(1, "status chip"), item(2, "status chip")
+    other = item(1, "page title")
+    fails = {
+        "Hierarchy": other,
+        "Alignment": f'The design says "{ADDED}". {first}; {second}',
+    }
+    record, _ = next_round(tmp_path, project, images, fails)
+    line = fail_line(record, "Alignment")
+    assert first in line and second in line
+    assert not_counted(record) == [{"rule": "Hierarchy", "item": other, "reason": DELTA}]
+
+
+def test_removed_lines_only_give_no_read(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import look_records
+
+    images = clean_round(tmp_path, project)
+    edit(project, "DESIGN.md", "All icons have labels.\n", "")
+    log = tmp_path / "claude.log"
+    log.unlink()
+    record = run_look(project, "claude", images)
+    assert not log.exists()
+    assert record["outcome"] == "clean"
+    design = look.design_hash(project)
+    digests = [look.sha256(image.read_bytes()) for image in images]
+    assert record["design_doc"] == design
+    keys = look_records.image_keys(project, "", design, digests, True)
+    assert [entry["inputs"] for entry in listed(record, "images")] == keys
+    capsys.readouterr()
+    assert look.look_command(project, ["--host", "claude", *map(str, images)]) == 0
+    assert "already has a clean verdict" in capsys.readouterr().out
+    assert not log.exists()
+    assert look_problem_at(project, images, head_of(project)) is None
+
+
+def captured(
+    project: Path,
+    image: Path,
+    measured: dict[str, object] = MEASURED,
+    ring: list[dict[str, int]] | None = None,
+) -> None:
+    import ui_measure
+
+    ui_measure.write_record(
+        project, image, 1280, [], "/leads", ring_boxes=ring, measured=measured
+    )
+
+
+SQUARE = values(
+    texts=MEASURED["texts"],
+    gaps=MEASURED["gaps"],
+    sizes=MEASURED["sizes"],
+    radii=[{"at": "Save", "px": 0, "clamped": False}],
+)
+
+
+def change_bytes(project: Path, images: list[Path]) -> None:
+    images[0].write_bytes(PNG + b"changed" * 4)
+    captured(project, images[0])
+
+
+def change_ring(project: Path, images: list[Path]) -> None:
+    captured(project, images[0], ring=[{"x": 2, "y": 2, "w": 40, "h": 20}])
+
+
+def change_measured(project: Path, images: list[Path]) -> None:
+    import look_facts
+
+    assert look_facts.measured_text(SQUARE) == look_facts.measured_text(MEASURED)
+    captured(project, images[0], SQUARE)
+
+
+def change_decision(project: Path, images: list[Path]) -> None:
+    edit(project, PLAN, CHOICE, OTHER_CHOICE)
+    captured(project, images[0])
+
+
+def change_rules(project: Path, images: list[Path]) -> None:
+    captured(project, images[0])
+    images.append(images[0].with_name("mockup.png"))
+    images[1].write_bytes(PNG + b"mockup" * 4)
+
+
+def add_unread(project: Path, images: list[Path]) -> None:
+    captured(project, images[0])
+    images.append(images[0].with_name("after-new.png"))
+    images[1].write_bytes(PNG + b"new" * 4)
+    captured(project, images[1])
+
+
+def read_off_branch(project: Path, images: list[Path]) -> None:
+    git(project, "checkout", "-q", "-b", "trunk", "HEAD~1")
+    (project / "DESIGN.md").write_text(DESIGN + ADDED + "\n")
+    (project / "trunk.txt").write_text("trunk\n")
+    commit(project, "trunk design")
+    captured(project, images[0])
+
+
+CHANGES = {
+    "bytes": (change_bytes, 1, NEW),
+    "ring": (change_ring, 1, NEW),
+    "measured": (change_measured, 1, NEW),
+    "decision": (change_decision, 1, NEW),
+    "rules": (change_rules, 1, NEW),
+    "unread": (add_unread, 2, None),
+    "off-branch": (read_off_branch, 1, None),
+}
+
+
+def plan_round(tmp_path: Path, project: Path) -> list[Path]:
+    """A plan with a Decision line and the design documents, then a clean read of one captured picture."""
+    designed(project)
+    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{CHOICE}"
+    (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
+    (project / PLAN).write_text(full_plan("Close a lead with a note.", ux))
+    commit(project, "plan")
+    git(project, "checkout", "-q", "-b", "feature")
+    (project / "feature.txt").write_text("feature\n")
+    commit(project, "feature")
+    images = make_images(project, 1)
+    captured(project, images[0])
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    clean = run_look(project, "claude", images, ["--plan", PLAN])
+    assert clean["outcome"] == "clean"
+    return images
+
+
+@pytest.mark.parametrize("change", list(CHANGES))
+def test_a_changed_input_gives_the_develop_read(
+    tmp_path: Path, project: Path, change: str
+) -> None:
+    images = plan_round(tmp_path, project)
+    if change != "off-branch":
+        add_line(project)
+    do, frame, reason = CHANGES[change]
+    do(project, images)
+    quoted = item(frame, "status chip", ADDED)
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": quoted}, ["--plan", PLAN]
+    )
+    assert FULL in prompt
+    expected = [{"rule": "Alignment", "item": quoted, "reason": reason}]
+    assert not_counted(record) == (expected if reason else [])
+    if change in ("bytes", "ring", "measured", "decision", "rules"):
+        assert DELTA_NOTE not in prompt
+
+
+def test_an_open_point_counts_again_in_a_delta_read(
+    tmp_path: Path, project: Path
+) -> None:
+    designed(project)
+    images = make_images(project, 1)
+    point = "image-1.png: the card is cramped"
+    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": point}))
+    assert run_look(project, "claude", images)["outcome"] == "findings"
+    add_line(project)
+    fresh = item(1, "footer")
+    still = "Recheck R1: still shown. image-1.png: the card is cramped"
+    log = install_agent(
+        tmp_path, "claude", 1, answer(1, {"Alignment": f"{point}; {fresh}"}, still)
+    )
+    record = run_look(project, "claude", images)
+    assert DELTA_NOTE in prompt_text(log)
+    assert record["outcome"] == "findings"
+    assert point in fail_line(record, "Alignment")
+    assert not_counted(record) == [{"rule": "Alignment", "item": fresh, "reason": DELTA}]
+
+
+def test_a_settled_dispute_stays_settled_in_a_delta_read(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_dispute import dispute
+
+    designed(project)
+    disputed = "image-1.png: the close dialog asks for a note"
+    ux = f"Surface: Existing — /leads, rendered by app\nRules:\n- No clutter: Pass — ok\n\n{CHOICE}"
+    text = full_plan("Close a lead with a note.", ux)
+    (project / PLAN).parent.mkdir(parents=True, exist_ok=True)
+    (project / PLAN).write_text(text)
+    commit(project, "plan")
+    line = text.splitlines().index(CHOICE) + 1
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": disputed}))
+    found = run_look(project, "claude", images, ["--plan", PLAN])
+    assert found["outcome"] == "findings"
+    assert dispute(project, images, disputed, [f"{PLAN}:{line}-{line}"]) == 0
+    add_line(project)
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": disputed}, ["--plan", PLAN]
+    )
+    assert DELTA_NOTE in prompt
+    assert record["outcome"] == "clean"
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": disputed, "reason": DELTA}
+    ]
+
+
+def test_a_second_design_change_reads_only_its_own_lines(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    record, prompt = next_round(tmp_path, project, images, {})
+    assert record["outcome"] == "clean" and ADDED in prompt
+    add_line(project, line=REWORDED)
+    first = item(1, "status chip", ADDED)
+    second = item(2, "card edge", REWORDED)
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": f"{first}; {second}"}
+    )
+    assert DELTA_NOTE in prompt and REWORDED in prompt
+    assert ADDED not in prompt
+    assert second in fail_line(record, "Alignment")
+    assert not_counted(record) == [{"rule": "Alignment", "item": first, "reason": DELTA}]
+
+
+def test_a_mixed_run_checks_each_quote_against_its_own_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    images[1].write_bytes(PNG + b"second" * 4)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "claude", images[1:])["outcome"] == "clean"
+    add_line(project, line=REWORDED)
+    images.append(images[0].with_name("after-new.png"))
+    images[2].write_bytes(PNG + b"third" * 4)
+    own = item(1, "status chip", ADDED)
+    borrowed = item(2, "status chip", ADDED)
+    later = item(2, "card edge", REWORDED)
+    opened = item(3, "card shadow", OLD)
+    fails = {"Alignment": f"{own}; {borrowed}; {later}; {opened}"}
+    record, prompt = next_round(tmp_path, project, images, fails)
+    assert FULL in prompt and DELTA_NOTE in prompt
+    line = fail_line(record, "Alignment")
+    assert own in line and later in line and opened in line
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": borrowed, "reason": DELTA}
+    ]
+
+
+def test_measured_items_count_in_a_delta_read(tmp_path: Path, project: Path) -> None:
+    images = clean_round(tmp_path, project, count=1)
+    add_line(project)
+    clipped = "image-1.png: the save button [judgement] is clipped"
+    record, prompt = next_round(tmp_path, project, images, {"Widths": clipped})
+    assert DELTA_NOTE in prompt
+    assert record["outcome"] == "findings"
+    assert clipped in fail_line(record, "Widths")
+    assert not_counted(record) == []
