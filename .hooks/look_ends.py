@@ -35,10 +35,10 @@ CLOSING_NOTE = (
 UNTOUCHED_NOTE = (
     "\n\nThis change did not touch these images, since a capture of the base branch "
     "has the same bytes: {names}. Code does not count a [judgement] item on them. An "
-    "item of a measured kind other than [colour] does not count when that capture has "
-    "the same measured value for its key (for a [weight] or [line] item, also for "
-    "each element its note names) and DESIGN.md and UI-LIBRARY.md did not change; "
-    "else it counts."
+    "item of a measured kind other than [colour] does not count when a base capture "
+    "of the same screen has the same measured value for its key (for a [weight] or "
+    "[line] item, also for each element its note names) and DESIGN.md and "
+    "UI-LIBRARY.md did not change; else it counts."
 )
 OLD_MEASURED = (
     "old: the picture is untouched, the base capture has the same measured facts "
@@ -254,34 +254,27 @@ def ends_of(
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)
     base = clean_commits(root, start, known.captures) if start else set()
-    same = {
-        name: (own, record)
-        for name, file, digest in pictures
-        if base and (own := known.current(root, head, file, digest))
-        if (
-            record := nearest_captures(
-                root,
-                start,
-                [
-                    candidate
-                    for candidate in base_records(digest, known.by_digest[digest], base)
-                    if _same_screen(candidate, own)
-                ],
-            )
-        )
-    }
-    pairs = {
-        name: pair
-        for name, (own, record) in same.items()
-        if (pair := measurements_of(own, record))
-    }
+    untouched_frames: set[str] = set()
+    pairs: dict[str, tuple[dict[str, object], ...]] = {}
+    for name, file, digest in pictures:
+        if not base or not (
+            candidates := base_records(digest, known.by_digest.get(digest, []), base)
+        ):
+            continue
+        untouched_frames.add(name)
+        own = known.current(root, head, file, digest)
+        if not own or not own.get("measured"):
+            continue
+        same = [record for record in candidates if _same_screen(record, own)]
+        if same and (pair := measurements_of(own, nearest_captures(root, start, same))):
+            pairs[name] = pair
     return Ends(
         closing=frozenset(
             name
             for name, picture in ids.items()
             if any(same_picture(each, picture) for each in done)
         ),
-        untouched=frozenset(same),
+        untouched=frozenset(untouched_frames),
         measured=pairs,
         design_moved=lambda: keep(
             "run", ("design moved", str(root), start), lambda: design_moved(root, start)
