@@ -55,6 +55,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 - [x] A current picture keeps its earlier finding when another copy has its old bytes → `tests/test_look_rename_cases.py::test_a_renamed_copy_does_not_take_the_earlier_point_of_a_changed_picture`
 - [x] An off-branch read and a read at the branch point provide no alias. A kept name still gets its branch-point recheck → `tests/test_look_rename.py::test_an_earlier_read_off_the_branch_does_not_close_a_renamed_picture`, `tests/test_look_rename_cases.py::test_a_read_before_the_branch_point_gives_a_renamed_picture_no_recheck` and `tests/test_look_rename_cases.py::test_a_name_read_at_the_branch_point_keeps_its_earlier_fail`
 - [x] A kept file name has an empty alias map → `tests/test_look_rename.py::test_a_kept_name_has_no_alias`
+- [x] A clean renamed picture keeps priority when its earlier name has a capture of older bytes → `tests/test_look_rename_cases.py::test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name`
 - [x] All 33 pictures are sent in the simulated round. The 20 equal pictures drop the new item and the 13 changed pictures count it → `tests/test_look_rename_cases.py::test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones`
 - [ ] Logic: the replay of the measured rounds 2 to 3 on the new code gives the closing and counted numbers → N/A — a private replay of real records outside the repository; the coordinator runs it
 - [x] Regression: a renamed capture keeps its earlier identity through a second rename → `tests/test_look_rename.py::test_a_renamed_picture_on_the_same_route_is_a_closing_read`
@@ -75,8 +76,8 @@ N/A — no screen changes; `look` is a review command.
 
 ## Verification
 
-Result: The focused tests passed. The rest shard and independent review are pending.
-Evidence: 271 focused tests passed, including the review regressions and the 33-picture round.
+Result: The focused tests passed. Independent review and the private replay remain open.
+Evidence: 273 focused tests passed, including the review regressions and the 33-picture round.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.
 AI calls: N/A — no new AI call; the reviewer is a fake program in tests.

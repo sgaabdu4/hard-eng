@@ -824,8 +824,11 @@ def look_command(root: Path, argv: list[str]) -> int:
     skipped = measured_fails(
         root, head, [d for d in digests if d not in covered], old, same
     )
-    omitted = covered | skipped
-    sent = [i for i, d in zip(images, digests, strict=True) if d not in omitted]
+    sent = [
+        i
+        for i, d in zip(images, digests, strict=True)
+        if d not in covered and d not in skipped
+    ]
     print(
         f"Hard Eng: look: sent {len(sent)} of {len(images)} pictures to the reviewer; "
         f"held back {len(covered)}"
@@ -848,7 +851,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             other=[
                 (i.name, d)
                 for i, d in zip(images, digests, strict=True)
-                if d in omitted
+                if d in covered or d in skipped
             ],
         )
         if sent

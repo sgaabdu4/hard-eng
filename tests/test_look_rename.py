@@ -59,14 +59,26 @@ def new_item(words: str = KEPT.rstrip(".")) -> str:
     )
 
 
-def first_read(tmp_path: Path, project: Path, reply: str = "") -> Path:
+def first_read(
+    tmp_path: Path, project: Path, reply: str = "", *, recorded: bool = True
+) -> Path:
     """An open read of one picture under the name r-390.png, on one known route."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
-    image = move(make_images(project, 1)[0], project, "r-390.png")
+    image = make_images(project, 1)[0]
+    if recorded:
+        image = move(image, project, "r-390.png")
     install_agent(tmp_path, "claude", 1, reply or good_answer(1))
     run_look(project, "codex", [image])
     return image
+
+
+def equal_pair(project: Path) -> tuple[Path, Path]:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    first, second = make_images(project, 2)
+    second.write_bytes(first.read_bytes())
+    return first, second
 
 
 def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
@@ -139,14 +151,7 @@ def result(
     tmp_path: Path, project: Path, case: str, *, renamed: bool
 ) -> tuple[str, set[tuple[str, str, str]], set[tuple[str, str, str]]]:
     first, second, recorded, _, _ = CASES[case]
-    if recorded:
-        image = first_read(tmp_path, project, first)
-    else:
-        (project / ".gitignore").write_text(".hard-eng/\n")
-        design(project, KEPT, OLD)
-        image = make_images(project, 1)[0]
-        install_agent(tmp_path, "claude", 1, first)
-        run_look(project, "codex", [image])
+    image = first_read(tmp_path, project, first, recorded=recorded)
     design(project, KEPT, NEW)
     if recorded and renamed:
         image = move(image, project, "s-390.png")
@@ -195,7 +200,9 @@ def test_a_kept_name_has_no_alias() -> None:
         {"file": "s-390.png", "sha256": "other", "picture": f"s-390.png {ROUTE}"},
         {"file": "r-390.png", "sha256": "digest", "picture": f"r-390.png {ROUTE}"},
     ]
-    assert Pictures(captures).renames([("s-390.png", "digest")], read, []) == {}
+    known = Pictures(captures)
+    known.set_renames([("s-390.png", "digest")], read, [])
+    assert known.aliases == {}
 
 
 def test_a_new_name_with_changed_bytes_is_an_open_read(
@@ -224,11 +231,7 @@ def test_equal_bytes_on_two_known_routes_are_not_the_same_picture(
 def test_equal_bytes_with_no_known_route_are_not_the_same_picture(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    image = make_images(project, 1)[0]
-    install_agent(tmp_path, "claude", 1, good_answer(1))
-    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    image = first_read(tmp_path, project, recorded=False)
     design(project, KEPT, NEW)
     renamed = image.rename(image.with_name("after-9.png"))
     install_agent(tmp_path, "claude", 1, new_item())
@@ -238,10 +241,7 @@ def test_equal_bytes_with_no_known_route_are_not_the_same_picture(
 def test_two_earlier_pictures_with_equal_bytes_move_no_fail_text(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    first, second = make_images(project, 2)
-    second.write_bytes(first.read_bytes())
+    first, second = equal_pair(project)
     first, second = (
         move(first, project, "r-390.png"),
         move(second, project, "q-390.png"),

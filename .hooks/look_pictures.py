@@ -114,21 +114,22 @@ class Pictures:
         return next(iter(routes))
 
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
-        return self.aliases.get(file, file), self.route(file, digest, stored)
+        file = self.aliases.get(file, file)
+        return file, self.route(file, digest, stored)
 
     def entry(self, item: dict[str, object]) -> Picture:
         """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
         file, stored = _stored_picture(item)
         return file, self.route(file, str(item.get("sha256") or ""), stored)
 
-    def renames(
+    def set_renames(
         self,
         current: list[tuple[str, str]],
         read: list[dict[str, object]],
         before: list[dict[str, object]],
-    ) -> dict[str, str]:
+    ) -> None:
         if not read:
-            return {}
+            return
         files: dict[str, int] = {}
         digests: dict[str, int] = {}
         for file, digest in current:
@@ -145,7 +146,7 @@ class Pictures:
             for item in self.captures
             if not isinstance(route := item.get("route"), str) or not route
         }
-        candidates: dict[str, list[str]] = {}
+        candidates: dict[str, list[tuple[str, str]]] = {}
         for file, digest in current:
             route = self._exact.get((file, digest))
             found = earlier.get(digest, set())
@@ -161,8 +162,13 @@ class Pictures:
                 continue
             ((old, stored),) = found
             if old not in files and stored == route:
-                candidates.setdefault(old, []).append(file)
-        return {names[0]: old for old, names in candidates.items() if len(names) == 1}
+                candidates.setdefault(old, []).append((file, digest))
+        for old, matches in candidates.items():
+            if len(matches) == 1:
+                ((file, digest),) = matches
+                self.aliases[file] = old
+                self._exact[(old, digest)] = self._exact[(file, digest)]
+                self._named.add(old)
 
 
 def _stored_picture(item: dict[str, object]) -> Picture:

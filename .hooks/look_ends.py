@@ -189,7 +189,7 @@ def earlier_ends(
     records = [record for _, record in branch_records(root, head)]
     read, before = read_entries(root, head, point, records)
     current = [(file, digest) for _, file, digest in pictures]
-    known.aliases = known.renames(current + other, read, before)
+    known.set_renames(current + other, read, before)
     items, fails = earlier_findings(
         root, head, pictures, judged, frames, known, records=records
     )
