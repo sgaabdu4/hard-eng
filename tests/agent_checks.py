@@ -26,7 +26,6 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from functools import partial
 from itertools import repeat
@@ -47,7 +46,7 @@ from agent_actions import (
     rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
-from agent_clients import CLIENTS, Access, Client
+from agent_clients import CLIENTS, Access, Client, client_pool
 from agent_compare import (
     cross_client_grader,
     parse_options,
@@ -112,6 +111,7 @@ from agent_results import quota_blocker, report, run_key
 from agent_rule_cases import RULE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated
+from process_group import exit_when_stopped
 
 
 class Ungraded(Exception):
@@ -930,6 +930,7 @@ def _blocked_outcome(reason: str) -> Outcome:
 
 
 def main() -> int:
+    exit_when_stopped()
     options = parse_options(
         __doc__.splitlines()[0], sorted(CLIENTS), [case.name for case in CASES]
     )
@@ -974,7 +975,7 @@ def main() -> int:
         )
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
         if blocker is None:
-            with ThreadPoolExecutor(max(1, min(len(cases), len(todo)))) as pool:
+            with client_pool(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(
                     pool.map(
                         execute,

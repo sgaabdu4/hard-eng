@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, NamedTuple
@@ -22,7 +23,7 @@ from agent_actions import (
 )
 from challenge import without_host_markers
 from models import role_config
-from process_group import run_in_group
+from process_group import STOPPED, run_in_group, stop_groups
 from turn_text import REVIEWER
 
 Access = Literal["grader", "sandboxed", "approved"]
@@ -51,6 +52,19 @@ class Client(NamedTuple):
     preflight: Callable[[], Ready]
     run: Callable[[Path, Path, argparse.Namespace, str, Access], Agent]
     isolation: str
+
+
+@contextmanager
+def client_pool(workers: int) -> Generator[ThreadPoolExecutor]:
+    try:
+        with ThreadPoolExecutor(workers) as pool:
+            try:
+                yield pool
+            except (SystemExit, KeyboardInterrupt):
+                stop_groups()
+                raise
+    finally:
+        STOPPED.clear()
 
 
 def events(path: Path) -> list[dict[str, object]]:
