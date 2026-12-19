@@ -245,7 +245,9 @@ def design_deltas(
     reads: dict[str, Read] = (
         {}
         if every
-        else _newest_reads(root, head, point, single - _held_now(root, head, wanted))
+        else _newest_reads(
+            root, head, point, single - _held_now(root, head, point, wanted)
+        )
     )
     if not reads:
         return {}, wanted
@@ -290,8 +292,9 @@ def keys_under(
     )
 
 
-def _held_now(root: Path, head: str, wanted: dict[str, str]) -> set[str]:
-    """The digests whose newest record on this branch under the key of this run is of this head or covers them, so the match of develop (see `look_records.covering_record`) decides them; a record that failed the picture leaves it to a design-delta read."""
+def _held_now(root: Path, head: str, point: str, wanted: dict[str, str]) -> set[str]:
+    """The digests whose newest record on this branch under the key of this run is of this head, or covers them with a counted pass (see `look_passes.held_back`), so the match of develop (see `look_records.covering_record`) decides them; a record that failed the picture, or whose pass is from before the branch work, leaves it to a design-delta read."""
+    from look_passes import held_back
     from look_records import branch_records
 
     decided: set[str] = set()
@@ -301,7 +304,10 @@ def _held_now(root: Path, head: str, wanted: dict[str, str]) -> set[str]:
             digest = str(item.get("sha256"))
             if digest not in decided and wanted.get(digest) == item.get("inputs"):
                 decided.add(digest)
-                if _covers(record, item, head):
+                if _covers(record, item, head) and (
+                    record.get("head") == head
+                    or held_back(root, head, point, record, {digest})
+                ):
                     held.add(digest)
     return held
 
