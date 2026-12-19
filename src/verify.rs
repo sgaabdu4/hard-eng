@@ -114,10 +114,14 @@ pub fn owns(packages: &BTreeSet<String>, package: &str, file: &str) -> bool {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
-    run_as(options, origin::current()?)
+    run_as(options, origin::current()?, std::env::var_os("CI"))
 }
 
-pub fn run_as(options: &Options, writer: Writer) -> Result<Summary, CheckError> {
+pub fn run_as(
+    options: &Options,
+    writer: Writer,
+    ci: Option<std::ffi::OsString>,
+) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
         return Ok(Summary {
@@ -147,7 +151,9 @@ pub fn run_as(options: &Options, writer: Writer) -> Result<Summary, CheckError> 
         owners: &owners,
         left_out: left_out(options, &dir),
     };
-    let mut reuse = Reuse::open(options, &writer, &naming)?;
+    let in_ci = matches!(writer, Writer::CiRun { .. })
+        || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0");
+    let mut reuse = Reuse::open(options, in_ci, &naming)?;
     let ran = if plans.is_empty() {
         None
     } else {
@@ -241,10 +247,9 @@ fn left_out(options: &Options, dir: &Path) -> Vec<PathBuf> {
         .store
         .iter()
         .filter_map(|dir| work::absolute(dir).ok());
-    [records.to_owned()]
+    [fs::canonicalize(records).unwrap_or_else(|_| records.to_owned())]
         .into_iter()
         .chain(stored)
-        .map(|path| fs::canonicalize(&path).unwrap_or(path))
         .collect()
 }
 
@@ -300,8 +305,7 @@ enum Saved {
 }
 
 impl Reuse {
-    fn open(options: &Options, writer: &Writer, naming: &Naming<'_>) -> Result<Reuse, CheckError> {
-        let ci = matches!(writer, Writer::CiRun { .. });
+    fn open(options: &Options, ci: bool, naming: &Naming<'_>) -> Result<Reuse, CheckError> {
         let store = match &options.tools.store {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,

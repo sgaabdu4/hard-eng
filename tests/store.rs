@@ -446,11 +446,11 @@ fn a_different_tool_binary_is_a_miss() -> Fine {
             },
         })
     };
-    let first = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {})?;
+    let first = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {}, None)?;
     assert!(first.lines.join("\n").contains("miss, stored"), "{first:?}");
-    let same = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {})?;
+    let same = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {}, None)?;
     assert!(same.lines.join("\n").contains("hit, key"), "{same:?}");
-    let other = hard_eng::verify::run_as(&options("two")?, Writer::DeveloperMachine {})?;
+    let other = hard_eng::verify::run_as(&options("two")?, Writer::DeveloperMachine {}, None)?;
     assert!(other.lines.join("\n").contains("miss, stored"), "{other:?}");
     Ok(())
 }
@@ -780,11 +780,66 @@ fn an_output_that_holds_the_checkout_path_is_not_stored() -> Fine {
 }
 
 #[test]
-fn with_the_ci_variables_set_a_warm_store_gives_no_hit_and_gets_no_entry() -> Fine {
-    let repo = ready("store-ci")?;
+fn generic_ci_bypasses_the_store_without_changing_the_writer() -> Fine {
+    ci_bypass(
+        "store-generic-ci",
+        &[("CI", "true")],
+        Writer::DeveloperMachine {},
+    )
+}
+
+#[test]
+fn only_empty_false_and_zero_leave_the_store_on() -> Fine {
+    let repo = ready("store-ci-values")?;
+    change(&repo)?;
+    passed(&repo)?;
+    for value in ["", "false", "0", "1", "yes", "False", " "] {
+        let out = repo.run_with_env("verify", &[("CI", value)])?;
+        let said = say(&out);
+        assert!(out.status.success(), "{said}");
+        if matches!(value, "" | "false" | "0") {
+            assert!(note(&said).starts_with("hit, key "), "{value:?} {said}");
+        } else {
+            assert_eq!(note(&said), "off in CI", "{value:?} {said}");
+        }
+    }
+    Ok(())
+}
+
+fn ci_bypass(name: &str, ci: &[(&str, &str)], writer: Writer) -> Fine {
+    let repo = ready(name)?;
     change(&repo)?;
     passed(&repo)?;
     let before = entries(&repo);
+    assert!(!before.is_empty());
+    let out = repo.run_with_env("verify", ci)?;
+    let said = say(&out);
+    assert!(out.status.success(), "{said}");
+    assert_eq!(note(&said), "off in CI", "{said}");
+    assert_eq!(entries(&repo), before);
+    for job in ["js-test", "changed-lines-covered"] {
+        let record = record_of(&repo, job)?;
+        assert_eq!(record.writer, writer);
+        assert!(matches!(record.evidence, Evidence::ToolReport { .. }));
+    }
+    let output = fs::read_to_string(records_dir(&repo)?.join("js-test.output.txt"))?;
+    assert!(
+        !output.contains("restored from the result store"),
+        "{output}"
+    );
+    repo.append(MONEY, "export const another = 2;\n")?;
+    let changed = repo.run_with_env("verify", ci)?;
+    assert!(changed.status.success(), "{}", say(&changed));
+    assert_eq!(entries(&repo), before);
+    fs::remove_dir_all(&repo.store)?;
+    let empty = repo.run_with_env("verify", ci)?;
+    assert!(empty.status.success(), "{}", say(&empty));
+    assert!(!repo.store.exists());
+    Ok(())
+}
+
+#[test]
+fn with_the_ci_variables_set_a_warm_store_gives_no_hit_and_gets_no_entry() -> Fine {
     let ci = [
         ("GITHUB_ACTIONS", "true"),
         (
@@ -795,26 +850,15 @@ fn with_the_ci_variables_set_a_warm_store_gives_no_hit_and_gets_no_entry() -> Fi
         ("GITHUB_RUN_ATTEMPT", "1"),
         ("GITHUB_SHA", "0123456789012345678901234567890123456789"),
     ];
-    let out = repo.run_with_env("verify", &ci)?;
-    let said = say(&out);
-    assert!(out.status.success(), "{said}");
-    assert_eq!(note(&said), "off in CI", "{said}");
-    assert_eq!(entries(&repo), before);
-    let output = fs::read_to_string(records_dir(&repo)?.join("js-test.output.txt"))?;
-    assert!(
-        !output.contains("restored from the result store"),
-        "{output}"
-    );
-
-    let empty = Repo {
-        store: scratch("store-ci-empty")?.join("store"),
-        ..second_worktree(&repo, "store-ci-two")?
-    };
-    let out = empty.run_with_env("verify", &ci)?;
-    assert!(out.status.success(), "{}", say(&out));
-    assert!(entries(&empty).is_empty());
-    assert!(!empty.store.exists());
-    Ok(())
+    ci_bypass(
+        "store-ci",
+        &ci,
+        Writer::CiRun {
+            workflow: ".github/workflows/ci.yml".into(),
+            run_id: "5".into(),
+            attempt: 1,
+        },
+    )
 }
 
 #[test]
@@ -860,10 +904,10 @@ fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
         },
     };
     let starts = || fs::read_to_string(&counter).map_or(0, |text| text.lines().count());
-    let cold = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {})?;
+    let cold = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
     assert!(cold.passed, "{cold:?}");
     assert_eq!(starts(), 1);
-    let warm = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {})?;
+    let warm = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
     assert_eq!(starts(), 1, "a warm run must start no tool");
     assert!(warm.passed);
     let strip = |lines: &[String]| {

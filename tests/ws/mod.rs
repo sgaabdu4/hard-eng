@@ -11,6 +11,7 @@ const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lo
 
 pub fn program() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    command.env_remove("CI");
     for (name, _) in std::env::vars_os() {
         let bytes = name.as_encoded_bytes();
         if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
