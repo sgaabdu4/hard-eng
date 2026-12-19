@@ -739,9 +739,25 @@ def test_capture_records_replacement_after_fallback(
 
 
 def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app.signed_account(tmp_path, browser)
+    real = browser.run_tool
+    closes = 0
+
+    def count(
+        tool: str, folder: Path, session_name: str, *args: str, text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal closes
+        if args == ("close",):
+            closes += 1
+        return real(tool, folder, session_name, *args, text=text)
+
+    monkeypatch.setattr(browser, "run_tool", count)
     name = session()
     url = site + "/app.html"
     plain_step(tmp_path, name, "open", url)
@@ -754,6 +770,7 @@ def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
         for image in images:
             record = json.loads(image.with_suffix(".json").read_text())
             assert record["replay"]["opening"] == "fresh"
+        assert closes == len(browser.WIDTHS) + 1
     finally:
         plain_step(tmp_path, name, "close")
 
