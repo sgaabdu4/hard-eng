@@ -143,3 +143,72 @@ fn every_rule_in_the_folder_runs_its_examples() -> Result<(), String> {
     Engine::embedded()?;
     Ok(())
 }
+
+#[test]
+fn ignored_options_and_unknown_nested_keys_are_refused() {
+    for (key, value) in [
+        ("files", "['nothing/**']"),
+        ("ignores", "['**']"),
+        ("severity", "off"),
+        ("fix", "good()"),
+        ("message", "hello"),
+        ("transform", "{}"),
+        ("utils", "{unused: {kind: number}}"),
+        ("metadata", "{}"),
+        ("url", "x"),
+    ] {
+        refused(&format!("{key}: {value}\n{SAMPLE}"), key);
+    }
+    for (key, body) in [
+        (
+            "stopby",
+            "inside: {kind: expression_statement, stopby: end}",
+        ),
+        ("stobBy", "has: {kind: arguments, stobBy: end}"),
+        (
+            "unknown",
+            "not: {any: [{inside: {kind: function_expression, unknown: x}}]}",
+        ),
+        (
+            "typo",
+            "has: {kind: arguments, stopBy: {kind: program, typo: end}}",
+        ),
+        (
+            "extra",
+            "inside: {kind: expression_statement, pattern: {context: 'bad()', selector: call_expression, extra: 1}}",
+        ),
+    ] {
+        refused(
+            &SAMPLE.replace("  pattern: bad()", &format!("  pattern: bad()\n  {body}")),
+            key,
+        );
+    }
+    refused(
+        &SAMPLE.replace(
+            "rule:",
+            "constraints: {A: {has: {kind: number, stobBy: end}}}\nrule:",
+        ),
+        "stobBy",
+    );
+}
+
+#[test]
+fn missing_ids_and_malformed_names_are_refused() {
+    for (name, text) in [
+        (".typescript.yml", SAMPLE.replace("id: first\n", "")),
+        (".typescript.yml", SAMPLE.replace("first", "''")),
+        (".hidden.typescript.yml", SAMPLE.replace("first", ".hidden")),
+        (
+            "two.parts.typescript.yml",
+            SAMPLE.replace("first", "two.parts"),
+        ),
+        ("first.ts.yml", SAMPLE.to_string()),
+        ("first.javascript.yml", SAMPLE.to_string()),
+    ] {
+        let error = Engine::load(&[(name, &text)]).err().unwrap_or_default();
+        assert!(
+            error.contains(name) && (error.contains("id") || error.contains("filename")),
+            "{name} {error}"
+        );
+    }
+}

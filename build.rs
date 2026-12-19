@@ -1,5 +1,10 @@
 use std::{env, fs, path::PathBuf};
 
+use serde_saphyr::from_str;
+
+#[path = "src/rules/schema.rs"]
+mod schema;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=rules");
     let mut files = Vec::new();
@@ -15,6 +20,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !entry.file_type()?.is_file() || !name.ends_with(".yml") {
             return Err(format!("rules/{name}: expected a YAML rule file").into());
         }
+        schema::documents(&name, &fs::read_to_string(entry.path())?)
+            .map_err(|e| format!("rules/{name}: {e}"))?;
         files.push(name);
     }
     files.sort();

@@ -5,6 +5,7 @@ fn annotated(id: &str) -> Option<&'static str> {
         "regex-built-in-function-javascript" => Some("hot-path-regex-in-function"),
         "bool-array-javascript" => Some("hot-path-bool-array"),
         "in-process-cache-javascript" => Some("hot-path-in-process-cache"),
+        "whole-row-query-javascript" | "whole-row-sql" => Some("hot-path-whole-rows"),
         _ => None,
     }
 }

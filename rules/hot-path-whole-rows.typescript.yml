@@ -1,0 +1,147 @@
+id: hot-path-whole-rows
+language: TypeScript
+rule:
+  any:
+    - all:
+        - any:
+            - kind: string
+            - kind: template_string
+      regex: '(?i)\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+      any:
+        - not:
+            any:
+              - regex: &excluded '(?i)exists\s*\(|insert\s+into\b|create\s+(?:temp(?:orary)?\s+)?table\b'
+              - regex: '(?i)\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
+        - regex: '(?i)^["''`]\s*select\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+          not:
+            regex: '(?i)^[^*]*\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
+        - regex: '(?is)\*\s*from\b.*\bselect\s+(?:distinct\s+)?(?:[a-z_]\w*\.)?\*\s*(?:,|from\b)'
+          not:
+            any:
+              - regex: *excluded
+              - regex: '(?is)\*\s*from\b.*\*\s*from\s*(?:pg_catalog\.)?(?:unnest|generate_series|jsonb?_to_record(?:set)?|jsonb?_each(?:_text)?|jsonb?_array_elements|string_to_table|regexp_split_to_table)\s*\('
+    - pattern: $DB.from($T).select()
+    - pattern: $DB.select().from($T)
+    - pattern: $DB.from($T).select($COLS)
+    - pattern: $DB.from($T).select($COLS, $$$REST)
+      not:
+        has:
+          kind: arguments
+          has:
+            kind: object
+            has:
+              kind: pair
+              all:
+                - has:
+                    field: key
+                    regex: '^["'']?head["'']?$'
+                - has:
+                    field: value
+                    kind: "true"
+    - pattern: $P.$M.$F()
+    - pattern: $P.$M.$F($OPTIONS)
+constraints:
+  COLS:
+    any:
+      - kind: string
+      - kind: template_string
+    regex: '(?s)^(?:["''`]|.*,)\s*(?:[a-z_]\w*\.)?\*\s*(?:,|["''`]$)'
+  F:
+    regex: '^(findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow)$'
+  OPTIONS:
+    kind: object
+    not:
+      has:
+        any:
+          - kind: pair
+            has:
+              field: key
+              regex: '^["'']?(select|omit|columns)["'']?$'
+          - kind: shorthand_property_identifier
+            regex: '^(select|omit|columns)$'
+---
+bad:
+  - source: |
+      db.raw("SELECT * FROM t")
+      db.raw("select distinct t.*, t.id from t")
+      db.from(t).select()
+      db.from(t).select(" * ")
+      db.from(t).select("t.*, profile(id)", { count: "exact" })
+      db.from(t).select("id, *")
+      db.select().from(t)
+      db.user.findMany({ where: { id: 1 } })
+      db.user.findFirst()
+      db.user.findFirstOrThrow()
+      db.user.findUnique()
+      db.user.findUniqueOrThrow()
+    lines: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  - source: |
+      db.raw(`select * from ${table}`)
+      db.raw("select * from t where exists(select * from a)")
+      db.from(t).select(`*`)
+      db.from(t).select("a.*,b", { head: false })
+      db.x.findFirst({where: {select: true}})
+    lines: [1, 2, 3, 4, 5]
+  - source: |
+      db.from(t).select("*", { nested: { head: true } })
+      db.x.findMany({ ...args })
+      db.x.findMany({ [select]: false })
+      db.raw("select * from unnest(items) join (select * from t)")
+      db.raw("select * from my_unnest(items)")
+      db.raw("select * from unnest")
+      db.raw("select * from t where exists(select * from unnest(v))")
+    lines: [1, 2, 3, 4, 5, 6, 7]
+  - source: |
+      db.raw("select * from t union select * from unnest(items)")
+    lines: [1]
+good:
+  - 'db.raw("select id from t")'
+  - 'db.from(t).select("id, name")'
+  - 'db.select({id: t.id}).from(t)'
+near:
+  - 'db.from(t).select("*", { count: "exact", head: true })'
+  - 'db.from(t).select("count(*)")'
+  - 'db.from(t).select("id, count(*)")'
+  - 'db.from(t).select("table.*name")'
+  - 'db.from(t).select(cols)'
+  - 'other.select("*")'
+  - 'db.user.findMany({ where: {}, select: { id: true } })'
+  - 'db.user.findFirst({ omit: { secret: true } })'
+  - 'db.user.findUnique({ columns: { id: true } })'
+  - 'db.user.findUniqueOrThrow(args)'
+  - 'db.user.findFirstOrThrowLater()'
+  - 'db.raw("SELECT 1 WHERE EXISTS (SELECT * FROM t)")'
+  - 'db.raw("insert into dst select * from t")'
+  - 'db.raw("create table dst as select * from t")'
+  - 'db.raw("create temp table dst as select * from t")'
+  - 'db.raw("create temporary table dst as select * from t")'
+  - 'db.raw("select * from pg_catalog.unnest(items)")'
+  - 'db.raw("select * from generate_series(1, 4)")'
+  - 'db.raw("select * from json_to_record(v)")'
+  - 'db.raw("select * from json_to_recordset(v)")'
+  - 'db.raw("select * from jsonb_to_record(v)")'
+  - 'db.raw("select * from jsonb_to_recordset(v)")'
+  - 'db.raw("select * from json_each(v)")'
+  - 'db.raw("select * from jsonb_each(v)")'
+  - 'db.raw("select * from json_each_text(v)")'
+  - 'db.raw("select * from jsonb_each_text(v)")'
+  - 'db.raw("select * from json_array_elements(v)")'
+  - 'db.raw("select * from jsonb_array_elements(v)")'
+  - 'db.raw("select * from string_to_table(v)")'
+  - 'db.raw("select * from regexp_split_to_table(v)")'
+  - 'db.raw("select a * b from t")'
+  - 'db.x.findMany({select})'
+  - 'db.x.findMany({omit})'
+  - 'db.x.findMany({columns})'
+  - 'db.x.findMany({ "select": {} })'
+  - 'db.x.findMany({ "omit": {} })'
+  - 'db.x.findMany({ select: false })'
+  - 'db.raw("exists(select * from t) union select * from users")'
+  - 'db.raw("select * from pg_catalog.generate_series (1,2)")'
+  - 'db.raw("select count(*) where exists(select * from t)")'
+  - 'db.raw("select * from unnest(items) where count(*) > 0")'
+  - 'db.raw("select * from unnest(items) join (select * from unnest(j))")'
+  - 'db.raw("select * from unnest(items) where exists(select * from t)")'
+  - 'db.raw("select count(*) from t union select * from unnest(items)")'
+  - 'db.from(t).select("*", {"head": true})'
+  - 'db.raw("select * from jsonb_each(v) where a * b = 1")'

@@ -426,6 +426,7 @@ dependencies = [
  "jsonc-parser",
  "quick-xml",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "sha2",
  "similar",

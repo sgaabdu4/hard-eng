@@ -4,6 +4,8 @@ use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
 use ast_grep_language::SupportLang as Language;
 use serde::Deserialize;
 
+mod schema;
+
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 type Rule = RuleConfig<Language>;
@@ -72,20 +74,9 @@ impl Engine {
 }
 
 fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
-    let (yaml, examples) = text
-        .split_once("\n---\n")
-        .ok_or("missing --- before examples")?;
+    let (yaml, examples) = schema::documents(name, text)?;
     let mut config: SerializableRuleConfig<Language> = from_str(yaml).map_err(|e| e.to_string())?;
     let examples: Examples = from_str(examples).map_err(|e| e.to_string())?;
-    let suffix = match config.language {
-        Language::TypeScript => "typescript",
-        Language::JavaScript => "javascript",
-        _ => return Err("expected TypeScript or JavaScript".into()),
-    };
-    let expected = format!("{}.{suffix}.yml", config.id);
-    if name != expected {
-        return Err(format!("expected filename {expected}"));
-    }
     let mut languages = vec![config.language];
     if config.language == Language::TypeScript {
         languages.push(Language::Tsx);
