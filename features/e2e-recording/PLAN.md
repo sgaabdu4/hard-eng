@@ -1,6 +1,6 @@
 # E2E recording: a failed local-stack E2E job on the build server keeps its recording
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -51,7 +51,7 @@ Decision: hook cost. The new reader runs only when `whole_kinds` gets no changed
 Each change follows a failing test committed first. Commit order: this plan; red check tests; check fix; red generator tests; generator fix (GitHub and GitLab, the trace and report flags); red printed-step and hook-cost tests; their fix; the skill line. The generator tests run the check, so the check comes first.
 
 - [ ] The generated Playwright command keeps a trace of a failed first run with no retry, and a chained script gets no flag → `tests/test_e2e_recording.py::test_the_generated_playwright_command_keeps_a_trace_of_a_failed_first_run` + a real Playwright run in a scratch project: the generated line on one failing test leaves a `trace.zip` under `test-results` (result in Verification).
-- [ ] The generated Flutter commands write their report or screenshots into the uploaded folder → `tests/test_e2e_recording.py::test_the_generated_flutter_commands_write_into_the_uploaded_folder`.
+- [ ] The generated Flutter commands write their report or screenshots into the uploaded folder → `tests/test_local_stack_setup.py::test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file` (`flutter test` with `--file-reporter=json:test-results/e2e.json`) and `tests/test_local_stack_setup.py::test_nested_and_flutter_drive_suites_get_their_own_lines` (`flutter drive` with `--screenshot=test-results`).
 - [ ] The generated GitHub job uploads the output folder when it fails and passes both checks (the new check, `secret_upload_hits` on the full file, `workflow_hits`) → `tests/test_e2e_recording.py::test_the_generated_github_job_uploads_its_recording_and_passes_both_checks`.
 - [ ] The generated GitLab job keeps the output folder when it fails and passes both checks (the new check, `secret_upload_hits` on the full file, `gitlab_workflow_hits`), reads no token name and unsets the token names before the E2E run → `tests/test_e2e_recording.py::test_the_generated_gitlab_job_keeps_its_recording_and_passes_both_checks`.
 - [ ] The GitLab secret rule counts a name that `read` sets in the same script as set there (the generated job's `read -r -a tools`), and still counts the stored variable read into it → `tests/test_ci_secret_upload.py::test_a_name_that_read_sets_is_not_a_stored_variable`, after the fix in `.hooks/ci_secret_upload.py`.
@@ -65,8 +65,8 @@ Each change follows a failing test committed first. Commit order: this plan; red
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — `check --base origin/develop --quick` on the starting tree.
+Result: Passed
+Evidence: `check --base origin/develop --quick` on the starting tree (develop 8c2b99e25 plus this plan): exit 0, only the secret scan ran (no package reads a plan).
 Execution: one builder, in the commit order above; focused tests after each fix, `check --base origin/develop --static` and `--quick` after each code commit; at the end, in one heavy-lock call, the focused test files and `check --base origin/develop --shard rest`; the coordinator runs the second reader, the rule-text reader and judge cases, `challenge`, `hook_work` and the Complete check, and pushes.
 
 ## Risks + recovery
