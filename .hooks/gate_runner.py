@@ -251,6 +251,7 @@ def run_gate(
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
         failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+    build_note = failed and build_note
     if gate_config.cached_role(gate):
         from gate_cache import skipped
 
