@@ -2,7 +2,7 @@ import json
 import subprocess
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import urlsplit
@@ -116,31 +116,31 @@ CHECK_JS = """(async (origin, wanted) => {
 REQUEST_JS
 if (location.origin !== origin) return JSON.stringify(false);
 const present = new Set((await indexedDB.databases()).map(({ name }) => name));
+const kept = [];
 for (const [name, stores] of wanted) {
-  if (!present.has(name)) return JSON.stringify([name]);
-  if (!stores.length) continue;
+  if (!present.has(name) || !stores.length) continue;
   const opening = indexedDB.open(name);
   opening.onupgradeneeded = () => opening.transaction.abort();
   let db;
   try {
     db = await request(opening);
-    const transaction = db.transaction(stores);
-    const counts = await Promise.all(stores.map((store) => request(transaction.objectStore(store).count())));
-    const empty = counts.indexOf(0);
-    if (empty !== -1) return JSON.stringify([name, stores[empty]]);
+    const found = stores.filter((store) => db.objectStoreNames.contains(store));
+    if (!found.length) continue;
+    const transaction = db.transaction(found);
+    const counts = await Promise.all(found.map((store) => request(transaction.objectStore(store).count())));
+    found.forEach((store, i) => { if (counts[i]) kept.push([name, store]); });
   } catch {
-    return JSON.stringify([name, stores.find((store) => !db?.objectStoreNames.contains(store)) || stores[0]]);
+    return JSON.stringify({ error: [name] });
   } finally {
     db?.close();
   }
 }
-return JSON.stringify(true);
+return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 
 
 class Store(TypedDict):
     name: str
-    rows: list[object]
 
 
 class Database(TypedDict):
@@ -152,6 +152,7 @@ class Database(TypedDict):
 class IndexedDB:
     origin: str
     databases: list[Database]
+    kept: list[list[str]] = field(default_factory=list)
 
     def payload(self) -> dict[str, object]:
         return {"origin": self.origin, "databases": self.databases}
@@ -228,6 +229,7 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
         origin = cast(str, copy["origin"])
         parts = urlsplit(origin)
         databases = cast(list[Database], copy["databases"])
+        kept = cast(list[list[str]], copy["kept"])
         if (
             parts.scheme not in ("http", "https")
             or not parts.hostname
@@ -236,13 +238,14 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
             or parts.query
             or parts.fragment
             or not databases
+            or not kept
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ValueError(
             f"{RESTORE_FAILED}: the saved copy is invalid. {_retry(str(state))}"
         ) from None
-    return IndexedDB(origin, databases)
+    return IndexedDB(origin, databases, kept)
 
 
 def _retry(state: str) -> str:
@@ -424,43 +427,50 @@ def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) ->
     )
 
 
+def nonempty_stores(
+    step: Callable[..., str], origin: str, wanted: list[list[str]], problem: str
+) -> list[list[str]]:
+    stores: dict[str, list[str]] = {}
+    for database, store in wanted:
+        stores.setdefault(database, []).append(store)
+    result = _reply(
+        step,
+        CHECK_JS.replace("ORIGIN", json.dumps(origin)).replace(
+            "WANTED", json.dumps(list(stores.items()))
+        ),
+        problem,
+    )
+    if isinstance(result, dict) and "error" in result:
+        raise ValueError(f"{problem}: IndexedDB {_place(result['error'])}")
+    if not isinstance(result, list):
+        raise ValueError(problem)
+    return result
+
+
 def check_restored(
     step: Callable[..., str],
     state: str | None,
     landed: str,
-    *,
-    check_origin: bool = True,
 ) -> bool:
     if not state:
         return False
     copy = saved_indexed_db(state)
     parts = urlsplit(landed)
     origin = f"{parts.scheme}://{parts.netloc}"
-    if check_origin:
-        _check_origin(state, origin, parts.hostname or "", copy)
+    _check_origin(state, origin, parts.hostname or "", copy)
     if copy is None:
         return False
     if copy.origin != origin:
         return True
-    expected = [
-        [db["name"], [store["name"] for store in db["stores"] if store["rows"]]]
-        for db in copy.databases
-    ]
     problem = "the saved IndexedDB could not be verified after the page opened; no image was kept"
-    result = _reply(
-        step,
-        CHECK_JS.replace("ORIGIN", json.dumps(origin)).replace(
-            "WANTED", json.dumps(expected)
-        ),
-        f"{problem}. {_retry(state)}",
-    )
-    if result is not True:
-        place = (
-            f": IndexedDB {_place(result)} is missing or empty"
-            if isinstance(result, list)
-            else ""
-        )
-        raise ValueError(f"{problem}{place}. {_retry(state)}")
+    present = nonempty_stores(step, origin, copy.kept, f"{problem}. {_retry(state)}")
+    remaining = {tuple(pair) for pair in present}
+    for pair in copy.kept:
+        if tuple(pair) not in remaining:
+            raise ValueError(
+                f"The app emptied IndexedDB {_place(pair)} that it kept at sign-in. "
+                f"The saved sign-in may have ended. {_retry(state)}"
+            )
     return True
 
 
