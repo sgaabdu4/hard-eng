@@ -527,7 +527,7 @@ def one_playwright_run(script: str) -> bool:
 
 
 def _suite_arguments(script: str, words: list[str]) -> list[set[str]]:
-    """The whole arguments of each command whose own command, after env words and launchers or after a wrapper's `--`, is the suite command, also inside `$(...)` and in a heredoc or `-c` script given to a shell; `--name value` reads as `--name=value`."""
+    """The whole arguments of each command whose own command, after env words and launchers or after the `--` of `mise`, is the suite command, also inside `$(...)` and in a heredoc or `-c` script that a shell runs; `--name value` reads as `--name=value`."""
     from workflow_shell import (
         logical_shell_lines,
         skip_launcher_prefix,
@@ -536,36 +536,42 @@ def _suite_arguments(script: str, words: list[str]) -> list[set[str]]:
 
     found: list[set[str]] = []
     for _, line, body in logical_shell_lines(script):
-        shell = False
+        heredoc = False
         for segment in split_shell_segments(line):
             for inner in segment.substs:
                 found.extend(_suite_arguments(inner, words))
             parts = skip_launcher_prefix(segment.tokens)
-            if parts[: len(words)] != words and "--" in parts[1:]:
+            head = parts[0].rsplit("/", 1)[-1] if parts else ""
+            if head == "mise" and "--" in parts:
                 parts = parts[parts.index("--") + 1 :]
             if parts[: len(words)] == words:
                 found.append(_arguments(parts[len(words) :]))
-            elif parts and parts[0].rsplit("/", 1)[-1] in {
-                "sh",
-                "bash",
-                "dash",
-                "zsh",
-                "ksh",
-            }:
-                shell = True
-                found.extend(_suite_arguments(_shell_script(parts), words))
-        if shell and body:
+            elif head in {"sh", "bash", "dash", "zsh", "ksh"}:
+                command, stdin = _shell_input(parts[1:])
+                found.extend(_suite_arguments(command, words))
+                heredoc = heredoc or stdin
+        if heredoc and body:
             found.extend(_suite_arguments("\n".join(body), words))
     return found
 
 
-def _shell_script(parts: list[str]) -> str:
-    for index, word in enumerate(parts[1:], 2):
-        if word[:1] != "-":
-            return ""
-        if word[:2] != "--" and "c" in word:
-            return parts[index] if index < len(parts) else ""
-    return ""
+def _shell_input(words: list[str]) -> tuple[str, bool]:
+    """The `-c` script that a shell runs, and whether it runs a heredoc: one is given, with no `-c` and no script file."""
+    command = heredoc = skip = False
+    for word in words:
+        bare = word.lstrip("0123456789")
+        if skip:
+            skip = False
+        elif word[:2] == "<<" and word[:3] != "<<<":
+            heredoc = True
+        elif bare[:1] in {"<", ">", "&"}:
+            skip = not bare.strip("<>&|")
+        elif word[:1] in {"-", "+"} and word not in {"-", "--"}:
+            command = command or (word[:2] != "--" and "c" in word)
+            skip = word[:2] != "--" and word[-1] == "o"
+        elif word not in {"-", "--"}:
+            return (word if command else ""), False
+    return "", heredoc and not command
 
 
 def _arguments(rest: list[str]) -> set[str]:
