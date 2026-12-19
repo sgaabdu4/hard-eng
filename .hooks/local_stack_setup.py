@@ -15,6 +15,7 @@ from local_stack import (
     E2E_STEP,
     EXACT,
     JOB,
+    OUTPUT,
     Suite,
     code_lines,
     e2e_suite,
@@ -59,9 +60,18 @@ RUN_E2E = (
     '          bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&\n'
     '          bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- %s\n'
 )
+KEEP_NAME = "      - name: Keep the E2E recording of a failed run\n"
+KEEP = (
+    KEEP_NAME + "        if: failure()\n"
+    "        uses: %s\n"
+    "        with:\n"
+    "          name: e2e-recording-${{ github.run_attempt }}\n"
+    "          path: %s\n"
+)
+STOP_NAME = "      - name: Stop the local stack and remove its volumes\n"
 STOP = (
-    "      - name: Stop the local stack and remove its volumes\n"
-    "        if: always() && steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'\n"
+    STOP_NAME
+    + "        if: always() && steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'\n"
     "        env:\n" + STACK_NAME + f"        run: {CI_STOP}\n"
 )
 CHANGED = (
@@ -91,6 +101,7 @@ def local_stack_job(root: Path, template: str) -> str | None:
     from ci_jobs import LINUX_HEADER
     from ci_mise_cache import strip_local_stack_caches
     from ci_setup import BOOTSTRAP_TOOLS
+    from shards import UPLOAD
     from shipping import load_policy
 
     tools = TOOL_STEPS.search(template)
@@ -106,8 +117,14 @@ def local_stack_job(root: Path, template: str) -> str | None:
         + CHANGED
         + cache
         + RUN_E2E % (" ".join([*BOOTSTRAP_TOOLS, *_flutter(suite)]), CI_RUN)
+        + KEEP % (UPLOAD, output_folder(suite))
         + STOP
     )
+
+
+def output_folder(suite: Suite | None) -> str:
+    """The folder that the E2E command writes its recording to, from the repository root."""
+    return f"{suite.package}/{OUTPUT}" if suite and suite.package else OUTPUT
 
 
 def _minutes(ci_seconds: float | None) -> int:
@@ -129,7 +146,7 @@ def gitlab_local_stack_job(
 ) -> str:
     """The job for a managed .gitlab-ci.yml, which setup renders again on each run; empty when the project needs none."""
     from ci_setup import workflow_tools
-    from gitlab_ci import GITLAB_CI_FILE, mise_lines
+    from gitlab_ci import GITLAB_CI_FILE, TOKEN_NAMES, mise_lines
     from tool_setup import TOOL_VERSIONS
 
     wanted, suite = False, None
@@ -142,7 +159,7 @@ def gitlab_local_stack_job(
     if not any(tool.startswith("bun@") for tool in tools):
         tools.append(f"bun@{TOOL_VERSIONS['bun']}")
     tools += _flutter(suite)
-    setup = mise_lines()
+    setup = mise_lines(reads=False)
     run = [
         *setup,
         'proven=$(python3 .hooks/hard-eng.py impact --base "$BASE_SHA" | sed -n "s/^proven=//p")',
@@ -151,7 +168,8 @@ def gitlab_local_stack_job(
         'if [ "$run" != true ]; then echo "No backend, environment or app file changed."; exit 0; fi',
         f"touch {STARTED}",
         'read -r -a tools <<< "$LOCAL_STACK_TOOLS"',
-        'mise --no-config install "${tools[@]}" &&',
+        'mise --no-config install "${tools[@]}"',
+        f"unset {TOKEN_NAMES}",
         f'mise --no-config exec "${{tools[@]}}" -- {CI_RUN}',
     ]
     stop = [
@@ -169,6 +187,7 @@ def gitlab_local_stack_job(
         + "".join(f"      {line}\n" for line in run)
         + "  after_script:\n    - |\n"
         + "".join(f"      {line}\n" for line in stop)
+        + f"  artifacts:\n    when: on_failure\n    paths:\n      - {output_folder(suite)}\n"
     )
 
 
@@ -209,6 +228,12 @@ def add_local_stack_job(
         end = after.start() if after else len(content)
         tail = "\n" + content[end:] if after else ""
         content = content[:end].rstrip("\n") + "\n\n" + job + tail
+    elif KEEP_NAME not in content and STOP_NAME in content:
+        from shards import UPLOAD
+
+        suite, _ = e2e_suite(*project_files(root))
+        keep = KEEP % (UPLOAD, output_folder(suite))
+        content = content.replace(STOP_NAME, keep + STOP_NAME, 1)
     _require_job(config)
     return content
 
@@ -415,6 +440,12 @@ def _drive_pairs(names: list[str], package: str) -> list[tuple[str, str]]:
     )
 
 
+ONE_PLAYWRIGHT_RUN = re.compile(
+    r"(?:(?:bunx|npx|bun x)\s+)?playwright\s+test(?:\s+[^\s;&|<>()`$\\]+)*\s*"
+)
+TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
+
+
 def e2e_line(root: Path) -> tuple[str | None, str]:
     """The lines that run the E2E suite with local.json, or None and the reason none can be written."""
     import json
@@ -436,16 +467,15 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
                 "the flutter drive suite has no test_driver/<name>_test.dart and "
                 "test_driver/<name>.dart pair; move the tests to integration_test/"
             )
-        return enter + "\n  ".join(
-            f"flutter drive --driver={driver} --target={target} -d flutter-tester "
-            f"--dart-define={defined}"
+        return enter + f"mkdir -p {OUTPUT}\n  " + "\n  ".join(
+            f"flutter drive --driver={driver} --target={target} --screenshot={OUTPUT} "
+            f"-d flutter-tester --dart-define={defined}"
             for driver, target in pairs
         ) + "\n  exit 0", ""
     if suite.kind == "flutter":
-        return (
-            f"{enter}exec {suite.command} -d flutter-tester --dart-define={defined}",
-            "",
-        )
+        report = f"--file-reporter=json:{OUTPUT}/e2e.json -d flutter-tester"
+        line = f"exec {suite.command} {report} --dart-define={defined}"
+        return f"{enter}mkdir -p {OUTPUT}\n  {line}", ""
     manifest = json.loads(
         texts.get(
             f"{suite.package}/package.json" if suite.package else "package.json", "{}"
@@ -457,8 +487,10 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
     )
     install = "\n  bun x playwright install ${CI:+--with-deps}" if browsers else ""
     variable = 'APP_ENVIRONMENT_FILE="$file"' if suite.package else FILE_VARIABLE
+    script = str(manifest.get("scripts", {}).get(suite.command.split()[-1], ""))
+    trace = TRACE_FLAGS if browsers and ONE_PLAYWRIGHT_RUN.fullmatch(script) else ""
     return (
-        f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}",
+        f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}{trace}",
         "",
     )
 

@@ -92,17 +92,8 @@ SHADOW_PATTERN = re.compile(
 TEXT_ASSIGNMENT = re.compile(
     r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?=(?:\[[^\]]*\])?[+:]?=)"
 )
-SETUP_LINES = (
-    "set -euo pipefail",
-    'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
-    'export UV_CACHE_DIR="${UV_CACHE_DIR:-$TOOL_ROOT/uv}"',
-    'export MISE_DATA_DIR="${MISE_DATA_DIR:-$TOOL_ROOT/mise/data}"',
-    'export MISE_CACHE_DIR="${MISE_CACHE_DIR:-$TOOL_ROOT/mise/cache}"',
-    'export MISE_STATE_DIR="${MISE_STATE_DIR:-$TOOL_ROOT/mise/state}"',
-    'export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-$TOOL_ROOT/bun/cache}"',
-    'export GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"',
-    'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"',
-)
+CACHE_FOLDERS = "UV_CACHE_DIR=uv MISE_DATA_DIR=mise/data MISE_CACHE_DIR=mise/cache MISE_STATE_DIR=mise/state BUN_INSTALL_CACHE_DIR=bun/cache"
+TOKEN_NAMES = "GITHUB_TOKEN GITHUB_API_TOKEN MISE_GITHUB_TOKEN GH_TOKEN"
 IMPACT_TOOLS_LINE = (
     "SDK_TOOLS=$(python3 -c 'import os, subprocess; "
     'r = subprocess.run(["python3", ".hooks/hard-eng.py", "impact", "--base", os.environ.get("BASE_SHA", "")], capture_output=True, text=True); '
@@ -129,13 +120,23 @@ def _runner_block(config: GateConfig) -> str:
     return "  image: python:3.12-bookworm\n"
 
 
-def mise_lines() -> list[str]:
-    """The shell lines that put the pinned mise and its tool folders in place in a job."""
+def mise_lines(reads: bool = True) -> list[str]:
+    """The shell lines that put the pinned mise and its tool folders in place in a job; without `reads`, the cache folders are fixed and no token name is read, so the job reads no stored variable."""
     from tool_setup import TOOL_VERSIONS
 
     folder = f"$TOOL_ROOT/mise-{TOOL_VERSIONS['mise']}"
+    pairs = [pair.split("=") for pair in CACHE_FOLDERS.split()]
     return [
-        *SETUP_LINES,
+        "set -euo pipefail",
+        'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
+        *(
+            f'export {name}="${{{name}:-$TOOL_ROOT/{path}}}"'
+            for name, path in pairs
+            if reads
+        ),
+        *(f'export {name}="$TOOL_ROOT/{path}"' for name, path in pairs if not reads),
+        *['export GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"'][: int(reads)],
+        'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"',
         f'[ -x "{folder}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="{folder}/mise" sh',
         f'export PATH="{folder}:$PATH"',
     ]

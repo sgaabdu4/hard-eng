@@ -653,6 +653,7 @@ def _scan_env_state(
     texts: dict[str, str] | None,
     stack: bool,
     tracked: set[str] | None,
+    recording: bool = True,
 ) -> _EnvScanState:
     from env_config_dotenv import dotenv_scan_state, tracked_git_paths
     from env_config_scan import (
@@ -712,7 +713,7 @@ def _scan_env_state(
     if stack:
         from local_stack import local_stack_findings
 
-        stack_hits = local_stack_findings(all_names, all_texts)
+        stack_hits = local_stack_findings(all_names, all_texts, recording)
         findings.extend(stack_hits)
     return _EnvScanState(
         findings,
@@ -732,13 +733,14 @@ def _cached_env_state(
     names: list[str] | None = None,
     texts: dict[str, str] | None = None,
     tracked: set[str] | None = None,
+    recording: bool = True,
 ) -> _EnvScanState:
     from project_files import keep
 
     return keep(
         "references",
-        ("env_config_state", str(root)),
-        lambda: _scan_env_state(root, names, texts, True, tracked),
+        ("env_config_state", str(root), str(recording)),
+        lambda: _scan_env_state(root, names, texts, True, tracked, recording),
     )
 
 
@@ -805,11 +807,12 @@ def env_config_findings(
     *,
     stack: bool = True,
     tracked: set[str] | None = None,
+    recording: bool = True,
 ) -> list[str]:
-    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
+    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files; `recording` False skips the read of the CI jobs' recording on failure."""
     if not stack:
         return _scan_env_state(root, names, texts, False, tracked)[0]
-    return _cached_env_state(root, names, texts, tracked)[0]
+    return _cached_env_state(root, names, texts, tracked, recording)[0]
 
 
 def _is_config_path(name: str) -> bool:
