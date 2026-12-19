@@ -11,7 +11,7 @@ Journeys: N/A — `look` is a command-line review step; no screen or message flo
 
 ## Sources + coverage
 
-Sources: issue #1495, the coordinator's rulings for rounds 2 to 5 of 19 Dec 2026 and the second reader's reports for rounds 1 to 5, read in full. The callers of picture identity were checked in `.hooks/look_pictures.py`, `.hooks/look_ends.py` and `.hooks/look_records.py` at 17f491410, and again by the round 6 reader on this branch after its rebase onto 4c1d78ca1.
+Sources: issue #1495, the coordinator's rulings for rounds 2 to 6 of 19 Dec 2026 and the second reader's reports for rounds 1 to 6, read in full. The callers of picture identity were checked in `.hooks/look_pictures.py`, `.hooks/look_ends.py` and `.hooks/look_records.py` at 17f491410, and again by the round 6 reader on this branch after its rebase onto 4c1d78ca1.
 Reviewer: Round 6 confirmed the round 5 fixes. All 17 round 5 cases and 15 of 18 new chains gave the allowed result. One chain gave a new refusal: a closed Fail returned when a middle name of a family came back with other bytes while the oldest capture record stayed on disk. Its fix has a row here.
 Deliverables: None
 
@@ -41,11 +41,13 @@ Decision: Ignore a link if its old name was read in that run or a later run, or 
 Decision: A new name needs an exact capture with a known route. Every capture of those bytes must give that route. Only one current picture may have those bytes. All earlier reads of the bytes must belong to one family. Its newest read must have those bytes and that stored route. No family member may be present now. Two candidates for one family get no alias.
 Decision: Develop records have no `was`. Their real names stay separate and use develop's matching rules until a rename qualifies. The record format of an earlier, unshipped commit of this branch gets no special reader. Its embedded identity supplies neither a link nor a stored route.
 Decision: Choose aliases from the original captures. For route matching, use only the current file's capture for each family. If the family has no current file, use the capture of its newest read name. Other readers keep the original captures. A carried entry under another file loses its link.
+Decision: An older read cannot outrank a newer fallback just because the family view hid the last capture of the older bytes.
 Decision: Compare counted and dropped items, rechecks and closing frames after one or two renames, after one or two changes to a renamed picture, and after a rename, change and second rename.
 Decision: The owner asked on 19 Dec 2026 to release without the hook-work measure: "can we just skip the timing check and get them released pls". No hook-work measure ran on this branch. Hook work is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
 Limits: A judgement item that quotes a new design rule is dropped on an equal renamed picture, just as on a kept name on develop (#1445).
 Limits: A second run that replaces the rename record at the same head stores no link. The next rename of those bytes gets an open read, as on develop.
 Limits: When an old name returns with equal bytes, its link breaks. A finding under the newer name need not follow it back, as on develop.
+Limits: When two families swap bytes and are renamed again, neither gets an alias. Earlier reads of each set of bytes span two families. The result matches develop on the same files.
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/adr/0003; one outcome; no push, no PR.
@@ -53,7 +55,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 ## Acceptance + steps
 
 - [x] A picture with equal bytes on the same known route under a new file name is a closing read → `tests/test_look_rename.py::test_a_renamed_picture_on_the_same_route_is_a_closing_read`
-- [x] The 50 paired runs agree on verdict, counted and dropped items, rechecks and closing frames → `tests/test_look_rename.py::test_a_renamed_picture_gives_the_items_that_a_kept_name_gives`
+- [x] Each run in the 50 paired sequences agrees on verdict, counted and dropped items, rechecks and closing frames → `tests/test_look_rename.py::test_a_renamed_picture_gives_the_items_that_a_kept_name_gives`
 - [x] A new file name with changed bytes is an open read → `tests/test_look_rename.py::test_a_new_name_with_changed_bytes_is_an_open_read`
 - [x] Captures of equal bytes on two known routes keep an open read, even with an exact new capture → `tests/test_look_rename_cases.py::test_equal_bytes_that_the_captures_hold_on_two_routes_give_no_closing_read`
 - [x] The earlier read must have stored a known route, whether the new picture has a route or neither does → `tests/test_look_rename_cases.py::test_an_earlier_read_without_a_route_stays_open`
@@ -70,6 +72,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 - [x] The renamed file keeps its recheck when its bytes change or another picture takes its old bytes. A clean answer must address it → `tests/test_look_rename_cases.py::test_after_a_rename_the_real_name_keeps_its_recheck` and `tests/test_look_rename_cases.py::test_a_clean_answer_must_recheck_the_changed_file_after_a_rename`
 - [x] Logic: after a rename and change with the old capture retained, skipping an open recheck gives "not done" → `tests/test_look_rename_cases.py::test_lost_recheck`
 - [x] Logic: a finding closed before the rename stays closed after a change with the old capture retained → `tests/test_look_rename_cases.py::test_fix_rename_change`
+- [x] Logic: with the first capture retained, a closed Fail stays closed when the middle name returns with other bytes beside the last name → `tests/test_look_rename_cases.py::test_a_closed_fail_stays_closed_when_the_middle_name_returns`
 - [x] Logic: a carried entry keeps its rename link only under the same file name → `tests/test_look_rename_cases.py::test_a_carried_rename_link_only_belongs_to_its_original_file`
 - [x] Newer bytes and the return of an old name prevent a stale alias → `tests/test_look_rename_cases.py::test_changed_family_bytes_or_an_old_name_read_again_prevent_a_later_alias` and `tests/test_look_pictures.py::test_an_old_name_read_in_the_linking_run_breaks_the_link`
 - [x] Develop records with equal bytes and separate names keep separate findings → `tests/test_look_pictures.py::test_develop_records_keep_equal_pictures_under_separate_names`
@@ -92,6 +95,7 @@ N/A — no screen changes; `look` is a review command.
 
 Result: The focused tests passed. Independent review and the private replay remain open.
 Evidence: The two command tests passed with kept and renamed files. The lost recheck case uses a synthetic Fail before the rename. Nine of the 50 paired runs failed before the route fix. All 50 passed afterward. The carried entry test failed before the carry fix and passed afterward.
+Evidence: The round 6 command test uses a synthetic Fail under the middle name. Before the ranking fix, the last run asked for R1 again. After the fix it was clean with no recheck. All 50 pairs agreed at every run, including the setup reads.
 Removed test: tests/test_look_rename.py :: test_equal_bytes_with_no_known_route_are_not_the_same_picture :: The "neither" case of `test_an_earlier_read_without_a_route_stays_open` proves the same behavior.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.

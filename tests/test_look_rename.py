@@ -31,6 +31,9 @@ KEPT = "Fields marked required carry an asterisk."
 OLD = "Optional fields carry none."
 NEW = "Optional fields carry the word optional."
 ROUTE = "/kpi"
+Read = tuple[
+    str, set[tuple[str, str, str]], set[tuple[str, str, str]], list[str], set[str]
+]
 
 
 def design(project: Path, *lines: str) -> str:
@@ -68,7 +71,12 @@ def new_item(words: str = KEPT.rstrip(".")) -> str:
 
 
 def first_read(
-    tmp_path: Path, project: Path, reply: str = "", *, recorded: bool = True
+    tmp_path: Path,
+    project: Path,
+    reply: str = "",
+    *,
+    recorded: bool = True,
+    history: list[Read] | None = None,
 ) -> Path:
     """An open read of one picture under the name r-390.png, on one known route."""
     (project / ".gitignore").write_text(".hard-eng/\n")
@@ -76,8 +84,10 @@ def first_read(
     image = make_images(project, 1)[0]
     if recorded:
         image = move(image, project, "r-390.png")
-    install_agent(tmp_path, "claude", 1, reply or good_answer(1))
-    run_look(project, "codex", [image])
+    log = install_agent(tmp_path, "claude", 1, reply or good_answer(1))
+    record = run_look(project, "codex", [image])
+    if history is not None:
+        history.append(read_result(record, log))
     return image
 
 
@@ -165,15 +175,20 @@ def rechecks(log: Path) -> list[str]:
     return re.findall(r"^R\d+: .+$", prompt_text(log), re.MULTILINE)
 
 
-def closed_read(tmp_path: Path, project: Path) -> Path:
-    image = first_read(tmp_path, project, answer(1, CRAMPED))
+def closed_read(
+    tmp_path: Path, project: Path, history: list[Read] | None = None
+) -> Path:
+    image = first_read(tmp_path, project, answer(1, CRAMPED), history=history)
     design(project, KEPT, NEW)
     image.write_bytes(image.read_bytes() + b"v2")
     capture(image, project)
     gone = "Recheck R1: gone. image-1.png: the card has room"
     log = install_agent(tmp_path, "claude", 1, answer(1, recheck=gone))
-    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == "clean"
     assert len(rechecks(log)) == 1
+    if history is not None:
+        history.append(read_result(record, log))
     return image
 
 
@@ -185,14 +200,13 @@ def result(
     rename: Callable[[Path, Path, str], Path],
     *,
     renamed: bool,
-) -> tuple[
-    str, set[tuple[str, str, str]], set[tuple[str, str, str]], list[str], set[str]
-]:
+) -> list[Read]:
+    history: list[Read] = []
     first, second, recorded, _, _ = CASES[case]
     if "change" in flow and first == good_answer(1):
-        image = closed_read(tmp_path, project)
+        image = closed_read(tmp_path, project, history)
     else:
-        image = first_read(tmp_path, project, first)
+        image = first_read(tmp_path, project, first, history=history)
     steps = flow.split()
     old: str | None = None
     reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
@@ -206,10 +220,11 @@ def result(
                 image.write_bytes(image.read_bytes() + b"changed")
             capture(image, project)
         if number < len(steps):
-            install_agent(tmp_path, "claude", 1, reply)
+            log = install_agent(tmp_path, "claude", 1, reply)
             previous = run_look(project, "codex", [image])
             assert previous["outcome"] == ("findings" if CRAMPED in reply else "clean")
             assert listed(previous, "images")[0].get("was") == old
+            history.append(read_result(previous, log))
     images = [image]
     if not recorded:
         manual = image.with_name("manual.png")
@@ -218,6 +233,11 @@ def result(
     log = install_agent(tmp_path, "claude", len(images), second)
     record = run_look(project, "codex", images)
     assert listed(record, "images")[0].get("was") == old
+    history.append(read_result(record, log))
+    return history
+
+
+def read_result(record: dict[str, object], log: Path) -> Read:
     fails = {
         (split_rule_line(line)[0], item.strip(), "")
         for line in cast(list[str], record["rules"])
@@ -269,7 +289,7 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
         renamed, look_project(renamed, monkeypatch), case, flow, rename, renamed=True
     )
     _, _, _, expected, dropped = CASES[case]
-    outcome, fails, moved, earlier, closing = baseline
+    outcome, fails, moved, earlier, closing = baseline[-1]
     assert closing == {"image-1.png"}
     assert bool(earlier) == (CASES[case][0] == answer(1, CRAMPED))
     assert outcome == expected
