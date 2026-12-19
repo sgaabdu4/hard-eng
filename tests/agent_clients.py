@@ -369,8 +369,10 @@ def claude_run(
     )
 
 
-def output(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, capture_output=True, text=True, check=False)
+def output(
+    command: list[str], *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def codex_preflight() -> Ready:
@@ -392,8 +394,11 @@ def claude_preflight() -> Ready:
     version = output(["claude", "--version"]).stdout.strip()
     isolation = claude_isolation(claude_user_settings(), sandboxed=True)
     try:
-        with claude_flags(isolation) as (flags, _):
-            login = output(["claude", *flags, "auth", "status"])
+        with (
+            tempfile.TemporaryDirectory(prefix="hard-eng-status-") as empty,
+            claude_flags(isolation) as (flags, _),
+        ):
+            login = output(["claude", *flags, "auth", "status"], cwd=Path(empty))
         status = json.loads(login.stdout)
         logged_in = login.returncode == 0 and status.get("loggedIn") is True
     except (json.JSONDecodeError, AttributeError):
