@@ -50,7 +50,7 @@ Single source: `look_pictures.Pictures` owns the current capture and review inpu
 
 ## Decisions + authorization
 
-Blockers: None. Hook work was measured at `ffec24b4d` with the repaired timing tool: all five entries gave counts head <= base: yes and CPU inside the control band: yes. This measurement predates the first review fixes.
+Blockers: None. Hook work was measured at the reviewed head against `develop` with the repaired timing tool. Stop, session, guard and guard-sibling gave counts head <= base: yes and CPU inside the control band: yes. For pre-push, imports, file opens, process starts, Git starts, pattern compiles and gate runs are equal, and CPU is inside the control band. Its count line says no only for the spread of the tool's own sampler reads, the tool fault of #1526.
 Handoff: Clarification
 Authority: Autonomous — the owner decided on 2026-12-17 that an old screen fault on a page that a pull request did not change passes until that page is next changed (`docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md`); the coordinator brief of 2026-12-19 orders this build.
 Decision: the rule is one test in `Ends.reason`: the item's kind is a measured kind other than `colour`, its frame is untouched, the base capture holds a non-empty, equal list of facts for the item's key, and the design files are unchanged. A `weight` or `line` claim also reads the elements that its note names, so those kinds compare the item's element and each element that the note names (`look_facts.claim_keys`, which uses the parse that the claim check uses); a change of any other element does not make the item count.
