@@ -310,6 +310,30 @@ def test_claude_private_settings_lifetime(
     assert ("exceeded" in str(agent.problems)) == (end == "timeout")
 
 
+def test_claude_timeout_keeps_redacted_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    user.write_text('{"apiKeyHelper":"fixture-only"}')
+    cli = tmp_path / "claude"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import signal, sys\n"
+        """print('{"message":"partial fixture-only"}', flush=True)\n"""
+        "print('diagnostic fixture-only', file=sys.stderr, flush=True)\n"
+        "signal.pause()\n"
+    )
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    options = Namespace(model="m", effort="high", timeout=1)
+    agent = agent_clients.claude_run(tmp_path, tmp_path, options, "prompt", "grader")
+    assert not agent.completed and "exceeded" in agent.problems[0]
+    assert (tmp_path / "events.jsonl").read_text() == '{"message":"partial [redacted]"}\n'
+    assert (tmp_path / "stderr.log").read_text() == "diagnostic [redacted]\n"
+
+
 def test_stopping_agent_checks_removes_private_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
