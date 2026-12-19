@@ -7,6 +7,7 @@ from pathlib import Path
 import forge
 import gitlab_ci
 import pytest
+import ship_record
 import workflow_blocking
 import yaml
 from test_gitlab_ci import _init_repo, _shipping_gates
@@ -157,6 +158,10 @@ def _text_findings(hits: list[str]) -> set[str]:
         ('BASE_SHA[0]="$CI_MERGE_REQUEST_DIFF_BASE_SHA"', {"BASE_SHA"}),
         ('echo "$CI_SERVER_HOST[0]=x"', set()),
         ("MY_CI_SERVER_HOST[0]=x", set()),
+        ("labels[${BASE_SHA:=HEAD~1}]=base", {"BASE_SHA"}),
+        ("x[${CI_SERVER_HOST:=a}]=1", {"CI_SERVER_HOST"}),
+        ("a=1 b[CI_PROJECT_PATH=x]=2", {"CI_PROJECT_PATH"}),
+        ("labels[${OTHER:=x}]=base", set()),
         ("echo CI_SERVER_HOST=x", {"CI_SERVER_HOST"}),
         ("CI_SERVER_HOST=${CI_SERVER_HOST}x", {"CI_SERVER_HOST"}),
         ("CI_SERVER_HOST=$CI_SERVER_HOSTS", {"CI_SERVER_HOST"}),
@@ -200,6 +205,24 @@ def test_a_refused_name_set_anywhere_in_check_job_text_is_a_finding(
         ".gitlab-ci.yml", yaml.safe_dump({"hard-eng": {"script": [item, CHECK_LINE]}})
     )
     assert _text_findings(hits) == refused, hits
+
+
+REFUSED = sorted(
+    (gitlab_ci.FORBIDDEN_VARS | ship_record.GITLAB_RUN_FACTS | {"BASE_SHA"}) - {"PATH"}
+)
+
+
+@pytest.mark.parametrize("name", REFUSED)
+@pytest.mark.parametrize("operator", ["=", "+=", ":="])
+@pytest.mark.parametrize("form", ["x[{assignment}]=1", "x={assignment}"])
+def test_a_refused_name_inside_another_assignment_is_a_finding(
+    name: str, operator: str, form: str
+) -> None:
+    item = form.format(assignment=f"{name}{operator}v")
+    hits = workflow_blocking.workflow_hits(
+        ".gitlab-ci.yml", yaml.safe_dump({"hard-eng": {"script": [item, CHECK_LINE]}})
+    )
+    assert _text_findings(hits) == {name}, hits
 
 
 def test_a_job_that_does_not_run_the_check_is_not_read() -> None:
