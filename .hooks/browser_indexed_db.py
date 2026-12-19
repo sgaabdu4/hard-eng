@@ -17,95 +17,6 @@ REQUEST_JS = """const request = (operation) => new Promise((resolve, reject) => 
   operation.onsuccess = () => resolve(operation.result);
   operation.onerror = () => reject(operation.error);
 });"""
-DUMP_JS = """(async () => {
-REQUEST_JS
-const valueKind = (value, seen) => {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return "";
-  if (typeof value === "number") {
-    return Number.isFinite(value) && !Object.is(value, -0) ? "" : "a non-finite number or negative zero";
-  }
-  if (typeof value !== "object") return "a non-JSON primitive";
-  if (seen.has(value)) return "a shared or cyclic reference";
-  seen.add(value);
-  const keys = Object.keys(value);
-  if (Array.isArray(value)) {
-    if (keys.length !== value.length || keys.some((key, i) => key !== String(i))) return "a non-JSON array";
-  } else if (Object.getPrototypeOf(value) !== Object.prototype) {
-    if (value instanceof Blob) return "a Blob";
-    if (value instanceof Date) return "a Date";
-    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return "binary data";
-    return "a non-JSON object";
-  }
-  for (const key of keys) {
-    const kind = valueKind(value[key], seen);
-    if (kind) return kind;
-  }
-  return "";
-};
-const readStore = (db, name, preceding) => {
-  const store = db.transaction(name).objectStore(name);
-  const { keyPath, autoIncrement } = store;
-  const indexes = Array.from(store.indexNames, (indexName) => {
-    const { name, keyPath, unique, multiEntry } = store.index(indexName);
-    return { name, keyPath, unique, multiEntry };
-  });
-  const saved = { name, keyPath, autoIncrement, indexes, rows: [] };
-  if (exceedsLimit(saved, preceding)) return null;
-  return new Promise((resolve, reject) => {
-    const scan = store.openCursor();
-    scan.onerror = () => reject(scan.error);
-    scan.onsuccess = () => {
-      try {
-        const cursor = scan.result;
-        if (!cursor) return resolve(saved);
-        const row = [cursor.key, cursor.value];
-        const kind = valueKind(row, new WeakSet());
-        if (kind) return resolve({ kind });
-        if (exceedsLimit(row, saved.rows.length)) return resolve(null);
-        saved.rows.push(row);
-        cursor.continue();
-      } catch (error) {
-        reject(error);
-      }
-    };
-  });
-};
-const asciiJson = (value) => JSON.stringify(value).replace(/[^\\x20-\\x7e]/g,
-  (character) => "\\\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
-const wireSize = (value) => asciiJson(asciiJson(value)).length;
-const databases = [];
-let bytes = wireSize({ origin: location.origin, databases }) + asciiJson(location.origin).length + RESTORE_OVERHEAD;
-const exceedsLimit = (value, preceding) => {
-  bytes += wireSize(value) - 2 + (preceding ? 1 : 0);
-  return bytes > SIZE_LIMIT;
-};
-for (const { name, version } of await indexedDB.databases()) {
-  const start = bytes + (databases.length ? 1 : 0);
-  const tooLarge = (...place) => JSON.stringify({ tooLarge: place, bytes: bytes - start });
-  if (exceedsLimit({ name, version, stores: [] }, databases.length)) return tooLarge(name);
-  let db;
-  try {
-    db = await request(indexedDB.open(name, version));
-    const stores = [];
-    for (const storeName of db.objectStoreNames) {
-      try {
-        const store = await readStore(db, storeName, stores.length);
-        if (!store) return tooLarge(name, storeName);
-        if (store.kind) return JSON.stringify({ error: [name, storeName], kind: store.kind });
-        stores.push(store);
-      } catch {
-        return JSON.stringify({ error: [name, storeName] });
-      }
-    }
-    databases.push({ name, version, stores });
-  } catch {
-    return JSON.stringify({ error: [name] });
-  } finally {
-    db?.close();
-  }
-}
-return JSON.stringify({ origin: location.origin, databases });
-})()""".replace("REQUEST_JS", REQUEST_JS).replace("SIZE_LIMIT", str(TRANSPORT_BYTES))
 RESTORE_JS = """(async (origin, marker) => {
 REQUEST_JS
 if (location.origin !== origin || document.body?.innerText !== marker) return false;
@@ -178,10 +89,6 @@ class IndexedDB:
         return {"origin": self.origin, "databases": self.databases}
 
 
-class CopyRefused(ValueError):
-    pass
-
-
 def login_place(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
@@ -209,39 +116,6 @@ def _place(names: list[str]) -> str:
     database, *stores = names
     place = f"database {json.dumps(database)}"
     return f"{place}, store {json.dumps(stores[0])}" if stores else place
-
-
-def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
-    parse_error = "IndexedDB because the browser reply could not be parsed"
-    script = DUMP_JS.replace("RESTORE_OVERHEAD", str(len(RESTORE_JS) + 128))
-    try:
-        output = step("eval", "--stdin", text=script)
-    except (TimeoutError, subprocess.TimeoutExpired):
-        raise CopyRefused("IndexedDB due to a browser timeout") from None
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        raise CopyRefused("IndexedDB due to a browser eval error") from None
-    try:
-        copy = json.loads(json.loads(output))
-    except (TypeError, ValueError, RecursionError):
-        raise CopyRefused(parse_error) from None
-    if not isinstance(copy, dict):
-        raise CopyRefused(parse_error)
-    if "error" in copy:
-        kind = copy.get("kind")
-        reason = f" contains {kind} and" if isinstance(kind, str) else ""
-        raise CopyRefused(
-            f"IndexedDB {_place(copy['error'])}{reason} could not be saved faithfully"
-        )
-    if "tooLarge" in copy:
-        raise CopyRefused(
-            f"IndexedDB {_place(copy['tooLarge'])} needs at least {copy['bytes']} bytes. "
-            f"The full copy exceeds the {TRANSPORT_BYTES}-byte browser transfer limit"
-        )
-    if not isinstance(copy.get("origin"), str) or not isinstance(
-        copy.get("databases"), list
-    ):
-        raise CopyRefused(parse_error)
-    return IndexedDB(copy["origin"], copy["databases"])
 
 
 def _state_json(state: str | Path) -> dict[str, object] | None:
