@@ -208,7 +208,11 @@ def earlier_ends(
         for item in cast(list[dict[str, object]], record.get("images", []))
         if isinstance(old := item.get("was"), str)
     }
-    return items, fails, ends_of(root, head, pictures, items, known, start, done, previous)
+    return (
+        items,
+        fails,
+        ends_of(root, head, pictures, items, known, start, done, previous),
+    )
 
 
 def clean_commits(
