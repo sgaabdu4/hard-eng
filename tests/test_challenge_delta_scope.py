@@ -374,3 +374,46 @@ def test_a_base_only_file_with_an_uncitable_name_keeps_the_delta_round(
     assert "This is a delta round" in prompt
     assert "No branch line is new since that review" in prompt
     assert counted(branch)[0] == "clean"
+
+
+def hunkless(branch: Path, name: str, kind: str) -> None:
+    path = branch / name
+    if kind == "mode":
+        path.chmod(0o755)
+    else:
+        path.write_bytes(b"\0\1\2 changed")
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("scripts/Build App.sh", "mode"), ("assets/my logo.bin", "binary")],
+    ids=["mode-only", "binary"],
+)
+def test_a_branch_change_with_no_hunk_to_an_uncitable_name_gives_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, kind: str
+) -> None:
+    (branch / name).parent.mkdir(parents=True)
+    (branch / name).write_bytes(b"\0\1 first" if kind == "binary" else b"echo\n")
+    reviewed(branch, tmp_path, monkeypatch)
+    hunkless(branch, name, kind)
+    prompt = run(branch, tmp_path, "a change with no hunk", "VERDICT: clean")
+    assert "This is a delta round" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("scripts/Base Tool.sh", "mode"), ("assets/base logo.bin", "binary")],
+    ids=["mode-only", "binary"],
+)
+def test_a_base_only_change_with_no_hunk_keeps_the_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, kind: str
+) -> None:
+    on_main(branch, name, "echo\n")
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    git(branch, "checkout", "-q", "main")
+    hunkless(branch, name, kind)
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    git(branch, "rebase", "-q", "main")
+    prompt = review_now(branch, tmp_path, "VERDICT: clean")
+    assert "This is a delta round" in prompt
+    assert "No branch line is new since that review" in prompt
