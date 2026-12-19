@@ -7,6 +7,7 @@ from argparse import Namespace
 from pathlib import Path
 
 import agent_checks
+import agent_clients
 import agent_results
 import pytest
 from agent_actions import Action, claude_actions, rule_files_read
@@ -178,6 +179,42 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
     else:
         missed = [f"no tool result returned {answer.missing}"]
         assert (found.status, found.reasons) == ("fail", missed)
+
+
+@pytest.mark.parametrize("helper", [None, "fixture-only"])
+def test_claude_isolates_user_settings_except_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, helper: str | None
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    login = {"apiKeyHelper": helper} if helper else {}
+    user.write_text(
+        json.dumps({"enabledPlugins": {"extra": True}, "hooks": {}, "env": {}, **login})
+    )
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+
+    def stream(command: list[str], *_: object) -> list[dict[str, object]]:
+        assert command[command.index("--setting-sources") + 1] == "project,local"
+        assert "--strict-mcp-config" in command
+        settings = command[command.index("--settings") + 1]
+        if helper:
+            assert helper not in settings
+            if not settings.startswith("{"):
+                settings = Path(settings).read_text()
+        assert settings == json.dumps(
+            {"enabledPlugins": {"extra": False}, "sandbox": {"enabled": False}, **login}
+        )
+        return [{"type": "result", "is_error": False, "result": "ok"}]
+
+    monkeypatch.setattr(agent_clients, "stream", stream)
+    options = Namespace(model="m", effort="high", timeout=60)
+    client = agent_checks.CLIENTS["claude"]
+    agent = client.run(tmp_path, evidence, options, "prompt", "approved")
+    assert agent.completed
+    assert "fixture-only" not in json.dumps((agent.settings, client.isolation))
+    assert all("fixture-only" not in path.read_text() for path in evidence.iterdir())
 
 
 @pytest.mark.parametrize(
