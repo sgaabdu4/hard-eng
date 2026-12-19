@@ -443,6 +443,57 @@ def test_the_before_steps_repeat_the_after_review_rings(
     assert proof(root) == ""
 
 
+def measure_opening(root: Path, site: str, width: int, command: str) -> None:
+    from test_browser import plain_step
+
+    name = session()
+    try:
+        plain_step(root, name, "set", "viewport", str(width), "900")
+        plain_step(root, name, "open", f"{site}/account/?tab=summary")
+        run_printed(root, command.replace("<name>", name), site)
+    finally:
+        plain_step(root, name, "close")
+
+
+def test_the_before_steps_repeat_a_manual_opening_at_each_width(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    root, _, first, head = browser_branch(tmp_path, monkeypatch, UNCHANGED_UX)
+    page(
+        tmp_path,
+        "account/index.html",
+        "<style>.card{border:1px solid #ccc;border-radius:12px;padding:16px}</style>"
+        "<script>history.replaceState(null,'','/account/')</script>"
+        "<section class=card><h2>Account</h2><div class=card><h3>Details</h3></div></section>",
+    )
+    measure = "python3 .hooks/hard-eng.py browser measure --session <name> --name"
+    for width in WIDTHS:
+        measure_opening(root, site, width, f"{measure} after")
+        after = read(root, "after", width)
+        assert after["manual_start"] == "/account/?tab=summary"
+        findings = after["findings"]
+        assert isinstance(findings, list) and any(
+            item.get("element_path") for item in findings
+        )
+    refusal = proof(root)
+    commands = [
+        item
+        for item in re.findall(r"`([^`]+)`", refusal)
+        if item.startswith(("git switch", "python3 .hooks/hard-eng.py browser"))
+    ]
+    assert len(commands) == 3 * len(WIDTHS), refusal
+    for index, width in enumerate(WIDTHS):
+        switch, take, back = commands[3 * index : 3 * index + 3]
+        assert f"{width} x 900, open /account/?tab=summary" in refusal
+        assert switch == f"git switch --detach {first[:12]}" and back == "git switch -"
+        assert take == f"{measure} before"
+        run_printed(root, switch, site)
+        measure_opening(root, site, width, take)
+        run_printed(root, back, site)
+    assert head_of(root) == head
+    assert proof(root) == ""
+
+
 def test_a_frame_rule_finding_is_old_through_the_capture_at_the_update_commit(
     tmp_path: Path,
 ) -> None:
