@@ -946,7 +946,7 @@ def _validate_command(root: Path) -> int:
     cfg = load_nightly_config(root)
     running_wf = _running_nightly_workflow(root, cfg)
     if running_wf and os.environ.get("GITHUB_ACTIONS") == "true":
-        from gitlab_ci import require_ci_checkout
+        from forge import require_ci_checkout
 
         hint = "remove `ref:` from the checkout step and any step that moves HEAD before the check"
         require_ci_checkout(
