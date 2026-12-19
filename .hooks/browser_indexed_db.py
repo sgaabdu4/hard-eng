@@ -248,6 +248,7 @@ def prepare_plain_state(
     step: Callable[..., str], folder: Path, arguments: list[str], reused: bool
 ) -> list[str]:
     from browser_notes import _session_command, restore_marker
+    from process_group import exit_when_stopped
 
     for index, argument in enumerate(arguments):
         if argument == "--":
@@ -271,7 +272,7 @@ def prepare_plain_state(
                 word.partition("=")[0]
                 for word in remaining
                 if word.partition("=")[0]
-                in ("--relaunch", "--profile", "--cdp", "--auto-connect")
+                in ("--relaunch", "--profile", "--cdp", "--auto-connect", "--namespace")
             ),
             None,
         )
@@ -283,6 +284,7 @@ def prepare_plain_state(
             )
             print(f"browser: skipped IndexedDB because {reason}.", file=sys.stderr)
             return arguments
+        exit_when_stopped()
         marker = restore_marker(folder, parsed[0])
         return remaining if try_restore(step, str(path), copy, marker) else arguments
     return arguments
