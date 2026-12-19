@@ -48,7 +48,7 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 - [x] A renamed picture gives the same counted and not counted items as a kept file name, for each kind of item → `tests/test_look_rename.py::test_a_renamed_picture_gives_the_items_that_a_kept_name_gives`
 - [x] A new file name with changed bytes is an open read → `tests/test_look_rename.py::test_a_new_name_with_changed_bytes_is_an_open_read`
 - [x] Captures of equal bytes on two known routes keep an open read, even with an exact new capture → `tests/test_look_rename_cases.py::test_equal_bytes_that_the_captures_hold_on_two_routes_give_no_closing_read`
-- [x] The earlier read must have stored a known route → `tests/test_look_rename_cases.py::test_a_route_that_only_the_new_capture_knows_gives_no_closing_read`
+- [x] The earlier read must have stored a known route, whether the new picture has a route or neither does → `tests/test_look_rename_cases.py::test_an_earlier_read_without_a_route_stays_open`
 - [x] Copies with equal bytes keep the repeated Fail and send the failing picture again on retry → `tests/test_look_rename_cases.py::test_a_copy_of_equal_bytes_does_not_hide_the_repeated_fail_of_the_other_copy` and `tests/test_look_rename_cases.py::test_a_retry_after_an_unfinished_review_sends_the_renamed_failing_picture_again`
 - [x] A newer clean read of copies prevents an older Fail from returning on a rename → `tests/test_look_rename_cases.py::test_a_newer_clean_read_of_copies_ends_the_search_for_an_older_fail`
 - [x] In a three-read case, a reused name keeps its newer Fail when another image takes those bytes → `tests/test_look_rename_cases.py::test_an_older_clean_read_does_not_hide_a_newer_fail_under_a_reused_name`
@@ -78,6 +78,7 @@ N/A — no screen changes; `look` is a review command.
 
 Result: The focused tests passed. Independent review and the private replay remain open.
 Evidence: 273 focused tests passed, including the review regressions and the 33-picture round.
+Removed test: `tests/test_look_rename.py::test_equal_bytes_with_no_known_route_are_not_the_same_picture` is now the "neither" case of `test_an_earlier_read_without_a_route_stays_open`.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.
 AI calls: N/A — no new AI call; the reviewer is a fake program in tests.

@@ -139,12 +139,15 @@ def test_an_older_clean_read_does_not_hide_a_newer_fail_under_a_reused_name(
     assert "\nR1:" in prompt_text(log)
 
 
-def test_a_route_that_only_the_new_capture_knows_gives_no_closing_read(
-    tmp_path: Path, project: Path
+@pytest.mark.parametrize("routed", [False, True], ids=["neither", "only new"])
+def test_an_earlier_read_without_a_route_stays_open(
+    tmp_path: Path, project: Path, routed: bool
 ) -> None:
     image = first_read(tmp_path, project, recorded=False)
     design(project, KEPT, NEW)
-    renamed = move(image, project, "s-390.png")
+    renamed = image.rename(image.with_name("s-390.png"))
+    if routed:
+        capture(renamed, project)
     install_agent(tmp_path, "claude", 1, new_item())
     record = run_look(project, "codex", [renamed])
     assert record["outcome"] == "findings"
