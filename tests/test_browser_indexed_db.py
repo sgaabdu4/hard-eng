@@ -106,16 +106,18 @@ def test_signin_reports_a_gap_when_its_own_check_fails(
     import browser_signin
 
     app.login_page(tmp_path, app.write_account(app.TOKEN, app.move_to("/app.html")))
-    app.account_page(tmp_path)
+    app.account_page(
+        tmp_path,
+        app.IDB_READ
+        + 'IDBObjectStore.prototype.count = () => { throw new Error("fixture-one"); };',
+    )
     real = browser_signin.run_tool
 
     def fail(
         tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        marker = "const saved = JSON.parse" if stage == "restore" else ".count()"
-        if text and marker in text:
-            place = ["account", "people"]
-            result = place if stage == "restore" else {"error": place}
+        if stage == "restore" and text and "const saved = JSON.parse" in text:
+            result = ["account", "people"]
             return subprocess.CompletedProcess(
                 arguments, 0, json.dumps(json.dumps(result)), ""
             )
