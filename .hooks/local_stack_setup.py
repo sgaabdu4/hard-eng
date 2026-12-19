@@ -17,6 +17,7 @@ from local_stack import (
     FLUTTER_REPORT,
     JOB,
     KEEP_TITLE,
+    SECRET_FIX,
     ONE_PLAYWRIGHT_RUN,
     OUTPUT,
     TRACE_FLAGS,
@@ -35,7 +36,7 @@ TOOL_STEPS = re.compile(
     r"(?ms)^    env:\n      EXTRA_SDK_TOOLS:.*?^          bun-version: [^\n]*\n"
 )
 TOP_LEVEL_AFTER_JOBS = re.compile(r"(?m)^\S")
-NEXT_JOB = re.compile(r"(?m)^ {0,2}\S")
+NEXT_JOB = r"^ {0,2}\S"
 STACK_START_MINUTES = 10
 STARTED = ".git/hard-eng-local-stack-$CI_JOB_ID"
 STACK_NAME = (
@@ -247,12 +248,22 @@ def _with_keep(root: Path, content: str) -> str:
         )
         return content
     job = jobs.get(JOB)
-    if isinstance(job, dict) and github_secret_names(data.get("env"), job):
+    runner = job if isinstance(job, dict) else _e2e_job(jobs)
+    if secrets := github_secret_names(data.get("env"), runner):
+        print(
+            f"Local stack: recording step not added: the job that runs `{CI_RUN}` reads "
+            f"{', '.join(secrets)}; {SECRET_FIX}.",
+            file=sys.stderr,
+        )
         return content
     suite, _ = e2e_suite(*project_files(root))
     folder = output_folder(suite)
     start = content.find("\n" + JOB_NAME)
-    after = NEXT_JOB.search(content, start + 1 + len(JOB_NAME)) if start >= 0 else None
+    after = (
+        re.compile(NEXT_JOB, re.M).search(content, start + 1 + len(JOB_NAME))
+        if start >= 0
+        else None
+    )
     stop = (
         content.find(STOP_NAME, start, after.start() if after else len(content))
         if start >= 0 and isinstance(job, dict)
@@ -268,6 +279,23 @@ def _with_keep(root: Path, content: str) -> str:
     from shards import UPLOAD
 
     return content[:stop] + KEEP % (UPLOAD, folder) + content[stop:]
+
+
+def _e2e_job(jobs: dict[object, object]) -> object:
+    """The first job with a step that runs the local stack's E2E mode, or None."""
+    return next(
+        (
+            job
+            for job in jobs.values()
+            if isinstance(job, dict)
+            and any(
+                isinstance(step, dict)
+                and CI_RUN in code_lines(str(step.get("run", "")))
+                for step in job.get("steps") or []
+            )
+        ),
+        None,
+    )
 
 
 def _job_wanted(
