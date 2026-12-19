@@ -28,7 +28,7 @@ from test_join_review_workflow import find_join_error, refreshed_join
 
 type Round = Callable[[Path, Path, pytest.MonkeyPatch, bool], tuple[Path, str]]
 UNPLACED = "`must fix` The cache is never cleared.\n"
-LINE_OPTIONS = "--no-ext-diff --no-renames --diff-algorithm=myers"
+PRINTED_OPTIONS = "--no-ext-diff --no-renames --diff-algorithm=myers"
 
 
 def first_round(
@@ -411,7 +411,7 @@ def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
     prompt = run(branch, tmp_path, "bump the package", output)
     assert "This is a delta round" in prompt
     assert "package-lock.json" in cut_note(prompt)
-    command = f"`git diff {LINE_OPTIONS} "
+    command = f"`git diff {PRINTED_OPTIONS} "
     assert command in cut_note(prompt)
     assert f"the change since the last review: {command}" in prompt
     outcome, open_places, text = counted(branch)
@@ -635,6 +635,22 @@ def test_the_shown_delta_diff_adds_only_counted_lines_whatever_the_diff_algorith
     assert shown_added(prompt)
     assert shown_added(prompt) <= set(counted)
     assert "--diff-algorithm=myers" in prompt
+
+
+def test_the_counted_and_shown_lines_keep_the_indent_heuristic_when_git_turns_it_off(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "app.py").write_text("value = 1\n\nif ready:\n")
+    run(branch, tmp_path, "the change", "VERDICT: clean")
+    last = git(branch, "rev-parse", "HEAD")
+    git(branch, "config", "diff.indentHeuristic", "false")
+    (branch / "app.py").write_text("value = 1\n\nif ready:\n    start()\nif ready:\n")
+    prompt = run(branch, tmp_path, "a second check", "VERDICT: clean")
+    head = git(branch, "rev-parse", "HEAD")
+    counted = challenge_tree.new_lines(branch, last, head, None)
+    assert counted == ["app.py:3", "app.py:4"]
+    assert shown_added(prompt) == set(counted)
 
 
 def test_the_open_delta_and_closing_round_prompts_define_each_weight_once(
