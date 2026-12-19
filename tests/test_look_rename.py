@@ -387,6 +387,59 @@ def test_a_default_name_reused_across_routes_keeps_the_develop_recheck(
 
 
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
+@pytest.mark.parametrize("failed", ["W", "X"])
+def test_a_rename_after_route_and_byte_reuse_keeps_the_develop_recheck(
+    tmp_path: Path,
+    project: Path,
+    rename: Callable[[Path, Path, str, str], Path],
+    failed: str,
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    image = move(make_images(project, 1)[0], project, "capture-390.png", "/leads")
+    data = {key: image.read_bytes() + key.encode() for key in "WXY"}
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    still = f"Recheck R1: still shown. {MEASURED}"
+    for version, route, moved in [
+        ("W", "/leads", False),
+        ("X", "/leads", False),
+        ("W", "/deals", False),
+        ("W", "/deals", True),
+    ]:
+        if moved:
+            image = rename(image, project, "r.png", route)
+            copy = image.with_name("deals-390.png")
+            copy.write_bytes(data["X"])
+            capture(copy, project, "/leads")
+            images = [image, copy]
+        else:
+            image.write_bytes(data[version])
+            capture(image, project, route)
+            images = [image]
+        reply = answer(len(images), recheck=gone)
+        if version == failed:
+            extra = "Image image-2.png: a card\n" if moved else ""
+            reply = full_answer(MEASURED).replace(
+                "VERDICT:", f"{extra}{still}\nVERDICT:"
+            )
+        install_agent(tmp_path, "claude", len(images), reply)
+        record = run_look(project, "codex", images, ["--all"])
+        assert record["outcome"] == ("findings" if version == failed else "clean")
+        next_head(project)
+
+    image.write_bytes(data["Y"])
+    capture(image, project, "/leads")
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "codex", [image], ["--all"])
+    if rename is rename_keeping_record and failed == "W":
+        assert record["outcome"] == "not done: the reviewer skipped Recheck R1"
+        [point] = rechecks(log)
+        assert MEASURED in point
+    else:
+        assert (record["outcome"], rechecks(log)) == ("clean", [])
+
+
+@pytest.mark.parametrize("rename", [move, rename_keeping_record])
 def test_a_linked_copy_sees_a_capture_of_bytes_the_family_never_read(
     tmp_path: Path, project: Path, rename: Callable[[Path, Path, str], Path]
 ) -> None:
