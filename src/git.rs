@@ -100,6 +100,8 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
     command
         .current_dir(root)
         .env_clear()
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "-c",
@@ -156,6 +158,8 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     command
         .current_dir(root)
         .env_clear()
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

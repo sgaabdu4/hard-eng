@@ -5,7 +5,7 @@ use crate::jobs;
 use crate::key::{self, Named, Unnamed};
 use crate::origin;
 use crate::record::{Evidence, Writer};
-use crate::report::{self, Format, Location, Outcome};
+use crate::report::{self, Location, Outcome};
 use crate::store::{Lookup, Output, Store};
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
@@ -94,9 +94,15 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         vanished: Vec::new(),
     };
     for package in loaded.pick.packages() {
-        let now: Vec<String> = git::tree_files(&loaded.root, package)?
-            .into_iter()
-            .filter(|file| is_counted_test(file) && owns(&loaded.head_packages, package, file))
+        let now: Vec<String> = loaded
+            .listed
+            .iter()
+            .filter(|file| {
+                is_counted_test(file)
+                    && owns(&loaded.head_packages, package, file)
+                    && git::is_project_file(&loaded.root, file)
+            })
+            .cloned()
             .collect();
         let had = git::files_at(&loaded.root, &loaded.base, package)?
             .iter()
@@ -681,11 +687,7 @@ fn test_job(
     let mut reports: Vec<(BTreeSet<String>, BTreeSet<String>)> = Vec::new();
     let mut invalid: Vec<String> = Vec::new();
     for start in &ran.starts {
-        let mut part = report::read(
-            &Format::Junit { needed: Vec::new() },
-            start.code,
-            &start.junit,
-        );
+        let (mut part, skipped, reported) = report::junit_run(start.code, &start.junit);
         if let Outcome::Findings { count, locations } = part {
             part = Outcome::Findings {
                 count,
@@ -703,26 +705,20 @@ fn test_job(
             reports.push((start.expected.clone(), BTreeSet::new()));
             continue;
         }
-        if let Ok(skipped) = report::junit_skipped(&start.junit) {
-            part = with_places(
-                part,
-                skipped
-                    .into_iter()
-                    .map(|place| Location {
-                        file: in_folder(&start.folder, &place.file),
-                        ..place
-                    })
-                    .collect(),
-            );
-        }
-        let reported = report::junit_ran_files(&start.junit)
-            .map(|files| {
-                files
-                    .iter()
-                    .filter_map(|file| covered::project_path(&start.folder, file))
-                    .collect()
-            })
-            .unwrap_or_default();
+        part = with_places(
+            part,
+            skipped
+                .into_iter()
+                .map(|place| Location {
+                    file: in_folder(&start.folder, &place.file),
+                    ..place
+                })
+                .collect(),
+        );
+        let reported = reported
+            .iter()
+            .filter_map(|file| covered::project_path(&start.folder, file))
+            .collect();
         reports.push((start.expected.clone(), reported));
         outcome = match (outcome, part) {
             (Outcome::Pass, other) | (other, Outcome::Pass) => other,

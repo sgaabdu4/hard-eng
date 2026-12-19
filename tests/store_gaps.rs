@@ -64,6 +64,81 @@ fn three_runs(repo: &Repo, edit: impl FnOnce(&Repo) -> Fine) -> Fine {
 const READ_ROOT_FILE: &str = "import { expect, test } from \"bun:test\";\nimport { readFileSync } from \"node:fs\";\n\ntest(\"reads a root data file\", () => {\n  const text = readFileSync(new URL(\"../../../data/value.txt\", import.meta.url), \"utf8\");\n  expect(text).toBe(\"one\\n\");\n});\n";
 
 #[test]
+fn clean_filters_do_not_hide_real_test_inputs() -> Fine {
+    let repo = ready("key-clean")?;
+    git(
+        &repo.root,
+        &["config", "filter.constant.clean", "printf 'one\\n'"],
+    )?;
+    write(&repo.root, ".gitattributes", "*.txt filter=constant\n")?;
+    write(&repo.root, "data/value.txt", "one\n")?;
+    write(&repo.root, READER, READ_ROOT_FILE)?;
+    let repo = commit(
+        repo,
+        &[".gitattributes", "data/value.txt", READER],
+        "filtered",
+    )?;
+    change(&repo)?;
+    let tree = hard_eng::git::TreeHasher::new(&repo.root);
+    let before = tree.hash()?;
+    three_runs(&repo, |r| {
+        write(&r.root, "data/value.txt", "two\n")?;
+        assert_eq!(before, tree.hash()?);
+        Ok(())
+    })
+}
+
+#[test]
+fn an_untracked_nested_repository_is_never_stored() -> Fine {
+    let repo = ready("key-nested")?;
+    write(&repo.root, READER, READ_ROOT_FILE)?;
+    let repo = commit(repo, &[READER], "reader")?;
+    change(&repo)?;
+    write(&repo.root, "data/value.txt", "one\n")?;
+    let nested = repo.root.join("data");
+    git(&nested, &["init", "-q"])?;
+    git(&nested, &["add", "value.txt"])?;
+    git(&nested, &["commit", "-qm", "data"])?;
+    let (ok, first) = run(&repo)?;
+    assert!(ok && first.contains("nested repository"), "{first}");
+    three_runs(&repo, |r| write(&r.root, "data/value.txt", "two\n"))
+}
+
+#[test]
+fn records_inside_a_package_are_never_an_invisible_input() -> Fine {
+    let mut repo = ready("key-records")?;
+    repo.records = repo.root.join("packages/shared/reports");
+    repo.append(".gitignore", "\nreports/\n")?;
+    change(&repo)?;
+    for _ in 0..2 {
+        let (ok, said) = run(&repo)?;
+        assert!(
+            ok && said.contains("records folder is inside the project"),
+            "{said}"
+        );
+        assert!(!repo.xdg.join("hard-eng/store").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_graft_cannot_substitute_the_parent_of_a_base() -> Fine {
+    let repo = ready("key-graft")?;
+    git(&repo.root, &["commit", "--allow-empty", "-qm", "parent"])?;
+    let parent = git(&repo.root, &["rev-parse", "HEAD"])?;
+    git(&repo.root, &["commit", "--allow-empty", "-qm", "tip"])?;
+    let tip = git(&repo.root, &["rev-parse", "HEAD"])?;
+    write(
+        &repo.root,
+        ".git/info/grafts",
+        &format!("{tip} {}\n", repo.base),
+    )?;
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD^"])?, repo.base);
+    assert_eq!(hard_eng::git::resolve(&repo.root, "HEAD^")?, parent);
+    Ok(())
+}
+
+#[test]
 fn gap_line_ending_normalised_by_gitattributes() -> Fine {
     let repo = ready("key-eol")?;
     write(&repo.root, ".gitattributes", "*.txt text\n")?;

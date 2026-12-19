@@ -63,6 +63,22 @@ struct Parsed {
 }
 
 pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
+    read_with(exit_code, path, |text| match format {
+        Format::Sarif => parse_sarif(text),
+        Format::Junit { needed } => parse_junit(&read_junit(text)?, needed),
+        Format::Lcov => parse_lcov(text),
+        Format::Json(spec) => parse_json(text, spec),
+        Format::BunFmt(expected) => parse_format(text, *expected),
+        Format::BunLint(expected) => parse_lint(text, *expected),
+        Format::BunCheck => parse_check(text),
+    })
+}
+
+fn read_with(
+    exit_code: Option<i32>,
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<Parsed, String>,
+) -> Outcome {
     let Some(code) = exit_code else {
         return Outcome::Invalid("the tool ended with no exit code".into());
     };
@@ -73,16 +89,7 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
     if text.trim().is_empty() {
         return Outcome::Invalid("the report is empty".into());
     }
-    let parsed = match format {
-        Format::Sarif => parse_sarif(&text),
-        Format::Junit { needed } => parse_junit(&text, needed),
-        Format::Lcov => parse_lcov(&text),
-        Format::Json(spec) => parse_json(&text, spec),
-        Format::BunFmt(expected) => parse_format(&text, *expected),
-        Format::BunLint(expected) => parse_lint(&text, *expected),
-        Format::BunCheck => parse_check(&text),
-    };
-    match parsed {
+    match parse(&text) {
         Err(reason) => Outcome::Invalid(reason),
         Ok(found) if found.count > 0 => Outcome::Findings {
             count: found.count,
@@ -697,18 +704,26 @@ pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-pub fn junit_skipped(path: &Path) -> Result<Vec<Location>, String> {
-    let text =
-        fs::read_to_string(path).map_err(|error| format!("the report cannot be read: {error}"))?;
-    Ok(read_junit(&text)?
-        .into_iter()
-        .filter(|case| case.skipped)
-        .map(|case| Location {
-            file: case.file.unwrap_or_default(),
-            line: case.line,
-            rule: Some(format!("skipped test: {}", case.name)),
-        })
-        .collect())
+pub fn junit_run(code: Option<i32>, path: &Path) -> (Outcome, Vec<Location>, BTreeSet<String>) {
+    let mut cases = Vec::new();
+    let outcome = read_with(code, path, |text| {
+        cases = read_junit(text)?;
+        parse_junit(&cases, &[])
+    });
+    let mut skipped = Vec::new();
+    let mut ran = BTreeSet::new();
+    for case in cases {
+        if case.skipped {
+            skipped.push(Location {
+                file: case.file.unwrap_or_default(),
+                line: case.line,
+                rule: Some(format!("skipped test: {}", case.name)),
+            });
+        } else if let Some(file) = case.file {
+            ran.insert(file);
+        }
+    }
+    (outcome, skipped, ran)
 }
 
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {
@@ -747,8 +762,7 @@ fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     Ok(state.cases)
 }
 
-fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
-    let cases = read_junit(text)?;
+fn parse_junit(cases: &[Case], needed: &[String]) -> Result<Parsed, String> {
     for name in needed {
         let mut matching = cases
             .iter()

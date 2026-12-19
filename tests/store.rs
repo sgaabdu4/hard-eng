@@ -1600,7 +1600,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
 }
 
 #[test]
-fn a_nested_probe_setting_changes_coverage_even_when_the_test_key_is_unchanged() -> Fine {
+fn an_ignored_inherited_setting_changes_both_test_and_coverage_keys() -> Fine {
     inherited_probe_setting("tsconfig.json")
 }
 
@@ -1630,7 +1630,7 @@ fn inherited_probe_setting(file: &str) -> Fine {
         "{\"compilerOptions\":{\"target\":\"es2022\"}}\n",
     )?;
     coverage_miss(&repo, &before)?;
-    assert_eq!(record_of(&repo, "js-test")?.inputs, tests);
+    assert_ne!(record_of(&repo, "js-test")?.inputs, tests);
     Ok(())
 }
 
@@ -1652,7 +1652,7 @@ fn an_extensionless_probe_setting_is_not_assumed_to_mean_the_json_file() -> Fine
     passed(&repo)?;
     assert!(matches!(
         record_of(&repo, "js-test")?.evidence,
-        Evidence::StoreHit { .. }
+        Evidence::ToolReport { .. }
     ));
     assert!(matches!(
         record_of(&repo, COVER)?.evidence,

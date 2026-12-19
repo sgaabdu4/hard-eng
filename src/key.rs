@@ -6,7 +6,7 @@ use crate::jsonc;
 use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ const ABOVE_ROOT: [&str; 4] = [
     "node_modules",
 ];
 const LOCKFILES: [&str; 2] = ["bun.lock", "bun.lockb"];
-const SKIPPED_FOLDERS: [&str; 2] = ["node_modules", ".git"];
 const MODE_BITS: u32 = 0o7777;
 const EXTENDS_LIMIT: usize = 64;
 
@@ -92,9 +91,10 @@ pub fn named(inputs: &Inputs<'_>) -> Result<Named, Unnamed> {
     let closure = graph::with_dependencies(inputs.root, inputs.packages).ok_or_else(|| {
         unnamed("the package graph cannot name the packages that the tests depend on")
     })?;
-    folders(inputs, &closure, &mut text)?;
+    let packages = graph::packages(inputs.root);
+    folders(inputs, &packages, &mut text)?;
     settings(inputs, &closure, &mut text)?;
-    installed(inputs.root, &closure, &mut text)?;
+    installed(inputs.root, &packages, &mut text)?;
     Ok(Named {
         key: sha256_hex(text.body.as_bytes()),
         files: text.files,
@@ -144,7 +144,7 @@ pub fn coverage(
             dirs.insert(text_of(parent)?.to_owned());
         }
     }
-    let mut settings = config_paths(&loaded.root, &dirs, Settings::Probe)?;
+    let mut settings = config_paths(&loaded.root, &dirs)?;
     settings.extend(env_files(&loaded.root, "")?);
     write_settings(&loaded.root, &settings, &mut text)?;
     Ok(sha256_hex(text.body.as_bytes()))
@@ -182,7 +182,7 @@ pub fn check(
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    let mut wanted = config_paths(root, &dirs, Settings::Probe)?;
+    let mut wanted = config_paths(root, &dirs)?;
     wanted.extend(env_files(root, "")?);
     wanted.extend(inputs.files.iter().cloned());
     wanted.extend(lockfiles(root)?);
@@ -200,7 +200,7 @@ fn kept_value(name: &str) -> String {
 }
 
 fn tool_header(text: &mut Text, bun: &str, flags: &[&str], extra: &[(&str, &str)]) {
-    text.line(&["program", env!("CARGO_PKG_VERSION")]);
+    text.line(&["program", env!("CARGO_PKG_VERSION"), env!("PROGRAM_BUILD")]);
     text.line(&["platform", std::env::consts::OS, std::env::consts::ARCH]);
     text.line(&["tool", "bun", bun]);
     for flag in flags {
@@ -258,58 +258,70 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
 
 fn folders(
     inputs: &Inputs<'_>,
-    closure: &BTreeSet<String>,
+    packages: &BTreeSet<String>,
     text: &mut Text,
 ) -> Result<(), Unnamed> {
-    let mut entries: BTreeMap<String, String> = BTreeMap::new();
-    for dir in closure {
-        walk(inputs, dir, &mut entries)?;
+    if inputs
+        .left_out
+        .iter()
+        .any(|path| path.starts_with(inputs.root))
+    {
+        return Err(unnamed("the store or records folder is inside the project"));
     }
-    text.files += entries.len();
-    for line in entries.values() {
-        text.body.push_str(line);
-    }
-    Ok(())
+    let mut files = Vec::new();
+    walk(inputs.root, "", packages, &mut files, text)?;
+    text.files += files.len();
+    let workers = files.len().div_ceil(256).clamp(1, 4);
+    std::thread::scope(|scope| {
+        let mut tasks = Vec::new();
+        for slot in 0..workers {
+            let paths = files.iter().skip(slot).step_by(workers);
+            tasks.push(scope.spawn(move || {
+                let mut part = String::new();
+                for path in paths {
+                    let (digest, mode) = digest_of(&inputs.root.join(path))?;
+                    part.push_str(&format!("file {path:?} {mode:o} {digest}\n"));
+                }
+                Ok::<_, Unnamed>(part)
+            }));
+        }
+        for task in tasks {
+            let part = task
+                .join()
+                .map_err(|_| unnamed("a file could not be hashed"))??;
+            text.body.push_str(&part);
+        }
+        Ok(())
+    })
 }
 
 fn walk(
-    inputs: &Inputs<'_>,
+    root: &Path,
     dir: &str,
-    entries: &mut BTreeMap<String, String>,
+    packages: &BTreeSet<String>,
+    files: &mut Vec<String>,
+    text: &mut Text,
 ) -> Result<(), Unnamed> {
-    let listing = fs::read_dir(inputs.root.join(dir))
-        .map_err(|error| unnamed(format!("the folder {dir} cannot be read: {error}")))?;
-    for entry in listing {
-        let entry =
-            entry.map_err(|error| unnamed(format!("the folder {dir} cannot be read: {error}")))?;
-        let name = entry.file_name().into_string().map_err(|name| {
-            unnamed(format!(
-                "a file name in {dir} is not UTF-8 (bytes {})",
-                name.as_encoded_bytes().escape_ascii()
-            ))
-        })?;
-        let relative = join(dir, &name);
-        let full = inputs.root.join(&relative);
-        if inputs.left_out.iter().any(|skip| full.starts_with(skip)) {
+    for (name, kind) in listing(&root.join(dir))? {
+        if name == ".git" {
+            if dir.is_empty() {
+                continue;
+            }
+            return Err(unnamed(format!(
+                "{dir} is a submodule or nested repository"
+            )));
+        }
+        if name == "node_modules" && (dir.is_empty() || packages.contains(dir)) {
             continue;
         }
-        let kind = entry
-            .file_type()
-            .map_err(|error| unnamed(format!("{relative} cannot be read: {error}")))?;
-        if kind.is_dir() {
-            if !SKIPPED_FOLDERS.contains(&name.as_str()) {
-                walk(inputs, &relative, entries)?;
+        let relative = join(dir, &name);
+        match kind {
+            Kind::Link => text.body.push_str(&link_line(root, &relative)?),
+            Kind::Folder => {
+                text.line(&["folder", &relative]);
+                walk(root, &relative, packages, files, text)?;
             }
-        } else if kind.is_file() {
-            let (digest, mode) = digest_of(&full)?;
-            entries.insert(
-                relative.clone(),
-                format!("{:?} {mode:o} {digest}\n", ["file", &relative]),
-            );
-        } else if kind.is_symlink() {
-            entries.insert(relative.clone(), link_line(inputs.root, &relative)?);
-        } else {
-            return Err(unnamed(format!("{relative} is not a file, folder or link")));
+            Kind::Other => files.push(relative),
         }
     }
     Ok(())
@@ -325,6 +337,20 @@ fn link_line(root: &Path, relative: &str) -> Result<String, Unnamed> {
         return Err(unnamed(format!(
             "the link {relative} points outside the project"
         )));
+    }
+    let resolved = target
+        .strip_prefix(root)
+        .map_err(|_| unnamed("link leaves the project"))?;
+    if resolved.starts_with(".git") || work::has_modules_folder(text_of(resolved)?) {
+        return Err(unnamed(format!(
+            "the link {relative} points outside the named files"
+        )));
+    }
+    if target.is_dir() && target != root {
+        return Ok(format!(
+            "{:?}\n",
+            ["folder link", relative, text_of(&link)?, text_of(resolved)?]
+        ));
     }
     let regular = fs::metadata(&target).is_ok_and(|found| found.is_file());
     if !regular {
@@ -353,7 +379,7 @@ fn settings(
             dirs.insert(walked.clone());
         }
     }
-    let mut wanted = config_paths(root, &dirs, Settings::Test)?;
+    let mut wanted = config_paths(root, &dirs)?;
     for start in &inputs.starts {
         wanted.extend(env_files(root, start.folder)?);
         wanted.extend(preloads(root, start.folder)?);
@@ -374,24 +400,14 @@ fn lockfiles(root: &Path) -> Result<Vec<String>, Unnamed> {
     Ok(lock)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Settings {
-    Test,
-    Probe,
-}
-
-fn config_paths(
-    root: &Path,
-    dirs: &BTreeSet<String>,
-    job: Settings,
-) -> Result<BTreeSet<String>, Unnamed> {
+fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
     let mut wanted = BTreeSet::new();
     for dir in dirs {
         for name in SETTINGS {
             let relative = join(dir, name);
             if fs::symlink_metadata(root.join(&relative)).is_ok() {
-                if name == "tsconfig.json" || (job == Settings::Probe && name == "jsconfig.json") {
-                    chase(root, &relative, &mut BTreeSet::new(), &mut wanted, job)?;
+                if name == "tsconfig.json" || name == "jsconfig.json" {
+                    chase(root, &relative, &mut BTreeSet::new(), &mut wanted)?;
                 }
                 wanted.insert(relative);
             }
@@ -462,7 +478,6 @@ fn chase(
     relative: &str,
     seen: &mut BTreeSet<String>,
     found: &mut BTreeSet<String>,
-    job: Settings,
 ) -> Result<(), Unnamed> {
     if !seen.insert(relative.to_owned()) {
         return Ok(());
@@ -494,7 +509,7 @@ fn chase(
         }
     };
     for item in items {
-        if job == Settings::Probe && !item.ends_with(".json") {
+        if !item.ends_with(".json") {
             return Err(unnamed(format!(
                 "{relative} extends {item} without an explicit .json file"
             )));
@@ -505,7 +520,7 @@ fn chase(
             ))
         })?;
         found.insert(target.clone());
-        chase(root, &target, seen, found, job)?;
+        chase(root, &target, seen, found)?;
     }
     Ok(())
 }
@@ -525,11 +540,7 @@ fn extended_file(from: &str, item: &str) -> Option<String> {
             name => parts.push(name),
         }
     }
-    let mut target = parts.join("/");
-    if !target.ends_with(".json") {
-        target.push_str(".json");
-    }
-    Some(target)
+    Some(parts.join("/"))
 }
 
 fn installed(root: &Path, closure: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
@@ -596,8 +607,10 @@ fn listing(dir: &Path) -> Result<Vec<(String, Kind)>, Unnamed> {
             Kind::Link
         } else if kind.is_dir() {
             Kind::Folder
-        } else {
+        } else if kind.is_file() {
             Kind::Other
+        } else {
+            return Err(unnamed(format!("{name} is not a regular file")));
         };
         found.push((name, kind));
     }

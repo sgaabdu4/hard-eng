@@ -123,6 +123,7 @@ pub struct Loaded {
     pub changes: Vec<Change>,
     pub pick: Pick,
     pub head_packages: BTreeSet<String>,
+    pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
     pub bunfigs: Vec<String>,
 }
@@ -134,14 +135,15 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let (changes, diff_identity) = git::changes_with_identity(&root, &base)?;
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
-    let bunfigs = counted_bunfigs(&root, &head_packages)?;
+    let listed = git::tree_paths(&root, ".")?.into_iter().collect();
+    let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
     refuse_unsupported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
-    refuse_other_bunfigs(&root, &head_packages)?;
+    refuse_other_bunfigs(&listed, &head_packages)?;
     Ok(Loaded {
         diff_identity,
         root,
@@ -149,6 +151,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         changes,
         pick,
         head_packages,
+        listed,
         base_packages,
         bunfigs,
     })
@@ -239,8 +242,11 @@ fn refuse_nested_settings(
     Ok(())
 }
 
-fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
-    let listed: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
+fn counted_bunfigs(
+    root: &Path,
+    packages: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+) -> Result<Vec<String>, CheckError> {
     let mut found = Vec::new();
     let places = std::iter::once(BUNFIG.to_owned())
         .chain(packages.iter().map(|package| format!("{package}/{BUNFIG}")));
@@ -283,9 +289,12 @@ fn refuse_orphans(
     Ok(())
 }
 
-fn refuse_other_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<(), CheckError> {
-    for file in git::tree_paths(root, ".")? {
-        if base_name(&file) != BUNFIG || has_modules_folder(&file) {
+fn refuse_other_bunfigs(
+    listed: &BTreeSet<String>,
+    packages: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    for file in listed {
+        if base_name(file) != BUNFIG || has_modules_folder(file) {
             continue;
         }
         let dir = file
