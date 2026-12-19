@@ -10,6 +10,7 @@ import regression_red
 from conftest import commit, git
 from test_plan_order import write
 from test_regression_red_dart_tree import (
+    BUILDER_PUBSPEC,
     BUILDS_LIKE_BUILD_RUNNER,
     GATE,
     GROUP,
@@ -22,6 +23,8 @@ from test_regression_red_dart_tree import (
     _library,
     _pass_with_copies,
     _project,
+    _starts_needing,
+    _steps,
 )
 
 NO_BUILD_RUNNER = '{"packages": []}\n'
@@ -371,13 +374,17 @@ def _input_tree(
     dart: str = "",
     fix: dict[str, str | None] | None = None,
     text: str = "",
+    pubspec: str = "name: app\n",
 ) -> tuple[Path, Path]:
     tree, _, log = _project(
         repository,
         tmp_path,
         monkeypatch,
         differ=False,
-        files={"app/.gitignore": f"{rel.removeprefix('app/')}\n"},
+        files={
+            "app/.gitignore": f"{rel.removeprefix('app/')}\n",
+            "app/pubspec.yaml": pubspec,
+        },
         fix=fix,
         dart=dart,
     )
@@ -414,11 +421,13 @@ def test_an_ignored_dart_input_that_the_build_record_does_not_list_is_copied(
 def test_an_unreadable_build_record_counts_as_no_record(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
 ) -> None:
-    tree, log = _input_tree(repository, tmp_path, monkeypatch, OPTIONS)
+    tree, log = _input_tree(
+        repository, tmp_path, monkeypatch, OPTIONS, pubspec=BUILDER_PUBSPEC
+    )
     write(repository, "app/.dart_tool/build/asset_graph.json", record)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
-    assert len(_dart_starts(log)) == 1
+    assert not (tree / OPTIONS).exists()
+    assert _dart_starts(log) == []
 
 
 def test_a_one_dot_file_that_the_full_build_writes_is_not_copied(
@@ -426,10 +435,14 @@ def test_a_one_dot_file_that_the_full_build_writes_is_not_copied(
 ) -> None:
     made = 'case "$*" in *--build-filter*) ;; *) echo "// made" > lib/src/version.dart;; esac'
     dart = f"mkdir -p lib/src\n{made}"
-    tree, log = _input_tree(repository, tmp_path, monkeypatch, VERSION, dart)
-    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert _log_text(tree / VERSION) == "// made\n"
-    assert len(_dart_starts(log)) == 1
+    tree, log = _input_tree(
+        repository, tmp_path, monkeypatch, VERSION, dart, pubspec=BUILDER_PUBSPEC
+    )
+    pre_fix = git(tree, "rev-parse", "HEAD")
+    git(repository, "worktree", "remove", "--force", str(tree))
+    _starts_needing(monkeypatch, log, "lib/src/version.dart")
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == []
+    assert _steps(log) == ["start missing", "dart", "start // made"]
 
 
 def test_a_two_dot_input_that_the_full_build_leaves_missing_is_copied(
@@ -521,7 +534,7 @@ def test_an_ignored_dart_file_whose_name_starts_with_a_dot_is_copied(
     tree, log = _input_tree(repository, tmp_path, monkeypatch, hidden)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert _log_text(tree / hidden) == _library(hidden)
-    assert len(_dart_starts(log)) == 1
+    assert _dart_starts(log) == []
 
 
 def test_a_tracked_one_dot_output_that_build_runner_deletes_is_put_back(
