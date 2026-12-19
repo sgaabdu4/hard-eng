@@ -1,6 +1,6 @@
 # Count rule text returned before a shell chain fails
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -54,8 +54,8 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Focused pytest run on the original grader had five failures and three passing controls. All eight passed after the fix. Offline replay of the original event went from missing the sentence to accepting the read. Independent review and completion stay with the coordinator.
+Result: Passed
+Evidence: Focused pytest run on the original grader had five failures and three passing controls. All eight passed after the fix. Offline replay of the original event went from missing the sentence to accepting the read. The 462 tests of the eight tool test files passed, and the 22 gates of the rest shard passed. After the rebase onto develop bf7b3ed70 the independent review, one round in a new session, was clean at `e1d77f80c`.
 E2E: N/A — only recorded events enter the grader.
 Real service: N/A — no service call changes.
 AI calls: N/A — replay uses saved output.
