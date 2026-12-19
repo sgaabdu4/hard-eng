@@ -773,11 +773,14 @@ def refuse_sign_in_page(
     )
 
     if login and login_place(landed) == login_place(login) != login_place(args.url):
+        from browser_indexed_db import GAP
+
         address = recorded_route(login_place(login))
         raise ValueError(
-            f"the page went to the {role} sign-in page {address} at width {width}; "
-            f"run `hard-eng.py browser signin {role} --session <new-name>` to check and save a fresh sign-in. "
-            "No image was kept."
+            f"the page went to the {role} sign-in page {address} at width {width} because "
+            "the saved sign-in no longer works. No image was kept. "
+            f"Run `hard-eng.py browser signin {role} --session <new-name>` to save a fresh sign-in. "
+            f"If the same capture goes to the sign-in page again right after that, stop retrying. {GAP}"
         )
 
 
