@@ -107,16 +107,29 @@ def test_a_must_fix_with_no_place_keeps_every_kind_of_round_at_findings(
         "[src/a.py:4]",
         "`src/a.py:4`",
         "[the call](src/a.py:4)",
+        "[call](src/a.py:4)",
+        "{root}/src/a.py:4",
+        "[call]({root}/src/a.py:4)",
     ],
-    ids=["plain", "parentheses", "brackets", "backticks", "link"],
+    ids=[
+        "plain",
+        "parentheses",
+        "brackets",
+        "backticks",
+        "link",
+        "one-word-link",
+        "full-path",
+        "link-to-full-path",
+    ],
 )
 def test_a_changed_place_counts_in_every_wrapper_in_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cited: str
 ) -> None:
     reviewed(branch, tmp_path, monkeypatch)
     edit(branch, "src/a.py", 4, "line_4 = None\n")
+    place = cited.format(root=branch)
     output = (
-        f"src/other.py:2 `must fix` now called with None {cited}\nVERDICT: findings"
+        f"src/other.py:2 `must fix` now called with None {place}\nVERDICT: findings"
     )
     run(branch, tmp_path, "fix", output)
     outcome, open_places, _ = counted(branch)
