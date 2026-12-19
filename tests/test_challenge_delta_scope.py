@@ -295,7 +295,7 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, first_review, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
-    assert f"`git diff {amended} {head}`" in prompt
+    assert f"`git diff --diff-algorithm=myers {amended} {head}`" in prompt
     assert "+line_2 = 2" in prompt
     outcome, open_places, _ = counted(branch)
     assert (outcome, open_places) == ("findings", ["src/a.py:2"])

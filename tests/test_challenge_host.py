@@ -409,8 +409,9 @@ def kept_when_asked_again(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     first: str,
+    command: str,
 ) -> None:
-    """A request made from `first` is still the open one when the session asks again with no base, and its task starts at `first`."""
+    """A request made from `first` is still the open one when the session asks again with no base, and its task's `command` starts at `first`."""
     capsys.readouterr()
     session(monkeypatch, ASKER)
     assert challenge_host.ask(branch, first, None) == 1
@@ -419,14 +420,16 @@ def kept_when_asked_again(
     assert token_in(capsys.readouterr().out) == token
     session(monkeypatch, CODEX)
     assert challenge_host.task(branch, token) == 0
-    assert f"git diff {first} " in capsys.readouterr().out
+    assert f"{command} {first} " in capsys.readouterr().out
 
 
 def test_asking_again_with_no_base_keeps_a_request_that_was_made_with_a_base(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     first, _ = reviewed_then_one_more_commit(branch)
-    kept_when_asked_again(branch, monkeypatch, capsys, first)
+    kept_when_asked_again(
+        branch, monkeypatch, capsys, first, "git diff --diff-algorithm=myers"
+    )
 
 
 def test_a_base_asks_for_a_review_also_when_one_is_finished(
@@ -550,7 +553,7 @@ def test_an_open_request_is_reported_where_no_branch_point_is_found(
     first = git(branch, "rev-parse", "HEAD~1")
     for module in (challenge, challenge_host):
         monkeypatch.setattr(module, "default_branch_point", Mock(return_value=None))
-    kept_when_asked_again(branch, monkeypatch, capsys, first)
+    kept_when_asked_again(branch, monkeypatch, capsys, first, "git diff")
 
 
 def test_asking_again_keeps_the_running_review_and_says_where_it_stands(

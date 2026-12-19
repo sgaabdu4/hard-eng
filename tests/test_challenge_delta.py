@@ -48,7 +48,7 @@ def diff_line(start: str, end: str) -> str:
 
 
 def delta_line(start: str, end: str) -> str:
-    return f"review the change since the last review: `git diff {start} {end}`"
+    return f"review the change since the last review: `git diff --diff-algorithm=myers {start} {end}`"
 
 
 def test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits(
@@ -70,7 +70,10 @@ def test_a_plain_run_after_a_review_with_findings_reviews_the_whole_branch(
 ) -> None:
     reviewed = first_review(branch, tmp_path, monkeypatch, FINDING)
     prompt = run_after(branch, tmp_path, "later")
-    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
+    assert (
+        f"since the last review: `git diff --diff-algorithm=myers {reviewed} {head(branch)}`"
+        in prompt
+    )
 
 
 def test_a_plain_run_with_no_review_reviews_the_whole_branch(
