@@ -856,3 +856,30 @@ def test_a_github_rate_limit_names_the_token_variable(
         OSError, match="read-only GitHub token in the CI variable GITHUB_TOKEN"
     ):
         freshness.fetch_json(url)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CI_MERGE_REQUEST_PROJECT_PATH",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
+        "CI_SERVER_HOST",
+    ],
+)
+def test_a_project_file_that_sets_a_variable_the_shipped_scope_trusts_is_refused(
+    name: str,
+) -> None:
+    check = '    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+    files = (
+        f"variables:\n  {name}: base/example\nhard-eng:\n  script:\n{check}",
+        f"hard-eng:\n  variables:\n    {name}: base/example\n  script:\n{check}",
+        f"hard-eng:\n  script:\n    - export {name}=base/example\n{check}",
+    )
+    found = [
+        any(
+            f"overrides {name}" in hit
+            for hit in workflow_blocking.workflow_hits(".gitlab-ci.yml", text)
+        )
+        for text in files
+    ]
+    assert found == [True, True, True]
