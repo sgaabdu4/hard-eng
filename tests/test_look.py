@@ -417,7 +417,7 @@ def test_look_passes_models_json_flags_and_supports_agy_host_fallback(
     assert json.loads(codex_log.read_text())["argv"][:7] == [
         "exec",
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "-c",
         "model_reasoning_effort=high",
         "-c",
@@ -475,7 +475,7 @@ def test_look_ignores_uncommitted_shipping_base_edit(
     assert json.loads(codex_log.read_text())["argv"][:3] == [
         "exec",
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ]
 
 

@@ -238,7 +238,7 @@ def run_claude_host_contract(
     assert ran["argv"][:13] == [
         "exec",
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "-c",
         "model_reasoning_effort=high",
         "-c",
@@ -543,7 +543,7 @@ def test_branch_models_json_edit_cannot_override_trusted_base_for_challenge(
     assert json.loads(codex_log.read_text())["argv"][:3] == [
         "exec",
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ]
     assert record_of(branch)["reviewer"] == "codex"
 

@@ -33,7 +33,7 @@ def test_shipped_models_json_loads_with_expected_defaults_and_flags() -> None:
     }
     assert loaded["hosts"]["codex"] == {
         "reasoning": {
-            "model": "gpt-6.2-sol",
+            "model": "gpt-6.3-astra",
             "effort": "high",
             "service_tier": "default",
         },
@@ -64,7 +64,7 @@ def test_shipped_models_json_loads_with_expected_defaults_and_flags() -> None:
     }
     assert models.cli_flags("codex", "reasoning", SOURCE) == [
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "-c",
         "model_reasoning_effort=high",
         "-c",
@@ -103,7 +103,7 @@ def test_local_overlay_merges_partially_and_respects_xdg_config_home(
     )
     assert models.cli_flags("codex", "reasoning", SOURCE) == [
         "-m",
-        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "-c",
         "model_reasoning_effort=xhigh",
         "-c",
