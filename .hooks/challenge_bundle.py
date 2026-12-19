@@ -351,8 +351,8 @@ def closing_prompt(
 def closing_scope(
     root: Path, reviews: list[tuple[str, str, str]], revision: str, cover: str | None
 ) -> tuple[list[str], list[MergePatch] | None, list[str] | None]:
-    """The places that count in a later round, with the join patches and, after the base moved, the hunt set to list; none for an open round. A join's closing round counts only the last review's points, when every code file changed since it is one it cited (#1093). A delta round counts the points and each place that `new_lines` gives; a diff Git cannot give, or a name no finding can cite, needs an open round."""
-    if not reviews:
+    """The places that count in a later round, with the join patches and, after the base moved, the hunt set to list; none for an open round. A last review with a `must fix` that names no place gives an open round. A join's closing round counts only the last review's points, when every code file changed since it is one it cited (#1093). A delta round counts the points and each place that `new_lines` gives; a diff Git cannot give, or a name no finding can cite, needs an open round."""
+    if not reviews or unplaced_must_fix(reviews[0][2]):
         return [], None, None
     points = closing_points(reviews)
     last = reviews[0][0]
