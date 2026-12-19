@@ -183,15 +183,21 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
 
 
 @pytest.mark.parametrize("helper", [None, "fixture-only"])
+@pytest.mark.parametrize("endpoint", [None, "https://gateway.invalid"])
 def test_claude_isolates_user_settings_except_sign_in(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, helper: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    helper: str | None,
+    endpoint: str | None,
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
     login = {"apiKeyHelper": helper} if helper else {}
+    route = {"ANTHROPIC_BASE_URL": endpoint} if endpoint else {}
+    env = {"OTHER": "excluded", **route}
     user.write_text(
-        json.dumps({"enabledPlugins": {"extra": True}, "hooks": {}, "env": {}, **login})
+        json.dumps({"enabledPlugins": {"extra": True}, "hooks": {}, "env": env, **login})
     )
     evidence = tmp_path / "evidence"
     evidence.mkdir()
@@ -207,7 +213,12 @@ def test_claude_isolates_user_settings_except_sign_in(
             if not settings.startswith("{"):
                 settings = Path(settings).read_text()
         assert settings == json.dumps(
-            {"enabledPlugins": {"extra": False}, "sandbox": {"enabled": False}, **login}
+            {
+                "enabledPlugins": {"extra": False},
+                "sandbox": {"enabled": False},
+                **login,
+                **({"env": route} if helper and route else {}),
+            }
         )
         return [{"type": "result", "is_error": False, "result": "ok"}]
 
@@ -216,7 +227,8 @@ def test_claude_isolates_user_settings_except_sign_in(
     client = agent_checks.CLIENTS["claude"]
     agent = client.run(tmp_path, evidence, options, "prompt", "approved")
     assert agent.completed
-    assert "fixture-only" not in json.dumps((agent.settings, client.isolation))
+    saved = json.dumps((agent.settings, client.isolation))
+    assert "fixture-only" not in saved and "gateway.invalid" not in saved
     assert all("fixture-only" not in path.read_text() for path in evidence.iterdir())
 
 
@@ -265,7 +277,15 @@ def test_claude_preflight_blocks_a_helper_sent_to_a_different_service(
         assert endpoint not in ready.blocker
 
 
-@pytest.mark.parametrize("contents", [None, "{", '{"apiKeyHelper":"fixture-only"}'])
+@pytest.mark.parametrize(
+    "contents",
+    [
+        None,
+        "{",
+        '{"apiKeyHelper":"fixture-only"}',
+        '{"apiKeyHelper":"fixture-only","env":{"ANTHROPIC_BASE_URL":"https://gateway.invalid"}}',
+    ],
+)
 def test_claude_preflight_checks_isolated_sign_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: str | None
 ) -> None:
@@ -275,6 +295,7 @@ def test_claude_preflight_checks_isolated_sign_in(
         user.parent.mkdir()
         user.write_text(contents)
     monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://shell.invalid")
 
     def output(command: list[str]) -> subprocess.CompletedProcess[str]:
         if "--version" in command:
@@ -285,7 +306,10 @@ def test_claude_preflight_checks_isolated_sign_in(
             settings = command[command.index("--settings") + 1]
             if not settings.startswith("{"):
                 settings = Path(settings).read_text()
-            signed_in = json.loads(settings).get("apiKeyHelper") == "fixture-only"
+            isolated = json.loads(settings)
+            signed_in = isolated.get("apiKeyHelper") == "fixture-only"
+            if contents and "ANTHROPIC_BASE_URL" in contents:
+                assert isolated["env"] == json.loads(contents)["env"]
         return subprocess.CompletedProcess(
             command, int(not signed_in), json.dumps({"loggedIn": signed_in})
         )
