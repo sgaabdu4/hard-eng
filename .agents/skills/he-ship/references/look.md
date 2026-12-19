@@ -14,3 +14,10 @@ An item is old when all of these hold:
 This also holds for a measured item whose verdict code wrote (`— code:`), and for a measured Fail of an earlier read. Browser findings follow the rule in checks.md.
 
 Every other measured item counts in every read. You may change the image or either design file. Then fix each item that now counts.
+
+# Look after a design change
+
+- Applies when `DESIGN.md` or `UI-LIBRARY.md` changed since the newest read of a picture on the branch, and the picture's own inputs equal that read: bytes, rings, every measured value (not only the printed ones), capture notes, judged rule lines, and the plan's Decision and scope lines for its screen. It is the same picture, the run holds its bytes once, and the design of that read was committed at its head.
+- Added or changed lines → design-delta read. The reviewer gets those lines, not the whole `DESIGN.md`; a run that also gives another picture a full read keeps the whole text. Earlier points, measured items and items under a measured rule on a screen with no measure record count as in a closing read. A new `[judgement]` item counts only when its part or the opening words of its line quote, in double quotes and 8 characters or more, text whose place in the current design documents overlaps an added or changed line. Any other new item is listed `not counted` (`new in a design-delta read and quotes no added or changed design line`).
+- Lines removed only → a clean counted read holds the picture back with no new read; a read with a counted Fail gets a closing read.
+- `look --all`, a changed own input, no read on the branch, or a read whose record lacks the measured fingerprint → the full read.
