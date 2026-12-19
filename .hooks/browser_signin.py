@@ -154,7 +154,10 @@ for (const [name, stores] of wanted) {
 return JSON.stringify(kept);
 })(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
-  .some((input) => input.checkVisibility())"""
+  .some((input) => input.checkVisibility() && (AT_LOGIN ||
+    (input.autocomplete !== "new-password" && input.form?.querySelector(
+      'input[autocomplete="username"],input[type="email"],input[type="text"],input:not([type])'
+    ))))"""
 
 
 def environment_value(name: str, env_file: Path | None) -> str:
@@ -174,7 +177,7 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
     login = login_place(login_url)
     deadline = time.monotonic() + 6
     try:
-        while time.monotonic() < deadline:
+        while True:
             status, _, landed, _ = settled_after_moves(step)
             parts = urlsplit(landed)
             if status >= 400:
@@ -184,10 +187,16 @@ def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> s
                 break
             if parts.scheme not in ("http", "https") or not parts.hostname:
                 break
-            if login_place(landed) != login or not json.loads(step("eval", LOGIN_FORM)):
-                return parts._replace(
-                    netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
-                ).geturl()
+            at_login = login_place(landed) == login
+            expired = time.monotonic() >= deadline
+            if not at_login or expired:
+                form = LOGIN_FORM.replace("AT_LOGIN", json.dumps(at_login))
+                if not json.loads(step("eval", form)):
+                    return parts._replace(
+                        netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
+                    ).geturl()
+                if expired:
+                    break
             step("wait", "200")
     except (ValueError, TypeError):
         raise ValueError(incomplete) from None
@@ -371,7 +380,7 @@ def verify_page_state(
         else:
             if candidate:
                 skipped = add_copy(state, candidate)
-            if not verified and not skipped:
+            if not verified:
                 print(
                     "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
                     file=sys.stderr,
