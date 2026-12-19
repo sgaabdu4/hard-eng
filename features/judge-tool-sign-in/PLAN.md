@@ -46,7 +46,7 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 - [x] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
 - [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
-- [ ] Logic: Running the judge tool from the repository root without PYTHONPATH prints help and exits successfully → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`.
+- [x] Logic: Running the judge tool from the repository root without PYTHONPATH prints help and exits successfully → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`.
 
 ## Baseline + execution
 
@@ -66,6 +66,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
+The standalone help command failed to import `challenge` before the entry point set up the hook path. With PYTHONPATH absent, the same subprocess printed help and exited successfully after the fix.
 Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review round made no live model call.
 E2E: N/A — no application journey. Run the command-line case by hand.
 Real service: Required — Claude: the manual `readme-look-carry` run with `--judge` completed the agent turn. The Codex judge could not sign in.
