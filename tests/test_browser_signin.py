@@ -8,6 +8,7 @@ import pytest
 from png_reader import decode
 from test_browser import LOGIN, Site, is_red, page, plain_step, session
 from test_browser_capture_pages import capture, kept, signed_out_state
+from test_browser_engine import namespace_folder
 
 TOKEN = "fixture-one"
 OTHER = "fixture-other-origin"
@@ -598,6 +599,16 @@ def test_indexeddb_click_capture_restores_each_width(
     assert opened == [True, True, True]
 
 
+def check_live_files(browser: ModuleType, role: Path) -> None:
+    folder = role.parent.parent
+    namespace = namespace_folder(browser, browser.ensure_tool(), folder)
+    assert any(path.is_file() for path in namespace.rglob("*"))
+    for directory in (folder, namespace):
+        for path in directory.rglob("*"):
+            if path != role and path.is_file():
+                assert TOKEN.encode() not in path.read_bytes(), path.name
+
+
 def test_indexeddb_measure_restores_on_the_first_step(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
@@ -627,6 +638,7 @@ def test_indexeddb_measure_restores_on_the_first_step(
             )
             images = kept(tmp_path, capture_name)
             check_images(images, count=1)
+            check_live_files(browser, role)
             record = json.loads(images[0].with_suffix(".json").read_text())
             assert not record.get("navigation_steps")
             records.append(record)
@@ -916,6 +928,7 @@ def test_indexeddb_failures_keep_saved_values_private(
         if (stage == "state-load" and arguments[:3] == ("--json", "state", "load")) or (
             text and marker.get(stage, "") and marker[stage] in text
         ):
+            check_live_files(browser, role)
             return subprocess.CompletedProcess(list(arguments), 1, TOKEN, TOKEN)
         return real(tool, folder, name, *arguments, text=text)
 
@@ -927,20 +940,12 @@ def test_indexeddb_failures_keep_saved_values_private(
 
         tool, name = browser.ensure_tool(), session()
         step, _, _ = tool_steps(tool, tmp_path, name)
+        options = ["--session", name, "--state", str(role)]
         with pytest.raises(ValueError, match="IndexedDB") as error:
             prepare_plain_state(
                 step,
                 role.parent.parent,
-                [
-                    "--session",
-                    name,
-                    "--state",
-                    str(role),
-                    "set",
-                    "viewport",
-                    "390",
-                    "900",
-                ],
+                [*options, "set", "viewport", "390", "900"],
                 False,
             )
         assert TOKEN not in str(error.value)
