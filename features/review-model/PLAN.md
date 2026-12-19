@@ -1,6 +1,6 @@
 # Review model: Codex reasoning moves to gpt-6.3-astra
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -28,9 +28,9 @@ Decision: tests that read the shipped file name the new model; tests that write 
 
 ## Acceptance + steps
 
-- [ ] Logic: the shipped Codex reasoning role names `gpt-6.3-astra` with effort `high` and tier `default`, and the Codex implementation role stays `gpt-6.2-sol` → `tests/test_models.py::test_shipped_models_json_loads_with_expected_defaults_and_flags` passes with the new model.
-- [ ] Logic: the adversarial review on a Claude host and the trusted-base review run `codex exec -m gpt-6.3-astra` → `tests/test_challenge.py::test_claude_host_runs_codex_read_only_without_user_plugins_and_closed_stdin` and `tests/test_challenge.py::test_branch_models_json_edit_cannot_override_trusted_base_for_challenge` pass.
-- [ ] Logic: the design review on a fallback host runs `codex exec -m gpt-6.3-astra` → `tests/test_look.py::test_look_passes_models_json_flags_and_supports_agy_host_fallback` passes.
+- [x] Logic: the shipped Codex reasoning role names `gpt-6.3-astra` with effort `high` and tier `default`, and the Codex implementation role stays `gpt-6.2-sol` → `tests/test_models.py::test_shipped_models_json_loads_with_expected_defaults_and_flags` passes with the new model.
+- [x] Logic: the adversarial review on a Claude host and the trusted-base review run `codex exec -m gpt-6.3-astra` → `tests/test_challenge.py::test_claude_host_runs_codex_read_only_without_user_plugins_and_closed_stdin` and `tests/test_challenge.py::test_branch_models_json_edit_cannot_override_trusted_base_for_challenge` pass.
+- [x] Logic: the design review on a fallback host runs `codex exec -m gpt-6.3-astra` → `tests/test_look.py::test_look_passes_models_json_flags_and_supports_agy_host_fallback` passes.
 
 ## Baseline + execution
 
@@ -48,12 +48,12 @@ N/A — no screen; the change is one config value.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — focused tests and the static gates run before Complete.
+Result: Passed
+Evidence: Linux, Python 3.14. Red first: with the tests moved and the config not, `tests/test_models.py`, `tests/test_challenge.py` and `tests/test_look.py` gave 7 failed and 124 passed; the 7 are the tests that read the shipped file. After the config change the same three files and `tests/test_skill_links.py` gave 148 passed. `check --base origin/develop --shard rest` passed its 22 gates; only the plan stage line failed, because the plan was Ready. Hook timing: not run, because no hook code changes; one value in a file that the hooks already read. Not checked: a real review round by the new model, which can run only after the merge, because the review reads its model from the base branch.
 E2E: N/A — no user journey; the three tests above run the real hook code with a stand-in Codex program.
 Real service: N/A — no outside service is called by the tests; the coordinator's one real CLI call is recorded in Baseline.
 AI calls: N/A — no AI call is added; the change names the model of an existing review call.
-Retro: Pending
+Retro: (1) The request named the adversarial review, and one key also feeds the design review on Codex and Codex reasoning subagents → None — one key for the review role is by design; the plan and the pull request state the reach. (2) Seven tests hold the shipped model name as typed text → None — they are the proof that the shipped value reaches the reviewer command, so a typed value is the point of each test.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
