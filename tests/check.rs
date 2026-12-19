@@ -1269,13 +1269,30 @@ fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<d
     Ok(())
 }
 
+const WRONG_TYPE: &str = "\nexport const touched: number = \"wrong\";\n";
+
 #[test]
 fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_does_not_start()
 -> Result<(), Box<dyn Error>> {
+    let control = ready("check-all-settings-control")?;
+    control.append("packages/consumer/src/summary.ts", WRONG_TYPE)?;
+    let out = control.run("check")?;
+    assert!(
+        text(&out.stderr).contains("packages/consumer/src/summary.ts:"),
+        "the compiler must report the planted type error when the settings are right: {}",
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("TS2322"),
+        "{}",
+        text(&out.stderr)
+    );
+
     let repo = ready("check-all-settings")?;
+    repo.append("packages/consumer/src/summary.ts", WRONG_TYPE)?;
     repo.append(
         "packages/shared/src/money.ts",
-        "\nexport const touched: number = \"wrong\";\n",
+        "\nexport const touched = 1;\n",
     )?;
     for (package, flags) in [
         ("app-one", "\"noImplicitAny\": false"),
@@ -1305,6 +1322,7 @@ fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_do
         assert!(errors.contains(wanted), "{wanted}: {errors}");
     }
     assert!(!errors.contains("TS2322"), "{errors}");
+    assert!(!errors.contains("packages/consumer"), "{errors}");
     Ok(())
 }
 
