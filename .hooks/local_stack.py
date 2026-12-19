@@ -400,7 +400,7 @@ def _github_recording(name: str, text: str, folder: str) -> list[str]:
     data, jobs = workflow_parts(text)
     if not jobs:
         return [
-            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a workflow, so it cannot tell whether the job keeps a recording when it fails"
+            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a workflow, so it cannot tell whether the job keeps a recording when it fails; correct the YAML and the job mapping, then run the check again"
         ]
     hits: list[str] = []
     for job_name, job in jobs.items():
@@ -455,7 +455,7 @@ def _gitlab_recording(name: str, text: str, folder: str) -> list[str]:
     pipeline = gitlab_pipeline(text)
     if pipeline is None:
         return [
-            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a pipeline, so it cannot tell whether the job keeps a recording when it fails"
+            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a pipeline, so it cannot tell whether the job keeps a recording when it fails; correct the YAML and the job mapping, then run the check again"
         ]
     data, jobs = pipeline
     default = gitlab_default(data)
