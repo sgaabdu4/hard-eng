@@ -1322,28 +1322,78 @@ fn a_preload_that_is_not_a_string_names_each_value_as_written_and_its_place()
     Ok(())
 }
 
-#[test]
-fn an_inline_test_table_that_bun_does_not_load_is_read_like_a_test_section_and_so_narrows()
--> Result<(), Box<dyn Error>> {
-    let mut repo = repo("setup-preload-inline", false)?;
-    let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
-    commit_base(
-        &mut repo,
-        &[
-            (
-                "bunfig.toml",
-                &format!("test = {{ preload = [\"./packages/shared/setup.ts\"] }}\n{bunfig}"),
-            ),
-            ("packages/shared/setup.ts", "export {};\n"),
-        ],
+fn bun_loads_the_preload(name: &str, bunfig: &str) -> Result<bool, Box<dyn Error>> {
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let dir = scratch::scratch(name)?;
+    let marker = dir.join("ran");
+    fs::write(dir.join("bunfig.toml"), bunfig)?;
+    fs::write(
+        dir.join("setup.ts"),
+        format!(
+            "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({marker:?}, \"ran\");\n"
+        ),
     )?;
     repo.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
     )?;
-    assert_eq!(reached(&repo)?, set(&["app-one"]));
-    repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
-    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    let out = std::process::Command::new(bun)
+        .arg("test")
+        .current_dir(&dir)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(marker.exists())
+}
+
+#[test]
+fn pinned_bun_loads_an_inline_test_table_before_every_section_header_and_not_after_install_and_the_pick_follows()
+-> Result<(), Box<dyn Error>> {
+    let install = "[install]\nminimumReleaseAge = 259200\n";
+    let inline = |path: &str| format!("test = {{ preload = [\"{path}\"] }}\n");
+    let rows = [("before", true, false), ("after-install", false, true)];
+    for (placement, loaded, widens_unrelated) in rows {
+        let order = |path: &str| {
+            if placement == "before" {
+                format!("{}{install}", inline(path))
+            } else {
+                format!("{install}{}", inline(path))
+            }
+        };
+        assert_eq!(
+            bun_loads_the_preload(&format!("bun-inline-{placement}"), &order("./setup.ts"))?,
+            loaded,
+            "pinned Bun, inline table {placement}"
+        );
+        let mut repo = repo(&format!("setup-preload-inline-{placement}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        let installed = bunfig.replace(install, &order("./packages/shared/setup.ts"));
+        assert_ne!(installed, bunfig, "the fixture bunfig changed");
+        commit_base(
+            &mut repo,
+            &[
+                ("bunfig.toml", &installed),
+                ("packages/shared/setup.ts", "export {};\n"),
+            ],
+        )?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        let unrelated = if widens_unrelated {
+            set(&["app-one", "app-two"])
+        } else {
+            set(&["app-one"])
+        };
+        assert_eq!(reached(&repo)?, unrelated, "{placement}");
+        repo.append("packages/shared/setup.ts", "export const mocked = 1;\n")?;
+        assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]), "{placement}");
+    }
     Ok(())
 }
 
