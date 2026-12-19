@@ -75,6 +75,8 @@ COUNTS = (
     "calls",
     "imports",
     FILE_OPENS,
+    "sampler reads",
+    "sampler scans",
     "process starts",
     "git starts",
     "regex compiles",
@@ -85,8 +87,13 @@ COUNTER = """import sys
 
 _names = set()
 _opened = []
-_state = {"calls": 0, "opens": 0, "starts": 0, "git": 0, "regex": 0, "gates": 0}
+_state = {
+    "calls": 0, "opens": 0, "sampler_reads": 0, "sampler_scans": 0,
+    "starts": 0, "git": 0, "regex": 0, "gates": 0,
+}
 _live = [True]
+_sampler_name = "resident_by_session"
+_sampler_file = "/gate_memory.py"
 
 
 def _chain():
@@ -111,12 +118,32 @@ def _program(event, args):
     return args[0]
 
 
+def _sampler_read(path):
+    if isinstance(path, bytes):
+        path = bytes.decode(path, "utf-8", "surrogateescape")
+    if not isinstance(path, str) or not path.endswith("/stat"):
+        return False
+    _, slash, pid = path[:-5].rpartition("/")
+    if not slash or not pid.isascii() or not pid.isdecimal():
+        return False
+    frame = sys._getframe().f_back.f_back
+    while frame is not None:
+        code = frame.f_code
+        if code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            return True
+        frame = frame.f_back
+    return False
+
+
 def _audit(event, args):
     if not _live[0]:
         return
     if event == "import":
         _names.add(args[0])
     elif event == "open":
+        if args and _sampler_read(args[0]):
+            _state["sampler_reads"] += 1
+            return
         _state["opens"] += 1
         if args and isinstance(args[0], (str, bytes)):
             _opened.append(args[0])
@@ -144,8 +171,11 @@ def _profile(frame, event, argument):
     _state["calls"] += 1
     if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
         _state["regex"] += 1
-    elif event == "call" and code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
-        _state["gates"] += 1
+    elif event == "call":
+        if code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
+            _state["gates"] += 1
+        elif code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            _state["sampler_scans"] += 1
 
 
 def _reset():
@@ -160,8 +190,9 @@ def _flush(last=True):
     _live[0] = False
     posix = sys.modules["posix"]
     path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
-    line = "%d %d %d %d %d %d %d\\n" % (
-        _state["calls"], len(_names), _state["opens"], _state["starts"], _state["git"], _state["regex"], _state["gates"],
+    line = "%d %d %d %d %d %d %d %d %d\\n" % (
+        _state["calls"], len(_names), _state["opens"], _state["sampler_reads"], _state["sampler_scans"],
+        _state["starts"], _state["git"], _state["regex"], _state["gates"],
     )
     with open(path, "a") as out:
         out.write(line)
