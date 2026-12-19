@@ -11,7 +11,7 @@ Journeys: N/A — `look` is a command-line review step; no screen or message flo
 
 ## Sources + coverage
 
-Sources: issue #1495, the coordinator's rulings for rounds 2 to 6, the second reader's reports for rounds 1 to 6 and both independent reviews of 19 Dec 2026. The second review and the wider sweep led to the coordinator's final rule below.
+Sources: issue #1495, the coordinator's rulings for rounds 2 to 6 of 19 Dec 2026 and the second reader's reports for rounds 1 to 6, read in full. Both independent reviews and the coordinator's rulings on them were read in full. The second review and the wider sweep led to the final rule below.
 Reviewer: The earlier rule joined names across reads and hid older captures. This could lose a recheck or revive a closed Fail. The second review's example matched develop (#1531). A wider sweep found a different case where the branch selected a different read from either baseline. Both outcomes reproduced through the command. In the cases below, r and s are the dashboard names before and after the rename. W, X, Y and Z stand for distinct image bytes. Each unrelated copy starts with W on /leads.
 Deliverables: None
 
