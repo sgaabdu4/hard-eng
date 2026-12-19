@@ -238,18 +238,15 @@ def base_records(
     branch: tuple[Path, str, str],
 ) -> list[dict[str, object]]:
     from capture_fresh import ancestor, update_chain
-    from ui_position import same_location, state_key
-    from ui_regress import compare_findings
+    from ui_regress import _same_screen, compare_findings
     from update import COMMIT_ID
 
     root, point, head = branch
 
     def matches(record: Mapping[str, object]) -> bool:
         if (
-            (not found.get("image") or record.get("image") != found.get("image"))
-            and same_location(record, found)
-            and state_key(record) == state_key(found)
-        ):
+            not found.get("image") or record.get("image") != found.get("image")
+        ) and _same_screen(record, found):
             return True
         if record.get("sha256") != digest or record.get("dirty") is not False:
             return False
