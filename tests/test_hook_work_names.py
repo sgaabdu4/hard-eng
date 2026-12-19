@@ -216,10 +216,15 @@ def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
     ],
 )
 def test_verdict_judges_sampler_reads_per_scan(
-    base: tuple[int, int], head: tuple[int, int], control: tuple[int, int], expected: str
+    base: tuple[int, int],
+    head: tuple[int, int],
+    control: tuple[int, int],
+    expected: str,
 ) -> None:
     counted: hook_work.Counted = {}
-    for side, (reads, scans) in zip(hook_work.SIDES, (base, head, control), strict=True):
+    for side, (reads, scans) in zip(
+        hook_work.SIDES, (base, head, control), strict=True
+    ):
         counted[side] = [
             {
                 **dict.fromkeys(hook_work.COUNTS, 10),

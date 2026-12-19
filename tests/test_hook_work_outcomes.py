@@ -511,7 +511,14 @@ def test_a_real_refused_push_shows_the_refusal_as_each_side_last_line(
 def test_zero_timed_passes_give_one_line_of_help(tmp_path: Path) -> None:
     source, base, head = hooks_repository(tmp_path)
     words = command_line(
-        source, case_repository(tmp_path), base, head, "--entry", "session", "--runs", "0"
+        source,
+        case_repository(tmp_path),
+        base,
+        head,
+        "--entry",
+        "session",
+        "--runs",
+        "0",
     )
     done = subprocess.run(
         [sys.executable, str(SOURCE / "hook_work.py"), *words],
