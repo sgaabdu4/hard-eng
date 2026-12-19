@@ -13,6 +13,11 @@ from browser_notes import PLACEHOLDER
 COPY_KEY = "hardEngIndexedDB"
 TRANSPORT_BYTES = 1_000_000
 RESTORE_FAILED = "the browser could not restore saved IndexedDB before opening the page"
+GAP = (
+    "Prove the signed-in pages with the project's own browser tests, "
+    "report the signed-in captures as not checked, and report this as a Hard Eng gap "
+    "with the facts in this message."
+)
 REQUEST_JS = """const request = (operation) => new Promise((resolve, reject) => {
   operation.onsuccess = () => resolve(operation.result);
   operation.onerror = () => reject(operation.error);
@@ -140,7 +145,8 @@ def _retry(state: str) -> str:
     role = Path(state).stem
     name = role if ROLE_NAME.fullmatch(role) else "<role>"
     return (
-        f"Run `browser signin {name} --session <new-name>` again, then capture again."
+        f"Run `hard-eng.py browser signin {name} --session <new-name>` again, "
+        f"then retry in a fresh session. If the restore fails again, stop retrying. {GAP}"
     )
 
 
@@ -213,8 +219,8 @@ def restore_indexed_db(
         result = _reply(step, script, problem)
     if result == "already-open":
         raise ValueError(
-            f"{RESTORE_FAILED}: a start script or the page opened a database first. "
-            f"Check the session's start scripts. {recovery}"
+            f"{RESTORE_FAILED}: a start script opened a database first. "
+            "Remove the start script that opens the database and retry in a fresh session."
         )
     if result is not True:
         place = f": IndexedDB {_place(result)}" if isinstance(result, list) else ""
@@ -250,8 +256,9 @@ def prepare_plain_state(
         )
         if reused or replacing or not parsed or parsed[1][:2] != ["set", "viewport"]:
             raise ValueError(
-                "saved IndexedDB needs a fresh session: pass --state on its first "
-                "`set viewport WIDTH HEIGHT` step, then open the page without --state"
+                "Saved IndexedDB needs a fresh session. Start with "
+                "`hard-eng.py browser --session <new-name> --state <path> set viewport <width> 900`, "
+                "then open the page without --state."
             )
         try:
             restore_indexed_db(step, str(path), copy)
