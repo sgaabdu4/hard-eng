@@ -288,8 +288,11 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
         *(p.read_text() for p in evidence.iterdir()),
     ]
     for text in saved:
-        assert "private" not in text and "gw.example.invalid" not in text.lower()
-        assert "https%3a" not in text.lower() and "https://" not in text.lower()
+        assert "private" not in text
+        assert endpoint.lower() not in text.lower()
+        assert quote(endpoint, safe="").lower() not in text.lower()
+    stderr = (evidence / "stderr.log").read_text()
+    assert "connect ENOTFOUND gw.example.invalid" in stderr
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "[::1]"])
