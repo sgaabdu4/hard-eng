@@ -356,9 +356,14 @@ def test_the_rule_text_names_the_old_measured_item_rule() -> None:
         ),
         "A fact missing on either side makes the item count.",
         (
-            "If an item counts only because the base capture lacks facts for its key, "
-            "take one new clean capture at the branch point under the same file name "
-            "(see checks.md), run `look` again after your next commit and fix the item "
+            "If a measured item counts on an untouched image or one with no base "
+            "capture and neither design file changed, take one new clean capture of "
+            "the same route, state and viewport size at the branch point. Use the old "
+            "base capture's file name when one exists, never the head image's name, "
+            "and check that it has the head image's bytes (`sha256` in the two "
+            "`.hard-eng/browser` records; command in "
+            "[checks.md](checks.md#ui-evidence-in-the-pr)). Then commit a change "
+            "that keeps the head capture current, run `look` again and fix the item "
             "if it still counts."
         ),
         "`DESIGN.md` and `UI-LIBRARY.md` have the same content as at the branch point.",
