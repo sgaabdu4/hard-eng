@@ -545,9 +545,18 @@ fn package_projects(
     }
     let mut seen: Vec<String> = Vec::new();
     for raw in references {
-        let inside = covered::project_path(package, &raw)
-            .filter(|joined| joined.starts_with(&format!("{package}/")))
-            .filter(|joined| owns(&context.head_packages, package, joined));
+        if raw.starts_with('/') {
+            refusals.push(refusal(
+                root_file.clone(),
+                format!("the reference {raw} is an absolute path, which is not supported; use a path relative to the settings file"),
+            ));
+            continue;
+        }
+        let inside = covered::project_path(package, &raw).filter(|joined| {
+            joined == package
+                || (joined.starts_with(&format!("{package}/"))
+                    && owns(&context.head_packages, package, joined))
+        });
         let Some(joined) = inside else {
             refusals.push(refusal(
                 root_file.clone(),
@@ -560,6 +569,13 @@ fn package_projects(
         } else {
             joined
         };
+        if target == root_file {
+            refusals.push(refusal(
+                root_file.clone(),
+                format!("the reference {raw} refers to the settings file itself"),
+            ));
+            continue;
+        }
         if seen.contains(&target) {
             continue;
         }

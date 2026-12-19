@@ -2001,3 +2001,45 @@ fn a_compiler_stop_with_no_error_code_line_shows_the_first_line_of_its_output()
     );
     refused_only(&repo, "js-types")
 }
+
+#[test]
+fn an_absolute_reference_and_a_reference_to_the_file_itself_are_refused_with_their_own_words()
+-> Result<(), Box<dyn Error>> {
+    let dummy = repo("check-refs-own-words-path", false)?;
+    let absolute = dummy.root.join("packages/app-two/tsconfig.src.json");
+    let absolute = hard_eng::git::path_text(&absolute)?.to_owned();
+    let rows = [
+        (
+            format!(r#"{{ "files": [], "references": [{{ "path": "{absolute}" }}] }}"#),
+            format!(
+                "the reference {absolute} is an absolute path, which is not supported; use a path relative to the settings file"
+            ),
+        ),
+        (
+            r#"{ "files": [], "references": [{ "path": "." }] }"#.to_owned(),
+            "the reference . refers to the settings file itself".to_owned(),
+        ),
+        (
+            r#"{ "files": [], "references": [{ "path": "./tsconfig.json" }] }"#.to_owned(),
+            "the reference ./tsconfig.json refers to the settings file itself".to_owned(),
+        ),
+    ];
+    for (number, (root, wanted)) in rows.iter().enumerate() {
+        let repo = references_repo(
+            &format!("check-refs-own-words-{number}"),
+            root,
+            SRC_PROJECT,
+            TESTS_PROJECT,
+        )?;
+        let errors = types_text(&repo)?;
+        assert!(
+            errors.contains(&format!("packages/app-two/tsconfig.json {wanted}")),
+            "row {number}: {errors}"
+        );
+        assert!(
+            !errors.contains("leaves the package"),
+            "row {number}: {errors}"
+        );
+    }
+    Ok(())
+}
