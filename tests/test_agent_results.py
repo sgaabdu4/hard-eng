@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -215,6 +216,40 @@ def test_claude_isolates_user_settings_except_sign_in(
     assert agent.completed
     assert "fixture-only" not in json.dumps((agent.settings, client.isolation))
     assert all("fixture-only" not in path.read_text() for path in evidence.iterdir())
+
+
+@pytest.mark.parametrize("contents", [None, "{", '{"apiKeyHelper":"fixture-only"}'])
+def test_claude_preflight_checks_isolated_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: str | None
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    if contents:
+        user = tmp_path / ".claude/settings.json"
+        user.parent.mkdir()
+        user.write_text(contents)
+    monkeypatch.setattr(agent_clients.shutil, "which", lambda _: "claude")
+
+    def output(command: list[str]) -> subprocess.CompletedProcess[str]:
+        if "--version" in command:
+            return subprocess.CompletedProcess(command, 0, "1")
+        signed_in = True
+        if "--setting-sources" in command:
+            assert command[command.index("--setting-sources") + 1] == "project,local"
+            settings = command[command.index("--settings") + 1]
+            if not settings.startswith("{"):
+                settings = Path(settings).read_text()
+            signed_in = json.loads(settings).get("apiKeyHelper") == "fixture-only"
+        return subprocess.CompletedProcess(
+            command, int(not signed_in), json.dumps({"loggedIn": signed_in})
+        )
+
+    monkeypatch.setattr(agent_clients, "output", output)
+    ready = agent_clients.claude_preflight()
+    if contents and "apiKeyHelper" in contents:
+        assert ready == Ready("1", None)
+    else:
+        assert ready.blocker and "not logged in" in ready.blocker
+        assert len(ready.blocker.splitlines()) == 1
 
 
 @pytest.mark.parametrize(
