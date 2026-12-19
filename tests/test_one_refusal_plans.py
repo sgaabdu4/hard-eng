@@ -53,8 +53,9 @@ def test_a_passing_check_with_a_spare_incomplete_capture_makes_no_more_calls(
     )
     set_problems = Mock(wraps=ui_proof.set_problems)
     problem_text = Mock(wraps=ui_proof.problem_text)
-    monkeypatch.setattr(ui_proof, "set_problems", set_problems)
-    monkeypatch.setattr(ui_proof, "problem_text", problem_text)
+    for owner in (ui_proof, local_ui_proof):
+        monkeypatch.setattr(owner, "set_problems", set_problems)
+        monkeypatch.setattr(owner, "problem_text", problem_text)
     counts = spies(monkeypatch)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
     assert counts == Counter(SPARE_BASE_CALLS)
