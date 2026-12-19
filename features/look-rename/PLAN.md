@@ -78,7 +78,7 @@ N/A — no screen changes; `look` is a review command.
 
 Result: The focused tests passed. Independent review and the private replay remain open.
 Evidence: 273 focused tests passed, including the review regressions and the 33-picture round.
-Removed test: `tests/test_look_rename.py::test_equal_bytes_with_no_known_route_are_not_the_same_picture` is now the "neither" case of `test_an_earlier_read_without_a_route_stays_open`.
+Removed test: tests/test_look_rename.py :: test_equal_bytes_with_no_known_route_are_not_the_same_picture :: The "neither" case of `test_an_earlier_read_without_a_route_stays_open` proves the same behavior.
 E2E: N/A — no user journey; the look command is proved by its tests.
 Real service: N/A — the change calls no outside service; it changes which earlier read a picture matches.
 AI calls: N/A — no new AI call; the reviewer is a fake program in tests.
