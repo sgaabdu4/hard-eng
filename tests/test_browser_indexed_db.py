@@ -341,3 +341,27 @@ def test_placeholder_refuses_measure_and_screenshot_until_the_real_open(
         assert image.is_file()
     finally:
         plain_step(tmp_path, name, "close")
+
+
+def test_screenshot_without_a_state_note_loads_no_restore_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+    import browser
+    import browser_notes
+
+    modules = {"browser_indexed_db", "ui_load_frames", "ui_requests"}
+    for name in modules:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(browser, "ensure_tool", lambda: "unused")
+    monkeypatch.setattr(browser, "limit_sessions", lambda *args: False)
+
+    def checked(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("checked")
+
+    monkeypatch.setattr(browser_notes, "record_action", checked)
+    with pytest.raises(RuntimeError, match="checked"):
+        browser.plain_steps(
+            tmp_path, ["--session", session(), "screenshot", "shot.png"]
+        )
+    assert modules.isdisjoint(sys.modules)
