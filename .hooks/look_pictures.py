@@ -366,10 +366,8 @@ def _newest_reads(
 def _same_inputs(
     known: "Pictures", file: str, digest: str, item: dict[str, object]
 ) -> bool:
-    """Whether a stored entry shows the same picture as this file (see `same_picture`) with the same measured values; the key holds only their printed text, which leaves out most values, so the entry keeps their fingerprint."""
-    return bool(
-        same_picture(known.entry(item), known.picture(file, digest))
-    ) and item.get("measured") == measured_digest(known.captures, digest)
+    """Whether a stored entry shows the same picture as this file (see `same_picture`); the key holds the rest of its own inputs, its full measured values too."""
+    return bool(same_picture(known.entry(item), known.picture(file, digest)))
 
 
 def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
@@ -387,29 +385,11 @@ def _delta_since(root: Path, owner: str, old: str) -> "Delta | None":
         return None
 
 
-def measured_digest(captures: Captures, digest: str) -> str:
-    """The SHA-256 of the measured values of every capture record of this digest, empty when none has any."""
-    import hashlib
-    import json
-
-    held = sorted(
-        json.dumps(item["measured"], sort_keys=True)
-        for item in captures
-        if item.get("sha256") == digest and isinstance(item.get("measured"), dict)
-    )
-    return hashlib.sha256("\n".join(held).encode()).hexdigest() if held else ""
-
-
-def stamped(
-    record: dict[str, object], keys: list[str], design: str, root: Path | None
-) -> None:
-    """Give each entry of the record that a run writes the key of this run, and each entry that it did not carry the fingerprint of its measured values (see `_same_inputs`); a record that names a design digest names the one of this run. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
-    captures = capture_records(root)
+def stamped(record: dict[str, object], keys: list[str], design: str) -> None:
+    """Give each entry of the record that a run writes the key of this run; a record that names a design digest names the one of this run. A picture held back after a design change that only removed lines so keeps its earlier read under the key of this run."""
     entries = cast(list[dict[str, object]], record["images"])
     for entry, key in zip(entries, keys, strict=True):
         entry["inputs"] = key
-        if "carried_from" not in entry:
-            entry["measured"] = measured_digest(captures, str(entry["sha256"]))
     if design and "design_doc" in record:
         record["design_doc"] = design
     elif not design:
