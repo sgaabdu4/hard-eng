@@ -503,6 +503,57 @@ def test_invalid_claude_routing_blocks_sign_in(
 
 
 @pytest.mark.parametrize(
+    ("address", "blocked"),
+    [
+        pytest.param(None, False, id="absent"),
+        pytest.param("", True, id="empty"),
+        pytest.param("https://gateway.invalid:bad", True, id="bad-port"),
+        pytest.param("http://[::1", True, id="bad-ipv6"),
+        pytest.param("ftp://gateway.invalid", True, id="wrong-scheme"),
+        pytest.param("https:///v1", True, id="missing-host"),
+    ],
+)
+def test_claude_address_forms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None, blocked: bool
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    env = {"ANTHROPIC_BASE_URL": address} if address is not None else {}
+    user.write_text(json.dumps({"apiKeyHelper": "fixture-only", "env": env}))
+    cli = tmp_path / "claude"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "if '--version' in sys.argv: sys.exit(0)\n"
+        "flags = sys.argv[sys.argv.index('--settings') + 1]\n"
+        "settings = json.loads(Path(flags).read_text())\n"
+        "status = 'status' in sys.argv\n"
+        "if settings.get('apiKeyHelper') == 'fixture-only':\n"
+        "    (Path.home() / ('status' if status else 'run')).touch()\n"
+        """if status: print('{"loggedIn":true}')\n"""
+        """else: print('{"type":"result","is_error":false,"result":"ok"}')\n"""
+    )
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    ready = agent_clients.claude_preflight()
+    options = Namespace(model="claude-opus-5-5", effort="high", timeout=60)
+    run = agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
+    carried = [(tmp_path / phase).exists() for phase in ("status", "run")]
+    if blocked:
+        assert carried == [False, False]
+        assert ready.blocker == "claude is not signed in: invalid ANTHROPIC_BASE_URL"
+        assert not run.completed and run.problems == [ready.blocker]
+        return
+    assert carried == [True, True]
+    assert ready.blocker is None and run.completed
+
+
+@pytest.mark.parametrize(
     ("kind", "age", "blocked"),
     [("quota", 60.0, True), ("quota", 3600.0, False), ("timeout", 60.0, False)],
 )
