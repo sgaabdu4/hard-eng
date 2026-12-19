@@ -58,7 +58,12 @@ for (const [name, stores] of wanted) {
     const found = stores.filter((store) => db.objectStoreNames.contains(store));
     if (!found.length) continue;
     const transaction = db.transaction(found);
-    const counts = await Promise.all(found.map((store) => request(transaction.objectStore(store).count())));
+    const counts = await Promise.all(found.map(async (store) => {
+      try { return await request(transaction.objectStore(store).count()); }
+      catch { return null; }
+    }));
+    const failed = counts.indexOf(null);
+    if (failed !== -1) return JSON.stringify({ error: [name, found[failed]] });
     found.forEach((store, i) => { if (counts[i]) kept.push([name, store]); });
   } catch {
     return JSON.stringify({ error: [name] });

@@ -22,7 +22,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/browser.py` handles the CLI, `.hooks/ui_load_frames.py` and `.hooks/browser_states.py` open captures, and `.hooks/ui_regress.py` checks position proof. Move sign-in to `.hooks/browser_signin.py` to stay under the file limit. Put IndexedDB transfer and restore in `.hooks/browser_indexed_db.py`.
+Owners: `.hooks/browser.py` handles the CLI, `.hooks/ui_load_frames.py` and `.hooks/browser_states.py` open captures, and `.hooks/ui_regress.py` checks position proof. Sign-in and the IndexedDB dump belong to `.hooks/browser_signin.py`. Restore and store checks belong to `.hooks/browser_indexed_db.py`.
 Same cause: Issue 1514 reproduced on a fixture. Browser state supports cookies and web storage. The existing start script can race the app and changes the proof when its bytes change. Checked state loading in capture frames, held and loaded views, stepped views, and plain opens used by measure.
 Single source: One restore path for both capture and plain opens, and one comparison for the role's login URL. The replay record stays owned by `keep_replay`.
 
@@ -54,11 +54,12 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 - [ ] An unsupported database does not block a working cookie sign-in. The command says what it skipped and saves no partial copy → `tests/test_browser_signin.py::test_cookie_signin_passes_with_an_unsupported_database`.
 - [ ] A sessionStorage sign-in keeps three signed-in images when capture uses a wait step → `tests/test_browser_signin.py::test_session_storage_signin_keeps_signed_in_screenshots_with_wait_steps`.
 - [ ] A failed restore keeps no image. Failure means the copy was not in place before app code ran, or a store that the app kept at sign-in is now missing or empty → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
+- [ ] A failed restore or store count in the sign-in check names the database and store and gives the sign-in guidance → `tests/test_browser_indexed_db.py::test_signin_reports_a_gap_when_its_own_check_fails`.
 - [ ] A fresh sign-in recovers a capture refused after the app upgraded its database → `tests/test_browser_signin.py::test_signin_refresh_recovers_from_an_app_database_upgrade`.
 - [ ] The pinned tool carries a quote-heavy copy near the encoded eval size limit. Over-limit data names the database and size → `tests/test_browser_signin.py::test_indexeddb_transport_bound`.
 - [ ] The copy restores the version, key paths, auto-increment setting and indexes. An index read works and an app opening an older version observes the saved version → `tests/test_browser_signin.py::test_indexeddb_preserves_schema`.
 - [ ] Values and keys accept strings, finite numbers, booleans, null, arrays and plain objects where IndexedDB permits them. A Blob, Date, typed array and a key containing a Date refuse by database and store names → `tests/test_browser_signin.py::test_signin_refuses_unsupported_indexeddb`.
-- [ ] Dump and restore failures disclose no stored values in either stream, record files or other browser outputs. The transfer never becomes an init script → `tests/test_browser_signin.py::test_indexeddb_failures_keep_saved_values_private`.
+- [ ] Dump and restore failures keep the fixture token out of both streams, browser outputs and live session files outside the state file → `tests/test_browser_signin.py::test_indexeddb_failures_keep_saved_values_private`.
 - [ ] The hand-steps position refusal points to signin for reusable sign-in state → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
 - [ ] The guide lists the stores that signin keeps → N/A — inspect the sentence and check the skill package with skill links and Biome.
 
