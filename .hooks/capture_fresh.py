@@ -382,6 +382,7 @@ def update_chain(root: Path, base: str, head: str) -> Chain:
     return keep("records", ("update_chain", str(root), base, head), read)
 
 
+NO_BASE_REVISION = "The base records no Hard Eng revision, so no update route exists."
 FIRST_COMMIT = "Make the Hard Eng update the first commit of the branch, alone, then take the base capture at that commit"
 
 
@@ -421,7 +422,7 @@ def update_path_problem(root: Path, base: str, commit: str) -> str:
 
     if not (revisions := recorded_revisions(root, base, commit)):
         if git_stdout(root, "ls-tree", base, "--", SOURCE_FILE) == "":
-            return f"The base has no Hard Eng installation, so there is no update route. Take the capture at the base with `git switch --detach {base[:12]}`, then switch back with `git switch -`"
+            return NO_BASE_REVISION
         return f"The installed revisions are missing or invalid. Check the recorded revisions in {SOURCE_FILE} at the base and the update commit, then run the check again"
     try:
         installed, source, old = keep(
@@ -585,6 +586,8 @@ def _blocked_update(root: Path, base: str, chain: Chain, tool: str) -> str:
             if blocked := local_block(chain, commit):
                 return f"{file} changes in commit {commit[:12]}. {uninstalled(blocked)}"
             if problem := update_path_problem(root, base, commit):
+                if problem == NO_BASE_REVISION:
+                    return problem
                 return f"{file} changes in commit {commit[:12]}. {problem}"
             return f"The change to {file} in commit {commit[:12]} has no matching capture tool on a straight line from the base. {FIRST_COMMIT}"
     return f"The base is not on the first-parent line of the changes to {tool}. {FIRST_COMMIT}"

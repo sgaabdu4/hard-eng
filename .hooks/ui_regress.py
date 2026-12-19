@@ -618,8 +618,12 @@ def _without_base(
         return advice
     if upgrade := _digest_upgrade(root, base, tip, record, items):
         return f"{upgrade}{DIGEST_TAIL}"
+    from capture_fresh import NO_BASE_REVISION, update_commit
+
+    _, stuck = update_commit(root, base, tip)
+    prefix = f"{stuck} " if stuck == NO_BASE_REVISION else ""
     steps = _base_steps(base, stem, record, positional=positional)
-    return f"{FIX_SCREEN}. When the base has the same findings, take its capture so they count as old: {steps}"
+    return f"{prefix}{FIX_SCREEN}. When the base has the same findings, take its capture so they count as old: {steps}"
 
 
 def base_capture_recovery(
@@ -633,10 +637,10 @@ def base_capture_recovery(
     before: bool = False,
     taken: object = None,
 ) -> str:
-    from capture_fresh import update_commit
+    from capture_fresh import NO_BASE_REVISION, update_commit
 
     update, stuck = update_commit(root, base, tip)
-    if update == taken or not (update or stuck):
+    if stuck == NO_BASE_REVISION or update == taken or not (update or stuck):
         return ""
     steps = _base_steps(
         base,
