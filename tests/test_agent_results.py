@@ -27,10 +27,13 @@ LONG = [f"Rule {n}: " + "a reader must see this whole rule line " * 3 for n in r
 SKILL = ".agents/skills/he/SKILL.md"
 
 
-@pytest.fixture(autouse=True)
-def isolated_claude_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def isolated_claude_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    return user
 
 
 def test_agent_checks_help_without_pythonpath(tmp_path: Path) -> None:
@@ -207,10 +210,8 @@ def test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file(
 def test_claude_settings_follow_selected_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    default = tmp_path / ".claude"
-    default.mkdir()
-    (default / "settings.json").write_text('{"apiKeyHelper":"other-fixture"}')
+    user = isolated_claude_settings(tmp_path, monkeypatch)
+    user.write_text('{"apiKeyHelper":"other-fixture"}')
     profile = tmp_path / "selected"
     profile.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
@@ -231,9 +232,7 @@ def test_claude_isolates_user_settings_except_sign_in(
     helper: str | None,
     endpoint: str | None,
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     login = {"apiKeyHelper": helper} if helper else {}
     route = {"ANTHROPIC_BASE_URL": endpoint} if endpoint else {}
     env = {"OTHER": "excluded", **route}
@@ -280,9 +279,7 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
     ascii_only: bool,
     with_helper: bool,
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     helper = 'café "private"' if with_helper else ""
     endpoint = "https://gw.example.invalid"
     login = {"apiKeyHelper": helper} if with_helper else {}
@@ -326,9 +323,7 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
 def test_claude_preserves_other_loopback_ports_in_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, port: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     endpoint = f"http://{host}{port}"
     user.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": endpoint}}))
     encoded = quote(endpoint, safe="")
@@ -351,9 +346,7 @@ def test_claude_preserves_other_loopback_ports_in_evidence(
 def test_claude_private_settings_lifetime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     user.write_text('{"apiKeyHelper":"fixture-only"}')
     cli = tmp_path / "claude"
     cli.write_text(
@@ -382,9 +375,7 @@ def test_claude_private_settings_lifetime(
 def test_claude_timeout_keeps_redacted_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     user.write_text('{"apiKeyHelper":"fixture-only"}')
     cli = tmp_path / "claude"
     cli.write_text(
@@ -409,9 +400,7 @@ def test_claude_timeout_keeps_redacted_evidence(
 def test_claude_status_timeout_removes_private_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     user.write_text('{"apiKeyHelper":"fixture-only"}')
     monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
     private: list[Path] = []
@@ -430,10 +419,8 @@ def test_claude_status_timeout_removes_private_settings(
 def test_stopping_agent_checks_removes_private_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
     user.write_text('{"apiKeyHelper":"fixture-only"}')
     cli = tmp_path / "claude"
     cli.write_text(
@@ -507,10 +494,8 @@ raise SystemExit(checks.main())
 def test_claude_preflight_checks_isolated_sign_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: str | None
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     if contents:
-        user = tmp_path / ".claude/settings.json"
-        user.parent.mkdir()
         user.write_text(contents)
     monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://shell.invalid")
@@ -552,9 +537,7 @@ def test_claude_preflight_checks_isolated_sign_in(
 def test_invalid_claude_routing_blocks_sign_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: object, cause: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     user.write_text(json.dumps({"apiKeyHelper": "fixture-only", "env": env}))
     log = fake_cli(tmp_path / "bin", "claude", '{"loggedIn":true}')
     monkeypatch.setenv("PATH", str(log.parent))
@@ -585,9 +568,7 @@ def test_invalid_claude_routing_blocks_sign_in(
 def test_claude_address_forms(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None, source: str
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    user = tmp_path / ".claude/settings.json"
-    user.parent.mkdir()
+    user = isolated_claude_settings(tmp_path, monkeypatch)
     if source.startswith("shell"):
         assert address
         monkeypatch.setenv("ANTHROPIC_BASE_URL", address)
