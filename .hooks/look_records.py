@@ -309,6 +309,15 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
     return failing
 
 
+def unambiguous_keys(digests: list[str], keys: list[str]) -> dict[str, str]:
+    """A digest can hold images back only when all of them have the same inputs."""
+    wanted = dict(zip(digests, keys, strict=True))
+    for digest, key in zip(digests, keys, strict=True):
+        if wanted.get(digest) != key:
+            wanted.pop(digest, None)
+    return wanted
+
+
 def covering_record(
     root: Path,
     head: str,
@@ -323,9 +332,10 @@ def covering_record(
         outcome = record.get("outcome")
         kept = cast(list[str], record.get("kept") or [])
         partial = bool(kept)
+        images = cast(list[dict[str, object]], record.get("images", []))
         entries = [
             item
-            for item in cast(list[dict[str, object]], record.get("images", []))
+            for item in images
             if str(item.get("sha256")) not in decided
             and _same(item.get("inputs"), wanted.get(str(item.get("sha256"))))
         ]
@@ -344,6 +354,10 @@ def covering_record(
             and (not partial or item.get("name") in kept)
         }
         decided.update(str(item["sha256"]) for item in entries)
+        for item in images:
+            digest = str(item.get("sha256"))
+            if digest in covered and item.get("inputs") != wanted[digest]:
+                covered.discard(digest)
         covered = narrow(record, covered)
         whole = (outcome == "findings" or partial) and covered >= wanted_keys
         if covered and not whole:
