@@ -251,7 +251,7 @@ def test_claude_preflight_checks_isolated_sign_in(
         user = tmp_path / ".claude/settings.json"
         user.parent.mkdir()
         user.write_text(contents)
-    monkeypatch.setattr(agent_clients.shutil, "which", lambda _: "claude")
+    monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
 
     def output(command: list[str]) -> subprocess.CompletedProcess[str]:
         if "--version" in command:

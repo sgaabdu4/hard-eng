@@ -5,7 +5,9 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -63,6 +65,7 @@ def stream(
     evidence: Path,
     timeout: int,
     overrides: dict[str, str] | None = None,
+    redact: str | None = None,
 ) -> list[dict[str, object]] | None:
     """The client's JSON event stream, or None when it exceeded the timeout."""
     try:
@@ -70,7 +73,7 @@ def stream(
             (evidence / "events.jsonl").open("w") as out,
             (evidence / "stderr.log").open("w") as err,
         ):
-            run_in_group(
+            result = run_in_group(
                 command,
                 cwd=root,
                 env={
@@ -82,10 +85,19 @@ def stream(
                     **(overrides or {}),
                 },
                 stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
+                stdout=subprocess.PIPE if redact else out,
+                stderr=subprocess.PIPE if redact else err,
                 timeout=timeout,
             )
+            if redact:
+                for target, text in ((out, result.stdout), (err, result.stderr)):
+                    for value in (
+                        json.dumps(redact)[1:-1],
+                        json.dumps(redact, ensure_ascii=False)[1:-1],
+                        redact,
+                    ):
+                        text = text.replace(value, "[redacted]")
+                    target.write(text)
     except subprocess.TimeoutExpired:
         return None
     return events(evidence / "events.jsonl")
@@ -245,8 +257,15 @@ def claude_access(access: Access) -> tuple[str, str]:
 def claude_isolation(*, sandboxed: bool) -> str:
     """Turn off the user's plugins and keep Bash in a sandbox without network."""
     user = Path.home() / ".claude/settings.json"
-    plugins = (
-        json.loads(user.read_text()).get("enabledPlugins") if user.exists() else None
+    try:
+        raw = json.loads(user.read_text())
+    except (OSError, ValueError):
+        raw = None
+    settings: dict[str, object] = raw if isinstance(raw, dict) else {}
+    plugins = settings.get("enabledPlugins")
+    helper = settings.get("apiKeyHelper")
+    login = (
+        {"apiKeyHelper": helper} if isinstance(helper, str) and helper.strip() else {}
     )
     return json.dumps(
         {
@@ -261,8 +280,22 @@ def claude_isolation(*, sandboxed: bool) -> str:
             }
             if sandboxed
             else {"enabled": False},
+            **login,
         }
     )
+
+
+@contextmanager
+def claude_flags(settings: str) -> Generator[tuple[list[str], str | None]]:
+    flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
+    helper = json.loads(settings).get("apiKeyHelper")
+    if not helper:
+        yield [*flags, settings], None
+        return
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as private:
+        private.write(settings)
+        private.flush()
+        yield [*flags, private.name], helper
 
 
 def claude_run(
@@ -280,18 +313,14 @@ def claude_run(
         options.model,
         "--effort",
         options.effort,
-        # Project settings load the installed hooks; user settings, memory and MCP stay out.
-        "--setting-sources",
-        "project,local",
-        "--strict-mcp-config",
-        "--settings",
-        isolation,
-        "--permission-mode",
-        permission,
-        "--no-session-persistence",
-        *([] if access != "grader" else ["--tools", ""]),
     ]
-    found = stream(command, root, evidence, options.timeout)
+    with claude_flags(isolation) as (flags, helper):
+        command.extend(
+            [*flags, "--permission-mode", permission, "--no-session-persistence"]
+        )
+        if access == "grader":
+            command.extend(["--tools", ""])
+        found = stream(command, root, evidence, options.timeout, redact=helper)
     if found is None:
         return Agent(False, "", {}, [f"claude --print exceeded {options.timeout}s"], [])
     nothing: dict[str, object] = {}
@@ -339,11 +368,15 @@ def claude_preflight() -> Ready:
         return Ready(None, "claude is not on PATH")
     version = output(["claude", "--version"]).stdout.strip()
     try:
-        status = json.loads(output(["claude", "auth", "status"]).stdout)
-        logged_in = status.get("loggedIn") is True
+        with claude_flags(claude_isolation(sandboxed=True)) as (flags, _):
+            login = output(["claude", *flags, "auth", "status"])
+        status = json.loads(login.stdout)
+        logged_in = login.returncode == 0 and status.get("loggedIn") is True
     except (json.JSONDecodeError, AttributeError):
         logged_in = False
-    return Ready(version, None if logged_in else "claude is not logged in")
+    return Ready(
+        version, None if logged_in else "claude is not logged in with isolated settings"
+    )
 
 
 CLIENTS = {
