@@ -13,7 +13,13 @@ from look_answer import (
     reviewer_measured_names,
     with_opening,
 )
-from look_pictures import Picture, Pictures, same_picture, shown_picture
+from look_pictures import (
+    Picture,
+    Pictures,
+    nearest_captures,
+    same_picture,
+    shown_picture,
+)
 from look_records import branch_records
 from plans import split_rule_line
 
@@ -22,15 +28,23 @@ UNTOUCHED = "picture not touched by this change"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
 CLOSING_NOTE = (
     "\n\nThese images already had their open read on this branch: {names}. This is "
-    "a closing read of them: report again only an earlier point that is still shown, "
-    "under the same rule and with its element written exactly as before, or drop it. "
-    "Code does not count a new [judgement] item on them; an item of a measured kind "
-    "still counts."
+    "a closing read of them. Report each item of a measured kind that these pictures "
+    "show. For a [judgement] item, report only an earlier point that is still shown. "
+    "Use the same rule and exact element name for that point."
 )
 UNTOUCHED_NOTE = (
     "\n\nThis change did not touch these images, since a capture of the base branch "
-    "has the same bytes: {names}. Code does not count a [judgement] item on them; an "
-    "item of a measured kind still counts."
+    "has the same bytes: {names}. Code does not count a [judgement] item on them. An "
+    "item of a measured kind other than [colour] does not count when that capture has "
+    "the same measured value for its key (for a [weight] or [line] item, also for "
+    "each element its note names) and DESIGN.md and UI-LIBRARY.md did not change; "
+    "else it counts."
+)
+OLD_MEASURED = (
+    "old: the picture is untouched, the base capture has the same measured facts "
+    "for the key and any elements named by a [weight] or [line] claim, and DESIGN.md "
+    "and UI-LIBRARY.md are unchanged. [colour] always counts. This item counts again "
+    "when the picture, those facts, DESIGN.md or UI-LIBRARY.md changes"
 )
 MEASURED_NOTE = (
     " These images have no measured values, so an item under one of these rules also "
@@ -66,18 +80,46 @@ def held(part: str) -> str:
 
 @dataclass(frozen=True)
 class Ends:
-    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, the earlier points (rule, frame, folded element) that a closing read may keep, and the identity of the picture of each frame."""
+    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, the earlier points (rule, frame, folded element) that a closing read may keep, the identity of the picture of each frame, the measured values of the head and of the base capture for each untouched frame that has both, and a test of whether a design file changed on the branch."""
 
     closing: frozenset[str] = frozenset()
     untouched: frozenset[str] = frozenset()
     points: frozenset[tuple[str, str, str]] = field(default_factory=frozenset)
     ids: dict[str, str] = field(default_factory=dict)
+    measured: dict[str, tuple[dict[str, object], ...]] = field(default_factory=dict)
+    design_moved: Callable[[], bool] | None = None
+
+    def old(self, item: Item) -> bool:
+        """True when the base capture of the item's untouched picture holds the same measured value for the item's key as the head, and neither design file changed. A `weight` or `line` claim also reads the elements that its note names, so each of them is compared too."""
+        from look_facts import FACTS, claim_keys
+
+        pair = self.measured.get(item.frame)
+        build = FACTS.get(item.kind)
+        if not pair or not build or not self.design_moved:
+            return False
+        keys = set().union(
+            *(claim_keys(item.kind, item.element, item.note, values) for values in pair)
+        )
+        head, *bases = (
+            sorted(
+                (fact for fact in build(values) if fact.key in keys),
+                key=lambda f: f.key,
+            )
+            for values in pair
+        )
+        return (
+            {fact.key for fact in head} == keys
+            and all(head == base for base in bases)
+            and not self.design_moved()
+        )
 
     def reason(self, label: str, item: Item) -> str | None:
-        """Why a judgement item does not count, or None when it counts. An item of a measured kind, and an item under a measured rule that the reviewer judges on a screen with no measure record, always counts."""
+        """Why a judgement item does not count, or None when it counts. An item of a measured kind counts, unless the picture is untouched and its base capture holds the same measured value (`old`); a `colour` item always counts, and so does an item under a measured rule that the reviewer judges on a screen with no measure record."""
         from ui_measure import MEASURED_KINDS
 
-        if item.kind in MEASURED_KINDS or label in reviewer_measured_names():
+        if item.kind in MEASURED_KINDS:
+            return OLD_MEASURED if item.kind != "colour" and self.old(item) else None
+        if label in reviewer_measured_names():
             return None
         if item.frame in self.untouched:
             return UNTOUCHED
@@ -143,22 +185,55 @@ def clean_commits(
     return held_by(root, commits, point)
 
 
+def base_records(
+    digest: str,
+    captures: list[dict[str, object]],
+    base: set[str],
+) -> list[dict[str, object]]:
+    """The clean captures of these bytes at or before the branch point."""
+    return [
+        record
+        for record in captures
+        if record.get("sha256") == digest
+        and record.get("dirty") is False
+        and record.get("commit") in base
+    ]
+
+
 def untouched(
     digest: str,
     captures: list[dict[str, object]],
     base: set[str],
     found: Mapping[str, object] | None = None,
 ) -> bool:
-    """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture and, when the record `found` of the picture is given, recorded each of its findings (`ui_regress.compare_findings` with equal bytes, so noted hand steps do not block positions); `base` holds the commits of `clean_commits`."""
+    """True when a clean base capture has the same bytes and records any findings of `found`."""
     from ui_regress import compare_findings
 
     return any(
-        record.get("sha256") == digest
-        and record.get("dirty") is False
-        and record.get("commit") in base
-        and not (found and compare_findings(found, record, same_bytes=True)[0])
-        for record in captures
+        not (found and compare_findings(found, record, same_bytes=True)[0])
+        for record in base_records(digest, captures, base)
     )
+
+
+def measurements_of(
+    own: dict[str, object],
+    held: list[dict[str, object]],
+) -> tuple[dict[str, object], ...] | None:
+    """The measured values when the current and all nearest base captures have them."""
+    values = tuple(record.get("measured") for record in (own, *held))
+    if not all(isinstance(value, dict) for value in values):
+        return None
+    return cast(tuple[dict[str, object], ...], values)
+
+
+def design_moved(root: Path, start: str) -> bool:
+    """True when DESIGN.md or UI-LIBRARY.md differs between `start` and the checkout, or when `start` cannot be read."""
+    from look import design_hash
+
+    try:
+        return design_hash(root) != design_hash(root, start)
+    except ValueError:
+        return True
 
 
 def ends_of(
@@ -171,21 +246,45 @@ def ends_of(
     start: str,
 ) -> Ends:
     """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
+    from project_files import keep
+    from ui_regress import _same_screen
+
     if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
     done = read_pictures(root, head, point, known)
     base = clean_commits(root, start, known.captures) if start else set()
+    same = {
+        name: (own, record)
+        for name, file, digest in pictures
+        if base and (own := known.current(root, head, file, digest))
+        if (
+            record := nearest_captures(
+                root,
+                start,
+                [
+                    candidate
+                    for candidate in base_records(digest, known.by_digest[digest], base)
+                    if _same_screen(candidate, own)
+                ],
+            )
+        )
+    }
+    pairs = {
+        name: pair
+        for name, (own, record) in same.items()
+        if (pair := measurements_of(own, record))
+    }
     return Ends(
         closing=frozenset(
             name
             for name, picture in ids.items()
             if any(same_picture(each, picture) for each in done)
         ),
-        untouched=frozenset(
-            name
-            for name, _, digest in pictures
-            if untouched(digest, known.captures, base)
+        untouched=frozenset(same),
+        measured=pairs,
+        design_moved=lambda: keep(
+            "run", ("design moved", str(root), start), lambda: design_moved(root, start)
         ),
         ids={name: shown_picture(picture) for name, picture in ids.items()},
         points=frozenset(
@@ -239,6 +338,22 @@ def without_uncounted(
         return outcome, rule_lines, []
     failed = any(split_rule_line(line)[1] == "Fail" for line in lines)
     return ("findings" if failed else "clean"), lines, moved
+
+
+def without_old_fails(
+    fails: list[tuple[str, str]], ends: Ends
+) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+    """The earlier measured Fails that still count, and an entry for each one that `Ends.reason` clears, so that code does not add it back."""
+    kept: list[tuple[str, str]] = []
+    moved: list[dict[str, str]] = []
+    for rule, text in fails:
+        item = part_item(text)[1]
+        why = ends.reason(rule, item) if item else None
+        if why == OLD_MEASURED:
+            moved.append({"rule": rule, "item": held(text), "reason": why})
+        else:
+            kept.append((rule, text))
+    return kept, moved
 
 
 def block_lines(record: dict[str, object]) -> list[str]:

@@ -20,9 +20,9 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, image_inputs, matched_name
+from look_pictures import Pictures, best_match, matched_name, with_bytes
 from plans import split_rule_line, usability_rules
-from project_files import json_record, keep
+from project_files import json_record, keep, keeping
 
 STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
@@ -61,15 +61,16 @@ def image_keys(
     digests: list[str],
     unmeasured: bool,
     decisions: list[str] | None = None,
+    files: list[str] | None = None,
+    head: str = "",
 ) -> list[str]:
-    """One key for each image. Per image: its bytes, its ring boxes, measured values and capture notes, and the plan Decision lines and scope lines for its screen (see `decision_lines.for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
+    """One key for each image, including its full measured values: a summary can stay the same when a value used to clear an old item changes. The key also holds its bytes, rings, capture notes, the judged rules, the design documents and the plan lines for its screen."""
     import look
     from look_answer import judged_lines
     from look_ends import decision_text
 
-    names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
-    ringed, values, notes = image_inputs(root, names, digests)
-    routes = _recorded_routes(root, digests) if decisions or scope else {}
+    known = Pictures.read(root)
+    selected = known.files(root, head, digests, files or [""] * len(digests))
     rules = judged_lines(unmeasured)
     texts = [decision_text(entry) for entry in decisions or []]
     lines = scope.splitlines()
@@ -79,33 +80,21 @@ def image_keys(
                 [
                     rules,
                     design_digest,
-                    for_route(texts, routes.get(digest, ""), True),
-                    for_route(lines, routes.get(digest, ""), False),
+                    for_route(texts, route, True),
+                    for_route(lines, route, False),
                     digest,
-                    ringed.get(name, []),
-                    values.get(name, ""),
+                    inputs.rings,
+                    inputs.values,
                 ]
-                + ([notes[name]] if name in notes else [])
+                + ([inputs.note] if inputs.note else [])
+                + ([inputs.measurement_key] if inputs.measurement_key else []),
+                sort_keys=True,
             ).encode()
         )
-        for name, digest in zip(names, digests, strict=True)
+        for digest, file in zip(digests, selected, strict=True)
+        for route in [known.scope_route(digest) if scope or decisions else ""]
+        for inputs in [known.inputs(digest, file)]
     ]
-
-
-def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
-    """The page path of each image that a `.hard-eng/browser` record holds; bytes that the records hold under more than one route get none, so every line that names a route counts for them (see `decision_lines.for_route`)."""
-    if root is None:
-        return {}
-    from ui_proof import browser_record_files
-
-    wanted = set(digests)
-    found: dict[str, set[str]] = {}
-    for _, item in browser_record_files(root):
-        if item["sha256"] in wanted and isinstance(route := item.get("route"), str):
-            found.setdefault(item["sha256"], set()).add(route)
-    return {
-        digest: routes.pop() for digest, routes in found.items() if len(routes) == 1
-    }
 
 
 def _same(recorded: object, wanted: object) -> bool:
@@ -163,6 +152,8 @@ def carried_record(
         digests,
         lacks_record(evidence or root, digests),
         decisions,
+        [str(item.get("file")) for item in entries],
+        head,
     )
     if keys != [item["inputs"] for item in entries]:
         return None
@@ -236,6 +227,7 @@ def _newest_earlier(
     return [path for _, path in newest.values()]
 
 
+@keeping("records")
 def record_files(
     root: Path,
     head: str,
@@ -680,18 +672,17 @@ def stale_problem(
 ) -> str | None:
     """Each input image that is a stale copy: its digest has `.hard-eng/browser` capture records and none that counts at the head (see `capture_fresh.capture_current`). An image with no record is a mockup or a native screen and stays allowed."""
     from capture_fresh import capture_current, not_current_reason
-    from ui_proof import browser_record_files
 
-    records = [record for _, record in browser_record_files(root)]
-    gone = _stale_digests(root, records, head, digests)
+    known = Pictures.read(root)
     stale = []
     for image, digest in zip(images, digests, strict=True):
-        if digest not in gone:
+        candidates = known.by_digest.get(digest, [])
+        if not candidates or known.current(root, head, image.name, digest):
             continue
-        old = next(record for record in records if record["sha256"] == digest)
+        old = with_bytes(candidates, digest, image.name)[0]
         newer = sorted(
             str(record["image"])
-            for record in records
+            for record in known.captures
             if capture_current(root, record, head, allow_dirty=True)
             and record.get("width") == old.get("width")
             and record.get("route") == old.get("route")
