@@ -231,68 +231,25 @@ def clean_captures(
     )
 
 
-def clean_commits(
-    root: Path, point: str, captures: list[dict[str, object]]
-) -> set[str]:
-    """The commits at the branch point or before it that a clean capture was taken from."""
-    commits = {
-        commit
-        for record in captures
-        if record.get("dirty") is False
-        and isinstance(commit := record.get("commit"), str)
-        and commit
-    }
-    if not commits:
-        return set()
-    from look_branch import held_by
-
-    return held_by(root, commits, point)
-
-
 def base_records(
     digest: str,
     captures: list[dict[str, object]],
-    base: set[str],
-) -> list[dict[str, object]]:
-    """The clean captures of these bytes at or before the branch point."""
-    return [
-        record
-        for record in captures
-        if record.get("sha256") == digest
-        and record.get("dirty") is False
-        and record.get("commit") in base
-    ]
-
-
-def untouched(
-    digest: str,
-    base: list[dict[str, object]],
-    found: Mapping[str, object] | None,
+    found: Mapping[str, object],
     branch: tuple[Path, str, str],
-) -> bool:
-    """Whether an eligible base picture has the same bytes and evidence as this picture."""
-    from ui_regress import compare_findings
-
-    root, point, head = branch
-    if found is None:
-        from capture_fresh import capture_current
-
-        copies = [r for r in base if r.get("sha256") == digest]
-        found = next((r for r in copies if r.get("commit") == head), None)
-        if found is None:
-            found = next(
-                (r for r in copies if capture_current(root, r, head, allow_dirty=True)),
-                None,
-            )
-        if found is None:
-            return False
-
+) -> list[dict[str, object]]:
     from capture_fresh import ancestor, update_chain
     from ui_position import same_location, state_key
+    from ui_regress import compare_findings
     from update import COMMIT_ID
 
+    root, point, head = branch
+
     def matches(record: Mapping[str, object]) -> bool:
-        if same_location(record, found) and state_key(record) == state_key(found):
+        if (
+            (not found.get("image") or record.get("image") != found.get("image"))
+            and same_location(record, found)
+            and state_key(record) == state_key(found)
+        ):
             return True
         if record.get("sha256") != digest or record.get("dirty") is not False:
             return False
@@ -300,24 +257,30 @@ def untouched(
         return isinstance(commit, str) and (
             commit == point
             or (
-                COMMIT_ID.fullmatch(commit) is not None
+                commit != head
+                and COMMIT_ID.fullmatch(commit) is not None
                 and commit not in update_chain(root, point, head)
                 and ancestor(root, commit, point)
             )
         )
 
-    base = [
-        record
-        for record in base
-        if (not found.get("image") or record.get("image") != found.get("image"))
-        and matches(record)
-    ]
-    base = clean_captures(root, point, base, head)
-    return any(
-        record.get("sha256") == digest
-        and not compare_findings(found, record, same_bytes=True)[0]
-        for record in base
+    eligible = clean_captures(root, point, [r for r in captures if matches(r)], head)
+    same = [r for r in eligible if r.get("sha256") == digest]
+    return (
+        same
+        if any(not compare_findings(found, r, same_bytes=True)[0] for r in same)
+        else []
     )
+
+
+def untouched(
+    digest: str,
+    base: list[dict[str, object]],
+    found: Mapping[str, object],
+    branch: tuple[Path, str, str],
+) -> bool:
+    """Whether an eligible base picture has the same bytes and evidence as this picture."""
+    return bool(base_records(digest, base, found, branch))
 
 
 def measurements_of(
@@ -351,29 +314,26 @@ def ends_of(
     done: set[Picture],
     previous: dict[tuple[str, str], str],
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when an eligible base capture has its bytes and findings."""
     from project_files import keep
     from ui_regress import _same_screen
 
     if not start:
         print(NO_POINT)
     ids = {name: known.picture(file, digest) for name, file, digest in pictures}
-    pictured = {
-        (record.get("image"), record.get("sha256")): record for record in known.captures
-    }
-    base = clean_commits(root, start, known.captures) if start else set()
     untouched_frames: set[str] = set()
     pairs: dict[str, tuple[dict[str, object], ...]] = {}
     for name, file, digest in pictures:
-        if not untouched(
-            digest, known.captures, pictured.get((Path(file).name, digest)), (root, start, head)
+        own = known.current(root, head, file, digest) if start else None
+        if not own or not (
+            candidates := base_records(digest, known.captures, own, (root, start, head))
         ):
             continue
         untouched_frames.add(name)
-        own = known.current(root, head, file, digest, unique=True)
-        if not own or not own.get("measured"):
+        if not own.get("measured") or not known.current(
+            root, head, file, digest, unique=True
+        ):
             continue
-        candidates = base_records(digest, known.by_digest.get(digest, []), base)
         same = [record for record in candidates if _same_screen(record, own)]
         if same and (pair := measurements_of(own, nearest_captures(root, start, same))):
             pairs[name] = pair
