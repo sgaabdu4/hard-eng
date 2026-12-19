@@ -351,6 +351,16 @@ BARE_LINES = {
         False,
     ),
     "parsed": ("src/app.py:4 must fix the value is wrong", False),
+    "prose-right-after-place": ("At src/a.py:4 must fix is only a label.", True),
+    "sample-right-after-place": (
+        "The prompt shows the sample (src/a.py:4) must fix the new call drops the result.",
+        True,
+    ),
+    "time-right-after-place": ("At 10:30 must fix items were listed.", True),
+    "fenced-sample": (
+        "src/a.py:3 must fix the sample is wrong:\n```\nsrc/my notes.py:1 must fix the value is wrong\n```",
+        True,
+    ),
 }
 MARKS = ["`", "*", "**", "_", "__"]
 
