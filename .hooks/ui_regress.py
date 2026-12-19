@@ -388,8 +388,7 @@ def _anchored(
             start is not None
             and start[0] == opening[0]
             and ((before or []) == steps[:step] or not (before or acts))
-            and _base_record(commits, stem, peer, items, require_ancestor=True)
-            is not None
+            and _base_record(commits, stem, peer, items) is not None
         ):
             return True
     return False
