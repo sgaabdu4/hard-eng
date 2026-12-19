@@ -2,7 +2,7 @@
 
 import subprocess
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import capture_fresh
@@ -30,7 +30,8 @@ BASE_CALLS = {
     "capture_current": 24,
     "current_records": 3,
     "git": 11,
-    "new_findings_finder": 1,
+    "new_findings": 0,
+    "old_finder": 1,
     "off_surface": 8,
     "on_route": 8,
     "regress_problem": 1,
@@ -208,20 +209,45 @@ def test_the_plan_problems_of_every_plan_are_named_together(
         )
 
 
-def counted(
-    monkeypatch: pytest.MonkeyPatch,
-    owner: object,
-    name: str,
-    label: str,
-    calls: Counter[str],
-) -> None:
-    real = getattr(owner, name)
+def spies(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    for owner, name in (
+        (ui_proof, "on_route"),
+        (ui_proof, "off_surface"),
+        (capture_fresh, "capture_current"),
+        (ui_drift, "current_records"),
+        (ui_drift, "screens_problem"),
+        (ui_regress, "regress_problem"),
+        (subprocess, "run"),
+    ):
+        real = getattr(owner, name)
 
-    def wrapper(*args: object, **kwargs: object) -> object:
-        calls[label] += 1
-        return real(*args, **kwargs)
+        def wrapper(
+            *args: object,
+            real: Callable[..., object] = real,
+            label: str = "git" if owner is subprocess else name,
+            **kwargs: object,
+        ) -> object:
+            counts[label] += 1
+            return real(*args, **kwargs)
 
-    monkeypatch.setattr(owner, name, wrapper)
+        monkeypatch.setattr(owner, name, wrapper)
+    real_finder = ui_regress.old_finder
+
+    def finder(
+        *args: Path | Callable[[], str],
+    ) -> Callable[[Mapping[str, object]], str | None]:
+        counts["old_finder"] += 1
+        asked = real_finder(*args)
+
+        def counted_ask(record: Mapping[str, object]) -> str | None:
+            counts["new_findings"] += 1
+            return asked(record)
+
+        return counted_ask
+
+    monkeypatch.setattr(ui_regress, "old_finder", finder)
+    return counts
 
 
 def test_the_passing_path_makes_no_more_calls_than_before(
@@ -235,18 +261,7 @@ def test_the_passing_path_makes_no_more_calls_than_before(
     write_clean_browser(root, name="settings", route="/settings")
     context = local_ui_proof.local_visible_context(root, "origin/main")
     assert context is not None
-    counts: Counter[str] = Counter()
-    for owner, name, label in (
-        (ui_proof, "on_route", "on_route"),
-        (ui_proof, "off_surface", "off_surface"),
-        (capture_fresh, "capture_current", "capture_current"),
-        (ui_drift, "current_records", "current_records"),
-        (ui_drift, "screens_problem", "screens_problem"),
-        (ui_regress, "regress_problem", "regress_problem"),
-        (ui_regress, "old_finder", "new_findings_finder"),
-        (subprocess, "run", "git"),
-    ):
-        counted(monkeypatch, owner, name, label, counts)
+    counts = spies(monkeypatch)
     found = ui_needs.ui_evidence(root, "origin/main", context)
     assert isinstance(found, ui_needs.UiEvidence)
     assert not any(group.problem for group in found.groups) and found.drift is None
