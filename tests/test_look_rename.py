@@ -6,6 +6,7 @@ from typing import cast
 import pytest
 from conftest import commit, git
 from look_answer import fail_parts
+from look_pictures import Pictures
 from plans import split_rule_line
 from test_look import (
     good_answer,
@@ -81,7 +82,7 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     assert entry["reason"] == "new in a closing read"
     [entry] = listed(record, "images")
     assert entry["file"] == "s-390.png"
-    assert entry["picture"] == f"r-390.png {ROUTE}"
+    assert Pictures.read(project).entry(entry) == ("r-390.png", ROUTE)
     design(project, KEPT, OLD, "Cards use borders.")
     again = move(renamed, project, "t-390.png")
     install_agent(tmp_path, "claude", 1, new_item())
@@ -185,6 +186,18 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
     assert actual == baseline
 
 
+def test_a_kept_name_has_no_alias() -> None:
+    captures: list[dict[str, object]] = [
+        {"image": name, "sha256": "digest", "route": ROUTE}
+        for name in ("r-390.png", "s-390.png")
+    ]
+    read: list[dict[str, object]] = [
+        {"file": "s-390.png", "sha256": "other", "picture": f"s-390.png {ROUTE}"},
+        {"file": "r-390.png", "sha256": "digest", "picture": f"r-390.png {ROUTE}"},
+    ]
+    assert Pictures(captures).renames([("s-390.png", "digest")], read, []) == {}
+
+
 def test_a_new_name_with_changed_bytes_is_an_open_read(
     tmp_path: Path, project: Path
 ) -> None:
@@ -258,7 +271,9 @@ def test_a_name_that_other_bytes_took_again_keeps_the_develop_result(
     moved.write_bytes(kept)
     capture(moved, project)
     install_agent(
-        tmp_path, "claude", 2,
+        tmp_path,
+        "claude",
+        2,
         full_answer(
             f'image-2.png: the Email label [judgement] breaks "{KEPT.rstrip(".")}" Fix: change it.'
         ).replace("VERDICT:", "Image image-2.png: a form\nVERDICT:"),

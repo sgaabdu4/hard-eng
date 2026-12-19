@@ -20,7 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, matched_name, twins, with_bytes
+from look_pictures import Pictures, best_match, matched_name, with_bytes
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep, keeping
 
@@ -496,13 +496,16 @@ def earlier_findings(
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
     known: Pictures,
+    *,
+    records: list[dict[str, object]] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """The Fail lines of the newest clean or findings record on this branch for each picture (see `Pictures`): the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a picture ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
     current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    records = [record for _, record in branch_records(root, head)]
+    if records is None:
+        records = [record for _, record in branch_records(root, head)]
     held = [
         [
             (item, known.entry(item))
@@ -512,18 +515,12 @@ def earlier_findings(
         for record in records
     ]
     pictures = [[picture for _, picture in entries] for entries in held]
-    doubled = twins(current.values())
-    decider = {
-        name: best_match(picture, pictures, doubled)
-        for name, picture in current.items()
-    }
+    decider = {name: best_match(picture, pictures) for name, picture in current.items()}
     for index, record in enumerate(records):
         if record.get("outcome") != "findings":
             continue
         then = {
-            str(item.get("name")): matched_name(
-                picture, current, twins(each for _, each in held[index])
-            )
+            str(item.get("name")): matched_name(picture, current)
             for item, picture in held[index]
             if "carried_from" not in item
         }

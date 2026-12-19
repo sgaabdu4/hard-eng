@@ -251,7 +251,7 @@ def ends_for(
     ]
     pairs: list[tuple[str, str, str]] = [("image-1.png", "after.png", digest)]
     return look_ends.ends_of(
-        project, commit, start, pairs, [], Pictures(captures), start
+        project, commit, pairs, [], Pictures(captures), start, set()
     )
 
 

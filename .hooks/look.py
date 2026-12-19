@@ -21,11 +21,10 @@ from look_answer import (
     judged_names,
 )
 from look_ends import (
-    Ends,
     block_lines,
     decision_text,
     decisions_of,
-    ends_of,
+    earlier_ends,
 )
 from look_records import STORE, changed_input, unambiguous_keys
 from look_reviewer import (
@@ -485,26 +484,6 @@ def prompt_for(
     return text + ends
 
 
-def earlier_ends(
-    root: Path | None,
-    head: str,
-    point: str,
-    pictures: list[tuple[str, str, str]],
-    judged: list[str],
-    frames: dict[str, dict[str, object] | None],
-    start: str,
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
-    """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
-    from look_pictures import Pictures
-    from look_records import earlier_findings
-
-    if not root or not head:
-        return [], [], Ends()
-    known = Pictures.read(root)
-    items, fails = earlier_findings(root, head, pictures, judged, frames, known)
-    return items, fails, ends_of(root, head, point, pictures, items, known, start)
-
-
 def review(
     images: list[Path],
     host: str | None,
@@ -519,6 +498,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
     start: str,
+    other: list[tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
     from look_pictures import Pictures, image_inputs, key_lines, measured_of
@@ -560,7 +540,14 @@ def review(
         }
         pictures = list(zip(names, filenames, digests, strict=True))
         items, earlier_fails, ends = earlier_ends(
-            root, head, point, pictures, judged_names(unmeasured), frames, start
+            root,
+            head,
+            point,
+            pictures,
+            judged_names(unmeasured),
+            frames,
+            start,
+            other or [],
         )
         ends.mark(listed)
         earlier = [
@@ -837,9 +824,8 @@ def look_command(root: Path, argv: list[str]) -> int:
     skipped = measured_fails(
         root, head, [d for d in digests if d not in covered], old, same
     )
-    sent = [
-        i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
-    ]
+    omitted = covered | skipped
+    sent = [i for i, d in zip(images, digests, strict=True) if d not in omitted]
     print(
         f"Hard Eng: look: sent {len(sent)} of {len(images)} pictures to the reviewer; "
         f"held back {len(covered)}"
@@ -859,6 +845,11 @@ def look_command(root: Path, argv: list[str]) -> int:
             decisions=decisions,
             point=point,
             start=start,
+            other=[
+                (i.name, d)
+                for i, d in zip(images, digests, strict=True)
+                if d in omitted
+            ],
         )
         if sent
         else None
