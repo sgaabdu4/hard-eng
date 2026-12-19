@@ -882,3 +882,20 @@ def test_ordinary_unchanged_pictures_keep_the_bytes_and_findings_rule(
     assert untouched_head(root, base, head)
     take(root, "after", OLD, shared="different")
     assert not untouched_head(root, base, head)
+
+
+def test_a_renamed_copy_of_the_only_update_capture_keeps_judgement_failures(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_base_capture_counts import update
+
+    branch_off(project)
+    update(project)
+    copy = make_images(project, 1)[0]
+    original = copy.with_name("source-390.png")
+    original.write_bytes(copy.read_bytes())
+    ui_measure.write_record(project, original, 390, [], "/leads")
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    record = run_look(project, "claude", [copy])
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
