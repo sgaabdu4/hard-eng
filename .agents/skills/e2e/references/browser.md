@@ -30,8 +30,8 @@
 
 ## Sign in
 
-- `browser signin <role> --session S` saves cookies, localStorage and sessionStorage in `.hard-eng/browser/state/<role>.json`. It also keeps supported IndexedDB from the signed-in origin. Keep the file private.
-- Pass the printed path to `capture --state` or to `--state` on a fresh session's first `set viewport WIDTH HEIGHT` step. Then open the page.
+- `browser signin <role> --session S` saves cookies, localStorage, sessionStorage and the signed-in origin's IndexedDB when it can be copied. It prints the path to `.hard-eng/browser/state/<role>.json`. Never share or upload the file.
+- Pass that path to `capture --state`, or to `--state` on a new session's first step, `set viewport <width> 900`. Then open the page without `--state`.
 - Roles come from `browser.roles` in `hard-eng.gates.json`: `url` (the login page), `username_env`, `password_env` and an optional `env_file`. The command reads each name from the environment first, then from `env_file`. The password goes to the tool on standard input only.
 
 ## Setup limits
