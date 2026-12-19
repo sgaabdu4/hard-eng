@@ -3,13 +3,15 @@ name: ci
 on:
   push:
     branches: ["rebuild/**"]
+  pull_request:
+    branches: ["rebuild/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,6 +28,48 @@ jobs:
         run: cargo run --locked -- tools install
       - name: Install the fixture's locked packages
         working-directory: tests/fixtures/ts-workspace
-        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile'
+        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Gate
         run: ./gate.sh
+
+  project:
+    if: github.event_name == 'pull_request'
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: js-format, command: check }
+          - { job: js-lint, command: check }
+          - { job: switch-offs-added, command: check }
+          - { job: js-types, command: check }
+          - { job: js-test, command: verify }
+          - { job: changed-lines-covered, command: verify }
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PROJECT: tests/fixtures/ts-workspace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install the pinned tools
+        run: cargo run --locked -- tools install
+      - name: Install the project's locked packages without lifecycle scripts
+        working-directory: tests/fixtures/ts-workspace
+        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
+      - name: Run the command
+        run: cargo run --locked --quiet -- ${{ matrix.command }} --base "$BASE_SHA" --root "$PROJECT" --records "$RUNNER_TEMP/records"
+      - name: Keep the records
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: records-${{ matrix.job }}
+          path: ${{ runner.temp }}/records/**/*.json
+          if-no-files-found: ignore
+          retention-days: 14

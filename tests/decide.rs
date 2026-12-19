@@ -143,9 +143,13 @@ struct World {
 }
 
 fn artifact_json(id: u64, job: &str, run: u64, head: &str, expired: bool) -> Value {
+    artifact_for(id, job, 1, run, head, expired)
+}
+
+fn artifact_for(id: u64, job: &str, attempt: u32, run: u64, head: &str, expired: bool) -> Value {
     json!({
         "id": id,
-        "name": format!("records-{job}"),
+        "name": format!("records-{job}-{attempt}"),
         "expired": expired,
         "workflow_run": {"id": run, "head_sha": head},
     })
@@ -406,11 +410,15 @@ fn a_record_of_an_older_attempt_is_refused() -> Result<(), Box<dyn Error>> {
         .iter()
         .map(|name| job_json(name, &case.head, 2, "success"))
         .collect();
+    world.artifacts = Vec::new();
     for (number, name) in case.jobs.iter().enumerate() {
-        world.blobs.insert(
-            1000 + number as u64,
-            archive(&case, name, ci_writer(RUN, 2))?,
-        );
+        let id = 1000 + number as u64;
+        world
+            .artifacts
+            .push(artifact_for(id, name, 2, RUN, &case.head, false));
+        world
+            .blobs
+            .insert(id, archive(&case, name, ci_writer(RUN, 2))?);
     }
     world
         .blobs
@@ -721,15 +729,17 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
     let load = |world: &mut World| -> Result<(), Box<dyn Error>> {
         let written = case.repo.records(&names)?;
         assert_eq!(written.len(), names.len(), "{:?}", written.keys());
-        for (number, job) in case.jobs.iter().enumerate() {
-            let record = written.get(job).ok_or("no record")?;
-            world.blobs.insert(
-                1000 + number as u64,
-                zip_of(&[(
-                    format!("{}/{job}.json", case.tree),
-                    record.to_json()?.into_bytes(),
-                )])?,
-            );
+        let folder = case.repo.records.join(&case.tree);
+        let mut files = Vec::new();
+        collect(&folder, &folder, &mut files)?;
+        assert!(
+            files
+                .iter()
+                .any(|(name, _)| name.ends_with(".evidence.json")),
+            "no evidence file was written"
+        );
+        for number in 0..case.jobs.len() {
+            world.blobs.insert(1000 + number as u64, zip_of(&files)?);
         }
         Ok(())
     };
@@ -819,5 +829,99 @@ fn a_run_that_ends_while_the_program_waits_is_judged_when_it_ends() -> Result<()
         .filter(|call| call.target.starts_with("/repos/owner/name/actions/runs?"))
         .count();
     assert_eq!(runs, 2);
+    Ok(())
+}
+
+fn second_attempt(case: &Case) -> Result<World, Box<dyn Error>> {
+    let mut world = standard(case)?;
+    world.attempt = 2;
+    world.runs = vec![run_json(&case.head, 2, "completed")];
+    world.jobs = case
+        .jobs
+        .iter()
+        .map(|name| job_json(name, &case.head, 2, "success"))
+        .collect();
+    let first = world.artifacts.clone();
+    world.artifacts = Vec::new();
+    for (number, name) in case.jobs.iter().enumerate() {
+        let id = 2000 + number as u64;
+        world
+            .artifacts
+            .push(artifact_for(id, name, 2, RUN, &case.head, false));
+        world
+            .blobs
+            .insert(id, archive(case, name, ci_writer(RUN, 2))?);
+    }
+    world.artifacts.extend(first);
+    Ok(world)
+}
+
+#[test]
+fn a_rerun_reads_the_artifacts_of_its_own_attempt_and_ignores_the_earlier_ones()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-rerun")?;
+    let fake = start(second_attempt(&case)?)?;
+    let answer = ask(&case, &fake, &[])?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_job_that_a_failed_only_rerun_carries_over_from_attempt_one_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-carried")?;
+    let mut world = second_attempt(&case)?;
+    world.jobs[0] = job_json(&case.jobs[0], &case.head, 1, "success");
+    let fake = start(world)?;
+    refused(
+        &ask(&case, &fake, &[])?,
+        "older-attempt",
+        Some(&case.jobs[0]),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_ci_record_with_an_empty_run_id_and_attempt_zero_does_not_pass_on_its_own_claim()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-claim-empty")?;
+    let job = case.jobs[0].clone();
+    let mut forged = serde_json::to_value(record(
+        &job,
+        &case.tree,
+        &case.repo.base,
+        ci_writer(RUN, 1),
+        Outcome::Success,
+    ))?;
+    forged["writer"]["run_id"] = json!("");
+    forged["writer"]["attempt"] = json!(0);
+    forged["inputs"] = json!("");
+    let mut world = standard(&case)?;
+    world.blobs.insert(
+        1000,
+        zip_of(&[(
+            format!("{}/{job}.json", case.tree),
+            forged.to_string().into_bytes(),
+        )])?,
+    );
+    let fake = start(world)?;
+    refused(&ask(&case, &fake, &[])?, "record-unreadable", Some(&job));
+    Ok(())
+}
+
+fn collect(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    into: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), Box<dyn Error>> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect(root, &path, into)?;
+        } else {
+            let name = path.strip_prefix(root)?.to_string_lossy().into_owned();
+            into.push((name, fs::read(&path)?));
+        }
+    }
     Ok(())
 }

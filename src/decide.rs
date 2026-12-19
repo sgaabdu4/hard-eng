@@ -148,7 +148,7 @@ fn fetch_records(
         if !succeeded {
             continue;
         }
-        let wanted = format!("records-{name}");
+        let wanted = format!("records-{name}-{}", run.attempt);
         let mut named = artifacts.iter().filter(|artifact| artifact.name == wanted);
         let outcome = match (named.next(), named.next()) {
             (None, _) => Found::NoArtifact,
@@ -186,7 +186,8 @@ fn open(bytes: &[u8], job: &str) -> Found {
             Ok(name) => name.into_owned(),
             Err(error) => return Found::Unreadable(format!("an entry name is not valid: {error}")),
         };
-        if !entry.is_file() || !name.ends_with(".json") {
+        let own = format!("{job}.json");
+        if !entry.is_file() || name.rsplit('/').next() != Some(own.as_str()) {
             continue;
         }
         let mut text = String::new();
