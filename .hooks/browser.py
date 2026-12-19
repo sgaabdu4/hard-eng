@@ -752,7 +752,12 @@ def capture_page(
 
 def login_place(url: str) -> str:
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    if parts.port is not None and parts.port != PORTS.get(parts.scheme):
+        host += f":{parts.port}"
+    return f"{parts.scheme}://{host}{parts.path.rstrip('/')}"
 
 
 def refuse_sign_in_page(
@@ -766,12 +771,8 @@ def refuse_sign_in_page(
         text = (root / "hard-eng.gates.json").read_text()
     except OSError:
         return
-    login = (
-        browser_roles(parse_config(text, require_impact_review=False))
-        .get(role, {})
-        .get("url")
-    )
-
+    roles = browser_roles(parse_config(text, require_impact_review=False))
+    login = roles.get(role, {}).get("url")
     if login and login_place(landed) == login_place(login) != login_place(args.url):
         from browser_indexed_db import GAP
 
