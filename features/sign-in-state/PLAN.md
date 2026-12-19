@@ -81,9 +81,9 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 - [x] Dump and restore failures keep the fixture token out of both streams, browser outputs and live session files outside the state file → `tests/test_browser_signin.py::test_indexeddb_failures_keep_saved_values_private`.
 - [x] The hand-steps position refusal points to signin for reusable sign-in state → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
 - [x] The guide lists the stores that signin keeps → N/A — inspect the sentence and check the skill package with skill links and Biome.
-- [ ] A login page that replaces its form with a progress message can finish a late redirect before the state is saved → `tests/test_browser_indexed_db.py::test_signin_waits_for_a_form_free_redirect`.
-- [ ] A rejected login that renders the form on the submit path publishes no state → `tests/test_browser_indexed_db.py::test_signin_rejects_the_form_on_the_submit_path`.
-- [ ] A skipped copy and an inconclusive login check each give their own message → `tests/test_browser_indexed_db.py::test_cookie_signin_at_login_address_with_empty_database`.
+- [x] A login page that replaces its form with a progress message can finish a late redirect before the state is saved → `tests/test_browser_indexed_db.py::test_signin_waits_for_a_form_free_redirect`.
+- [x] A rejected login that renders the form on the submit path publishes no state → `tests/test_browser_indexed_db.py::test_signin_rejects_the_form_on_the_submit_path`.
+- [x] A skipped copy and an inconclusive login check each give their own message → `tests/test_browser_indexed_db.py::test_cookie_signin_at_login_address_with_empty_database`.
 - [ ] Login checks ignore host case and default ports and distinguish a different port → `tests/test_browser_indexed_db.py::test_login_place_matches_browser_origins`.
 - [ ] SIGTERM during a plain restore unwinds the active routes and closes the session → `tests/test_browser_indexed_db.py::test_plain_restore_cleans_up_on_sigterm`.
 - [ ] A plain open in a named namespace keeps its native state and starts no restore in the default namespace → `tests/test_browser_indexed_db.py::test_plain_state_keeps_the_requested_namespace`.
