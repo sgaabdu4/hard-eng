@@ -6,6 +6,7 @@ import pytest
 from conftest import git
 from look import record_path
 from look_answer import fail_parts
+from look_records import combined
 from test_look import (
     PNG,
     good_answer,
@@ -101,6 +102,16 @@ def test_fix_rename_change(tmp_path: Path, project: Path, renamed: bool) -> None
     record = run_look(project, "codex", [image])
     assert (record["outcome"], rechecks(log)) == ("clean", [])
     assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
+
+
+def test_a_carried_rename_link_only_belongs_to_its_original_file() -> None:
+    entry = {"file": "s.png", "was": "r.png", "sha256": "X"}
+    base: dict[str, object] = {"head": "before", "images": [entry]}
+    record = combined([Path("t.png"), Path("s.png")], ["X", "X"], base, {"X"}, None)
+    moved, kept = listed(record, "images")
+    assert moved["file"] == "t.png" and moved["carried_from"] == "before"
+    assert "was" not in moved
+    assert kept["was"] == entry["was"] == "r.png"
 
 
 def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
