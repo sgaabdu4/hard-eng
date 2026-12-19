@@ -291,11 +291,11 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
         login["apiKeyHelper"] = helper
     env = settings.get("env", {})
     if not isinstance(env, dict):
-        raise ValueError("claude is not signed in: invalid env")
+        raise TypeError("claude is not signed in: invalid env")
     if "ANTHROPIC_BASE_URL" in env:
         endpoint = env["ANTHROPIC_BASE_URL"]
         if not isinstance(endpoint, str):
-            raise ValueError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
+            raise TypeError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
         login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
@@ -353,7 +353,7 @@ def claude_run(
 ) -> Agent:
     try:
         isolation, permission = claude_access(access)
-    except ValueError as error:
+    except TypeError as error:
         return Agent(False, "", {}, [str(error)], [])
     command = [
         "claude",
@@ -424,7 +424,7 @@ def claude_preflight() -> Ready:
     version = output(["claude", "--version"]).stdout.strip()
     try:
         isolation = claude_isolation(claude_user_settings(), sandboxed=True)
-    except ValueError as error:
+    except TypeError as error:
         return Ready(version, str(error))
     try:
         with (
