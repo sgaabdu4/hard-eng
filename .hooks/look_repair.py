@@ -75,7 +75,9 @@ def kept_frames(
     kept_names = [name for name in names if name not in named]
     moved += [entry for entry in old if entry not in moved]
     return kept_names, [
-        entry for entry in moved if entry["item"].partition(":")[0] in kept_names
+        entry
+        for entry in moved
+        if entry["item"].partition(":")[0].strip() in kept_names
     ]
 
 

@@ -372,7 +372,7 @@ def carry_uncounted(
         frame = old or str(image["name"])
         for entry in cast(list[dict[str, str]], source.get("not_counted", [])):
             name, _, rest = entry["item"].partition(":")
-            if name == frame:
+            if name.strip() == frame:
                 moved.append({**entry, "item": f"image-{n}.png:{rest}"})
     if moved:
         record["not_counted"] = moved
