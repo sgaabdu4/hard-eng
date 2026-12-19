@@ -25,6 +25,7 @@ from look_ends import (
     block_lines,
     decision_text,
     decisions_of,
+    delta_advice,
     earlier_ends,
 )
 from look_pictures import design_deltas, keys_under, stamped
@@ -760,9 +761,9 @@ def with_plan(
 
 
 def print_result(
-    root: Path, head: str, point: str, record: dict[str, object], path: Path
+    root: Path, head: str, point: str, record: dict[str, object], path: Path, note: str
 ) -> None:
-    """What a look run tells the agent: the outcome and record path, then the PR block of a clean run or the Fail items and notes of a findings run."""
+    """What a look run tells the agent: the outcome and record path, then the PR block of a clean run or the Fail items and the advice `note` of a findings run."""
     from look_dispute import findings_lines
     from look_passes import read_notice
 
@@ -772,7 +773,7 @@ def print_result(
         print(f"Paste this into the PR body:\n{block_text(record)}")
         read_notice(root, head, point, record)
     elif record["outcome"] == "findings":
-        print("\n".join([*findings_lines(record), FINDINGS_NOTE, *block_lines(record)]))
+        print("\n".join([*findings_lines(record), note, *block_lines(record)]))
 
 
 @keeping("records", "run")
@@ -875,7 +876,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     if not kept or record["outcome"] in VERDICT_OUTCOMES:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
-    print_result(root, head, point, record, path)
+    print_result(root, head, point, record, path, delta_advice(FINDINGS_NOTE, deltas))
     record_time(root, timed, str(record["outcome"]), started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
 
