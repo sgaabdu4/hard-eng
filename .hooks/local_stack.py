@@ -55,13 +55,7 @@ E2E_SCRIPTS = ("test:e2e", "e2e")
 OUTPUT = "test-results"
 WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
 KEEP_TITLE = "Keep the E2E recording of a failed run"
-RECORDING_FIX = {
-    "github": (
-        f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add a step after the E2E step with "
-        "`if: failure()`, `uses: actions/upload-artifact` and `with: path: {folder}` (the suite's output folder)"
-    ),
-    "gitlab": "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)",
-}
+GITLAB_FIX = "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)"
 ONE_PLAYWRIGHT_RUN = re.compile(
     r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
 )
@@ -446,7 +440,10 @@ def _github_recording(name: str, text: str, folder: str) -> list[str]:
             for step in kept
         ]
         if problem := _upload_problem(paths, folder):
-            fix = RECORDING_FIX["github"].format(folder=folder)
+            fix = (
+                f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add "
+                f"{upload_step(folder)} after the E2E step"
+            )
             hits.append(f"{where} {problem}; {fix}")
     return hits
 
@@ -482,7 +479,7 @@ def _gitlab_recording(name: str, text: str, folder: str) -> list[str]:
         if problem := _upload_problem(
             _gitlab_paths(effective(job, default, "artifacts")), folder
         ):
-            fix = RECORDING_FIX["gitlab"].format(folder=folder)
+            fix = GITLAB_FIX.format(folder=folder)
             hits.append(f"{where} {problem}; {fix}")
     return hits
 
