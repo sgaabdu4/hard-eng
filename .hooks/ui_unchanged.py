@@ -26,7 +26,7 @@ def _unchanged_width_problem(
     routes: Sequence[str],
     allow_dirty_after: bool,
     min_mtime_ns: int,
-) -> str | None:
+) -> str | Problem | None:
     from capture_fresh import base_capture_counts, capture_current
     from ui_regress import base_capture_recovery
 
@@ -52,7 +52,11 @@ def _unchanged_width_problem(
         if advice := base_capture_recovery(
             root, base, head, stems[0], after, before=True, taken=taken
         ):
-            return advice
+            return Problem(
+                f"{width} px",
+                "the unchanged pair needs a matching Before capture",
+                advice,
+            )
     if not same_bytes:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
     if not (before_counts and after_counts):
@@ -72,7 +76,7 @@ def _unchanged_findings_problem(
     after: Mapping[str, object],
     width: int,
     commits: tuple[Path, str, str] | None = None,
-) -> str | None:
+) -> str | Problem | None:
     from ui_position import position_replay_recovery
     from ui_proof import _stem
     from ui_regress import (
@@ -88,7 +92,12 @@ def _unchanged_findings_problem(
             if commits
             else ""
         )
-        return f"the unchanged pair uses different cover rules at {width} px. {advice or COVER_RULE_UPGRADE}"
+        reason = f"the unchanged pair uses different cover rules at {width} px"
+        return (
+            Problem(f"{width} px", reason, advice)
+            if advice
+            else f"{reason}. {COVER_RULE_UPGRADE}"
+        )
     new, same_screen = compare_findings(after, before)
     if recovery := position_replay_recovery(after, new, base=before):
         advice = (
@@ -98,7 +107,15 @@ def _unchanged_findings_problem(
             if commits
             else ""
         )
-        return f"{advice}. {recovery}" if advice else recovery
+        return (
+            Problem(
+                f"{width} px",
+                "the unchanged pair needs comparable positions",
+                f"{advice}. {recovery}",
+            )
+            if advice
+            else recovery
+        )
     if not same_screen:
         return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
     if new:
@@ -107,7 +124,11 @@ def _unchanged_findings_problem(
                 *commits, _stem(before), after, before=True, taken=before.get("commit")
             )
         ):
-            return advice
+            return Problem(
+                f"{width} px",
+                "the Before capture lacks the findings of the After capture",
+                advice,
+            )
         return f"the unchanged After capture {after['image']} has findings that the Before capture did not record ({finding_rules({'findings': new})}); fix the screen and capture again"
     return None
 
@@ -155,7 +176,7 @@ def unchanged_problem(
         for path, record in browser_record_files(source)
     }
     problems = [
-        Problem(f"{width} px", problem)
+        problem if isinstance(problem, Problem) else Problem(f"{width} px", problem)
         for width in WIDTHS
         if (
             problem := _unchanged_width_problem(
