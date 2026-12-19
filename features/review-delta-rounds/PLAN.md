@@ -4,12 +4,12 @@ Status: Draft
 
 ## Outcome + scope
 
-Each `challenge` round after a review that ended with findings that name a `file:line` is a delta round (#1533). It checks each point of the last review again, and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a line that the delta added or changed, at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. Only a `must fix` point blocks: in every kind of round, a round whose open points are all `worth fixing` is recorded and printed as clean, and its `worth fixing` points are printed under one line that says they do not block and are follow-ups after the merge. Non-goals: join rounds and closing rounds after a join, which stay as today; open rounds after a clean review, which stay as today; a round cap, a hold state or a stop rule (a later part of #1533); the gates at the fix (part A).
+Each `challenge` round after a review that ended with findings that name a `file:line` is a delta round (#1533). It checks each point of the last review again, and it hunts openly in the lines that changed since the head of that review, in any file, also tool code under `tests/`. A new finding counts when one of the `file:line` places on its line lies on a line that the delta added or changed, at the reviewed head; any other new finding is marked as not counted. No changed file makes such a round an open hunt over the whole change. A round after a rebase is a delta round too, when an earlier review of this branch exists and no carry applies: its delta is the tree diff from the last reviewed head to the new head, and its points are the last review's (none after a clean review); a base change in a review input keeps today's open round over the whole change. Only a `must fix` point blocks: in every kind of round, a round whose open points are all `worth fixing` is recorded and printed as clean, and its `worth fixing` points are printed under one line that says they do not block and are follow-ups after the merge. Non-goals: join rounds and closing rounds after a join, which stay as today; open rounds after a clean review with no rebase since the last open round, which stay as today; a branch that merges its base instead of a rebase; a round cap, a hold state or a stop rule (a later part of #1533); the gates at the fix (part A).
 Journeys: N/A — command-line review tool; no user-facing screen or message journey.
 
 ## Sources + coverage
 
-Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full.
+Sources: GitHub issue #1533 (body, no comments), read in full; GitHub issue #1093 with its 2 comments, read in full; the coordinator's builder brief of 19 Dec for part B, read in full; the trace report of 19 Dec (parts A1 and C), read in full, each cited line opened again on develop 4c1d78ca1; the coordinator's addition (f) of 19 Dec, by the owner's order of that day, read in full; the coordinator's addition (g) of 19 Dec, read in full.
 Reviewer: Pending — this builder may start no subagent (builder brief of 19 Dec); the coordinator starts the second reader.
 Deliverables: None
 
@@ -24,13 +24,20 @@ Deliverables: None
 - Keep the #1093 guards (`open_head`, `clean_start`); a delta record does not move the open-round focus: In scope — An open round after a clean delta round starts its focus at the last open round
 - Line numbers on the head side of the diff: In scope — A finding on a line that an insertion moved is not counted, and a finding on the inserted line counts
 - Lines that a fix deletes: In scope — A finding beside lines that the fix deleted counts
-- Outcome (b), the lines changed since the head of the last review, when a rebase moved that head out of the branch: In scope — A round after a rebase is an open round
+- Outcome (g), a round after findings and a rebase is a delta round: In scope — A round after findings and a rebase is a delta round over the diff from the last reviewed head
+- Outcome (g), the recorded shape: a clean review, a conflict-free rebase that no carry covers, then a delta round whose prompt holds the base diff; a finding on a base-changed line counts and one on an unchanged branch line does not: In scope — After a clean review and a conflict-free rebase that no carry covers, the next round is a delta round over the diff from the last reviewed head
+- Outcome (g), a rebase with a resolved conflict: In scope — After a rebase with a resolved conflict, a finding on a resolved line counts
+- Outcome (g), a base change in a review input keeps today's behaviour, an open round over the whole change with the earlier reviews in its history: In scope — After a rebase onto a base that changes a review input, the round is an open round over the whole change
+- Outcome (g), never an open hunt over the whole change after a rebase: In scope — New code after a clean delta round on a rebased branch gets a delta round
+- Outcome (g), the reflog reset rule stays: In scope — After findings that name no place and a rebase, the round is an open round
 - Outcome (b), a delta diff too long for the bundle: In scope — A cut delta diff needs the line that says each cut file was read before a clean verdict counts
 - Plan-file and Markdown lines: In scope — A fix in a new file that the last review did not cite gets a delta round with the last points and the diff since that review, and no whole-change hunt text
 - The reference text that states the closing-round rule: In scope — The challenge reference states the delta round rule
 - Outcome (f), only a `must fix` point blocks; a round whose open points are all `worth fixing` ends as clean, prints them under one line, keeps them in the record, and `ship` and pre-push accept it: In scope — A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it
 - Outcome (f), a round with a `must fix` and a `worth fixing` point has findings: In scope — A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer
 - Outcome (f), every kind of round (first, delta, join): In scope — A delta round and a join closing round whose open points are all worth fixing are clean
+- Outcome (f), a `must fix` written on a line with no place keeps the round at findings: In scope — A must fix on a line with no place keeps the round at findings
+- Outcome (f), a finding line with no weight blocks, also after a `worth fixing` line: In scope — A finding line with no weight blocks
 - Outcome (f), the reviewer's definitions stay; `FIX_RULES` and the texts that say a `worth fixing` point needs a fix or a decline change: In scope — The fix rules and the challenge reference say that only a must fix point blocks
 - Nothing that blocks today in a first round stops blocking; no gate, setting, flag or environment variable changes: In scope — The first open round keeps its whole-change hunt text and counts every finding
 
@@ -55,7 +62,12 @@ Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 pa
 - [x] Logic: A new finding on a changed line of tool code under tests/ counts → `tests/test_challenge_delta_round.py::test_a_new_finding_on_changed_tool_code_under_tests_counts`
 - [x] Logic: A new finding that names an older line and a changed line counts → `tests/test_challenge_delta_round.py::test_a_finding_that_names_an_older_line_and_a_changed_line_counts`
 - [x] Logic: A round whose diff Git cannot give is an open round → `tests/test_challenge_delta_round.py::test_a_round_whose_diff_git_cannot_give_is_open`
-- [x] Logic: A round after a rebase is an open round → `tests/test_challenge_delta_round.py::test_a_round_after_a_rebase_is_open`
+- [ ] Logic: A round after findings and a rebase is a delta round over the diff from the last reviewed head → `tests/test_challenge_delta_round.py::test_a_round_after_findings_and_a_rebase_is_a_delta_round`
+- [ ] Logic: After a clean review and a conflict-free rebase that no carry covers, the next round is a delta round over the diff from the last reviewed head → `tests/test_challenge_delta_round.py::test_a_round_after_a_clean_review_and_a_rebase_is_a_delta_round`
+- [ ] Logic: After a rebase with a resolved conflict, a finding on a resolved line counts → `tests/test_challenge_delta_round.py::test_a_finding_on_a_resolved_conflict_line_counts`
+- [ ] Logic: After a rebase onto a base that changes a review input, the round is an open round over the whole change → `tests/test_challenge_delta_round.py::test_a_rebase_onto_a_review_input_change_gives_an_open_round`
+- [ ] Logic: New code after a clean delta round on a rebased branch gets a delta round → `tests/test_challenge_delta_round.py::test_new_code_after_a_clean_delta_round_on_a_rebased_branch_gets_a_delta_round`
+- [ ] Logic: After findings that name no place and a rebase, the round is an open round → `tests/test_challenge_delta_round.py::test_a_rebase_after_findings_with_no_place_gives_an_open_round`
 - [x] Logic: An open round after a clean delta round starts its focus at the last open round → `tests/test_challenge_delta_round.py::test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round`
 - [x] Logic: A finding on a line that an insertion moved is not counted, and a finding on the inserted line counts → `tests/test_challenge_delta_round.py::test_line_numbers_are_read_on_the_head_side`
 - [x] Logic: A finding beside lines that the fix deleted counts → `tests/test_challenge_delta_round.py::test_a_finding_beside_deleted_lines_counts`
@@ -66,6 +78,8 @@ Authority: Autonomous — the coordinator's builder brief of 19 Dec for #1533 pa
 - [x] Logic: A round with only worth fixing points is clean, prints them under the line that says they do not block, and ship and pre-push accept it → `tests/test_challenge_worth_fixing.py::test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them`
 - [x] Logic: A round with a must fix and a worth fixing point has findings, and only the must fix places need an answer → `tests/test_challenge_worth_fixing.py::test_a_round_with_a_must_fix_and_a_worth_fixing_point_has_findings`
 - [x] Logic: A delta round and a join closing round whose open points are all worth fixing are clean → `tests/test_challenge_worth_fixing.py::test_a_delta_round_whose_new_point_is_worth_fixing_is_clean` and `tests/test_challenge_worth_fixing.py::test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean`
+- [ ] Logic: A must fix on a line with no place keeps the round at findings → `tests/test_challenge_worth_fixing.py::test_a_must_fix_with_no_place_keeps_the_round_at_findings`
+- [ ] Logic: A finding line with no weight blocks → `tests/test_challenge_worth_fixing.py::test_a_finding_line_with_no_weight_blocks`. Rule: only a finding line that says `worth fixing` and not `must fix` does not block, and a round turns clean only when no other line says `must fix`.
 - [x] Logic: The fix rules and the challenge reference say that only a must fix point blocks → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery` and `tests/test_skill_links.py::test_distributed_skill_links_resolve`
 - [x] Logic: The challenge reference states the delta round rule → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge` and `tests/test_agent_results.py::test_a_rule_text_case_fails_a_run_that_never_read_its_rule_file` pass with the `closing-round-scope` case changed to the delta rule; the model-judged run of that case is not run here.
 
@@ -79,6 +93,7 @@ Execution: one builder in its own worktree: this plan first, then each red test 
 
 A later round no longer counts a fault in code that the delta did not change and does not make reachable. On 19 Dec, later open reads found 13 such faults on record; 11 were in a design that was dropped. The first open round still reads the whole change.
 A real fault that the reviewer marks `worth fixing` no longer blocks a merge. The owner ordered this on 19 Dec 2026.
+After a rebase, the reviewer no longer reads the branch's own unchanged code again. A fault that only the combination of the base change and unchanged branch code causes is found only when the reviewer follows the base change into that code.
 A delta round reads more than a closing round did, so it can find more new faults in a fix; each one is real work that the fix caused. Recovery: revert the commits.
 
 ## ux_reference
