@@ -306,11 +306,12 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     env = settings.get("env", {})
     if not isinstance(env, dict):
         raise TypeError("claude is not signed in: invalid env")
-    if "ANTHROPIC_BASE_URL" in env:
-        endpoint = env["ANTHROPIC_BASE_URL"]
+    if "ANTHROPIC_BASE_URL" in env or "ANTHROPIC_BASE_URL" in os.environ:
+        endpoint = env.get("ANTHROPIC_BASE_URL", os.environ.get("ANTHROPIC_BASE_URL"))
         if not isinstance(endpoint, str) or not usable_endpoint(endpoint):
             raise TypeError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
-        login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
+        if "ANTHROPIC_BASE_URL" in env:
+            login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
             "enabledPlugins": dict.fromkeys(plugins, False)
@@ -361,10 +362,11 @@ def claude_flags(settings: str) -> Generator[tuple[list[str], re.Pattern[str] | 
     flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
     config = json.loads(settings)
     helper = config.get("apiKeyHelper", "")
+    endpoint = config.get("env", os.environ).get("ANTHROPIC_BASE_URL", "")
+    redact = private_values(helper, endpoint)
     if not helper and "env" not in config:
-        yield [*flags, settings], None
+        yield [*flags, settings], redact
         return
-    redact = private_values(helper, config.get("env", {}).get("ANTHROPIC_BASE_URL", ""))
     with tempfile.NamedTemporaryFile("w", suffix=".json") as private:
         private.write(settings)
         private.flush()
