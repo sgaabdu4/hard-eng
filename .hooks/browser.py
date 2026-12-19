@@ -672,18 +672,30 @@ def capture_page(
 ) -> tuple[Path, str, str]:
     """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
     import ui_load_frames as load
+    from browser_indexed_db import check_restored
     from browser_notes import pointer_file
     from ui_shell import wait_for_app
 
     folder = output_folder(root)
     step, measure, _ = load.tool_steps(tool, root, args.session)
     fresh = bool(args.steps)
+
+    def check_login(landed: str) -> None:
+        if args.state:
+            refuse_sign_in_page(root, args, landed, width)
+
     blank, loading, held_found, held_text = load.held_page(
-        step, lambda: measure()[0], args.url, width, args.session, fresh, args.state
+        step,
+        lambda: measure()[0],
+        args.url,
+        width,
+        args.session,
+        fresh,
+        args.state,
+        check_login,
     )
     landed, limited = load.loaded_open(step, args.url, width, fresh, args.state)
-    if args.state:
-        refuse_sign_in_page(root, args, landed, width)
+    check_login(landed)
     if limited:
         wait_for_app(tool, folder, args.session, width, wait=False)
     if args.steps:
@@ -691,8 +703,7 @@ def capture_page(
 
         take_steps(tool, folder, args.session, args.steps)
         landed, busy = load.check_settled(step, width)
-        if args.state:
-            refuse_sign_in_page(root, args, landed, width)
+        check_login(landed)
         if busy:
             wait_for_app(tool, folder, args.session, width, wait=False)
         limited = limited or busy
@@ -702,6 +713,7 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
+    check_restored(step, args.state, landed)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     opening = "" if args.reused else "plain-batch"
@@ -725,7 +737,8 @@ def refuse_sign_in_page(
     root: Path, args: argparse.Namespace, landed: str, width: int
 ) -> None:
     """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
-    from urllib.parse import urlsplit
+    from browser_signin import login_place
+    from route_privacy import recorded_route
 
     role = Path(args.state).stem
     try:
@@ -738,15 +751,12 @@ def refuse_sign_in_page(
         .get("url")
     )
 
-    def place(url: str) -> tuple[str, str, str]:
-        parts = urlsplit(url)
-        return parts.scheme, parts.netloc, parts.path.rstrip("/")
-
-    if login and place(landed) == place(login) != place(args.url):
+    if login and login_place(landed) == login_place(login) != login_place(args.url):
+        address = recorded_route(login_place(login))
         raise ValueError(
-            f"the page went to the {role} sign-in page {login} at width {width}: "
-            f"the saved sign-in no longer works; run `hard-eng.py browser signin {role}` "
-            "again, so no image was kept"
+            f"the page went to the {role} sign-in page {address} at width {width}; "
+            f"run `hard-eng.py browser signin {role}` to check and save a fresh sign-in. "
+            "No image was kept."
         )
 
 
@@ -885,6 +895,10 @@ def dispatch(root: Path, argv: list[str]) -> int:
     if reason := refusal(argv):
         print(reason, file=sys.stderr)
         return 2
+    return plain_steps(root, argv)
+
+
+def plain_steps(root: Path, argv: list[str]) -> int:
     from browser_notes import (
         keep_route_scripts,
         record_action,
@@ -899,6 +913,13 @@ def dispatch(root: Path, argv: list[str]) -> int:
     reused = limit_sessions(tool, folder, session)
     if scripts:
         keep_route_scripts(folder, session, scripts)
+    if any(word.partition("=")[0] == "--state" for word in steps):
+        from browser_indexed_db import prepare_plain_state
+
+        def state_step(*arguments: str, text: str | None = None) -> str:
+            return require(run_tool(tool, folder, session, *arguments, text=text))
+
+        steps = prepare_plain_state(state_step, folder, steps, reused)
     record_action(folder, steps, reused=reused)
     record_pointer(folder, steps)
     space = checkout_space(folder, session)

@@ -395,6 +395,8 @@ def capture_stepped_page(
         shoot_page,
     )
     from browser_notes import pointer_file
+    from browser_indexed_db import check_restored, start_with_state
+    from ui_load_frames import tool_steps
     from ui_requests import settle_script
 
     folder = output_folder(root)
@@ -403,13 +405,13 @@ def capture_stepped_page(
         if width == WIDTHS[0]
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
-    state = ["--state", args.state] if args.state else []
+    step_tool, _, _ = tool_steps(tool, root, args.session)
+    start_with_state(step_tool, args.state, "set", "viewport", str(width), "900")
     for step in (
-        (*state, "set", "viewport", str(width), "900"),
         ("open", args.url),
         ("wait", "--load", "load"),
     ):
-        require(run_tool(tool, folder, args.session, *step))
+        step_tool(*step)
     limited = False
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
@@ -438,6 +440,7 @@ def capture_stepped_page(
             )
         if args.state:
             refuse_sign_in_page(root, args, str(landed), width)
+            check_restored(step_tool, args.state, str(landed))
         if busy:
             from ui_shell import wait_for_app
 

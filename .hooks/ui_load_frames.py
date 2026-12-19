@@ -112,9 +112,9 @@ def fresh_open(
     origin_url: str | None = None,
 ) -> None:
     """Start a fresh session at `width` with `--state` reloaded; when `origin_url` is given, land on it with scripts blocked and follow its redirects, then clear what inline code stored in sessionStorage, so the next open runs on the app's origin as a first visit."""
-    step("close")
-    saved = ["--state", state] if state else []
-    step(*saved, "set", "viewport", str(width), "900")
+    from browser_indexed_db import start_with_state
+
+    start_with_state(step, state, "set", "viewport", str(width), "900", close=True)
     if origin_url is not None:
         step(*BLOCK_SCRIPTS)
         step("open", origin_url)
@@ -132,20 +132,24 @@ def frames_before_code(
 ) -> dict[int, Frame]:
     """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
     from browser import WIDTHS
+    from browser_indexed_db import start_with_state
 
-    saved = ["--state", state] if state else []
     frames: dict[int, Frame] = {}
     for width in WIDTHS:
         fresh = width == WIDTHS[0] or fresh_widths
-        if fresh_widths and width != WIDTHS[0]:
-            step("close")
-        for arguments in (
-            (*(saved if fresh else []), "set", "viewport", str(width), "900"),
-            *([BLOCK_SCRIPTS] if fresh else []),
-            ("open", url),
-            ("wait", "--load", "load"),
-        ):
-            step(*arguments)
+        start_with_state(
+            step,
+            state if fresh else None,
+            "set",
+            "viewport",
+            str(width),
+            "900",
+            close=fresh_widths and width != WIDTHS[0],
+        )
+        if fresh:
+            step(*BLOCK_SCRIPTS)
+        step("open", url)
+        step("wait", "--load", "load")
         frames[width] = page_frame(step)
         if frames[width]["ran"]:
             raise ValueError(
@@ -222,9 +226,14 @@ def measured_in_place(
 
 
 def state_open(
-    step: Callable[..., str], url: str, setup: tuple[str, ...], mode: str
+    step: Callable[..., str],
+    url: str,
+    setup: tuple[str, ...],
+    mode: str,
+    on_miss: Callable[[str], None] | None = None,
 ) -> tuple[bool, str] | None:
     """Open the page after `setup` and return its blank flag and landing place; the mode key lives on the current page's origin, so a page that moved to another origin takes it on a second try, and None means the key never reached the page."""
+    landed = url
     for _ in range(2):
         if setup:
             step(*setup)
@@ -233,6 +242,8 @@ def state_open(
         _, blank, landed, _ = settled_after_moves(step)
         if not mode or json.loads(step("eval", MODE)) == mode:
             return blank, landed
+    if on_miss is not None:
+        on_miss(landed)
     return None
 
 
@@ -244,13 +255,14 @@ def held_page(
     session: str,
     fresh: bool,
     state: str | None,
+    on_miss: Callable[[str], None],
 ) -> tuple[bool, Frame, list[Finding], str]:
     """Open the page with its data requests held; its blank flag, frame parts, findings and text."""
     if fresh:
         fresh_open(step, width, state, url)
     else:
         step("set", "viewport", str(width), "900")
-    held = state_open(step, url, ("eval", HOLD_ON), "hold")
+    held = state_open(step, url, ("eval", HOLD_ON), "hold", on_miss)
     if held is None:
         raise ValueError(
             f"the capture could not hold the page's data requests at width {width}; "
