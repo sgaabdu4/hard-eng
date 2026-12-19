@@ -124,6 +124,9 @@ Execution: Regression test commits preceded the alias fix. Local proof uses focu
 
 A wrong alias could drop a new judgement item or hide an earlier finding. The alias requires equal bytes, one known route and an unambiguous earlier name. Reverting the alias step restores the develop identity rules for new reviews.
 
+Review declined: .hooks/challenge_bundle.py:160 a `must fix` in backticks after a place that no finding line reads is stored as clean :: this change does not touch the review code; the fault is in the review code on `develop` and is recorded as #1547.
+Review declined: .hooks/challenge_bundle.py:178 a later round does not count a place written as a full path into the checkout :: this change does not touch the review code; the limit is in the review code on `develop` and is recorded as #1543.
+
 ## ux_reference
 
 N/A — no screen changes; `look` is a review command.
