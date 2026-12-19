@@ -46,6 +46,7 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 - [x] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
 - [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
+- [ ] Logic: Running the judge tool from the repository root without PYTHONPATH prints help and exits successfully → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`.
 
 ## Baseline + execution
 
