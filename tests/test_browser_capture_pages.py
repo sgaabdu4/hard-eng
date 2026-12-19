@@ -177,6 +177,7 @@ def test_a_capture_of_the_sign_in_page_itself_with_a_saved_sign_in_passes(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     state = signed_out_state(tmp_path, site)
+    state.write_text(json.dumps({"cookies": [], "origins": [{"origin": site, "localStorage": []}]}))
     code = capture(browser, tmp_path, f"{site}/login", "in", "--state", str(state))
     assert code == findings_code(tmp_path / ".hard-eng/browser", "in")
 
