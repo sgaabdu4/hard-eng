@@ -293,6 +293,26 @@ def change_decision(project: Path, images: list[Path]) -> None:
     captured(project, images[0])
 
 
+def change_notes(project: Path, images: list[Path]) -> None:
+    import ui_measure
+
+    ui_measure.write_record(
+        project,
+        images[0],
+        1280,
+        [],
+        "/leads",
+        measured=MEASURED,
+        image_height=1800,
+        viewport_height=900,
+    )
+
+
+def change_scope(project: Path, images: list[Path]) -> None:
+    edit(project, PLAN, "Close a lead with a note.", "The /leads page closes a lead.")
+    captured(project, images[0])
+
+
 def change_rules(project: Path, images: list[Path]) -> None:
     captured(project, images[0])
     images.append(images[0].with_name("mockup.png"))
@@ -319,6 +339,8 @@ CHANGES = {
     "ring": (change_ring, 1, NEW),
     "measured": (change_measured, 1, NEW),
     "decision": (change_decision, 1, NEW),
+    "notes": (change_notes, 1, NEW),
+    "scope": (change_scope, 1, NEW),
     "rules": (change_rules, 1, NEW),
     "unread": (add_unread, 2, None),
     "off-branch": (read_off_branch, 1, None),
@@ -359,7 +381,7 @@ def test_a_changed_input_gives_the_develop_read(
     assert FULL in prompt
     expected = [{"rule": "Alignment", "item": quoted, "reason": reason}]
     assert not_counted(record) == (expected if reason else [])
-    if change in ("bytes", "ring", "measured", "decision", "rules"):
+    if change in ("bytes", "ring", "measured", "decision", "notes", "scope", "rules"):
         assert DELTA_NOTE not in prompt
 
 
