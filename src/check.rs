@@ -653,6 +653,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     let version = context.tsc_version.clone();
     let default_strict = tsc::major(&version).is_some_and(|major| major >= 6);
     let mut identity_files = Vec::new();
+    let mut reports: Vec<String> = vec![version.clone()];
     let mut refusals: Vec<Location> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut configs = Vec::new();
@@ -681,6 +682,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             &mut outputs,
         )?;
         for (file, shown) in &projects.found {
+            reports.push(format!("{file}\n{shown}"));
             let problems = tsc::judge(shown, default_strict);
             projects.refused |= !problems.is_empty();
             refusals.extend(problems.into_iter().map(|why| refusal(file.clone(), why)));
@@ -742,7 +744,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 locations: refusals,
             },
             skipped: false,
-            inputs: identity(&context.root, NAME, &[version], &identity_files),
+            inputs: identity(&context.root, NAME, &reports, &identity_files),
             evidence,
         });
     }
@@ -765,7 +767,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 name: NAME,
                 outcome: Outcome::Invalid(format!("{file}: {why}")),
                 skipped: false,
-                inputs: identity(&context.root, NAME, &[version], &identity_files),
+                inputs: identity(&context.root, NAME, &reports, &identity_files),
                 evidence,
             });
         }
@@ -791,7 +793,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         name: NAME,
         outcome: report::read(&Format::Tsc, code, &evidence),
         skipped: false,
-        inputs: identity(&context.root, NAME, &[version], &inputs),
+        inputs: identity(&context.root, NAME, &reports, &inputs),
         evidence,
     })
 }

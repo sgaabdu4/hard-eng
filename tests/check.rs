@@ -2111,3 +2111,56 @@ fn a_setting_that_makes_the_compiler_write_a_file_is_refused_before_any_start_an
     }
     Ok(())
 }
+
+fn js_types_inputs(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    let _ = repo.run("check")?;
+    let inputs = repo.records(&["js-types"])?["js-types"].inputs.clone();
+    fs::remove_dir_all(&repo.records)?;
+    Ok(inputs)
+}
+
+#[test]
+fn a_change_in_a_file_that_a_settings_file_inherits_from_changes_the_identity_of_the_job()
+-> Result<(), Box<dyn Error>> {
+    let ignored = r#"{ "extends": "./base.local.json", "include": ["src/**/*.test.ts"] }"#;
+    let repo = references_repo(
+        "check-identity-ignored",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        ignored,
+    )?;
+    repo.append(".gitignore", "\nbase.local.json\n")?;
+    let local = repo.root.join("packages/app-two/base.local.json");
+    fs::write(&local, r#"{ "extends": "../../tsconfig.base.json" }"#)?;
+    let before = js_types_inputs(&repo)?;
+    fs::write(
+        &local,
+        r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+    )?;
+    assert_ne!(before, js_types_inputs(&repo)?, "ignored base file");
+
+    let repo = ready("check-identity-dependency")?;
+    let package = repo.root.join("packages/app-two");
+    let shared = package.join("node_modules/@fixture/base-config");
+    fs::create_dir_all(&shared)?;
+    fs::write(
+        shared.join("package.json"),
+        r#"{"name":"@fixture/base-config","version":"1.0.0"}"#,
+    )?;
+    fs::write(
+        shared.join("tsconfig.json"),
+        r#"{ "extends": "../../../../tsconfig.base.json" }"#,
+    )?;
+    fs::write(
+        package.join("tsconfig.json"),
+        r#"{ "extends": "@fixture/base-config/tsconfig.json", "include": ["src"] }"#,
+    )?;
+    repo.append("packages/app-two/src/words.ts", TWICE)?;
+    let before = js_types_inputs(&repo)?;
+    fs::write(
+        shared.join("tsconfig.json"),
+        r#"{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+    )?;
+    assert_ne!(before, js_types_inputs(&repo)?, "dependency file");
+    Ok(())
+}
