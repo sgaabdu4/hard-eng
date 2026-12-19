@@ -90,7 +90,7 @@ SHADOW_PATTERN = re.compile(
     r"|set\s+\+e\b|set\s+\+o\s+errexit\b)"
 )
 TEXT_ASSIGNMENT = re.compile(
-    r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?[+:]?="
+    r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?=(?:\[[^\]]*\])?[+:]?=)"
 )
 SETUP_LINES = (
     "set -euo pipefail",
