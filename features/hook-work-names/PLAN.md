@@ -41,7 +41,7 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Logic: A hook with one additional open still gives a negative count verdict in three real comparisons. → N/A — fixtures cannot prove the real hook outcome. controls/positive-1.log through controls/positive-3.log each show one more source-file open on head and a negative count verdict.
 
 - [ ] Logic: Only numeric process stat paths under /proc count as sampler reads. Judge total reads per scan against base plus the gap between base and control. A side with zero scans counts its reads in full, normally zero. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`.
-- [ ] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work.py::test_zero_timed_passes_give_one_line_of_help`.
+- [ ] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`.
 - [ ] Logic: A linked home and its real path both display as home. → `tests/test_hook_work_names.py::test_open_diagnostics_mask_a_linked_home_and_its_target`.
 
 ## Baseline + execution
