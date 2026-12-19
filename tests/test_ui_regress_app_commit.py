@@ -388,7 +388,9 @@ def run_printed(root: Path, command: str, site: str, *, absent: bool = False) ->
         assert "finds no element" in done.stderr
 
 
-def follow_capture_steps(root: Path, site: str, first: str, name: str) -> None:
+def follow_capture_steps(
+    root: Path, site: str, first: str, name: str, *, selector: str = ""
+) -> None:
     branch_name = git(root, "branch", "--show-current")
     assert branch_name
     commands = [
@@ -399,7 +401,7 @@ def follow_capture_steps(root: Path, site: str, first: str, name: str) -> None:
     assert len(commands) == 3 and commands[0] == f"git switch --detach {first[:12]}"
     assert f"--name {name}" in commands[1]
     for command in commands:
-        run_printed(root, command, site)
+        run_printed(root, command.replace("<selector>", selector), site)
     assert git(root, "branch", "--show-current") == branch_name
 
 
@@ -421,6 +423,22 @@ def test_the_missing_before_steps_finish_the_unchanged_proof(
         root, f"{BROWSER} <url>/account/ --session <fresh-name> --name after", site
     )
     follow_capture_steps(root, site, first, "before")
+    assert head_of(root) == head
+    assert proof(root) == ""
+
+
+def test_the_before_steps_repeat_the_after_review_rings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    root, _, first, head = browser_branch(tmp_path, monkeypatch, UNCHANGED_UX)
+    page(tmp_path, "account/index.html", "<main><h1 id=summary>Account</h1></main>")
+    run_printed(
+        root,
+        f"{BROWSER} <url>/account/ --session <fresh-name> --name after --ring '#summary'",
+        site,
+    )
+    assert read(root, "after")["ring_boxes"]
+    follow_capture_steps(root, site, first, "before", selector="#summary")
     assert head_of(root) == head
     assert proof(root) == ""
 
