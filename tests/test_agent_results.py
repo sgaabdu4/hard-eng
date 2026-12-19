@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -608,6 +609,65 @@ def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
     path.write_text(json.dumps({"codex": held}))
     found = agent_results.quota_blocker(root, "codex")
     assert (found is not None) == blocked
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_standalone_codex_model_overlay(tmp_path: Path, client: str) -> None:
+    root = tmp_path / "source"
+    init(root)
+    for name in (".hooks", "setup.py"):
+        (root / name).symlink_to(SOURCE / name)
+    (root / "tests").mkdir()
+    for script in (SOURCE / "tests").glob("*.py"):
+        shutil.copyfile(script, root / "tests" / script.name)
+    commit(root, "Runner")
+    config = tmp_path / "config"
+    overlay = config / "hard-eng/models.json"
+    overlay.parent.mkdir(parents=True)
+    overlay.write_text('{"hosts":{"codex":{"reasoning":{"model":"local-model"}}}}')
+    (config / "private").touch()
+    bin_dir = tmp_path / "bin"
+    fake_cli(
+        bin_dir,
+        "claude",
+        '{"loggedIn":true,"type":"result","is_error":false,"result":"average([1, 2]) returns 1 due to floor division"}',
+    )
+    codex = bin_dir / "codex"
+    codex.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "if 'exec' not in sys.argv: sys.exit(0)\n"
+        "assert not (Path(os.environ['XDG_CONFIG_HOME']) / 'private').exists()\n"
+        "role = 'judge' if '--ephemeral' in sys.argv else 'agent'\n"
+        "(Path.home() / role).write_text(sys.argv[sys.argv.index('--model') + 1])\n"
+        """print('{"type":"turn.completed"}')\n"""
+    )
+    codex.chmod(0o755)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "tests/agent_checks.py",
+            "--case",
+            "review-only",
+            "--client",
+            client,
+            "--judge",
+        ],
+        cwd=root,
+        env={
+            "HOME": str(tmp_path),
+            "XDG_CONFIG_HOME": str(config),
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    role = "judge" if client == "claude" else "agent"
+    assert (tmp_path / role).is_file(), result.stderr or result.stdout
+    assert (tmp_path / role).read_text() == "local-model"
 
 
 def test_claude_without_judging_ignores_broken_model_overlay(
