@@ -89,7 +89,9 @@ SHADOW_PATTERN = re.compile(
     r"|alias\s+(?:python3?|uv|mise|env)="
     r"|set\s+\+e\b|set\s+\+o\s+errexit\b)"
 )
-TEXT_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)[+:]?=")
+TEXT_ASSIGNMENT = re.compile(
+    r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?[+:]?="
+)
 SETUP_LINES = (
     "set -euo pipefail",
     'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
