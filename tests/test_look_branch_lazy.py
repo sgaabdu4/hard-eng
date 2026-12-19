@@ -260,3 +260,35 @@ def test_an_app_capture_without_an_update_uses_only_the_batch_diff(
 
     with keeping("records", "run", "references"):
         assert measured(judge, monkeypatch) == 1
+
+
+@pytest.mark.parametrize("dirty", [True, None])
+def test_an_ineligible_head_record_needs_no_distance_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool | None
+) -> None:
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_regress import WHOLE
+    from test_ui_regress_app_commit import every
+    from ui_regress import regress_problem
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "after-base", {}, every(WHOLE))
+    head = save(root, SCREEN)
+    take(root, "draft", {}, every(WHOLE))
+    for path in (root / ".hard-eng/browser").glob("draft-*.json"):
+        data = json.loads(path.read_text())
+        if dirty is None:
+            del data["dirty"]
+        else:
+            data["dirty"] = dirty
+        path.write_text(json.dumps(data))
+    take(root, "after", {}, every(WHOLE))
+
+    def judge() -> None:
+        assert (
+            regress_problem(root, root, [(["after"], [])], {}, lambda: base, head)
+            is None
+        )
+
+    assert measured(judge, monkeypatch) == int(dirty is None)
