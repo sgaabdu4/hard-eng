@@ -219,7 +219,7 @@ def test_a_pull_request_whose_base_captures_pass_makes_no_new_git_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
 ) -> None:
     base_capture_work(tmp_path / "warm", monkeypatch)
-    _, starts = base_capture_work(tmp_path / "measured", monkeypatch, cached)
+    starts = base_capture_work(tmp_path / "measured", monkeypatch, cached)
     assert starts == 0
 
 
@@ -252,5 +252,5 @@ def test_three_widths_share_the_ancestry_check(
             assert all("check out the base" in (line or "") for line in lines)
 
     with keeping("records", "run", "references"):
-        _, starts = measured(judge, monkeypatch)
+        starts = measured(judge, monkeypatch)
     assert starts <= (3 if before_plan else 1)
