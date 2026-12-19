@@ -528,25 +528,28 @@ def one_playwright_run(script: str) -> bool:
 
 def _suite_arguments(script: str, suite: Suite) -> list[set[str]]:
     """The whole arguments after the suite command on each start script line that runs it; `--name value` reads as `--name=value`."""
-    import shlex
+    from workflow_shell import logical_shell_lines, split_shell_segments
 
     words = suite.command.split()
     found: list[set[str]] = []
-    for line in code_lines(script).splitlines():
-        try:
-            parts = shlex.split(line)
-        except ValueError:
+    for _, line, _ in logical_shell_lines(script):
+        for segment in split_shell_segments(line):
+            found.extend(_after_words(segment.tokens, words))
+    return found
+
+
+def _after_words(parts: list[str], words: list[str]) -> list[set[str]]:
+    found: list[set[str]] = []
+    for start in range(len(parts) - len(words) + 1):
+        if parts[start : start + len(words)] != words:
             continue
-        for start in range(len(parts) - len(words) + 1):
-            if parts[start : start + len(words)] != words:
-                continue
-            rest = parts[start + len(words) :]
-            args: set[str] = set()
-            for index, word in enumerate(rest):
-                after = rest[index + 1] if index + 1 < len(rest) else "-"
-                joined = word.startswith("--") and "=" not in word
-                args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
-            found.append(args)
+        rest = parts[start + len(words) :]
+        args: set[str] = set()
+        for index, word in enumerate(rest):
+            after = rest[index + 1] if index + 1 < len(rest) else "-"
+            joined = word.startswith("--") and "=" not in word
+            args.add(f"{word}={after}" if joined and after[:1] != "-" else word)
+        found.append(args)
     return found
 
 
