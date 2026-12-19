@@ -419,7 +419,8 @@ def update_path_problem(root: Path, base: str, commit: str) -> str:
     ]
     if not left:
         return ""
-    from update import UNPROVEN, recorded_revisions, release_scaffold
+    from source_trees import release_scaffold
+    from update import UNPROVEN, recorded_revisions
 
     if not (revisions := recorded_revisions(root, base, commit)):
         if git_stdout(root, "ls-tree", base, "--", SOURCE_FILE) == "":
