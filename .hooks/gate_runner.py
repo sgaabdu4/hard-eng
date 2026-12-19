@@ -658,6 +658,7 @@ def check(
     languages: LanguageFilter = NO_LANGUAGES,
     shard: str | None = None,
     static: bool = False,
+    combined: bool = False,
     full: bool = False,
     gate: str | None = None,
 ) -> int:
@@ -718,6 +719,7 @@ def check(
                     installed,
                     static,
                     ci_owned,
+                    combined,
                 ),
                 gate,
                 shard,
@@ -890,6 +892,7 @@ def check_command(args: "Namespace") -> int:
         languages=ci_jobs.language_filter(args),
         shard=args.shard,
         static=args.static,
+        combined=args.static and args.quick,
         full=args.full,
         gate=getattr(args, "gate", None),
     )

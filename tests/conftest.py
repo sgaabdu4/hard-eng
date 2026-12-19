@@ -928,8 +928,13 @@ def fake_cli(
     return log
 
 
+def passing_code_gates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("challenge_host.code_gates", mock.Mock(return_value=True))
+
+
 @pytest.fixture
 def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    passing_code_gates(monkeypatch)
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
     monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)

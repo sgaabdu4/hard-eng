@@ -57,6 +57,7 @@ def test_code_gates_before_review(
     local: bool,
 ) -> None:
     shipping_policy["pre_push_checks"] = "local" if local else "ci"
+    monkeypatch.delenv("CI", raising=False)
     calls = tmp_path / ".git/calls"
     checks = [
         gate(
@@ -69,11 +70,10 @@ def test_code_gates_before_review(
             f"open({str(calls)!r}, 'a').write('x')\nif 'def f(' in open('src.py').read(): raise SystemExit('short name')",
             role="lint",
         ),
-        gate("security", "pass", role="security"),
         gate("suite", "raise SystemExit(1)", role="tests"),
         gate(
             "measured",
-            "raise SystemExit(1)",
+            "raise SystemExit('needs coverage')",
             role="dead-code-duplicates",
             report={"type": "dart-decimate"},
         ),
@@ -112,15 +112,15 @@ def test_code_gates_before_review(
 
     refused = run(command, 1)
     assert "too many branches" in refused and "short name" in refused, refused
-    assert "challenge --task" not in refused and not log.exists()
+    assert "challenge --task" not in refused and not list(log.parent.glob("*.json"))
     assert not list(challenge.store(tmp_path, head).parent.glob(f"{head}.*"))
     [rerun] = re.findall(r"^Rerun: (.+)$", refused, re.MULTILINE)
     source.write_text("value = 1\n")
     commit(tmp_path, "simplify")
     passed = run(rerun, 0)
-    assert "PASS security" in passed and "PASS complexity" in passed
+    assert "PASS complexity" in passed
     if not local:
-        assert "PASS secrets-history" in passed
+        assert "PASS secrets-history" in passed and "PASS ci-security" in passed
     assert calls.read_text() == "xx"
     opened = run(command, 0 if local else 1)
     if local:

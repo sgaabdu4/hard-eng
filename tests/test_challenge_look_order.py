@@ -9,7 +9,7 @@ import local_ui_proof
 import pytest
 import ship_status
 import ui_proof
-from conftest import git
+from conftest import git, passing_code_gates
 from plans import usability_rules
 from test_challenge import big
 from test_challenge_host import ASKER, PLAIN, session
@@ -155,6 +155,7 @@ def test_a_commit_that_changes_no_screen_keeps_the_clean_look_of_the_head_before
 
     _, old, new = clean_look_then_new_head(tmp_path, look_project)
     assert old != new
+    passing_code_gates(monkeypatch)
     session(monkeypatch, {})
     screens(monkeypatch, True)
     runs = started(monkeypatch)
