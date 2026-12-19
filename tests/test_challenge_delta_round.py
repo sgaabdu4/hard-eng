@@ -295,6 +295,20 @@ def rebased_onto(branch: Path, number: int, text: str) -> None:
     )
 
 
+def resolve(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, base: dict[int, str]
+) -> None:
+    """End the rebase conflict on line 5 with a line that holds both sides, keeping the branch's line 2 and the `base` lines."""
+    resolved = SHARED.splitlines(keepends=True)
+    for number, text in {**base, 2: "shared_2 = 'branch'\n"}.items():
+        resolved[number - 1] = text
+    resolved[4] = "shared_5 = 'both'\n"
+    (branch / "shared.py").write_text("".join(resolved))
+    git(branch, "add", "shared.py")
+    monkeypatch.setenv("GIT_EDITOR", "true")
+    git(branch, "rebase", "--continue")
+
+
 def test_a_round_after_a_clean_review_and_a_rebase_is_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,13 +337,7 @@ def test_a_finding_on_a_resolved_conflict_line_counts(
 ) -> None:
     clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
     rebased_onto(branch, 5, "shared_5 = 'base'\n")
-    resolved = SHARED.splitlines(keepends=True)
-    resolved[1] = "shared_2 = 'branch'\n"
-    resolved[4] = "shared_5 = 'both'\n"
-    (branch / "shared.py").write_text("".join(resolved))
-    git(branch, "add", "shared.py")
-    monkeypatch.setenv("GIT_EDITOR", "true")
-    git(branch, "rebase", "--continue")
+    resolve(branch, monkeypatch, {})
     output = (
         "shared.py:5 `must fix` the resolution drops the base value\nVERDICT: findings"
     )
@@ -429,7 +437,9 @@ def test_a_branch_that_merges_its_base_hunts_no_base_line(
     on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
     git(branch, "merge", "-q", "--no-edit", "main")
     edit(branch, "src/a.py", 3, "line_3 = 33\n")
-    output = "base_code.py:2 `must fix` the base reads a missing name\nVERDICT: findings"
+    output = (
+        "base_code.py:2 `must fix` the base reads a missing name\nVERDICT: findings"
+    )
     prompt = run(branch, tmp_path, "fix after the merge", output)
     assert DELTA in prompt
     assert f"since the last review at {last}" in prompt
@@ -451,7 +461,6 @@ def test_a_must_fix_in_a_file_with_a_non_ascii_name_counts(
     assert (outcome, open_places) == ("findings", ["src/caf\u00e9.py:1"])
 
 
-
 def test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,3 +470,99 @@ def test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round(
     prompt = run(branch, tmp_path, "a new file", output)
     assert DELTA not in prompt
     assert record_of(branch)["outcome"] == "findings"
+
+
+BASE_LINES = (
+    "base_code.py:2 `must fix` the base reads a missing name\n"
+    ".hooks/challenge_host.py:1 `must fix` the host value is wrong\n"
+)
+
+
+def test_a_base_review_input_and_a_new_branch_commit_hunt_only_the_branch_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(LINES)
+    run(branch, tmp_path, "the change", FIRST)
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
+    git(branch, "rebase", "-q", "main")
+    edit(branch, "src/a.py", 5, "line_5 = 55\n")
+    output = (
+        f"src/a.py:5 `must fix` the new value is wrong\n{BASE_LINES}VERDICT: findings"
+    )
+    prompt = run(branch, tmp_path, "new branch code", output)
+    assert DELTA in prompt
+    assert "src/a.py:5: line_5 = 55" in prompt
+    assert "base = a.line_1" not in prompt
+    assert "host = 1" not in prompt
+    outcome, open_places, text = counted(branch)
+    assert (outcome, open_places) == ("findings", ["src/a.py:5"])
+    assert f"{challenge.NOT_COUNTED}base_code.py:2" in text
+    assert f"{challenge.NOT_COUNTED}.hooks/challenge_host.py:1" in text
+
+
+def test_a_base_review_input_and_a_conflict_hunt_only_the_resolved_branch_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    base = {9: "shared_9 = 90\n"}
+    lines = SHARED.splitlines(keepends=True)
+    lines[4], lines[8] = "shared_5 = 'base'\n", base[9]
+    on_main(branch, "shared.py", "".join(lines))
+    subprocess.run(
+        ["git", "rebase", "-q", "main"], cwd=branch, capture_output=True, check=False
+    )
+    resolve(branch, monkeypatch, base)
+    output = (
+        "shared.py:5 `must fix` the resolution drops the base value\n"
+        "shared.py:9 `must fix` the base value is too large\n"
+        ".hooks/challenge_host.py:1 `must fix` the host value is wrong\n"
+        "VERDICT: findings"
+    )
+    prompt = review_now(branch, tmp_path, output)
+    assert DELTA in prompt
+    assert "shared.py:5: shared_5 = 'both'" in prompt
+    assert "shared_9 = 90" not in prompt
+    assert "host = 1" not in prompt
+    outcome, open_places, text = counted(branch)
+    assert (outcome, open_places) == ("findings", ["shared.py:5"])
+    assert f"{challenge.NOT_COUNTED}shared.py:9" in text
+    assert f"{challenge.NOT_COUNTED}.hooks/challenge_host.py:1" in text
+
+
+@pytest.mark.parametrize("remade", ["reset", "created again"])
+def test_a_branch_made_again_gets_a_first_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remade: str
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    git(branch, "checkout", "-q", "main")
+    if remade == "reset":
+        git(branch, "checkout", "-q", "-B", "feature", "main")
+    else:
+        git(branch, "branch", "-q", "-D", "feature")
+        git(branch, "checkout", "-q", "-b", "feature", "main")
+    (branch / "src").mkdir(exist_ok=True)
+    (branch / "src/again.py").write_text("again = 1\n")
+    output = "src/again.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "the branch made again", output)
+    assert DELTA not in prompt
+    assert "This is the one open round" in prompt
+    assert record_of(branch)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize("name", ["docs/guide.md", "AGENTS.md"])
+def test_a_must_fix_on_a_changed_markdown_or_rule_line_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    path = branch / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# Guide\n\n- Run the delta check before each push.\n")
+    output = f"{name}:3 `must fix` the rule names a check that does not exist\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "a rule line", output)
+    assert DELTA in prompt
+    outcome, open_places, _ = counted(branch)
+    assert (outcome, open_places) == ("findings", [f"{name}:3"])
