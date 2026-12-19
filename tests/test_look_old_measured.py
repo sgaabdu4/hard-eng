@@ -285,6 +285,50 @@ def counted(ends: "look_ends.Ends", line: str) -> bool:
     return look_ends.without_uncounted("findings", [line], ends)[0] == "findings"
 
 
+@pytest.mark.parametrize("matching", [True, False], ids=["equal", "different"])
+@pytest.mark.parametrize("older", [False, True], ids=["update-only", "older-base"])
+def test_the_update_capture_decides_the_measured_item_on_an_untouched_picture(
+    project: Path, matching: bool, older: bool
+) -> None:
+    from test_base_capture_counts import SCREEN, save, update
+
+    start = branch_off(project)
+    first = update(project)
+    head = save(project, SCREEN)
+    digest = "d" * 64
+    shared = {"sha256": digest, "route": "/leads", "dirty": False, "width": 390}
+    facts = LEFT if matching else RIGHT
+    captures: list[dict[str, object]] = [
+        {**shared, "image": "before.png", "commit": first, "measured": facts},
+        {**shared, "image": "after.png", "commit": head, "measured": LEFT},
+    ]
+    if older:
+        captures.append(
+            {
+                **shared,
+                "image": "old.png",
+                "commit": start,
+                "measured": RIGHT if matching else LEFT,
+            }
+        )
+    frame = "image-1.png"
+    ends = look_ends.ends_of(
+        project,
+        head,
+        start,
+        [(frame, "after.png", digest)],
+        [],
+        look_pictures.Pictures(captures),
+        start,
+    )
+    assert ends.untouched == {frame}
+    assert ends.measured == {frame: (LEFT, facts)}
+    assert (
+        counted(ends, f"Alignment: Fail — {NOT_CENTRED} Fix: change it.")
+        is not matching
+    )
+
+
 def test_a_colour_item_on_an_untouched_picture_still_counts(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
