@@ -186,6 +186,32 @@ def test_the_pre_fix_tree_makes_generated_dart_files_whose_source_differs(
     assert [(tree / rel).read_text() for rel in L10N] == ["// l10n made\n"] * 2
 
 
+OPTIONS = "app/lib/options.dart"
+
+
+def test_the_pre_fix_tree_copies_an_ignored_dart_input_after_one_full_build(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = f"if [ -e lib/options.dart ]; then echo held >> {tmp_path / 'tools.log'}; fi"
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={"app/.gitignore": "lib/options.dart\n"},
+        outputs=(OPTIONS,),
+        dart=held,
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    copied = tree / OPTIONS
+    assert (copied.read_text() if copied.is_file() else "") == _gen(OPTIONS)
+    tools = log.read_text() if log.is_file() else ""
+    builds = [line for line in tools.splitlines() if line.startswith("dart ")]
+    assert len(builds) == 1
+    assert "--build-filter" not in builds[0]
+    assert "held" not in tools
+
+
 def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -739,7 +765,7 @@ def test_an_output_with_no_same_name_source_alone_is_made_and_refused_only_on_a_
         assert regression_red.prepare_deps(repository, tree, GROUP, GATE, limit) == (
             problem
         )
-        assert not (tree / AGGREGATE[0]).exists()
+        assert (tree / AGGREGATE[0]).exists() == (problem is None)
     git(repository, "worktree", "remove", "--force", str(tree))
     git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
     write(repository, "app/.dart_tool/package_config.json", '{"packages": []}\n')
