@@ -1,4 +1,5 @@
 use crate::host::{Job, Pull};
+use crate::jobs;
 use crate::record::{Kind, Outcome, Record, Writer};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -46,6 +47,7 @@ pub enum Reason {
     BaseMoved { was: String, now: String },
     NoRun,
     RunNotFinished(String),
+    NoHostJob,
     JobMissing,
     JobAmbiguous,
     JobOtherHead,
@@ -79,6 +81,7 @@ impl Reason {
             Reason::BaseMoved { .. } => "base-moved",
             Reason::NoRun => "no-run",
             Reason::RunNotFinished(_) => "run-not-finished",
+            Reason::NoHostJob => "no-host-job",
             Reason::JobMissing => "job-missing",
             Reason::JobAmbiguous => "job-ambiguous",
             Reason::JobOtherHead => "job-other-head",
@@ -116,8 +119,9 @@ impl Reason {
             Reason::BaseMoved { was, now } => format!("the base commit moved from {was} to {now} while the program read the host"),
             Reason::NoRun => "the host has no finished pull request run of the trusted workflow for this head commit".into(),
             Reason::RunNotFinished(status) => format!("the run is {status}, not completed"),
-            Reason::JobMissing => "the newest attempt of the run has no job of this name".into(),
-            Reason::JobAmbiguous => "the newest attempt of the run has more than one job of this name".into(),
+            Reason::NoHostJob => "the program's rules name no host job that makes this record".into(),
+            Reason::JobMissing => "the newest attempt of the run has no host job of the name that makes this record".into(),
+            Reason::JobAmbiguous => "the newest attempt of the run has more than one host job of the name that makes this record".into(),
             Reason::JobOtherHead => "the host's job ran for another commit".into(),
             Reason::JobNotFinished(status) => format!("the job is {status}, not completed"),
             Reason::JobSkipped => "the host says the job was skipped, and only success counts".into(),
@@ -128,10 +132,10 @@ impl Reason {
             Reason::OlderAttempt { record, run } => format!("the record was written by attempt {record}, and the newest attempt is {run}"),
             Reason::OtherRun { record, run } => format!("the record names run {record}, and it was downloaded from run {run}"),
             Reason::ForgedWriter => "the record does not name this run of the trusted workflow as its writer".into(),
-            Reason::NoRecord => "the run has no record artifact for this job".into(),
+            Reason::NoRecord => "the artifact of the host job that makes this record holds no record of this job".into(),
             Reason::RecordExpired => "the record artifact of this job has expired".into(),
             Reason::RecordUnreadable(why) => format!("the record artifact cannot be read: {why}"),
-            Reason::RecordAmbiguous => "the record artifact holds more than one record, or none, for this job".into(),
+            Reason::RecordAmbiguous => "the record artifact holds more than one record for this job".into(),
             Reason::OtherTree => "the record is for another tree than the head commit's".into(),
             Reason::OtherBase => "the record is for another base commit than the pull request's".into(),
             Reason::RecordNotSuccess => "the record's own result is not success".into(),
@@ -254,7 +258,10 @@ fn pull_problem(facts: &Facts<'_>) -> Option<Reason> {
 }
 
 fn job_problem(facts: &Facts<'_>, run: &RunFact, name: &str) -> Option<Reason> {
-    let mut named = facts.jobs.iter().filter(|job| job.name == name);
+    let Some(host) = jobs::host_job(name) else {
+        return Some(Reason::NoHostJob);
+    };
+    let mut named = facts.jobs.iter().filter(|job| job.name == host);
     let job = named.next();
     let Some(job) = job else {
         return Some(Reason::JobMissing);

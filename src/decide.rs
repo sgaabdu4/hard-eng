@@ -140,33 +140,50 @@ fn fetch_records(
     jobs_found: &[host::Job],
 ) -> Result<BTreeMap<String, Found>, CheckError> {
     let artifacts = host.artifacts(&config.repo, run.id)?;
+    let mut hosts: Vec<&'static str> = expected
+        .iter()
+        .filter_map(|name| jobs::host_job(name))
+        .collect();
+    hosts.sort_unstable();
+    hosts.dedup();
     let mut found = BTreeMap::new();
-    for name in expected {
+    for host_job in hosts {
         let succeeded = jobs_found
             .iter()
-            .any(|job| job.name == *name && job.conclusion.as_deref() == Some("success"));
+            .any(|job| job.name == host_job && job.conclusion.as_deref() == Some("success"));
         if !succeeded {
             continue;
         }
-        let wanted = format!("records-{name}-{}", run.attempt);
+        let wanted = format!("records-{host_job}-{}", run.attempt);
         let mut named = artifacts.iter().filter(|artifact| artifact.name == wanted);
-        let outcome = match (named.next(), named.next()) {
-            (None, _) => Found::NoArtifact,
-            (Some(_), Some(_)) => Found::Ambiguous,
-            (Some(artifact), None) if artifact.expired => Found::Expired,
+        let archive: Result<Vec<u8>, Found> = match (named.next(), named.next()) {
+            (None, _) => Err(Found::NoArtifact),
+            (Some(_), Some(_)) => Err(Found::Ambiguous),
+            (Some(artifact), None) if artifact.expired => Err(Found::Expired),
             (Some(artifact), None) => {
                 let own = artifact
                     .workflow_run
                     .as_ref()
                     .is_some_and(|owner| owner.id == run.id && owner.head_sha == run.head_sha);
                 if own {
-                    open(&host.download(&config.repo, artifact.id)?, name)
+                    Ok(host.download(&config.repo, artifact.id)?)
                 } else {
-                    Found::Unreadable("the artifact belongs to another run".into())
+                    Err(Found::Unreadable(
+                        "the artifact belongs to another run".into(),
+                    ))
                 }
             }
         };
-        found.insert(name.clone(), outcome);
+        for name in expected
+            .iter()
+            .filter(|name| jobs::host_job(name) == Some(host_job))
+        {
+            let outcome = match &archive {
+                Ok(bytes) => open(bytes, name),
+                Err(problem) => problem.clone(),
+            };
+            found.insert(name.clone(), outcome);
+        }
     }
     Ok(found)
 }
@@ -204,6 +221,7 @@ fn open(bytes: &[u8], job: &str) -> Found {
         .filter(|record| matches!(&record.kind, Kind::CheckJob { job: named } if named == job));
     match (mine.next(), mine.next()) {
         (Some(record), None) => Found::Record(Box::new(record)),
+        (None, _) => Found::NoArtifact,
         _ => Found::Ambiguous,
     }
 }

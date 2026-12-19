@@ -16,6 +16,17 @@ pub const TYPES: &str = "js-types";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 
+pub const CHECK_HOST: &str = "check";
+pub const VERIFY_HOST: &str = "verify";
+
+pub fn host_job(job: &str) -> Option<&'static str> {
+    match job {
+        FORMAT | LINT | SWITCH_OFFS | TYPES => Some(CHECK_HOST),
+        TEST | COVERED => Some(VERIFY_HOST),
+        _ => None,
+    }
+}
+
 pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     if loaded.changes.is_empty() {
         return Ok(Vec::new());

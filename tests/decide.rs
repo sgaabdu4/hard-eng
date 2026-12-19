@@ -142,17 +142,41 @@ struct World {
     blobs: BTreeMap<u64, Vec<u8>>,
 }
 
-fn artifact_json(id: u64, job: &str, run: u64, head: &str, expired: bool) -> Value {
-    artifact_for(id, job, 1, run, head, expired)
+const HOSTS: [&str; 2] = ["check", "verify"];
+
+fn host_of(job: &str) -> &'static str {
+    if job == "js-test" || job == "changed-lines-covered" {
+        "verify"
+    } else {
+        "check"
+    }
 }
 
-fn artifact_for(id: u64, job: &str, attempt: u32, run: u64, head: &str, expired: bool) -> Value {
+fn artifact_json(id: u64, host: &str, run: u64, head: &str, expired: bool) -> Value {
+    artifact_for(id, host, 1, run, head, expired)
+}
+
+fn artifact_for(id: u64, host: &str, attempt: u32, run: u64, head: &str, expired: bool) -> Value {
     json!({
         "id": id,
-        "name": format!("records-{job}-{attempt}"),
+        "name": format!("records-{host}-{attempt}"),
         "expired": expired,
         "workflow_run": {"id": run, "head_sha": head},
     })
+}
+
+fn host_archive(
+    case: &Case,
+    host: &str,
+    writer: &Writer,
+    base: &str,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut files = Vec::new();
+    for job in case.jobs.iter().filter(|job| host_of(job) == host) {
+        let body = record(job, &case.tree, base, writer.clone(), Outcome::Success).to_json()?;
+        files.push((format!("{}/{job}.json", case.tree), body.into_bytes()));
+    }
+    zip_of(&files)
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -165,15 +189,16 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         artifacts: Vec::new(),
         blobs: BTreeMap::new(),
     };
-    for (number, job) in case.jobs.iter().enumerate() {
+    for (number, host) in HOSTS.iter().enumerate() {
         let id = 1000 + number as u64;
-        world.jobs.push(job_json(job, &case.head, 1, "success"));
+        world.jobs.push(job_json(host, &case.head, 1, "success"));
         world
             .artifacts
-            .push(artifact_json(id, job, RUN, &case.head, false));
-        world
-            .blobs
-            .insert(id, archive(case, job, ci_writer(RUN, 1))?);
+            .push(artifact_json(id, host, RUN, &case.head, false));
+        world.blobs.insert(
+            id,
+            host_archive(case, host, &ci_writer(RUN, 1), &case.repo.base)?,
+        );
     }
     Ok(world)
 }
@@ -355,7 +380,7 @@ fn a_record_that_claims_a_ci_writer_does_not_pass_when_the_host_says_the_job_fai
 -> Result<(), Box<dyn Error>> {
     let case = case("decide-claim")?;
     let mut world = standard(&case)?;
-    world.jobs[0] = job_json(&case.jobs[0], &case.head, 1, "failure");
+    world.jobs[0] = job_json("check", &case.head, 1, "failure");
     let fake = start(world)?;
     refused(&ask(&case, &fake, &[])?, "job-failed", Some(&case.jobs[0]));
     Ok(())
@@ -402,27 +427,10 @@ fn a_record_from_another_run_is_refused() -> Result<(), Box<dyn Error>> {
 fn a_record_of_an_older_attempt_is_refused() -> Result<(), Box<dyn Error>> {
     let case = case("decide-older")?;
     let job = case.jobs[0].clone();
-    let mut world = standard(&case)?;
-    world.attempt = 2;
-    world.runs = vec![run_json(&case.head, 2, "completed")];
-    world.jobs = case
-        .jobs
-        .iter()
-        .map(|name| job_json(name, &case.head, 2, "success"))
-        .collect();
-    world.artifacts = Vec::new();
-    for (number, name) in case.jobs.iter().enumerate() {
-        let id = 1000 + number as u64;
-        world
-            .artifacts
-            .push(artifact_for(id, name, 2, RUN, &case.head, false));
-        world
-            .blobs
-            .insert(id, archive(&case, name, ci_writer(RUN, 2))?);
-    }
+    let mut world = second_attempt(&case)?;
     world
         .blobs
-        .insert(1000, archive(&case, &job, ci_writer(RUN, 1))?);
+        .insert(2000, archive(&case, &job, ci_writer(RUN, 1))?);
     let fake = start(world)?;
     let answer = ask(&case, &fake, &[])?;
     refused(&answer, "older-attempt", Some(&job));
@@ -449,7 +457,7 @@ fn a_job_that_the_host_did_not_end_in_success_is_refused_with_its_own_word()
         ("surprise", "job-unknown-result"),
     ] {
         let mut world = standard(&case)?;
-        world.jobs[0] = job_json(&job, &case.head, 1, conclusion);
+        world.jobs[0] = job_json("check", &case.head, 1, conclusion);
         let fake = start(world)?;
         refused(&ask(&case, &fake, &[])?, word, Some(&job));
     }
@@ -476,12 +484,12 @@ fn a_missing_or_expired_record_artifact_is_refused() -> Result<(), Box<dyn Error
     refused(&ask(&case, &fake, &[])?, "no-record", Some(&job));
 
     let mut expired = standard(&case)?;
-    expired.artifacts[0] = artifact_json(1000, &job, RUN, &case.head, true);
+    expired.artifacts[0] = artifact_json(1000, "check", RUN, &case.head, true);
     let fake = start(expired)?;
     refused(&ask(&case, &fake, &[])?, "record-expired", Some(&job));
 
     let mut other = standard(&case)?;
-    other.artifacts[0] = artifact_json(1000, &job, 55, &case.head, false);
+    other.artifacts[0] = artifact_json(1000, "check", 55, &case.head, false);
     let fake = start(other)?;
     refused(&ask(&case, &fake, &[])?, "record-unreadable", Some(&job));
     Ok(())
@@ -571,18 +579,10 @@ fn a_base_that_moved_is_refused_in_the_host_and_in_the_record() -> Result<(), Bo
 
 fn world_with_other_base(case: &Case) -> Result<World, Box<dyn Error>> {
     let mut world = standard(case)?;
-    world.pulls = vec![pull(&case.head, &case.repo.base)];
-    for (number, job) in case.jobs.iter().enumerate() {
+    for (number, host) in HOSTS.iter().enumerate() {
         world.blobs.insert(
             1000 + number as u64,
-            archive_with(
-                case,
-                job,
-                ci_writer(RUN, 1),
-                &case.tree,
-                &"4".repeat(40),
-                Outcome::Success,
-            )?,
+            host_archive(case, host, &ci_writer(RUN, 1), &"4".repeat(40))?,
         );
     }
     Ok(world)
@@ -738,7 +738,7 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
                 .any(|(name, _)| name.ends_with(".evidence.json")),
             "no evidence file was written"
         );
-        for number in 0..case.jobs.len() {
+        for number in 0..HOSTS.len() {
             world.blobs.insert(1000 + number as u64, zip_of(&files)?);
         }
         Ok(())
@@ -836,21 +836,21 @@ fn second_attempt(case: &Case) -> Result<World, Box<dyn Error>> {
     let mut world = standard(case)?;
     world.attempt = 2;
     world.runs = vec![run_json(&case.head, 2, "completed")];
-    world.jobs = case
-        .jobs
+    world.jobs = HOSTS
         .iter()
-        .map(|name| job_json(name, &case.head, 2, "success"))
+        .map(|host| job_json(host, &case.head, 2, "success"))
         .collect();
     let first = world.artifacts.clone();
     world.artifacts = Vec::new();
-    for (number, name) in case.jobs.iter().enumerate() {
+    for (number, host) in HOSTS.iter().enumerate() {
         let id = 2000 + number as u64;
         world
             .artifacts
-            .push(artifact_for(id, name, 2, RUN, &case.head, false));
-        world
-            .blobs
-            .insert(id, archive(case, name, ci_writer(RUN, 2))?);
+            .push(artifact_for(id, host, 2, RUN, &case.head, false));
+        world.blobs.insert(
+            id,
+            host_archive(case, host, &ci_writer(RUN, 2), &case.repo.base)?,
+        );
     }
     world.artifacts.extend(first);
     Ok(world)
@@ -871,7 +871,7 @@ fn a_job_that_a_failed_only_rerun_carries_over_from_attempt_one_is_refused()
 -> Result<(), Box<dyn Error>> {
     let case = case("decide-carried")?;
     let mut world = second_attempt(&case)?;
-    world.jobs[0] = job_json(&case.jobs[0], &case.head, 1, "success");
+    world.jobs[0] = job_json("check", &case.head, 1, "success");
     let fake = start(world)?;
     refused(
         &ask(&case, &fake, &[])?,
@@ -923,5 +923,82 @@ fn collect(
             into.push((name, fs::read(&path)?));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_host_job_that_is_skipped_refuses_all_four_check_jobs_by_name() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-skipped-host")?;
+    let mut world = standard(&case)?;
+    world.jobs[0] = job_json("check", &case.head, 1, "skipped");
+    let fake = start(world)?;
+    let answer = ask(&case, &fake, &[])?;
+    let checks: Vec<&String> = case
+        .jobs
+        .iter()
+        .filter(|job| host_of(job) == "check")
+        .collect();
+    assert_eq!(checks.len(), 4, "{:?}", case.jobs);
+    for job in checks {
+        refused(&answer, "job-skipped", Some(job));
+    }
+    assert_eq!(
+        answer.err.matches("job-skipped").count(),
+        4,
+        "{}",
+        answer.err
+    );
+    Ok(())
+}
+
+#[test]
+fn a_record_of_a_verify_job_found_in_the_check_artifact_is_refused() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-wrong-artifact")?;
+    let mut world = standard(&case)?;
+    let mut files = Vec::new();
+    for job in case.jobs.iter().filter(|job| host_of(job) == "check") {
+        let body = record(
+            job,
+            &case.tree,
+            &case.repo.base,
+            ci_writer(RUN, 1),
+            Outcome::Success,
+        )
+        .to_json()?;
+        files.push((format!("{}/{job}.json", case.tree), body.into_bytes()));
+    }
+    files.push((
+        format!("{}/js-test.json", case.tree),
+        record(
+            "js-test",
+            &case.tree,
+            &case.repo.base,
+            ci_writer(RUN, 1),
+            Outcome::Success,
+        )
+        .to_json()?
+        .into_bytes(),
+    ));
+    world.blobs.insert(1000, zip_of(&files)?);
+    world.blobs.insert(1001, zip_of(&[])?);
+    let fake = start(world)?;
+    let answer = ask(&case, &fake, &[])?;
+    refused(&answer, "no-record", Some("js-test"));
+    refused(&answer, "no-record", Some("changed-lines-covered"));
+    assert_eq!(answer.err.matches("no-record").count(), 2, "{}", answer.err);
+    Ok(())
+}
+
+#[test]
+fn each_check_runs_once_so_the_host_has_two_jobs_and_two_artifacts() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-two-hosts")?;
+    let fake = start(standard(&case)?)?;
+    assert_eq!(ask(&case, &fake, &[])?.code, Some(0));
+    let downloads = fake
+        .targets()
+        .iter()
+        .filter(|call| call.target.ends_with("/zip"))
+        .count();
+    assert_eq!(downloads, 2);
     Ok(())
 }
