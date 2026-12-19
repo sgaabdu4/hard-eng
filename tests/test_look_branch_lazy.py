@@ -233,3 +233,30 @@ def test_three_widths_share_the_ancestry_check(
     with keeping("records", "run", "references"):
         starts = measured(judge, monkeypatch)
     assert starts <= (3 if before_plan else 1)
+
+
+def test_an_app_capture_without_an_update_uses_only_the_batch_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_regress import WHOLE
+    from test_ui_regress_app_commit import every
+    from ui_regress import regress_problem
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "after-base", {}, every(WHOLE))
+    save(root, {"src/App.tsx": "export const App = () => <p>Draft</p>\n"})
+    take(root, "draft", {}, every(WHOLE))
+    head = save(root, SCREEN)
+    take(root, "after", {}, every(WHOLE))
+
+    def judge() -> None:
+        assert (
+            regress_problem(root, root, [(["after"], [])], {}, lambda: base, head)
+            is None
+        )
+
+    with keeping("records", "run", "references"):
+        assert measured(judge, monkeypatch) == 1
