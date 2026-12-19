@@ -227,6 +227,37 @@ def test_a_stat_open_outside_the_sampler_still_fails_the_strict_count(
     assert f"    {path!r}: base 0, head 1, control 0" in lines
 
 
+def sampler_runs(*samples: tuple[int, int]) -> hook_work.Runs:
+    return [
+        {
+            **dict.fromkeys(hook_work.COUNTS, 10),
+            "sampler reads": reads,
+            "sampler scans": scans,
+            "exit": 0,
+            "outcome": "0",
+            "failed gates": "",
+        }
+        for reads, scans in samples
+    ]
+
+
+def test_sampler_verdict_uses_the_counts_in_the_table(tmp_path: Path) -> None:
+    counted = {
+        "base": sampler_runs((27, 13)) * 5,
+        "head": sampler_runs((26, 13)) + sampler_runs((29, 13)) * 4,
+        "control": sampler_runs((26, 13)) + sampler_runs((30, 15)) * 4,
+    }
+    timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 1.0)], 0.0)
+    measured = hook_work.Measured(counted, timing, {}, {})
+    lines = hook_work.count_lines("pre-push", measured, tmp_path)
+    rows = count_table(lines, "pre-push")
+    assert rows["sampler reads"] == [27, 26, 26, 4]
+    assert rows["sampler scans"] == [13, 13, 13, 2]
+    line = hook_work.verdict("pre-push", counted, timing, None)
+    assert "sampler reads" not in line
+    assert "counts head <= base: yes" in line
+
+
 @pytest.mark.parametrize(
     ("base", "head", "control", "expected"),
     [
@@ -244,19 +275,11 @@ def test_verdict_judges_sampler_reads_per_scan(
     control: tuple[int, int],
     expected: str,
 ) -> None:
-    counted: hook_work.Counted = {}
-    for side, (reads, scans) in zip(
-        hook_work.SIDES, (base, head, control), strict=True
-    ):
-        counted[side] = [
-            {
-                **dict.fromkeys(hook_work.COUNTS, 10),
-                "sampler reads": reads,
-                "sampler scans": scans,
-                "outcome": "0",
-                "failed gates": "",
-            }
-        ]
+    counted = {
+        "base": sampler_runs(base),
+        "head": sampler_runs(head),
+        "control": sampler_runs(control),
+    }
     timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 1.0)], 0.0)
     line = hook_work.verdict("session", counted, timing, None)
     assert f"counts head <= base: {expected}" in line
