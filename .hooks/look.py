@@ -865,7 +865,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             fresh, images, digests, keys, skipped, judged_names(lacking), reasons
         )
         record = combined(images, digests, base, covered, fresh, root)
-        stamped(record, keys, design_digest, root)
+        stamped(record, keys, design_digest)
         record["head"] = head
         record["tree"] = tree
         with_plan(record, rel_plan, plan_digest, decisions)
