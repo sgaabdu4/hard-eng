@@ -15,16 +15,28 @@ REQUEST_JS = """const request = (operation) => new Promise((resolve, reject) => 
 });"""
 DUMP_JS = """(async () => {
 REQUEST_JS
-const jsonValue = (value, seen) => {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value) && !Object.is(value, -0);
-  if (typeof value !== "object" || seen.has(value)) return false;
+const valueKind = (value, seen) => {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return "";
+  if (typeof value === "number") {
+    return Number.isFinite(value) && !Object.is(value, -0) ? "" : "a non-finite number or negative zero";
+  }
+  if (typeof value !== "object") return "a non-JSON primitive";
+  if (seen.has(value)) return "a shared or cyclic reference";
   seen.add(value);
   const keys = Object.keys(value);
   if (Array.isArray(value)) {
-    if (keys.length !== value.length || keys.some((key, i) => key !== String(i))) return false;
-  } else if (Object.getPrototypeOf(value) !== Object.prototype) return false;
-  return keys.every((key) => jsonValue(value[key], seen));
+    if (keys.length !== value.length || keys.some((key, i) => key !== String(i))) return "a non-JSON array";
+  } else if (Object.getPrototypeOf(value) !== Object.prototype) {
+    if (value instanceof Blob) return "a Blob";
+    if (value instanceof Date) return "a Date";
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return "binary data";
+    return "a non-JSON object";
+  }
+  for (const key of keys) {
+    const kind = valueKind(value[key], seen);
+    if (kind) return kind;
+  }
+  return "";
 };
 const readStore = async (db, name) => {
   const store = db.transaction(name).objectStore(name);
@@ -35,7 +47,10 @@ const readStore = async (db, name) => {
   });
   const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
   const rows = keys.map((key, index) => [key, values[index]]);
-  if (!rows.every((row) => jsonValue(row, new WeakSet()))) throw new Error();
+  for (const row of rows) {
+    const kind = valueKind(row, new WeakSet());
+    if (kind) return { kind };
+  }
   return { name, keyPath, autoIncrement, indexes, rows };
 };
 const asciiJson = (value) => JSON.stringify(value).replace(/[^\\x20-\\x7e]/g,
@@ -53,6 +68,7 @@ for (const { name, version } of await indexedDB.databases()) {
     for (const storeName of db.objectStoreNames) {
       try {
         const store = await readStore(db, storeName);
+        if (store.kind) return JSON.stringify({ error: [name, storeName], kind: store.kind });
         bytes += wireSize(store);
         if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name, storeName], bytes });
         stores.push(store);
@@ -140,6 +156,11 @@ class CopyRefused(ValueError):
     pass
 
 
+def login_place(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
+
+
 def safe_step(
     step: Callable[..., str], problem: str, *arguments: str, text: str | None = None
 ) -> str:
@@ -172,8 +193,10 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
     if not isinstance(copy, dict):
         raise ValueError(problem)
     if "error" in copy:
+        kind = copy.get("kind")
+        reason = f" contains {kind} and" if isinstance(kind, str) else ""
         raise CopyRefused(
-            f"IndexedDB {_place(copy['error'])} could not be saved faithfully"
+            f"IndexedDB {_place(copy['error'])}{reason} could not be saved faithfully"
         )
     if "tooLarge" in copy:
         raise CopyRefused(

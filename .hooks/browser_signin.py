@@ -17,6 +17,7 @@ from browser import (
     require,
     run_tool,
 )
+from browser_indexed_db import login_place
 from gate_config import parse_config
 
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
@@ -36,11 +37,6 @@ def environment_value(name: str, env_file: Path | None) -> str:
             if key.strip() == name:
                 return value.strip().strip("'\"")
     raise ValueError(f"{name} is not set in the environment or the role's env_file")
-
-
-def login_place(url: str) -> str:
-    parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
 
 
 def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> str:

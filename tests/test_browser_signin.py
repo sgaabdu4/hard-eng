@@ -322,7 +322,7 @@ def test_cookie_signin_passes_with_an_unsupported_database(
     assert signin(browser, tmp_path) == 0
     assert COPY not in json.loads(role.read_text())
     error = capsys.readouterr().err
-    assert all(word in error for word in ("skipped", "account", "people"))
+    assert all(word in error for word in ("skipped", "account", "people", "Blob"))
     capture(browser, tmp_path, f"{site}/app.html", "cookie", "--state", str(role))
     check_images(kept(tmp_path, "cookie"))
 
@@ -803,7 +803,7 @@ def test_indexeddb_failures_keep_saved_values_private(
         account_page(tmp_path)
     real = browser.run_tool
     marker = {
-        "dump": "const jsonValue",
+        "dump": "const valueKind",
         "restore": "const saved = JSON.parse",
         "capture-restore": "const saved = JSON.parse",
         "plain-restore": "const saved = JSON.parse",
