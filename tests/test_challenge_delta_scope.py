@@ -505,6 +505,7 @@ def test_a_must_fix_marker_at_the_line_start_with_no_place_gives_an_open_round(
 
 
 PLACELESS_FORM = "A fault with no file and line starts its line with `must fix`, then states the fault."
+ONLY_THAT_FORM = "Start no other line with those words."
 
 
 def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_place(
@@ -517,5 +518,5 @@ def test_the_open_and_the_delta_round_prompts_state_the_form_of_a_fault_with_no_
     edit(branch, "src/a.py", 4, "line_4 = 44\n")
     delta = run(branch, tmp_path, "the fix", "VERDICT: clean")
     assert "This is a delta round" in delta
-    assert PLACELESS_FORM in hunt
-    assert PLACELESS_FORM in delta
+    assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in hunt
+    assert f"{PLACELESS_FORM} {ONLY_THAT_FORM}" in delta
