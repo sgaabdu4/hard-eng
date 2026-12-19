@@ -1,6 +1,7 @@
 """A state whose click control the base lacks passes the push check only on a recorded failed replay of the same steps at the base, and every finding in it is new."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -513,3 +514,75 @@ def test_a_nearer_update_decides_which_click_was_absent(tmp_path: Path) -> None:
         image.with_suffix(".json").rename(image.with_name("a-" + image.stem + ".json"))
     absent(root, first, steps=steps, step=1)
     assert ui_regress._absent_step(root, base, head, read(root, "after"), root) == 1
+
+
+def follow_update_steps(
+    root: Path,
+    site: str,
+    first: str,
+    text: str,
+    steps: list[list[str]],
+    *,
+    missing: bool,
+) -> None:
+    from test_ui_regress_app_commit import BROWSER, run_printed
+
+    assert "at the base" not in text and base_of(root)[:12] not in text
+    commands = [
+        item
+        for item in re.findall(r"`([^`]+)`", text)
+        if item.startswith(("git switch", BROWSER))
+    ]
+    switch = f"git switch --detach {first[:12]}"
+    assert commands[-3] == switch and commands[-1] == "git switch -"
+    assert len(commands) == (3 if missing else 4)
+    names = ["after-base"] if missing else ["after-start", "after-start-base"]
+    if not missing:
+        assert "the same steps" not in text
+        if steps:
+            assert "only the steps before click 2" in text
+    states = root.parent / "states.json"
+    for command in commands:
+        if command.startswith(BROWSER):
+            name = names.pop(0)
+            if steps:
+                assert f"entry named {name}" in text
+                states.write_text(
+                    json.dumps(
+                        [{"name": name, "url": f"{site}/account/", "steps": steps}]
+                    )
+                )
+                command = command.replace("<file>", str(states))
+            else:
+                assert f"--name {name}" in command
+        run_printed(root, command, site, absent=missing and command.startswith(BROWSER))
+
+
+@pytest.mark.parametrize("case", ["missing", "start", "lead"])
+def test_the_update_click_instructions_reach_a_passing_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str, case: str
+) -> None:
+    from test_browser import page
+    from test_ui_regress_app_commit import browser_branch, look_at
+
+    root, _, first, head = browser_branch(tmp_path, monkeypatch)
+    page(
+        tmp_path,
+        "account/index.html",
+        "<main><h1>Account</h1><button id=menu style='width:80px;height:48px;font-size:16px'>Menu</button></main>",
+    )
+    steps = LATER_CLICKS["menu"] if case == "lead" else STEPS
+    url = f"{site}/account/"
+    captures(root, "after", every(WHOLE))
+    replayed(root, "after", url, steps)
+    look_at(root, head)
+    if case == "missing":
+        follow_update_steps(root, site, first, problem(root), steps, missing=True)
+    else:
+        absent(root, first, steps=steps, url=url, step=int(case == "lead"))
+    refusal = problem(root)
+    assert "the route group has no capture" in refusal
+    lead = steps[:1] if case == "lead" else []
+    follow_update_steps(root, site, first, refusal, lead, missing=False)
+    assert git(root, "rev-parse", "HEAD") == head
+    assert problem(root) == ""

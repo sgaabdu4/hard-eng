@@ -371,7 +371,7 @@ def browser_branch(
     return result
 
 
-def run_printed(root: Path, command: str, site: str) -> None:
+def run_printed(root: Path, command: str, site: str, *, absent: bool = False) -> None:
     env = {
         **os.environ,
         "PYTHONPATH": str(Path(capture_fresh.__file__).parent),
@@ -383,7 +383,9 @@ def run_printed(root: Path, command: str, site: str) -> None:
     done = subprocess.run(
         args, cwd=root, env=env, capture_output=True, text=True, check=False
     )
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.returncode == int(absent), done.stdout + done.stderr
+    if absent:
+        assert "finds no element" in done.stderr
 
 
 def follow_capture_steps(root: Path, site: str, first: str, name: str) -> None:
