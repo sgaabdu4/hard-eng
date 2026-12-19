@@ -554,6 +554,7 @@ fn the_data_folder_follows_xdg_then_home() {
 fn the_tracked_lock_pins_bun_for_both_platforms_over_https() -> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
     let bun = lock.tools.get("bun").ok_or("bun is not in the lock")?;
+    assert!(bun.version.starts_with("1.5."), "{}", bun.version);
     assert!(!bun.version.is_empty() && bun.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
     for platform in ["linux-x64", "darwin-arm64"] {
         let entry = bun.platforms.get(platform).ok_or("platform missing")?;

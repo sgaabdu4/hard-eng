@@ -2,21 +2,21 @@
   "schema": 1,
   "tools": {
     "bun": {
-      "version": "1.4.5",
+      "version": "1.5.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip",
-          "sha256": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb",
+          "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip",
+          "sha256": "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e",
           "root": "bun-linux-x64/",
           "binary": "bun",
-          "content_sha256": "d61e75fbbac28d556deaa6fe7c7cbc23c18b873a6e957ec85376a49b1c709f8c"
+          "content_sha256": "f5701a857224303c3b024261aa80621248458547d7f0bdee430666188776e7fd"
         },
         "darwin-arm64": {
-          "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip",
-          "sha256": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
+          "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-aarch64.zip",
+          "sha256": "f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67",
           "root": "bun-darwin-aarch64/",
           "binary": "bun",
-          "content_sha256": "034847162204adab62c252cf489dcbbc177aa5a1395f82e97859ba768eaef875"
+          "content_sha256": "a781ada11e381006051aa76cab55b29bdaba613b265e819edde45cc4c533b23a"
         }
       }
     },

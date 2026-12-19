@@ -621,6 +621,17 @@ impl JunitState {
                     .case
                     .as_mut()
                     .ok_or("a result is outside a test case")?;
+                if case.name == "(unhandled error)"
+                    && case.line.is_none()
+                    && attributes(start)?
+                        .get("type")
+                        .is_some_and(|kind| kind == "BuildMessage")
+                {
+                    return Err(format!(
+                        "could not load {}",
+                        case.file.as_deref().unwrap_or("test file")
+                    ));
+                }
                 match name.as_str() {
                     "failure" => case.failed = true,
                     "error" => case.errored = true,
