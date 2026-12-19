@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-Refuse a new review until code gates pass. Keep review scope, findings, screen proof and shipping rules unchanged.
+Refuse a new review until code gates pass. A refusal prints every finding of the stage that failed (rules first, then gates) and one rerun command. Keep review scope, findings, screen proof and shipping rules unchanged.
 Journeys: N/A — local command with no screen or message journey.
 
 ## Sources + coverage
@@ -13,7 +13,7 @@ Sources: Issue #1533, read in full (body, no comments).
 Reviewer: N/A — one short issue.
 Deliverables: None
 
-- #1533 late complexity failure and repeated rounds: In scope — A failing head gets all findings before a reviewer or task
+- #1533 late complexity failure and repeated rounds: In scope — A refusal prints every finding of the stage that failed (rules first, then gates) and one rerun command
 - #1533 no weaker checks: In scope — Quick, static and scan gates run together
 - #1533 no extra hook work: In scope — Hook entries retain their module and process budgets
 - #1533 trace, review scope, helper edits, missed or repeated findings, screen evidence and release size: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md), part A covers late gates only
@@ -31,9 +31,14 @@ Handoff: Approval
 Authority: Autonomous local implementation and commits for #1533 part A. The coordinator owns review and delivery.
 Run the combined check at Ready before a new host task or local review, including outside a host session. Reading a pending or completed round starts none. The reviewing session takes and answers an existing task, so neither `--task` nor `--answer` checks code again.
 
+Review declined: .hooks/gate_runner.py:735 A rule failure hides gate findings :: On develop every check runs rules first. Fix the rule and the printed command shows gate findings. Either failure blocks review. Changing that order would affect every hook.
+
 ## Acceptance + steps
 
-- [x] Regression: A failing head gets all findings before a reviewer or task, with one rerun command and no record. After repair that command passes and review starts. Fix `.hooks/challenge_host.py`, `.hooks/gate_runner.py` and `.hooks/reports.py` → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [x] Regression: A refusal prints every finding of the stage that failed (rules first, then gates) and one rerun command. The command starts no reviewer, opens no task and writes no review record. After repair that command passes and review starts. Fix `.hooks/challenge_host.py`, `.hooks/gate_runner.py` and `.hooks/reports.py` → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [x] Without the default branch, both routes and the printed rerun check the resolved explicit base → `tests/test_challenge_host.py::test_code_gates_use_the_explicit_base_without_a_default_branch`.
+- [x] A passing gate that changes a tracked file or creates an unignored file leaves no host request. Commit the file to proceed → `tests/test_challenge_host.py::test_host_reports_files_written_by_passing_gates`.
+- [x] Local review protects tracked edits before gates and allows untracked files → `tests/test_challenge_host.py::test_local_refuses_tracked_edits_before_gates_can_overwrite_them`.
 - [x] Quick, static and scan gates run together even with CI checks, without suites or measured coverage. A Ready plan suffices → `tests/test_challenge_host.py::test_code_gates_before_review`.
 - [x] Reading a running or finished round and taking or answering a task start no gate → `tests/test_challenge_host.py::test_code_gates_before_review`.
 - [x] Hook entries retain their module and process budgets → `tests/test_gate_speed.py::test_stop_after_a_source_edit_starts_few_git_processes`, `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import`, `tests/test_pre_push_challenge_and_speed.py::test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_calls`, `tests/test_worktree_guards.py::test_a_sibling_command_does_not_load_its_hook`.

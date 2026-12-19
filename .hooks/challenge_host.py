@@ -233,13 +233,13 @@ def not_accepted(root: Path) -> str:
     )
 
 
-def code_gates(root: Path, revision: str) -> bool:
+def code_gates(root: Path, revision: str, start: str | None = None) -> bool:
     import subprocess
 
     from process_group import CHECK_CMD
 
     command = [*CHECK_CMD.split(), "--quick", "--static", "--plan-stage", "Ready"]
-    if point := default_branch_point(root):
+    if point := default_branch_point(root) or start:
         command.extend(["--base", point])
     result = subprocess.run(
         command,
@@ -279,7 +279,12 @@ def request_for(
                 reviewer_of(taker, session_marks()) if isinstance(taker, dict) else ""
             )
             return str(asked["token"]), agent, ""
-    if not code_gates(root, revision):
+    if not code_gates(root, revision, point[0]):
+        return None
+    if changes := git_text(root, *STATUS):
+        print(
+            f"Checks left changed or new files. Commit or remove them before requesting review:\n{changes}"
+        )
         return None
     note = not_accepted(root)
     for other, _ in own_requests(root):
@@ -572,7 +577,13 @@ def host_review(
             path.unlink()
         if at_branch_point(root, base) and shown(root, revision):
             return 0
-        if not checked and not code_gates(root, revision):
+        if git_text(root, "status", "--porcelain", "--untracked-files=no"):
+            print(
+                "not done: the working tree has uncommitted changes; commit them first"
+            )
+            return 1
+        start = covered_point(root, base)[0] if base else None
+        if not checked and not code_gates(root, revision, start):
             return 1
         look_notice(root, base)
         return challenge(root, base, host)
