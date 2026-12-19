@@ -754,11 +754,13 @@ def companion_env_findings(
 ) -> tuple[list[str], list[str], list[HardcodedMatch], list[HardcodedMatch]] | None:
     """Return `(live, base_hits, live_hardcoded, base_hardcoded)` for a companion pre-debt env branch, or `None` when blocked or inactive on `base`."""
     state = _cached_env_state(root)
+    extra = _recording_hits(state)
+    live = [*state.live, *extra]
     dotenv_fixed, dotenv_candidates = state.dotenv_state
-    if any(blocking(hit) for hit in state.live):
+    if any(blocking(hit) for hit in live):
         return None
     base_already_active = state.declared is not None or bool(state.deployed)
-    if not state.live and not has_recorded and base_already_active:
+    if not live and not has_recorded and base_already_active:
         return [], [], [], []
     from project_files import keep
 
@@ -769,7 +771,7 @@ def companion_env_findings(
         present, base_parsed = load_base_envs(root, base, paths, ENV_NAME_RE.fullmatch)
         if not (present or base_already_active):
             return False, [], []
-        if not state.live:
+        if not live:
             return True, [], []
         from env_config_dotenv import variant_findings
         from env_config_scan import evaluate_source_facts, extract_hardcoded_targets
@@ -789,7 +791,7 @@ def companion_env_findings(
             )
         )
         hits.extend(source_hits)
-        hits.extend(state.stack_hits)
+        hits.extend([*state.stack_hits, *extra])
         return True, hits, base_hardcoded
 
     base_active, base_hits, base_hardcoded = keep(
@@ -797,7 +799,15 @@ def companion_env_findings(
     )
     if not base_active:
         return None
-    return state.live, base_hits, state.source.hardcoded, base_hardcoded
+    return live, base_hits, state.source.hardcoded, base_hardcoded
+
+
+def _recording_hits(state: _EnvScanState) -> list[str]:
+    if not state.stack:
+        return []
+    from local_stack import recording_hits
+
+    return recording_hits(state.all_names, state.all_texts)
 
 
 def env_config_findings(
@@ -813,11 +823,7 @@ def env_config_findings(
     if not stack:
         return _scan_env_state(root, names, texts, False, tracked)[0]
     state = _cached_env_state(root, names, texts, tracked)
-    if not (recording and state.stack):
-        return state.live
-    from local_stack import recording_hits
-
-    return [*state.live, *recording_hits(state.all_names, state.all_texts)]
+    return [*state.live, *_recording_hits(state)] if recording else state.live
 
 
 def _is_config_path(name: str) -> bool:

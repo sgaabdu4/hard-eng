@@ -731,12 +731,20 @@ def _mcp_drift_needed(
 def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
     if scan_all or changed is None:
         return True
-    forge = [name for name in changed if name.startswith((".github/", ".gitlab"))]
-    if not forge:
+    named = [
+        name
+        for name in changed
+        if name.startswith((".github/", ".gitlab", "scripts/"))
+        or name.endswith("package.json")
+    ]
+    if not named:
         return False
-    from local_stack import ci_file
+    from local_stack import SCRIPT, ci_file
 
-    return any(ci_file(name) for name in forge)
+    return any(
+        ci_file(name) or name == SCRIPT or name.endswith("package.json")
+        for name in named
+    )
 
 
 def whole_kinds(
