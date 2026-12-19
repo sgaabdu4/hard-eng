@@ -539,10 +539,11 @@ def test_an_update_counts_only_paths_listed_in_the_release(
 
 @pytest.mark.parametrize("listed", [True, False])
 def test_only_the_scaffold_lists_the_model_settings(
-    tmp_path: Path, release_revisions: tuple[str, str], listed: bool
+    tmp_path: Path,
+    release_revisions: tuple[str, str],
+    listed: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import update as updater
-
     root = ui_repo(tmp_path)
     old, new = release_revisions
     base = save(root, {SOURCE_FILE: revision_file(old)})
@@ -550,10 +551,9 @@ def test_only_the_scaffold_lists_the_model_settings(
         root, {**UPDATE, SOURCE_FILE: revision_file(new), ".agents/models.json": "{}\n"}
     )
     take(root, "after-base")
-    with patch.object(updater, "scaffold_files", wraps=updater.scaffold_files) as files:
-        if not listed:
-            files.return_value = set()
-        assert counts(root, read(root, "after-base"), base, head) is listed
+    if not listed:
+        monkeypatch.setattr("update.scaffold_files", Mock(return_value=set()))
+    assert counts(root, read(root, "after-base"), base, head) is listed
 
 
 def test_only_the_release_content_counts_at_an_installed_path(
