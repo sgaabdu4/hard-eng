@@ -277,14 +277,14 @@ def design_deltas(
 
 
 def _old_items(record: dict[str, object], item: dict[str, object]) -> bool:
-    """Whether the record lists an old measured item on the frame of this entry (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
-    from look_answer import part_item
+    """Whether the record lists an old measured item on the frame of this entry, its place in the record as `look_ends.carry_uncounted` numbers it (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
     from look_ends import OLD_MEASURED
 
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    place = next(n for n, entry in enumerate(entries, 1) if entry is item)
     return any(
         entry.get("reason") == OLD_MEASURED
-        and (found := part_item(str(entry.get("item")))[1]) is not None
-        and str(item.get("name")) in found.frame.replace(",", " ").split()
+        and str(entry.get("item")).partition(":")[0].strip() == f"image-{place}.png"
         for entry in cast(list[dict[str, object]], record.get("not_counted", []))
     )
 
