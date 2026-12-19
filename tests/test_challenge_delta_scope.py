@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import challenge
-import challenge_bundle
+import challenge_tree
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge_closing_scope import save_checked_review
@@ -150,8 +150,8 @@ def hunt_sets(branch: Path, cover: str) -> tuple[list[str] | None, list[str] | N
         git(branch, "rev-parse", name) for name in ("reviewed", "fixed", "rebased")
     )
     return (
-        challenge_bundle.new_lines(branch, last, plain, None),
-        challenge_bundle.new_lines(branch, last, rebased, cover),
+        challenge_tree.new_lines(branch, last, plain, None),
+        challenge_tree.new_lines(branch, last, rebased, cover),
     )
 
 
@@ -229,7 +229,7 @@ def rebased_fix(branch: Path, old: str, new: str) -> list[str] | None:
     (branch / "app.py").write_text(new)
     head = commit(branch, "the fix")
     cover = git(branch, "merge-base", "HEAD", "main")
-    return challenge_bundle.new_lines(branch, reviewed, head, cover)
+    return challenge_tree.new_lines(branch, reviewed, head, cover)
 
 
 CHECK = "def check(user):\n    if user.admin:\n        log(user)\n"

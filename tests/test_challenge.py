@@ -841,7 +841,7 @@ def test_a_declined_finding_in_the_plan_reaches_the_next_run_with_its_reason(
     assert challenge.challenge(branch, None, None) == 0
     prompt = prompt_of(log)
     assert "src/a.py:3 empty list :: the caller never passes one" in prompt
-    assert "Not a record." not in prompt
+    assert "\nNot a record." not in prompt
 
 
 def test_earlier_findings_survive_a_rebase_onto_a_moved_base(

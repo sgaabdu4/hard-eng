@@ -1,18 +1,41 @@
-"""The tree of a commit, and the clean review of an earlier commit that has the same tree: a history rewrite that keeps the tree keeps the review."""
+"""The tree of a commit, the clean review of an earlier commit that has the same tree (a history rewrite that keeps the tree keeps the review), and the lines that changed since a reviewed head."""
 
 import json
+import re
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from challenge import store
+from challenge import PLACE_PATH, store
 from ship_record import tree_of
 
 EQUAL_TREE = "equal-tree"
 JOIN_COVER = "join:"
 JOIN_CONFLICT = JOIN_COVER + "conflict:"
 CHUNK = 2000
+ZERO_DIFF = (
+    "git",
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "diff",
+    "-U0",
+    "--inter-hunk-context=0",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--no-color",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--no-relative",
+    "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
+type Change = tuple[list[int], list[int], list[int]]
+NO_CHANGE: Change = ([], [], [])
 
 
 class MergePatch(NamedTuple):
@@ -204,3 +227,99 @@ def equal_tree_review(
             )
             return (commit, record) if clean else ("", {})
     return "", {}
+
+
+def _is_ancestor(root: Path, commit: str, revision: str) -> bool:
+    found = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, revision],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return bool(commit) and found.returncode == 0
+
+
+def start_moved(root: Path, last: str, cover: str | None) -> bool:
+    """Whether the branch start now holds commits that the reviewed head `last` lacks, as after a rebase or a merge of the base."""
+    return bool(cover) and not _is_ancestor(root, cover or "", last)
+
+
+def new_lines(
+    root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
+) -> list[str] | None:
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None when Git cannot give a diff."""
+    since = _changed_lines(root, last, revision)
+    if moved is None:
+        moved = start_moved(root, last, cover)
+    if since is None or not moved:
+        return (
+            None
+            if since is None
+            else [
+                f"{name}:{number}"
+                for name, change in since.items()
+                for number in _places(change)
+            ]
+        )
+    record = json.loads(store(root, last).with_suffix(".json").read_text())
+    old = record.get("covers")
+    before = _changed_lines(root, old, last) if isinstance(old, str) else None
+    after = _changed_lines(root, cover or "", revision)
+    if before is None or after is None:
+        return None
+    places = []
+    for name, change in after.items():
+        moved = since.get(name, NO_CHANGE)
+        fresh = set(_places(moved))
+        reviewed = set(_places(before.get(name, NO_CHANGE)))
+        places += (
+            f"{name}:{number}"
+            for number in _places(change)
+            if number in fresh or _reviewed_line(number, moved) not in reviewed
+        )
+    return places
+
+
+def _places(change: Change) -> list[int]:
+    added, _, beside = change
+    return sorted({*added, *beside})
+
+
+def _reviewed_line(number: int, since: Change) -> int:
+    """The line of the reviewed head that the unchanged line `number` of the new head was."""
+    added, removed, _ = since
+    line = number - sum(1 for new in added if new < number)
+    for gone in removed:
+        if gone <= line:
+            line += 1
+    return line
+
+
+def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] | None:
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff or a changed file has a name that no finding line can cite."""
+    from challenge_carry import SUBMODULES
+    from comments import changed_lines
+
+    listed = subprocess.run(
+        [*ZERO_DIFF, SUBMODULES, start, revision],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if listed.returncode != 0:
+        return None
+    beside: dict[str, list[int]] = {}
+    added, removed = changed_lines(listed.stdout, beside)
+    names = {*added, *removed, *beside}
+    if not all(re.fullmatch(PLACE_PATH, name) for name in names):
+        return None
+    return {
+        name: (
+            [number for number, _ in added.get(name, [])],
+            sorted(number for number, _ in removed.get(name, [])),
+            beside.get(name, []),
+        )
+        for name in names
+    }
