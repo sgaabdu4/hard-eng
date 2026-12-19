@@ -875,7 +875,7 @@ def test_a_project_file_that_sets_a_variable_the_shipped_scope_trusts_is_refused
     )
     found = [
         any(
-            f"overrides {name}" in hit
+            f"overrides {name}" in hit or f"holds `{name}=`" in hit
             for hit in workflow_blocking.workflow_hits(".gitlab-ci.yml", text)
         )
         for text in files
