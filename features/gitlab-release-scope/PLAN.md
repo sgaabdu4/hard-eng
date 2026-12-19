@@ -9,7 +9,7 @@ Journeys: N/A — command-line check change (commit-order rules in `check`); no 
 
 ## Sources + coverage
 
-Sources: GitHub issue #1542 (body, no comments), read in full; the coordinator brief of 19 Dec for this build, read in full; https://docs.gitlab.com/ci/variables/predefined_variables/ (its source file in the GitLab repository, read on 19 Dec), read in full; the coordinator's rulings of 19 Dec 22:17Z (R1 to R3) and 22:20Z (the second reader's 9 MUST and 5 SHOULD points), read in full.
+Sources: GitHub issue #1542 (body, no comments), read in full; the coordinator brief of 19 Dec for this build, read in full; https://docs.gitlab.com/ci/variables/predefined_variables/ (its source file in the GitLab repository, read on 19 Dec), read in full; the coordinator's rulings of 19 Dec 22:17Z (R1 to R3) and 22:20Z (the second reader's 9 MUST and 5 SHOULD points), and its review round 1 of 22:37Z (G1), read in full.
 Reviewer: a second reader of another model family (Codex), started by the coordinator, read the sources and this plan and returned 9 MUST and 5 SHOULD points; each is fixed, proved, declined with a Limit line or out of scope, by the coordinator's ruling of 19 Dec 22:20Z.
 Deliverables: None
 
@@ -31,6 +31,7 @@ Deliverables: None
 - Second reader M8, a first push uses the base that the job uses: In scope — A first GitLab push gets no shipped scope
 - Second reader S1, a fork row with no merge request project path: In scope — or a merge request with no project path judges the whole range
 - Second reader S3, request B on its own: In scope — and request B passes on its own range
+- Review round 1 G1, every assignment on a job script line: In scope — Every assignment on a job script line is read
 - Brief, no hook gets slower: In scope — No hook gets slower
 
 ## Repository context
@@ -76,6 +77,7 @@ Each fix follows a failing test committed first. Commit order: this plan; red `t
 - [x] Logic: A GitLab branch does not pick the policy it is judged by: a branch that names `preview` as its shipping base, with `origin/preview` at its head, is still late for a merge request and for a push → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_branch_does_not_pick_the_policy_it_is_judged_by`.
 - [x] Logic: The GitLab policy comes from the event, not from the range base: a range base and head that name `preview` still pass when the event's policy names the shipping base → `tests/test_plan_order_gitlab_release.py::test_the_gitlab_policy_comes_from_the_event_not_the_range_base`.
 - [x] Logic: A `.gitlab-ci.yml` that sets `CI_MERGE_REQUEST_PROJECT_PATH`, `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` or `CI_SERVER_HOST` in pipeline variables, job variables or a job script is refused → `tests/test_gitlab_ci.py::test_a_project_file_that_sets_a_variable_the_shipped_scope_trusts_is_refused`.
+- [ ] Logic: Every assignment on a job script line is read: two and three names on one `export`, a refused name in second and in last place, a quoted value with a space before it, a prefix assignment before a command, `declare -x`, `readonly`, `env` and a command after `;`; a line with no refused name gives no finding → `tests/test_gitlab_ci.py::test_every_assignment_on_a_job_script_line_is_read`.
 - [ ] Logic: No hook gets slower → N/A — the proof is the coordinator's `hook_work.py --base origin/develop` measure (AGENTS.override.md), not a test: a local run reads only the variables that `ci_target_branch` read before this change (`GITHUB_ACTIONS`, `CI_MERGE_REQUEST_IID`, `GITLAB_CI`) and returns before it reads the remote, and the head may use no more imports, file opens, process starts or pattern compiles than the base.
 - [x] Logic: The GitHub release tests pass with their bodies and assertions unchanged; their helper `interleaved` now calls the shared `last_release`, which the duplicates gate asked for → `tests/test_plan_order_release.py::test_a_release_range_does_not_judge_again_what_the_shipping_base_holds`, `tests/test_plan_order_release.py::test_a_release_pr_checked_out_as_ci_does_judges_only_what_develop_lacks`, `tests/test_plan_order_release.py::test_a_run_whose_origin_is_not_the_base_repository_judges_the_whole_range`, `tests/test_plan_order_release.py::test_the_policy_comes_from_the_event_not_the_range_base`.
 
