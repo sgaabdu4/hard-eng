@@ -32,6 +32,7 @@ from itertools import repeat
 from pathlib import Path
 from typing import NamedTuple
 
+import agent_clients
 from agent_actions import (
     WRITES,
     Action,
@@ -46,7 +47,7 @@ from agent_actions import (
     rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
-from agent_clients import CLIENTS, Access, Client, client_pool
+from agent_clients import CLIENTS, Access, Client
 from agent_compare import (
     cross_client_grader,
     parse_options,
@@ -975,7 +976,7 @@ def main() -> int:
         )
         todo = [index for index, (case, _) in enumerate(runs) if case.name not in same]
         if blocker is None:
-            with client_pool(max(1, min(len(cases), len(todo)))) as pool:
+            with agent_clients.client_pool(max(1, min(len(cases), len(todo)))) as pool:
                 fresh = list(
                     pool.map(
                         execute,
