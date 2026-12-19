@@ -10,7 +10,15 @@ import pytest
 from conftest import commit, fake_cli, git
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta import review_now
-from test_challenge_delta_round import counted, edit, on_main, reviewed, run
+from test_challenge_delta_round import (
+    clean_review_of_shared,
+    counted,
+    edit,
+    on_main,
+    rebased_onto,
+    reviewed,
+    run,
+)
 from test_challenge_worth_fixing import first
 from test_join_review_workflow import find_join_error, refreshed_join
 
@@ -284,3 +292,71 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
     assert "+line_2 = 2" in prompt
     outcome, open_places, _ = counted(branch)
     assert (outcome, open_places) == ("findings", ["src/a.py:2"])
+
+
+def test_a_changed_plan_line_is_in_the_delta_prompt(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = branch / "features/fix/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Fix\n\n- [ ] Logic: the list is never read while empty\n")
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    edit(branch, "features/fix/PLAN.md", 3, "- [ ] Logic: the list is read\n")
+    prompt = run(branch, tmp_path, "fix and weaken the plan", "VERDICT: clean")
+    assert "+- [ ] Logic: the list is read" in prompt
+
+
+def cut_note(prompt: str) -> str:
+    return next(
+        line for line in prompt.splitlines() if line.startswith("[diff cut at ")
+    )
+
+
+def test_a_cut_list_of_new_branch_lines_names_each_cut_line_range(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    for name in ("big.py", "bigger.py"):
+        lines = (f"value_{number} = {number:>20}\n" for number in range(1, 1001))
+        (branch / name).write_text("".join(lines))
+    prompt = run(
+        branch, tmp_path, "long new files", f"{challenge.CUT_READ}\nVERDICT: clean"
+    )
+    note = cut_note(prompt)
+    shown = {
+        line.split(":")[1]
+        for line in prompt.splitlines()
+        if line.startswith("bigger.py:")
+    }
+    assert "big.py: " in note
+    assert "bigger.py: " in note
+    assert note.split("bigger.py: ")[1].split("]")[0].endswith("-1000")
+    assert "1000" not in shown
+
+
+def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "package.json").write_text(
+        '{\n  "name": "app",\n  "version": "1.0.0"\n}\n'
+    )
+    reviewed(branch, tmp_path, monkeypatch)
+    review_now(branch, tmp_path, "VERDICT: clean")
+    (branch / "package.json").write_text(
+        '{\n  "name": "app",\n  "version": "1.1.0"\n}\n'
+    )
+    lock = "".join(f'  "pkg-{number}": "{number}.0.0",\n' for number in range(3000))
+    (branch / "package-lock.json").write_text("{\n" + lock + '  "end": 1\n}\n')
+    output = (
+        "src/other.py:2 `must fix` an old read that no change reaches\n"
+        "package.json:3 `must fix` the version skips a release\n"
+        f"{challenge.CUT_READ}\nVERDICT: findings"
+    )
+    prompt = run(branch, tmp_path, "bump the package", output)
+    assert "This is a delta round" in prompt
+    assert "package-lock.json" in cut_note(prompt)
+    outcome, open_places, text = counted(branch)
+    assert (outcome, open_places) == ("findings", ["package.json:3"])
+    assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
