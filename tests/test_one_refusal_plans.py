@@ -1,6 +1,8 @@
 """One refusal across plans: each unchanged pair carries its plan, independent plan problems join, and a failing group sits beside real drift and a real base comparison."""
 
+from collections import Counter
 from pathlib import Path
+from unittest.mock import Mock
 
 import local_ui_proof
 import pytest
@@ -20,11 +22,11 @@ from test_ui_quality import UNCHANGED_UX
 SPARE_BASE_CALLS = {
     "capture_current": 17,
     "current_records": 2,
-    "git": 13,
     "new_findings": 0,
     "off_surface": 6,
     "old_finder": 1,
     "on_route": 6,
+    "process_starts": 13,
     "regress_problem": 1,
     "screens_problem": 1,
 }
@@ -49,10 +51,15 @@ def test_a_passing_check_with_a_spare_incomplete_capture_makes_no_more_calls(
     write_clean_browser(
         root, name="spare", route="/account", findings=TAP, widths=WIDTHS[1:]
     )
+    set_problems = Mock(wraps=ui_proof.set_problems)
+    problem_text = Mock(wraps=ui_proof.problem_text)
+    monkeypatch.setattr(ui_proof, "set_problems", set_problems)
+    monkeypatch.setattr(ui_proof, "problem_text", problem_text)
     counts = spies(monkeypatch)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
-    for label, limit in SPARE_BASE_CALLS.items():
-        assert counts[label] <= limit, label
+    assert counts == Counter(SPARE_BASE_CALLS)
+    set_problems.assert_not_called()
+    problem_text.assert_not_called()
 
 
 def test_two_unchanged_plans_with_missing_pairs_are_both_named_by_their_plan(

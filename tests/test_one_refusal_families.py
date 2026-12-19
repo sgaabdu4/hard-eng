@@ -29,11 +29,11 @@ from test_ui_quality import REAL_UX, UNCHANGED_UX, write_pair
 BASE_CALLS = {
     "capture_current": 24,
     "current_records": 3,
-    "git": 11,
     "new_findings": 0,
     "old_finder": 1,
     "off_surface": 8,
     "on_route": 8,
+    "process_starts": 11,
     "regress_problem": 1,
     "screens_problem": 1,
 }
@@ -224,14 +224,14 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
         (ui_drift, "current_records"),
         (ui_drift, "screens_problem"),
         (ui_regress, "regress_problem"),
-        (subprocess, "run"),
+        (subprocess.Popen, "__init__"),
     ):
         real = getattr(owner, name)
 
         def wrapper(
             *args: object,
             real: Callable[..., object] = real,
-            label: str = "git" if owner is subprocess else name,
+            label: str = "process_starts" if owner is subprocess.Popen else name,
             **kwargs: object,
         ) -> object:
             counts[label] += 1
