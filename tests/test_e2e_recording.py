@@ -701,6 +701,25 @@ def test_the_commands_that_read_workflows_load_the_yaml_runtime_first(
             local_stack_setup.local_stack_command(tmp_path, "write", None, None)
 
 
+def test_a_project_with_no_backend_never_asks_for_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import whole_project
+
+    asked: list[int] = []
+
+    def needed(*_: object) -> bool:
+        asked.append(1)
+        return True
+
+    monkeypatch.setattr(whole_project, "_recording_needed", needed)
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "app.py", "x = 1\n")
+    _write(tmp_path, ".github/workflows/ci.yml", "on: push\n")
+    whole_project.whole_kinds(tmp_path, {"app.py", ".github/workflows/ci.yml"})
+    assert asked == []
+
+
 def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
