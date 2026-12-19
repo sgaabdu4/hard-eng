@@ -128,8 +128,9 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     assert "not_counted" not in record
 
 
+@pytest.mark.parametrize("rerun", [False, True])
 def test_a_second_rename_counts_a_new_item_after_a_same_commit_rename(
-    tmp_path: Path, project: Path
+    tmp_path: Path, project: Path, rerun: bool
 ) -> None:
     (project / ".gitignore").write_text(".hard-eng/\n")
     design(project, KEPT, OLD)
@@ -142,6 +143,8 @@ def test_a_second_rename_counts_a_new_item_after_a_same_commit_rename(
     assert record["outcome"] == "clean"
     [entry] = listed(record, "images")
     assert entry["file"] == "s.png" and entry["was"] == "r.png"
+    if rerun:
+        assert run_look(project, "codex", [renamed], ["--all"])["outcome"] == "clean"
 
     next_head(project)
     again = rename_keeping_record(renamed, project, "t.png")
