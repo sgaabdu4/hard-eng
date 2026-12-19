@@ -1,5 +1,6 @@
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import dart_test_report
@@ -454,8 +455,21 @@ def test_an_ignored_part_that_the_fix_names_is_not_copied(
     assert not (tree / OPTIONS).exists()
 
 
-def test_a_default_gen_l10n_output_is_not_copied(
-    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("pubspec", "copied"),
+    [
+        ("name: app\nflutter:\n  generate: true\n", False),
+        ("name: app\nflutter: {generate: true}\n", False),
+        ("name: app\nother:\n  generate: true\n", True),
+        ("name: app\nflutter:\n  uses-material-design: true\n", True),
+    ],
+)
+def test_a_default_gen_l10n_name_is_copied_only_without_flutter_generate(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pubspec: str,
+    copied: bool,
 ) -> None:
     output = "app/lib/l10n/app_localizations.dart"
     tree, _, _ = _project(
@@ -465,7 +479,7 @@ def test_a_default_gen_l10n_output_is_not_copied(
         differ=False,
         l10n=False,
         files={
-            "app/pubspec.yaml": "name: app\nflutter:\n  generate: true\n",
+            "app/pubspec.yaml": pubspec,
             "app/lib/l10n/app_en.arb": '{"hi": "Hi"}\n',
             "app/.gitignore": "lib/l10n/app_localizations*.dart\n",
         },
@@ -473,7 +487,31 @@ def test_a_default_gen_l10n_output_is_not_copied(
     )
     write(repository, output, _library(output))
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert not (tree / output).exists()
+    assert (tree / output).exists() is copied
+
+
+def test_a_name_that_cannot_be_a_default_gen_l10n_output_looks_for_no_pubspec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import generated_marks
+
+    write(tmp_path, "app/pubspec.yaml", "name: app\nflutter:\n  generate: true\n")
+    looked: list[str] = []
+    for method in ("is_file", "exists", "read_text"):
+        real = getattr(Path, method)
+
+        def spy(
+            self: Path, *args: object, real: Callable[..., object] = real
+        ) -> object:
+            looked.append(self.name)
+            return real(self, *args)
+
+        monkeypatch.setattr(Path, method, spy)
+    assert not generated_marks.default_localization_output(tmp_path, OPTIONS)
+    assert looked == []
+    output = "app/lib/l10n/app_localizations.dart"
+    assert generated_marks.default_localization_output(tmp_path, output)
+    assert "pubspec.yaml" in looked
 
 
 def test_an_ignored_dart_file_whose_name_starts_with_a_dot_is_copied(
