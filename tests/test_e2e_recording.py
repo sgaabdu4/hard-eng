@@ -145,6 +145,30 @@ def test_a_job_whose_upload_path_cannot_be_read_gets_the_finding(
 
 
 @pytest.mark.parametrize(
+    ("kind", "bad", "fixed"),
+    [
+        (
+            "github",
+            "jobs: [\n  run: sh scripts/local-stack.sh e2e\n  sh scripts/local-stack.sh stop\n",
+            BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"),
+        ),
+        (
+            "gitlab",
+            "local-stack: [\n  - sh scripts/local-stack.sh e2e\n  - sh scripts/local-stack.sh stop\n",
+            GITLAB + KEPT,
+        ),
+    ],
+)
+def test_an_unreadable_ci_file_gets_a_repair_step(
+    tmp_path: Path, kind: str, bad: str, fixed: str
+) -> None:
+    make = _github if kind == "github" else _gitlab
+    (hit,) = _recording(make(tmp_path / "bad", bad))
+    assert "; correct the YAML and the job mapping, then run the check again" in hit
+    assert env_config.env_config_findings(make(tmp_path / "fixed", fixed)) == []
+
+
+@pytest.mark.parametrize(
     ("condition", "passes"),
     [
         ("failure()", True),
