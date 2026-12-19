@@ -13,6 +13,7 @@ from test_look import (
     PNG,
     good_answer,
     install_agent,
+    listed,
     look_project,
     make_images,
     next_head,
@@ -152,6 +153,15 @@ def test_a_measured_item_whose_base_facts_differ_still_counts(
     assert not_counted(record) == []
 
 
+def recapture_base(project: Path, image: Path, name: str, same_bytes: bool) -> None:
+    git(project, "switch", "--detach", "origin/main")
+    assert not git(project, "status", "--porcelain")
+    before = image.with_name(name)
+    before.write_bytes(image.read_bytes() if same_bytes else PNG + b"different")
+    ui_measure.write_record(project, before, 390, [], "/leads", measured=LEFT)
+    git(project, "switch", "-")
+
+
 @pytest.mark.parametrize("reviewed", [True, False], ids=["rerun", "first-read"])
 @pytest.mark.parametrize(
     ("name", "same_bytes", "first_outcome"),
@@ -176,12 +186,7 @@ def test_recapturing_missing_base_facts_before_or_after_the_first_look(
     if reviewed:
         assert run_look(project, "claude", images)["outcome"] == "findings"
         assert f"  {NOT_CENTRED}" in capsys.readouterr().out.splitlines()
-    git(project, "switch", "--detach", "origin/main")
-    assert not git(project, "status", "--porcelain")
-    before = images[0].with_name(name)
-    before.write_bytes(images[0].read_bytes() if same_bytes else PNG + b"different")
-    ui_measure.write_record(project, before, 390, [], "/leads", measured=LEFT)
-    git(project, "switch", "-")
+    recapture_base(project, images[0], name, same_bytes)
     record = run_look(project, "claude", images)
     if reviewed:
         assert "this head already has a findings verdict" in capsys.readouterr().out
@@ -189,6 +194,32 @@ def test_recapturing_missing_base_facts_before_or_after_the_first_look(
     else:
         assert record["outcome"] == first_outcome
         assert bool(not_counted(record)) == (first_outcome == "clean")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("before-0.png", "clean"), ("second-0.png", "findings")],
+    ids=["replace", "tie"],
+)
+def test_recapturing_missing_base_facts_then_committing_an_unrelated_change(
+    tmp_path: Path, project: Path, name: str, expected: str
+) -> None:
+    images = pictures(project, values(radii=[{"at": "Button", "px": 6}]), LEFT)
+    first = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert first["outcome"] == "findings"
+    assert not_counted(first) == []
+    recapture_base(project, images[0], name, same_bytes=True)
+    (project / "README.md").write_text("another note\n")
+    head = commit(project, "update notes")
+    recheck = f"Recheck R1: still shown. {NOT_CENTRED}"
+    install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED, recheck))
+    second = run_look(project, "claude", images)
+    assert second["head"] == head != first["head"]
+    assert listed(first, "images")[0]["inputs"] == listed(second, "images")[0]["inputs"]
+    assert second["outcome"] == expected
+    assert [item["item"] for item in not_counted(second)] == (
+        [NOT_CENTRED] if expected == "clean" else []
+    )
 
 
 def ends_for(
