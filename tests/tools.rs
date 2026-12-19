@@ -336,26 +336,24 @@ fn an_address_with_an_unknown_archive_kind_is_refused_before_any_download()
 }
 
 #[test]
-fn the_tracked_lock_pins_oxlint_and_oxfmt_for_both_platforms_over_https()
--> Result<(), Box<dyn Error>> {
+fn the_only_program_tool_is_the_pinned_bun_release() -> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
-    for name in ["oxlint", "oxfmt"] {
-        let tool = lock.tools.get(name).ok_or("tool missing from the lock")?;
-        assert!(tool.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
-        for platform in ["linux-x64", "darwin-arm64"] {
-            let entry = tool.platforms.get(platform).ok_or("platform missing")?;
-            assert!(
-                entry
-                    .url
-                    .starts_with("https://github.com/oxc-project/oxc/releases/download/"),
-                "{}",
-                entry.url
-            );
-            assert!(entry.url.contains(&tool.version), "{}", entry.url);
-            assert!(entry.url.ends_with(".tar.gz"), "{}", entry.url);
-            assert!(entry.binary.starts_with(name), "{}", entry.binary);
-            assert_ne!(entry.sha256, entry.content_sha256);
-        }
+    assert_eq!(lock.tools.keys().collect::<Vec<_>>(), ["bun"]);
+    let tool = &lock.tools["bun"];
+    for (platform, archive) in [
+        ("linux-x64", "bun-linux-x64"),
+        ("darwin-arm64", "bun-darwin-aarch64"),
+    ] {
+        let entry = tool.platforms.get(platform).ok_or("platform missing")?;
+        assert_eq!(
+            entry.url,
+            format!(
+                "https://github.com/oven-sh/bun/releases/download/bun-v{}/{archive}.zip",
+                tool.version
+            )
+        );
+        assert_eq!(entry.root, format!("{archive}/"));
+        assert_eq!(entry.binary, "bun");
     }
     Ok(())
 }
@@ -554,6 +552,7 @@ fn the_data_folder_follows_xdg_then_home() {
 fn the_tracked_lock_pins_bun_for_both_platforms_over_https() -> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
     let bun = lock.tools.get("bun").ok_or("bun is not in the lock")?;
+    assert!(bun.version.starts_with("1.5."), "{}", bun.version);
     assert!(!bun.version.is_empty() && bun.version.chars().all(|c| c.is_ascii_digit() || c == '.'));
     for platform in ["linux-x64", "darwin-arm64"] {
         let entry = bun.platforms.get(platform).ok_or("platform missing")?;

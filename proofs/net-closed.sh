@@ -15,9 +15,6 @@ if [ ! -x "$hard_eng" ]; then
     exit 2
 fi
 bun=$("$hard_eng" tools path bun)
-oxlint=$("$hard_eng" tools path oxlint)
-oxfmt=$("$hard_eng" tools path oxfmt)
-tsc=$("$hard_eng" tools path typescript)
 if [ ! -d "$fixture/node_modules" ]; then
     echo "net-closed: run hard-eng tools install, then bun install --frozen-lockfile in $fixture" >&2
     exit 2
@@ -30,9 +27,6 @@ if [ -z "${KEEP_WORK:-}" ]; then
 fi
 cp -a "$fixture" "$work/ws"
 ws=$work/ws
-printf '{"categories":{"correctness":"error"},"rules":{"no-var":"error"}}\n' >"$work/oxlintrc.json"
-printf '{}\n' >"$work/oxfmtrc.json"
-
 git -C "$ws" init -q
 git -C "$ws" add .gitignore bun.lock bunfig.toml hard-eng.json package.json tsconfig.base.json expected.json packages
 git -C "$ws" -c user.name=trial -c user.email=trial@example.invalid commit -q -m base
@@ -48,10 +42,10 @@ closed() {
     out=$1
     shift
     if [ -n "$strace_bin" ]; then
-        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING $vars NO_COLOR=1 \
+        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING ${vars} NO_COLOR=1 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" \
             "$strace_bin" -f -qq -e trace=connect -o "$out.trace" "$@" >"$out" 2>"$out.err"
     else
-        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING $vars NO_COLOR=1 \
+        sudo -n unshare -n sudo -n -u "$user" env -u DO_NOT_TRACK -u BUN_ENABLE_CRASH_REPORTING ${vars} NO_COLOR=1 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" \
             "$@" >"$out" 2>"$out.err"
     fi
 }
@@ -78,12 +72,12 @@ trial() {
 each_tool() {
     run=$1
     trial "bun test" "$run" "$bun" test --no-install
-    trial "oxlint" "$run" "$oxlint" --disable-nested-config \
-        --no-ignore=cli,config -f sarif -c "$work/oxlintrc.json" packages
-    trial "oxfmt" "$run" "$oxfmt" --check --no-ignore=cli,config \
-        -c "$work/oxfmtrc.json" packages
-    trial "tsc" "$run" "$tsc" -p packages/shared/tsconfig.json \
-        --pretty false --extendedDiagnostics
+    trial "bun lint" "$run" "$bun" --config=/dev/null lint --no-script --no-config-lookup --no-inline-config \
+        --no-ignore -c "$here/src/lint-settings.json" --format json -- packages
+    trial "bun fmt" "$run" "$bun" --config=/dev/null fmt --no-script --no-config --no-editorconfig \
+        --ignore-path /dev/null --print-width 100 --end-of-line lf --check -- packages
+    trial "bun check" "$run" "$bun" --config=/dev/null check --no-script --no-pretty --all -p packages/shared/tsconfig.json \
+        --noEmit --incremental false --composite false --noUnusedLocals --noUnusedParameters --listFiles
     trial "hard-eng check" "$run" "$hard_eng" check --base "$base" --root "$ws" --records "$work/records-$run"
     trial "hard-eng verify" "$run" "$hard_eng" verify --base "$base" --root "$ws" --records "$work/verify-$run"
 }
