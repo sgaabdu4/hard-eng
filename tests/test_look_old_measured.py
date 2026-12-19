@@ -823,6 +823,47 @@ def test_a_partial_read_keeps_the_old_item_of_the_held_width(
         assert "- not counted: Alignment: image-2.png: card is cramped" in output
 
 
+@pytest.mark.parametrize("second", ["skipped", "refused"])
+def test_a_space_before_the_colon_keeps_the_old_item_of_the_first_width(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str], second: str
+) -> None:
+    images = pictures(project, LEFT, LEFT)
+    wide = images[0].with_name("wide.png")
+    wide.write_bytes(PNG + b"wide")
+    images.append(wide)
+    item = NOT_CENTRED.replace(":", " :")
+    if second == "skipped":
+        ui_measure.write_record(
+            project, wide, 768, [{"rule": "text-size", "at": "Hint"}], "/leads"
+        )
+        install_agent(tmp_path, "claude", 1, answer(1, item))
+    else:
+        ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+        invalid = "image-2.png: Bad key [align] not centred"
+        install_agent(tmp_path, "claude", 2, answer(2, f"{item}; {invalid}"))
+    first = run_look(project, "claude", images)
+    if second == "skipped":
+        assert first["outcome"] == "findings"
+        assert listed(first, "images")[1]["skipped"] == "measure findings"
+    else:
+        assert str(first["outcome"]).startswith("not done:")
+        assert first["kept"] == ["image-1.png"]
+    assert [entry["reason"] for entry in not_counted(first)] == [OLD]
+    capsys.readouterr()
+
+    if second == "skipped":
+        (project / "README.md").write_text("more notes\n")
+        commit(project, "notes")
+        wide.write_bytes(PNG + b"fixed")
+        ui_measure.write_record(project, wide, 768, [], "/leads")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    result = run_look(project, "claude", images)
+    assert result["outcome"] == "clean"
+    assert listed(result, "images")[0]["carried_from"] == first["head"]
+    line = f"- not counted: Alignment: {NOT_CENTRED} ({OLD})"
+    assert line in capsys.readouterr().out
+
+
 def test_fixing_a_skipped_first_width_keeps_the_old_item_of_the_second(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
