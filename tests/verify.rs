@@ -1461,3 +1461,25 @@ fn pinned_bun_still_refuses_a_focused_test_when_a_define_replaces_the_ci_variabl
     );
     Ok(())
 }
+
+#[test]
+fn a_settings_file_that_is_not_utf8_is_refused_with_its_name() -> Result<(), Box<dyn Error>> {
+    let forms: [&[u8]; 2] = [
+        b"\xff\xfe[\0t\0e\0s\0t\0]\0\n\0",
+        b"# caf\xe9\n[test]\npreload = [\"./setup.ts\"]\n",
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-not-utf8-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{number} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{errors}");
+            assert!(errors.contains("is not UTF-8 text"), "{errors}");
+        }
+    }
+    Ok(())
+}

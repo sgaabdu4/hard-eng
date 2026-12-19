@@ -130,9 +130,18 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     })
 }
 
+fn read_settings(root: &Path, file: &str) -> Result<String, CheckError> {
+    let bytes = fs::read(root.join(file)).map_err(io)?;
+    String::from_utf8(bytes).map_err(|_| {
+        CheckError(format!(
+            "{file} is not UTF-8 text, so its settings cannot be read. Next step: save {file} as UTF-8."
+        ))
+    })
+}
+
 fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
     for file in bunfigs {
-        let text = fs::read_to_string(root.join(file)).map_err(io)?;
+        let text = read_settings(root, file)?;
         let issue = bunfig::test_table_issue(&text).map_err(|why| {
             CheckError(format!(
                 "{file} cannot be checked: {why}. The keys of its [test] table must be known. Next step: fix the file."
@@ -365,7 +374,7 @@ fn test_setup_causes(
             .strip_suffix(BUNFIG)
             .unwrap_or("")
             .trim_end_matches('/');
-        let text = fs::read_to_string(root.join(&file)).map_err(io)?;
+        let text = read_settings(root, &file)?;
         let found = bunfig::preloads(&text)
             .map_err(|why| CheckError(format!("{file} cannot be checked: {why}.")))?;
         for item in found {
