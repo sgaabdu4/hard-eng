@@ -24,6 +24,7 @@ class Pictures:
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
+        self._families: dict[str, str] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
@@ -114,19 +115,19 @@ class Pictures:
         return next(iter(routes))
 
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
-        file = self.aliases.get(file, file)
+        file = self._families.get(file, file)
         return file, self.route(file, digest, stored)
 
     def entry(self, item: dict[str, object]) -> Picture:
         """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
         file, stored = _stored_picture(item)
-        return file, self.route(file, str(item.get("sha256") or ""), stored)
+        return self.picture(file, str(item.get("sha256") or ""), stored)
 
     def set_renames(
         self,
         current: list[tuple[str, str]],
-        read: list[dict[str, object]],
-        before: list[dict[str, object]],
+        read: list[list[dict[str, object]]],
+        before: set[str],
     ) -> None:
         if not read:
             return
@@ -135,12 +136,19 @@ class Pictures:
         for file, digest in current:
             files[file] = files.get(file, 0) + 1
             digests[digest] = digests.get(digest, 0) + 1
-        names = {_stored_picture(item)[0] for item in before}
-        earlier: dict[str, set[Picture]] = {}
-        for item in read:
-            picture = _stored_picture(item)
-            names.add(picture[0])
-            earlier.setdefault(str(item.get("sha256") or ""), set()).add(picture)
+        self._families = _families(read, set(files))
+        present = {self._families.get(file, file) for file in files}
+        names = before.copy()
+        earlier: dict[str, set[str]] = {}
+        newest: dict[str, tuple[str, str]] = {}
+        for run in read:
+            for item in run:
+                name, route = _stored_picture(item)
+                names.add(name)
+                family = self._families.get(name, name)
+                digest = str(item.get("sha256") or "")
+                earlier.setdefault(digest, set()).add(family)
+                newest.setdefault(family, (digest, route))
         unknown = {
             str(item.get("sha256"))
             for item in self.captures
@@ -148,7 +156,7 @@ class Pictures:
         }
         candidates: dict[str, list[tuple[str, str]]] = {}
         for file, digest in current:
-            route = self._exact.get((file, digest))
+            route = self._exact.get((file, digest), "")
             found = earlier.get(digest, set())
             if (
                 file in names
@@ -160,32 +168,52 @@ class Pictures:
                 or len(found) != 1
             ):
                 continue
-            ((old, stored),) = found
-            if old not in files and stored == route:
-                candidates.setdefault(old, []).append((file, digest))
-        for old, matches in candidates.items():
+            (family,) = found
+            if family not in present and newest[family] == (digest, route):
+                candidates.setdefault(family, []).append((file, digest))
+        for family, matches in candidates.items():
             if len(matches) == 1:
                 ((file, digest),) = matches
-                self.aliases[file] = old
-                self._exact[(old, digest)] = self._exact[(file, digest)]
-                self._named.add(old)
+                self.aliases[file] = family
+                self._families[file] = family
+                self._exact[(family, digest)] = self._exact[(file, digest)]
+                self._named.add(family)
+
+
+def _families(read: list[list[dict[str, object]]], seen: set[str]) -> dict[str, str]:
+    links: dict[str, set[str]] = {}
+    for run in read:
+        seen.update(str(item.get("file")) for item in run)
+        for item in run:
+            old = item.get("was")
+            if isinstance(old, str) and old and old not in seen:
+                new = str(item.get("file"))
+                links.setdefault(new, set()).add(old)
+                links.setdefault(old, set()).add(new)
+    families: dict[str, str] = {}
+    if not links:
+        return families
+    for name in (str(item.get("file")) for run in read for item in run):
+        if name not in links or name in families:
+            continue
+        pending = {name}
+        while pending:
+            member = pending.pop()
+            families[member] = name
+            pending.update(links[member] - families.keys())
+    return families
 
 
 def _stored_picture(item: dict[str, object]) -> Picture:
     file = str(item.get("file"))
     shown = str(item.get("picture") or "")
-    alias, separator, route = shown.partition("\0")
-    if separator:
-        return alias, route
     return file, shown[len(file) + 1 :] if shown.startswith(f"{file} ") else ""
 
 
-def shown_picture(picture: Picture, file: str) -> str:
+def shown_picture(picture: Picture) -> str:
     """The picture as an image entry stores it."""
-    identity, route = picture
-    if identity != file:
-        return f"{identity}\0{route}"
-    return f"{identity} {route}" if route else identity
+    file, route = picture
+    return f"{file} {route}" if route else file
 
 
 def same_picture(stored: Picture, new: Picture) -> int:

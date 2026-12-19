@@ -81,7 +81,7 @@ def test_the_pictures_read_by_the_head_are_listed_without_asking_git(
 
     project, head, point = project_with_head_record(tmp_path, monkeypatch)
 
-    def read() -> list[dict[str, object]]:
+    def read() -> list[list[dict[str, object]]]:
         records = [record for _, record in look_records.branch_records(project, head)]
         entries, _ = look_ends.read_entries(project, head, point, records)
         return entries
