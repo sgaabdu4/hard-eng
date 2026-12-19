@@ -239,8 +239,11 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
     helper = 'fixture "private"'
-    user.write_text(json.dumps({"apiKeyHelper": helper}))
-    error = f"apiKeyHelper failed: {helper}"
+    endpoint = "https://gateway.invalid"
+    user.write_text(
+        json.dumps({"apiKeyHelper": helper, "env": {"ANTHROPIC_BASE_URL": endpoint}})
+    )
+    error = f"apiKeyHelper failed: {helper} at {endpoint}"
     event = json.dumps({"type": "result", "is_error": True, "result": error})
     log = fake_cli(tmp_path / "bin", "claude", event, 1, error)
     monkeypatch.setenv("PATH", str(log.parent))
@@ -249,9 +252,13 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
     options = Namespace(model="m", effort="high", timeout=60)
     agent = agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
     assert not agent.completed and "apiKeyHelper failed" in agent.message
-    assert "private" not in json.dumps(agent)
-    assert "private" not in log.read_text()
-    assert all("private" not in path.read_text() for path in evidence.iterdir())
+    saved = [
+        json.dumps(agent),
+        log.read_text(),
+        *(p.read_text() for p in evidence.iterdir()),
+    ]
+    for text in saved:
+        assert "private" not in text and endpoint not in text
 
 
 @pytest.mark.parametrize("inherited", [False, True])
