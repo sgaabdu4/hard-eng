@@ -38,13 +38,11 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
-pub struct Options {
+pub struct Options<T> {
     pub root: PathBuf,
     pub base: String,
     pub records: PathBuf,
-    pub bun: PathBuf,
-    pub oxlint: PathBuf,
-    pub oxfmt: PathBuf,
+    pub tools: T,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

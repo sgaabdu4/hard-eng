@@ -1,3 +1,4 @@
+mod data;
 mod scratch;
 mod ws;
 
@@ -5,7 +6,7 @@ use hard_eng::covered::{self, Source};
 use hard_eng::record::{Evidence, Kind, Outcome, Writer};
 use hard_eng::report::Outcome as Judged;
 use hard_eng::report::junit_ran_files;
-use hard_eng::verify::{Options, run};
+use hard_eng::verify::{Options, Tools, run};
 use hard_eng::work;
 use scratch::scratch;
 use serde::Deserialize;
@@ -391,9 +392,7 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        bun: stub.clone(),
-        oxlint: stub.clone(),
-        oxfmt: stub,
+        tools: Tools { bun: stub },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
@@ -404,6 +403,24 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
     let records = repo.records(&["js-test"])?;
     let record = records.get("js-test").ok_or("no js-test record")?;
     assert_eq!(record.result, Outcome::Failure);
+    Ok(())
+}
+
+#[test]
+fn verify_starts_only_bun_so_it_works_with_no_other_tool_installed() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-only-bun")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let xdg = data::data_with("verify-only-bun-data", &["bun"])?;
+    let out = repo.run_with_env("verify", &[("XDG_DATA_HOME", &xdg.to_string_lossy())])?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
     Ok(())
 }
 

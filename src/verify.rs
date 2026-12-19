@@ -6,7 +6,13 @@ use crate::report::{self, Format, Location, Outcome};
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
 };
-pub use crate::work::{CheckError, Options, Summary};
+pub use crate::work::{CheckError, Summary};
+
+pub struct Tools {
+    pub bun: PathBuf,
+}
+
+pub type Options = work::Options<Tools>;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,7 +112,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
         (Some(ran), _) => Source::Report(ran.lcov.clone()),
     };
-    let covered = covered::job(&loaded, &options.bun, &dir, &source)?;
+    let covered = covered::job(&loaded, &options.tools.bun, &dir, &source)?;
     if hasher.hash()? != tree {
         return Ok(Summary {
             passed: false,
@@ -174,7 +180,7 @@ fn run_tests(
     let coverage = dir.join(COVERAGE);
     remove_stale(fs::remove_file(&junit))?;
     remove_stale(fs::remove_dir_all(&coverage))?;
-    let mut command = work::tool_command(&options.bun, &loaded.root);
+    let mut command = work::tool_command(&options.tools.bun, &loaded.root);
     command
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(flag("--reporter-outfile=", &junit))

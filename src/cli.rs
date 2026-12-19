@@ -18,8 +18,8 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, verify::run),
+        ["check", rest @ ..] => run_job_command(rest, check_tools, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, verify_tools, verify::run),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         _ => {
@@ -98,15 +98,18 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
     })
 }
 
-fn run_job_command(
+fn run_job_command<T>(
     words: &[&str],
-    run: fn(&work::Options) -> Result<work::Summary, work::CheckError>,
+    resolve: fn(&Installed) -> Result<T, String>,
+    run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, true) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    match prepare_job(args).and_then(|options| run(&options).map_err(|error| error.to_string())) {
+    match prepare_job(args, resolve)
+        .and_then(|options| run(&options).map_err(|error| error.to_string()))
+    {
         Ok(summary) => {
             for line in &summary.lines {
                 if summary.passed {
@@ -167,21 +170,49 @@ fn plan_units(loaded: &work::Loaded) -> Result<serde_json::Value, work::CheckErr
     Ok(serde_json::json!({ "units": units }))
 }
 
-fn prepare_job(args: JobArgs) -> Result<work::Options, String> {
-    let lock = tools::embedded_lock().map_err(|error| error.to_string())?;
-    let data = tools::data_dir_from_env().map_err(|error| error.to_string())?;
-    let platform = current_platform().map_err(|error| error.to_string())?;
-    let path = |name: &str| {
-        tools::binary_path(&lock, name, platform, &data).map_err(|error| {
+struct Installed {
+    lock: tools::Lock,
+    data: PathBuf,
+    platform: &'static str,
+}
+
+impl Installed {
+    fn path(&self, name: &str) -> Result<PathBuf, String> {
+        tools::binary_path(&self.lock, name, self.platform, &self.data).map_err(|error| {
             format!("{error} Then run bun install --frozen-lockfile in the project.")
         })
+    }
+}
+
+fn check_tools(installed: &Installed) -> Result<check::Tools, String> {
+    Ok(check::Tools {
+        bun: installed.path("bun")?,
+        oxlint: installed.path("oxlint")?,
+        oxfmt: installed.path("oxfmt")?,
+    })
+}
+
+fn verify_tools(installed: &Installed) -> Result<verify::Tools, String> {
+    Ok(verify::Tools {
+        bun: installed.path("bun")?,
+    })
+}
+
+fn prepare_job<T>(
+    args: JobArgs,
+    resolve: fn(&Installed) -> Result<T, String>,
+) -> Result<work::Options<T>, String> {
+    let installed = Installed {
+        lock: tools::embedded_lock().map_err(|error| error.to_string())?,
+        data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
+        platform: current_platform().map_err(|error| error.to_string())?,
     };
     Ok(work::Options {
         root: args.root,
         base: args.base,
-        records: args.records.unwrap_or_else(|| data.join("records")),
-        bun: path("bun")?,
-        oxlint: path("oxlint")?,
-        oxfmt: path("oxfmt")?,
+        records: args
+            .records
+            .unwrap_or_else(|| installed.data.join("records")),
+        tools: resolve(&installed)?,
     })
 }

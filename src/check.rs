@@ -10,7 +10,7 @@ use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, os, unique,
     write_record,
 };
-pub use crate::work::{CheckError, Options, Summary};
+pub use crate::work::{CheckError, Summary};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -61,6 +61,14 @@ const OXFMT_SETTINGS: &str = r#"{
 }
 "#;
 
+pub struct Tools {
+    pub bun: PathBuf,
+    pub oxlint: PathBuf,
+    pub oxfmt: PathBuf,
+}
+
+pub type Options = work::Options<Tools>;
+
 struct Context<'a> {
     root: PathBuf,
     base: String,
@@ -110,9 +118,9 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         base,
         tree,
         dir,
-        bun: &options.bun,
-        oxlint: &options.oxlint,
-        oxfmt: &options.oxfmt,
+        bun: &options.tools.bun,
+        oxlint: &options.tools.oxlint,
+        oxfmt: &options.tools.oxfmt,
         oxlint_pin: pinned("oxlint")?,
         oxfmt_pin: pinned("oxfmt")?,
         compiler,
