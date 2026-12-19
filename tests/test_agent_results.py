@@ -234,19 +234,25 @@ def test_claude_isolates_user_settings_except_sign_in(
     assert all("fixture-only" not in path.read_text() for path in evidence.iterdir())
 
 
+@pytest.mark.parametrize("ascii_only", [True, False])
 def test_claude_diagnostics_keep_the_helper_out_of_evidence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ascii_only: bool
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
-    helper = 'fixture "private"'
-    endpoint = "https://gateway.invalid"
+    helper = 'café "private"'
+    endpoint = "https://gw.example.invalid"
     user.write_text(
         json.dumps({"apiKeyHelper": helper, "env": {"ANTHROPIC_BASE_URL": endpoint}})
     )
-    error = f"apiKeyHelper failed: {helper} at {endpoint}"
-    event = json.dumps({"type": "result", "is_error": True, "result": error})
+    error = (
+        f"apiKeyHelper failed: {helper} at {endpoint}, connect ENOTFOUND gw.example.invalid "
+        "HTTPS://GW.EXAMPLE.INVALID/v1 https%3A%2F%2Fgw.example.invalid"
+    )
+    event = json.dumps(
+        {"type": "result", "is_error": True, "result": error}, ensure_ascii=ascii_only
+    )
     log = fake_cli(tmp_path / "bin", "claude", event, 1, error)
     monkeypatch.setenv("PATH", str(log.parent))
     evidence = tmp_path / "evidence"
@@ -260,7 +266,8 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
         *(p.read_text() for p in evidence.iterdir()),
     ]
     for text in saved:
-        assert "private" not in text and endpoint not in text
+        assert "private" not in text and "gw.example.invalid" not in text.lower()
+        assert "https%3a" not in text.lower() and "https://" not in text.lower()
 
 
 @pytest.mark.parametrize("end", ["normal", "timeout", "killed"])
