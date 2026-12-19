@@ -463,7 +463,14 @@ def test_dump_reports_only_the_named_databases_size(
 
 @pytest.mark.parametrize(
     "script_text",
-    ['indexedDB.open("preload");', "IDBObjectStore.prototype.add = () => {};"],
+    [
+        """
+        const ready = new Promise(resolve => indexedDB.open("preload").onsuccess = resolve);
+        const list = indexedDB.databases.bind(indexedDB);
+        indexedDB.databases = async () => { await ready; return list(); };
+        """,
+        "IDBObjectStore.prototype.add = () => {};",
+    ],
     ids=["start-script", "lost-write"],
 )
 def test_plain_restore_falls_back_to_a_cookie(
@@ -471,7 +478,7 @@ def test_plain_restore_falls_back_to_a_cookie(
 ) -> None:
     app.cookie_with_cache(tmp_path, browser)
     script = tmp_path / "preload.js"
-    script.write_text(script_text)
+    script.write_text("window.fixtureStarted = true;\n" + script_text)
     name = session()
     try:
         plain_step(
@@ -485,6 +492,10 @@ def test_plain_restore_falls_back_to_a_cookie(
             site + "/app.html",
         )
         plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+        assert (
+            plain_step(tmp_path, name, "eval", "window.fixtureStarted").strip()
+            == "true"
+        )
         assert (
             plain_step(
                 tmp_path,
