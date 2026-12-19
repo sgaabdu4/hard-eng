@@ -548,6 +548,39 @@ def test_the_trace_check_reads_each_shell_form_of_the_suite_run(
     assert all(DIRECT in hit for hit in hits)
 
 
+@pytest.mark.parametrize("wrap", ["xvfb-run -a ", "timeout 600 "])
+def test_only_the_recording_check_reads_behind_xvfb_run_and_timeout(
+    tmp_path: Path, wrap: str
+) -> None:
+    from ci_cache import mise_token_hits
+    from e2e_cleanup import e2e_cleanup_hits
+    from e2e_ports import e2e_port_hits
+    from e2e_workflows import _cd_target
+
+    def job(*runs: str) -> str:
+        steps = "".join(f"      - run: {run}\n" for run in runs)
+        return f"on: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+
+    ci = ".github/workflows/ci.yml"
+    token = f'{wrap}echo "MISE_GITHUB_TOKEN=${{{{ secrets.T }}}}" >> "$GITHUB_ENV"'
+    assert mise_token_hits(ci, job(f"{wrap}mise install")) == []
+    assert len(mise_token_hits(ci, job(token, "mise install"))) == 1
+    spec = {"e2e/app.spec.ts": 'import { test } from "@playwright/test";\n'}
+    script = {"scripts/browser.sh": "#!/bin/sh\nvite --port 3000 &\nplaywright test\n"}
+    ports = {**spec, **script, ci: job(f"{wrap}bash scripts/browser.sh")}
+    assert e2e_port_hits(ports) == []
+    hosted = job("npx playwright test").replace(
+        "    steps:",
+        "    env:\n      E2E_BASE_URL: https://staging.example.test\n    steps:",
+    )
+    cleanup = f"      - if: always()\n        run: {wrap}python3 .hooks/hard-eng.py e2e-cleanup\n"
+    gates = {"packages": [], "shared": [], "e2e": {"leftovers": ["python3", "l.py"]}}
+    _write(tmp_path, "hard-eng.gates.json", json.dumps(gates))
+    for text in (hosted.replace("- run: npx", f"- run: {wrap}npx"), hosted + cleanup):
+        assert len(e2e_cleanup_hits(tmp_path, {**spec, ci: text})) == 1
+    assert _cd_target(f"{wrap}cd web".split()) is None
+
+
 FLUTTER_RUN = "exec flutter test integration_test -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n"
 
 
