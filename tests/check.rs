@@ -872,22 +872,19 @@ fn assert_switch_off_at(errors: &str, file: &str, line: usize) {
 
 #[test]
 fn a_git_setting_of_the_user_does_not_hide_an_added_switch_off() -> Result<(), Box<dyn Error>> {
-    let settings = scratch("check-user-git")?.join("gitconfig");
-    fs::write(&settings, "[diff]\n\tnoprefix = true\n")?;
-    let settings = hard_eng::git::path_text(&settings)?.to_owned();
-    let cases: [Vec<(&str, &str)>; 3] = [
-        vec![
-            ("GIT_CONFIG_COUNT", "1"),
-            ("GIT_CONFIG_KEY_0", "diff.noprefix"),
-            ("GIT_CONFIG_VALUE_0", "true"),
-        ],
-        vec![
-            ("GIT_CONFIG_COUNT", "1"),
-            ("GIT_CONFIG_KEY_0", "diff.mnemonicPrefix"),
-            ("GIT_CONFIG_VALUE_0", "true"),
-        ],
-        vec![("GIT_CONFIG_GLOBAL", settings.as_str())],
-    ];
+    let mut files = Vec::new();
+    for (name, body) in [
+        ("noprefix", "[diff]\n\tnoprefix = true\n"),
+        ("mnemonic", "[diff]\n\tmnemonicPrefix = true\n"),
+    ] {
+        let file = scratch(&format!("check-user-git-{name}"))?.join("gitconfig");
+        fs::write(&file, body)?;
+        files.push(hard_eng::git::path_text(&file)?.to_owned());
+    }
+    let cases: Vec<Vec<(&str, &str)>> = files
+        .iter()
+        .map(|file| vec![("GIT_CONFIG_GLOBAL", file.as_str())])
+        .collect();
     for (number, env) in cases.iter().enumerate() {
         let repo = ready(&format!("check-user-git-{number}"))?;
         let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?

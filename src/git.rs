@@ -63,6 +63,32 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     Ok(found)
 }
 
+const PROBE_KEPT: [&str; 6] = [
+    "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+];
+
+fn refuse_command_scope() -> Result<(), GitError> {
+    for (name, _) in std::env::vars_os() {
+        let bytes = name.as_encoded_bytes();
+        let command_scope = bytes == b"GIT_CONFIG_COUNT"
+            || bytes == b"GIT_CONFIG_PARAMETERS"
+            || bytes.starts_with(b"GIT_CONFIG_KEY_")
+            || bytes.starts_with(b"GIT_CONFIG_VALUE_");
+        if command_scope {
+            return Err(GitError(format!(
+                "{} is set, and it puts settings in git's command scope, which the program does not read for the folder trust verdict. Next step: unset it, and put safe.directory into a settings file (git config --global --add safe.directory <folder>).",
+                bytes.escape_ascii()
+            )));
+        }
+    }
+    Ok(())
+}
+
 static ACCEPTED: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
 
 fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
@@ -84,7 +110,8 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             "core.fsmonitor=false",
         ])
         .args(["rev-parse", "--show-toplevel"]);
-    for name in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
+    refuse_command_scope()?;
+    for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }

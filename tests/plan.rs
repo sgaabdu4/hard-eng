@@ -696,6 +696,25 @@ fn jobs_with_path(
         .output()?)
 }
 
+fn jobs_with_git_env(
+    repo: &Repo,
+    first: &Path,
+    home: &Path,
+    env: &[(&str, &str)],
+) -> Result<std::process::Output, Box<dyn Error>> {
+    let old = std::env::var_os("PATH").ok_or("no PATH")?;
+    let mut parts = vec![first.to_owned()];
+    parts.extend(std::env::split_paths(&old));
+    Ok(ws::program()
+        .args(["jobs", "--base", &repo.base])
+        .current_dir(&repo.root)
+        .env("PATH", std::env::join_paths(parts)?)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg"))
+        .envs(env.iter().copied())
+        .output()?)
+}
+
 fn owner_wrapper(name: &str, system: &str) -> Result<PathBuf, Box<dyn Error>> {
     let tools = scratch::scratch(name)?;
     let system_file = tools.join("system.gitconfig");
@@ -1457,5 +1476,45 @@ fn two_unreadable_root_manifests_make_every_command_refuse_and_write_no_record()
         );
     }
     assert!(!repo.records.exists());
+    Ok(())
+}
+
+#[test]
+fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_command_scope_variable_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-owner-env", false)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = owner_wrapper("plan-owner-env-bin", "")?;
+    let root = repo.root.canonicalize()?;
+    let bare = scratch::scratch("plan-owner-env-home")?;
+    let trusting = bare.join("trusting.gitconfig");
+    fs::write(
+        &trusting,
+        format!("[safe]\n\tdirectory = {}\n", root.display()),
+    )?;
+    let file = hard_eng::git::path_text(&trusting)?;
+
+    let out = jobs_with_git_env(&repo, &tools, &bare, &[("GIT_CONFIG_GLOBAL", file)])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let out = jobs_with_git_env(&repo, &tools, &bare, &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("dubious ownership"));
+
+    for (name, value) in [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_PARAMETERS", "'safe.directory=*'"),
+        ("GIT_CONFIG_KEY_0", "safe.directory"),
+        ("GIT_CONFIG_VALUE_0", "*"),
+    ] {
+        let out = jobs_with_git_env(&repo, &tools, &bare, &[(name, value)])?;
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains(name), "{name}: {errors}");
+        assert!(errors.contains("settings file"), "{name}: {errors}");
+    }
     Ok(())
 }
