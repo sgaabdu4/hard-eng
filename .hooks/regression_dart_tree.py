@@ -164,7 +164,7 @@ def _copyable(
     root: Path, tree: Path, rel: str, sources: Iterator[str], equal: dict[str, bool]
 ) -> bool:
     """The checkout's output is a part of its source, and its package's build settings and each file in `sources` are the same in both; `equal` keeps each file's answer."""
-    from ship_actions import DIRECTIVE, _same_bytes
+    from ship_actions import _same_bytes
 
     def same(name: str) -> bool:
         if name not in equal:
@@ -176,7 +176,7 @@ def _copyable(
     home = _home(tree, PurePosixPath(rel))
     settings = [(home / name).as_posix() for name in ("pubspec.yaml", "build.yaml")]
     return (
-        any(map(_part_of, DIRECTIVE.finditer(_read(root / rel))))
+        _is_part_file(root / rel)
         and all(map(same, settings))
         and all(map(same, sources))
     )
@@ -192,13 +192,10 @@ def _unnamed(
     path: PurePosixPath,
     home: PurePosixPath,
     links: tuple[set[str], dict[str, set[str]]],
-    graphs: dict[PurePosixPath, set[str]],
 ) -> bool | None:
-    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, one dot and not in the checkout's asset graph, or its source came with the fix. A file that only exports the output does not drive it."""
-    if path.name.count(".") < 2:
-        if _dotted(path, home):
-            return None
-        return True if path.as_posix() in _written(root, home, graphs) else None
+    """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, or its source came with the fix. A file that only exports the output does not drive it."""
+    if _dots(path) < 2:
+        return None if _dotted(path, home) else True
     known, shown = links
     stem = (path.parent / f"{path.name.partition('.')[0]}.dart").as_posix()
     if stem in known and path.as_posix() not in shown.get(stem, ()):
@@ -209,15 +206,26 @@ def _unnamed(
 
 
 def _dotted(path: PurePosixPath, home: PurePosixPath) -> bool:
-    return any(part.startswith(".") for part in path.relative_to(home).parts)
+    return any(part.startswith(".") for part in path.relative_to(home).parent.parts)
+
+
+def _dots(path: PurePosixPath) -> int:
+    return path.name.lstrip(".").count(".")
+
+
+def _is_part_file(path: Path) -> bool:
+    from ship_actions import DIRECTIVE
+
+    return any(map(_part_of, DIRECTIVE.finditer(_read(path))))
 
 
 def _written(
-    root: Path, home: PurePosixPath, graphs: dict[PurePosixPath, set[str]]
-) -> set[str]:
-    """The files that build_runner last wrote into the source of the checkout's package at `home`, from its asset graph; empty when the graph is missing or has another shape."""
+    root: Path, home: PurePosixPath, graphs: dict[PurePosixPath, set[str] | None]
+) -> set[str] | None:
+    """The files that build_runner last wrote into the source of the checkout's package at `home`, from its asset graph; None when the graph is missing or has another shape."""
     if home not in graphs:
-        graphs[home] = set()
+        found: set[str] = set()
+        written: set[str] | None = found
         try:
             graph = json.loads(_read(root / home / ".dart_tool/build/asset_graph.json"))
             ids, state = graph["ids"], graph["buildState"]
@@ -226,12 +234,13 @@ def _written(
                 for step in results[key][1::2]:
                     fields = dict(zip(step[0::2], step[1::2], strict=True))
                     if fields["inArtifactTree"] is False:
-                        graphs[home].update(
+                        found.update(
                             (home / ids[n].partition("|")[2]).as_posix()
                             for n in fields["outputs"]
                         )
         except (ValueError, LookupError, TypeError, AttributeError):
-            graphs[home] = set()
+            written = None
+        graphs[home] = written
     return graphs[home]
 
 
@@ -242,15 +251,24 @@ def _ignored_outputs(
     links: tuple[dict[str, str], dict[str, set[str]]],
     known: set[str],
     copy: Copy,
-) -> tuple[dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str]]:
-    """Copy each ignored gen-l10n output whose files match; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, and those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written."""
-    from generated_marks import LocalizationOutput, localization_output
+    deferred: list[str],
+) -> tuple[
+    dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str], set[str]
+]:
+    """Copy each ignored gen-l10n output whose files match, and each one-dot file that a readable build record does not list; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written, and those of them that no readable build record lists, which the tree gets as a copy when no build writes them."""
+    from generated_marks import (
+        LocalizationOutput,
+        default_localization_output,
+        localization_output,
+    )
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
     make: dict[PurePosixPath, list[str]] = {}
     loose: set[str] = set()
-    graphs: dict[PurePosixPath, set[str]] = {}
+    inputs: set[str] = set()
+    graphs: dict[PurePosixPath, set[str] | None] = {}
+    sets = (loose, inputs, deferred)
     needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
@@ -269,13 +287,58 @@ def _ignored_outputs(
                 copy(rel)
             continue
         home = _home(tree, path)
-        unnamed = _unnamed(root, path, home, (known, shown), graphs)
-        if unnamed is None:
+        unnamed = _unnamed(root, path, home, (known, shown))
+        if unnamed is None or default_localization_output(root, rel):
             continue
-        if unnamed:
-            loose.add(rel)
+        if unnamed and not _undriven(
+            root, rel, _decided(root, tree, path, home, graphs), copy, sets
+        ):
+            continue
         make.setdefault(home, []).append(rel)
-    return l10n, make, loose
+    return l10n, make, loose, inputs
+
+
+def _decided(
+    root: Path,
+    tree: Path,
+    path: PurePosixPath,
+    home: PurePosixPath,
+    graphs: dict[PurePosixPath, set[str] | None],
+) -> set[str] | None:
+    """What the build record lists for the package of `path`; with no readable record, nothing for a one-dot file of a package that uses no builder, else None."""
+    written = _written(root, home, graphs)
+    if written is None and _dots(path) < 2 and not _uses_builder(root, tree, home):
+        return set()
+    return written
+
+
+def _undriven(
+    root: Path,
+    rel: str,
+    written: set[str] | None,
+    copy: Copy,
+    sets: tuple[set[str], set[str], list[str]],
+) -> bool:
+    """Copy a one-dot library that no file drives and that a readable build record does not list, and give False; keep a one-dot library with no readable record for a build that only a test that needs it starts, and give False; skip a one-dot part that no readable record lists, and give False; else add the file to the outputs that need a full build, and to the inputs when it is a library that no readable record lists, and give True. A file that starts with `part of` is a part, never an input."""
+    loose, inputs, deferred = sets
+    listed = written is not None and rel in written
+    library = not listed and not _is_part_file(root / rel)
+    if _dots(PurePosixPath(rel)) < 2 and not listed:
+        if library and written is not None:
+            copy(rel)
+        elif library:
+            deferred.append(rel)
+        return False
+    loose.add(rel)
+    if library:
+        inputs.add(rel)
+    return True
+
+
+def _copy_missing(tree: Path, rels: set[str], copy: Copy) -> None:
+    for rel in sorted(rels):
+        if not (tree / rel).exists():
+            copy(rel)
 
 
 def _build(
@@ -311,22 +374,20 @@ def prepare_generated(
     timeout: float,
     copy: Copy,
     copies: tuple[list[str], list[str]],
+    deferred: list[str],
 ) -> str | None:
-    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ."""
-    from ship_actions import _same_bytes
-
+    """Copy each ignored generated Dart file of `pkg` whose source matches the tree's, and each ignored Dart file that no generator writes, and make the rest; return why the tree cannot be made. The first list of `copies` gets every copied file, the second gets them only when Dart sources differ; `deferred` gets each file that waits for `build_deferred`."""
     own = PurePosixPath(pkg)
-    listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
-    present = [rel for rel in listed if not _nested(tree, own, rel)]
+    present = _present(tree, own)
     needs, uses, shown = _links(tree, present)
     copied: list[str] = []
 
-    def copy_l10n(rel: str) -> None:
+    def copy_listed(rel: str) -> None:
         copy(rel)
         copied.append(rel)
 
-    l10n, make, loose = _ignored_outputs(
-        root, tree, own, (needs, shown), set(present), copy_l10n
+    l10n, make, loose, inputs = _ignored_outputs(
+        root, tree, own, (needs, shown), set(present), copy_listed, deferred
     )
     parts: list[str] = []
     equal: dict[str, bool] = {}
@@ -345,13 +406,84 @@ def prepare_generated(
         named = [] if loose.intersection(outputs) else outputs
         if problem := _build(root, tree, home, named, present, timeout, needed):
             return problem
+    _copy_missing(tree, inputs, copy_listed)
     for rel in parts:
         copy(rel)
     copied.extend(parts)
+    _record(root, tree, present, copied, copies)
+    return None
+
+
+def _present(tree: Path, own: PurePosixPath) -> list[str]:
+    listed = _git_files(tree, "--cached", "--others", "--", (own / "*.dart").as_posix())
+    return [rel for rel in listed if not _nested(tree, own, rel)]
+
+
+def _record(
+    root: Path,
+    tree: Path,
+    present: list[str],
+    copied: list[str],
+    copies: tuple[list[str], list[str]],
+) -> None:
+    from ship_actions import _same_bytes
+
     every, stale = copies
     every.extend(copied)
     if copied and not all(_same_bytes(root / rel, tree / rel) for rel in present):
         stale.extend(copied)
+
+
+def _uses_builder(root: Path, tree: Path, home: PurePosixPath) -> bool:
+    """The package's own pubspec in the checkout or the tree names build_runner or puts the package in a pub workspace, whose build another pubspec can drive; a python3 without PyYAML or a pubspec it cannot read counts as yes, so no file is copied at once."""
+    try:
+        import yaml
+    except ImportError:
+        return True
+    for checkout in (root, tree):
+        try:
+            spec = yaml.safe_load(_read(checkout / home / "pubspec.yaml"))
+        except yaml.YAMLError:
+            return True
+        if isinstance(spec, dict) and (
+            spec.get("resolution") == "workspace" or "workspace" in spec
+        ):
+            return True
+        lists = (
+            (spec.get(k) for k in ("dependencies", "dev_dependencies"))
+            if isinstance(spec, dict)
+            else ()
+        )
+        if any(isinstance(names, dict) and "build_runner" in names for names in lists):
+            return True
+    return False
+
+
+def named(problem: str, pkg: str, rels: list[str]) -> bool:
+    """A launch refusal names one of `rels` by its path in the package."""
+    own = PurePosixPath(pkg)
+    return any(f"'{PurePosixPath(rel).relative_to(own)}'" in problem for rel in rels)
+
+
+def build_deferred(
+    root: Path,
+    tree: Path,
+    pkg: str,
+    deferred: list[str],
+    timeout: float,
+    copies: tuple[list[str], list[str]],
+    copy: Copy,
+) -> str | None:
+    """Run the one full build that the files of `deferred` wait for, then copy each one that is still missing; return why the build failed, with nothing copied."""
+    own = PurePosixPath(pkg)
+    present = _present(tree, own)
+    for home in sorted({_home(tree, PurePosixPath(rel)) for rel in deferred}):
+        if problem := _build(root, tree, home, [], present, timeout, True):
+            return problem
+    copied = [rel for rel in deferred if not (tree / rel).exists()]
+    for rel in copied:
+        copy(rel)
+    _record(root, tree, present, copied, copies)
     return None
 
 

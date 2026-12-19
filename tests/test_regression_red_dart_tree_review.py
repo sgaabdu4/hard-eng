@@ -1,5 +1,6 @@
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import dart_test_report
@@ -9,6 +10,7 @@ import regression_red
 from conftest import commit, git
 from test_plan_order import write
 from test_regression_red_dart_tree import (
+    BUILDER_PUBSPEC,
     BUILDS_LIKE_BUILD_RUNNER,
     GATE,
     GROUP,
@@ -18,8 +20,11 @@ from test_regression_red_dart_tree import (
     PARTS,
     _failing_run,
     _items,
+    _library,
     _pass_with_copies,
     _project,
+    _starts_needing,
+    _steps,
 )
 
 NO_BUILD_RUNNER = '{"packages": []}\n'
@@ -247,25 +252,37 @@ LOCALES = tuple(
 )
 
 
-@pytest.mark.parametrize("case", ["no-copies", "l10n-copies", "asset-only"], ids=str)
+@pytest.mark.parametrize(
+    "case", ["no-copies", "l10n-copies", "asset-only", "ignored-input"], ids=str
+)
 def test_a_dart_test_command_that_cannot_launch_could_not_start(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    named: dict[str, list[str]] = {"no-copies": [], "l10n-copies": list(L10N)}
+    named: dict[str, list[str]] = {
+        "no-copies": [],
+        "l10n-copies": list(L10N),
+        "ignored-input": [*L10N, *PARTS, OPTIONS],
+    }
     copied = named.get(case, [*L10N, *LOCALES, *PARTS])
-    if case == "asset-only":
+    inputs = case == "ignored-input"
+    if case in {"asset-only", "ignored-input"}:
         tree, pre_fix, _ = _project(
             repository,
             tmp_path,
             monkeypatch,
             differ=False,
+            files={"app/.gitignore": "lib/options.dart\n"} if inputs else None,
             fix={"app/assets/logo.txt": "2\n"},
-            outputs=LOCALES,
+            outputs=() if inputs else LOCALES,
         )
+        if inputs:
+            write(repository, OPTIONS, _library(OPTIONS))
     else:
         tree, pre_fix = _only_l10n_copied(
             repository, tmp_path, monkeypatch, l10n=case == "l10n-copies"
         )
+    for rel in L10N if case == "no-copies" else ():
+        (repository / rel).unlink()
     git(repository, "worktree", "remove", "--force", str(tree))
     missing = tmp_path / "sdk/bin/flutter"
 
@@ -333,16 +350,191 @@ def test_a_one_dot_output_that_the_asset_graph_lists_gets_a_full_build(
         monkeypatch,
         differ=False,
         files={"app/.gitignore": "lib/src/version.dart\nlib/firebase_options.dart\n"},
-        outputs=(VERSION, other),
+        outputs=(VERSION,),
         dart=f"mkdir -p lib/src\n{made}",
     )
+    write(repository, other, _library(other))
     asset_graph = "app/.dart_tool/build/asset_graph.json"
     write(repository, asset_graph, _asset_graph("app|lib/src/version.dart"))
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert (tree / VERSION).read_text() == "// made\n"
-    assert not (tree / other).exists()
+    assert _log_text(tree / other) == _library(other)
     assert len(_dart_starts(log)) == 1
     assert "--build-filter" not in _dart_starts(log)[0]
+
+
+OPTIONS = "app/lib/options.dart"
+
+
+def _input_tree(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rel: str,
+    dart: str = "",
+    fix: dict[str, str | None] | None = None,
+    text: str = "",
+    pubspec: str = "name: app\n",
+) -> tuple[Path, Path]:
+    tree, _, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={
+            "app/.gitignore": f"{rel.removeprefix('app/')}\n",
+            "app/pubspec.yaml": pubspec,
+        },
+        fix=fix,
+        dart=dart,
+    )
+    write(repository, rel, text or _library(rel))
+    return tree, log
+
+
+def test_an_ignored_dart_input_in_a_package_without_build_runner_is_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, OPTIONS)
+    write(repository, "app/.dart_tool/package_config.json", NO_BUILD_RUNNER)
+    copies: tuple[list[str], list[str]] = ([], [])
+    assert (
+        regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0, copies) is None
+    )
+    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
+    assert _dart_starts(log) == []
+    assert OPTIONS in copies[0]
+
+
+def test_an_ignored_dart_input_that_the_build_record_does_not_list_is_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, OPTIONS)
+    asset_graph = "app/.dart_tool/build/asset_graph.json"
+    write(repository, asset_graph, _asset_graph("app|lib/src/version.dart"))
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
+    assert _dart_starts(log) == []
+
+
+@pytest.mark.parametrize("record", ["not json\n", '{"version": 48}\n'])
+def test_an_unreadable_build_record_counts_as_no_record(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    tree, log = _input_tree(
+        repository, tmp_path, monkeypatch, OPTIONS, pubspec=BUILDER_PUBSPEC
+    )
+    write(repository, "app/.dart_tool/build/asset_graph.json", record)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / OPTIONS).exists()
+    assert _dart_starts(log) == []
+
+
+def test_a_one_dot_file_that_the_full_build_writes_is_not_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = 'case "$*" in *--build-filter*) ;; *) echo "// made" > lib/src/version.dart;; esac'
+    dart = f"mkdir -p lib/src\n{made}"
+    tree, log = _input_tree(
+        repository, tmp_path, monkeypatch, VERSION, dart, pubspec=BUILDER_PUBSPEC
+    )
+    pre_fix = git(tree, "rev-parse", "HEAD")
+    git(repository, "worktree", "remove", "--force", str(tree))
+    _starts_needing(monkeypatch, log, "lib/src/version.dart")
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == []
+    assert _steps(log) == ["start missing", "dart", "start // made"]
+
+
+def test_a_two_dot_input_that_the_full_build_leaves_missing_is_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = "app/lib/options.local.dart"
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, local)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _log_text(tree / local) == _library(local)
+    assert len(_dart_starts(log)) == 1
+    assert "--build-filter" not in _dart_starts(log)[0]
+
+
+def test_an_ignored_part_that_the_fix_names_is_not_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix: dict[str, str | None] = {"app/lib/host.dart": "part 'options.dart';\n"}
+    part = "part of 'host.dart';\nconst value = 2;\n"
+    tree, _ = _input_tree(
+        repository, tmp_path, monkeypatch, OPTIONS, fix=fix, text=part
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / OPTIONS).exists()
+
+
+@pytest.mark.parametrize(
+    ("pubspec", "copied"),
+    [
+        ("name: app\nflutter:\n  generate: true\n", False),
+        ("name: app\nflutter: {generate: true}\n", False),
+        ("name: app\nother:\n  generate: true\n", True),
+        ("name: app\nflutter:\n  uses-material-design: true\n", True),
+    ],
+)
+def test_a_default_gen_l10n_name_is_copied_only_without_flutter_generate(
+    repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pubspec: str,
+    copied: bool,
+) -> None:
+    output = "app/lib/l10n/app_localizations.dart"
+    tree, _, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        l10n=False,
+        files={
+            "app/pubspec.yaml": pubspec,
+            "app/lib/l10n/app_en.arb": '{"hi": "Hi"}\n',
+            "app/.gitignore": "lib/l10n/app_localizations*.dart\n",
+        },
+        fix={"app/lib/l10n/app_en.arb": '{"hi": "Hello"}\n'},
+    )
+    write(repository, output, _library(output))
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert (tree / output).exists() is copied
+
+
+def test_a_name_that_cannot_be_a_default_gen_l10n_output_looks_for_no_pubspec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import generated_marks
+
+    write(tmp_path, "app/pubspec.yaml", "name: app\nflutter:\n  generate: true\n")
+    looked: list[str] = []
+    for method in ("is_file", "exists", "read_text"):
+        real = getattr(Path, method)
+
+        def spy(
+            self: Path, *args: object, real: Callable[..., object] = real
+        ) -> object:
+            looked.append(self.name)
+            return real(self, *args)
+
+        monkeypatch.setattr(Path, method, spy)
+    assert not generated_marks.default_localization_output(tmp_path, OPTIONS)
+    assert looked == []
+    output = "app/lib/l10n/app_localizations.dart"
+    assert generated_marks.default_localization_output(tmp_path, output)
+    assert "pubspec.yaml" in looked
+
+
+def test_an_ignored_dart_file_whose_name_starts_with_a_dot_is_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden = "app/lib/.env.dart"
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, hidden)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _log_text(tree / hidden) == _library(hidden)
+    assert _dart_starts(log) == []
 
 
 def test_a_tracked_one_dot_output_that_build_runner_deletes_is_put_back(

@@ -186,6 +186,69 @@ def test_the_pre_fix_tree_makes_generated_dart_files_whose_source_differs(
     assert [(tree / rel).read_text() for rel in L10N] == ["// l10n made\n"] * 2
 
 
+OPTIONS = "app/lib/options.dart"
+
+
+def _library(rel: str) -> str:
+    return f"// {rel}\nconst value = 1;\n"
+
+
+BUILDER_PUBSPEC = "name: app\ndev_dependencies:\n  build_runner: ^2.17.2\n"
+
+
+def _starts_needing(monkeypatch: pytest.MonkeyPatch, log: Path, rel: str) -> None:
+    """Each start logs `start` and the first line of `rel` in its package; it cannot start while `rel` is missing, and fails by assertion once it is there."""
+    refusal = "".join(json.dumps(event) + "\n" for event in LOADER).replace(
+        "lib/l10n/app_localizations.g.dart", rel
+    )
+    script = (
+        "import os, sys\n"
+        f"seen = open({rel!r}).readline().strip() if os.path.exists({rel!r}) else ''\n"
+        f"open({str(log)!r}, 'a').write(f'start {{seen or \"missing\"}}\\n')\n"
+        f"sys.stdout.write({FAILED!r} if seen else {refusal!r})\nsys.exit(1)\n"
+    )
+
+    def _run(
+        _root: Path, tree: Path, group: Group, *_args: object, **_kw: object
+    ) -> tuple[list[str], dict[str, str], Path]:
+        return ([sys.executable, "-c", script], {}, tree / group["path"])
+
+    monkeypatch.setattr(regression_red, "build_run", _run)
+
+
+def _steps(log: Path) -> list[str]:
+    lines = log.read_text().splitlines() if log.is_file() else []
+    return [
+        line.split()[0] if line.startswith("dart ") else line
+        for line in lines
+        if line.startswith(("start", "dart "))
+    ]
+
+
+def test_the_pre_fix_tree_copies_an_ignored_dart_input_after_one_full_build(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = f"if [ -e lib/options.dart ]; then echo held >> {tmp_path / 'tools.log'}; fi"
+    tree, pre_fix, log = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        files={
+            "app/.gitignore": "lib/options.dart\n",
+            "app/pubspec.yaml": BUILDER_PUBSPEC,
+        },
+        dart=held,
+    )
+    write(repository, OPTIONS, _library(OPTIONS))
+    git(repository, "worktree", "remove", "--force", str(tree))
+    _starts_needing(monkeypatch, log, "lib/options.dart")
+    assert regression_red._run_group(repository, pre_fix, _items(pre_fix), 60.0) == []
+    assert _steps(log) == ["start missing", "dart", f"start // {OPTIONS}"]
+    assert "--build-filter" not in log.read_text()
+    assert "held" not in log.read_text()
+
+
 def test_a_failed_dart_generator_refuses_each_test_of_its_package(
     repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
