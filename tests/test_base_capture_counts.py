@@ -159,6 +159,7 @@ def test_a_capture_at_a_commit_that_also_changed_a_screen_file_does_not_count(
     take(root, "after-base")
     head = change(root, {"src/api.ts": "export const api = 2;\n"})
     assert both != head
+    assert "src/App.tsx" in capture_fresh.update_path_problem(root, base, both)
     assert not counts(root, read(root, "after-base"), base, head)
 
 
@@ -174,12 +175,14 @@ def test_a_copied_record_of_a_commit_with_a_screen_change_does_not_count(
     take(root, "after-base")
     record = {**read(root, "after-base"), "app_commit": base, "parent": base}
     assert not counts(root, record, base, head)
+    assert "src/App.tsx" in capture_fresh.update_path_problem(root, base, first)
 
 
 def screen_before_update(root: Path) -> tuple[str, str, str, bool]:
     base = head_of(root)
     save(root, SCREEN)
     first = update(root)
+    assert "src/App.tsx" in capture_fresh.update_path_problem(root, base, first)
     return base, first, change(root, {"PLAN.md": "# a\n"}), False
 
 
@@ -358,6 +361,7 @@ def test_advice_names_the_tool_edit_after_the_app_change(tmp_path: Path) -> None
     head = save(root, {later_tool: "x = 3\n"})
     found, reason = newest_update(root, base, head)
     assert not found and later_tool in reason and head[:12] in reason
+    assert "src/App.tsx" in reason
 
 
 def test_a_later_tool_change_refuses_the_capture_at_the_first_commit(
