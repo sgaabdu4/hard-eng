@@ -75,6 +75,16 @@ def tool_call(
     ]
 
 
+def test_failed_bash_keeps_returned_rule_text(tmp_path: Path) -> None:
+    (tmp_path / RULE).parent.mkdir(parents=True)
+    text = "\n".join(LONG)
+    (tmp_path / RULE).write_text(text)
+    parts = tool_call("r", "Bash", {"command": f"cat {RULE}; false"}, text)
+    parts[-1]["is_error"] = True
+    actions = claude_actions([{"message": {"content": parts}}])
+    assert rule_files_read(actions, tmp_path) == [RULE]
+
+
 def test_a_claude_read_and_skill_load_list_their_rule_files(tmp_path: Path) -> None:
     (tmp_path / RULE).parent.mkdir(parents=True)
     (tmp_path / RULE).write_text("\n".join(LONG) + "\n")
