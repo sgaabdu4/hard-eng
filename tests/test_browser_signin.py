@@ -1,5 +1,6 @@
 import json
 import stat
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -10,6 +11,7 @@ from test_browser_capture_pages import capture, kept, signed_out_state
 
 TOKEN = "fixture-one"
 OTHER = "fixture-other-origin"
+COPY = "hardEngIndexedDB"
 SIGNED_IN = (
     '<h1>Account</h1><p id=status>Checking account</p>'
     '<div id=proof style="position:absolute;left:0;top:100px;width:60px;height:60px"></div>'
@@ -179,3 +181,114 @@ def test_signin_uses_only_the_landing_path_and_replaces_state(
     assert signin(browser, tmp_path) == 0
     assert seen == ["/app.html?code=fixture-once", "/app.html"]
     assert stat.S_IMODE(role.stat().st_mode) == 0o600
+
+
+def test_signin_saves_only_landing_origin(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    landing = site.replace("127.0.0.1", "localhost")
+    login_page(tmp_path, write_account(OTHER, move_to(f"{landing}/land.html")))
+    page(
+        tmp_path, "land.html",
+        f"<p>Signing in</p><script>{write_account(TOKEN, move_to('/app.html'))}</script>",
+    )
+    account_page(tmp_path)
+    assert signin(browser, tmp_path) == 0
+    saved = json.loads(role.read_text())[COPY]
+    assert saved["origin"] == landing
+    assert TOKEN in json.dumps(saved)
+    assert OTHER not in json.dumps(saved)
+    assert list(role.parent.iterdir()) == [role]
+    capture(browser, tmp_path, f"{landing}/app.html", "landing", "--state", str(role))
+    check_images(kept(tmp_path, "landing"))
+    capture(browser, tmp_path, f"{site}/app.html", "other", "--state", str(role))
+    assert len(images := kept(tmp_path, "other")) == 3
+    for image in images:
+        _, _, rows, step = decode(image)
+        assert not is_red(rows, step, 20, 120)
+
+
+@pytest.mark.parametrize(
+    ("details", "key"),
+    [
+        ('new Blob(["fixture-bytes"])', "1"),
+        ("new Date(0)", "1"),
+        ("new Uint8Array([7])", "1"),
+        ('"fixture"', "[new Date(0)]"),
+    ],
+    ids=["blob", "date", "typed-array", "nested-date-key"],
+)
+def test_signin_refuses_unsupported_indexeddb(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    details: str,
+    key: str,
+) -> None:
+    writing = write_account(TOKEN, move_to("/app.html"), details)
+    login_page(tmp_path, writing.replace("id: 1,", f"id: {key},"))
+    account_page(tmp_path)
+    assert signin(browser, tmp_path) == 1
+    output = capsys.readouterr()
+    assert "account" in output.err and "people" in output.err
+    assert TOKEN not in output.err + output.out
+    assert "fixture-bytes" not in output.err + output.out
+    assert not role.exists()
+
+
+@pytest.mark.parametrize("size", [800_000, 1_100_000], ids=["fits", "too-large"])
+def test_indexeddb_transport_bound(
+    tmp_path: Path,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    size: int,
+) -> None:
+    login_page(tmp_path, write_account(TOKEN, move_to("/app.html"), f'"x".repeat({size})'))
+    account_page(tmp_path, IDB_READ.replace("262144", str(size)))
+    if size > 1_000_000:
+        assert signin(browser, tmp_path) == 1
+        assert "account" in capsys.readouterr().err
+        assert not role.exists()
+        return
+    assert signin(browser, tmp_path) == 0
+    assert role.stat().st_size > size
+    assert stat.S_IMODE(role.stat().st_mode) == 0o600
+
+
+def test_indexeddb_preserves_schema(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    write = write_account(TOKEN, move_to("/app.html")).replace(
+        'keyPath: "id"', 'keyPath: "id", autoIncrement: true'
+    ).replace(
+        '  transaction.oncomplete',
+        '  transaction.objectStore("people").put({id: 41});\n'
+        '  transaction.objectStore("people").delete(41);\n'
+        '  transaction.oncomplete',
+    )
+    login_page(tmp_path, write)
+    account_page(tmp_path)
+    assert signin(browser, tmp_path) == 0
+    name = session()
+    try:
+        plain_step(tmp_path, name, "--state", str(role), "set", "viewport", "390", "900")
+        plain_step(tmp_path, name, "open", f"{site}/app.html")
+        plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
+        reply = plain_step(tmp_path, name, "eval", """
+            new Promise((resolve) => {
+              const old = indexedDB.open("account", 1);
+              old.onerror = () => {
+                const opened = indexedDB.open("account", 3);
+                opened.onsuccess = () => {
+                  const tx = opened.result.transaction("people", "readwrite");
+                  const added = tx.objectStore("people").add({});
+                  added.onsuccess = () => resolve([old.error.name, added.result]);
+                };
+              };
+            })
+        """)
+        assert json.loads(reply) == ["VersionError", 42]
+    finally:
+        plain_step(tmp_path, name, "close")
