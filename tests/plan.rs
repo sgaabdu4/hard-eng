@@ -1658,7 +1658,7 @@ fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advise
     let odd = Repo {
         root: odd_root,
         records: plain.records.clone(),
-        store: plain.store.clone(),
+        xdg: plain.xdg.clone(),
         base: plain.base.clone(),
     };
     odd.append(

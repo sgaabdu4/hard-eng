@@ -83,10 +83,24 @@ fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn E
     Ok(())
 }
 
+pub fn link_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            link_tree(&entry.path(), &target)?;
+        } else if fs::hard_link(entry.path(), &target).is_err() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 pub struct Repo {
     pub root: PathBuf,
     pub records: PathBuf,
-    pub store: PathBuf,
+    pub xdg: PathBuf,
     pub base: String,
 }
 
@@ -101,7 +115,7 @@ pub fn repo(name: &str, with_modules: bool) -> Result<Repo, Box<dyn Error>> {
     Ok(Repo {
         root,
         records: top.join("records"),
-        store: top.join("store"),
+        xdg: top.join("xdg"),
         base,
     })
 }
@@ -146,7 +160,13 @@ impl Repo {
             hard_eng::git::path_text(&self.records)?,
         ]);
         if command == "verify" {
-            program.args(["--store", hard_eng::git::path_text(&self.store)?]);
+            if !self.xdg.exists() && !env.iter().any(|(key, _)| *key == "XDG_DATA_HOME") {
+                link_tree(
+                    &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),
+                    &self.xdg.join("hard-eng/tools/bun"),
+                )?;
+            }
+            program.env("XDG_DATA_HOME", &self.xdg);
         }
         Ok(program
             .envs(env.iter().copied())

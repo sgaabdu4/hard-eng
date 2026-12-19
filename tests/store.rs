@@ -52,8 +52,14 @@ fn note(said: &str) -> String {
         .to_owned()
 }
 
+impl Repo {
+    fn store(&self) -> PathBuf {
+        self.xdg.join("hard-eng/store")
+    }
+}
+
 fn entries(repo: &Repo) -> Vec<String> {
-    let Ok(listing) = fs::read_dir(&repo.store) else {
+    let Ok(listing) = fs::read_dir(repo.store()) else {
         return Vec::new();
     };
     let mut names: Vec<String> = listing
@@ -76,7 +82,7 @@ fn second_worktree(first: &Repo, name: &str) -> Result<Repo, Box<dyn Error>> {
     Ok(Repo {
         root,
         records: top.join("records"),
-        store: first.store.clone(),
+        xdg: first.xdg.clone(),
         base: first.base.clone(),
     })
 }
@@ -133,7 +139,7 @@ fn stored_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
     let [only] = names.as_slice() else {
         return Err(format!("expected one entry: {names:?}").into());
     };
-    Ok(repo.store.join(only))
+    Ok(repo.store().join(only))
 }
 
 fn miss(said: &str) {
@@ -162,7 +168,7 @@ fn a_stored_run_and_a_clean_run_give_the_same_findings_and_outputs_and_a_second_
 
     let clean = second_worktree(&first, "store-same-clean")?;
     let clean = Repo {
-        store: scratch("store-same-clean-store")?,
+        xdg: scratch("store-same-clean-store")?.join("xdg"),
         ..clean
     };
     let clean_said = failed(&clean)?;
@@ -442,7 +448,7 @@ fn a_different_tool_binary_is_a_miss() -> Fine {
             records: repo.records.clone(),
             tools: hard_eng::verify::Tools {
                 bun: stub.into(),
-                store: Some(repo.store.clone()),
+                store: Some(repo.store()),
             },
         })
     };
@@ -697,7 +703,7 @@ fn after_a_total_loss_every_check_runs_in_full_and_gives_the_right_verdict() -> 
     let repo = ready("store-total-loss")?;
     change(&repo)?;
     let cold = passed(&repo)?;
-    fs::remove_dir_all(&repo.store)?;
+    fs::remove_dir_all(repo.store())?;
     fs::remove_dir_all(&repo.records)?;
     let again = passed(&repo)?;
     assert!(note(&again).starts_with("miss, stored"), "{again}");
@@ -708,7 +714,7 @@ fn after_a_total_loss_every_check_runs_in_full_and_gives_the_right_verdict() -> 
     let key_of = |said: &str| note(said).split(", key ").nth(1).map(str::to_owned);
     assert_eq!(key_of(&cold), key_of(&again));
 
-    fs::remove_dir_all(&repo.store)?;
+    fs::remove_dir_all(repo.store())?;
     repo.append(
         "packages/shared/src/money.test.ts",
         "\ntest(\"fails on purpose\", () => {\n  expect(1).toBe(2);\n});\n",
@@ -730,7 +736,7 @@ fn a_moved_base_after_a_total_loss_runs_in_full() -> Fine {
     repo.append(LIST, "\nexport const earlier = 1;\n")?;
     change(&repo)?;
     passed(&repo)?;
-    fs::remove_dir_all(&repo.store)?;
+    fs::remove_dir_all(repo.store())?;
     let moved = commit(repo, &[LIST], "move the base")?;
     let said = passed(&moved)?;
     assert!(note(&said).starts_with("miss, stored"), "{said}");
@@ -831,10 +837,10 @@ fn ci_bypass(name: &str, ci: &[(&str, &str)], writer: Writer) -> Fine {
     let changed = repo.run_with_env("verify", ci)?;
     assert!(changed.status.success(), "{}", say(&changed));
     assert_eq!(entries(&repo), before);
-    fs::remove_dir_all(&repo.store)?;
+    fs::remove_dir_all(repo.store())?;
     let empty = repo.run_with_env("verify", ci)?;
     assert!(empty.status.success(), "{}", say(&empty));
-    assert!(!repo.store.exists());
+    assert!(!repo.store().exists());
     Ok(())
 }
 
@@ -866,10 +872,9 @@ fn a_hit_needs_no_tool_on_the_machine() -> Fine {
     let first = ready("store-no-tools")?;
     change(&first)?;
     passed(&first)?;
-    let empty = scratch("store-no-tools-data")?;
+    fs::remove_dir_all(first.xdg.join("hard-eng/tools"))?;
     let second = second_worktree(&first, "store-no-tools-two")?;
-    let xdg = text(empty.as_os_str().as_encoded_bytes());
-    let out = second.run_with_env("verify", &[("XDG_DATA_HOME", &xdg)])?;
+    let out = second.run("verify")?;
     let said = say(&out);
     assert!(out.status.success(), "{said}");
     assert!(note(&said).starts_with("hit"), "{said}");
@@ -900,7 +905,7 @@ fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
         records: repo.records.clone(),
         tools: hard_eng::verify::Tools {
             bun: stub.into(),
-            store: Some(repo.store.clone()),
+            store: Some(repo.store()),
         },
     };
     let starts = || fs::read_to_string(&counter).map_or(0, |text| text.lines().count());
@@ -986,20 +991,10 @@ fn bun_reads_no_user_level_bunfig_so_none_is_in_the_key() -> Fine {
             hard_eng::git::shown(&home.join("fail.ts"))
         ),
     )?;
-    let data = hard_eng::tools::data_dir_from_env()?;
     let out = repo.run_with_env(
         "verify",
         &[
             ("HOME", &text(home.as_os_str().as_encoded_bytes())),
-            (
-                "XDG_DATA_HOME",
-                &text(
-                    data.parent()
-                        .ok_or("no data parent")?
-                        .as_os_str()
-                        .as_encoded_bytes(),
-                ),
-            ),
             (
                 "XDG_CONFIG_HOME",
                 &text(home.as_os_str().as_encoded_bytes()),
@@ -1042,7 +1037,7 @@ fn the_store_path_has_no_part_that_starts_with_a_dot() -> Fine {
     passed(&repo)?;
     for name in entries(&repo) {
         assert!(!name.starts_with('.'), "{name}");
-        for file in fs::read_dir(repo.store.join(&name))? {
+        for file in fs::read_dir(repo.store().join(&name))? {
             let file = file?.file_name();
             assert!(!file.as_encoded_bytes().starts_with(b"."), "{file:?}");
         }
