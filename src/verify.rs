@@ -2,15 +2,20 @@ use crate::covered::{self, Source, in_folder};
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
+use crate::key::{self, Named, Unnamed};
 use crate::origin;
+use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, Location, Outcome};
+use crate::store::{Lookup, Output, Store};
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
+    write_record_with,
 };
 pub use crate::work::{CheckError, Summary};
 
 pub struct Tools {
     pub bun: work::Tool,
+    pub store: Option<PathBuf>,
 }
 
 pub type Options = work::Options<Tools>;
@@ -23,6 +28,13 @@ const COVERAGE: &str = "js-test.coverage";
 const BUNFIG: &str = "bunfig.toml";
 const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
+const BUN_FLAGS: [&str; 5] = [
+    "test",
+    "--no-install",
+    "--reporter=junit",
+    "--coverage",
+    "--coverage-reporter=lcov",
+];
 
 struct Start {
     folder: String,
@@ -34,6 +46,12 @@ struct Start {
 
 struct Ran {
     starts: Vec<Start>,
+}
+
+struct Plan {
+    folder: String,
+    paths: Vec<String>,
+    expected: BTreeSet<String>,
 }
 
 fn label(folder: &str) -> &str {
@@ -96,7 +114,10 @@ pub fn owns(packages: &BTreeSet<String>, package: &str, file: &str) -> bool {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
-    let writer = origin::current()?;
+    run_as(options, origin::current()?)
+}
+
+pub fn run_as(options: &Options, writer: Writer) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
         return Ok(Summary {
@@ -117,13 +138,23 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
 
     let scope = scope(&loaded)?;
     let tests = scope.tests.clone();
-    let ran = if tests.is_empty() {
+    let (plans, owners) = plan_starts(&loaded, &tests);
+    let naming = Naming {
+        options,
+        loaded: &loaded,
+        tree: &tree,
+        plans: &plans,
+        owners: &owners,
+        left_out: left_out(options, &dir),
+    };
+    let mut reuse = Reuse::open(options, &writer, &naming)?;
+    let ran = if plans.is_empty() {
         None
     } else {
-        Some(run_tests(options, &loaded, &dir, &tests)?)
+        Some(reuse.obtain(options, &loaded, &dir, &plans)?)
     };
 
-    let tested = test_job(&loaded, &dir, &scope, ran.as_ref())?;
+    let tested = test_job(&loaded, &dir, &scope, ran.as_ref(), reuse.key())?;
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -144,6 +175,16 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             ],
         });
     }
+    if reuse.moved(&naming) {
+        return Ok(Summary {
+            passed: false,
+            lines: vec![
+                "a file that the test job reads changed during the run, so nothing was stored, no record was written and no pass is given".to_owned(),
+                "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
+            ],
+        });
+    }
+    let note = reuse.finish(&loaded, ran.as_ref(), &tested.outcome);
     let stamp = Stamp {
         writer: &writer,
         dir: &dir,
@@ -153,7 +194,16 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     };
     let finished = [tested, covered];
     for job in &finished {
-        write_record(&stamp, job)?;
+        match reuse.hit_key().filter(|_| job.name == jobs::TEST) {
+            Some(key) => {
+                let evidence = Evidence::StoreHit {
+                    path: crate::git::shown(&job.evidence),
+                    key: key.to_owned(),
+                };
+                write_record_with(&stamp, job, evidence)?;
+            }
+            None => write_record(&stamp, job)?,
+        }
     }
     let mut lines: Vec<String> = finished
         .iter()
@@ -161,10 +211,11 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         .flat_map(describe)
         .collect();
     if lines.is_empty() {
+        let store = note.map_or_else(String::new, |note| format!("; {note}"));
         return Ok(Summary {
             passed: true,
             lines: vec![format!(
-                "hard-eng verify: pass ({} jobs, {} test files, {} packages). Records: {}",
+                "hard-eng verify: pass ({} jobs, {} test files, {} packages{store}). Records: {}",
                 finished.len(),
                 tests.len(),
                 loaded.pick.packages().len(),
@@ -172,6 +223,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             )],
         });
     }
+    lines.extend(note);
     lines.push(format!(
         "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
         crate::git::shown(&dir)
@@ -180,6 +232,223 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
         passed: false,
         lines,
     })
+}
+
+fn left_out(options: &Options, dir: &Path) -> Vec<PathBuf> {
+    let records = dir.parent().unwrap_or(dir);
+    let stored = options
+        .tools
+        .store
+        .iter()
+        .filter_map(|dir| work::absolute(dir).ok());
+    [records.to_owned()]
+        .into_iter()
+        .chain(stored)
+        .map(|path| fs::canonicalize(&path).unwrap_or(path))
+        .collect()
+}
+
+struct Naming<'a> {
+    options: &'a Options,
+    loaded: &'a work::Loaded,
+    tree: &'a str,
+    plans: &'a [Plan],
+    owners: &'a BTreeSet<String>,
+    left_out: Vec<PathBuf>,
+}
+
+impl Naming<'_> {
+    fn name(&self) -> Result<Named, Unnamed> {
+        let bun = self
+            .options
+            .tools
+            .bun
+            .content_hash()
+            .map_err(|error| Unnamed(error.0))?;
+        key::named(&key::Inputs {
+            root: &self.loaded.root,
+            tree: self.tree,
+            base: &self.loaded.base,
+            bun: &bun,
+            flags: &BUN_FLAGS,
+            packages: self.owners,
+            starts: self
+                .plans
+                .iter()
+                .map(|plan| key::Start {
+                    folder: &plan.folder,
+                    paths: &plan.paths,
+                    expected: &plan.expected,
+                })
+                .collect(),
+            left_out: &self.left_out,
+        })
+    }
+}
+
+struct Reuse {
+    store: Option<Store>,
+    ci: bool,
+    named: Option<Result<Named, Unnamed>>,
+    hit: bool,
+    damaged: Option<String>,
+}
+
+enum Saved {
+    Stored,
+    Refused(&'static str),
+}
+
+impl Reuse {
+    fn open(options: &Options, writer: &Writer, naming: &Naming<'_>) -> Result<Reuse, CheckError> {
+        let ci = matches!(writer, Writer::CiRun { .. });
+        let store = match &options.tools.store {
+            Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
+            _ => None,
+        };
+        Ok(Reuse {
+            store,
+            ci,
+            named: (!naming.plans.is_empty()).then(|| naming.name()),
+            hit: false,
+            damaged: None,
+        })
+    }
+
+    fn key(&self) -> Option<&str> {
+        match &self.named {
+            Some(Ok(named)) => Some(&named.key),
+            _ => None,
+        }
+    }
+
+    fn hit_key(&self) -> Option<&str> {
+        self.key().filter(|_| self.hit)
+    }
+
+    fn obtain(
+        &mut self,
+        options: &Options,
+        loaded: &work::Loaded,
+        dir: &Path,
+        plans: &[Plan],
+    ) -> Result<Ran, CheckError> {
+        if let (Some(store), Some(Ok(named))) = (&self.store, &self.named) {
+            match store.lookup(&named.key) {
+                Lookup::Hit(outputs) if outputs.len() == plans.len() => {
+                    self.hit = true;
+                    return restore(plans, outputs, dir, &named.key);
+                }
+                Lookup::Damaged(why) => self.damaged = Some(why),
+                _ => {}
+            }
+        }
+        run_tests(options, loaded, dir, plans)
+    }
+
+    fn moved(&self, naming: &Naming<'_>) -> bool {
+        match (&self.named, self.hit) {
+            (Some(Ok(before)), false) => !naming.name().is_ok_and(|after| after.key == before.key),
+            _ => false,
+        }
+    }
+
+    fn finish(
+        &self,
+        loaded: &work::Loaded,
+        ran: Option<&Ran>,
+        outcome: &Outcome,
+    ) -> Option<String> {
+        let named = self.named.as_ref()?;
+        if self.ci {
+            return Some("result store: off in CI".to_owned());
+        }
+        let Some(store) = &self.store else {
+            return Some("result store: off".to_owned());
+        };
+        let named = match named {
+            Ok(named) => named,
+            Err(Unnamed(why)) => return Some(format!("result store: not used ({why})")),
+        };
+        if self.hit {
+            return Some(format!("result store: hit, key {}", named.key));
+        }
+        let miss = self.damaged.as_ref().map_or_else(
+            || "miss".to_owned(),
+            |why| format!("miss, entry damaged: {why}"),
+        );
+        let refused = |why: &str| Some(format!("result store: {miss}, not stored ({why})"));
+        let (Some(ran), Outcome::Pass) = (ran, outcome) else {
+            return refused("the test job did not pass");
+        };
+        match save(store, &named.key, ran, loaded) {
+            Ok(Saved::Stored) => Some(format!("result store: {miss}, stored, key {}", named.key)),
+            Ok(Saved::Refused(why)) => refused(why),
+            Err(error) => refused(&error.0),
+        }
+    }
+}
+
+fn save(store: &Store, key: &str, ran: &Ran, loaded: &work::Loaded) -> Result<Saved, CheckError> {
+    let needle = loaded.root.as_os_str().as_encoded_bytes();
+    let mut outputs = Vec::new();
+    for start in &ran.starts {
+        let Some(code) = start.code.filter(|code| *code == 0) else {
+            return Ok(Saved::Refused("a start did not exit with 0"));
+        };
+        let junit = fs::read(&start.junit).map_err(io)?;
+        let lcov = match fs::read(&start.lcov) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io(error)),
+        };
+        let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|part| part == needle);
+        if holds(&junit) || lcov.as_deref().is_some_and(holds) {
+            return Ok(Saved::Refused("an output holds the checkout path"));
+        }
+        outputs.push(Output { code, junit, lcov });
+    }
+    store.save(key, &outputs)?;
+    Ok(Saved::Stored)
+}
+
+fn output_paths(dir: &Path, number: usize) -> (PathBuf, PathBuf) {
+    if number == 0 {
+        (dir.join(JUNIT), dir.join(COVERAGE))
+    } else {
+        (
+            dir.join(format!("js-test.{number}.junit.xml")),
+            dir.join(format!("js-test.{number}.coverage")),
+        )
+    }
+}
+
+fn restore(plans: &[Plan], outputs: Vec<Output>, dir: &Path, key: &str) -> Result<Ran, CheckError> {
+    let mut starts = Vec::new();
+    for (number, (plan, output)) in plans.iter().zip(outputs).enumerate() {
+        let (junit, coverage) = output_paths(dir, number);
+        remove_stale(fs::remove_file(&junit))?;
+        remove_stale(fs::remove_dir_all(&coverage))?;
+        fs::write(&junit, &output.junit).map_err(io)?;
+        let lcov = coverage.join("lcov.info");
+        if let Some(bytes) = &output.lcov {
+            fs::create_dir_all(&coverage).map_err(io)?;
+            fs::write(&lcov, bytes).map_err(io)?;
+        }
+        starts.push(Start {
+            folder: plan.folder.clone(),
+            code: Some(output.code),
+            junit,
+            lcov,
+            expected: plan.expected.clone(),
+        });
+    }
+    fs::write(
+        dir.join("js-test.output.txt"),
+        format!("restored from the result store, key {key}\n"),
+    )
+    .map_err(io)?;
+    Ok(Ran { starts })
 }
 
 fn remove_stale(result: std::io::Result<()>) -> Result<(), CheckError> {
@@ -196,22 +465,14 @@ fn flag(name: &str, path: &Path) -> String {
 fn start_bun(
     options: &Options,
     loaded: &work::Loaded,
-    folder: &str,
-    paths: &[String],
+    plan: &Plan,
     dir: &Path,
     number: usize,
-    expected: &BTreeSet<String>,
 ) -> Result<(Start, Vec<u8>), CheckError> {
-    let (junit, coverage) = if number == 0 {
-        (dir.join(JUNIT), dir.join(COVERAGE))
-    } else {
-        (
-            dir.join(format!("js-test.{number}.junit.xml")),
-            dir.join(format!("js-test.{number}.coverage")),
-        )
-    };
+    let (junit, coverage) = output_paths(dir, number);
     remove_stale(fs::remove_file(&junit))?;
     remove_stale(fs::remove_dir_all(&coverage))?;
+    let folder = plan.folder.as_str();
     let cwd = if folder.is_empty() {
         loaded.root.clone()
     } else {
@@ -220,11 +481,10 @@ fn start_bun(
     let mut command = work::tool_command(&options.tools.bun.fresh_path()?, &cwd);
     command
         .envs(work::TEST_ENV)
-        .args(["test", "--no-install", "--reporter=junit"])
+        .args(BUN_FLAGS)
         .arg(flag("--reporter-outfile=", &junit))
-        .args(["--coverage", "--coverage-reporter=lcov"])
         .arg(flag("--coverage-dir=", &coverage))
-        .args(work::path_args(paths));
+        .args(work::path_args(&plan.paths));
     let output = command.output().map_err(|error| {
         CheckError(format!(
             "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
@@ -239,18 +499,13 @@ fn start_bun(
             code: output.status.code(),
             junit,
             lcov: coverage.join("lcov.info"),
-            expected: expected.clone(),
+            expected: plan.expected.clone(),
         },
         log,
     ))
 }
 
-fn run_tests(
-    options: &Options,
-    loaded: &work::Loaded,
-    dir: &Path,
-    tests: &BTreeSet<String>,
-) -> Result<Ran, CheckError> {
+fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, BTreeSet<String>) {
     let mut owned: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
     for file in tests {
         if let Some(owner) = graph::owner(loaded.head_packages.iter(), file) {
@@ -258,23 +513,45 @@ fn run_tests(
         }
     }
     let mut shared: (Vec<String>, BTreeSet<String>) = (Vec::new(), BTreeSet::new());
-    let mut plan: Vec<(String, Vec<String>, BTreeSet<String>)> = Vec::new();
+    let mut plans: Vec<Plan> = Vec::new();
+    let mut owners = BTreeSet::new();
     for (package, files) in owned {
+        owners.insert(package.clone());
         let own_file = format!("{package}/{BUNFIG}");
         if loaded.bunfigs.contains(&own_file) {
-            plan.push((package.clone(), vec!["./".to_owned()], files));
+            plans.push(Plan {
+                folder: package.clone(),
+                paths: vec!["./".to_owned()],
+                expected: files,
+            });
         } else {
             shared.0.push(format!("./{package}/"));
             shared.1.extend(files);
         }
     }
     if !shared.0.is_empty() {
-        plan.insert(0, (String::new(), shared.0, shared.1));
+        plans.insert(
+            0,
+            Plan {
+                folder: String::new(),
+                paths: shared.0,
+                expected: shared.1,
+            },
+        );
     }
+    (plans, owners)
+}
+
+fn run_tests(
+    options: &Options,
+    loaded: &work::Loaded,
+    dir: &Path,
+    plans: &[Plan],
+) -> Result<Ran, CheckError> {
     let mut starts = Vec::new();
     let mut log = Vec::new();
-    for (number, (folder, paths, expected)) in plan.iter().enumerate() {
-        let (start, text) = start_bun(options, loaded, folder, paths, dir, number, expected)?;
+    for (number, plan) in plans.iter().enumerate() {
+        let (start, text) = start_bun(options, loaded, plan, dir, number)?;
         starts.push(start);
         log.extend(text);
     }
@@ -294,6 +571,7 @@ fn test_job(
     dir: &Path,
     scope: &Scope,
     ran: Option<&Ran>,
+    key: Option<&str>,
 ) -> Result<Job, CheckError> {
     let tests = &scope.tests;
     let mut files: Vec<String> = tests.iter().cloned().collect();
@@ -306,7 +584,10 @@ fn test_job(
     );
     files.sort();
     files.dedup();
-    let inputs = identity(&loaded.root, jobs::TEST, &[], &files);
+    let inputs = key.map_or_else(
+        || identity(&loaded.root, jobs::TEST, &[], &files),
+        str::to_owned,
+    );
     let Some(ran) = ran else {
         let evidence = dir.join("js-test.txt");
         if scope.vanished.is_empty() {

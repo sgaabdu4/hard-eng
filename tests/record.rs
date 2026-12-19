@@ -67,6 +67,10 @@ fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Err
         Evidence::HostRun {
             url: "https://ci.example/run/7".into(),
         },
+        Evidence::StoreHit {
+            path: "out/js-test.junit.xml".into(),
+            key: "0".repeat(64),
+        },
     ];
     let mut count = 0;
     for kind in &kinds {
@@ -86,7 +90,7 @@ fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Err
             }
         }
     }
-    assert_eq!(count, 90);
+    assert_eq!(count, 135);
     Ok(())
 }
 

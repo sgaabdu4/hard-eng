@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
+const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] [--store <dir>] | format --base <commit> [--root <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -25,9 +25,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, true, check_tools, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, true, verify_tools, verify::run),
-        ["format", rest @ ..] => run_job_command(rest, false, format_tools, check::format),
+        ["check", rest @ ..] => run_job_command(rest, CHECK_FLAGS, check_tools, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, VERIFY_FLAGS, verify_tools, verify::run),
+        ["format", rest @ ..] => run_job_command(rest, FORMAT_FLAGS, format_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["decide", rest @ ..] => run_decide(rest),
@@ -85,19 +85,41 @@ struct JobArgs {
     root: PathBuf,
     base: String,
     records: Option<PathBuf>,
+    store: Option<PathBuf>,
 }
 
-fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
+#[derive(Clone, Copy)]
+struct Flags {
+    records: bool,
+    store: bool,
+}
+
+const FORMAT_FLAGS: Flags = Flags {
+    records: false,
+    store: false,
+};
+const CHECK_FLAGS: Flags = Flags {
+    records: true,
+    store: false,
+};
+const VERIFY_FLAGS: Flags = Flags {
+    records: true,
+    store: true,
+};
+
+fn parse_job_args(words: &[&str], flags: Flags) -> Option<JobArgs> {
     let mut root = None;
     let mut base = None;
     let mut records = None;
+    let mut store = None;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
         let value = rest.next()?;
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,
-            "--records" if with_records => &mut records,
+            "--records" if flags.records => &mut records,
+            "--store" if flags.store => &mut store,
             _ => return None,
         };
         if slot.replace((*value).to_owned()).is_some() {
@@ -108,16 +130,17 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
         root: PathBuf::from(root.unwrap_or_else(|| ".".into())),
         base: base?,
         records: records.map(PathBuf::from),
+        store: store.map(PathBuf::from),
     })
 }
 
 fn run_job_command<T>(
     words: &[&str],
-    with_records: bool,
-    resolve: fn(&Rc<Installed>) -> T,
+    flags: Flags,
+    resolve: fn(&Rc<Installed>, &JobArgs) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words, with_records) else {
+    let Some(args) = parse_job_args(words, flags) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -149,7 +172,7 @@ fn run_plan(
     words: &[&str],
     plan: fn(&work::Loaded) -> Result<serde_json::Value, work::CheckError>,
 ) -> ExitCode {
-    let Some(args) = parse_job_args(words, false) else {
+    let Some(args) = parse_job_args(words, FORMAT_FLAGS) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -195,6 +218,12 @@ impl Installed {
         tools::binary_path(&self.lock, name, self.platform, &self.data)
             .map_err(|error| error.to_string())
     }
+
+    fn pin(&self, name: &str) -> Result<String, String> {
+        tools::pin(&self.lock, name, self.platform)
+            .map(|pin| pin.content_sha256)
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
@@ -202,7 +231,7 @@ fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
     work::Tool::lazy(move || installed.path(name))
 }
 
-fn check_tools(installed: &Rc<Installed>) -> check::Tools {
+fn check_tools(installed: &Rc<Installed>, _: &JobArgs) -> check::Tools {
     check::Tools {
         oxlint: tool(installed, "oxlint"),
         oxfmt: tool(installed, "oxfmt"),
@@ -210,21 +239,28 @@ fn check_tools(installed: &Rc<Installed>) -> check::Tools {
     }
 }
 
-fn format_tools(installed: &Rc<Installed>) -> check::FormatTools {
+fn format_tools(installed: &Rc<Installed>, _: &JobArgs) -> check::FormatTools {
     check::FormatTools {
         oxfmt: tool(installed, "oxfmt"),
     }
 }
 
-fn verify_tools(installed: &Rc<Installed>) -> verify::Tools {
+fn verify_tools(installed: &Rc<Installed>, args: &JobArgs) -> verify::Tools {
+    let pinned = Rc::clone(installed);
+    let resolved = Rc::clone(installed);
     verify::Tools {
-        bun: tool(installed, "bun"),
+        bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
+        store: Some(
+            args.store
+                .clone()
+                .unwrap_or_else(|| installed.data.join("store")),
+        ),
     }
 }
 
 fn prepare_job<T>(
     args: JobArgs,
-    resolve: fn(&Rc<Installed>) -> T,
+    resolve: fn(&Rc<Installed>, &JobArgs) -> T,
 ) -> Result<work::Options<T>, String> {
     let installed = Rc::new(Installed {
         lock: tools::embedded_lock().map_err(|error| error.to_string())?,
@@ -232,12 +268,12 @@ fn prepare_job<T>(
         platform: current_platform().map_err(|error| error.to_string())?,
     });
     Ok(work::Options {
+        tools: resolve(&installed, &args),
         root: args.root,
         base: args.base,
         records: args
             .records
             .unwrap_or_else(|| installed.data.join("records")),
-        tools: resolve(&installed),
     })
 }
 

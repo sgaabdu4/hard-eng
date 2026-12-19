@@ -238,6 +238,32 @@ pub fn packages(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+pub fn with_dependencies(root: &Path, dirs: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    let real_root = root.canonicalize().ok()?;
+    let state = load(root, &real_root, Side::Head);
+    if !state.problems.is_empty() {
+        return None;
+    }
+    let mut found = BTreeSet::new();
+    let mut queue: Vec<&str> = dirs.iter().map(String::as_str).collect();
+    while let Some(dir) = queue.pop() {
+        if !state.packages.contains_key(dir) {
+            return None;
+        }
+        if found.insert(dir.to_owned()) {
+            queue.extend(
+                state
+                    .edges
+                    .get(dir)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            );
+        }
+    }
+    Some(found)
+}
+
 pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
     let clean = path.strip_prefix("./").unwrap_or(path);
     let parts: Vec<&str> = clean.split('/').collect();

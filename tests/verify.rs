@@ -39,7 +39,9 @@ fn expected() -> Result<Expected, Box<dyn Error>> {
 fn evidence_of(record: &hard_eng::record::Record) -> Result<&Path, Box<dyn Error>> {
     match &record.evidence {
         Evidence::ToolReport { path } => Ok(Path::new(path)),
-        Evidence::HostRun { .. } => Err("the evidence is not a tool report".into()),
+        Evidence::HostRun { .. } | Evidence::StoreHit { .. } => {
+            Err("the evidence is not a tool report".into())
+        }
     }
 }
 
@@ -407,7 +409,10 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        tools: Tools { bun: stub.into() },
+        tools: Tools {
+            bun: stub.into(),
+            store: None,
+        },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");

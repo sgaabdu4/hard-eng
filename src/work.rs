@@ -14,8 +14,8 @@ use std::process::Command;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
-const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
-const TOOL_ENV: [(&str, &str); 3] = [
+pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
+pub const TOOL_ENV: [(&str, &str); 3] = [
     ("DO_NOT_TRACK", "1"),
     ("BUN_ENABLE_CRASH_REPORTING", "0"),
     ("NO_COLOR", "1"),
@@ -47,8 +47,11 @@ pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
     std::path::absolute(path).map_err(io)
 }
 
+type Resolve<T> = Box<dyn Fn() -> Result<T, String>>;
+
 pub struct Tool {
-    resolve: Box<dyn Fn() -> Result<PathBuf, String>>,
+    resolve: Resolve<PathBuf>,
+    pinned: Option<Resolve<String>>,
     cached: std::cell::RefCell<Option<PathBuf>>,
 }
 
@@ -56,8 +59,27 @@ impl Tool {
     pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + 'static) -> Tool {
         Tool {
             resolve: Box::new(resolve),
+            pinned: None,
             cached: std::cell::RefCell::new(None),
         }
+    }
+
+    pub fn pinned(
+        resolve: impl Fn() -> Result<PathBuf, String> + 'static,
+        hash: impl Fn() -> Result<String, String> + 'static,
+    ) -> Tool {
+        Tool {
+            pinned: Some(Box::new(hash)),
+            ..Tool::lazy(resolve)
+        }
+    }
+
+    pub fn content_hash(&self) -> Result<String, CheckError> {
+        if let Some(hash) = &self.pinned {
+            return hash().map_err(CheckError);
+        }
+        let path = self.path()?;
+        fs::read(&path).map(|bytes| sha256_hex(&bytes)).map_err(io)
     }
 
     pub fn path(&self) -> Result<PathBuf, CheckError> {
@@ -393,7 +415,7 @@ fn literal_components(value: &str) -> Option<Vec<&str>> {
         .then_some(parts)
 }
 
-fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
+pub fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
     let parts = literal_components(value)?;
     let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
     names.extend(parts);
@@ -479,6 +501,17 @@ pub struct Stamp<'a> {
 }
 
 pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
+    let evidence = Evidence::ToolReport {
+        path: crate::git::shown(&job.evidence),
+    };
+    write_record_with(stamp, job, evidence)
+}
+
+pub fn write_record_with(
+    stamp: &Stamp<'_>,
+    job: &Job,
+    evidence: Evidence,
+) -> Result<(), CheckError> {
     let result = match (&job.outcome, job.skipped) {
         (_, true) => Verdict::Skipped,
         (Outcome::Pass, false) => Verdict::Success,
@@ -502,9 +535,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         },
         inputs: job.inputs.clone(),
         result,
-        evidence: Evidence::ToolReport {
-            path: crate::git::shown(&job.evidence),
-        },
+        evidence,
     };
     let text = record
         .to_json()

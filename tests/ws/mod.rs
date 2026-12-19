@@ -85,6 +85,7 @@ fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn E
 pub struct Repo {
     pub root: PathBuf,
     pub records: PathBuf,
+    pub store: PathBuf,
     pub base: String,
 }
 
@@ -99,6 +100,7 @@ pub fn repo(name: &str, with_modules: bool) -> Result<Repo, Box<dyn Error>> {
     Ok(Repo {
         root,
         records: top.join("records"),
+        store: top.join("store"),
         base,
     })
 }
@@ -134,14 +136,18 @@ impl Repo {
         command: &str,
         env: &[(&str, &str)],
     ) -> Result<Output, Box<dyn Error>> {
-        Ok(program()
-            .args([
-                command,
-                "--base",
-                &self.base,
-                "--records",
-                hard_eng::git::path_text(&self.records)?,
-            ])
+        let mut program = program();
+        program.args([
+            command,
+            "--base",
+            &self.base,
+            "--records",
+            hard_eng::git::path_text(&self.records)?,
+        ]);
+        if command == "verify" {
+            program.args(["--store", hard_eng::git::path_text(&self.store)?]);
+        }
+        Ok(program
             .envs(env.iter().copied())
             .current_dir(&self.root)
             .output()?)
