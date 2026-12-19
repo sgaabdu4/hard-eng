@@ -256,6 +256,34 @@ def test_a_name_read_at_the_branch_point_keeps_its_earlier_fail(
     assert CARD in "\n".join(counted(record))
 
 
+@pytest.mark.parametrize("renamed", [False, True], ids=["kept", "renamed"])
+def test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name(
+    tmp_path: Path, project: Path, renamed: bool
+) -> None:
+    image = first_read(tmp_path, project, answer(1, f"image-1.png: {CARD}"))
+    previous = image.read_bytes()
+    design(project, KEPT, OLD, "Cards use borders.")
+    image.write_bytes(previous + b"updated picture")
+    capture(image, project)
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        answer(1, recheck="Recheck R1: gone. image-1.png: the card has room"),
+    )
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    design(project, KEPT, NEW)
+    current = image
+    if renamed:
+        current = move(image, project, "s-390.png")
+        image.write_bytes(previous)
+    capture(image, project)
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [current])
+    assert record["outcome"] == "clean"
+    assert not counted(record)
+
+
 def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones(
     tmp_path: Path, project: Path
 ) -> None:
