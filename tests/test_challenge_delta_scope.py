@@ -84,6 +84,12 @@ def test_a_must_fix_with_no_place_keeps_every_kind_of_round_at_findings(
     assert challenge.unanswered_findings(root, record, revision) == [
         challenge.UNPLACED_MUST_FIX
     ]
+    _, scope = challenge.covered_point(root, None, revision)
+    located = "src/cache.py:8 `must fix` the cache is never cleared\nVERDICT: findings"
+    save_checked_review(root, (revision, scope), located)
+    rerun = json.loads(challenge.store(root, revision).with_suffix(".json").read_text())
+    assert rerun["outcome"] == "findings"
+    assert challenge.NOT_COUNTED not in Path(rerun["output"]).read_text()
 
 
 @pytest.mark.parametrize(
