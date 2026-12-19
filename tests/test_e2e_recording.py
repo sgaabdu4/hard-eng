@@ -530,24 +530,56 @@ def test_a_playwright_suite_without_the_trace_flags_gets_a_finding(
     assert env_config.env_config_findings(root) == []
 
 
+FLAGS = "--trace=retain-on-failure --output=test-results"
+RUN = "bun run test:e2e"
+
+
 @pytest.mark.parametrize(
-    ("flags", "found"),
+    ("run", "found"),
     [
-        ("--output=test-results --trace=retain-on-failure", False),
-        ("--trace retain-on-failure --output test-results", False),
-        ("--trace=retain-on-failure --output=test-results-ci", True),
-        ("--trace=retain-on-failure-x --output=test-results", True),
-        ("# --trace=retain-on-failure --output=test-results", True),
-        ("\\\n    --trace=retain-on-failure \\\n    --output=test-results", False),
+        (f"exec {RUN} {FLAGS}", False),
+        (f"APP_ENVIRONMENT_FILE=environments/local.json exec {RUN} {FLAGS}", False),
+        (f"exec {RUN} --output=test-results --trace=retain-on-failure", False),
+        (f"exec {RUN} --trace retain-on-failure --output test-results", False),
+        (f"exec {RUN} \"--trace=retain-on-failure\" '--output=test-results'", False),
+        (f"exec {RUN} --trace=retain-on-failure --output=test-results-ci", True),
+        (f"exec {RUN} --trace=retain-on-failure-x --output=test-results", True),
+        (f"exec {RUN} # {FLAGS}", True),
+        (f"# exec {RUN} {FLAGS}\n  exec {RUN}", True),
+        (
+            f"exec {RUN} \\\n    --trace=retain-on-failure \\\n    --output=test-results",
+            False,
+        ),
+        (f"{RUN} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", True),
+        (f"{RUN} {FLAGS} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", False),
+        (f'log=$({RUN} {FLAGS}) || {{ echo "$log"; exit 1; }}', False),
+        (f'log="$({RUN} {FLAGS} 2>&1)" || exit 1', False),
+        (f"log=$(echo $({RUN} {FLAGS}))", False),
+        (f"sh -eu <<'RUN'\n{RUN} {FLAGS}\nRUN", False),
+        (f"sh -eu <<-RUN\n\t{RUN} {FLAGS}\n\tRUN", False),
+        (f"cat <<'RUN' > replay.txt\n{RUN} {FLAGS}\nRUN\n  exec {RUN}", True),
+        (f'sh -c "{RUN} {FLAGS}"', False),
+        (f"{RUN} {FLAGS} && echo done", False),
+        (f"{RUN} {FLAGS} | tee e2e.log", False),
+        (f"if ! {RUN} {FLAGS}; then exit 1; fi", False),
+        (f"time {RUN} {FLAGS}", False),
+        (f"env CI=1 {RUN} {FLAGS}", False),
+        (f"({RUN} {FLAGS})", False),
+        (f"e2e() {{ {RUN} {FLAGS}; }}\n  e2e", False),
+        (f'case "$1" in e2e) exec {RUN} {FLAGS} ;; esac', False),
+        (f"mise exec -- {RUN} {FLAGS}", False),
+        (f"xvfb-run {RUN} {FLAGS}", True),
+        (f"log=`{RUN} {FLAGS}` || exit 1", True),
     ],
 )
-def test_the_trace_check_reads_whole_arguments_in_any_order(
-    tmp_path: Path, flags: str, found: bool
+def test_the_trace_check_reads_each_shell_form_of_the_suite_run(
+    tmp_path: Path, run: str, found: bool
 ) -> None:
     root = _github(tmp_path, BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"))
     _write(root, "package.json", PLAYWRIGHT_ROOT.format(script="playwright test"))
     script = SUPABASE_SCRIPT.replace(
-        "exec bun run test:e2e\n", f"exec bun run test:e2e {flags}\n"
+        "  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e\n",
+        f"  {run}\n",
     )
     _write(root, "scripts/local-stack.sh", script)
     assert bool(_trace(root)) is found
