@@ -360,3 +360,17 @@ def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
     outcome, open_places, text = counted(branch)
     assert (outcome, open_places) == ("findings", ["package.json:3"])
     assert f"{challenge.NOT_COUNTED}src/other.py:2" in text
+
+
+def test_a_base_only_file_with_an_uncitable_name_keeps_the_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    on_main(branch, "docs/Release Notes.md", "# Notes\n")
+    git(branch, "rebase", "-q", "main")
+    output = "shared.py:3 `must fix` an unchanged branch line\nVERDICT: findings"
+    prompt = review_now(branch, tmp_path, output)
+    assert "This is a delta round" in prompt
+    assert "No branch line is new since that review" in prompt
+    assert counted(branch)[0] == "clean"
