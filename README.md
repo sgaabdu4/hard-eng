@@ -55,7 +55,7 @@ One form is supported: GitHub Actions on github.com, and a pull request whose he
 
 - The host is the witness. A check job counts only when the host's own records say that the job of the workflow `.github/workflows/ci.yml`, in the newest attempt of the run for the pull request's head commit, ended in `success`. A record file's own claim about its writer is never proof.
 - The job list is the program's own: `hard-eng jobs` rules, applied to the base commit and the changed paths. The program reads the head commit as data (git writes its files to a scratch folder, nothing runs there) and never starts code of the pull request.
-- A record is evidence for the subject and the findings only. Its artifact is `records-<job>` of that run. The record must name this run and attempt as its writer, its tree must be the head commit's tree, its base must be the pull request's base commit, and its result must be success.
+- A record is evidence for the subject and the findings only. Its artifact is `records-<job>-<attempt>` of that run, and only the file named `<job>.json` in it is read. An artifact of an earlier attempt is ignored, and a re-run must run every job, because a job that the newest attempt carries over from an earlier one is `older-attempt`. The record must name this run and attempt as its writer, its tree must be the head commit's tree, its base must be the pull request's base commit, and its result must be success.
 - A change to any file in `.github/workflows` is left to a person: `workflow-changed`, with the files named.
 - The program reads the pull request twice, at the start and the end. A head or base that changed between the reads is refused.
 - Only the newest run of the trusted workflow for the head commit counts. A job that the newest attempt does not list is `job-missing`, so a re-run must run every job.
@@ -69,6 +69,12 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 `check` and `verify` write `CiRun { workflow, run_id, attempt }` as the writer of a record when `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and `GITHUB_SHA` are well formed, and `DeveloperMachine` when `GITHUB_ACTIONS` is not set or is `false`. A half-set environment is refused by variable name. Started tools never see these variables.
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
+
+## Workflows
+
+`.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The job `gate` is this repository's own gate. The matrix job `project` has one job for each name of the expected list (`js-format`, `js-lint`, `switch-offs-added`, `js-types`, `js-test`, `changed-lines-covered`). The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs `check` or `verify`, and keeps the records as the artifact `records-<job>-<attempt>`. Each job runs the whole command, so the host's result for a job is the result of the command.
+
+The decision runs from a workflow with the event `pull_request_target`. GitHub's documents say that this event always uses the workflow file and the commit of the default branch, whatever the pull request's base branch is (the events page, and the changelog entry of 7 Nov 2025 that took effect on 8 Dec 2025). So a decide workflow runs only when it is on the default branch of the repository. This repository's default branch is `main`, and the rebuild's base is `rebuild/from-scratch`, so no decide workflow is shipped on this branch. A draft is kept outside the repository.
 
 ## Trust rule
 
