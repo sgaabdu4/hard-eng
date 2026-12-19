@@ -467,3 +467,70 @@ def test_fixed_compose_names_and_a_script_without_stop_fail(tmp_path: Path) -> N
     assert _findings(root) == [
         "scripts/local-stack.sh:1 does not stop the stack when called as `sh scripts/local-stack.sh stop`"
     ]
+
+
+FLAGS = "--trace=retain-on-failure --output=test-results"
+RUN = "bun run test:e2e"
+XVFB = "xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24'"
+DIRECT = "as a direct command or inside `$( )`"
+SHELL_FORMS = [
+    (f"exec {RUN} {FLAGS}", False),
+    (f"APP_ENVIRONMENT_FILE=environments/local.json exec {RUN} {FLAGS}", False),
+    (f"exec {RUN} --output=test-results --trace=retain-on-failure", False),
+    (f"exec {RUN} --trace retain-on-failure --output test-results", False),
+    (f"exec {RUN} \"--trace=retain-on-failure\" '--output=test-results'", False),
+    (f"exec {RUN} --trace=retain-on-failure --output=test-results-ci", True),
+    (f"exec {RUN} --trace=retain-on-failure-x --output=test-results", True),
+    (f"exec {RUN} # {FLAGS}", True),
+    (f"# exec {RUN} {FLAGS}\n  exec {RUN}", True),
+    (
+        f"exec {RUN} \\\n    --trace=retain-on-failure \\\n    --output=test-results",
+        False,
+    ),
+    (f"{RUN} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", True),
+    (f"{RUN} {FLAGS} || {{ echo To replay: {RUN} {FLAGS}; exit 1; }}", False),
+    (f'log=$({RUN} {FLAGS}) || {{ echo "$log"; exit 1; }}', False),
+    (f'log="$({RUN} {FLAGS} 2>&1)" || exit 1', False),
+    (f"log=$(echo $({RUN} {FLAGS}))", False),
+    (f"sh -eu <<'RUN'\n{RUN} {FLAGS}\nRUN", False),
+    (f"sh -eu <<-RUN\n\t{RUN} {FLAGS}\n\tRUN", False),
+    (f"cat <<'RUN' > replay.txt\n{RUN} {FLAGS}\nRUN\n  exec {RUN}", True),
+    (f'sh -c "{RUN} {FLAGS}"', False),
+    (f"{RUN} {FLAGS} && echo done", False),
+    (f"{RUN} {FLAGS} | tee e2e.log", False),
+    (f"if ! {RUN} {FLAGS}; then exit 1; fi", False),
+    (f"time {RUN} {FLAGS}", False),
+    (f"env CI=1 {RUN} {FLAGS}", False),
+    (f"({RUN} {FLAGS})", False),
+    (f"e2e() {{ {RUN} {FLAGS}; }}\n  e2e", False),
+    (f'case "$1" in e2e) exec {RUN} {FLAGS} ;; esac', False),
+    (f"mise exec -- {RUN} {FLAGS}", False),
+    (f"{RUN} || {{ echo To replay: mise exec -- {RUN} {FLAGS}; exit 1; }}", True),
+    (f"echo '$({RUN} {FLAGS})'\n  exec {RUN}", True),
+    (f'bash -euo pipefail -c "{RUN} {FLAGS}"', False),
+    (f'bash -o pipefail -c "{RUN} {FLAGS}"', False),
+    (
+        f"cat <<'RUN' > replay.txt && sh other.sh\n{RUN} {FLAGS}\nRUN\n  exec {RUN}",
+        True,
+    ),
+    (f"for attempt in 1; do {RUN} {FLAGS}; done", False),
+    (f"while true; do {RUN} {FLAGS}; break; done", False),
+    (f"{RUN} {FLAGS} |& tee e2e.log", False),
+    (f"{RUN} {FLAGS} &\n  wait $!", False),
+    (f"true &&\n    {RUN} {FLAGS}", False),
+    (f"command {RUN} {FLAGS}", False),
+    (f"xvfb-run {RUN} {FLAGS}", False),
+    (f"xvfb-run -a {RUN} {FLAGS}", False),
+    (f'xvfb-run -s "-screen 0 1280x720x24" {RUN} {FLAGS}', False),
+    (f"{XVFB} {RUN} {FLAGS}", False),
+    (f"timeout 600 {RUN} {FLAGS}", False),
+    (f"timeout -k 5 600 {RUN} {FLAGS}", False),
+    (f"timeout --signal=KILL 10m {RUN} {FLAGS}", False),
+    (f"timeout 600 xvfb-run -a {RUN} {FLAGS}", False),
+    (f"xvfb-run -a {RUN}", True),
+    (f"{XVFB} {RUN}", True),
+    (f"timeout -k 5 600 {RUN}", True),
+    (f"timeout --signal=KILL 10m {RUN}", True),
+    (f"log=`{RUN} {FLAGS}` || exit 1", True),
+    (f"sh -eu <<< '{RUN} {FLAGS}'", True),
+]
