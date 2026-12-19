@@ -147,6 +147,9 @@ def test_a_branch_file_that_only_the_base_changed_since_the_review_is_checked(
 LINES = {
     "starts": ("- **must fix** the cache is never cleared", True),
     "bare-start": ("must fix The plan lacks a step", True),
+    "colon-fault": ("must fix: the reader lacks a guard", True),
+    "bold-colon-fault": ("**Must fix:** the cache is never cleared", True),
+    "colon-heading": ("Must fix:", False),
     "marker-before-place": ("must fix src/a.py:9 is never read", True),
     "continuation-marker": ("  must fix the reader also needs a guard", True),
     "heading": ("## Must fix", False),
