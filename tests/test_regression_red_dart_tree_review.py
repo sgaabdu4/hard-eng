@@ -17,8 +17,8 @@ from test_regression_red_dart_tree import (
     MAKES_FILTERED,
     PARTS,
     _failing_run,
-    _gen,
     _items,
+    _library,
     _pass_with_copies,
     _project,
 )
@@ -269,8 +269,10 @@ def test_a_dart_test_command_that_cannot_launch_could_not_start(
             differ=False,
             files={"app/.gitignore": "lib/options.dart\n"} if inputs else None,
             fix={"app/assets/logo.txt": "2\n"},
-            outputs=(OPTIONS,) if inputs else LOCALES,
+            outputs=() if inputs else LOCALES,
         )
+        if inputs:
+            write(repository, OPTIONS, _library(OPTIONS))
     else:
         tree, pre_fix = _only_l10n_copied(
             repository, tmp_path, monkeypatch, l10n=case == "l10n-copies"
@@ -344,14 +346,15 @@ def test_a_one_dot_output_that_the_asset_graph_lists_gets_a_full_build(
         monkeypatch,
         differ=False,
         files={"app/.gitignore": "lib/src/version.dart\nlib/firebase_options.dart\n"},
-        outputs=(VERSION, other),
+        outputs=(VERSION,),
         dart=f"mkdir -p lib/src\n{made}",
     )
+    write(repository, other, _library(other))
     asset_graph = "app/.dart_tool/build/asset_graph.json"
     write(repository, asset_graph, _asset_graph("app|lib/src/version.dart"))
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert (tree / VERSION).read_text() == "// made\n"
-    assert _log_text(tree / other) == _gen(other)
+    assert _log_text(tree / other) == _library(other)
     assert len(_dart_starts(log)) == 1
     assert "--build-filter" not in _dart_starts(log)[0]
 
@@ -365,6 +368,8 @@ def _input_tree(
     monkeypatch: pytest.MonkeyPatch,
     rel: str,
     dart: str = "",
+    fix: dict[str, str | None] | None = None,
+    text: str = "",
 ) -> tuple[Path, Path]:
     tree, _, log = _project(
         repository,
@@ -372,9 +377,10 @@ def _input_tree(
         monkeypatch,
         differ=False,
         files={"app/.gitignore": f"{rel.removeprefix('app/')}\n"},
-        outputs=(rel,),
+        fix=fix,
         dart=dart,
     )
+    write(repository, rel, text or _library(rel))
     return tree, log
 
 
@@ -387,7 +393,7 @@ def test_an_ignored_dart_input_in_a_package_without_build_runner_is_copied(
     assert (
         regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0, copies) is None
     )
-    assert _log_text(tree / OPTIONS) == _gen(OPTIONS)
+    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
     assert _dart_starts(log) == []
     assert OPTIONS in copies[0]
 
@@ -399,7 +405,7 @@ def test_an_ignored_dart_input_that_the_build_record_does_not_list_is_copied(
     asset_graph = "app/.dart_tool/build/asset_graph.json"
     write(repository, asset_graph, _asset_graph("app|lib/src/version.dart"))
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert _log_text(tree / OPTIONS) == _gen(OPTIONS)
+    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
     assert _dart_starts(log) == []
 
 
@@ -410,7 +416,7 @@ def test_an_unreadable_build_record_counts_as_no_record(
     tree, log = _input_tree(repository, tmp_path, monkeypatch, OPTIONS)
     write(repository, "app/.dart_tool/build/asset_graph.json", record)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert _log_text(tree / OPTIONS) == _gen(OPTIONS)
+    assert _log_text(tree / OPTIONS) == _library(OPTIONS)
     assert len(_dart_starts(log)) == 1
 
 
@@ -431,9 +437,53 @@ def test_a_two_dot_input_that_the_full_build_leaves_missing_is_copied(
     local = "app/lib/options.local.dart"
     tree, log = _input_tree(repository, tmp_path, monkeypatch, local)
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
-    assert _log_text(tree / local) == _gen(local)
+    assert _log_text(tree / local) == _library(local)
     assert len(_dart_starts(log)) == 1
     assert "--build-filter" not in _dart_starts(log)[0]
+
+
+def test_an_ignored_part_that_the_fix_names_is_not_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fix: dict[str, str | None] = {"app/lib/host.dart": "part 'options.dart';\n"}
+    part = "part of 'host.dart';\nconst value = 2;\n"
+    tree, _ = _input_tree(
+        repository, tmp_path, monkeypatch, OPTIONS, fix=fix, text=part
+    )
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / OPTIONS).exists()
+
+
+def test_a_default_gen_l10n_output_is_not_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = "app/lib/l10n/app_localizations.dart"
+    tree, _, _ = _project(
+        repository,
+        tmp_path,
+        monkeypatch,
+        differ=False,
+        l10n=False,
+        files={
+            "app/pubspec.yaml": "name: app\nflutter:\n  generate: true\n",
+            "app/lib/l10n/app_en.arb": '{"hi": "Hi"}\n',
+            "app/.gitignore": "lib/l10n/app_localizations*.dart\n",
+        },
+        fix={"app/lib/l10n/app_en.arb": '{"hi": "Hello"}\n'},
+    )
+    write(repository, output, _library(output))
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / output).exists()
+
+
+def test_an_ignored_dart_file_whose_name_starts_with_a_dot_is_copied(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden = "app/lib/.env.dart"
+    tree, log = _input_tree(repository, tmp_path, monkeypatch, hidden)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert _log_text(tree / hidden) == _library(hidden)
+    assert len(_dart_starts(log)) == 1
 
 
 def test_a_tracked_one_dot_output_that_build_runner_deletes_is_put_back(
