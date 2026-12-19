@@ -929,3 +929,47 @@ def test_a_look_refusal_ends_once_the_base_capture_records_the_findings(
     assert record["outcome"] == "clean"
     assert all(item["read"] is True for item in entries(record).values())
     assert "the base capture of the same screen records them" in capsys.readouterr().out
+
+
+def test_delivered_uses_the_browser_pins_of_the_saved_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import test_ui_quality
+    import tool_setup
+    from ship_evidence import kept_captures
+    from test_base_capture_counts import (
+        SCREEN,
+        SETUP,
+        UPDATE,
+        newest_update,
+        save,
+        update,
+    )
+    from test_shipping import Fixture, _fixture
+
+    setup = Path(tool_setup.__file__).read_text()
+    other = setup.replace(tool_setup.TOOL_VERSIONS["biome"], "0.0.1")
+
+    def with_update(folder: Path, *, ui_paths: list[str]) -> Fixture:
+        fixture = _fixture(folder, ui_paths=ui_paths)
+        update(fixture.root, {**UPDATE, SETUP: setup})
+        save(fixture.root, {**SCREEN, SETUP: other})
+        return fixture
+
+    monkeypatch.setattr(test_ui_quality, "_fixture", with_update)
+    fixture, fake, _ = full_ship(tmp_path, monkeypatch, findings=LONG_LINE)
+    root = fixture.root
+    base = git(root, "rev-parse", "origin/main")
+    first = git(root, "rev-parse", "HEAD~2")
+    captures(root, "after-base", every(WHOLE), commit=first, findings=LONG_LINE)
+    pull = fake.pulls[0]
+    cast(dict[str, object], pull["base"])["sha"] = base
+    ready(root, fixture)
+    assert kept_captures(root, fixture.head)
+    newer = other.replace(tool_setup.SHELL_VERSION, "999.0.0")
+    merge = save(root, {SETUP: newer})
+    git(root, "update-ref", "refs/remotes/origin/main", merge)
+    mark_merged(monkeypatch, fake, merge, merge, str(pull["body"]))
+    monkeypatch.setattr(tool_setup, "SHELL_VERSION", "999.0.0")
+    assert delivered(root).merged_sha == merge
+    assert newest_update(root, base, fixture.head) == (first, "")
