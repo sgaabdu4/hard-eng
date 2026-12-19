@@ -310,6 +310,12 @@ def newest_captures[T: Mapping[str, object]](
             commit != base and not COMMIT_ID.fullmatch(commit)
         ):
             continue
+        if (
+            require_ancestor
+            and commit != base
+            and branch_without_tool(root, base, head, commit)
+        ):
+            continue
         if capture_current(root, record, base, allow_dirty=allow_dirty) and (
             not require_ancestor or commit == base or ancestor(root, commit, base)
         ):
@@ -478,8 +484,25 @@ def _update_route(root: Path, base: str, commit: str, head: str) -> bool:
     return ROUTES[key]
 
 
+def branch_without_tool(root: Path, base: str, head: str, commit: str) -> bool:
+    chain = update_chain(root, base, head)
+    if commit not in chain or any(
+        len(parents) != 1 or any(map(tool_file, names))
+        for parents, names in chain.values()
+    ):
+        return False
+    UPDATES[(str(root), base, head)] = ("", "")
+    return True
+
+
 def ancestor(root: Path, commit: str, head: str) -> bool:
-    return git_lines(root, "merge-base", "--is-ancestor", commit, head) is not None
+    return keep(
+        "records",
+        ("ancestor", str(root), commit, head),
+        lambda: (
+            git_stdout(root, "merge-base", "--is-ancestor", commit, head) is not None
+        ),
+    )
 
 
 def _update_route_counts(
