@@ -122,15 +122,7 @@ def test_signin_refuses_unrestorable_login(
     assert not role.exists()
 
 
-@pytest.mark.parametrize("cookie", [True, False], ids=["cookie", "indexeddb"])
-def test_signin_learns_which_stores_survive_an_outbox_flush(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    role: Path,
-    capsys: pytest.CaptureFixture[str],
-    cookie: bool,
-) -> None:
+def outbox_page(tmp_path: Path, cookie: bool, flush: str) -> None:
     then = 'window.name = "first";' + move_to("/app.html")
     write = write_account(TOKEN, then).replace("people", "outbox")
     if cookie:
@@ -150,8 +142,23 @@ def test_signin_learns_which_stores_survive_an_outbox_flush(
         )
     login_page(tmp_path, write)
     read = 'show(document.cookie.includes("fixture=signed"));' if cookie else IDB_READ
-    flush = CLEAR_STORE.replace("people", "outbox").replace("show(false);", "")
     account_page(tmp_path, f'if (window.name !== "first") {{ {flush} }} {read}')
+
+
+@pytest.mark.parametrize("cookie", [True, False], ids=["cookie", "indexeddb"])
+def test_signin_learns_which_stores_survive_an_outbox_flush(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    cookie: bool,
+) -> None:
+    outbox_page(
+        tmp_path,
+        cookie,
+        CLEAR_STORE.replace("people", "outbox").replace("show(false);", ""),
+    )
     assert signin(browser, tmp_path) == 0
     saved = json.loads(role.read_text())
     if cookie:
