@@ -406,8 +406,9 @@ def test_claude_timeout_keeps_redacted_evidence(
     assert agent_checks.event_usage(tmp_path / "events.jsonl")["steps"] == 1
 
 
+@pytest.mark.parametrize("phase", ["--print", "status"])
 def test_stopping_agent_checks_removes_private_settings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -419,10 +420,14 @@ def test_stopping_agent_checks_removes_private_settings(
         f"#!{sys.executable}\n"
         "import os, signal, sys\n"
         "from pathlib import Path\n"
-        "if '--print' in sys.argv:\n"
+        "def expired(*_):\n"
+        "    (Path.home() / 'expired').touch()\n"
+        "    sys.exit(1)\n"
+        f"if {phase!r} in sys.argv:\n"
         "    settings = sys.argv[sys.argv.index('--settings') + 1]\n"
-        "    Path('observed').write_text(f'{os.getpid()} {settings}')\n"
-        "    signal.alarm(10)\n"
+        "    (Path.home() / 'observed').write_text(f'{os.getpid()} {settings}')\n"
+        "    signal.signal(signal.SIGALRM, expired)\n"
+        "    signal.alarm(5)\n"
         "    os.kill(os.getppid(), signal.SIGTERM)\n"
         "    signal.pause()\n"
         """print('{"loggedIn":true}')\n"""
@@ -430,14 +435,22 @@ def test_stopping_agent_checks_removes_private_settings(
     cli.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, sys.path)))
-    script = """
+    script = f"""
 from pathlib import Path
 import agent_checks as checks
+import agent_clients
 checks.SOURCE = Path.cwd()
 checks.quota_blocker = lambda *_: None
+if {phase!r} == 'status':
+    checks.CLIENTS['claude'] = checks.CLIENTS['claude']._replace(
+        preflight=lambda: agent_clients.Ready('1', None)
+    )
 def execute(case, client, options, evidence):
     evidence.mkdir()
-    client.run(Path.cwd(), evidence, options, case.prompt, case.access)
+    if {phase!r} == 'status':
+        agent_clients.claude_preflight()
+    else:
+        client.run(Path.cwd(), evidence, options, case.prompt, case.access)
     return checks.Outcome('pass', [])
 checks.execute = execute
 raise SystemExit(checks.main())
@@ -451,6 +464,7 @@ raise SystemExit(checks.main())
     pid, name = (tmp_path / "observed").read_text().split(" ", 1)
     try:
         assert result.returncode == 128 + signal.SIGTERM
+        assert not (tmp_path / "expired").exists()
         assert not Path(name).exists()
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid), 0)
