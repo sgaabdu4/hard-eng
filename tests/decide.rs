@@ -749,47 +749,32 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
         ("GITHUB_SHA", case.head.as_str()),
     ];
     let names: Vec<&str> = case.jobs.iter().map(String::as_str).collect();
-    let mut world = standard(&case)?;
     let base = case.repo.base.clone();
-    let ran = |env: &[(&str, &str)]| -> Result<(), Box<dyn Error>> {
-        for command in ["check", "verify"] {
-            let out = if env.is_empty() {
-                case.repo.run(command)?
-            } else {
-                case.repo.run_with_env(command, env)?
-            };
-            assert!(
-                out.status.success(),
-                "{}{}",
-                text(&out.stdout),
-                text(&out.stderr)
-            );
-        }
-        Ok(())
-    };
-    let load = |world: &mut World| -> Result<(), Box<dyn Error>> {
-        let written = case.repo.records(&names)?;
-        assert_eq!(written.len(), names.len(), "{:?}", written.keys());
-        let folder = case.repo.records.join(&case.tree);
-        let mut files = Vec::new();
-        collect(&folder, &folder, &mut files)?;
-        assert!(
-            files
-                .iter()
-                .any(|(name, _)| name.ends_with(".evidence.json")),
-            "no evidence file was written"
-        );
-        for number in 0..HOSTS.len() {
-            world.blobs.insert(1000 + number as u64, zip_of(&files)?);
-        }
-        Ok(())
-    };
 
-    ran(&[])?;
+    let by_hand = case
+        .repo
+        .run_with_env("check", &[("GITHUB_ACTIONS", "false")])?;
+    assert!(by_hand.status.success(), "{}", text(&by_hand.stderr));
+    let by_hand_verify = case.repo.run("verify")?;
+    assert!(
+        by_hand_verify.status.success(),
+        "{}",
+        text(&by_hand_verify.stderr)
+    );
+    let written = case.repo.records(&names)?;
+    assert_eq!(written.len(), names.len(), "{:?}", written.keys());
+    let mut files = Vec::new();
+    collect(
+        &case.repo.records.join(&case.tree),
+        &case.repo.records.join(&case.tree),
+        &mut files,
+    )?;
+    let mut forged = standard(&case)?;
+    for number in 0..HOSTS.len() {
+        forged.blobs.insert(1000 + number as u64, zip_of(&files)?);
+    }
     git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
-    let mut by_hand = standard(&case)?;
-    load(&mut by_hand)?;
-    let fake = start(by_hand)?;
+    let fake = start(forged)?;
     refused(
         &ask(&case, &fake, &[])?,
         "forged-writer",
@@ -798,9 +783,39 @@ fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result
     drop(fake);
 
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
-    fs::remove_dir_all(&case.repo.records)?;
-    ran(&env)?;
-    load(&mut world)?;
+    let mut world = standard(&case)?;
+    let root = hard_eng::git::path_text(&case.project)?.to_owned();
+    for (number, command) in ["check", "verify"].into_iter().enumerate() {
+        let folder = scratch::scratch(&format!("decide-real-records-{command}"))?;
+        let out = program()
+            .args([
+                command,
+                "--base",
+                &base,
+                "--root",
+                &root,
+                "--records",
+                hard_eng::git::path_text(&folder)?,
+            ])
+            .envs(env.iter().copied())
+            .current_dir(&case.repo.root)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        let mut files = Vec::new();
+        collect(&folder, &folder, &mut files)?;
+        assert!(
+            files
+                .iter()
+                .any(|(name, _)| name.ends_with(".evidence.json")),
+            "no evidence file was written"
+        );
+        world.blobs.insert(1000 + number as u64, zip_of(&files)?);
+    }
     git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
     let fake = start(world)?;
     let answer = ask(&case, &fake, &[])?;
@@ -1092,7 +1107,8 @@ fn a_record_of_a_verify_job_found_in_the_check_artifact_is_refused() -> Result<(
 }
 
 #[test]
-fn each_check_runs_once_so_the_host_has_two_jobs_and_two_artifacts() -> Result<(), Box<dyn Error>> {
+fn the_decision_downloads_one_artifact_for_each_host_job_and_no_more() -> Result<(), Box<dyn Error>>
+{
     let case = case("decide-two-hosts")?;
     let fake = start(standard(&case)?)?;
     assert_eq!(ask(&case, &fake, &[])?.code, Some(0));
