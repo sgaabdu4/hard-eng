@@ -26,9 +26,6 @@ class Pictures:
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
-        self._families: dict[str, str] = {}
-        self._current: dict[str, str] = {}
-        self._family_routes: dict[tuple[str, str], set[str] | None] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
@@ -109,19 +106,17 @@ class Pictures:
 
     def route(self, file: str, digest: str, stored: str = "") -> str:
         """The route of the capture record of this file name and digest. With none: a renamed copy takes the route of its bytes when they name one route; a name that a capture of other bytes took again, or bytes that no capture holds, keep the stored route. Empty when the route is not known."""
-        current = self._current.get(file, file)
-        if (current, digest) in self._exact:
-            return self._exact[(current, digest)]
-        routes = self._family_routes.get((file, digest), self._routes.get(digest))
+        if (file, digest) in self._exact:
+            return self._exact[(file, digest)]
+        routes = self._routes.get(digest)
         if routes is None:
             return stored
-        if current in self._named or len(routes) != 1:
+        if file in self._named or len(routes) != 1:
             return ""
         return next(iter(routes))
 
     def picture(self, file: str, digest: str, stored: str = "") -> Picture:
-        file = self._families.get(file, file)
-        return file, self.route(file, digest, stored)
+        return self.aliases.get(file, file), self.route(file, digest, stored)
 
     def entry(self, item: dict[str, object]) -> Picture:
         """The picture of a stored image entry: from the capture of its file name and digest, with the route that the entry stored as the fallback."""
@@ -141,19 +136,14 @@ class Pictures:
         for file, digest in current:
             files[file] = files.get(file, 0) + 1
             digests[digest] = digests.get(digest, 0) + 1
-        self._families = _families(read, set(files))
-        present = {self._families.get(file, file) for file in files}
-        names = before.copy()
-        earlier: dict[str, set[str]] = {}
-        newest: dict[str, tuple[str, str]] = {}
+        earlier: dict[str, set[Picture]] = {}
+        versions: dict[str, set[str]] = {}
         for run in read:
             for item in run:
                 name, route = _stored_picture(item)
-                names.add(name)
-                family = self._families.get(name, name)
                 digest = str(item.get("sha256") or "")
-                earlier.setdefault(digest, set()).add(family)
-                newest.setdefault(family, (digest, route))
+                earlier.setdefault(digest, set()).add((name, route))
+                versions.setdefault(name, set()).add(digest)
         unknown = {
             str(item.get("sha256"))
             for item in self.captures
@@ -163,7 +153,8 @@ class Pictures:
             route = self._exact.get((file, digest), "")
             found = earlier.get(digest, set())
             if (
-                file in names
+                file in before
+                or file in versions
                 or files[file] != 1
                 or digests[digest] != 1
                 or not route
@@ -172,78 +163,22 @@ class Pictures:
                 or len(found) != 1
             ):
                 continue
-            (family,) = found
-            if family not in present and newest[family] == (digest, route):
-                self.aliases[file] = family
-        self._families.update(self.aliases)
-        if self._families:
-            self._current = {
-                self._families[file]: file for file in files if file in self._families
-            }
-            self._index_family_routes(earlier)
+            ((name, stored),) = found
+            if name not in files and stored == route and versions[name] == {digest}:
+                self.aliases[file] = name
 
-    def _index_family_routes(self, earlier: dict[str, set[str]]) -> None:
-        sources: dict[str, dict[str, str]] = {}
-        hidden: dict[tuple[str, str], set[str]] = {}
-        for (file, digest), route in self._exact.items():
-            sources.setdefault(digest, {})[file] = route
-            family = self._families.get(file, file)
-            current = self._current.get(family, family)
-            if file != current and family in earlier.get(digest, set()):
-                hidden.setdefault((family, digest), set()).add(file)
-        for (family, digest), names in hidden.items():
-            records = sources[digest]
-            visible = records.keys() - names
-            self._family_routes[family, digest] = (
-                {records[name] for name in visible if records[name]}
-                if visible
-                else None
-            )
-
+    @staticmethod
     def best_match(
-        self, picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
+        picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
     ) -> int | None:
         fallback = None
-        for index, entries in enumerate(held):
-            for item, earlier in entries:
-                level = same_picture(earlier, picture)
-                if level == 2:
-                    # Hiding a capture cannot promote an older read over a newer fallback.
-                    key = earlier[0], str(item.get("sha256") or "")
-                    if (
-                        fallback is not None
-                        and key in self._family_routes
-                        and self._family_routes[key] is None
-                    ):
-                        return fallback
-                    return index
-                elif level and fallback is None:
-                    fallback = index
+        for index, pictures in enumerate(held):
+            level = max((same_picture(each, picture) for _, each in pictures), default=0)
+            if level == 2:
+                return index
+            if level and fallback is None:
+                fallback = index
         return fallback
-
-
-def _families(read: list[list[dict[str, object]]], seen: set[str]) -> dict[str, str]:
-    links: dict[str, set[str]] = {}
-    for run in read:
-        seen.update(str(item.get("file")) for item in run)
-        for item in run:
-            old = item.get("was")
-            if isinstance(old, str) and old and old not in seen:
-                new = str(item.get("file"))
-                links.setdefault(new, set()).add(old)
-                links.setdefault(old, set()).add(new)
-    families: dict[str, str] = {}
-    if not links:
-        return families
-    for name in (str(item.get("file")) for run in read for item in run):
-        if name not in links or name in families:
-            continue
-        pending = {name}
-        while pending:
-            member = pending.pop()
-            families[member] = name
-            pending.update(links[member] - families.keys())
-    return families
 
 
 def _stored_picture(item: dict[str, object]) -> Picture:
