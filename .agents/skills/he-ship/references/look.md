@@ -24,4 +24,4 @@ Every other measured item counts in every read. You may change the image or eith
 - Any other new `[judgement]` item counts only when its part or the opening words of its line quote, in double quotes and 8 characters or more, text whose place in the current design documents overlaps an added or changed line. Else it is listed `not counted` (`new in a design-delta read and quotes no added or changed design line`).
 - A counted quoted item needs a fix or a valid dispute, like every counted Fail. A `not counted` item is no proof that the fault is absent: check a reported fault against the changed design lines before you set it aside.
 - Lines removed only → no design-delta read. Run `look` as usual; it selects the record that holds the picture. No read is promised.
-- `look --all`, a changed own input, no read on the branch, or a read whose record lacks the measured fingerprint (the stored hash of all measured values) → the full read, which gives the reviewer the whole `DESIGN.md`.
+- `look --all`, a changed own input, or no read on the branch → the full read, which gives the reviewer the whole `DESIGN.md`.
