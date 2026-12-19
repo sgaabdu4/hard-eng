@@ -735,7 +735,7 @@ def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(
 
     monkeypatch.setattr(env_config, "_scan_env_state", counted)
     with keeping("references"):
-        assert env_config.env_config_findings(root, recording=False) == []
+        assert env_config.env_config_findings(root, recording=lambda: False) == []
         (hit,) = env_config.env_config_findings(root)
     assert "keeps no recording when it fails" in hit
     assert len(calls) == 1

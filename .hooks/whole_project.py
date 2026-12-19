@@ -775,7 +775,6 @@ def whole_kinds(
     sources = source_names(root, texts)
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
     scan_all = changed is None or whole_scan(changed)
-    recording = _recording_needed(changed, scan_all)
     kinds = [
         (
             SWITCH_OFF_HEADER,
@@ -812,7 +811,12 @@ def whole_kinds(
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
         (
             ENV_CONFIG_HEADER,
-            env_config_findings(root, names, texts, recording=recording),
+            env_config_findings(
+                root,
+                names,
+                texts,
+                recording=lambda: _recording_needed(changed, scan_all),
+            ),
         ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
