@@ -440,3 +440,24 @@ def test_indexeddb_failures_keep_saved_values_private(
     for path in role.parent.parent.rglob("*"):
         if path != role and path.is_file():
             assert TOKEN.encode() not in path.read_bytes(), path.name
+
+
+def test_indexeddb_refresh_leaves_position_proof(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    from ui_regress import _same_position_state
+
+    account_page(tmp_path)
+    records: list[dict[str, object]] = []
+    for name, token in (("first", TOKEN), ("second", "fixture-two")):
+        login_page(tmp_path, write_account(token, move_to("/app.html")))
+        assert signin(browser, tmp_path) == 0
+        capture(browser, tmp_path, f"{site}/app.html", name, "--state", str(role))
+        images = kept(tmp_path, name)
+        check_images(images)
+        text = images[0].with_suffix(".json").read_text()
+        assert token not in text and str(role) not in text
+        recorded = json.loads(text)
+        assert not recorded.get("start_scripts")
+        records.append(recorded)
+    assert _same_position_state(*records)
