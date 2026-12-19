@@ -227,7 +227,7 @@ def filter_stores(step: Callable[..., str], copy: IndexedDB) -> bool:
     if isinstance(result, dict) and "error" in result:
         raise ValueError(f"{problem}: {_place(result['error'])}")
     if not isinstance(result, list):
-        raise ValueError(problem)
+        raise TypeError(problem)
     present = {tuple(pair) for pair in result}
     for db in copy["databases"]:
         for store in db["stores"]:
@@ -300,8 +300,14 @@ def check_saved(
     landing: str,
     login_url: str,
     copy: IndexedDB | None,
+    *,
+    retry: bool,
 ) -> bool:
     try:
+        if retry:
+            safe_step(
+                step, "the browser could not close the verification session", "close"
+            )
         where = reopen(step, state, landing, copy)
     except ValueError as error:
         raise CopyRefused(str(error)) from None
@@ -315,7 +321,7 @@ def check_saved(
     if copy:
         try:
             present = filter_stores(step, copy)
-        except ValueError as error:
+        except (TypeError, ValueError) as error:
             raise CopyRefused(str(error)) from None
         if not present:
             raise CopyRefused("no IndexedDB store held rows after a test load")
@@ -330,43 +336,35 @@ def verify_page_state(
     copy: IndexedDB | None,
     skipped: str,
 ) -> None:
-    try:
-        verified = check_saved(step, state, landing, login_url, copy)
-    except CopyRefused as error:
-        if copy:
-            skipped = f"IndexedDB because {str(error).rstrip()}"
-            try:
-                safe_step(
-                    step,
-                    "the browser could not close the verification session",
-                    "close",
-                )
-            except ValueError as close_error:
-                print(f"browser: skipped {skipped}. {close_error}.", file=sys.stderr)
-                return
-            verify_page_state(step, state, landing, login_url, None, skipped)
-        else:
-            reason = f"{skipped} and " if skipped else ""
-            print(
-                f"browser: skipped {reason}the sign-in check because {error}.",
-                file=sys.stderr,
+    attempts = (copy, None) if copy else (None,)
+    for index, candidate in enumerate(attempts):
+        try:
+            verified = check_saved(
+                step, state, landing, login_url, candidate, retry=bool(index)
             )
-        return
-    except ValueError as error:
-        if skipped:
-            raise ValueError(f"{skipped}. {error}") from None
-        raise
-    if copy:
-        saved = json.loads(state.read_text())
-        saved[COPY_KEY] = copy
-        state.write_text(json.dumps(saved) + "\n")
+        except CopyRefused as error:
+            if candidate:
+                skipped = f"IndexedDB because {str(error).rstrip('. ')}"
+                continue
+            reason = f"{skipped} and " if skipped else ""
+            skipped = f"{reason}the sign-in check because {error}"
+        except ValueError as error:
+            if skipped:
+                raise ValueError(f"{skipped}. {error}") from None
+            raise
+        else:
+            if candidate:
+                saved = json.loads(state.read_text())
+                saved[COPY_KEY] = candidate
+                state.write_text(json.dumps(saved) + "\n")
+            if not verified and not skipped:
+                print(
+                    "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
+                    file=sys.stderr,
+                )
+        break
     if skipped:
         print(f"browser: skipped {skipped}.", file=sys.stderr)
-    elif not verified:
-        print(
-            "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
-            file=sys.stderr,
-        )
 
 
 def signin(root: Path, argv: list[str]) -> int:
