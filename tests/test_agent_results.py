@@ -280,16 +280,18 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "[::1]"])
+@pytest.mark.parametrize("port", ["", ":808", ":8080"])
 def test_claude_preserves_other_loopback_ports_in_evidence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, port: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
-    endpoint = f"http://{host}:8080"
+    endpoint = f"http://{host}{port}"
     user.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": endpoint}}))
     encoded = quote(endpoint, safe="")
-    sites = f"{host} http://{host}:45783/page {endpoint}1 {encoded}1"
+    other = f"http://{host}:8081" if port == ":808" else f"http://{host}:80801"
+    sites = f"{host} http://{host}:45783/page {other} {quote(other, safe='')}"
     message = f"{endpoint}/v1 {encoded} {sites}"
     event = json.dumps({"type": "result", "is_error": False, "result": message})
     log = fake_cli(tmp_path / "bin", "claude", event, 0, message)
