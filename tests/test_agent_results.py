@@ -7,6 +7,7 @@ import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
+from urllib.parse import quote
 
 import agent_checks
 import agent_clients
@@ -276,6 +277,30 @@ def test_claude_diagnostics_keep_the_helper_out_of_evidence(
     for text in saved:
         assert "private" not in text and "gw.example.invalid" not in text.lower()
         assert "https%3a" not in text.lower() and "https://" not in text.lower()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "[::1]"])
+def test_claude_preserves_other_loopback_ports_in_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    endpoint = f"http://{host}:8080"
+    user.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": endpoint}}))
+    encoded = quote(endpoint, safe="")
+    sites = f"{host} http://{host}:45783/page {endpoint}1 {encoded}1"
+    message = f"{endpoint}/v1 {encoded} {sites}"
+    event = json.dumps({"type": "result", "is_error": False, "result": message})
+    log = fake_cli(tmp_path / "bin", "claude", event, 0, message)
+    monkeypatch.setenv("PATH", str(log.parent))
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    options = Namespace(model="m", effort="high", timeout=60)
+    agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
+    expected = f"[redacted]/v1 [redacted] {sites}"
+    assert json.loads((evidence / "events.jsonl").read_text())["result"] == expected
+    assert (evidence / "stderr.log").read_text() == expected
 
 
 @pytest.mark.parametrize("end", ["normal", "timeout", "killed"])
