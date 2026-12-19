@@ -44,7 +44,7 @@ Single source: `look_pictures.Pictures` owns the current capture and review inpu
 
 ## Decisions + authorization
 
-Blockers: The coordinator owns the reader of the revised rules, both judge cases and final review. The owner waived hook timing for this release.
+Blockers: The coordinator owns the reader of the revised rules, both judge cases and final review. Hook work was measured at `ffec24b4d` with the repaired timing tool: all five entries gave counts head <= base: yes and CPU inside the control band: yes. No hook file changed after that revision.
 Handoff: Clarification
 Authority: Autonomous — the owner decided on 2026-12-17 that an old screen fault on a page that a pull request did not change passes until that page is next changed (`docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md`); the coordinator brief of 2026-12-19 orders this build.
 Decision: the rule is one test in `Ends.reason`: the item's kind is a measured kind other than `colour`, its frame is untouched, the base capture holds a non-empty, equal list of facts for the item's key, and the design files are unchanged. A `weight` or `line` claim also reads the elements that its note names, so those kinds compare the item's element and each element that the note names (`look_facts.claim_keys`, which uses the parse that the claim check uses); a change of any other element does not make the item count.
@@ -60,6 +60,7 @@ Decision: T1b. If only the base facts are missing, replace the clean base captur
 Decision: T2. The coordinator reads “page” per image. A change at one width or in one state does not change the result for an untouched image at another width or in another state.
 Decision: T3. Decision record 0005 names the `[colour]` exception, the route, state and viewport size comparison, and the code and reference that own these checks.
 Decision: T4. Every kind except `[judgement]` is measured. The nearest eligible base capture is the one nearest to the branch point.
+Decision: T5. Use the old base capture's name or a new name if none exists. Keep the head image, compare both records' `sha256` values and rerun `look` after a commit that keeps the head capture current. The first base capture under a new name also cleared the item in the command test.
 Decision: the tests of this change go in a new file, `tests/test_look_old_measured.py`, because `tests/test_look_ends.py` is at 792 lines and gains the near-miss rows too.
 
 ## Acceptance + steps
@@ -108,7 +109,7 @@ Decision: the tests of this change go in a new file, `tests/test_look_old_measur
 - [x] Logic: The shipping reference fits the byte cap and its link resolves → `tests/test_skill_links.py`. Biome also checked the shipping skill.
 - [ ] Logic: Rule reader and judge proof → N/A — coordinator runs the Writing Great Skills Reader and one Claude and one Codex `tests/agent_checks.py --judge` case on the changed text before the first independent review, per AGENTS.override.md.
 - [x] Logic: The debt record code is unchanged, so findings of code gates keep the record and its cut; old screen faults on unchanged pages are the owner's exception in `docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md` → N/A — a test cannot prove that a file did not change; proof: `git diff --stat origin/develop -- '.hooks/debt*.py'` is empty.
-- [x] Logic: importing `look_ends` does not load `look` → `tests/test_look_branch_lazy.py::test_look_ends_does_not_load_look_on_import` (a guard, green before and after; `look_facts` and `ui_measure` already load there through `look_answer`, and `look` is the one module that the change could add). The owner waived hook timing for this release. The separate record-count fixture exercises the capture path.
+- [x] Logic: importing `look_ends` does not load `look` → `tests/test_look_branch_lazy.py::test_look_ends_does_not_load_look_on_import` (a guard, green before and after; `look_facts` and `ui_measure` already load there through `look_answer`, and `look` is the one module that the change could add). The timing run at `ffec24b4d` passed both the count and CPU checks for all five entries. No hook file changed since. The separate record-count fixture exercises the capture path.
 
 ## Baseline + execution
 
