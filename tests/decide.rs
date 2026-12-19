@@ -1151,3 +1151,25 @@ fn a_pull_request_that_is_open_at_the_first_read_and_closed_at_the_second_is_ref
     refused(&ask(&case, &fake, &[])?, "fork", None);
     Ok(())
 }
+
+#[test]
+fn a_wait_ends_when_its_time_is_over_and_asks_for_no_jobs_of_an_unfinished_run()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-wait-over")?;
+    let mut world = standard(&case)?;
+    world.runs = vec![run_json(&case.head, 1, "in_progress")];
+    let fake = start(world)?;
+    let started = std::time::Instant::now();
+    let answer = ask(&case, &fake, &["--wait", "1"])?;
+    let took = started.elapsed();
+    refused(&answer, "run-not-finished", None);
+    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+    assert!(
+        fake.targets()
+            .iter()
+            .all(|call| !call.target.contains("/jobs")),
+        "{:?}",
+        fake.targets()
+    );
+    Ok(())
+}

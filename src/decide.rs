@@ -83,15 +83,15 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let started = Instant::now();
     let (run, jobs_found) = loop {
         let found = latest_run(config, host, &head)?;
-        let done = found.as_ref().is_some_and(|run| run.status == "completed");
-        if done || started.elapsed() >= config.wait {
-            let jobs = match &found {
-                Some(run) => host.jobs(&config.repo, run.id, run.attempt)?,
-                None => Vec::new(),
-            };
+        if let Some(run) = found.as_ref().filter(|run| run.status == "completed") {
+            let jobs = host.jobs(&config.repo, run.id, run.attempt)?;
             break (found, jobs);
         }
-        std::thread::sleep(config.step);
+        let left = config.wait.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            break (found, Vec::new());
+        }
+        std::thread::sleep(config.step.min(left));
     };
 
     let records = match &run {
