@@ -243,20 +243,8 @@ fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
     let parts = literal_components(value)?;
     let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
     names.extend(parts);
-    let mut walked = root.to_owned();
-    for (index, part) in names.iter().enumerate() {
-        walked.push(part);
-        let found = fs::symlink_metadata(&walked).ok()?;
-        let wanted = if index + 1 == names.len() {
-            found.file_type().is_file()
-        } else {
-            found.file_type().is_dir()
-        };
-        if !wanted {
-            return None;
-        }
-    }
-    Some(names.join("/"))
+    let target = names.join("/");
+    git::is_project_file(root, &target).then_some(target)
 }
 
 fn pick_packages(

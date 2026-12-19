@@ -253,11 +253,9 @@ pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&
     .max_by_key(|dir| dir.len())
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-    if !crate::git::is_regular_file(path) {
-        return None;
-    }
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+fn read_json(root: &Path, relative: &str) -> Option<Value> {
+    let bytes = crate::git::read_project_file(root, relative)?;
+    serde_json::from_str(&String::from_utf8(bytes).ok()?).ok()
 }
 
 fn unreadable(side: Side, path: &str) -> Cause {
@@ -281,7 +279,7 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         edges: BTreeMap::new(),
         problems: Vec::new(),
     };
-    let Some(manifest) = read_json(&root.join("package.json")) else {
+    let Some(manifest) = read_json(root, "package.json") else {
         state.problems.push(unreadable(side, "package.json"));
         return state;
     };
@@ -309,7 +307,7 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         let manifest_path = join(&dir, "package.json");
         let mut name = dir.clone();
         let mut deps = Vec::new();
-        match read_json(&root.join(&manifest_path)) {
+        match read_json(root, &manifest_path) {
             None => state.problems.push(unreadable(side, &manifest_path)),
             Some(manifest) => {
                 match manifest.get("name").and_then(Value::as_str) {

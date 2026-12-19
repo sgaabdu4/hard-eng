@@ -743,3 +743,28 @@ fn a_tool_that_a_probe_replaces_is_refused_at_the_next_probe() -> Result<(), Box
     assert!(errors.contains("hard-eng tools install"), "{errors}");
     Ok(())
 }
+
+#[test]
+fn a_tracked_folder_replaced_by_a_link_runs_no_test_file_below_it() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-linked-folder")?;
+    let marker = scratch("verify-linked-folder-marker")?.join("ran");
+    let external = scratch("verify-linked-folder-target")?.join("src");
+    fs::rename(repo.root.join("packages/shared/src"), &external)?;
+    fs::write(
+        external.join("marker.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ writeFileSync }} from \"node:fs\";\n\
+             test(\"marker\", () => {{ writeFileSync({marker:?}, \"ran\"); }});\n"
+        ),
+    )?;
+    std::os::unix::fs::symlink(&external, repo.root.join("packages/shared/src"))?;
+    let out = repo.run("verify")?;
+    assert!(
+        !marker.exists(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
@@ -350,12 +350,25 @@ pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     )))
 }
 
-pub fn is_regular_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_file())
-}
-
 pub fn is_project_file(root: &Path, relative: &str) -> bool {
-    is_regular_file(&root.join(relative))
+    let mut walked = root.to_path_buf();
+    let mut last_is_file = false;
+    for part in Path::new(relative).components() {
+        match part {
+            Component::CurDir => continue,
+            Component::Normal(name) => walked.push(name),
+            _ => return false,
+        }
+        let Ok(found) = fs::symlink_metadata(&walked) else {
+            return false;
+        };
+        let kind = found.file_type();
+        if kind.is_symlink() {
+            return false;
+        }
+        last_is_file = kind.is_file();
+    }
+    last_is_file
 }
 
 pub fn read_project_file(root: &Path, relative: &str) -> Option<Vec<u8>> {
@@ -515,18 +528,11 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
 }
 
 fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
-    let file = root.join(path);
-    let unreadable = |error: std::io::Error| {
-        GitError(format!("the changed file {path} cannot be read: {error}"))
-    };
-    if !fs::symlink_metadata(&file)
-        .map_err(unreadable)?
-        .file_type()
-        .is_file()
-    {
+    if !is_project_file(root, path) {
         return Ok(None);
     }
-    let bytes = fs::read(&file).map_err(unreadable)?;
+    let bytes = fs::read(root.join(path))
+        .map_err(|error| GitError(format!("the changed file {path} cannot be read: {error}")))?;
     Ok(String::from_utf8(bytes).ok())
 }
 

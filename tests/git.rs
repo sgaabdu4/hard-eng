@@ -1,7 +1,9 @@
 mod scratch;
 mod support;
 
-use hard_eng::git::{AddedLine, Change, TreeHasher, added_lines, changes, resolve, tree_files};
+use hard_eng::git::{
+    AddedLine, Change, TreeHasher, added_lines, changes, is_project_file, resolve, tree_files,
+};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
@@ -354,6 +356,20 @@ fn tree_files_skip_deleted_files_and_ignored_ones() -> Result<(), Box<dyn Error>
     write(&root, "dir/c.ts", "x\n")?;
     write(&root, "dir/node_modules/m.ts", "ignored\n")?;
     assert_eq!(tree_files(&root, "dir")?, vec!["dir/c.ts"]);
+    Ok(())
+}
+
+#[test]
+fn a_link_anywhere_on_the_path_makes_a_file_no_project_file() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-linked-folder")?;
+    let outside = scratch("git-linked-folder-target")?.join("dir");
+    fs::rename(root.join("dir"), &outside)?;
+    std::os::unix::fs::symlink(&outside, root.join("dir"))?;
+    assert!(outside.join("b.ts").is_file());
+    assert!(!is_project_file(&root, "dir/b.ts"));
+    assert!(!is_project_file(&root, "dir"));
+    assert!(tree_files(&root, "dir")?.is_empty());
+    assert!(is_project_file(&root, "a.ts"));
     Ok(())
 }
 
