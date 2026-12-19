@@ -6,7 +6,7 @@
       "lookup": { "model": "haiku", "effort": "medium" }
     },
     "codex": {
-      "reasoning": { "model": "gpt-6.2-sol", "effort": "high", "service_tier": "default" },
+      "reasoning": { "model": "gpt-6.3-astra", "effort": "high", "service_tier": "default" },
       "implementation": { "model": "gpt-6.2-sol", "effort": "high", "service_tier": "default" },
       "lookup": { "model": "gpt-6-luna", "effort": "low", "service_tier": "default" }
     },
