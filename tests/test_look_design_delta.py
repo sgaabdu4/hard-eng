@@ -796,3 +796,14 @@ def test_a_delta_read_back_to_the_branch_point_design_keeps_an_old_measured_item
     assert record["outcome"] == "clean"
     assert [entry["reason"] for entry in not_counted(record)] == [OLD_MEASURED]
     assert "each gets a design-delta read" in capsys.readouterr().out
+
+
+def test_a_design_delta_read_asks_for_each_measured_item(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    _, prompt = next_round(tmp_path, project, images, {})
+    note = " ".join(prompt[prompt.index(DELTA_NOTE) :].split())
+    assert "Report each item of a measured kind that these pictures show." in note
+    assert "may add a new item, but only when" not in note
