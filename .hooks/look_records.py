@@ -470,6 +470,10 @@ def combined(
         else {**next(reviewed), "file": image.name}
         for image, digest in zip(images, digests, strict=True)
     ]
+    if covered:
+        from look_ends import carry_uncounted
+
+        carry_uncounted(record, base, covered)
     if fresh is None:
         from look_dispute import explaining
 

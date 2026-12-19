@@ -352,6 +352,34 @@ def without_old_fails(
     return kept, moved
 
 
+def carry_uncounted(
+    record: dict[str, object], base: dict[str, object], covered: set[str]
+) -> None:
+    """Use the combined image order for the block, even when the reviewer saw only a subset."""
+    if not base.get("not_counted") and not record.get("not_counted"):
+        return
+    images = cast(list[dict[str, object]], record["images"])
+    previous = cast(list[dict[str, object]], base["images"])
+    held_frames = {
+        str(image["sha256"]): f"image-{n}.png"
+        for n, image in enumerate(previous, 1)
+        if image["sha256"] in covered
+    }
+    moved: list[dict[str, str]] = []
+    for n, image in enumerate(images, 1):
+        old = held_frames.get(str(image["sha256"]))
+        source = base if old else record
+        frame = old or str(image["name"])
+        for entry in cast(list[dict[str, str]], source.get("not_counted", [])):
+            name, _, rest = entry["item"].partition(":")
+            if name == frame:
+                moved.append({**entry, "item": f"image-{n}.png:{rest}"})
+    if moved:
+        record["not_counted"] = moved
+    else:
+        record.pop("not_counted", None)
+
+
 def block_lines(record: dict[str, object]) -> list[str]:
     """The lines of the PR block that name each decision passed to the reviewer and each item that does not count, with its reason."""
     decisions = cast(list[str], record.get("decisions", []))
