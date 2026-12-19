@@ -42,6 +42,9 @@ Authority: Local plan, code, tests and commits. Delivery remains with the mainta
 - [x] Logic: Only numeric process stat paths under /proc count as sampler reads. Judge total reads per scan against base plus the gap between base and control. A side with zero scans counts its reads in full, normally zero. → `tests/test_hook_work_names.py::test_only_stat_reads_under_the_memory_sampler_get_their_own_count` and `tests/test_hook_work_names.py::test_verdict_judges_sampler_reads_per_scan`.
 - [x] Logic: The command refuses fewer than one timed pass in one line. → `tests/test_hook_work_outcomes.py::test_zero_timed_passes_give_one_line_of_help`.
 - [x] Logic: A linked home and its real path both display as home. → `tests/test_hook_work_names.py::test_open_diagnostics_mask_a_linked_home_and_its_target`.
+- [x] Logic: File-open paths remain visible when imports disagree, a pre-push fails or counted or timed runs end differently. → `tests/test_hook_work_outcomes.py::test_two_copies_of_the_base_that_disagree_give_no_verdict`, `tests/test_hook_work_outcomes.py::test_refused_pre_push_still_names_control_opens` and `tests/test_hook_work_outcomes.py::test_unlike_endings_still_name_head_opens`.
+- [x] Logic: When the base copies disagree, the report also names extra head opens above both copies. → `tests/test_hook_work_outcomes.py::test_head_and_control_opens_both_print_when_base_copies_disagree`.
+- [x] Logic: Random suffixes on temporary report folders do not create differences. A tracked folder without a random suffix keeps its name. → `tests/test_hook_work_names.py::test_generated_report_folders_leave_only_the_extra_tracked_open`.
 
 ## Baseline + execution
 
@@ -70,20 +73,25 @@ Evidence: The first diagnostic run had three expected failures and one matching-
 - All eight takes below ran before the rebase through `tmp/counts_only.py`. It replaced `control_band`, `cpu_lines` and `verdict` and passed `--runs 0`.
 - The five identical-tree takes had 2,748, 2,746, 2,746, 2,746 and 2,746 strict opens per side. Take four had 17/16/16 sampler scans. Take five had 33/34/34 sampler reads. Each comparison took the shared lock separately while the machine remained in use.
 - All three extra-open takes measured 2,746/2,747/2,746 strict opens. Each named the clone's `.hooks/hard-eng.py` at 2/3/2 opens. The outside-sampler Linux fixture also caught one additional numeric process-stat open.
-- The rest shard passed against the initially assigned base. After a plain rebase onto the fetched develop tip, all 170 focused tests passed and the pre-fix replays and commit order passed again. The current rest shard and quick check passed every native gate and returned the Complete-stage requirement. The quick check with Ready selected passed. The plan remains Ready for review.
+- The rest shard passed against the initially assigned base. After a plain rebase onto the fetched develop tip, all 170 focused tests passed and the pre-fix replays and commit order passed again. At the Ready stage the rest shard and quick check passed every native gate and returned the Complete-stage requirement. The quick check with Ready selected passed.
 - The second review led to eight failing assertions. The 19 focused cases then passed. The fake session lookup reads the fixture stat files. Each folder now goes through the same filter.
 - With 16 scans per side, 1,000 sampler reads against 32 on each base now give a negative verdict. The same 1,000 reads over 500 scans pass. The comparison pools reads and scans across counted runs before dividing.
 - On a small session fixture, `--runs 0` exited 1 with an IndexError before the fix. It now exits 1 with only `Hard Eng: --runs must be at least 1`.
 - The second replay overlaid the current tests on each pre-fix tree. All ten cases collected and failed by assertion. The first row uses the file opens case. The two session lookup guards are outside this count.
 - All 249 tests in the nine files that mention the tool, its case helpers or gate memory passed.
+- The independent review exposed five cases of missing paths and five false report differences. All ten failed by assertion before the repairs. The path checks then passed eight cases, including unchanged output for equal totals. The folder checks passed six cases, including real temporary directories with entries, jscpd, fallow, mutation and sample prefixes.
+- After the review repairs all 258 focused tests passed. Replay on the parents of the fixes gave 20 assertion failures, ten from the earlier cases and ten from the review. All collected.
+- The repaired command in `pre-push.log` gave a positive count verdict with 2,747 strict opens on every side. The new `negative.log` gave a negative count verdict at 2,747/2,748/2,747 and named only the extra source open at 2/3/2. The sampler rate also exceeded its allowed spread on that run. Both CPU verdicts passed.
 - Not checked: the CPU band on a quiet machine.
 
 The shipped command ran twice with `--base origin/develop --entry pre-push` and default sample counts. Both runs judged the sampler rate and kept strict file opens equal across all three sides. The count table shows the minimum of each row. The sampler verdict uses the totals across all five counted runs per side.
 
+The following logs omit the branch and scratch commit IDs.
+
 Take 1 from `pre-push-1.log`
 
 ```text
-hook-work: base 4c1d78c head 5b51740, case case (b396847 to 3c6914b); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+hook-work: base 4c1d78c head <measured>, case case (b396847 to 3c6914b); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
 pre-push: exit codes base 0 head 0 control 0
   count                   base        head     control     noise
   calls               33626487    33578942    33623009      6482
@@ -106,7 +114,7 @@ pre-push: counts head <= base: yes; CPU difference inside the control band: yes
 Take 2 from `pre-push-2.log`
 
 ```text
-hook-work: base 4c1d78c head 5b51740, case case (957f430 to e2c1de0); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+hook-work: base 4c1d78c head <measured>, case case (957f430 to e2c1de0); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
 pre-push: exit codes base 0 head 0 control 0
   count                   base        head     control     noise
   calls               33630047    33578463    33630088      4553
@@ -129,7 +137,7 @@ pre-push: counts head <= base: yes; CPU difference inside the control band: yes
 Negative take from `negative.log`. The same command compared the measured tree with a copy that opened its pre-push source once more.
 
 ```text
-hook-work: base 5b51740 head 3a8ac9f, case case (299738a to 169f78f); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
+hook-work: base <measured> head <extra-open>, case case (299738a to 169f78f); counts after one unmeasured run, CPU best of 3 for pre-push in 2 runs, sides in turns
 pre-push: exit codes base 0 head 0 control 0
   count                   base        head     control     noise
   calls               33578343    33578374    33578407       204
