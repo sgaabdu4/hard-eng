@@ -181,9 +181,14 @@ def test_only_the_nearest_of_two_update_captures_decides(tmp_path: Path) -> None
     )
 
 
-def test_old_findings_require_an_explicit_clean_record(tmp_path: Path) -> None:
+@pytest.mark.parametrize("at_update", [False, True])
+def test_old_findings_use_a_clean_commit_only_for_ordinary_captures(
+    tmp_path: Path, at_update: bool
+) -> None:
     root = ui_repo(tmp_path)
     base = head_of(root)
+    if at_update:
+        update(root)
     take(root, "after-base", OLD)
     head = save(root, SCREEN)
     take(root, "after", OLD)
@@ -192,8 +197,14 @@ def test_old_findings_require_an_explicit_clean_record(tmp_path: Path) -> None:
     del record["dirty"]
     path.write_text(json.dumps(record))
     first, *others = old_finder_of(root, base, head)
-    assert first and "fix the screen" in first
     assert others == [None, None]
+    if at_update:
+        assert first and "fix the screen" in first
+    else:
+        assert first is None
+    for width in (768, 1280):
+        (root / f".hard-eng/browser/after-base-{width}.json").unlink()
+    assert all(old_finder_of(root, base, head))
 
 
 def test_a_later_markdown_capture_cannot_clear_old_findings(tmp_path: Path) -> None:
