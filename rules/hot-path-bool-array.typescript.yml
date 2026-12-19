@@ -1,0 +1,48 @@
+id: hot-path-bool-array
+language: TypeScript
+rule:
+  any:
+    - pattern: new Array($N).fill($VALUE)
+    - pattern: Array($N).fill($VALUE)
+    - pattern: Array.from($OBJECT, () => $VALUE)
+    - pattern: new Array<$T>($N).fill($VALUE)
+    - pattern: Array<$T>($N).fill($VALUE)
+    - pattern: Array.from<$$$T>($OBJECT, () => $VALUE)
+constraints:
+  OBJECT:
+    kind: object
+    has:
+      pattern:
+        context: '({length: $N})'
+        selector: pair
+  VALUE:
+    any:
+      - kind: "true"
+      - kind: "false"
+---
+bad:
+  - source: |
+      new Array(n).fill(false)
+      new Array(8).fill(true)
+      Array(5).fill(false)
+      Array(n + 1).fill(true)
+      Array.from({length: n}, () => true)
+      Array.from({length: 4}, () => false)
+      Array.from({size: 3, length: n}, () => true)
+    lines: [1, 2, 3, 4, 5, 6, 7]
+  - source: |
+      new Array<boolean>(n).fill(false)
+      Array<boolean>(n).fill(true)
+      Array.from<boolean>({length: n}, () => true)
+    lines: [1, 2, 3]
+good:
+  - 'new Uint32Array(n)'
+  - 'Array.from(rows, row => row.active)'
+near:
+  - 'Array(n).fill(0)'
+  - 'new Array(n).fill(value)'
+  - 'Array(n).fill(false, 1)'
+  - 'Array.from({length: n}, () => enabled)'
+  - 'Array.from(values, () => true)'
+  - 'new Uint8Array(n).fill(false)'
+  - 'Array.from({length: 3}, x => false)'

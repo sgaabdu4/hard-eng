@@ -1,0 +1,61 @@
+id: hot-path-regex-in-function
+language: JavaScript
+rule:
+  any:
+    - kind: regex
+      not:
+        has:
+          kind: regex_flags
+          regex: '[gy]'
+    - pattern: new RegExp($TEXT)
+    - pattern: new RegExp($TEXT, $FLAGS)
+    - pattern: RegExp($TEXT)
+    - pattern: RegExp($TEXT, $FLAGS)
+  inside:
+    stopBy: end
+    any:
+      - kind: function_declaration
+      - kind: function_expression
+      - kind: generator_function_declaration
+      - kind: generator_function
+      - kind: arrow_function
+      - kind: method_definition
+constraints:
+  TEXT:
+    kind: string
+  FLAGS:
+    kind: string
+    regex: '^["''][dimsuv]*["'']$'
+---
+bad:
+  - source: |
+      function check(s) {
+        return /x/i.test(s) || /[a/b]/.test(s)
+      }
+    lines: [2, 2]
+  - source: |
+      const f = () => RegExp('x')
+      const g = () => { return new RegExp("a", "imsu") }
+      obj.run = function () { return RegExp("b", "dv") }
+      class C { run() { return new RegExp("x") } }
+    lines: [1, 2, 3, 4]
+  - source: |
+      const h = function () { return /x/ }
+      function* gen() { yield /x/ }
+      function run(x = /abc/) {}
+      function test() { return new RegExp("x", "") }
+    lines: [1, 2, 3, 4]
+good:
+  - 'const shared = /x/i; const other = new RegExp("x")'
+  - 'function f(s) { return s / 2 / 3 }'
+near:
+  - 'function f() { return /x/g }'
+  - 'function f() { return /x/iy }'
+  - 'function f() { return /[a/b]/gi }'
+  - 'function f() { return /a\/b/gy }'
+  - 'function f() { return RegExp("x", "g") }'
+  - 'function f() { return new RegExp("x", "iy") }'
+  - 'function f(p) { return new RegExp(p) }'
+  - 'function f(flags) { return RegExp("x", flags) }'
+  - 'function f() { return other.RegExp("x") }'
+  - 'function f() { return RegExp(`x`) }'

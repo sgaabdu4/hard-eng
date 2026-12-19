@@ -1,0 +1,71 @@
+id: hot-path-in-process-cache
+language: TypeScript
+rule:
+  any:
+    - any:
+        - kind: import_statement
+          has:
+            kind: identifier
+            stopBy: end
+        - kind: export_statement
+          has:
+            kind: export_specifier
+            stopBy: end
+          not:
+            regex: '^export\s+type\b'
+      has:
+        field: source
+        regex: &module '^["''`](lru-cache|quick-lru|memoize-one|mem|p-memoize|node-cache|memoizee|lodash/memoize|lodash\.memoize|fast-memoize|micro-memoize)["''`]$'
+    - pattern: require($MOD)
+constraints:
+  MOD:
+    regex: *module
+---
+bad:
+  - source: |
+      import cache from 'lru-cache'
+      import { memo } from "quick-lru"
+      import * as lib from "memoize-one"
+      require('mem')
+      require("p-memoize")
+      require("node-cache")
+      require("memoizee")
+      require("lodash/memoize")
+      require("lodash.memoize")
+      require("fast-memoize")
+      require("micro-memoize")
+    lines: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  - source: |
+      import {x, y} from "memoizee"
+      import {a as z} from "lru-cache"
+      require(`fast-memoize`)
+    lines: [1, 2, 3]
+  - source: 'import type { T } from "mem"'
+    lines: [1]
+  - source: |
+      export {x as y} from "mem"
+      export {default} from "mem"
+    lines: [1, 2]
+good:
+  - 'import api from "./api"'
+  - 'require("lodash")'
+near:
+  - 'import other from "lru-cache-extra"'
+  - 'import { item } from "my-quick-lru"'
+  - 'import * as x from "./memoize-one"'
+  - 'require("memory")'
+  - 'require("p-memoize/sub")'
+  - 'require("node-caches")'
+  - 'require("memoize")'
+  - 'require("lodash/memoize.js")'
+  - 'require("lodashXmemoize")'
+  - 'require("fast-memoized")'
+  - 'require("./micro-memoize")'
+  - 'require(name)'
+  - 'import "mem"'
+  - 'import("node-cache")'
+  - 'import {} from "mem"'
+  - 'export * from "mem"'
+  - 'export * as item from "mem"'
+  - 'export {} from "mem"'
+  - 'export type {T} from "mem"'
