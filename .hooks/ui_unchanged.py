@@ -15,6 +15,23 @@ from ui_proof import (
 )
 
 
+def _before_recovery(
+    commits: tuple[Path, str, str],
+    stem: str,
+    after: Mapping[str, object],
+    width: int,
+    taken: object = None,
+) -> Problem | None:
+    from ui_regress import base_capture_recovery
+
+    advice = base_capture_recovery(*commits, stem, after, before=True, taken=taken)
+    if not advice:
+        return None
+    return Problem(
+        f"{width} px", "the unchanged pair needs a matching Before capture", advice
+    )
+
+
 def _unchanged_width_problem(
     root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
@@ -28,14 +45,22 @@ def _unchanged_width_problem(
     min_mtime_ns: int,
 ) -> str | Problem | None:
     from capture_fresh import base_capture_counts, capture_current
-    from ui_regress import base_capture_recovery
 
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
-    if before_entry is None or after_entry is None:
-        return f"the unchanged pair has no measured record at {width} px; capture it at every width"
-    _, before = before_entry
+    missing = f"the unchanged pair has no measured record at {width} px; capture it at every width"
+    if after_entry is None:
+        return missing
     after_path, after = after_entry
+    commits = root, base, head
+    after_counts = capture_current(root, after, head, allow_dirty=True)
+    if before_entry is None:
+        return (
+            _before_recovery(commits, stems[0], after, width) or missing
+            if after_counts and not off_surface(str(after.get("route", "")), routes)
+            else missing
+        )
+    _, before = before_entry
     for side, record in (("Before", before), ("After", after)):
         if off_surface(str(record.get("route", "")), routes):
             return (
@@ -46,17 +71,13 @@ def _unchanged_width_problem(
     before_counts = same_bytes and base_capture_counts(
         root, before, base, head, allow_dirty=True, require_ancestor=False
     )
-    after_counts = capture_current(root, after, head, allow_dirty=True)
-    if after_counts and not before_counts:
-        taken = None if same_bytes else before.get("commit")
-        if advice := base_capture_recovery(
-            root, base, head, stems[0], after, before=True, taken=taken
-        ):
-            return Problem(
-                f"{width} px",
-                "the unchanged pair needs a matching Before capture",
-                advice,
-            )
+    taken = None if same_bytes else before.get("commit")
+    if (
+        after_counts
+        and not before_counts
+        and (problem := _before_recovery(commits, stems[0], after, width, taken))
+    ):
+        return problem
     if not same_bytes:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
     if not (before_counts and after_counts):
@@ -68,7 +89,7 @@ def _unchanged_width_problem(
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
-    return _unchanged_findings_problem(before, after, width, (root, base, head))
+    return _unchanged_findings_problem(before, after, width, commits)
 
 
 def _unchanged_findings_problem(
