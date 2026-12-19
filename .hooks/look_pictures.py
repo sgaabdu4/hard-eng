@@ -173,7 +173,9 @@ class Pictures:
     ) -> int | None:
         fallback = None
         for index, pictures in enumerate(held):
-            level = max((same_picture(each, picture) for _, each in pictures), default=0)
+            level = max(
+                (same_picture(each, picture) for _, each in pictures), default=0
+            )
             if level == 2:
                 return index
             if level and fallback is None:
