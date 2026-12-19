@@ -305,6 +305,8 @@ def newest_captures[T: Mapping[str, object]](
     ordinary: list[T] = []
     commits: dict[str, list[T]] = {}
     for record in records:
+        if require_ancestor and record.get("dirty") is not False:
+            continue
         commit = record.get("commit")
         if not isinstance(commit, str) or (
             commit != base and not COMMIT_ID.fullmatch(commit)
