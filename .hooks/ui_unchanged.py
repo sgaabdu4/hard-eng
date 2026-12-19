@@ -7,6 +7,7 @@ from pathlib import Path
 from ui_proof import (
     CAPTURE_NAME,
     UNCHANGED_LINE,
+    Problem,
     browser_record_files,
     finding_rules,
     off_surface,
@@ -115,7 +116,7 @@ def unchanged_problem(
         for path, record in browser_record_files(source)
     }
     problems = [
-        (f"{width} px", problem)
+        Problem(f"{width} px", problem)
         for width in WIDTHS
         if (
             problem := _unchanged_width_problem(
