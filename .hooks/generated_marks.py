@@ -642,7 +642,6 @@ def generated_sources(
 
 
 type LocalizationOutput = tuple[PurePosixPath | None, str] | None
-FLUTTER_GENERATE = re.compile(r"(?m)^[ \t]+generate:[ \t]*true\b")
 
 
 def written_by_generator(
@@ -688,23 +687,31 @@ def _gen_l10n_writes(
 
 
 def default_localization_output(checkout: Path, name: str) -> bool:
-    """A file that `flutter gen-l10n` writes with its defaults in a package that has no l10n.yaml and whose pubspec sets `generate: true`: Flutter 3.50.2 writes `lib/l10n/app_localizations.dart` and a file for each language there."""
+    """A file that `flutter gen-l10n` writes with its defaults in a package that has no l10n.yaml and whose pubspec sets `flutter.generate` to true: Flutter 3.50.2 writes `lib/l10n/app_localizations.dart` and a file for each language there. A python3 without PyYAML cannot read the pubspec, so those names count as written (True), as in `main_localization_file`."""
     from dart_boundaries import localization_file
 
     main = localization_file({})
     path = PurePosixPath(name)
-    package = next(
-        (f for f in path.parents if (checkout / f / "pubspec.yaml").is_file()), None
-    )
-    if main is None or package is None or (checkout / package / "l10n.yaml").exists():
+    if main is None or len(path.parents) < len(main.parts):
         return False
+    package = path.parents[len(main.parts) - 1]
     if not _gen_l10n_writes(main.parent, main.name, path.relative_to(package)):
         return False
-    try:
-        pubspec = (checkout / package / "pubspec.yaml").read_text(errors="replace")
-    except OSError:
+    nearest = next(
+        (f for f in path.parents if (checkout / f / "pubspec.yaml").is_file()), None
+    )
+    if nearest != package or (checkout / package / "l10n.yaml").exists():
         return False
-    return FLUTTER_GENERATE.search(pubspec) is not None
+    try:
+        import yaml
+    except ImportError:
+        return True
+    try:
+        manifest = yaml.safe_load((checkout / package / "pubspec.yaml").read_text())
+    except yaml.YAMLError:
+        return False
+    flutter = manifest.get("flutter") if isinstance(manifest, dict) else None
+    return isinstance(flutter, dict) and flutter.get("generate") is True
 
 
 def main_localization_file(package: Path) -> LocalizationOutput:
