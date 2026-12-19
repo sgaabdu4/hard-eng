@@ -292,3 +292,153 @@ def test_indexeddb_preserves_schema(
         assert json.loads(reply) == ["VersionError", 42]
     finally:
         plain_step(tmp_path, name, "close")
+
+
+def signed_account(root: Path, browser: ModuleType, token: str = TOKEN) -> None:
+    login_page(root, write_account(token, move_to("/app.html")))
+    account_page(root)
+    assert signin(browser, root) == 0
+
+
+def state_capture(
+    root: Path, browser: ModuleType, state: Path, url: str, name: str, steps: list[list[str]]
+) -> int:
+    states = root / "states.json"
+    states.write_text(json.dumps([{"name": name, "url": url, "steps": steps}]))
+    return int(
+        browser.browser_command(
+            root, ["capture", "--states", str(states), "--session", session(), "--state", str(state)]
+        )
+    )
+
+
+def test_indexeddb_wait_capture_restores_every_start(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    signed_account(tmp_path, browser)
+    state_capture(
+        tmp_path, browser, role, f"{site}/app.html", "wait", [["wait", '[data-signed="yes"]']]
+    )
+    images = kept(tmp_path, "wait")
+    check_images(images)
+    assert all(
+        "states_not_reached" not in json.loads(image.with_suffix(".json").read_text())
+        for image in images
+    )
+
+
+def test_indexeddb_click_capture_restores_each_width(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path
+) -> None:
+    signed_account(tmp_path, browser)
+    code = state_capture(
+        tmp_path, browser, role, f"{site}/app.html", "clicked",
+        [["click", "#status"], ["wait", '[data-signed="yes"]']],
+    )
+    assert code in (0, 1)
+    check_images(kept(tmp_path, "clicked"))
+
+
+def test_indexeddb_measure_restores_on_the_first_step(
+    tmp_path: Path, site: str, browser: ModuleType, role: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ui_regress import _same_position_state
+
+    signed_account(tmp_path, browser)
+    url = f"{site}/app.html"
+    refused = session()
+    try:
+        assert browser.browser_command(
+            tmp_path, ["--session", refused, "--state", str(role), "open", url]
+        ) == 1
+        assert "set viewport" in capsys.readouterr().err
+    finally:
+        plain_step(tmp_path, refused, "close")
+    records: list[dict[str, object]] = []
+    for capture_name in ("manual-first", "manual-second"):
+        name = session()
+        try:
+            plain_step(tmp_path, name, "--state", str(role), "set", "viewport", "390", "900")
+            plain_step(tmp_path, name, "open", url)
+            assert browser.browser_command(
+                tmp_path, ["measure", "--session", name, "--name", capture_name]
+            ) == 0
+            images = kept(tmp_path, capture_name)
+            check_images(images, count=1)
+            record = json.loads(images[0].with_suffix(".json").read_text())
+            assert not record.get("navigation_steps")
+            records.append(record)
+        finally:
+            plain_step(tmp_path, name, "close")
+    assert _same_position_state(*records)
+
+
+@pytest.mark.parametrize("fault", ["bad-copy", "deleted-db", "empty-store"])
+def test_indexeddb_restore_failure_keeps_no_image(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    fault: str,
+) -> None:
+    signed_account(tmp_path, browser)
+    if fault == "bad-copy":
+        content = json.loads(role.read_text())
+        content[COPY]["databases"][0]["version"] = -1
+        role.write_text(json.dumps(content))
+    elif fault == "deleted-db":
+        account_page(tmp_path, 'indexedDB.deleteDatabase("account").onsuccess = () => show(false);')
+    else:
+        account_page(tmp_path, """
+          const request = indexedDB.open("account", 3);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction("people", "readwrite");
+            tx.objectStore("people").clear();
+            tx.oncomplete = () => { db.close(); show(false); };
+          };
+        """)
+    assert capture(browser, tmp_path, f"{site}/app.html", "broken", "--state", str(role)) == 1
+    assert "IndexedDB" in capsys.readouterr().err
+    assert kept(tmp_path, "broken") == []
+
+
+@pytest.mark.parametrize("stage", ["dump", "restore", "count"])
+def test_indexeddb_failures_keep_saved_values_private(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+) -> None:
+    if stage == "count":
+        signed_account(tmp_path, browser)
+    else:
+        login_page(tmp_path, write_account(TOKEN, move_to("/app.html")))
+        account_page(tmp_path)
+    real = browser.run_tool
+    marker = {"dump": "const jsonValue", "restore": "const saved = JSON.parse", "count": ".count()"}
+
+    def fails(
+        tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if text and marker[stage] in text:
+            return subprocess.CompletedProcess(list(arguments), 1, TOKEN, TOKEN)
+        return real(tool, folder, name, *arguments, text=text)
+
+    monkeypatch.setattr(browser, "run_tool", fails)
+    code = (
+        capture(browser, tmp_path, f"{site}/app.html", "private", "--state", str(role))
+        if stage == "count"
+        else signin(browser, tmp_path)
+    )
+    assert code == 1
+    output = capsys.readouterr()
+    assert "IndexedDB" in output.err
+    assert TOKEN not in output.err + output.out
+    for path in role.parent.parent.rglob("*"):
+        if path != role and path.is_file():
+            assert TOKEN.encode() not in path.read_bytes(), path.name
