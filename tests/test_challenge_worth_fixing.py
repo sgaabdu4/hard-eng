@@ -105,7 +105,7 @@ def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     output = (
-        "The cache is never cleared, so this is a `must fix`.\n"
+        "`must fix` The cache is never cleared.\n"
         "src/a.py:3 `worth fixing` a fallback that the outcome does not need\n"
         "VERDICT: findings"
     )
