@@ -5,10 +5,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 import challenge
+import challenge_bundle
 import pytest
-from conftest import commit
+from conftest import commit, git
 from test_challenge_closing_scope import save_checked_review
-from test_challenge_delta_round import counted, edit, reviewed, run
+from test_challenge_delta_round import counted, edit, on_main, reviewed, run
 from test_challenge_worth_fixing import first
 from test_join_review_workflow import find_join_error, refreshed_join
 
@@ -129,3 +130,78 @@ def test_a_join_closing_round_counts_only_the_first_place_as_on_develop(
     record = json.loads(challenge.store(root, head).with_suffix(".json").read_text())
     assert record["outcome"] == "clean"
     assert f"{challenge.NOT_COUNTED}{finding}" in Path(record["output"]).read_text()
+
+
+CODE = "".join(f"code_{number} = {number}\n" for number in range(1, 13))
+
+
+def hunt_sets(branch: Path, cover: str) -> tuple[list[str] | None, list[str] | None]:
+    """The plain hunt set from the reviewed head and the hunt set after the rebase."""
+    last, plain, rebased = (
+        git(branch, "rev-parse", name) for name in ("reviewed", "fixed", "rebased")
+    )
+    return (
+        challenge_bundle.new_lines(branch, last, plain, None),
+        challenge_bundle.new_lines(branch, last, rebased, cover),
+    )
+
+
+def settings_case(branch: Path) -> str:
+    """A reviewed head, a fix with spaced edits, a deleted line, a blank line and a renamed file, and that fix rebased onto a moved base; the new branch start."""
+    (branch / "app.py").write_text(CODE.replace("code_9 = 9\n", "\n"))
+    (branch / "other.py").write_text("other = 1\nother_2 = 2\n")
+    reviewed = commit(branch, "the change")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(
+        branch, (reviewed, point), "codex", ("clean", "VERDICT: clean"), closing=[]
+    )
+    git(branch, "tag", "reviewed")
+    for number, text in ((2, "code_2 = 22\n"), (7, "code_7 = 77\n"), (9, "\n\n")):
+        edit(branch, "app.py", number, text)
+    lines = (branch / "app.py").read_text().splitlines(keepends=True)
+    (branch / "app.py").write_text("".join(lines[:10] + lines[11:]))
+    git(branch, "mv", "other.py", "moved.py")
+    commit(branch, "the fix")
+    git(branch, "tag", "fixed")
+    on_main(branch, "base.py", "base = 1\n")
+    git(branch, "rebase", "-q", "main")
+    git(branch, "tag", "rebased")
+    return git(branch, "merge-base", "HEAD", "main")
+
+
+def script(tmp_path: Path, name: str, body: str) -> str:
+    path = tmp_path / name
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+SETTINGS = {
+    "diff.interHunkContext": "4",
+    "diff.context": "5",
+    "diff.noprefix": "true",
+    "diff.mnemonicPrefix": "true",
+    "diff.renames": "copies",
+    "diff.external": "",
+    "diff.algorithm": "patience",
+    "diff.suppressBlankEmpty": "true",
+    "color.diff": "always",
+    "diff.shout.textconv": "",
+}
+
+
+@pytest.mark.parametrize("key", list(SETTINGS))
+def test_the_changed_lines_do_not_depend_on_a_git_setting(
+    branch: Path, tmp_path: Path, key: str
+) -> None:
+    cover = settings_case(branch)
+    expected = hunt_sets(branch, cover)
+    assert all(found for found in expected)
+    value = SETTINGS[key]
+    if key == "diff.external":
+        value = script(tmp_path, "external", "echo external diff")
+    if key.endswith(".textconv"):
+        value = script(tmp_path, "shout", 'tr a-z A-Z < "$1"')
+        (branch / ".git/info/attributes").write_text("*.py diff=shout\n")
+    git(branch, "config", key, value)
+    assert hunt_sets(branch, cover) == expected
