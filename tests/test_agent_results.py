@@ -489,6 +489,31 @@ def test_a_client_that_challenge_saw_at_its_usage_limit_is_not_started(
     assert (found is not None) == blocked
 
 
+def test_claude_without_judging_ignores_broken_model_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    overlay = tmp_path / "hard-eng/models.json"
+    overlay.parent.mkdir()
+    overlay.write_text("{")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, sys.path)))
+    subprocess.run([sys.executable, "-c", "import agent_clients"], check=True)
+    root = tmp_path / "source"
+    init(root)
+    monkeypatch.setattr(agent_checks, "SOURCE", root)
+    client = agent_checks.CLIENTS["claude"]._replace(preflight=lambda: Ready("1", None))
+    monkeypatch.setitem(agent_checks.CLIENTS, "claude", client)
+    monkeypatch.setattr(sys, "argv", ["agent_checks.py", "--client", "claude", "--case", "review-only"])
+
+    def execute(*_: object) -> Outcome:
+        return Outcome("pass", [])
+
+    monkeypatch.setattr(agent_checks, "execute", execute)
+    assert main() == 0
+    overlay.write_text('{"hosts":{"codex":{"reasoning":{"model":"fixture-model"}}}}')
+    assert agent_checks.CLIENTS["codex"].model == "fixture-model"
+
+
 def test_a_later_run_reuses_the_newest_sample_of_a_case(tmp_path: Path) -> None:
     key: dict[str, object] = {"tested_commit": "a", "uncommitted_changes": False}
     key["source"] = "checkout"
