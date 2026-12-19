@@ -30,6 +30,17 @@ def reviewed(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> s
     return git(branch, "rev-parse", "HEAD")
 
 
+def first_review_of_a(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> str:
+    """A first open review of a branch that adds `src/a.py`, by a stand-in reviewer that prints `output`; the reviewed head."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(LINES)
+    run(branch, tmp_path, "the change", output)
+    return git(branch, "rev-parse", "HEAD")
+
+
 def run(branch: Path, tmp_path: Path, message: str, output: str) -> str:
     """Commit the work tree and review it with a stand-in reviewer that prints `output`; the prompt it got."""
     commit(branch, message)
@@ -353,10 +364,7 @@ def test_a_finding_on_a_resolved_conflict_line_counts(
 def test_a_rebase_onto_base_files_hunts_no_base_line(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
-    monkeypatch.setenv("CLAUDECODE", "1")
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(LINES)
-    run(branch, tmp_path, "the change", last)
+    first_review_of_a(branch, tmp_path, monkeypatch, last)
     on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
     on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
     git(branch, "rebase", "-q", "main")
@@ -409,11 +417,7 @@ def test_a_rebase_after_findings_with_no_place_gives_an_open_round(
 def test_a_round_after_a_clean_review_and_new_code_is_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CLAUDECODE", "1")
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(LINES)
-    run(branch, tmp_path, "the change", "VERDICT: clean")
-    last = git(branch, "rev-parse", "HEAD")
+    last = first_review_of_a(branch, tmp_path, monkeypatch, "VERDICT: clean")
     edit(branch, "src/a.py", 3, "line_3 = 33\n")
     output = (
         "src/a.py:5 `must fix` an old line that no change reaches\n"
@@ -481,10 +485,7 @@ BASE_LINES = (
 def test_a_base_review_input_and_a_new_branch_commit_hunt_only_the_branch_line(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CLAUDECODE", "1")
-    (branch / "src").mkdir()
-    (branch / "src/a.py").write_text(LINES)
-    run(branch, tmp_path, "the change", FIRST)
+    first_review_of_a(branch, tmp_path, monkeypatch, FIRST)
     on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
     on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
     git(branch, "rebase", "-q", "main")

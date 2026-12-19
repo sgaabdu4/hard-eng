@@ -6,10 +6,10 @@ from pathlib import Path
 import challenge
 import challenge_bundle
 import pytest
-from conftest import commit, git
+from conftest import git
 from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta_round import counted, edit, reviewed, run
-from test_join_review_workflow import find_join_error
+from test_join_review_workflow import find_join_error, refreshed_join
 
 FOLLOW_UP = (
     "Not blocking: record each `worth fixing` point below as a follow-up after the merge.\n"
@@ -89,14 +89,7 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
     tmp_path: Path,
 ) -> None:
     root, app = find_join_error(tmp_path)
-    git(root, "switch", "-q", "develop")
-    (root / "new_develop.py").write_text("newly_carried = True\n")
-    develop = commit(root, "advance develop")
-    git(root, "update-ref", "refs/remotes/origin/develop", develop)
-    git(root, "switch", "-q", "join/main")
-    git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
-    app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
-    head = commit(root, "refresh the join and fix the finding")
+    develop, head = refreshed_join(root, app, None)
     assert "This is a closing round" in challenge.prompt_for(root, develop, head)
     _, scope = challenge.covered_point(root, None, head)
     worth = "app.py:1 `worth fixing` the new name reads oddly"
