@@ -274,7 +274,7 @@ def untouched(
     from ui_regress import compare_findings
 
     if found is not None:
-        from capture_fresh import ancestor
+        from capture_fresh import ancestor, update_chain
         from ui_position import same_location, state_key
         from update import COMMIT_ID
 
@@ -287,12 +287,13 @@ def untouched(
                 or record.get("dirty") is not False
             ):
                 return False
-            root, point, _ = branch
+            root, point, head = branch
             commit = record.get("commit")
             return isinstance(commit, str) and (
                 commit == point
                 or (
                     COMMIT_ID.fullmatch(commit) is not None
+                    and commit not in update_chain(root, point, head)
                     and ancestor(root, commit, point)
                 )
             )
