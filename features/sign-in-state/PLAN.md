@@ -19,6 +19,8 @@ Deliverables: None
 - Position proof: In scope — Signing in again keeps the same position proof
 - Recovery: In scope — Expired state names the role's sign-in page and the signin command
 - Browser guide: In scope — The guide lists the stores that signin keeps
+- Retry a login form check interrupted by navigation: Later — coordinator — Authority: "Scope = user request + accepted constraints" (AGENTS.md, round 5 scope)
+- Revisit the six-second limit for a slow login: Later — coordinator — Authority: "Scope = user request + accepted constraints" (AGENTS.md, round 5 scope)
 
 ## Repository context
 
@@ -30,27 +32,27 @@ Single source: One restore path for both capture and plain opens, and one compar
 
 Blockers: None
 Authority: Autonomous implementation in the assigned branch, including local commits and tests. Delivery is for the coordinator.
+Decision: The IndexedDB copy can add a pass. It can never add a refusal that develop lacks.
 Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state/<role>.json`. With a copy, intercept the saved origins before loading native state into a fresh browser. Write IndexedDB on the placeholder, wait for the transactions to commit, remove the placeholder routes, then open the app. The pinned tool restored localStorage, sessionStorage and an HttpOnly cookie without sending the intercepted requests to the app.
 Decision: the owner waived the hook-work measure for this release on 19 Dec 2026: "can we just skip the timing check and get them released pls". The measure gave no verdict for the pre-push entry, so that entry is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
 
 ## Acceptance + steps
 
-- [ ] Regression: A fresh session verifies what signin saved. When the page returns to login, .hooks/browser_signin.py reports what the saved state can hold and gives the recovery steps from the restore module → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_indexed_db.py`.
+- [ ] Regression: A fresh session verifies what signin saved. When the page returns to login, report what the saved state can hold and give the recovery steps → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_signin.py`.
 - [ ] An unsuccessful login gets its own failure, a late redirect gets time to finish, and a landing at the login URL without the sign-in form reports that the check cannot tell → `tests/test_browser_signin.py::test_signin_waits_and_distinguishes_the_login_result`.
-- [ ] A fresh sign-in opens the landing origin and path without its query or fragment. It removes an old file before the attempt and publishes the new file atomically at mode 600 after verification → `tests/test_browser_signin.py::test_signin_uses_only_the_landing_path_and_replaces_state`.
-- [ ] IndexedDB is copied only for the signed-in origin. The fixture distinguishes localhost from the loopback IP and accepts a matching cookie → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
-- [ ] A saved API cookie, web storage or copy on a sibling host permits capture. An unrelated host fails → `tests/test_browser_indexed_db.py::test_capture_checks_related_hosts`.
+- [ ] A fresh sign-in opens the landing origin and path without its query or fragment. It removes the old file before the attempt and publishes the new file atomically at mode 600 → `tests/test_browser_signin.py::test_signin_uses_only_the_landing_path_and_replaces_state`.
+- [ ] IndexedDB is copied only for the signed-in origin. Capture reports the difference between localhost and the loopback IP once and keeps all three images → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
+- [ ] Capture notes an unrelated host only when restoring a copy. Sibling hosts pass quietly → `tests/test_browser_indexed_db.py::test_capture_checks_related_hosts`.
 - [ ] The first read on the root and app routes sees localStorage, sessionStorage and IndexedDB in 20 fresh sessions. The server receives the HttpOnly cookie on those routes. There is no visit to app code during restore → `tests/test_browser_signin.py::test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions`.
 - [ ] Restore finishes before the app's first IndexedDB read. Its first-read flag is checked after starts in `frames_before_code` and the held, loaded and state-page callers of `fresh_open`. The fixture sends no data request → `tests/test_browser_signin.py::test_indexeddb_wait_capture_restores_every_start`.
 - [ ] The first read sees the restored value at every width in the stepped capture path from `run_capture` → `tests/test_browser_signin.py::test_indexeddb_click_capture_restores_each_width`.
-- [ ] The plain session restores at its initial viewport step. Two measure records compare and have no navigation notes. A plain open that passes the copy refuses with the working order → `tests/test_browser_signin.py::test_indexeddb_measure_restores_on_the_first_step`.
+- [ ] The plain session restores on its first open or viewport step. Two measure records compare and have no navigation notes → `tests/test_browser_signin.py::test_indexeddb_measure_restores_on_the_first_step`.
 - [ ] Sign-in learns which stores still hold rows after a load. An outbox that the app drains does not block a cookie or IndexedDB sign-in → `tests/test_browser_signin.py::test_signin_learns_which_stores_survive_an_outbox_flush`.
 - [ ] Three captures after sign-in send no requests from the drained outbox → `tests/test_browser_indexed_db.py::test_three_captures_do_not_resend_the_outbox`.
-- [ ] A copy opens with or without a list of stores from an earlier sign-in → `tests/test_browser_indexed_db.py::test_copy_needs_no_kept_list`.
+- [ ] An unavailable copy leaves the native steps and the login redirect guard intact. An unrelated API cookie alone needs no host check → `tests/test_browser_indexed_db.py::test_optional_copy_keeps_the_native_step`.
 - [ ] Capture permits a store to empty on load or after a click → `tests/test_browser_signin.py::test_capture_allows_the_app_to_empty_a_restored_store`.
 - [ ] Measure and plain screenshot permit a store to empty after opening → `tests/test_browser_signin.py::test_plain_image_allows_the_app_to_empty_a_restored_store`.
-- [ ] A lost write on the restore page refuses before the real open → `tests/test_browser_indexed_db.py::test_restore_detects_a_lost_write_before_open`.
-- [ ] Removing a start script that opens a database allows restore in a fresh session → `tests/test_browser_indexed_db.py::test_plain_restore_recovers_after_removing_the_start_script`.
+- [ ] A lost write or a start script that opens a database leaves the plain open with its cookie and script in a fresh session, without partial rows → `tests/test_browser_indexed_db.py::test_plain_restore_falls_back_to_a_cookie`.
 - [ ] A failed or interrupted restore removes its routes → `tests/test_browser_indexed_db.py::test_plain_restore_removes_routes_when_stopped`.
 - [ ] Measure and plain screenshot refuse on the placeholder and pass after the real open → `tests/test_browser_indexed_db.py::test_placeholder_refuses_measure_and_screenshot_until_the_real_open`.
 - [ ] Capture and measure skip the restore modules without saved state → `tests/test_browser_indexed_db.py::test_no_state_commands_skip_the_restore_modules`.
@@ -60,12 +62,12 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 - [ ] A capture started on a reused session records a fresh opening if the restore replaced the session → `tests/test_browser_signin.py::test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session`.
 - [ ] Signing in again keeps the same position proof. The compared records omit both fixture tokens, the state file path and the copy key → `tests/test_browser_signin.py::test_indexeddb_refresh_leaves_position_proof`.
 - [ ] Regression: Expired state names the role's sign-in page and the signin command even on an immediate redirect without a data request. It keeps no image → `tests/test_browser_capture_pages.py::test_state_redirect_without_requests_names_signin`, `.hooks/ui_load_frames.py`.
-- [ ] An expired IndexedDB sign-in that leaves its stores filled still refuses when the app redirects to the role's login URL → `tests/test_browser_signin.py::test_expired_indexeddb_signin_names_login`.
+- [ ] When capture returns to login again after a fresh sign-in, it keeps no image and tells the operator to stop retrying and report the gap → `tests/test_browser_signin.py::test_expired_indexeddb_signin_names_login`.
 - [ ] A localStorage sign-in with no IndexedDB works with only the state file → `tests/test_browser_signin.py::test_local_storage_signin_uses_only_state`.
 - [ ] An unsupported database does not block a working cookie sign-in. The command says what it skipped and saves no partial copy → `tests/test_browser_signin.py::test_cookie_signin_passes_with_an_unsupported_database`.
 - [ ] A sessionStorage sign-in keeps three signed-in images when capture uses a wait step → `tests/test_browser_signin.py::test_session_storage_signin_keeps_signed_in_screenshots_with_wait_steps`.
-- [ ] A broken copy keeps no image. A fresh sign-in repairs it → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
-- [ ] A repeat failure points to the project's own browser tests → `tests/test_browser_indexed_db.py::test_restore_failure_after_a_new_signin_gives_a_way_to_prove_the_page`.
+- [ ] A broken copy produces one note and a cookie still signs in at all widths → `tests/test_browser_signin.py::test_failed_restore_keeps_the_cookie_and_reports_once`.
+- [ ] An encrypted sign-in skips the copy and prints the native `.json.enc` file path. The file restores the cookie → `tests/test_browser_indexed_db.py::test_signin_preserves_the_encrypted_native_state`.
 - [ ] A cookie sign-in survives a failed dump or an inconclusive check → `tests/test_browser_indexed_db.py::test_cookie_signin_survives_a_failed_dump`.
 - [ ] A failed restore, failed count or move before the dump saves the working cookie without a copy → `tests/test_browser_indexed_db.py::test_cookie_signin_skips_an_unusable_copy`.
 - [ ] Empty stores at the login URL or on a hash route allow a cookie sign-in → `tests/test_browser_indexed_db.py::test_cookie_signin_at_login_address_with_empty_database`.
@@ -85,13 +87,13 @@ Decision: the owner waived the hook-work measure for this release on 19 Dec 2026
 Result: Passed
 Evidence: `check --quick --plan-stage Draft --base origin/develop` ran the secret scan, which passed. The starting fixture allowed the localStorage case and failed the IndexedDB assertions. A later pinned-tool probe traced a root script reading IndexedDB too early during native launch. A route installed before native live load blocked that visit and preserved the saved web storage and HttpOnly cookie.
 Execution: One builder and the coordinator's independent source reader. Move sign-in unchanged, then commit the failing fixtures before changing behavior.
-Test changes: The app may empty its own stores. Capture, measure and screenshot success cases replace the refusals on missing rows after opening. The upgrade case now redirects to login and retries after sign-in. Real restore and count failures beside a working cookie replace the simulated sign-in refusal.
+Test changes: The app may empty its own stores. Capture, measure and screenshot success cases replace the refusals on missing rows after opening. The upgrade case now redirects to login and retries after sign-in. The native step comparison and cookie fixtures replace the obsolete store list and copy refusal tests.
 
 ## Risks + recovery
 
 Limits: Sites with the same last two host labels count as related even under a public suffix such as co.uk or a shared host such as github.io. IP addresses and single-label hosts match only themselves. A redirect to a related host can pass even though the browser confines IndexedDB to its original origin.
 
-Limits: Issue #1525 covers a signed-out view at the signed-in address. The address cannot prove the sign-in on a single route or when only the fragment changes. Two such records can still compare. Capturing the login URL itself stays allowed.
+Limits: When an app keeps its sign-in in IndexedDB and the restore fails, capture continues as on develop, with a note. It captures a signed-out page at the same address. Issue #1525 tracks this case. The address cannot prove the sign-in when only the fragment changes. Two such records can still compare. Capturing the login URL itself stays allowed.
 
 Limits: Sign-in observes one test load. A queue that drains later can still have rows in the copy. Verification checks counts before opening the app. It cannot detect a changed value with the same row count.
 
