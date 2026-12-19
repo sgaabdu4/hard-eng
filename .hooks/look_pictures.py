@@ -21,16 +21,24 @@ class Pictures:
     def __init__(self, captures: list[dict[str, object]]) -> None:
         self.captures = captures
         self.by_digest: dict[str, Captures] = {}
+        for record in captures:
+            self.by_digest.setdefault(str(record.get("sha256")), []).append(record)
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
         self._families: dict[str, str] = {}
+        self._index_captures({})
+
+    def _index_captures(self, current: dict[str, str]) -> None:
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
-        for record in captures:
-            name, digest = str(record.get("image")), str(record.get("sha256"))
-            self.by_digest.setdefault(digest, []).append(record)
+        for record in self.captures:
+            file = str(record.get("image"))
+            name = self._families.get(file, file)
+            if file != current.get(name, name):
+                continue
+            digest = str(record.get("sha256"))
             route = record.get("route")
             route = route if isinstance(route, str) else ""
             self._exact.setdefault((name, digest), route)
@@ -154,7 +162,7 @@ class Pictures:
             for item in self.captures
             if not isinstance(route := item.get("route"), str) or not route
         }
-        candidates: dict[str, list[tuple[str, str]]] = {}
+        candidates: dict[str, list[str]] = {}
         for file, digest in current:
             route = self._exact.get((file, digest), "")
             found = earlier.get(digest, set())
@@ -170,14 +178,17 @@ class Pictures:
                 continue
             (family,) = found
             if family not in present and newest[family] == (digest, route):
-                candidates.setdefault(family, []).append((file, digest))
-        for family, matches in candidates.items():
-            if len(matches) == 1:
-                ((file, digest),) = matches
-                self.aliases[file] = family
-                self._families[file] = family
-                self._exact[(family, digest)] = self._exact[(file, digest)]
-                self._named.add(family)
+                candidates.setdefault(family, []).append(file)
+        self.aliases = {
+            matches[0]: family
+            for family, matches in candidates.items()
+            if len(matches) == 1
+        }
+        self._families.update(self.aliases)
+        if self._families:
+            self._index_captures(
+                {self._families[file]: file for file in files if file in self._families}
+            )
 
 
 def _families(read: list[list[dict[str, object]]], seen: set[str]) -> dict[str, str]:

@@ -194,6 +194,7 @@ def result(
     else:
         image = first_read(tmp_path, project, first)
     steps = flow.split()
+    old: str | None = None
     reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
     for number, step in enumerate(steps, 1):
         design(project, KEPT, NEW, f"Cards use {number} borders.")
@@ -207,6 +208,7 @@ def result(
         if number < len(steps):
             install_agent(tmp_path, "claude", 1, reply)
             previous = run_look(project, "codex", [image])
+            assert previous["outcome"] == ("findings" if CRAMPED in reply else "clean")
             assert listed(previous, "images")[0].get("was") == old
     images = [image]
     if not recorded:
