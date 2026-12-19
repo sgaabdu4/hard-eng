@@ -6,6 +6,7 @@ from pathlib import Path
 
 import look
 import look_ends
+import look_pictures
 import pytest
 from conftest import commit, git
 from test_look import judged_rule_names, look_project, next_head
