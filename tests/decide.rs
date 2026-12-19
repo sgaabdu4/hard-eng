@@ -17,7 +17,7 @@ const WORKFLOW: &str = ".github/workflows/ci.yml";
 const REPO: &str = "owner/name";
 const RUN: u64 = 100;
 const ADDITION: &str =
-    "\nexport function negateCents(value: Cents): Cents {\n  return -value as Cents;\n}\n";
+    "\nexport function negateCents(value: Cents): Cents {\n  return -value;\n}\n";
 
 struct Case {
     repo: Repo,

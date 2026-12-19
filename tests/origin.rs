@@ -52,7 +52,7 @@ fn a_run_in_github_actions_writes_the_workflow_run_and_attempt() -> Result<(), B
     let repo = ready("origin-actions")?;
     repo.append(
         "packages/shared/src/money.ts",
-        "\nexport function negateCents(value: Cents): Cents {\n  return -value as Cents;\n}\n",
+        "\nexport function negateCents(value: Cents): Cents {\n  return -value;\n}\n",
     )?;
     let out = repo.run_with_env("check", &GOOD)?;
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -76,7 +76,7 @@ fn a_run_outside_github_actions_writes_the_developer_machine() -> Result<(), Box
     let repo = ready("origin-developer")?;
     repo.append(
         "packages/shared/src/money.ts",
-        "\nexport function negateCents(value: Cents): Cents {\n  return -value as Cents;\n}\n",
+        "\nexport function negateCents(value: Cents): Cents {\n  return -value;\n}\n",
     )?;
     let out = repo.run("check")?;
     assert!(out.status.success(), "{}", text(&out.stderr));
