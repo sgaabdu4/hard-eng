@@ -467,7 +467,14 @@ def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
     assert "browser measure --session <name> --name orders-base" in steps
 
 
-def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None:
+def ordinary_history(tmp_path: Path) -> tuple[Path, str, str]:
+    root = web_change_repo(tmp_path)
+    return root, git(root, "rev-parse", "origin/main"), git(root, "rev-parse", "HEAD")
+
+
+def test_an_unchanged_pair_with_different_openings_gets_recovery_steps(
+    tmp_path: Path,
+) -> None:
     from ui_unchanged import _unchanged_findings_problem
 
     card = {"rule": "nested-card", "at": "Orders", "element_path": "main > div"}
@@ -478,21 +485,28 @@ def test_an_unchanged_pair_with_different_openings_gets_recovery_steps() -> None
         "findings": [card],
     }
     replay = {"url": "http://localhost/orders", "steps": [], "opening": "plain-batch"}
-    before = {**shared, "replay": replay}
+    before = {**shared, "replay": replay, "image": "before-390.png"}
     after = {**shared, "manual_start": "/orders"}
-    problem = _unchanged_findings_problem(before, after, 390)
+    problem = _unchanged_findings_problem(
+        before, after, 390, ordinary_history(tmp_path)
+    )
     assert (
         problem and "recapture both revisions using the same opening method" in problem
     )
 
 
-def test_an_unchanged_pair_without_covers_can_mix_cover_versions() -> None:
+def test_an_unchanged_pair_without_covers_can_mix_cover_versions(
+    tmp_path: Path,
+) -> None:
     from ui_unchanged import _unchanged_findings_problem
 
     finding = {"rule": "nested-card", "at": "Orders"}
     before = {"findings": [finding], "measured": {"view": WHOLE}}
     after = {**before, "measured": {"view": {**WHOLE, "coverRule": 1}}}
-    assert _unchanged_findings_problem(before, after, 390) is None
+    assert (
+        _unchanged_findings_problem(before, after, 390, ordinary_history(tmp_path))
+        is None
+    )
 
 
 def test_delivered_keeps_the_old_findings_that_ready_excused(
@@ -803,7 +817,9 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
             before["replay"] = replay
         if proof == "unchanged-after":
             record["replay"] = replay
-        message = _unchanged_findings_problem(before, record, 390)
+        message = _unchanged_findings_problem(
+            before, record, 390, (root, base, git(root, "rev-parse", "HEAD"))
+        )
     else:
         message = old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
             record

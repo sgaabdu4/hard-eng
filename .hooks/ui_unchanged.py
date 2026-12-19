@@ -75,7 +75,7 @@ def _unchanged_findings_problem(
     before: Mapping[str, object],
     after: Mapping[str, object],
     width: int,
-    commits: tuple[Path, str, str] | None = None,
+    commits: tuple[Path, str, str],
 ) -> str | Problem | None:
     from ui_position import position_replay_recovery
     from ui_proof import _stem
@@ -87,11 +87,7 @@ def _unchanged_findings_problem(
     )
 
     if cover_rule_recovery(before, after):
-        advice = (
-            base_capture_recovery(*commits, _stem(before), after, before=True)
-            if commits
-            else ""
-        )
+        advice = base_capture_recovery(*commits, _stem(before), after, before=True)
         reason = f"the unchanged pair uses different cover rules at {width} px"
         return (
             Problem(f"{width} px", reason, advice)
@@ -100,12 +96,8 @@ def _unchanged_findings_problem(
         )
     new, same_screen = compare_findings(after, before)
     if recovery := position_replay_recovery(after, new, base=before):
-        advice = (
-            base_capture_recovery(
-                *commits, _stem(before), after, positional=True, before=True
-            )
-            if commits
-            else ""
+        advice = base_capture_recovery(
+            *commits, _stem(before), after, positional=True, before=True
         )
         return (
             Problem(
@@ -119,10 +111,8 @@ def _unchanged_findings_problem(
     if not same_screen:
         return f"the unchanged pair must show the same screen at {width} px before it can compare positional findings"
     if new:
-        if commits and (
-            advice := base_capture_recovery(
-                *commits, _stem(before), after, before=True, taken=before.get("commit")
-            )
+        if advice := base_capture_recovery(
+            *commits, _stem(before), after, before=True, taken=before.get("commit")
         ):
             return Problem(
                 f"{width} px",
