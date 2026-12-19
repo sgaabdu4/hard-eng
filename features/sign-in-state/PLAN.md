@@ -80,7 +80,7 @@ N/A — browser CLI behavior with no change to rendered application screens.
 ## Verification
 
 Result: Pending
-Evidence: Focused browser tests and the rest shard are pending.
+Evidence: All 34 sign-in tests passed in the focused run. Both Regression tests loaded and failed by assertion on the pre-fix tree, and the commit-order check passed. Three interleaved fixture captures each took 8.616 s, 8.821 s and 8.862 s without the copy, and 8.524 s, 8.221 s and 8.305 s with it. The focused suite was active while these wall times were sampled. Final verification is pending.
 E2E: Required — run signin, capture and measure against a local fixture that reads IndexedDB when its script starts.
 Real service: N/A — the browser runs against a local synthetic app.
 AI calls: N/A — storage and page setup are deterministic.

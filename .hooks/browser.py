@@ -739,7 +739,7 @@ def refuse_sign_in_page(
     root: Path, args: argparse.Namespace, landed: str, width: int
 ) -> None:
     """With a saved sign-in, landing on its role's sign-in page means the sign-in no longer works; `signin` names the state file after its role, and only the origin and path are compared, since a redirect adds a query."""
-    from browser_signin import login_place
+    from browser_indexed_db import login_place
     from route_privacy import recorded_route
 
     role = Path(args.state).stem
