@@ -481,13 +481,9 @@ def newest_decisions(declined: list[str]) -> list[str]:
 def finding_lines(text: str) -> list[tuple[str, str, bool]]:
     """Each finding line of a review with its file:line and whether it blocks: only a line that says `worth fixing` and not `must fix` does not block."""
     return [
-        (
-            start[1],
-            line,
-            "must fix" in line.lower() or "worth fixing" not in line.lower(),
-        )
+        (hit[1], line, "worth fixing" not in (low := line.lower()) or "must fix" in low)
         for line in text.splitlines()
-        if (start := FINDING_START.match(line))
+        if (hit := FINDING_START.match(line))
     ]
 
 
@@ -499,13 +495,15 @@ def unplaced_must_fix(text: str) -> bool:
 
 
 def _placeless_point(line: str) -> bool:
-    """Whether `line` is no finding line and, after its leading characters that are not letters, starts with `must fix` in any case, not followed by a letter, and then holds a word that is no label word; a line with only digits, punctuation and label words after the marker is a heading or a count."""
-    start = next((index for index, char in enumerate(line) if char.isalpha()), 0)
-    marker, after = line[start : start + 8].lower(), line[start + 8 :]
-    if FINDING_START.match(line) or marker != "must fix" or after[:1].isalpha():
-        return False
-    words = "".join(char if char.isalpha() else " " for char in after).lower().split()
-    return not set(words) <= LABEL_WORDS
+    """Whether `line` is no finding line and holds `must fix`, in any case and with no letter right after it, at its first letter or right after a place: text that ends in `:` and digits, then only closing marks, then one space. The first such marker decides: a word that is no label word must follow it, so a heading or a count is no point."""
+    first = next((index for index, char in enumerate(line) if char.isalpha()), 0)
+    for at in (i for i in range(len(line)) if line[i : i + 8].lower() == "must fix"):
+        head = line[: at - 1].rstrip(")]`*_:") if line[at - 1 : at] == " " else ""
+        placed = head[-1:].isdigit() and head.rstrip("0123456789")[-1:] == ":"
+        words = "".join(c if c.isalpha() else " " for c in line[at + 8 :].lower())
+        if (at == first or placed) and not words[:1].isalpha():
+            return not (FINDING_START.match(line) or set(words.split()) <= LABEL_WORDS)
+    return False
 
 
 def prompt_for(
