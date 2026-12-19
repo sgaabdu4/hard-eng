@@ -85,7 +85,10 @@ def test_a_changed_rubric_or_another_judge_asks_the_controls_again(
 def test_judge_blocker_survives_calibration(
     tmp_path: Path, reply: Agent, reason: str
 ) -> None:
-    client = Client("m", lambda: Ready("1", None), lambda *_: reply, "none")
+    def run_judge(*_: object) -> Agent:
+        return reply
+
+    client = Client("m", lambda: Ready("1", None), run_judge, "none")
 
     def grade(prompt: str, name: str) -> dict[str, object] | None:
         return judge_grade(client, Namespace(), tmp_path, prompt, name)

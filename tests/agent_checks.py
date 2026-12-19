@@ -830,6 +830,16 @@ def judge_grade(
         agent = client.run(empty, folder, options, prompt, "grader")
     found = re.search(r"\{.*\}", agent.message, re.DOTALL)
     usable = agent.completed and found and not agent.actions
+    if not usable:
+        for reason in (*agent.problems, agent.message):
+            if re.search(
+                r"not (?:logged|signed) in|/login|unauthorized|authentication (?:error|failed)|"
+                r"invalid api key|apiKeyHelper.*fail|(?:usage|weekly|session|rate) limit|"
+                r"hit your limit|limit reached|quota exceeded",
+                reason,
+                re.IGNORECASE,
+            ):
+                raise Ungraded(reason)
     try:
         verdict = json.loads(found[0]) if usable else None
     except json.JSONDecodeError:
