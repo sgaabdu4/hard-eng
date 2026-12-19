@@ -14,6 +14,7 @@ from test_challenge_delta_round import (
     clean_review_of_shared,
     counted,
     edit,
+    first_review_of_a,
     on_main,
     rebased_onto,
     reviewed,
@@ -423,3 +424,18 @@ def test_a_base_only_change_with_no_hunk_keeps_the_delta_round(
     prompt = review_now(branch, tmp_path, "VERDICT: clean")
     assert "This is a delta round" in prompt
     assert "No branch line is new since that review" in prompt
+
+
+def test_a_reviewed_file_with_an_uncitable_name_keeps_the_delta_round_after_a_rebase(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "assets").mkdir()
+    (branch / "assets/my logo.png").write_bytes(b"\0\1 logo")
+    first_review_of_a(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    git(branch, "rebase", "-q", "main")
+    output = "src/a.py:3 `must fix` an unchanged branch line\nVERDICT: findings"
+    prompt = review_now(branch, tmp_path, output)
+    assert "This is a delta round" in prompt
+    assert "No branch line is new since that review" in prompt
+    assert counted(branch)[0] == "clean"
