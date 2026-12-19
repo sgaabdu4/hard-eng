@@ -164,7 +164,7 @@ def _copyable(
     root: Path, tree: Path, rel: str, sources: Iterator[str], equal: dict[str, bool]
 ) -> bool:
     """The checkout's output is a part of its source, and its package's build settings and each file in `sources` are the same in both; `equal` keeps each file's answer."""
-    from ship_actions import DIRECTIVE, _same_bytes
+    from ship_actions import _same_bytes
 
     def same(name: str) -> bool:
         if name not in equal:
@@ -176,7 +176,7 @@ def _copyable(
     home = _home(tree, PurePosixPath(rel))
     settings = [(home / name).as_posix() for name in ("pubspec.yaml", "build.yaml")]
     return (
-        any(map(_part_of, DIRECTIVE.finditer(_read(root / rel))))
+        _is_part_file(root / rel)
         and all(map(same, settings))
         and all(map(same, sources))
     )
@@ -194,7 +194,7 @@ def _unnamed(
     links: tuple[set[str], dict[str, set[str]]],
 ) -> bool | None:
     """False when `<stem>.dart` of the tree drives the output, True when no file of the tree or the checkout drives it, None when it is skipped: under a dot folder, or its source came with the fix. A file that only exports the output does not drive it."""
-    if path.name.count(".") < 2:
+    if _dots(path) < 2:
         return None if _dotted(path, home) else True
     known, shown = links
     stem = (path.parent / f"{path.name.partition('.')[0]}.dart").as_posix()
@@ -206,7 +206,17 @@ def _unnamed(
 
 
 def _dotted(path: PurePosixPath, home: PurePosixPath) -> bool:
-    return any(part.startswith(".") for part in path.relative_to(home).parts)
+    return any(part.startswith(".") for part in path.relative_to(home).parent.parts)
+
+
+def _dots(path: PurePosixPath) -> int:
+    return path.name.lstrip(".").count(".")
+
+
+def _is_part_file(path: Path) -> bool:
+    from ship_actions import DIRECTIVE
+
+    return any(map(_part_of, DIRECTIVE.finditer(_read(path))))
 
 
 def _written(
@@ -245,7 +255,11 @@ def _ignored_outputs(
     dict[PurePosixPath, bool], dict[PurePosixPath, list[str]], set[str], set[str]
 ]:
     """Copy each ignored gen-l10n output whose files match, and each one-dot file that a readable build record does not list; return each gen-l10n folder with whether it matches, the outputs that no `part` line names to make in each package, those of them with no `<stem>.dart` in the tree or the checkout, which another tool may have written, and those of them that no readable build record lists, which the tree gets as a copy when no build writes them."""
-    from generated_marks import LocalizationOutput, localization_output
+    from generated_marks import (
+        LocalizationOutput,
+        default_localization_output,
+        localization_output,
+    )
 
     mains: dict[Path, LocalizationOutput] = {}
     l10n: dict[PurePosixPath, bool] = {}
@@ -273,25 +287,34 @@ def _ignored_outputs(
             continue
         home = _home(tree, path)
         unnamed = _unnamed(root, path, home, (known, shown))
-        if unnamed is None:
+        if unnamed is None or default_localization_output(root, rel):
             continue
-        if unnamed and not _undriven(rel, _written(root, home, graphs), copy, sets):
+        if unnamed and not _undriven(
+            root, rel, _written(root, home, graphs), copy, sets
+        ):
             continue
         make.setdefault(home, []).append(rel)
     return l10n, make, loose, inputs
 
 
 def _undriven(
-    rel: str, written: set[str] | None, copy: Copy, sets: tuple[set[str], set[str]]
+    root: Path,
+    rel: str,
+    written: set[str] | None,
+    copy: Copy,
+    sets: tuple[set[str], set[str]],
 ) -> bool:
-    """Copy a one-dot file that no file drives and that a readable build record does not list, and give False; else add it to the outputs that need a full build, and to the inputs when no readable record lists it, and give True."""
+    """Copy a one-dot library that no file drives and that a readable build record does not list, and give False; skip a one-dot part that no readable record lists, and give False; else add the file to the outputs that need a full build, and to the inputs when it is a library that no readable record lists, and give True. A file that starts with `part of` is a part, never an input."""
     loose, inputs = sets
     listed = written is not None and rel in written
-    if written is not None and not listed and PurePosixPath(rel).name.count(".") < 2:
-        copy(rel)
+    library = not listed and not _is_part_file(root / rel)
+    one_dot = _dots(PurePosixPath(rel)) < 2
+    if one_dot and not listed and (written is not None or not library):
+        if library:
+            copy(rel)
         return False
     loose.add(rel)
-    if not listed:
+    if library:
         inputs.add(rel)
     return True
 
