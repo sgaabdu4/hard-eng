@@ -2,6 +2,7 @@ import json
 import subprocess
 import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import TypedDict, cast
 from urllib.parse import urlsplit
 
 COPY_KEY = "hardEngIndexedDB"
+PLACEHOLDER = "/.hard-eng-state-"
 TRANSPORT_BYTES = 1_000_000
 RESTORE_FAILED = "the browser could not restore saved IndexedDB before opening the page"
 REQUEST_JS = """const request = (operation) => new Promise((resolve, reject) => {
@@ -308,18 +310,22 @@ def _state_origins(saved: dict[str, object]) -> set[str]:
 
 
 def _load_behind_routes(
-    step: Callable[..., str], state: str, origin: str, marker: str, problem: str
-) -> list[str]:
+    step: Callable[..., str],
+    state: str,
+    origin: str,
+    marker: str,
+    problem: str,
+    routes: ExitStack,
+) -> None:
     saved = _state_json(state)
     if saved is None:
         raise ValueError(problem)
-    routes: list[str] = []
     for address in sorted(_state_origins(saved) | {origin}):
         if not _valid_origin(address):
             raise ValueError(problem)
         route = address + "/**"
+        routes.callback(safe_step, step, problem, "network", "unroute", route)
         safe_step(step, problem, "network", "route", route, "--body", marker)
-        routes.append(route)
     try:
         response = json.loads(
             safe_step(step, problem, "--json", "state", "load", state)
@@ -328,7 +334,6 @@ def _load_behind_routes(
             raise ValueError(problem)
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ValueError(problem) from None
-    return routes
 
 
 def restore_indexed_db(
@@ -340,11 +345,9 @@ def restore_indexed_db(
 ) -> None:
     marker = uuid.uuid4().hex
     origin = copy.origin
-    route = f"{origin}/.hard-eng-state-{uuid.uuid4().hex}"
+    route = f"{origin}{PLACEHOLDER}{uuid.uuid4().hex}"
     recovery = recovery if recovery is not None else _retry(state)
     problem = f"{RESTORE_FAILED}. {recovery}"
-    routes = _load_behind_routes(step, state, origin, marker, problem)
-    safe_step(step, problem, "open", route)
     script = (
         RESTORE_JS.replace("ORIGIN", json.dumps(origin))
         .replace("MARKER", json.dumps(marker))
@@ -352,7 +355,10 @@ def restore_indexed_db(
     )
     if len(script.encode()) > TRANSPORT_BYTES:
         raise ValueError(problem)
-    result = _reply(step, script, problem)
+    with ExitStack() as routes:
+        _load_behind_routes(step, state, origin, marker, problem, routes)
+        safe_step(step, problem, "open", route)
+        result = _reply(step, script, problem)
     if result == "already-open":
         raise ValueError(
             f"{RESTORE_FAILED}: a start script or the page opened a database first. "
@@ -361,8 +367,6 @@ def restore_indexed_db(
     if result is not True:
         place = f": IndexedDB {_place(result)}" if isinstance(result, list) else ""
         raise ValueError(f"{RESTORE_FAILED}{place}. {recovery}")
-    for pattern in routes:
-        safe_step(step, problem, "network", "unroute", pattern)
 
 
 def start_with_state(
@@ -413,13 +417,13 @@ def prepare_plain_state(
             )
         try:
             restore_indexed_db(step, str(path), copy)
-        except ValueError:
+            saved_state_note(folder, parsed[0]).write_text(str(path))
+        except BaseException:
             try:
                 step("close")
             except ValueError:
                 pass
             raise
-        saved_state_note(folder, parsed[0]).write_text(str(path))
         return remaining
     return arguments
 
@@ -531,4 +535,8 @@ def check_session_image(tool: str, root: Path, session: str) -> None:
         )
     step, _, _ = tool_steps(tool, root, session)
     _, _, landed, _ = settled_after_moves(step)
+    if urlsplit(landed).path.startswith(PLACEHOLDER):
+        raise ValueError(
+            "The session is on the restore page. Please open the real page first."
+        )
     check_restored(step, state, landed)
