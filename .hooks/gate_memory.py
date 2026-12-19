@@ -38,6 +38,17 @@ def measurable(proc: Path = PROC) -> bool:
     return (proc / "self" / "stat").is_file()
 
 
+def may_share_session(proc: Path, pid: int, sessions: frozenset[int]) -> bool:
+    if proc != PROC:
+        return True
+    try:
+        return os.getsid(pid) in sessions
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
 def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
     """Resident bytes of every process, summed for each wanted session id."""
     totals: dict[int, int] = {}
@@ -46,6 +57,8 @@ def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
     except OSError:
         return totals
     for name in entries:
+        if not may_share_session(proc, int(name), sessions):
+            continue
         try:
             text = (proc / name / "stat").read_text(errors="replace")
             fields = text[text.rindex(")") + 2 :].split()
