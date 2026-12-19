@@ -247,10 +247,10 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     real_finder = ui_regress.old_finder
 
     def finder(
-        root: Path, evidence: Path, point: Callable[[], str]
+        root: Path, evidence: Path, point: Callable[[], str], head: str
     ) -> Callable[[Mapping[str, object]], str | None]:
         counts["old_finder"] += 1
-        asked = real_finder(root, evidence, point)
+        asked = real_finder(root, evidence, point, head)
 
         def counted_ask(record: Mapping[str, object]) -> str | None:
             counts["new_findings"] += 1
