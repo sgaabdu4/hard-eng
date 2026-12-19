@@ -36,16 +36,16 @@ Decision: `role_config` already supplies the reasoning model to the tool's quota
 
 ## Acceptance + steps
 
-- [ ] Regression: The isolated run carries the helper and its endpoint together and excludes all other user environment settings → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Regression: Preflight sees the run's sign-in and handles missing or malformed settings → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
+- [x] Regression: The isolated run carries the helper and its endpoint together and excludes all other user environment settings → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in` (fails before the fix in `tests/agent_clients.py`).
+- [x] Regression: Preflight sees the run's sign-in and handles missing or malformed settings → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
 - [x] Regression: A judge login or quota error blocks with its text and a wrong grade still fails calibration → `tests/test_judge_cache.py::test_judge_blocker_survives_calibration` (fails before the fix in `tests/agent_checks.py`).
-- [ ] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
+- [x] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
+- [x] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: The [base CI run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513111) passed on develop 4c1d78ca1. On Linux with Python 3.12.16, isolated Claude status lost the login and adding the helper restored it.
+Evidence: The [base CI run](https://github.com/sgaabdu4/hard-eng/actions/runs/50488513111) passed on develop 4c1d78ca1. On Linux with Python 3.12.16, isolated Claude status lost the login. Restoring only the helper made status report login but the live call failed.
 Execution: One builder commits each failing test before the shared client fix and the judge fix. Then run the focused tests, live case, regression replay, order check, rest shard and quick check.
 
 ## Risks + recovery
@@ -59,9 +59,9 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The first isolated run selected the helper but received HTTP 401. Supplying its endpoint through the process environment proved the missing setting mattered. Verification of the paired settings is pending.
+Evidence: The helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code.
 E2E: N/A — no application journey. Run the command-line case by hand.
-Real service: Required — Claude: one run of `readme-look-carry` with `--judge`. Check the sign-in and the reason the judge blocks.
+Real service: Required — Claude: the manual `readme-look-carry` run with `--judge` completed the agent turn. The Codex judge could not sign in.
 AI calls: N/A — no new model call. The existing case uses the same rubric and cache.
 Retro: The first run lost the helper's endpoint → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in`. Echoed diagnostics → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`.
 
