@@ -1,8 +1,11 @@
 """A review that a session of the host harness runs: `challenge` asks the working session first, another session takes the task from Hard Eng and hands its answer to Hard Eng, and no record is written when the session is the asker or the checkout changed."""
 
 import re
+import shlex
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import Mock
 
 import challenge
@@ -10,9 +13,13 @@ import challenge_host
 import push_text
 import pytest
 import ship_status
-from conftest import commit, git
+from conftest import SOURCE, commit, fake_cli, gate, git, ready_plan
 from gate_config import JsonObject
+from shipping import ShippingPolicy
 from test_challenge import big, record_of
+from test_gate_runner_ci_owned import FILES
+from test_push_check import HISTORY_SCAN, WORKFLOW_GATES, Pushed
+from test_quick_check import TWISTY
 
 MARKS = (
     "CLAUDECODE",
@@ -39,6 +46,96 @@ def token_in(shown: str) -> str:
     found = re.search(r"challenge --task (\w+)`", shown)
     assert found, shown
     return found[1]
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_code_gates_before_review(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    local: bool,
+) -> None:
+    shipping_policy["pre_push_checks"] = "local" if local else "ci"
+    calls = tmp_path / ".git/calls"
+    checks = [
+        gate(
+            "complexity",
+            "if open('src.py').read().count('if ') > 3: raise SystemExit('too many branches')",
+            role="complexity",
+        ),
+        gate(
+            "lint",
+            f"open({str(calls)!r}, 'a').write('x')\nif 'def f(' in open('src.py').read(): raise SystemExit('short name')",
+            role="lint",
+        ),
+        gate("security", "pass", role="security"),
+        gate("suite", "raise SystemExit(1)", role="tests"),
+        gate(
+            "measured",
+            "raise SystemExit(1)",
+            role="dead-code-duplicates",
+            report={"type": "dart-decimate"},
+        ),
+    ]
+    if not local:
+        checks.extend([HISTORY_SCAN, *WORKFLOW_GATES])
+    files = {".agents/models.json": (SOURCE / ".agents/models.json").read_text()}
+    Pushed(runner, tmp_path, shipping_policy, checks, files if local else files | FILES)
+    with (tmp_path / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    plan = tmp_path / "PLAN.md"
+    plan.write_text(ready_plan(plan.read_text()))
+    source = tmp_path / "src.py"
+    source.write_text(TWISTY)
+    head = commit(tmp_path, "too complex")
+    log = fake_cli(tmp_path / ".git/bin", "codex", "VERDICT: clean")
+    for name in ("agy", "claude"):
+        fake_cli(log.parent, name, "VERDICT: clean")
+    monkeypatch.setenv("PATH", str(log.parent), prepend=":")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".git/xdg"))
+    session(monkeypatch, ASKER)
+    command = challenge_host.COMMAND + (" --local" if local else "")
+
+    def run(line: str, expected: int, answer: str = "") -> str:
+        result = subprocess.run(
+            shlex.split(line),
+            cwd=tmp_path,
+            text=True,
+            input=answer,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        assert result.returncode == expected, result.stdout
+        return result.stdout
+
+    refused = run(command, 1)
+    assert "too many branches" in refused and "short name" in refused, refused
+    assert "challenge --task" not in refused and not log.exists()
+    assert not list(challenge.store(tmp_path, head).parent.glob(f"{head}.*"))
+    [rerun] = re.findall(r"^Rerun: (.+)$", refused, re.MULTILINE)
+    source.write_text("value = 1\n")
+    commit(tmp_path, "simplify")
+    passed = run(rerun, 0)
+    assert "PASS security" in passed and "PASS complexity" in passed
+    if not local:
+        assert "PASS secrets-history" in passed
+    assert calls.read_text() == "xx"
+    opened = run(command, 0 if local else 1)
+    if local:
+        assert log.exists()
+    else:
+        token = token_in(opened)
+        session(monkeypatch, CODEX)
+        run(f"{command} --task {token}", 0)
+        session(monkeypatch, ASKER)
+        assert "took the task" in run(command, 1)
+        session(monkeypatch, CODEX)
+        run(f"{command} --answer {token}", 0, "VERDICT: clean")
+        session(monkeypatch, ASKER)
+    assert "clean" in run(command, 0)
+    assert calls.read_text() == "xxx"
 
 
 def asked(
