@@ -334,11 +334,7 @@ pub struct TempFolder(PathBuf);
 
 impl TempFolder {
     pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
-        let path = absolute(&std::env::temp_dir())?.join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            unique()
-        ));
+        let path = git::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), unique()));
         fs::create_dir_all(&path).map_err(io)?;
         Ok(TempFolder(path))
     }
@@ -444,6 +440,9 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
+    }
+    if std::env::var_os("TMPDIR").is_some() {
+        command.env("TMPDIR", git::temp_dir());
     }
     command.envs(TOOL_ENV);
     command

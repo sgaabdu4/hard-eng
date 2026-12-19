@@ -121,8 +121,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
 }
 
 fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>, CheckError> {
-    let folder =
-        std::env::temp_dir().join(format!("hard-eng-head-{}-{}", std::process::id(), unique()));
+    let folder = git::temp_dir().join(format!("hard-eng-head-{}-{}", std::process::id(), unique()));
     let checkout = DetachedCheckout::new(&config.root, &folder, head)?;
     let prefix = git::prefix(&config.root)?;
     let project = checkout.path().join(prefix.trim_end_matches('/'));

@@ -141,6 +141,16 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
     Ok(top)
 }
 
+pub fn temp_dir() -> PathBuf {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            let named = std::env::temp_dir();
+            std::path::absolute(&named).unwrap_or(named)
+        })
+        .clone()
+}
+
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     let program = trusted_git(root)?;
     let top = accepted_top(&program, root)?;
@@ -565,8 +575,7 @@ impl TreeHasher {
             .map_or(0, |elapsed| elapsed.as_nanos());
         TreeHasher {
             root: root.to_owned(),
-            index: std::env::temp_dir()
-                .join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
+            index: temp_dir().join(format!("hard-eng-index-{}-{nanos}", std::process::id())),
         }
     }
 

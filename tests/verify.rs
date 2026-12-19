@@ -1483,3 +1483,34 @@ fn a_settings_file_that_is_not_utf8_is_refused_with_its_name() -> Result<(), Box
     }
     Ok(())
 }
+
+#[test]
+fn a_relative_temp_folder_is_made_absolute_for_git_and_for_every_start()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-relative-temp")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let top = repo
+        .root
+        .parent()
+        .ok_or("the repository has no parent folder")?;
+    fs::create_dir_all(top.join("temp"))?;
+    for command in ["verify", "check"] {
+        let out = ws::program()
+            .args([command, "--base", &repo.base, "--root", "ws", "--records"])
+            .arg("records")
+            .env("TMPDIR", "temp")
+            .current_dir(top)
+            .output()?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{command}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
