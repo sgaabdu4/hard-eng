@@ -22,6 +22,7 @@ from test_look_rename import (
     OLD,
     capture,
     design,
+    equal_pair,
     first_read,
     move,
     new_item,
@@ -39,10 +40,7 @@ def counted(record: dict[str, object]) -> list[str]:
 
 def twins(tmp_path: Path, project: Path, reply: str) -> tuple[Path, Path]:
     """Two pictures with equal bytes on one route, read together."""
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    first, second = make_images(project, 2)
-    second.write_bytes(first.read_bytes())
+    first, second = equal_pair(project)
     first = move(first, project, "a-390.png")
     second = move(second, project, "b-390.png")
     install_agent(tmp_path, "claude", 2, reply)
@@ -144,11 +142,7 @@ def test_an_older_clean_read_does_not_hide_a_newer_fail_under_a_reused_name(
 def test_a_route_that_only_the_new_capture_knows_gives_no_closing_read(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    image = make_images(project, 1)[0]
-    install_agent(tmp_path, "claude", 1, good_answer(1))
-    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    image = first_read(tmp_path, project, recorded=False)
     design(project, KEPT, NEW)
     renamed = move(image, project, "s-390.png")
     install_agent(tmp_path, "claude", 1, new_item())
@@ -160,10 +154,7 @@ def test_a_route_that_only_the_new_capture_knows_gives_no_closing_read(
 def test_equal_bytes_that_the_captures_hold_on_two_routes_give_no_closing_read(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    design(project, KEPT, OLD)
-    first, second = make_images(project, 2)
-    second.write_bytes(first.read_bytes())
+    first, second = equal_pair(project)
     first = move(first, project, "p-390.png", "/p")
     second = move(second, project, "q-390.png", "/q")
     install_agent(tmp_path, "claude", 1, good_answer(1))
