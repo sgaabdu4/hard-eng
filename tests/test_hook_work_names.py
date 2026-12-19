@@ -118,6 +118,47 @@ def test_generated_report_folders_leave_only_the_extra_tracked_open(
     ]
 
 
+def test_temporary_dart_parser_files_leave_only_the_extra_open(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = """import tempfile
+    with tempfile.TemporaryDirectory(prefix='hard-eng-dart-parser-') as folder:
+        for name in ('pubspec.yaml', 'pubspec.lock', 'classify.dart'):
+            (Path(folder) / name).write_text('parser')"""
+    source, base, head = hooks_repository(
+        tmp_path, body + "\n    open('marker.txt').close()", base_body=body
+    )
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    assert [line for line in lines if line.startswith("    ")] == [
+        "    'marker.txt': base 0, head 1, control 0"
+    ]
+
+
+def test_tracked_plan_folders_keep_separate_open_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = case_repository(tmp_path)
+    for word in ("workflow", "coverage"):
+        plan = case / "features" / f"hard-eng-ci-{word}" / "PLAN.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(word)
+    commit(case, "add two tracked plans")
+    body = """for word in ('workflow', 'coverage'):
+        plan = Path('features') / f'hard-eng-ci-{word}' / 'PLAN.md'
+        plan.read_text()
+        plan.absolute().read_text()"""
+    source, base, head = hooks_repository(tmp_path, body)
+    lines = run_command(capsys, source, case, base, head, "--entry", "session")
+    assert [line for line in lines if line.startswith("    ")] == [
+        "    'features/hard-eng-ci-coverage/PLAN.md': base 0, head 1, control 0",
+        "    'features/hard-eng-ci-workflow/PLAN.md': base 0, head 1, control 0",
+        "    clone '/features/hard-eng-ci-coverage/PLAN.md': base 0, head 1, control 0",
+        "    clone '/features/hard-eng-ci-workflow/PLAN.md': base 0, head 1, control 0",
+    ]
+
+
 def test_groups_temporary_bytecode_settings_and_directory_probes() -> None:
     records: hook_work.OpenCounts = Counter(
         {
