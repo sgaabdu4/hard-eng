@@ -152,6 +152,45 @@ def test_a_measured_item_whose_base_facts_differ_still_counts(
     assert not_counted(record) == []
 
 
+@pytest.mark.parametrize("reviewed", [True, False], ids=["rerun", "first-read"])
+@pytest.mark.parametrize(
+    ("name", "same_bytes", "first_outcome"),
+    [
+        ("before-0.png", True, "clean"),
+        ("second-0.png", True, "findings"),
+        ("before-0.png", False, "findings"),
+    ],
+    ids=["replace", "tie", "changed-bytes"],
+)
+def test_recapturing_missing_base_facts_before_or_after_the_first_look(
+    tmp_path: Path,
+    project: Path,
+    reviewed: bool,
+    name: str,
+    same_bytes: bool,
+    first_outcome: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    images = pictures(project, values(radii=[{"at": "Button", "px": 6}]), LEFT)
+    install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED))
+    if reviewed:
+        assert run_look(project, "claude", images)["outcome"] == "findings"
+        assert f"  {NOT_CENTRED}" in capsys.readouterr().out.splitlines()
+    git(project, "switch", "--detach", "origin/main")
+    assert not git(project, "status", "--porcelain")
+    before = images[0].with_name(name)
+    before.write_bytes(images[0].read_bytes() if same_bytes else PNG + b"different")
+    ui_measure.write_record(project, before, 390, [], "/leads", measured=LEFT)
+    git(project, "switch", "-")
+    record = run_look(project, "claude", images)
+    if reviewed:
+        assert "this head already has a findings verdict" in capsys.readouterr().out
+        assert record["outcome"] == "findings"
+    else:
+        assert record["outcome"] == first_outcome
+        assert bool(not_counted(record)) == (first_outcome == "clean")
+
+
 def ends_for(
     project: Path,
     base: dict[str, object] | None,
