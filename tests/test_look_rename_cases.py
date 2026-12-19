@@ -1,20 +1,23 @@
+import json
 from pathlib import Path
 from typing import cast
 
 import pytest
 from conftest import git
+from look import record_path
 from look_answer import fail_parts
 from test_look import (
     PNG,
     good_answer,
     install_agent,
+    listed,
     look_project,
     make_images,
     prompt_text,
     run_look,
 )
 from test_look_dispute import full_answer
-from test_look_findings_cover import answer, sent_files
+from test_look_findings_cover import answer, sent_files, sha
 from test_look_full_read import head_of, write_policy
 from test_look_rename import (
     KEPT,
@@ -26,6 +29,7 @@ from test_look_rename import (
     first_read,
     move,
     new_item,
+    rechecks,
 )
 
 project = pytest.fixture(look_project)
@@ -36,6 +40,119 @@ CARD = "the card is cramped"
 def counted(record: dict[str, object]) -> list[str]:
     """The Fail lines of the record."""
     return [line for line in cast(list[str], record["rules"]) if ": Fail" in line]
+
+
+def renamed_read(tmp_path: Path, project: Path, *, extra: bool = False) -> Path:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    design(project, KEPT, OLD)
+    images = make_images(project, 2 if extra else 1)
+    original = [move(images[0], project, "r.png")]
+    if extra:
+        original.append(move(images[1], project, "q.png"))
+    install_agent(tmp_path, "claude", len(images), good_answer(len(images)))
+    assert run_look(project, "codex", original)["outcome"] == "clean"
+    design(project, KEPT, OLD, "Cards use borders.")
+    image = move(original[0], project, "s.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == "clean"
+    record.update(
+        outcome="findings",
+        rules=[f"Alignment: Fail — image-1.png: {CARD} Fix: change it."],
+    )
+    record_path(project, head_of(project), [sha(image)]).write_text(json.dumps(record))
+    design(project, KEPT, NEW)
+    return image
+
+
+def test_a_clean_answer_must_recheck_the_changed_file_after_a_rename(
+    tmp_path: Path, project: Path
+) -> None:
+    image = renamed_read(tmp_path, project)
+    image.write_bytes(PNG + b"changed")
+    capture(image, project)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "codex", [image])
+    assert record["outcome"] == "not done: the reviewer skipped Recheck R1"
+
+
+@pytest.mark.parametrize(
+    ("files", "recheck", "reported", "counts"),
+    [
+        (["s:Y"], 1, "image-1.png: the Email label is off", False),
+        (["s:X", "u:X"], 1, "image-1.png: the Email label is off", False),
+        (["s:Y", "t:X"], 1, "image-2.png: the Email label is off", True),
+        (["r:Z", "s:X"], 2, f"image-1.png: {CARD}", False),
+        (["s:W"], 1, f"image-1.png: {CARD}", True),
+    ],
+    ids=[
+        "changed",
+        "copy",
+        "copy of old bytes",
+        "old name returns",
+        "name beats bytes",
+    ],
+)
+def test_after_a_rename_the_real_name_keeps_its_recheck(
+    tmp_path: Path,
+    project: Path,
+    files: list[str],
+    recheck: int,
+    reported: str,
+    counts: bool,
+) -> None:
+    image = renamed_read(tmp_path, project, extra=files == ["s:W"])
+    data = {"X": image.read_bytes(), "Y": PNG + b"changed", "Z": PNG + b"other"}
+    if files == ["s:W"]:
+        data["W"] = image.with_name("q.png").read_bytes()
+    images = []
+    for spec in files:
+        name, digest = spec.split(":")
+        current = image.with_name(f"{name}.png")
+        current.write_bytes(data[digest])
+        capture(current, project)
+        images.append(current)
+    frame = f"image-{recheck}.png"
+    reply = answer(
+        len(files),
+        reported,
+        f"Recheck R1: still shown. {reported}"
+        if files == ["s:W"]
+        else f"Recheck R1: gone. {frame}: the card has room",
+    )
+    log = install_agent(tmp_path, "claude", len(files), reply)
+    record = run_look(project, "codex", images)
+    assert rechecks(log) == [
+        f"R1: Alignment: Fail — {frame}: {CARD} Fix: change it. (frames: {frame})"
+    ]
+    assert record["outcome"] == ("findings" if counts else "clean")
+    assert counted(record) == (
+        [f"Alignment: Fail — {reported} Fix: change it."] if counts else []
+    )
+    assert all("was" not in item for item in listed(record, "images"))
+
+
+@pytest.mark.parametrize("name", ["s.png", "r.png"])
+def test_changed_family_bytes_or_an_old_name_read_again_prevent_a_later_alias(
+    tmp_path: Path, project: Path, name: str
+) -> None:
+    image = renamed_read(tmp_path, project)
+    later = image.with_name("t.png")
+    later.write_bytes(image.read_bytes())
+    current = image.with_name(name)
+    current.write_bytes(PNG + b"changed")
+    capture(current, project)
+    reply = answer(1, recheck="Recheck R1: gone. image-1.png: the card has room")
+    install_agent(tmp_path, "claude", 1, reply if name == "s.png" else good_answer(1))
+    assert run_look(project, "codex", [current])["outcome"] == "clean"
+    design(project, KEPT, NEW, "Cards use borders.")
+    capture(later, project)
+    log = install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [later])
+    assert record["outcome"] == "findings"
+    assert "the Email label" in "\n".join(counted(record))
+    assert rechecks(log) == []
+    assert "was" not in listed(record, "images")[0]
 
 
 def twins(tmp_path: Path, project: Path, reply: str) -> tuple[Path, Path]:

@@ -6,8 +6,6 @@ from pathlib import Path
 
 import look
 import look_ends
-import look_pictures
-import look_records
 import pytest
 from conftest import commit, git
 from test_look import judged_rule_names, look_project, next_head
@@ -63,14 +61,8 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     next_head(project)
     head = git(project, "rev-parse", "HEAD").strip()
     pairs = [("image-1.png", file, digest)]
-    known = look_pictures.Pictures.read(project)
-    found, _ = look_records.earlier_findings(
-        project, head, pairs, judged_rule_names(), {}, known
-    )
-    records = [record for _, record in look_records.branch_records(project, head)]
-    read, _ = look_ends.read_entries(project, head, "", records)
-    ends = look_ends.ends_of(
-        project, pairs, found, known, "", {known.entry(item) for item in read}
+    found, _, ends = look_ends.earlier_ends(
+        project, head, "", pairs, judged_rule_names(), {}, "", []
     )
     return bool(found), "image-1.png" in ends.closing
 
@@ -100,6 +92,28 @@ def test_another_route_under_the_same_default_name_gets_no_finding(
     stored(ignored, [entry("capture-390.png", "d1", "capture-390.png /leads")], True, 1)
     captured(ignored, "capture-390.png", "d2", "/deals")
     assert next_read(ignored, "capture-390.png", "d2") == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("s.png", (True, True)), ("r.png", (False, True)), ("t.png", (False, False))],
+)
+def test_develop_records_keep_equal_pictures_under_separate_names(
+    ignored: Path, name: str, expected: tuple[bool, bool]
+) -> None:
+    stored(ignored, [entry("r.png", "same", "r.png /p")], False, 2)
+    stored(ignored, [entry("s.png", "same", "s.png /p")], True, 1)
+    captured(ignored, name, "same", "/p")
+    assert next_read(ignored, name, "same") == expected
+
+
+def test_an_old_name_read_in_the_linking_run_breaks_the_link(ignored: Path) -> None:
+    stored(ignored, [entry("r.png", "same", "r.png /p")], False, 2)
+    renamed = {**entry("s.png", "same", "s.png /p"), "was": "r.png"}
+    other = entry("r.png", "other", "r.png /p", "image-2.png")
+    stored(ignored, [renamed, other], True, 1)
+    captured(ignored, "t.png", "same", "/p")
+    assert next_read(ignored, "t.png", "same") == (False, False)
 
 
 def test_a_released_writer_route_gives_way_to_the_capture_of_its_name_and_bytes(
