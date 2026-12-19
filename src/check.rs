@@ -163,12 +163,12 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
             "hard-eng check: pass ({ran} jobs, {} changed files, {} packages). Records: {}",
             context.changes.len(),
             context.pick.packages().len(),
-            context.dir.display()
+            crate::git::shown(&context.dir)
         )];
     } else {
         lines.push(format!(
             "Next step: fix the findings above, then run hard-eng check again. Evidence is in {}.",
-            context.dir.display()
+            crate::git::shown(&context.dir)
         ));
     }
     Ok(Summary { passed, lines })
@@ -546,7 +546,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             fs::write(&evidence, &run.stdout).map_err(io)?;
             return Ok(Job {
                 name: NAME,
-                outcome: Outcome::Invalid(format!("{}: {why}", generated.display())),
+                outcome: Outcome::Invalid(format!("{}: {why}", crate::git::shown(generated))),
                 skipped: false,
                 inputs: identity(&context.root, NAME, &[version], &identity_files),
                 evidence,

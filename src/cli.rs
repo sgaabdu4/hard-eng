@@ -62,7 +62,11 @@ fn tools_install() -> Result<(), tools::ToolsError> {
         } else {
             "already installed"
         };
-        println!("{name} {} {state}: {}", done.version, done.path.display());
+        println!(
+            "{name} {} {state}: {}",
+            done.version,
+            crate::git::shown(&done.path)
+        );
     }
     Ok(())
 }
@@ -71,7 +75,7 @@ fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
     let lock = tools::embedded_lock()?;
     let data = tools::data_dir_from_env()?;
     let path = tools::binary_path(&lock, name, current_platform()?, &data)?;
-    println!("{}", path.display());
+    println!("{}", crate::git::shown(&path));
     Ok(())
 }
 

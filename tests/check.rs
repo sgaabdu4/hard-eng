@@ -588,7 +588,7 @@ fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
     let size = usize::try_from(fs::metadata(&installed)?.len())?;
     let mut fake = format!(
         "#!/bin/sh\ntouch {}\nprintf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n#",
-        marker.display()
+        hard_eng::git::shown(&marker)
     );
     assert!(fake.len() < size);
     fake.push_str(&"x".repeat(size - fake.len()));
@@ -971,7 +971,10 @@ fn plant_fake_compilers(repo: &Repo, marker: &Path) -> Result<(), Box<dyn Error>
         marker = hard_eng::git::path_text(marker)?,
         real = hard_eng::git::path_text(&real)?
     );
-    let shell = format!("#!/bin/sh\ntouch {}\nexit 0\n", marker.display());
+    let shell = format!(
+        "#!/bin/sh\ntouch {}\nexit 0\n",
+        hard_eng::git::shown(marker)
+    );
     let modules = repo.root.join("node_modules");
     let package = modules.join("typescript");
     if fs::symlink_metadata(&package).is_ok() {

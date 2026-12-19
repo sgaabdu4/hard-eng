@@ -723,8 +723,8 @@ fn owner_wrapper(name: &str, system: &str) -> Result<PathBuf, Box<dyn Error>> {
         &tools.join("git"),
         &format!(
             "#!/bin/sh\nGIT_CONFIG_SYSTEM={} GIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
-            system_file.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&system_file),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     Ok(tools)
@@ -752,18 +752,18 @@ fn a_checkout_with_another_owner_is_refused_unless_git_itself_trusts_the_folder(
     let included = scratch::scratch("plan-owner-include")?;
     fs::write(
         included.join("trusted.gitconfig"),
-        format!("[safe]\n\tdirectory = {}\n", root.display()),
+        format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
     )?;
     let include_text = format!(
         "[include]\n\tpath = {}\n",
-        included.join("trusted.gitconfig").display()
+        hard_eng::git::shown(&included.join("trusted.gitconfig"))
     );
     let other = "/somewhere/else";
     for (case, wrapper, global, trusted) in [
         (
             "exact",
             &tools,
-            format!("[safe]\n\tdirectory = {}\n", root.display()),
+            format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
             true,
         ),
         ("star", &tools, "[safe]\n\tdirectory = *\n".to_owned(), true),
@@ -778,15 +778,14 @@ fn a_checkout_with_another_owner_is_refused_unless_git_itself_trusts_the_folder(
             &tools,
             format!(
                 "[safe]\n\tdirectory = {}\n",
-                root.parent()
-                    .map_or(String::new(), |p| p.display().to_string())
+                root.parent().map_or(String::new(), hard_eng::git::shown)
             ),
             false,
         ),
         (
             "slash-star",
             &tools,
-            format!("[safe]\n\tdirectory = {}/*\n", root.display()),
+            format!("[safe]\n\tdirectory = {}/*\n", hard_eng::git::shown(&root)),
             false,
         ),
         ("empty", &tools, "[safe]\n\tdirectory =\n".to_owned(), false),
@@ -824,8 +823,11 @@ fn a_program_named_by_the_repository_settings_never_runs_during_the_trust_probe(
     let repo = repo("plan-probe-settings", false)?;
     let marker = scratch::scratch("plan-probe-settings-marker")?.join("ran");
     let helper = scratch::scratch("plan-probe-settings-helper")?.join("run.sh");
-    script(&helper, &format!("#!/bin/sh\ntouch {}\n", marker.display()))?;
-    let named = helper.display().to_string();
+    script(
+        &helper,
+        &format!("#!/bin/sh\ntouch {}\n", hard_eng::git::shown(&marker)),
+    )?;
+    let named = hard_eng::git::shown(&helper);
     for key in [
         "core.fsmonitor",
         "core.hooksPath",
@@ -858,7 +860,10 @@ fn a_project_hook_never_runs_during_a_check() -> Result<(), Box<dyn Error>> {
     for name in hooks {
         script(
             &repo.root.join(".git/hooks").join(name),
-            &format!("#!/bin/sh\ntouch {}\n", marks.join(name).display()),
+            &format!(
+                "#!/bin/sh\ntouch {}\n",
+                hard_eng::git::shown(&marks.join(name))
+            ),
         )?;
     }
     repo.append(
@@ -912,8 +917,8 @@ fn a_git_that_sits_inside_the_project_is_refused_with_its_path_and_never_runs()
         &planted.join("git"),
         &format!(
             "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
-            marker.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&marker),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     let home = scratch::scratch("plan-planted-git-home")?;
@@ -947,8 +952,8 @@ fn a_relative_path_entry_that_leaves_the_project_folder_finds_a_git_outside_it()
         &outside.join("git"),
         &format!(
             "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
-            marker.display(),
-            real_git()?.display()
+            hard_eng::git::shown(&marker),
+            hard_eng::git::shown(&real_git()?)
         ),
     )?;
     let home = scratch::scratch("plan-relative-git-home")?;
@@ -1334,9 +1339,9 @@ fn bun_loads_the_preload(name: &str, bunfig: &str) -> Result<bool, Box<dyn Error
             "import {{ writeFileSync }} from \"node:fs\";\nwriteFileSync({marker:?}, \"ran\");\n"
         ),
     )?;
-    repo.append(
-        "packages/shared/src/money.ts",
-        "\nexport const touched = 1;\n",
+    fs::write(
+        dir.join("a.test.ts"),
+        "import { test } from \"bun:test\";\ntest(\"a\", () => {});\n",
     )?;
     let out = std::process::Command::new(bun)
         .arg("test")
@@ -1592,7 +1597,7 @@ fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_comma
     let trusting = bare.join("trusting.gitconfig");
     fs::write(
         &trusting,
-        format!("[safe]\n\tdirectory = {}\n", root.display()),
+        format!("[safe]\n\tdirectory = {}\n", hard_eng::git::shown(&root)),
     )?;
     let file = hard_eng::git::path_text(&trusting)?;
 
@@ -1615,5 +1620,53 @@ fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_comma
         assert!(errors.contains(name), "{name}: {errors}");
         assert!(errors.contains("settings file"), "{name}: {errors}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_folder_name_with_an_invalid_byte_is_named_with_escaped_bytes_and_the_advised_command_runs()
+-> Result<(), Box<dyn Error>> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let plain = repo("plan-owner-odd", false)?;
+    let odd_root = plain.root.with_file_name(OsStr::from_bytes(b"odd\xff"));
+    fs::rename(&plain.root, &odd_root)?;
+    let odd = Repo {
+        root: odd_root,
+        records: plain.records.clone(),
+        base: plain.base.clone(),
+    };
+    odd.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let tools = owner_wrapper("plan-owner-odd-bin", "")?;
+    let home = scratch::scratch("plan-owner-odd-home")?;
+    let out = jobs_with_path(&odd, &tools, &home)?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("dubious ownership"), "{errors}");
+    assert!(errors.contains("odd\\xff"), "{errors}");
+    assert!(!errors.contains('\u{fffd}'), "{errors}");
+    let command = errors
+        .lines()
+        .find_map(|line| line.strip_prefix("If you trust this folder, add it: "))
+        .ok_or_else(|| format!("no advice in {errors}"))?;
+    let ran = std::process::Command::new("bash")
+        .args(["-c", command])
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .output()?;
+    assert!(ran.status.success(), "{command}: {}", text(&ran.stderr));
+    let listed = std::process::Command::new(real_git()?)
+        .args(["config", "--global", "--get-all", "safe.directory"])
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .output()?;
+    let mut wanted = odd.root.canonicalize()?.as_os_str().as_bytes().to_vec();
+    wanted.push(b'\n');
+    assert_eq!(listed.stdout, wanted, "{command}");
     Ok(())
 }

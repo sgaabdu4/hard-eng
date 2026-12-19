@@ -350,7 +350,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<(), CheckError> {
         inputs: job.inputs.clone(),
         result,
         evidence: Evidence::ToolReport {
-            path: job.evidence.display().to_string(),
+            path: crate::git::shown(&job.evidence),
         },
     };
     let text = record
@@ -385,7 +385,7 @@ pub fn describe(job: &Job) -> Vec<String> {
                     "{}: {} more findings with no place, see {}",
                     job.name,
                     count - locations.len(),
-                    job.evidence.display()
+                    crate::git::shown(&job.evidence)
                 ));
             }
             lines

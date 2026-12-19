@@ -92,7 +92,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     if !loaded.root.join("node_modules").is_dir() {
         return Err(CheckError(format!(
             "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
-            loaded.root.display()
+            crate::git::shown(&loaded.root)
         )));
     }
     let hasher = TreeHasher::new(&loaded.root);
@@ -148,13 +148,13 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
                 finished.len(),
                 tests.len(),
                 loaded.pick.packages().len(),
-                dir.display()
+                crate::git::shown(&dir)
             )],
         });
     }
     lines.push(format!(
         "Next step: fix the findings above, then run hard-eng verify again. Evidence is in {}.",
-        dir.display()
+        crate::git::shown(&dir)
     ));
     Ok(Summary {
         passed: false,
@@ -170,7 +170,7 @@ fn remove_stale(result: std::io::Result<()>) -> Result<(), CheckError> {
 }
 
 fn flag(name: &str, path: &Path) -> String {
-    format!("{name}{}", path.display())
+    format!("{name}{}", crate::git::shown(path))
 }
 
 fn run_tests(

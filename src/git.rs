@@ -57,7 +57,7 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     if found.starts_with(&folder) || resolved.starts_with(&folder) {
         return Err(GitError(format!(
             "the git found on PATH is {}, which is inside the project folder, so project files could choose what git runs. Next step: put a git outside the project first on PATH, and run hard-eng directly, not through a package script.",
-            found.display()
+            shown(&found)
         )));
     }
     Ok(found)
@@ -124,7 +124,7 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
         let advice = if reason.contains("dubious ownership") {
             format!(
                 "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
-                canonical.display()
+                shell_word(&canonical)
             )
         } else {
             String::new()
@@ -162,9 +162,9 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             "core.fsmonitor=false",
         ])
         .args(["-c", "core.hooksPath=/dev/null"]);
-    command
-        .arg("-c")
-        .arg(format!("safe.directory={}", top.display()));
+    let mut setting = std::ffi::OsString::from("safe.directory=");
+    setting.push(&top);
+    command.arg("-c").arg(setting);
     command.args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
@@ -200,6 +200,23 @@ pub fn strict_text<'a>(bytes: &'a [u8], what: &str) -> Result<&'a str, GitError>
             bytes.escape_ascii()
         ))
     })
+}
+
+pub fn shown(path: &Path) -> String {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    std::str::from_utf8(bytes).map_or_else(|_| bytes.escape_ascii().to_string(), str::to_owned)
+}
+
+pub fn shell_word(path: &Path) -> String {
+    let text = shown(path);
+    let plain = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'));
+    if plain && !text.is_empty() {
+        text
+    } else {
+        format!("$'{}'", path.as_os_str().as_encoded_bytes().escape_ascii())
+    }
 }
 
 pub fn path_text(path: &Path) -> Result<&str, GitError> {
