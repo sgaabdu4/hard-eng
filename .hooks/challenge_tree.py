@@ -267,15 +267,15 @@ def new_lines(
     after = _changed_lines(root, cover or "", revision)
     if before is None or after is None:
         return None
-    places = []
+    places: list[str] = []
     for name, change in after.items():
-        moved = since.get(name, NO_CHANGE)
-        fresh = set(_places(moved))
+        since_review = since.get(name, NO_CHANGE)
+        fresh = set(_places(since_review))
         reviewed = set(_places(before.get(name, NO_CHANGE)))
         places += (
             f"{name}:{number}"
             for number in _places(change)
-            if number in fresh or _reviewed_line(number, moved) not in reviewed
+            if number in fresh or _reviewed_line(number, since_review) not in reviewed
         )
     return places
 
