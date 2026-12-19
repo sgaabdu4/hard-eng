@@ -221,3 +221,36 @@ def test_a_pull_request_whose_base_captures_pass_makes_no_new_git_call(
     base_capture_work(tmp_path / "warm", monkeypatch)
     _, starts = base_capture_work(tmp_path / "measured", monkeypatch, cached)
     assert starts == 0
+
+
+@pytest.mark.parametrize("before_plan", [False, True])
+def test_three_widths_share_the_ancestry_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before_plan: bool
+) -> None:
+    from project_files import keeping
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_regress import WHOLE
+    from test_ui_regress_app_commit import OLD, every, old_finder_of
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    if before_plan:
+        take(root, "after-base", OLD, every(WHOLE))
+    plan = save(root, {"features/x/PLAN.md": "# Plan\n"})
+    if before_plan:
+        base = plan
+    else:
+        take(root, "after-base", OLD, every(WHOLE))
+    head = save(root, SCREEN)
+    take(root, "after", OLD, every(WHOLE))
+
+    def judge() -> None:
+        lines = old_finder_of(root, base, head)
+        if before_plan:
+            assert lines == [None, None, None]
+        else:
+            assert all("check out the base" in (line or "") for line in lines)
+
+    with keeping("records", "run", "references"):
+        _, starts = measured(judge, monkeypatch)
+    assert starts <= (3 if before_plan else 1)
