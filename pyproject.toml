@@ -12,7 +12,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7",
     "pytest-xdist>=3.8.0",
-    "types-pyyaml>=6.0.12.20261215",
+    "types-pyyaml>=6.0.12.20261216",
 ]
 
 [tool.uv]
