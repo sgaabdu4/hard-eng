@@ -1,6 +1,6 @@
 # E2E recording: a failed local-stack E2E job on the build server keeps its recording
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — CI job text, a check and a skill line; no user-facing screen j
 ## Sources + coverage
 
 Sources: GitHub issue #1536 (body, no comments), read in full; the coordinator brief of 19 Dec 2026 for this build, read in full; https://playwright.dev/docs/test-cli (the `--trace` and `--output` rows), read in full; https://playwright.dev/docs/api/class-testoptions#test-options-trace (the trace modes), read in full; https://github.com/actions/upload-artifact/blob/main/action.yml (the inputs), read in full; https://docs.gitlab.com/ci/yaml/#artifactswhen (`artifacts:when` and `artifacts:paths`), read in full; https://docs.gitlab.com/ci/variables/ (project variables, scope and leaks), read in full; https://mise.jdx.dev/dev-tools/github-tokens.html (which token names mise reads), read in full; https://bun.com/docs/cli/run (flags after the script name), read in full; the Flutter tool source `packages/flutter_tools/lib/src/commands/test.dart` and `drive.dart` on the `stable` branch (the `file-reporter` and `screenshot` options), read in full for those options.
-Reviewer: N/A — the coordinator starts the second reader on this plan's first commit and forwards its list; each point becomes a row, a step or a stated limit here.
+Reviewer: Pending — the coordinator starts the second reader on this plan and forwards its list; each point becomes a row, a step or a stated limit here.
 Deliverables: None
 
 - #1536 suggestion 1, the settings keep a trace on failure: In scope — The generated Playwright command keeps a trace of a failed first run with no retry
@@ -24,8 +24,8 @@ Deliverables: None
 - Brief point 5, installed projects: In scope — The printed step of each finding works
 - Brief, no hook gets slower: In scope — No CI file changed means no new work in the hooks
 - #1536 suggestion 2 and 3, the rule for a failure that does not repeat locally, and what stays blocking: In scope — The e2e skill holds the rule line for a failure seen only on the build server
-- Brief, no retry allowance, rerun command, ledger, download tool, Node run or skip setting: Proposal — none is built; the rule line allows no retry setting and the check has no switch-off; yes — coordinator, brief of 19 Dec 2026 ("What this must not do")
-- Hand-written hosted jobs that read real secrets, other tools (Cypress, Detox, Maestro, XCUITest) and other hosts: Proposal — not in this step, named under Limits; yes — coordinator, brief of 19 Dec 2026 ("No change for hand-written hosted jobs that read real secrets, and no reader for other tools or hosts, in this step")
+- Brief, no retry allowance, rerun command, ledger, download tool, Node run or skip setting: In scope — The e2e skill holds the rule line for a failure seen only on the build server
+- Hand-written hosted jobs that read real secrets, other tools (Cypress, Detox, Maestro, XCUITest) and other hosts: Later — coordinator — Authority: "No change for hand-written hosted jobs that read real secrets, and no reader for other tools or hosts, in this step. Name each as a Limits line." (coordinator brief of 19 Dec 2026); each is a Limits line under Risks + recovery
 
 ## Repository context
 
@@ -35,8 +35,8 @@ Single source: the upload action pin → `shards.UPLOAD` (searched `.hooks` for 
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the second reader of the sources and this plan, which the coordinator starts.
+Handoff: Clarification
 Authority: Coordinator brief of 19 Dec 2026 for issue #1536 ("The outcome" points 1 to 5, "What this must not do", "Stop rule"). "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 Decision: point 3 facts. `variable_reads` counts seven names in the generated GitLab job (`BUN_INSTALL_CACHE_DIR`, `GH_TOKEN`, `GITHUB_TOKEN`, `MISE_CACHE_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`, `UV_CACHE_DIR`), all from `gitlab_ci.SETUP_LINES`, in both `script` and `after_script`. The five cache folders count because `export X="${X:-default}"` reads `X` before it sets it. The two token names count because `export GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"` reads them; on GitLab that is a real token that the owner stores (`TOKEN_HINT`), not the short-lived `github.token` that the GitHub reader exempts. So no name is added to a list of known names: that would weaken the rule. An eighth name, `tools`, counted once the job kept artifacts: `read -r -a tools` sets it, and `variable_reads` did not know `read`; the reader now counts a `read` target as set by the script, and the variable read into it still counts.
 Decision: the change for GitLab is in the generator, not in the rule. The stack job's setup lines set the five cache folders to fixed folders under `.git/hard-eng/tools` (no runner override for this job), and leave out the token line. mise reads `GITHUB_TOKEN` from the job's environment by itself (mise github-tokens page: "`MISE_GITHUB_TOKEN`, then `GITHUB_API_TOKEN`, then `GITHUB_TOKEN`"; "mise does not read `GH_TOKEN` itself"), so `mise install` keeps the stored token. After the install and before the E2E run, the job runs `unset GITHUB_TOKEN GITHUB_API_TOKEN MISE_GITHUB_TOKEN GH_TOKEN`, so the E2E run and its output never hold the GitHub token. Cost: the stack job no longer maps `GH_TOKEN` to `GITHUB_TOKEN` for mise, and a runner that sets its own cache folders is not used by this job.
@@ -48,7 +48,7 @@ Decision: hook cost. The new reader runs only when `whole_kinds` gets no changed
 
 ## Acceptance + steps
 
-Each change follows a failing test committed first. Commit order: this plan; red check tests; check fix; red generator tests; generator fix (GitHub and GitLab, the trace and report flags); red printed-step and hook-cost tests; their fix; the skill line. The generator tests run the check, so the check comes first.
+Each change follows a failing test committed first. Commit order: this plan; red check tests; a refactor that moves the GitLab job read out of `_gitlab_upload_hits`; red generator tests; red reader test; reader fix; check and generator fix; red printed-step and hook-cost tests; their fix; the skill line.
 
 - [ ] The generated Playwright command keeps a trace of a failed first run with no retry, and a chained script gets no flag → `tests/test_e2e_recording.py::test_the_generated_playwright_command_keeps_a_trace_of_a_failed_first_run` + a real Playwright run in a scratch project: the generated line on one failing test leaves a `trace.zip` under `test-results` (result in Verification).
 - [ ] The generated Flutter commands write their report or screenshots into the uploaded folder → `tests/test_local_stack_setup.py::test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file` (`flutter test` with `--file-reporter=json:test-results/e2e.json`) and `tests/test_local_stack_setup.py::test_nested_and_flutter_drive_suites_get_their_own_lines` (`flutter drive` with `--screenshot=test-results`).
@@ -60,7 +60,7 @@ Each change follows a failing test committed first. Commit order: this plan; red
 - [ ] A job that reads a real project secret and uploads browser output is still refused by the secret rule, and the recording finding tells the owner to move the secret reads → `tests/test_e2e_recording.py::test_a_job_that_reads_a_project_secret_is_still_refused`.
 - [ ] The printed step of each finding works: an installed GitHub job without the upload, after `local-stack write`; a managed GitLab file, after `local-stack write`; a hand-written GitHub job, after the printed step fields are added; each then has no finding and passes the secret rule → `tests/test_e2e_recording.py::test_the_printed_step_of_each_finding_works`.
 - [ ] No CI file changed means no new work in the hooks: `whole_kinds` with a changed set of only app files does not call the reader, and with a changed workflow it does → `tests/test_e2e_recording.py::test_no_ci_file_changed_means_no_recording_work`, and `tests/test_local_stack_setup.py::test_the_layout_module_loads_no_local_stack_owner` passes unchanged.
-- [ ] The e2e skill holds the rule line for a failure seen only on the build server → `tests/test_skill_links.py` and each test under `tests/` that names `.agents/skills/e2e/SKILL.md` pass; `biome ci .agents/skills` passes.
+- [ ] The e2e skill holds the rule line for a failure seen only on the build server, and the line allows no retry setting and no rerun without an issue → `tests/test_look_craft.py::test_always_loaded_text_keeps_its_size` (the cap for this file moves from 6,737 to 7,000 bytes for the one line) + `tests/test_skill_links.py::test_distributed_skill_links_resolve` + `tests/test_browser.py::test_skills_point_to_the_command` + `tests/test_instruction_text.py::test_official_copy_checks_follow_the_pin`; `biome ci --config-path .agents/biome.json .agents/skills` passes.
 - [ ] Logic: No hook entry does more imports, file opens, process starts or regex compiles → N/A — hook work is a measure; proof: `uv run python hook_work.py --base origin/develop`, run by the coordinator after the last hook change, and the hook-cost test above.
 
 ## Baseline + execution
@@ -82,7 +82,7 @@ N/A — no screen changes; CI job text, a check and a skill line.
 ## Verification
 
 Result: Pending
-Evidence: Pending.
+Evidence: Real tool compare, 2 inputs, 2 agree. A scratch Bun project with `@playwright/test` 1.65.2 (Chromium headless shell), a config with `outputDir: "elsewhere"`, `retries: 0` and `trace: "on-first-retry"`, one passing and one failing test. (1) `bun run test:e2e` without flags: 1 failed, 1 passed, exit 1; `elsewhere/` holds `error-context.md` and no trace, as the code expects (no flags, no trace). (2) The generated line `APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e --trace=retain-on-failure --output=test-results`: bun ran `playwright test "--trace=retain-on-failure" "--output=test-results"`; 1 failed, 1 passed, exit 1; `test-results/probe-fails-on-the-first-run/trace.zip` and `error-context.md` were kept, and the passing test kept no trace. So the flags reach the script, `--output` moves the folder that the job uploads, and the first-run failure keeps a trace with no retry. Not run: Flutter (`--file-reporter`, `--screenshot`), because this machine has no Flutter SDK; the flag names come from the Flutter tool source only; a GitHub or GitLab run of the generated job.
 E2E: N/A — no user journey; the generated jobs are proved by fixture tests and one real Playwright run.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
