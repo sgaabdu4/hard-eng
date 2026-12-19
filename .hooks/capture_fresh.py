@@ -546,6 +546,8 @@ def base_capture_counts(
     """Whether a record counts as the capture of the base app: by the rule of `capture_current` at the base, else by the update route."""
     if require_ancestor and record.get("dirty") is not False:
         return False
+    if not require_ancestor and not record.get("dirty"):
+        ask_changes(root, {str(record.get("commit")), head}, base)
     return bool(
         newest_captures(
             root,
@@ -567,7 +569,11 @@ def update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
 
 
 def _find_update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
-    changed = tree_changes(root, base, head) or ()
+    if base == head:
+        return "", ""
+    changed = CHANGES.get((str(root), head, base))
+    if changed is None:
+        changed = tree_changes(root, base, head) or ()
     tool = next((name for name in changed if tool_file(name)), "")
     if not tool:
         return "", ""
