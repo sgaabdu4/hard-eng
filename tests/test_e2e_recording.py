@@ -676,7 +676,9 @@ def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
 
     _, after = _write_again(tmp_path, renamed)
     assert local_stack_setup.KEEP_NAME not in after
-    assert UPLOAD.split(" #")[0] in capsys.readouterr().err
+    printed = capsys.readouterr().err
+    assert (UPLOAD.split(" #")[0] in printed) is not secret
+    assert ("move the steps that read it" in printed) is secret
 
 
 @pytest.mark.parametrize("command", ["local-stack write", "env-config"])
