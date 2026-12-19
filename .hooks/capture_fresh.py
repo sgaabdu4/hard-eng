@@ -449,11 +449,11 @@ def _update_route_counts(
         or not all(COMMIT_ID.fullmatch(each) for each in (commit, base, head))
     ):
         return False
-    return _update_route(root, base, commit, head) and (
+    return (
         commit == head
         or TOOL_SETUP not in (tree_changes(root, commit, head) or ())
         or record.get("engine") == engine_pins()
-    )
+    ) and _update_route(root, base, commit, head)
 
 
 def base_capture_counts(
