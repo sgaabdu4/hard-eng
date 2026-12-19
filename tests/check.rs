@@ -1270,3 +1270,42 @@ fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<d
     );
     Ok(())
 }
+
+#[test]
+fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_does_not_start()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-all-settings")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched: number = \"wrong\";\n",
+    )?;
+    for (package, flags) in [
+        ("app-one", "\"noImplicitAny\": false"),
+        (
+            "app-two",
+            "\"noImplicitAny\": false, \"strictNullChecks\": false, \"checkJs\": false",
+        ),
+        ("shared", "\"noCheck\": true"),
+    ] {
+        repo.edit(&format!("packages/{package}/tsconfig.json"), |text| {
+            text.replace(
+                "\"include\"",
+                &format!("\"compilerOptions\": {{ {flags} }}, \"include\""),
+            )
+        })?;
+    }
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for wanted in [
+        "packages/app-one/tsconfig.json noImplicitAny is off",
+        "packages/app-two/tsconfig.json noImplicitAny is off",
+        "packages/app-two/tsconfig.json strictNullChecks is off",
+        "packages/app-two/tsconfig.json checkJs is not on",
+        "packages/shared/tsconfig.json noCheck is on",
+    ] {
+        assert!(errors.contains(wanted), "{wanted}: {errors}");
+    }
+    assert!(!errors.contains("TS2322"), "{errors}");
+    Ok(())
+}
