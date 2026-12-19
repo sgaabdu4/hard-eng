@@ -246,7 +246,7 @@ def _local_browser_proof(
             foreign.append(stem)
     if not clean and not problems:
         for stem in foreign:
-            problems += judged(stem, False)[0]
+            problems += judged(stem, False)[0][:1]
     if clean:
         return clean, None
     return {}, problem_text("the capture sets of this route group", problems)
