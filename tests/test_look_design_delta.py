@@ -827,8 +827,12 @@ def test_removed_lines_after_an_old_item_of_a_picture_sent_with_a_held_one(
     recaptured(project, picture)
     ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
     capsys.readouterr()
-    record, _ = next_round(tmp_path, project, [wide, picture], {"Alignment": NOT_CENTRED})
-    assert "sent 1 of 2 pictures to the reviewer; held back 1" in capsys.readouterr().out
+    record, _ = next_round(
+        tmp_path, project, [wide, picture], {"Alignment": NOT_CENTRED}
+    )
+    assert (
+        "sent 1 of 2 pictures to the reviewer; held back 1" in capsys.readouterr().out
+    )
     assert [entry["reason"] for entry in not_counted(record)] == [OLD_MEASURED]
     edit(project, "DESIGN.md", LABELS, "")
     recaptured(project, picture)
