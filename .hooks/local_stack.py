@@ -55,6 +55,7 @@ E2E_SCRIPTS = ("test:e2e", "e2e")
 OUTPUT = "test-results"
 WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
 KEEP_TITLE = "Keep the E2E recording of a failed run"
+NO_RECORDING = f"runs `{CI_RUN}` but keeps no recording when it fails"
 GITLAB_FIX = "give the job `artifacts:` with `when: on_failure` and `paths: [{folder}]` (the suite's output folder)"
 ONE_PLAYWRIGHT_RUN = re.compile(
     r"(?:(?:bunx|npx|bun x)[ \t]+)?playwright[ \t]+test(?:[ \t]+(?!--(?:[ \t]|$))[^\s;&|<>()`$\\]+)*[ \t]*"
@@ -362,12 +363,18 @@ def _path_problem(path: str, folder: str) -> str | None:
     dropped = [line[1:].strip() for line in lines if line.startswith("!")]
     shown = " ".join(path.split())
     if any("$" in line for line in [*kept, *dropped]):
-        return f"uploads `{shown}` when it fails, which the check cannot read as literal folders"
+        return (
+            f"uploads `{shown}` when it fails, which the check cannot read as literal folders; "
+            f"write the folder `{folder}` in place of `{shown}`"
+        )
     if not any(
         line in WORKSPACE_PATHS or line == folder or folder.startswith(f"{line}/")
         for line in kept
     ):
-        return f"uploads `{shown}` when it fails, which does not hold the suite's output folder `{folder}`"
+        return (
+            f"uploads `{shown}` when it fails, which does not hold the suite's output folder "
+            f"`{folder}`; change the upload path `{shown}` to `{folder}`"
+        )
     for line in dropped:
         plain = _plain(line)
         if (
@@ -375,13 +382,15 @@ def _path_problem(path: str, folder: str) -> str | None:
             or folder.startswith(f"{plain}/")
             or plain.startswith(f"{folder}/")
         ):
-            return f"excludes `{line}`, which removes the recording in `{folder}`"
+            return (
+                f"excludes `{line}`, which removes the recording in `{folder}`; "
+                f"remove the exclude `{line}` from the upload path"
+            )
     return None
 
 
 def _upload_problem(paths: list[str], folder: str) -> str | None:
-    if not paths:
-        return f"runs `{CI_RUN}` but keeps no recording when it fails"
+    """The first path problem with its edit, or None when one upload holds the folder."""
     problems = [_path_problem(path, folder) for path in paths]
     return None if None in problems else problems[0]
 
@@ -439,12 +448,14 @@ def _github_recording(name: str, text: str, folder: str) -> list[str]:
             else ""
             for step in kept
         ]
-        if problem := _upload_problem(paths, folder):
+        if not paths:
             fix = (
                 f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add "
                 f"{upload_step(folder)} after the E2E step"
             )
-            hits.append(f"{where} {problem}; {fix}")
+            hits.append(f"{where} {NO_RECORDING}; {fix}")
+        elif problem := _upload_problem(paths, folder):
+            hits.append(f"{where} {problem}")
     return hits
 
 
@@ -476,11 +487,11 @@ def _gitlab_recording(name: str, text: str, folder: str) -> list[str]:
             else:
                 hits.append(f"{where} runs `{CI_RUN}` and reads {shown}; {SECRET_FIX}")
             continue
-        if problem := _upload_problem(
-            _gitlab_paths(effective(job, default, "artifacts")), folder
-        ):
-            fix = GITLAB_FIX.format(folder=folder)
-            hits.append(f"{where} {problem}; {fix}")
+        paths = _gitlab_paths(effective(job, default, "artifacts"))
+        if not paths:
+            hits.append(f"{where} {NO_RECORDING}; {GITLAB_FIX.format(folder=folder)}")
+        elif problem := _upload_problem(paths, folder):
+            hits.append(f"{where} {problem}")
     return hits
 
 
