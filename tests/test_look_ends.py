@@ -899,3 +899,20 @@ def test_a_renamed_copy_of_the_only_update_capture_keeps_judgement_failures(
     record = run_look(project, "claude", [copy])
     assert record["outcome"] == "findings"
     assert not_counted(record) == []
+
+
+def test_a_dirty_picture_cannot_get_an_untouched_decision_without_a_branch(
+    tmp_path: Path,
+) -> None:
+    from look_ends import untouched
+    from test_base_capture_counts import head_of, read, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "before", shared="same")
+    take(root, "after", shared="same")
+    before = {**read(root, "before"), "dirty": True}
+    after = read(root, "after")
+    digest = str(after["sha256"])
+    pytest.raises(TypeError, untouched, digest, [before], after)
+    assert not untouched(digest, [before], after, (root, base, base))
