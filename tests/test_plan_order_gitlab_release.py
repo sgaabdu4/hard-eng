@@ -1,9 +1,10 @@
 """On GitLab CI a release request and the push on the default branch after its merge judge only what the shipping base lacks; a task request, another branch, a fork, another project or host and a first push keep the whole range."""
 
+import json
 from pathlib import Path
 
 import pytest
-from conftest import commit, git
+from conftest import commit, default_policy, git
 from test_plan_order import FIX, PLAN, TEST, fix_plan, plan, write
 from test_plan_order_release import SHIPPING, TAX, late, verdicts
 
@@ -11,6 +12,7 @@ HOST = "code.example.org"
 PROJECT = "base/example"
 ORIGIN = f"https://gitlab-ci-token:job-token@{HOST}:8443/{PROJECT}.git"
 ZERO = "0" * 40
+PREVIEW = json.dumps({"shipping": {**default_policy(), "base": "preview"}})
 REQUEST = (
     "CI_MERGE_REQUEST_IID",
     "CI_MERGE_REQUEST_TARGET_BRANCH_NAME",
@@ -18,13 +20,16 @@ REQUEST = (
 )
 
 
-def two_requests(root: Path) -> tuple[str, list[str]]:
-    """The last release, then request A into the shipping base that changes the fixed file, then request B whose Regression test comes before its fix."""
+def two_requests(root: Path, *first: tuple[str, str]) -> tuple[str, list[str]]:
+    """The last release, any `first` commits, then request A into the shipping base that changes the fixed file, then request B whose Regression test comes before its fix."""
     write(root, "hard-eng.gates.json", SHIPPING)
     write(root, FIX, "TOTAL = 0\n")
     main = commit(root, "the last release")
     git(root, "remote", "add", "origin", ORIGIN)
     git(root, "update-ref", "refs/remotes/origin/main", main)
+    for name, text in first:
+        write(root, name, text)
+        commit(root, f"before the range: {name}")
     made = []
     for name, text in (
         ("features/other/PLAN.md", plan()),
@@ -145,3 +150,31 @@ def test_a_first_gitlab_push_judges_the_whole_range(
     git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
     gitlab_push(monkeypatch, "main", ZERO)
     assert late(repository, main, monkeypatch) == [True, True]
+
+
+def test_a_gitlab_branch_does_not_pick_the_policy_it_is_judged_by(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, _ = two_requests(repository)
+    write(repository, "hard-eng.gates.json", PREVIEW)
+    commit(repository, "the branch names its own shipping base")
+    git(repository, "update-ref", "refs/remotes/origin/preview", "HEAD")
+    git(repository, "update-ref", "refs/remotes/origin/develop", main)
+    gitlab_request(monkeypatch)
+    found = [late(repository, main, monkeypatch)]
+    gitlab_push(monkeypatch, "main", main)
+    found.append(late(repository, main, monkeypatch))
+    assert found == [[True, True], [True, True]]
+
+
+def test_the_gitlab_policy_comes_from_the_event_not_the_range_base(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, made = two_requests(repository, ("hard-eng.gates.json", PREVIEW))
+    point = git(repository, "rev-parse", made[0] + "^")
+    git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
+    gitlab_request(monkeypatch)
+    found = [[text == "" for text in verdicts(repository, point, monkeypatch)]]
+    gitlab_push(monkeypatch, "main", main)
+    found.append([text == "" for text in verdicts(repository, point, monkeypatch)])
+    assert found == [[True, True], [True, True]]
