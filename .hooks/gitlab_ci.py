@@ -89,9 +89,7 @@ SHADOW_PATTERN = re.compile(
     r"|alias\s+(?:python3?|uv|mise|env)="
     r"|set\s+\+e\b|set\s+\+o\s+errexit\b)"
 )
-SCRIPT_VAR_ASSIGN = re.compile(
-    r"(?m)(?:^|[;&|]\s*)(?:export\s+)?([A-Z_][A-Z0-9_]*)=([^\n;&|]*)"
-)
+SETTERS = frozenset(("export", "declare", "typeset", "readonly", "local", "env"))
 SETUP_LINES = (
     "set -euo pipefail",
     'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
@@ -612,6 +610,52 @@ def _forbidden(name: str) -> bool:
     return name in FORBIDDEN_VARS or name in GITLAB_RUN_FACTS
 
 
+def _shell_words(line: str) -> list[str | None]:
+    """The words of one shell line with quotes and escapes removed; None for each `;`, `&` or `|` outside quotes; `#` at the start of a word ends the line."""
+    words: list[str | None] = []
+    word: str | None = None
+    quote = ""
+    chars = iter(line)
+    for char in chars:
+        if char == "\\" and quote != "'":
+            word = (word or "") + next(chars, "")
+        elif quote:
+            word = (word or "") + ("" if char == quote else char)
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote, word = char, word or ""
+        elif char.isspace() or char in ";&|":
+            words += [word] if word is not None else []
+            words += [None] if char in ";&|" else []
+            word = None
+        elif char == "#" and word is None:
+            break
+        else:
+            word = (word or "") + char
+    return words + ([word] if word is not None else [])
+
+
+def _script_assignments(text: str) -> list[tuple[str, str]]:
+    """Each `NAME=value` that a script line sets: at the start of a command, or after `export`, `declare`, `readonly` or `env` and their flags."""
+    found: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        mode = "start"
+        for word in _shell_words(line):
+            if word is None:
+                mode = "start"
+                continue
+            name, equals, value = word.partition("=")
+            if mode == "start" and word in SETTERS:
+                mode = word
+            elif mode and equals and name.isidentifier() and name.isascii():
+                found.append((name, value))
+            elif mode not in SETTERS or not (
+                word.startswith("-") or (mode != "env" and word.isidentifier())
+            ):
+                mode = ""
+    return found
+
+
 def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
     from ci_jobs import without_comment
 
@@ -621,8 +665,7 @@ def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
         hits.append(
             f"{name}:1 {scope} shadows launcher commands or disables errexit: {FIX}"
         )
-    for match in SCRIPT_VAR_ASSIGN.finditer(cleaned):
-        var, rhs = match.group(1), match.group(2).strip().strip("\"'")
+    for var, rhs in _script_assignments(text):
         if var == "BASE_SHA" and rhs not in ALLOWED_BASE_VARS:
             hits.append(f"{name}:1 {scope} assigns BASE_SHA to {rhs!r}: {FIX}")
         elif _forbidden(var) and var != "PATH":
