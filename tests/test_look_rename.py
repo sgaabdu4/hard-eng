@@ -5,6 +5,8 @@ from typing import cast
 
 import pytest
 from conftest import commit, git
+from look_answer import fail_parts
+from plans import split_rule_line
 from test_look import (
     good_answer,
     install_agent,
@@ -77,10 +79,23 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     assert record["outcome"] == "clean"
     [entry] = listed(record, "not_counted")
     assert entry["reason"] == "new in a closing read"
+    [entry] = listed(record, "images")
+    assert entry["file"] == "s-390.png"
+    assert entry["picture"] == f"r-390.png {ROUTE}"
+    design(project, KEPT, OLD, "Cards use borders.")
+    again = move(renamed, project, "t-390.png")
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [again])
+    assert record["outcome"] == "clean"
+    assert listed(record, "images")[0]["picture"] == entry["picture"]
 
 
 CRAMPED = "image-1.png: the card is cramped"
 STILL = f"Recheck R1: still shown. {CRAMPED}"
+MIXED = answer(1, CRAMPED, STILL).replace(
+    "- Design system: Pass — looked at it",
+    f'- Design system: Fail — image-1.png: the Email label [judgement] breaks "{KEPT.rstrip(".")}" Fix: change it.',
+)
 MEASURED = (
     'image-1.png: Chip [radius] corners are too round for the card, "'
     + KEPT.rstrip(".")
@@ -94,6 +109,13 @@ CASES = {
         True,
         "findings",
         False,
+    ),
+    "a new item and an earlier point": (
+        answer(1, CRAMPED),
+        MIXED,
+        True,
+        "findings",
+        True,
     ),
     "an item of a measured kind": (
         good_answer(1),
@@ -113,8 +135,8 @@ CASES = {
 
 
 def result(
-    tmp_path: Path, project: Path, case: str, renamed: bool
-) -> tuple[str, list[str], list[dict[str, object]]]:
+    tmp_path: Path, project: Path, case: str, *, renamed: bool
+) -> tuple[str, set[tuple[str, str, str]], set[tuple[str, str, str]]]:
     first, second, recorded, _, _ = CASES[case]
     if recorded:
         image = first_read(tmp_path, project, first)
@@ -133,21 +155,34 @@ def result(
         image = image.rename(image.with_name("after-9.png"))
     install_agent(tmp_path, "claude", 1, second)
     record = run_look(project, "codex", [image])
-    fails = [line for line in cast(list[str], record["rules"]) if ": Fail" in line]
-    moved = cast(list[dict[str, object]], record.get("not_counted", []))
+    fails = {
+        (split_rule_line(line)[0], item.strip(), "")
+        for line in cast(list[str], record["rules"])
+        if ": Fail" in line
+        for item in fail_parts(line)[0]
+    }
+    moved = {
+        (item["rule"], item["item"], item["reason"])
+        for item in cast(list[dict[str, str]], record.get("not_counted", []))
+    }
     return str(record["outcome"]), fails, moved
 
 
-@pytest.mark.parametrize("renamed", [False, True], ids=["kept name", "renamed"])
 @pytest.mark.parametrize("case", list(CASES))
 def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
-    tmp_path: Path, project: Path, case: str, renamed: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    outcome, fails, moved = result(tmp_path, project, case, renamed)
+    kept, renamed = tmp_path / "kept", tmp_path / "renamed"
+    kept.mkdir()
+    renamed.mkdir()
+    baseline = result(kept, look_project(kept, monkeypatch), case, renamed=False)
+    actual = result(renamed, look_project(renamed, monkeypatch), case, renamed=True)
     _, _, _, expected, dropped = CASES[case]
+    outcome, fails, moved = baseline
     assert outcome == expected
     assert bool(moved) == dropped
-    assert bool(fails) == (not dropped)
+    assert bool(fails) == (expected == "findings")
+    assert actual == baseline
 
 
 def test_a_new_name_with_changed_bytes_is_an_open_read(
@@ -204,9 +239,11 @@ def test_two_earlier_pictures_with_equal_bytes_move_no_fail_text(
     run_look(project, "codex", [first, second])
     design(project, KEPT, NEW)
     renamed = move(first, project, "s-390.png")
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
-    run_look(project, "codex", [renamed])
-    assert "sidebar" not in prompt_text(log)
+    log = install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [renamed])
+    assert record["outcome"] == "findings"
+    assert "the Email label" in "\n".join(cast(list[str], record["rules"]))
+    assert "\nR1:" not in prompt_text(log)
 
 
 def test_a_name_that_other_bytes_took_again_keeps_the_develop_result(
@@ -220,8 +257,13 @@ def test_a_name_that_other_bytes_took_again_keeps_the_develop_result(
     moved = image.with_name("s-390.png")
     moved.write_bytes(kept)
     capture(moved, project)
-    install_agent(tmp_path, "claude", 1, new_item())
-    assert run_look(project, "codex", [moved])["outcome"] == "findings"
+    install_agent(
+        tmp_path, "claude", 2,
+        full_answer(
+            f'image-2.png: the Email label [judgement] breaks "{KEPT.rstrip(".")}" Fix: change it.'
+        ).replace("VERDICT:", "Image image-2.png: a form\nVERDICT:"),
+    )
+    assert run_look(project, "codex", [image, moved])["outcome"] == "findings"
 
 
 def test_an_earlier_read_off_the_branch_does_not_close_a_renamed_picture(
