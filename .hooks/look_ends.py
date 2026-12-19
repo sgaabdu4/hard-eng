@@ -196,9 +196,7 @@ def earlier_ends(
     read, before = read_entries(root, head, point, records)
     current = [(file, digest) for _, file, digest in pictures]
     known.set_renames(current + other, read, before)
-    items, fails = earlier_findings(
-        root, head, pictures, judged, frames, known, records=records
-    )
+    items, fails = earlier_findings(pictures, judged, frames, known, records=records)
     done = {known.entry(item) for run in read for item in run}
     return items, fails, ends_of(root, head, pictures, items, known, start, done)
 
