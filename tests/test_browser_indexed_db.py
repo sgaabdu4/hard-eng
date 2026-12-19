@@ -37,6 +37,9 @@ def fallback_login(
             in error
         )
         assert "hard-eng.py browser signin admin --session" in error
+        assert "the saved sign-in no longer works" in error
+        assert "No image was kept" in error
+        assert "stop retrying" in error and "with the facts in this message" in error
         name = session()
         try:
             plain_step(root, name, "--state", str(role), "open", url)
@@ -220,7 +223,9 @@ def test_signin_preserves_the_encrypted_native_state(
     assert list(role.parent.iterdir()) == [encrypted]
     name = session()
     try:
-        plain_step(tmp_path, name, "--state", str(encrypted), "open", site + "/app.html")
+        plain_step(
+            tmp_path, name, "--state", str(encrypted), "open", site + "/app.html"
+        )
         plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
     finally:
         plain_step(tmp_path, name, "close")

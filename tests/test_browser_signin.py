@@ -646,17 +646,19 @@ def test_expired_indexeddb_signin_names_login(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     signed_account(tmp_path, browser)
-    assert COPY in json.loads(role.read_text())
-    account_page(tmp_path, 'location.replace("/login");')
-    assert (
-        capture(browser, tmp_path, f"{site}/app.html", "expired", "--state", str(role))
-        == 1
-    )
-    assert (
-        f"the page went to the admin sign-in page {site}/login"
-        in capsys.readouterr().err
-    )
-    assert kept(tmp_path, "expired") == []
+    page(tmp_path, "expired.html", '<script>location.replace("/login");</script>')
+    for retry in (False, True):
+        if retry:
+            assert signin(browser, tmp_path) == 0
+        assert COPY in json.loads(role.read_text())
+        url = f"{site}/expired.html"
+        assert capture(browser, tmp_path, url, "expired", "--state", str(role)) == 1
+        error = capsys.readouterr().err
+        assert f"the page went to the admin sign-in page {site}/login" in error
+        assert "hard-eng.py browser signin admin --session <new-name>" in error
+        assert kept(tmp_path, "expired") == []
+    assert "stop retrying" in error and "project's own browser tests" in error
+    assert "with the facts in this message" in error
 
 
 def cookie_with_cache(root: Path, browser: ModuleType) -> None:
