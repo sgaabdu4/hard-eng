@@ -215,7 +215,7 @@ fn start_bun(
     } else {
         loaded.root.join(folder)
     };
-    let mut command = work::tool_command(&options.tools.bun.path()?, &cwd);
+    let mut command = work::tool_command(&options.tools.bun.fresh_path()?, &cwd);
     command
         .env("CI", "true")
         .args(["test", "--no-install", "--reporter=junit"])

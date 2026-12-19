@@ -917,3 +917,51 @@ fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder
     assert!(!repo.root.join("packages/app-two/records").exists());
     Ok(())
 }
+
+#[test]
+fn a_tool_that_the_first_start_replaces_is_refused_at_the_second_start()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-start-swap")?;
+    let xdg = data::data_with("verify-start-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let marker = scratch("verify-start-swap-marker")?.join("ran");
+    let marker_text = hard_eng::git::path_text(&marker)?.to_owned();
+    own_settings_package(&repo)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/swap.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             test(\"swap\", () => {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\ntouch {marker_text}\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+             }});\n"
+        ),
+    )?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    assert!(
+        text(&out.stderr).contains("hard-eng tools install"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!marker.exists(), "the replaced tool ran");
+    Ok(())
+}
