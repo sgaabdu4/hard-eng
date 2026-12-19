@@ -513,7 +513,7 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
     install = "\n  bun x playwright install ${CI:+--with-deps}" if browsers else ""
     variable = 'APP_ENVIRONMENT_FILE="$file"' if suite.package else FILE_VARIABLE
     script = str(manifest.get("scripts", {}).get(suite.command.split()[-1], ""))
-    trace = TRACE_FLAGS if browsers and ONE_PLAYWRIGHT_RUN.fullmatch(script) else ""
+    trace = TRACE_FLAGS if browsers and re.fullmatch(ONE_PLAYWRIGHT_RUN, script) else ""
     return (
         f"{enter}bun install --frozen-lockfile{install}\n  {variable} exec {suite.command}{trace}",
         "",
