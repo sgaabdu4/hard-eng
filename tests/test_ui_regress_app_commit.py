@@ -406,7 +406,8 @@ def test_unchanged_cover_rule_refusal_names_the_update_and_before_capture(
         shared=after_image,
     )
     found = ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base) or ""
-    assert f"git switch --detach {first[:12]}" in found and "--name before" in found
+    assert found.count(f"git switch --detach {first[:12]}") == 1
+    assert found.count("--name before") == 1
     assert "rebase" not in found
 
 
