@@ -937,19 +937,115 @@ def test_every_gitlab_variable_the_shipped_scope_reads_is_refused() -> None:
             {"CI_MERGE_REQUEST_TARGET_BRANCH_NAME"},
         ),
         ("echo ok; export LANG=C CI_SERVER_HOST=x", {"CI_SERVER_HOST"}),
-        ('export LANG=C TZ="a b"; echo CI_SERVER_HOST=x', set()),
+        ('export LANG=C TZ="a b"; echo CI_SERVER_HOST=x', {"CI_SERVER_HOST"}),
     ],
 )
 def test_every_assignment_on_a_job_script_line_is_read(
     line: str, refused: set[str]
 ) -> None:
-    check = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
-    text = yaml.safe_dump({"hard-eng": {"script": [line, check]}})
-    hits = workflow_blocking.workflow_hits(".gitlab-ci.yml", text)
-    found = {
-        word.removesuffix(":")
+    hits = workflow_blocking.workflow_hits(
+        ".gitlab-ci.yml", yaml.safe_dump({"hard-eng": {"script": [line, CHECK_LINE]}})
+    )
+    assert _text_findings(hits) == refused, hits
+
+
+CHECK_LINE = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
+
+
+def _text_findings(hits: list[str]) -> set[str]:
+    """The names that a check job's script text sets or prints, and `BASE_SHA` for a value it does not allow."""
+    named = {
+        hit.split(" holds `", 1)[1].split("=`", 1)[0]
         for hit in hits
-        for word in hit.split(" overrides ")[1:]
-        for word in [word.split()[0]]
+        if " holds `" in hit
     }
-    assert found == refused, hits
+    return named | (
+        {"BASE_SHA"} if any("assigns BASE_SHA" in h for h in hits) else set()
+    )
+
+
+@pytest.mark.parametrize(
+    ("item", "refused"),
+    [
+        (
+            'export VERSION=$(git rev-parse --short HEAD) CI_MERGE_REQUEST_PROJECT_PATH="$CI_PROJECT_PATH"',
+            {"CI_MERGE_REQUEST_PROJECT_PATH"},
+        ),
+        (
+            'export PATH+=:/opt/bin CI_MERGE_REQUEST_PROJECT_PATH="$CI_PROJECT_PATH"',
+            {"CI_MERGE_REQUEST_PROJECT_PATH"},
+        ),
+        (
+            'env -u PYTHONPATH CI_MERGE_REQUEST_PROJECT_PATH="$CI_PROJECT_PATH" true',
+            {"CI_MERGE_REQUEST_PROJECT_PATH"},
+        ),
+        (
+            'if [ -n "$CI_PROJECT_PATH" ]; then export CI_MERGE_REQUEST_PROJECT_PATH="$CI_PROJECT_PATH"; fi',
+            {"CI_MERGE_REQUEST_PROJECT_PATH"},
+        ),
+        (
+            'printf "%s\\n" \\\n  "LANG=C" "CI_SERVER_HOST=$CI_SERVER_HOST"',
+            set(),
+        ),
+        (': "${CI_PROJECT_PATH:=a/b}"', {"CI_PROJECT_PATH"}),
+        ("export CI_SERVER_HOST\\\n=evil.example", {"CI_SERVER_HOST"}),
+        ("export NOTE='x\n# y' CI_SERVER_HOST=evil.example", {"CI_SERVER_HOST"}),
+        ("docker run -e CI=true image", {"CI"}),
+        ("echo CI_SERVER_HOST=$CI_SERVER_HOST", set()),
+        ("export CI_SERVER_HOST=$CI_SERVER_HOST", set()),
+        ('export CI_SERVER_HOST="${CI_SERVER_HOST}"', set()),
+        ("echo CI_SERVER_HOST=x", {"CI_SERVER_HOST"}),
+        ("CI_SERVER_HOST=${CI_SERVER_HOST}x", {"CI_SERVER_HOST"}),
+        ("CI_SERVER_HOST=$CI_SERVER_HOSTS", {"CI_SERVER_HOST"}),
+        ("CI_SERVER_HOST=$CI_PROJECT_PATH", {"CI_SERVER_HOST"}),
+        ("CI_SERVER_HOST+=$CI_SERVER_HOST", {"CI_SERVER_HOST"}),
+        ("CI_SERVER_HOST='$CI_SERVER_HOST'", {"CI_SERVER_HOST"}),
+        ('CI_SERVER_HOST=$CI_SERVER_HOST"x"', {"CI_SERVER_HOST"}),
+        ('echo "$CI_SERVER_HOST=x"', set()),
+        ('[ "$CI_PROJECT_PATH" == "a/b" ] && echo same', set()),
+        ("export NODE_ENV=production MISE_INSTALL_PATH=/x", set()),
+        ('export PATH="/opt/bin:$PATH"', set()),
+        (
+            'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"',
+            set(),
+        ),
+        ("export BASE_SHA=$CI_MERGE_REQUEST_DIFF_BASE_SHA", set()),
+        ("export BASE_SHA=abc", {"BASE_SHA"}),
+        ('BASE_SHA+="$CI_MERGE_REQUEST_DIFF_BASE_SHA"', {"BASE_SHA"}),
+    ],
+)
+def test_a_refused_name_set_anywhere_in_check_job_text_is_a_finding(
+    item: str, refused: set[str]
+) -> None:
+    hits = workflow_blocking.workflow_hits(
+        ".gitlab-ci.yml", yaml.safe_dump({"hard-eng": {"script": [item, CHECK_LINE]}})
+    )
+    assert _text_findings(hits) == refused, hits
+
+
+def test_a_job_that_does_not_run_the_check_is_not_read() -> None:
+    deploy = ["docker run -e CI=true image", "export CI_SERVER_HOST=x"]
+    text = yaml.safe_dump(
+        {"deploy": {"script": deploy}, "hard-eng": {"script": [CHECK_LINE]}}
+    )
+    hits = workflow_blocking.workflow_hits(".gitlab-ci.yml", text)
+    assert (_text_findings(hits), [h for h in hits if "CI_SERVER_HOST" in h]) == (
+        set(),
+        [],
+    )
+
+
+@pytest.mark.parametrize("shards", [0, 3])
+@pytest.mark.parametrize("swift", [False, True])
+def test_every_generated_gitlab_check_job_gives_no_finding(
+    tmp_path: Path, shards: int, swift: bool
+) -> None:
+    repo = _init_repo(tmp_path / "gl", "https://gitlab.com/acme/app.git")
+    gates = _shipping_gates(shards)
+    if swift:
+        gates["packages"] = [{"path": ".", "language": "swift", "checks": []}]
+    rendered = gitlab_ci.render_gitlab_ci(repo, gates, "main", 180)
+    assert (
+        "macos" in rendered,
+        workflow_blocking.workflow_hits(".gitlab-ci.yml", rendered),
+    ) == (swift, [])
