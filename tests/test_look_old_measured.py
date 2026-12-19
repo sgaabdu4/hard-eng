@@ -619,17 +619,22 @@ def test_a_later_unrelated_commit_keeps_the_item_old(
     assert [entry["reason"] for entry in not_counted(record)] == [OLD]
 
 
+@pytest.mark.parametrize("change", ["facts", "bytes", "viewport"])
 def test_two_widths_follow_their_own_base_capture(
-    tmp_path: Path, project: Path
+    tmp_path: Path, project: Path, change: str
 ) -> None:
     branch_off(project)
     images = make_images(project, 2)
-    for image, base, width in zip(images, (LEFT, RIGHT), (390, 768), strict=True):
+    wide = RIGHT if change == "facts" else LEFT
+    for image, base, width in zip(images, (LEFT, wide), (390, 768), strict=True):
         before = image.with_name(f"before-{image.name}")
         before.write_bytes(image.read_bytes())
         ui_measure.write_record(project, before, width, [], "/leads", measured=base)
     next_head(project)
-    for image, width in zip(images, (390, 768), strict=True):
+    if change == "bytes":
+        images[1].write_bytes(PNG + b"changed" * 4)
+    widths = (390, 800 if change == "viewport" else 768)
+    for image, width in zip(images, widths, strict=True):
         ui_measure.write_record(project, image, width, [], "/leads", measured=LEFT)
     both = f"{NOT_CENTRED}; {NOT_CENTRED.replace('image-1', 'image-2')}"
     install_agent(tmp_path, "claude", 2, answer(2, both))
