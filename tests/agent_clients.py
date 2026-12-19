@@ -266,10 +266,10 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     login: dict[str, object] = {}
     if isinstance(helper, str) and helper.strip():
         login["apiKeyHelper"] = helper
-        env = settings.get("env")
-        endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
-        if isinstance(endpoint, str):
-            login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
+    env = settings.get("env")
+    endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
+    if isinstance(endpoint, str):
+        login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(
         {
             "enabledPlugins": dict.fromkeys(plugins, False)
@@ -310,8 +310,8 @@ def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
 def claude_flags(settings: str) -> Generator[tuple[list[str], re.Pattern[str] | None]]:
     flags = ["--setting-sources", "project,local", "--strict-mcp-config", "--settings"]
     config = json.loads(settings)
-    helper = config.get("apiKeyHelper")
-    if not helper:
+    helper = config.get("apiKeyHelper", "")
+    if not helper and "env" not in config:
         yield [*flags, settings], None
         return
     redact = private_values(helper, config.get("env", {}).get("ANTHROPIC_BASE_URL", ""))
