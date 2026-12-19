@@ -103,3 +103,23 @@ pub fn lists_files(show_config: &str) -> bool {
         })
         .unwrap_or(false)
 }
+
+pub fn job_flags(own_report: &str) -> Vec<String> {
+    let mut flags: Vec<String> = ["--noEmit", "--incremental", "false", "--composite", "false"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let declaration = serde_json::from_str::<Value>(own_report)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("compilerOptions")
+                .and_then(|options| options.get("declaration"))
+                .and_then(Value::as_bool)
+        })
+        == Some(true);
+    if declaration {
+        flags.extend(["--declaration", "true"].map(str::to_owned));
+    }
+    flags
+}

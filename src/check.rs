@@ -475,16 +475,12 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn project_args(context: &Context<'_>, file: &str) -> Vec<OsString> {
+fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = vec![
         OsString::from("-p"),
         context.root.join(file).into_os_string(),
     ];
-    args.extend(
-        ["--noEmit", "--incremental", "false", "--composite", "false"]
-            .into_iter()
-            .map(OsString::from),
-    );
+    args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
 }
 
@@ -692,8 +688,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         }
         let mut listed = String::new();
         let mut cannot_list = false;
-        for (file, _) in &projects.found {
-            let mut args = project_args(context, file);
+        for (file, shown) in &projects.found {
+            let mut args = project_args(context, file, shown);
             args.push(OsString::from("--listFilesOnly"));
             let listing = exec(context, &args)?;
             if listing.code != Some(0) {
@@ -710,7 +706,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 "the compiler's file list",
             )?);
             listed.push('\n');
-            configs.push(file.clone());
+            configs.push((file.clone(), shown.clone()));
         }
         if cannot_list {
             continue;
@@ -751,8 +747,8 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
 
     let mut combined = Vec::new();
     let mut code = Some(0);
-    for file in &configs {
-        let mut args = project_args(context, file);
+    for (file, shown) in &configs {
+        let mut args = project_args(context, file, shown);
         args.extend(
             ["--pretty", "false", "--extendedDiagnostics"]
                 .into_iter()

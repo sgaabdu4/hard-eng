@@ -2164,3 +2164,117 @@ fn a_change_in_a_file_that_a_settings_file_inherits_from_changes_the_identity_of
     assert_ne!(before, js_types_inputs(&repo)?, "dependency file");
     Ok(())
 }
+
+fn show_config(
+    tsc: &Path,
+    folder: &Path,
+    flags: &[String],
+) -> Result<serde_json::Map<String, serde_json::Value>, Box<dyn Error>> {
+    let out = Command::new(tsc)
+        .args(["-p", "tsconfig.json", "--showConfig"])
+        .args(flags)
+        .current_dir(folder)
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    Ok(value
+        .get("compilerOptions")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .ok_or("no compiler options")?)
+}
+
+#[test]
+fn the_flags_of_the_job_change_no_effective_setting_but_emit_incremental_and_composite()
+-> Result<(), Box<dyn Error>> {
+    let tsc = tool_path("typescript")?;
+    let projects = [
+        ("plain", r#"{}"#),
+        (
+            "declaration",
+            r#"{ "declaration": true, "declarationMap": true }"#,
+        ),
+        ("composite", r#"{ "composite": true }"#),
+        (
+            "composite-map",
+            r#"{ "composite": true, "declarationMap": true }"#,
+        ),
+        (
+            "composite-only",
+            r#"{ "composite": true, "emitDeclarationOnly": true }"#,
+        ),
+        ("incremental", r#"{ "incremental": true }"#),
+    ];
+    for (name, options) in projects {
+        let folder = scratch(&format!("check-flags-{name}"))?;
+        fs::create_dir_all(folder.join("src"))?;
+        fs::write(folder.join("src/a.ts"), "export const a: string = 1;\n")?;
+        let body = r#"{ "compilerOptions": { "strict": true, "module": "esnext", "outDir": "./o" }, "include": ["src"] }"#;
+        let mut config: serde_json::Value = serde_json::from_str(body)?;
+        let extra: serde_json::Value = serde_json::from_str(options)?;
+        if let (Some(target), Some(extra)) =
+            (config["compilerOptions"].as_object_mut(), extra.as_object())
+        {
+            target.extend(extra.clone());
+        }
+        fs::write(folder.join("tsconfig.json"), config.to_string())?;
+        let own = show_config(&tsc, &folder, &[])?;
+        let flags = hard_eng::tsc::job_flags(&serde_json::to_string(&serde_json::json!({
+            "compilerOptions": own
+        }))?);
+        let with = show_config(&tsc, &folder, &flags)?;
+        let mut differing: Vec<&str> = own
+            .keys()
+            .chain(with.keys())
+            .filter(|key| own.get(*key) != with.get(*key))
+            .map(String::as_str)
+            .collect();
+        differing.sort_unstable();
+        differing.dedup();
+        assert!(
+            differing
+                .iter()
+                .all(|key| ["noEmit", "incremental", "composite"].contains(key)),
+            "{name}: {differing:?}"
+        );
+        let run = Command::new(&tsc)
+            .args(["-p", "tsconfig.json", "--pretty", "false"])
+            .args(&flags)
+            .current_dir(&folder)
+            .output()?;
+        let said = text(&run.stdout);
+        assert!(said.contains("TS2322"), "{name}: {said}");
+        assert!(!said.contains("TS5069"), "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_composite_project_with_a_declaration_map_compiles_and_a_planted_error_gives_ts2322()
+-> Result<(), Box<dyn Error>> {
+    for (name, options) in [
+        ("map", "\"composite\": true, \"declarationMap\": true"),
+        ("only", "\"composite\": true, \"emitDeclarationOnly\": true"),
+    ] {
+        let repo = ready(&format!("check-composite-{name}"))?;
+        repo.edit("packages/app-two/tsconfig.json", |text| {
+            text.replace(
+                "\"include\"",
+                &format!("\"compilerOptions\": {{ {options} }}, \"include\""),
+            )
+        })?;
+        repo.append(
+            "packages/app-two/src/words.ts",
+            "\nexport const wrong: number = \"text\";\n",
+        )?;
+        let errors = types_text(&repo)?;
+        assert!(
+            errors.contains("packages/app-two/src/words.ts:"),
+            "{name}: {errors}"
+        );
+        assert!(errors.contains("TS2322"), "{name}: {errors}");
+        assert!(!errors.contains("TS5069"), "{name}: {errors}");
+        refused_only(&repo, "js-types")?;
+    }
+    Ok(())
+}
