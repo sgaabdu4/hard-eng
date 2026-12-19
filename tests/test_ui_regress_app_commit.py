@@ -150,6 +150,36 @@ def test_the_latest_base_record_alone_decides_whether_findings_are_old(
     assert "fix the screen" in proof(root)
 
 
+def test_a_later_markdown_capture_does_not_outrank_the_named_base(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "after-base", {}, every(WHOLE))
+    save(root, {"content/terms.md": "Much longer terms that push the page\n"})
+    take(root, "terms", {}, every(CUT))
+    head = save(root, SCREEN)
+    take(root, "after", {}, every(CUT))
+    found = ui_regress.regress_problem(
+        root, root, [(["after"], [])], {}, lambda: base, head
+    )
+    assert found and "makes a changed screen worse" in found
+
+
+def test_only_the_nearest_of_two_update_captures_decides(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    update(root)
+    take(root, "after-base", OLD, every(WHOLE))
+    update(root, {".hooks/tool_setup.py": "x = 3\n"})
+    take(root, "updated", {}, every(WHOLE))
+    head = save(root, SCREEN)
+    take(root, "after", OLD, every(WHOLE))
+    assert all(
+        "fix the screen" in (line or "") for line in old_finder_of(root, base, head)
+    )
+
+
 def test_a_later_markdown_capture_cannot_clear_old_findings(tmp_path: Path) -> None:
     root = ui_repo(tmp_path)
     base = head_of(root)

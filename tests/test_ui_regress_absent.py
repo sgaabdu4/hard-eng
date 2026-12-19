@@ -477,3 +477,17 @@ def test_an_old_base_record_without_a_digest_gets_the_update_message(
         data.update(step_targets=[DIGEST])
         record.write_text(json.dumps(data))
     assert problem(root) == ""
+
+
+def test_a_nearer_update_decides_which_click_was_absent(tmp_path: Path) -> None:
+    from test_base_capture_counts import read, take, update_branch
+
+    root, base, first, head = update_branch(tmp_path)
+    steps = LATER_CLICKS["menu"]
+    take(root, "after")
+    replayed(root, "after", steps=steps)
+    absent(root, base, steps=steps)
+    for image in images(root, "after-base"):
+        image.with_suffix(".json").rename(image.with_name("a-" + image.stem + ".json"))
+    absent(root, first, steps=steps, step=1)
+    assert ui_regress._absent_step(root, base, head, read(root, "after"), root) == 1

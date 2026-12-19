@@ -854,3 +854,15 @@ def test_a_current_engine_record_does_not_qualify_other_records_at_its_commit(
     at(root, head)
     old, same, _ = old_findings(root, head, base, [Path("after-390.png")], [digest])
     assert digest in old and digest in same
+
+
+def test_look_keeps_both_clean_ancestor_pictures(tmp_path: Path) -> None:
+    from test_base_capture_counts import SCREEN, save, take, ui_repo
+
+    root = ui_repo(tmp_path)
+    take(root, "earlier", shared="same")
+    base = save(root, {"features/x/PLAN.md": "# Plan\n"})
+    take(root, "after-base")
+    head = save(root, SCREEN)
+    take(root, "after", shared="same")
+    assert untouched_head(root, base, head)
