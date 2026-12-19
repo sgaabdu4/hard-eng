@@ -456,7 +456,7 @@ def test_a_name_read_at_the_branch_point_keeps_its_earlier_fail(
 
 
 @pytest.mark.parametrize("renamed", [False, True], ids=["kept", "renamed"])
-def test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name(
+def test_a_name_with_two_versions_closes_only_its_own_read(
     tmp_path: Path, project: Path, renamed: bool
 ) -> None:
     image = first_read(tmp_path, project, answer(1, f"image-1.png: {CARD}"))
@@ -479,8 +479,9 @@ def test_a_clean_picture_keeps_priority_over_older_bytes_at_its_name(
     capture(image, project)
     install_agent(tmp_path, "claude", 1, new_item())
     record = run_look(project, "codex", [current])
-    assert record["outcome"] == "clean"
-    assert not counted(record)
+    assert record["outcome"] == ("findings" if renamed else "clean")
+    assert bool(counted(record)) == renamed
+    assert "was" not in listed(record, "images")[0]
 
 
 def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones(

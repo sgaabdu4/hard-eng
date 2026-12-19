@@ -1,4 +1,4 @@
-"""A picture whose bytes equal an earlier read's bytes on the same one known route is the same picture under a new file name, so the closing read of develop applies to it."""
+"""Only a unique earlier name with unchanged bytes and route can supply a closing read under a new name."""
 
 import re
 from collections.abc import Callable
@@ -121,11 +121,32 @@ def test_a_renamed_picture_on_the_same_route_is_a_closing_read(
     again = move(renamed, project, "t-390.png")
     install_agent(tmp_path, "claude", 1, new_item())
     record = run_look(project, "codex", [again])
-    assert record["outcome"] == "clean"
+    assert record["outcome"] == "findings"
     [latest] = listed(record, "images")
     assert latest["picture"] == f"t-390.png {ROUTE}"
-    assert latest["was"] == "s-390.png"
-    assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
+    assert "was" not in latest
+    assert "not_counted" not in record
+
+
+@pytest.mark.parametrize("route", [ROUTE, "/deals"])
+def test_repeated_reads_allow_a_rename_only_on_one_stored_route(
+    tmp_path: Path, project: Path, route: str
+) -> None:
+    image = first_read(tmp_path, project)
+    next_head(project)
+    capture(image, project, route)
+    assert run_look(project, "codex", [image], ["--all"])["outcome"] == "clean"
+    next_head(project)
+    renamed = move(image, project, "s-390.png", route)
+    install_agent(tmp_path, "claude", 1, new_item())
+    record = run_look(project, "codex", [renamed], ["--all"])
+    [entry] = listed(record, "images")
+    if route == ROUTE:
+        assert record["outcome"] == "clean" and entry["was"] == image.name
+        assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
+    else:
+        assert record["outcome"] == "findings" and "was" not in entry
+        assert "not_counted" not in record
 
 
 CRAMPED = "image-1.png: the card is cramped"
@@ -211,12 +232,13 @@ def result(
     else:
         image = first_read(tmp_path, project, first, history=history)
     steps = flow.split()
-    old: str | None = None
+    alias: str | None = None
     reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
     for number, step in enumerate(steps, 1):
         design(project, KEPT, NEW, f"Cards use {number} borders.")
-        old = image.name if step == "link" or (step == "rename" and renamed) else None
-        if old:
+        moving = step == "link" or (step == "rename" and renamed)
+        alias = image.name if moving and len(history) == 1 else None
+        if moving:
             image = rename(image, project, f"capture-{number}.png")
         else:
             if step == "change":
@@ -226,7 +248,7 @@ def result(
             log = install_agent(tmp_path, "claude", 1, reply)
             previous = run_look(project, "codex", [image])
             assert previous["outcome"] == ("findings" if CRAMPED in reply else "clean")
-            assert listed(previous, "images")[0].get("was") == old
+            assert listed(previous, "images")[0].get("was") == alias
             history.append(read_result(previous, log))
     images = [image]
     if not recorded:
@@ -235,7 +257,7 @@ def result(
         images.append(manual)
     log = install_agent(tmp_path, "claude", len(images), second)
     record = run_look(project, "codex", images)
-    assert listed(record, "images")[0].get("was") == old
+    assert listed(record, "images")[0].get("was") == alias
     history.append(read_result(record, log))
     return history
 
@@ -298,7 +320,16 @@ def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
     assert outcome == expected
     assert bool(moved) == dropped
     assert bool(fails) == (expected == "findings")
-    assert actual == baseline
+    reused = "change" in flow and CASES[case][0] == good_answer(1)
+    second_rename = flow in ("link rename", "rename change rename")
+    for index, (seen, control) in enumerate(zip(actual, baseline, strict=True)):
+        if reused and index == 2:
+            assert seen == ("clean", set(), set(), [], set())
+        elif second_rename and index == len(actual) - 1:
+            counted = fails | {(rule, item, "") for rule, item, _ in moved}
+            assert seen == ("findings", counted, set(), [], set())
+        else:
+            assert seen == control
 
 
 @pytest.mark.parametrize("rename", [move, rename_keeping_record])
