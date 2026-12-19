@@ -621,9 +621,8 @@ class _EnvScanState(NamedTuple):
     deployed: dict[str, str]
     required: list[str]
     dotenv_state: tuple[list[str], list[str]]
-    stack_hits: list[str]
+    stack: tuple[list[str], bool]
     source: SourceScan
-    backed: bool = False
 
 
 def _empty_env_state(
@@ -643,7 +642,7 @@ def _empty_env_state(
         deployed,
         [],
         ([], []),
-        [],
+        ([], False),
         EMPTY_SOURCE_SCAN,
     )
 
@@ -725,9 +724,8 @@ def _scan_env_state(
         deployed,
         required,
         (dotenv_fixed, dotenv_candidates),
-        stack_hits,
+        (stack_hits, bool(backends)),
         SourceScan(source_facts, live_targets, source_hits, hardcoded),
-        bool(backends),
     )
 
 
@@ -756,7 +754,8 @@ def companion_env_findings(
 ) -> tuple[list[str], list[str], list[HardcodedMatch], list[HardcodedMatch]] | None:
     """Return `(live, base_hits, live_hardcoded, base_hardcoded)` for a companion pre-debt env branch, or `None` when blocked or inactive on `base`."""
     state = _cached_env_state(root)
-    extra = _recording_hits(state)
+    stack_hits, backed = state.stack
+    extra = _recording_hits(state) if backed else []
     live = [*state.live, *extra]
     dotenv_fixed, dotenv_candidates = state.dotenv_state
     if any(blocking(hit) for hit in live):
@@ -793,7 +792,7 @@ def companion_env_findings(
             )
         )
         hits.extend(source_hits)
-        hits.extend([*state.stack_hits, *extra])
+        hits.extend([*stack_hits, *extra])
         return True, hits, base_hardcoded
 
     base_active, base_hits, base_hardcoded = keep(
@@ -805,8 +804,6 @@ def companion_env_findings(
 
 
 def _recording_hits(state: _EnvScanState) -> list[str]:
-    if not state.backed:
-        return []
     from local_stack import recording_hits
 
     return recording_hits(state.all_names, state.all_texts)
@@ -819,13 +816,15 @@ def env_config_findings(
     *,
     stack: bool = True,
     tracked: set[str] | None = None,
-    recording: bool = True,
+    recording: Callable[[], bool] | None = None,
 ) -> list[str]:
-    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files; `recording` False skips the read of the CI jobs' recording on failure, which stays out of the kept scan."""
+    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files; the read of the CI jobs' recording on failure stays out of the kept scan and runs only for a project with a backend, when `recording` is None or answers True."""
     if not stack:
         return _scan_env_state(root, names, texts, False, tracked)[0]
     state = _cached_env_state(root, names, texts, tracked)
-    return [*state.live, *_recording_hits(state)] if recording else state.live
+    if state.stack[1] and (recording is None or recording()):
+        return [*state.live, *_recording_hits(state)]
+    return state.live
 
 
 def _is_config_path(name: str) -> bool:
