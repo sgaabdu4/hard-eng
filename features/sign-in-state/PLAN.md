@@ -34,7 +34,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 
 ## Acceptance + steps
 
-- [ ] Regression: A fresh session verifies what signin saved and reports the stores saved when the sign-in still cannot reopen → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_signin.py`.
+- [ ] Regression: A fresh session verifies what signin saved and reports the stores saved when the sign-in still cannot reopen → `tests/test_browser_signin.py::test_signin_refuses_unrestorable_login`, `.hooks/browser_indexed_db.py`.
 - [ ] An unsuccessful login gets its own failure, a late redirect gets time to finish, and a landing at the login URL without the sign-in form reports that the check cannot tell → `tests/test_browser_signin.py::test_signin_waits_and_distinguishes_the_login_result`.
 - [ ] A fresh sign-in opens the landing origin and path without its query or fragment. It removes an old file before the attempt and publishes the new file atomically at mode 600 after verification → `tests/test_browser_signin.py::test_signin_uses_only_the_landing_path_and_replaces_state`.
 - [ ] IndexedDB is copied only for the signed-in origin. A capture of the second origin receives none of its records. The fixture also distinguishes localhost from the loopback IP → `tests/test_browser_signin.py::test_signin_saves_only_landing_origin`.
@@ -42,7 +42,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] The first read sees the restored value at every width in the stepped capture path from `run_capture` → `tests/test_browser_signin.py::test_indexeddb_click_capture_restores_each_width`.
 - [ ] The plain session restores at its initial viewport step. Two measure records compare and have no navigation notes. A plain open that passes the copy refuses with the working order → `tests/test_browser_signin.py::test_indexeddb_measure_restores_on_the_first_step`.
 - [ ] Signing in again keeps the same position proof. Base and head from different fixture tokens keep neither token, copy nor any hash of the copy → `tests/test_browser_signin.py::test_indexeddb_refresh_leaves_position_proof`.
-- [ ] Expired state names the role's sign-in page and the signin command even on an immediate redirect without a data request. It keeps no image → `tests/test_browser_capture_pages.py::test_state_redirect_without_requests_names_signin`.
+- [ ] Regression: Expired state names the role's sign-in page and the signin command even on an immediate redirect without a data request. It keeps no image → `tests/test_browser_capture_pages.py::test_state_redirect_without_requests_names_signin`, `.hooks/ui_load_frames.py`.
 - [ ] An expired IndexedDB sign-in that leaves its stores filled still refuses when the app redirects to the role's login URL → `tests/test_browser_signin.py::test_expired_indexeddb_signin_names_login`.
 - [ ] A localStorage sign-in with no IndexedDB works with only the state file → `tests/test_browser_signin.py::test_local_storage_signin_uses_only_state`.
 - [ ] A failed restore keeps no image. Failure means the copy was not in place before app code ran, a restored database is gone after settle, or a store with saved records holds none → `tests/test_browser_signin.py::test_indexeddb_restore_failure_keeps_no_image`.
@@ -50,7 +50,7 @@ Decision: Keep the copy under `hardEngIndexedDB` inside `.hard-eng/browser/state
 - [ ] The copy restores the version, key paths, key generator and indexes. An index read works and an app opening an older version observes the saved version → `tests/test_browser_signin.py::test_indexeddb_preserves_schema`.
 - [ ] Values and keys accept strings, finite numbers, booleans, null, arrays and plain objects where IndexedDB permits them. A Blob, Date, typed array and a key containing a Date refuse by database and store names → `tests/test_browser_signin.py::test_signin_refuses_unsupported_indexeddb`.
 - [ ] Dump and restore failures disclose no stored values in either stream, record files or other browser outputs. The transfer never becomes an init script → `tests/test_browser_signin.py::test_indexeddb_failures_keep_saved_values_private`.
-- [ ] The hand-steps position refusal points to signin for reusable sign-in state → `tests/test_ui_regress.py::test_hand_steps_point_to_saved_signin`.
+- [ ] The hand-steps position refusal points to signin for reusable sign-in state → `tests/test_start_script_proof.py::test_the_recovery_names_the_noted_steps`.
 - [ ] The guide lists the stores that signin keeps → N/A — inspect the sentence and check the skill package with skill links and Biome.
 
 ## Baseline + execution
