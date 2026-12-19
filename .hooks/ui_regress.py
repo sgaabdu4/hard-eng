@@ -640,7 +640,7 @@ def base_capture_recovery(
     update, stuck = update_commit(root, base, tip)
     if update == taken or not (update or stuck):
         return ""
-    return _base_steps(
+    steps = _base_steps(
         base,
         stem,
         record,
@@ -649,6 +649,9 @@ def base_capture_recovery(
         stuck=stuck,
         before=before,
     )
+    if update and not before and record.get("findings"):
+        return f"{steps}. If this change introduced the finding, {FIX_SCREEN}"
+    return steps
 
 
 def _base_steps(
