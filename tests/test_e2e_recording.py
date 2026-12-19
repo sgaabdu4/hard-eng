@@ -497,6 +497,25 @@ def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(
     assert len(calls) == 1
 
 
+def test_the_recording_read_finds_the_backends_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_stack
+
+    root = _github(tmp_path, BARE_WORKFLOW)
+    calls: list[int] = []
+    find: Callable[..., list[str]] = local_stack.project_backends
+
+    def counted(names: list[str]) -> list[str]:
+        calls.append(1)
+        return find(names)
+
+    monkeypatch.setattr(local_stack, "project_backends", counted)
+    (hit,) = env_config.env_config_findings(root)
+    assert "keeps no recording when it fails" in hit
+    assert len(calls) == 1
+
+
 def test_the_rule_for_a_server_only_failure_names_each_step() -> None:
     from conftest import SOURCE
 
