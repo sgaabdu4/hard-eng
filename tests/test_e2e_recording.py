@@ -555,4 +555,3 @@ def test_the_companion_env_compare_sees_the_recording_findings(tmp_path: Path) -
     live, base_hits, _, _ = compared
     (recording,) = [hit for hit in live if "keeps no recording" in hit]
     assert recording in base_hits
-
