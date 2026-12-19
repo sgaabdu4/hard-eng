@@ -10,16 +10,18 @@ Journeys: N/A — command-line tool change (`check` failure text); no user-facin
 ## Sources + coverage
 
 Sources: GitHub issue #1537 (body, no comments), read in full; the coordinator brief of 19 Dec for this build, read in full; https://nextjs.org/docs/app/guides/upgrading/version-16 (section "Concurrent `dev` and `build`"), read in full; https://nextjs.org/docs/app/api-reference/cli/next (`next dev` "Good to know" and `next typegen` output), read in full; https://nextjs.org/docs/app/api-reference/config/next-config-js/distDir, read in full.
-Reviewer: Pending — the coordinator starts the second reader; this builder may start no subagent (brief of 19 Dec: "Start no subagent.").
+Reviewer: a second reader of another model family, started by the coordinator, read only the sources and this plan at 25656880a. It found 6 items; the coordinator ruled on each and each is repaired here: a row and a test for the order of the note's parts; the regression replay and the commit-order check in Execution and Verification; the `stat` count, with the coordinator's amended limit and a test on a passing build; the brief, not the issue, as the source of the age, remove-command and server rows; the candidate A row without a condition of my own; the `distDir` limit says that an old default folder still gets the note.
 Deliverables: None
 
 - #1537 point 3 (a failure that a clean rebuild removes names the folder): In scope — A failed build whose package held `.next` before the run prints one note
-- #1537 point 3, folder age and the remove command: In scope — A failed build whose package held `.next` before the run prints one note
-- #1537 point 3, a development server folder inside: In scope — A development server folder inside the old output asks to stop that server first
-- #1537 points 1 and 2 (what runs before a build gate today; a per-stack separate or clean output folder, or a refusal for a live server): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the coordinator brief of 19 Dec asks for candidate B only; the study of 19 Dec answers point 1, and candidate A waits for a repro of a gate command that leaves a live server
+- Brief "The outcome" point 1, folder age and the remove command: In scope — A failed build whose package held `.next` before the run prints one note
+- Brief "The outcome" point 1, the note starts with its condition and gives the remove command before the rerun line: In scope — The note starts with its condition
+- Brief "The outcome" point 1, a development server folder inside: In scope — A development server folder inside the old output asks to stop that server first
+- #1537 points 1 and 2 (what runs before a build gate today; a per-stack separate or clean output folder, or a refusal for a live server): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the coordinator brief of 19 Dec names "The outcome (candidate B only)"; the study of 19 Dec answers point 1
 - Brief: the note never blocks and prints nothing when the build passes or held no known folder before the run: In scope — A passing build prints no note
 - Brief: one owner for the folder list, read by `ship cleanup` and the note: In scope — `ship cleanup` still judges the same folders after the move
 - Brief: no hook gets slower: In scope — A quick check loads no note module and reads no output folder
+- Coordinator ruling of 19 Dec on the `stat` count (nothing at turn end; on a passing build at most one `stat` for each known folder name beside that gate's manifest, no other new work): In scope — A passing build of a `javascript` package looks at one folder name
 - Brief: a reader of a framework's own output-folder setting: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the coordinator brief of 19 Dec leaves this reader out of this step
 
 ## Repository context
@@ -37,34 +39,37 @@ Handoff: Approval
 Authority: Coordinator brief of 19 Dec 2026 for issue #1537 ("First priority for the owner"; "The outcome (candidate B only)"). "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
 Decision: `OUTPUT_FOLDERS` moves to `project_files.py`, which every hook entry already loads, so the move adds no module load to any path; `worktree_cleanup` imports it from there. The move is its own commit. The fix then splits it: `BUILD_OUTPUT_FOLDERS` holds `build`, `.gradle`, `target` and `.next`; `OUTPUT_FOLDERS` is the dependency folders (`node_modules`, `.dart_tool`, `Pods`, `vendor`) plus `BUILD_OUTPUT_FOLDERS`, so `ship cleanup` judges the same eight folders.
 Decision: `generated_files_note` stays in `process_group.py`. `remembered_output` runs for every gate, quick gates too; moving that note to the new module would load it when a quick Dart analysis fails at turn end.
-Decision: `run_gate` loads `build_output_note` only inside `if gate.get("role") == "build"`, before `run_limited_gate`. The folder names to look at come from the group's language through `gate_config.LANGUAGES` with no file access: a `javascript` group looks only at `.next`. A group with no language looks at every name of `BUILD_OUTPUT_FOLDERS`. Each name costs one `os.stat`, which also gives the folder time before the build rewrites it.
-Decision: after a failure, the note keeps only folders whose manifest is beside them, and checks for `.next/dev`. It prints after the `Rerun:` line through the `note` slot of `emit_rerun`, so the text that `debt` stores for the gate stays the same. No note when the gate hit its time limit (`gate_times.STOPPED_AT_LIMIT`) or the check was stopped (`process_group.STOPPED`).
+Decision: `run_gate` loads `build_output_note` only inside `if gate.get("role") == "build"`, before `run_limited_gate`. The folder names to look at come from the group's language through `gate_config.LANGUAGES` with no file access, so the manifest decides them: a `javascript` group looks only at `.next`, a `dart` group only at `build`. A group with no language looks at nothing and gets no note. Each name costs one `os.stat`, which also gives the folder time before the build rewrites it; a passing build does nothing more.
+Decision: after a failure, the note checks for `.next/dev`. It prints after the `Rerun:` line through the `note` slot of `emit_rerun`, so the text that `debt` stores for the gate stays the same. No note when the gate hit its time limit (`gate_times.STOPPED_AT_LIMIT`) or the check was stopped (`process_group.STOPPED`).
 Decision: the note's rerun line is `process_group.rerun_note` with the same groups that `emit_rerun` gets, so it equals the printed `Rerun:` line. The remove command is `rm -rf <path from the repository root>`, quoted with `shlex.quote`; a package at `.` gives `rm -rf .next`.
-Limit: default folder names only. Hard Eng does not read `distDir` or any other output-folder setting, so a project that moves its output gets no note. For JavaScript the list holds only `.next`; `dist`, `build` and `out` beside `package.json` are not in it, because adding them would change what `ship cleanup` judges.
+Limit: default folder names only. Hard Eng does not read `distDir` or any other output-folder setting, so a project that moves its output gets no note for the moved folder. An old default folder left in the package (such as `.next` after `distDir` moved) still gets the note; its condition and "may" keep it true, since the build may not read that folder. For JavaScript the list holds only `.next`; `dist`, `build` and `out` beside `package.json` are not in it, because adding them would change what `ship cleanup` judges.
 Limit: the note also shows for a real code failure while an old folder is present. Its first words make it conditional; the cost of a wrong steer is one extra build.
 Limit: `run_gate` sees only that the gate failed, so the note also shows when the command could not start (a missing tool). The tool error names no changed file, so the agent may remove the folder for nothing; the cost is one extra build.
-Limit: a `build` gate of a group with no language looks at all four build folder names, so it costs four `stat` calls, not the one of a `javascript` group. Every build gate that setup writes is in a `javascript` group.
+Limit: a `build` gate of a group with no language gets no note, because no manifest names its folders. Every build gate that setup writes is in a `javascript` group, since the build role is required only there.
 Decision: the note's rerun line is the plain command, with no `Rerun:` word, so no reader of the log counts a second rerun line; `failed_gates.FAILED_COMMAND_LINE` finds the same failed gates with and without the note.
 
 ## Acceptance + steps
 
-Each fix follows a failing test committed first. Commit order: this plan; the guard test for `ship cleanup`; red `tests/test_build_output_note.py`; the move of `OUTPUT_FOLDERS`; the fix.
+Each fix follows a failing test committed first. Commit order: this plan; the guard test for `ship cleanup`; red `tests/test_build_output_note.py` with the second reader's repairs to this plan; the move of `OUTPUT_FOLDERS`; the fix.
 
 - [ ] Logic: `ship cleanup` still judges the same folders after the move: each of the eight folder names beside its manifest is regenerable, and `dist` beside `package.json` is not → `tests/test_build_output_note.py::test_ship_cleanup_still_judges_the_same_folders`.
 - [ ] Regression: A failed build whose package held `.next` before the run prints one note that names the folder, its age, the remove command and a rerun line equal to the printed `Rerun:` line, for a package at `web` and at `.` → `tests/test_build_output_note.py::test_a_failed_build_with_an_old_output_folder_names_the_folder`, after the fix in `.hooks/gate_runner.py`, `.hooks/build_output_note.py` and `.hooks/project_files.py`.
+- [ ] Logic: The note starts with its condition ("If the error names no file that you changed"), then names the folder and its age, then gives the remove command, then the rerun line, in that order → `tests/test_build_output_note.py::test_the_note_starts_with_its_condition_and_gives_the_remove_command_before_the_rerun_line`.
 - [ ] Logic: A development server folder inside the old output asks to stop that server first → `tests/test_build_output_note.py::test_a_dev_server_folder_inside_asks_to_stop_the_server_first`.
 - [ ] Logic: The same failed build with no output folder prints no note, and with only `node_modules` it prints no note → `tests/test_build_output_note.py::test_a_failed_build_with_no_output_folder_prints_no_note`.
 - [ ] Logic: A passing build prints no note → `tests/test_build_output_note.py::test_a_passing_build_prints_no_note`.
 - [ ] Logic: A folder that the failing build made itself prints no note → `tests/test_build_output_note.py::test_a_folder_that_the_failing_build_made_prints_no_note`.
 - [ ] Logic: A failed gate of another role prints no note → `tests/test_build_output_note.py::test_a_failed_gate_of_another_role_prints_no_note`.
+- [ ] Logic: A build stopped at its time limit prints no note → `tests/test_build_output_note.py::test_a_build_stopped_at_its_time_limit_prints_no_note`.
+- [ ] Logic: A passing build of a `javascript` package looks at one folder name: one `os.stat` of `.next` and no other output-folder, `dev` or manifest look; a failed build adds no second look at `.next` → `tests/test_build_output_note.py::test_a_passing_build_looks_at_one_folder_name` and `tests/test_build_output_note.py::test_a_failed_build_with_an_old_output_folder_names_the_folder`.
 - [ ] Logic: The note changes no exit code and no other output: the failed build gives the same result and, without the note lines and elapsed times, the same output with and without the folder → `tests/test_build_output_note.py::test_the_note_changes_no_result_and_no_other_output`.
-- [ ] Logic: A quick check loads no note module and reads no output folder, and a full check of the same project does both → `tests/test_build_output_note.py::test_a_quick_check_loads_no_note_module_and_reads_no_output_folder`; the existing module-load tests `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_stop_with_shards_set_loads_no_shard_module` pass unchanged.
+- [ ] Logic: A quick check loads no note module and reads no output folder; a full check of the same project loads it for the build gate, and its group with no language reads no output folder → `tests/test_build_output_note.py::test_a_quick_check_loads_no_note_module_and_reads_no_output_folder`; the existing module-load tests `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_stop_with_shards_set_loads_no_shard_module` pass unchanged.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: `check --base origin/develop --quick` on develop 8c2b99e25 in a clean worktree: exit 0.
-Execution: one builder, in the commit order above; focused tests and `check --base origin/develop --static` and `--quick` after each code commit; one `check --base origin/develop --shard rest` at the end. The coordinator runs `challenge`, `hook_work` and the Complete check, and pushes.
+Execution: one builder, in the commit order above; focused tests and `check --base origin/develop --static` and `--quick` after each code commit; at the end, in one `flock` call, the focused tests and `check --base origin/develop --shard rest`; then the regression replay of each `Regression:` row on the tree before its fix with the head's tests laid over it, and the commit-order check `plan_order.order_problem(Path.cwd(), "origin/develop")`, which must give `None`. The coordinator runs `challenge`, `hook_work` and the Complete check, and pushes.
 
 ## Risks + recovery
 
@@ -78,7 +83,7 @@ N/A — no screen; the change is command-line text.
 ## Verification
 
 Result: Pending
-Evidence: Pending — focused tests, static and quick checks after each code commit; `--shard rest` at the end.
+Evidence: Pending — focused tests, static and quick checks after each code commit; `--shard rest`, the regression replay and the commit-order check at the end.
 E2E: N/A — no user journey; the tests run the real `run_gate` and `check` on a fixture repository.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
