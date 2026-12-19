@@ -257,3 +257,24 @@ def test_the_outcome_and_the_settle_rule_read_a_placeless_point_as_the_round_kin
         "findings" if unplaced or not placed else "clean",
         unplaced,
     )
+
+
+STALE_URL = "must fix The response contains a stale URL."
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [(f"404:2 {STALE_URL}", "delta"), (STALE_URL, "open")],
+    ids=["file-name-with-no-letter", "marker-first-with-no-place"],
+)
+def test_a_finding_line_whose_file_name_holds_no_letter_is_no_placeless_point(
+    branch: Path, line: str, kind: str
+) -> None:
+    (branch / "src").mkdir()
+    (branch / "src/a.py").write_text(FIVE)
+    last = reviewed(branch)
+    changed(branch / "src/a.py", "hunk")
+    commit(branch, "the fix")
+    text = f"{line}\nVERDICT: findings\n"
+    assert challenge.unplaced_must_fix(text) == (kind == "open")
+    assert round_kind(branch, last, text) == kind
