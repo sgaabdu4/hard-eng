@@ -137,6 +137,22 @@ def test_an_added_design_line_counts_only_an_item_that_quotes_it(
     assert f"- not counted: Alignment: {dropped} ({DELTA})" in capsys.readouterr().out
 
 
+def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = clean_round(tmp_path, project)
+    add_line(project)
+    capsys.readouterr()
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": item(1, "status chip", ADDED)}
+    )
+    assert "Unlike other later reads, this read may add a new item" in prompt
+    assert record["outcome"] == "findings"
+    out = " ".join(capsys.readouterr().out.split())
+    assert "a new one in a closing read, is not counted" not in out
+    assert "quotes such a line counts: like every counted Fail, it needs a fix" in out
+
+
 def test_an_added_library_line_gives_a_delta_read(
     tmp_path: Path, project: Path
 ) -> None:
