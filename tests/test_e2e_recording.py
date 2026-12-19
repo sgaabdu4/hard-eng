@@ -721,6 +721,31 @@ def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
     assert ("move the steps that read it" in printed) is secret
 
 
+@pytest.mark.parametrize("anchor_in_secret_job", [False, True])
+def test_the_writer_adds_no_upload_to_steps_another_job_shares(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], anchor_in_secret_job: bool
+) -> None:
+    import local_stack_setup
+    from shards import UPLOAD
+
+    deploy = "  deploy:\n    runs-on: ubuntu-latest\n    env:\n      KEY: ${{ secrets.KEY }}\n    steps: "
+
+    def shared(workflow: str) -> str:
+        head, rest = workflow.split("\n  local-stack:\n", 1)
+        job, steps = rest.split("    steps:\n", 1)
+        if anchor_in_secret_job:
+            return f"{head}\n{deploy}&shared\n{steps}  local-stack:\n{job}    steps: *shared\n"
+        return (
+            f"{head}\n  local-stack:\n{job}    steps: &shared\n{steps}{deploy}*shared\n"
+        )
+
+    _, after = _write_again(tmp_path, shared)
+    assert local_stack_setup.KEEP_NAME not in after
+    printed = capsys.readouterr().err
+    assert "shares its steps with `deploy`" in printed
+    assert UPLOAD.split(" #")[0] not in printed
+
+
 def test_the_writer_reads_the_checked_job_from_the_parsed_steps(
     tmp_path: Path,
 ) -> None:
