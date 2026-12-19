@@ -40,7 +40,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 `hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow name is the constant `ci`.
 
 - `switch-offs-added` and `js-types` are expected for every change that has a file.
-- `js-format` and `js-lint` are expected when a source file is added or edited.
+- `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
 - `js-test` is expected when a picked package has a test file at the base or at the head, so a change that deletes the tests cannot remove it.
 - `changed-lines-covered` is expected when a source line of a picked package is added or edited.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.

@@ -613,6 +613,29 @@ fn tsc_files_and_total_time_must_come_once_each_in_order_in_every_block()
 }
 
 #[test]
+fn a_tsc_diagnostic_inside_a_statistics_block_makes_the_run_invalid() -> Result<(), Box<dyn Error>>
+{
+    let error = "packages/app/src/a.ts(1,33): error TS2305: Module has no exported member 'x'.\n";
+    for (case, text) in [
+        (
+            "between-files-and-total",
+            format!("Files: 228\n{error}Total time: 0.031s\n"),
+        ),
+        (
+            "after-files",
+            format!("Files: 228\nLines: 40\n{error}Memory used: 44170K\nTotal time: 0.031s\n"),
+        ),
+        (
+            "second-block",
+            format!("Files: 228\nTotal time: 0.031s\nFiles: 12\n{error}Total time: 0.5s\n"),
+        ),
+    ] {
+        invalid_with_exit_zero(&format!("tsc-inside-{case}"), &Format::Tsc, Some(&text))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error>> {
     let text = format!("{TSC_ERRORS}{TSC_STATS}");
     assert_eq!(

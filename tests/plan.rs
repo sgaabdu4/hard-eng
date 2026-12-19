@@ -880,22 +880,48 @@ fn a_program_named_by_the_repository_settings_never_runs_during_the_trust_probe(
 
 #[test]
 fn a_project_hook_never_runs_during_a_check() -> Result<(), Box<dyn Error>> {
-    let marker = scratch::scratch("plan-hook-marker")?.join("ran");
+    let marks = scratch::scratch("plan-hook-marker")?;
     let repo = ready("plan-hook")?;
-    for name in ["post-index-change", "pre-commit", "post-checkout"] {
+    let hooks = ["post-index-change", "pre-commit"];
+    for name in hooks {
         script(
             &repo.root.join(".git/hooks").join(name),
-            &format!("#!/bin/sh\ntouch {}\n", marker.display()),
+            &format!("#!/bin/sh\ntouch {}\n", marks.join(name).display()),
         )?;
     }
     repo.append(
         "packages/shared/src/money.test.ts",
         "\ntest(\"one more\", () => {\n  expect(1).toBe(1);\n});\n",
     )?;
-    for command in ["check", "verify"] {
+    for (command, job) in [("check", "js-lint"), ("verify", "js-test")] {
         let out = repo.run(command)?;
-        assert!(out.status.code().is_some(), "{command}");
-        assert!(!marker.exists(), "a project hook ran during {command}");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{command}: {}",
+            text(&out.stderr)
+        );
+        assert!(
+            repo.records(&[job])?.contains_key(job),
+            "{command} wrote no {job} record, so its tree calculation did not run"
+        );
+        for name in hooks {
+            assert!(
+                !marks.join(name).exists(),
+                "the {name} hook ran during {command}"
+            );
+        }
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(
+        &repo.root,
+        &["commit", "-q", "--allow-empty", "-m", "control"],
+    )?;
+    for name in hooks {
+        assert!(
+            marks.join(name).exists(),
+            "the {name} hook is not live in this repository, so the test proves nothing"
+        );
     }
     Ok(())
 }
@@ -944,13 +970,22 @@ fn a_relative_path_entry_that_leaves_the_project_folder_finds_a_git_outside_it()
         "\nexport const touched = 1;\n",
     )?;
     let outside = repo.root.parent().ok_or("no parent")?.join("outside-tools");
+    let marker = scratch::scratch("plan-relative-git-marker")?.join("ran");
     script(
         &outside.join("git"),
-        &format!("#!/bin/sh\nexec {} \"$@\"\n", real_git()?.display()),
+        &format!(
+            "#!/bin/sh\ntouch {}\nexec {} \"$@\"\n",
+            marker.display(),
+            real_git()?.display()
+        ),
     )?;
     let home = scratch::scratch("plan-relative-git-home")?;
     let out = jobs_with_path(&repo, Path::new("../outside-tools"), &home)?;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        marker.exists(),
+        "the git at the relative path was not the one that ran"
+    );
     Ok(())
 }
 
