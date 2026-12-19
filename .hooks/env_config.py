@@ -963,7 +963,10 @@ def env_config_command(root: Path) -> int:
     """CLI entry point for `python3 .hooks/hard-eng.py env-config`."""
     from env_config_dotenv import tracked_git_paths
     from env_config_values import escape_unsafe_chars
+    from tool_setup import ensure_python_runtime
     from whole_project import listed_names, text_files
+
+    ensure_python_runtime()
 
     names = listed_names(root)
     texts = text_files(root, project_names(root, names, legacy_hooks=False))

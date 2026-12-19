@@ -14,7 +14,9 @@ from local_stack import (
     CLI_PINS,
     E2E_STEP,
     EXACT,
+    FLUTTER_REPORT,
     JOB,
+    KEEP_TITLE,
     ONE_PLAYWRIGHT_RUN,
     OUTPUT,
     TRACE_FLAGS,
@@ -33,6 +35,7 @@ TOOL_STEPS = re.compile(
     r"(?ms)^    env:\n      EXTRA_SDK_TOOLS:.*?^          bun-version: [^\n]*\n"
 )
 TOP_LEVEL_AFTER_JOBS = re.compile(r"(?m)^\S")
+NEXT_JOB = re.compile(r"(?m)^ {0,2}\S")
 STACK_START_MINUTES = 10
 STARTED = ".git/hard-eng-local-stack-$CI_JOB_ID"
 STACK_NAME = (
@@ -63,7 +66,7 @@ RUN_E2E = (
     '          bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&\n'
     '          bun x --package="$MISE_PACKAGE" mise --no-config exec "${tools[@]}" -- %s\n'
 )
-KEEP_NAME = "      - name: Keep the E2E recording of a failed run\n"
+KEEP_NAME = f"      - name: {KEEP_TITLE}\n"
 KEEP = (
     KEEP_NAME + "        if: failure()\n"
     "        uses: %s\n"
@@ -222,23 +225,49 @@ def add_local_stack_job(
         end = after.start() if after else len(content)
         tail = "\n" + content[end:] if after else ""
         content = content[:end].rstrip("\n") + "\n\n" + job + tail
-    if KEEP_NAME not in content and STOP_NAME in content and _keeps(content):
-        from shards import UPLOAD
-
-        suite, _ = e2e_suite(*project_files(root))
-        keep = KEEP % (UPLOAD, output_folder(suite))
-        content = content.replace(STOP_NAME, keep + STOP_NAME, 1)
+    if KEEP_NAME not in content:
+        content = _with_keep(root, content)
     _require_job(config)
     return content
 
 
-def _keeps(content: str) -> bool:
-    """Whether the job may upload its recording: the CI secret upload rule refuses it beside a secret that the job or the workflow reads."""
+def _with_keep(root: Path, content: str) -> str:
+    """Add the recording step before the stop step of the generated job, only when that job reads no secret (CI secret upload rule); else print the step for the owner."""
     from ci_cache import workflow_parts
     from ci_secret_upload import github_secret_names
+    from local_stack import upload_step
 
     data, jobs = workflow_parts(content)
-    return not github_secret_names(data.get("env"), jobs.get(JOB))
+    if not jobs:
+        print(
+            "Local stack: recording step not added: Hard Eng cannot read the workflow as YAML, "
+            "so it cannot check the secret reads; correct the YAML, then run "
+            "`python3 .hooks/hard-eng.py local-stack write` again.",
+            file=sys.stderr,
+        )
+        return content
+    job = jobs.get(JOB)
+    if isinstance(job, dict) and github_secret_names(data.get("env"), job):
+        return content
+    suite, _ = e2e_suite(*project_files(root))
+    folder = output_folder(suite)
+    start = content.find("\n" + JOB_NAME)
+    after = NEXT_JOB.search(content, start + 1 + len(JOB_NAME)) if start >= 0 else None
+    stop = (
+        content.find(STOP_NAME, start, after.start() if after else len(content))
+        if start >= 0 and isinstance(job, dict)
+        else -1
+    )
+    if stop < 0:
+        print(
+            f"Local stack: recording step not added: no `{JOB}` job with the generated stop step; "
+            f"add {upload_step(folder)} after the step that runs `{CI_RUN}`.",
+            file=sys.stderr,
+        )
+        return content
+    from shards import UPLOAD
+
+    return content[:stop] + KEEP % (UPLOAD, folder) + content[stop:]
 
 
 def _job_wanted(
@@ -470,9 +499,8 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
             for driver, target in pairs
         ) + "\n  exit 0", ""
     if suite.kind == "flutter":
-        report = f"--file-reporter=json:{OUTPUT}/e2e.json -d flutter-tester"
-        line = f"exec {suite.command} {report} --dart-define={defined}"
-        return f"{enter}mkdir -p {OUTPUT}\n  {line}", ""
+        line = f"exec {suite.command} {FLUTTER_REPORT} -d flutter-tester"
+        return f"{enter}{line} --dart-define={defined}", ""
     manifest = json.loads(
         texts.get(
             f"{suite.package}/package.json" if suite.package else "package.json", "{}"
@@ -695,6 +723,9 @@ def local_stack_command(
     if action == "changed":
         return changed_command(root, base or "")
     if action == "write":
+        from tool_setup import ensure_python_runtime
+
+        ensure_python_runtime()
         return write_command(root)
     from local_stack_smoke import smoke_command
 

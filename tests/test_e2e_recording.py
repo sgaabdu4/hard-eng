@@ -149,6 +149,30 @@ def test_a_job_whose_upload_path_cannot_be_read_gets_the_finding(
     assert why in _one_finding(tmp_path, kind, text)
 
 
+@pytest.mark.parametrize(
+    ("condition", "passes"),
+    [
+        ("failure()", True),
+        ("${{ always() }}", True),
+        ("' !cancelled() '", True),
+        ("always() && steps.e2e.outcome == 'success'", False),
+        ("steps.e2e.outcome == 'success'", False),
+        ("failure() && github.ref == 'refs/heads/main'", False),
+    ],
+)
+def test_the_upload_condition_must_cover_a_failed_run(
+    tmp_path: Path, condition: str, passes: bool
+) -> None:
+    upload = UPLOAD_STEP.format(path="test-results").replace("failure()", condition)
+    root = _github(tmp_path, BARE_WORKFLOW + upload)
+    found = _recording(root)
+    if passes:
+        assert found == []
+    else:
+        (hit,) = found
+        assert "`failure()`, `always()` or `!cancelled()`" in hit
+
+
 def test_a_job_that_reads_a_project_secret_is_still_refused(tmp_path: Path) -> None:
     workflow = BARE_WORKFLOW.replace(
         "      - run: sh scripts/local-stack.sh e2e\n",
@@ -187,6 +211,8 @@ PLAYWRIGHT = (
         ("playwright test", True),
         ("bunx playwright test --project=chromium", True),
         ("playwright test && echo done", False),
+        ("playwright test\\necho done", False),
+        ("playwright test --", False),
         ("vitest run e2e", False),
     ],
 )
@@ -393,6 +419,56 @@ def test_a_playwright_suite_without_the_trace_flags_gets_a_finding(
     assert env_config.env_config_findings(root) == []
 
 
+@pytest.mark.parametrize(
+    ("flags", "found"),
+    [
+        ("--output=test-results --trace=retain-on-failure", False),
+        ("--trace retain-on-failure --output test-results", False),
+        ("--trace=retain-on-failure --output=test-results-ci", True),
+        ("--trace=retain-on-failure-x --output=test-results", True),
+    ],
+)
+def test_the_trace_check_reads_whole_arguments_in_any_order(
+    tmp_path: Path, flags: str, found: bool
+) -> None:
+    root = _github(tmp_path, BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"))
+    _write(root, "package.json", PLAYWRIGHT_ROOT.format(script="playwright test"))
+    script = SUPABASE_SCRIPT.replace(
+        "exec bun run test:e2e\n", f"exec bun run test:e2e {flags}\n"
+    )
+    _write(root, "scripts/local-stack.sh", script)
+    assert bool(_trace(root)) is found
+
+
+FLUTTER_RUN = "exec flutter test integration_test -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n"
+
+
+def test_a_flutter_suite_without_the_json_report_gets_a_finding() -> None:
+    import local_stack
+
+    name = ".github/workflows/hard-eng.yml"
+    base = {
+        "pubspec.yaml": "name: app\n",
+        name: BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"),
+    }
+    tests = {"integration_test/app_test.dart": "void main() {}\n"}
+    old = {**base, **tests, "scripts/local-stack.sh": f"#!/bin/sh\n{FLUTTER_RUN}"}
+    (hit,) = local_stack.recording_findings(list(old), old)
+    flag = "--file-reporter=json:test-results/e2e.json"
+    assert f"run `flutter test integration_test {flag}`" in hit
+    assert "mkdir" not in hit
+    line = FLUTTER_RUN.replace("integration_test ", f"integration_test {flag} ")
+    fixed = {**old, "scripts/local-stack.sh": f"#!/bin/sh\n{line}"}
+    assert local_stack.recording_findings(list(fixed), fixed) == []
+    drive = {
+        **base,
+        "test_driver/app_test.dart": "void main() {}\n",
+        "test_driver/app.dart": "void main() {}\n",
+        "scripts/local-stack.sh": "#!/bin/sh\nflutter drive --driver=test_driver/app_test.dart --target=test_driver/app.dart -d flutter-tester\n",
+    }
+    assert local_stack.recording_findings(list(drive), drive) == []
+
+
 def _trace(root: Path) -> list[str]:
     return [hit for hit in env_config.env_config_findings(root) if "trace" in hit]
 
@@ -457,6 +533,29 @@ def test_the_update_adds_no_upload_beside_a_workflow_that_reads_a_secret(
     import local_stack
     import local_stack_setup
 
+    name, after = _write_again(tmp_path, _top_secret)
+    assert local_stack_setup.KEEP_NAME not in after
+    assert secret_upload_hits(name, after) == []
+    (hit,) = local_stack.recording_findings([name], {name: after})
+    assert "reads KEY" in hit
+
+
+def _top_secret(workflow: str) -> str:
+    return workflow.replace(
+        "\njobs:\n", "\nenv:\n  KEY: ${{ secrets.KEY }}\njobs:\n", 1
+    )
+
+
+def _write_again(
+    tmp_path: Path,
+    change: Callable[[str], str],
+    monkeypatch: pytest.MonkeyPatch | None = None,
+) -> tuple[str, str]:
+    """Run `local-stack write` on an installed generated workflow that has no recording step, after `change`; give the workflow name and text after the write. With `monkeypatch`, the write runs with no YAML reader."""
+    import sys
+
+    import local_stack_setup
+
     name = ".github/workflows/hard-eng.yml"
     config = _project(tmp_path, "supabase/config.toml")
     _write(tmp_path, "package.json", PLAYWRIGHT.format(script="playwright test"))
@@ -465,15 +564,61 @@ def test_the_update_adds_no_upload_beside_a_workflow_that_reads_a_secret(
     current = _adapt(tmp_path, config)[name]
     step = current.index(local_stack_setup.KEEP_NAME)
     old = current[:step] + current[current.index(local_stack_setup.STOP_NAME) :]
-    old = old.replace("\njobs:\n", "\nenv:\n  KEY: ${{ secrets.KEY }}\njobs:\n", 1)
-    _write(tmp_path, name, old)
+    _write(tmp_path, name, change(old))
     _write(tmp_path, "hard-eng.gates.json", json.dumps(config))
+    if monkeypatch:
+        monkeypatch.setitem(sys.modules, "yaml", None)
     local_stack_setup.write_command(tmp_path)
-    after = (tmp_path / name).read_text()
+    return name, (tmp_path / name).read_text()
+
+
+def test_the_writer_adds_no_upload_to_a_workflow_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import local_stack_setup
+
+    _, after = _write_again(tmp_path, _top_secret, monkeypatch)
     assert local_stack_setup.KEEP_NAME not in after
-    assert secret_upload_hits(name, after) == []
-    (hit,) = local_stack.recording_findings([name], {name: after})
-    assert "reads KEY" in hit
+    assert "cannot read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("secret", [True, False])
+def test_the_writer_adds_the_upload_only_to_the_job_it_checked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], secret: bool
+) -> None:
+    import local_stack_setup
+    from shards import UPLOAD
+
+    env = "    env:\n      KEY: ${{ secrets.KEY }}\n" if secret else ""
+
+    def renamed(workflow: str) -> str:
+        return workflow.replace("\n  local-stack:\n", f"\n  browser-e2e:\n{env}", 1)
+
+    _, after = _write_again(tmp_path, renamed)
+    assert local_stack_setup.KEEP_NAME not in after
+    assert UPLOAD.split(" #")[0] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["local-stack write", "env-config"])
+def test_the_commands_that_read_workflows_load_the_yaml_runtime_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    import local_stack_setup
+    import tool_setup
+
+    class Loaded(Exception):
+        pass
+
+    def loaded(**_: object) -> None:
+        raise Loaded
+
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", loaded)
+    _git(tmp_path, "init", "-q")
+    with pytest.raises(Loaded):
+        if command == "env-config":
+            env_config.env_config_command(tmp_path)
+        else:
+            local_stack_setup.local_stack_command(tmp_path, "write", None, None)
 
 
 def test_the_full_check_scans_the_env_rules_once_whatever_the_recording_flag(

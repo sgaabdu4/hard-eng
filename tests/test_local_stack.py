@@ -279,7 +279,8 @@ def test_the_e2e_mode_must_run_the_project_suite(tmp_path: Path) -> None:
     _write(root, "pubspec.yaml", "name: app\n")
     _write(root, "integration_test/app_test.dart", "void main() {}\n")
     flutter = SUPABASE_SCRIPT.replace(
-        "exec bun run test:e2e", "exec flutter test integration_test"
+        "exec bun run test:e2e",
+        "exec flutter test integration_test --file-reporter=json:test-results/e2e.json",
     )
     _write(root, "scripts/local-stack.sh", flutter)
     assert _findings(root) == []
