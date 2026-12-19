@@ -121,6 +121,70 @@ def test_signin_refuses_unrestorable_login(
     assert not role.exists()
 
 
+@pytest.mark.parametrize("cookie", [True, False], ids=["cookie", "indexeddb"])
+def test_signin_learns_which_stores_survive_an_outbox_flush(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+    capsys: pytest.CaptureFixture[str],
+    cookie: bool,
+) -> None:
+    then = 'window.name = "first";' + move_to("/app.html")
+    write = write_account(TOKEN, then).replace("people", "outbox")
+    if cookie:
+        write = 'document.cookie = "fixture=signed; Path=/";' + write
+    else:
+        write = (
+            write_account(TOKEN, then)
+            .replace(
+                "  const store = writing",
+                '  writing.result.createObjectStore("outbox");\n  const store = writing',
+            )
+            .replace('transaction("people",', 'transaction(["people", "outbox"],')
+            .replace(
+                "  transaction.oncomplete",
+                '  transaction.objectStore("outbox").put("pending", 1);\n  transaction.oncomplete',
+            )
+        )
+    login_page(tmp_path, write)
+    read = 'show(document.cookie.includes("fixture=signed"));' if cookie else IDB_READ
+    flush = CLEAR_STORE.replace("people", "outbox").replace("show(false);", "")
+    account_page(tmp_path, f'if (window.name !== "first") {{ {flush} }} {read}')
+    assert signin(browser, tmp_path) == 0
+    saved = json.loads(role.read_text())
+    if cookie:
+        assert COPY not in saved
+        error = capsys.readouterr().err
+        assert "emptied every" in error and "captures will be signed out" in error
+    else:
+        assert saved[COPY]["kept"] == [["account", "people"]]
+        assert any(
+            store["name"] == "outbox" and store["rows"]
+            for store in saved[COPY]["databases"][0]["stores"]
+        )
+    capture(browser, tmp_path, f"{site}/app.html", "flush", "--state", str(role))
+    check_images(kept(tmp_path, "flush"))
+
+
+def test_copy_without_kept_list_needs_a_new_signin(tmp_path: Path) -> None:
+    from browser_indexed_db import saved_indexed_db
+
+    state = tmp_path / "admin.json"
+    state.write_text(
+        json.dumps(
+            {
+                COPY: {
+                    "origin": "https://app.test",
+                    "databases": [{"name": "account", "stores": []}],
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="browser signin admin"):
+        saved_indexed_db(state)
+
+
 def test_local_storage_signin_uses_only_state(
     tmp_path: Path, site: str, browser: ModuleType, role: Path
 ) -> None:
@@ -641,7 +705,16 @@ def test_measure_refuses_after_the_app_empties_the_saved_store(
             )
             == 1
         )
-        assert "IndexedDB" in capsys.readouterr().err
+        error = capsys.readouterr().err
+        assert all(
+            word in error
+            for word in (
+                "IndexedDB",
+                "people",
+                "kept at sign-in",
+                "browser signin admin --session",
+            )
+        )
         assert kept(tmp_path, "empty") == []
     finally:
         plain_step(tmp_path, name, "close")
