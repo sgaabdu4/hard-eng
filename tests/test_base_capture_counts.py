@@ -152,10 +152,12 @@ def test_a_capture_at_the_exact_base_of_a_repair_branch_still_counts(
 
 def test_a_capture_at_a_commit_that_also_changed_a_screen_file_does_not_count(
     tmp_path: Path,
+    release_revisions: tuple[str, str],
 ) -> None:
     root = ui_repo(tmp_path)
-    base = head_of(root)
-    both = update(root, {**UPDATE, **SCREEN})
+    old, new = release_revisions
+    base = save(root, {SOURCE_FILE: revision_file(old)})
+    both = update(root, {**UPDATE, **SCREEN, SOURCE_FILE: revision_file(new)})
     take(root, "after-base")
     head = change(root, {"src/api.ts": "export const api = 2;\n"})
     assert both != head
@@ -165,12 +167,10 @@ def test_a_capture_at_a_commit_that_also_changed_a_screen_file_does_not_count(
 
 def test_a_copied_record_of_a_commit_with_a_screen_change_does_not_count(
     tmp_path: Path,
+    release_revisions: tuple[str, str],
 ) -> None:
     root = ui_repo(tmp_path)
-    base = head_of(root)
-    save(root, SCREEN)
-    first = update(root)
-    head = change(root, {"PLAN.md": "# later\n"})
+    base, first, head = screen_before_update(root, release_revisions)
     at(root, first)
     take(root, "after-base")
     record = {**read(root, "after-base"), "app_commit": base, "parent": base}
@@ -178,12 +178,26 @@ def test_a_copied_record_of_a_commit_with_a_screen_change_does_not_count(
     assert "src/App.tsx" in capture_fresh.update_path_problem(root, base, first)
 
 
-def screen_before_update(root: Path) -> tuple[str, str, str, bool]:
-    base = head_of(root)
+def screen_before_update(
+    root: Path, revisions: tuple[str, str]
+) -> tuple[str, str, str]:
+    old, new = revisions
+    base = save(root, {SOURCE_FILE: revision_file(old)})
     save(root, SCREEN)
-    first = update(root)
-    assert "src/App.tsx" in capture_fresh.update_path_problem(root, base, first)
-    return base, first, change(root, {"PLAN.md": "# a\n"}), False
+    first = update(root, {**UPDATE, SOURCE_FILE: revision_file(new)})
+    return base, first, change(root, {"PLAN.md": "# a\n"})
+
+
+def test_a_screen_before_update_prevents_the_update_route(
+    tmp_path: Path, release_revisions: tuple[str, str]
+) -> None:
+    root = ui_repo(tmp_path)
+    base, first, head = screen_before_update(root, release_revisions)
+    at(root, first)
+    take(root, "after-base")
+    at(root, head)
+    assert not counts(root, read(root, "after-base"), base, head)
+    assert "src/App.tsx" in newest_update(root, base, head)[1]
 
 
 def merge_brings_the_tool_change(root: Path) -> tuple[str, str, str, bool]:
@@ -236,7 +250,6 @@ def two_updates(root: Path) -> tuple[str, str, str, bool]:
 @pytest.mark.parametrize(
     "build",
     [
-        screen_before_update,
         merge_brings_the_tool_change,
         a_rebase_onto_a_changed_screen,
         off_the_line_of_the_head,
@@ -352,10 +365,13 @@ def test_advice_can_use_an_update_before_a_later_setup_edit(tmp_path: Path) -> N
     assert newest_update(root, base, head) == (first, "")
 
 
-def test_advice_names_the_tool_edit_after_the_app_change(tmp_path: Path) -> None:
+def test_advice_names_the_tool_edit_after_the_app_change(
+    tmp_path: Path, release_revisions: tuple[str, str]
+) -> None:
     root = ui_repo(tmp_path)
-    base = head_of(root)
-    update(root, {TAKING: "x = 2\n"})
+    old, new = release_revisions
+    base = save(root, {SOURCE_FILE: revision_file(old)})
+    update(root, {**UPDATE, SOURCE_FILE: revision_file(new)})
     save(root, SCREEN)
     later_tool = ".hooks/ui_measure.py"
     head = save(root, {later_tool: "x = 3\n"})
