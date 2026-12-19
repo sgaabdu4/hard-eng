@@ -9,9 +9,8 @@ use std::time::Duration;
 
 const LOCK_TEXT: &str = include_str!("../tools.lock.json");
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
-const MAX_BINARY: u64 = 1024 * 1024 * 1024;
+const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
-const MARKER: &str = "archive.sha256";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,8 +31,9 @@ pub struct Tool {
 pub struct Artifact {
     pub url: String,
     pub sha256: String,
+    pub root: String,
     pub binary: String,
-    pub binary_sha256: String,
+    pub content_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,11 +60,12 @@ pub enum ToolsError {
         actual: String,
     },
     BadArchive(String),
-    BadBinary {
+    BadContent {
         tool: String,
         expected: String,
         actual: String,
     },
+    Linked(String),
     Io(String),
     NoDataFolder,
     NotInstalled {
@@ -120,13 +121,17 @@ impl fmt::Display for ToolsError {
                 out,
                 "the archive cannot be used: {reason}. Check the binary path in tools.lock.json."
             ),
-            ToolsError::BadBinary {
+            ToolsError::BadContent {
                 tool,
                 expected,
                 actual,
             } => write!(
                 out,
-                "the {tool} binary in the archive has SHA-256 {actual}, not {expected}. Nothing was installed. Check the binary_sha256 entry in tools.lock.json, then run hard-eng tools install again."
+                "the files of {tool} from the archive have content hash {actual}, not {expected}. Nothing was installed. Check the content_sha256 entry in tools.lock.json, then run hard-eng tools install again."
+            ),
+            ToolsError::Linked(path) => write!(
+                out,
+                "{path} is a symbolic link, so the tools installed under it cannot be trusted. Remove the link, then run hard-eng tools install."
             ),
             ToolsError::Io(reason) => write!(
                 out,
@@ -142,7 +147,7 @@ impl fmt::Display for ToolsError {
             ),
             ToolsError::Damaged { tool, version } => write!(
                 out,
-                "the installed {tool} {version} does not match its install record. Run hard-eng tools install to repair it."
+                "the installed files of {tool} {version} do not match their content hash in tools.lock.json. Run hard-eng tools install to repair it."
             ),
         }
     }
@@ -173,11 +178,26 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
         for (platform, found) in &tool.platforms {
             for (kind, value) in [
                 ("sha256", &found.sha256),
-                ("binary_sha256", &found.binary_sha256),
+                ("content_sha256", &found.content_sha256),
             ] {
                 if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
                     return Err(ToolsError::BadLock(format!(
                         "the {kind} of {name} for {platform} is not 64 hexadecimal digits"
+                    )));
+                }
+            }
+            if !found.root.is_empty() && !found.root.ends_with('/') {
+                return Err(ToolsError::BadLock(format!(
+                    "the root of {name} for {platform} must be empty or end with a slash"
+                )));
+            }
+            for (kind, value) in [
+                ("root", found.root.trim_end_matches('/')),
+                ("binary", &found.binary),
+            ] {
+                if !(value.is_empty() && kind == "root") && parts(value).is_none() {
+                    return Err(ToolsError::BadLock(format!(
+                        "the {kind} {value:?} of {name} for {platform} is not a plain relative path"
                     )));
                 }
             }
@@ -337,6 +357,12 @@ pub struct Installed {
     pub fresh: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin {
+    pub version: String,
+    pub content_sha256: String,
+}
+
 fn artifact<'a>(
     lock: &'a Lock,
     name: &str,
@@ -359,81 +385,146 @@ fn artifact<'a>(
     Ok((tool, found))
 }
 
-fn file_name(binary: &str) -> Result<&str, ToolsError> {
-    binary
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-        .ok_or_else(|| ToolsError::BadArchive(format!("the binary path {binary} is not a file")))
+fn parts(path: &str) -> Option<Vec<&str>> {
+    let found: Vec<&str> = path.split('/').collect();
+    found
+        .iter()
+        .all(|part| {
+            !part.is_empty() && *part != "." && *part != ".." && !part.contains(['\\', '\0'])
+        })
+        .then_some(found)
 }
 
 fn version_dir(data: &Path, name: &str, version: &str) -> PathBuf {
     data.join("tools").join(name).join(version)
 }
 
-enum Health {
-    Missing,
-    Damaged,
-    Good,
+fn refuse_links(data: &Path, name: &str, version: &str) -> Result<(), ToolsError> {
+    let mut path = data.join("tools");
+    for part in [None, Some(name), Some(version)] {
+        if let Some(part) = part {
+            path.push(part);
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(found) if found.file_type().is_symlink() => {
+                return Err(ToolsError::Linked(path.display().to_string()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io_error(error)),
+        }
+    }
+    Ok(())
 }
 
-fn marker_text(archive: &str, size: u64, binary: &str) -> String {
-    format!("{archive}\n{size}\n{binary}\n")
+fn list_files(
+    dir: &Path,
+    prefix: &str,
+    found: &mut Vec<(String, PathBuf)>,
+) -> Result<(), ToolsError> {
+    for entry in fs::read_dir(dir).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| ToolsError::Io(format!("a file name in {} is not text", dir.display())))?;
+        let relative = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let kind = entry.file_type().map_err(io_error)?;
+        if kind.is_symlink() {
+            return Err(ToolsError::Linked(entry.path().display().to_string()));
+        } else if kind.is_dir() {
+            list_files(&entry.path(), &relative, found)?;
+        } else if kind.is_file() {
+            found.push((relative, entry.path()));
+        } else {
+            return Err(ToolsError::Io(format!(
+                "{} is not a regular file",
+                entry.path().display()
+            )));
+        }
+    }
+    Ok(())
 }
 
-fn file_sha256(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
+fn length(value: usize) -> [u8; 8] {
+    u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes()
+}
+
+pub fn content_hash(dir: &Path) -> Result<String, ToolsError> {
+    let mut files = Vec::new();
+    list_files(dir, "", &mut files)?;
+    files.sort();
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            return Ok(hex(&hasher.finalize()));
+    for (name, path) in files {
+        let mut file = fs::File::open(&path).map_err(io_error)?;
+        let size = file.metadata().map_err(io_error)?.len();
+        hasher.update(length(name.len()));
+        hasher.update(name.as_bytes());
+        hasher.update(size.to_le_bytes());
+        let mut counted = 0u64;
+        loop {
+            let read = file.read(&mut buffer).map_err(io_error)?;
+            if read == 0 {
+                break;
+            }
+            counted += u64::try_from(read).unwrap_or(u64::MAX);
+            hasher.update(&buffer[..read]);
         }
-        hasher.update(&buffer[..read]);
+        if counted != size {
+            return Err(ToolsError::Io(format!(
+                "{} changed while it was read",
+                path.display()
+            )));
+        }
     }
+    Ok(hex(&hasher.finalize()))
 }
 
-fn health(dir: &Path, found: &Artifact, archive: &str, full: bool) -> Health {
-    let binary = found.binary.as_str();
-    let Ok(name) = file_name(binary) else {
-        return Health::Missing;
-    };
-    let path = dir.join(name);
-    let Ok(text) = fs::read_to_string(dir.join(MARKER)) else {
-        return Health::Missing;
-    };
-    let mut lines = text.lines();
-    let (Some(recorded), Some(size), Some(_), None) =
-        (lines.next(), lines.next(), lines.next(), lines.next())
-    else {
-        return Health::Damaged;
-    };
-    if recorded != archive {
-        return Health::Missing;
-    }
-    let Ok(metadata) = fs::metadata(&path) else {
-        return Health::Damaged;
-    };
-    if !metadata.is_file() || size.parse::<u64>().ok() != Some(metadata.len()) {
-        return Health::Damaged;
-    }
-    if full
-        && file_sha256(&path).ok().as_deref()
-            != Some(found.binary_sha256.to_ascii_lowercase().as_str())
-    {
-        return Health::Damaged;
-    }
-    Health::Good
-}
-
-pub fn pin(lock: &Lock, name: &str, platform: &str) -> Result<String, ToolsError> {
+fn verified(lock: &Lock, name: &str, platform: &str, data: &Path) -> Result<PathBuf, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
-    Ok(format!(
-        "{name} {} {}",
-        tool.version,
-        found.binary_sha256.to_ascii_lowercase()
-    ))
+    refuse_links(data, name, &tool.version)?;
+    let dir = version_dir(data, name, &tool.version);
+    let damaged = || ToolsError::Damaged {
+        tool: name.to_owned(),
+        version: tool.version.clone(),
+    };
+    match fs::symlink_metadata(&dir) {
+        Ok(found) if found.is_dir() => {}
+        Ok(_) => return Err(damaged()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ToolsError::NotInstalled {
+                tool: name.to_owned(),
+                version: tool.version.clone(),
+            });
+        }
+        Err(error) => return Err(io_error(error)),
+    }
+    let actual = match content_hash(&dir) {
+        Ok(actual) => actual,
+        Err(error @ ToolsError::Linked(_)) => return Err(error),
+        Err(_) => return Err(damaged()),
+    };
+    if actual != found.content_sha256.to_ascii_lowercase() {
+        return Err(damaged());
+    }
+    let binary = dir.join(&found.binary);
+    if !fs::metadata(&binary).is_ok_and(|found| found.is_file()) {
+        return Err(damaged());
+    }
+    Ok(binary)
+}
+
+pub fn pin(lock: &Lock, name: &str, platform: &str) -> Result<Pin, ToolsError> {
+    let (tool, found) = artifact(lock, name, platform)?;
+    Ok(Pin {
+        version: tool.version.clone(),
+        content_sha256: found.content_sha256.to_ascii_lowercase(),
+    })
 }
 
 pub fn binary_path(
@@ -442,19 +533,7 @@ pub fn binary_path(
     platform: &str,
     data: &Path,
 ) -> Result<PathBuf, ToolsError> {
-    let (tool, found) = artifact(lock, name, platform)?;
-    let dir = version_dir(data, name, &tool.version);
-    match health(&dir, found, &found.sha256.to_ascii_lowercase(), false) {
-        Health::Good => Ok(dir.join(file_name(&found.binary)?)),
-        Health::Damaged => Err(ToolsError::Damaged {
-            tool: name.to_owned(),
-            version: tool.version.clone(),
-        }),
-        Health::Missing => Err(ToolsError::NotInstalled {
-            tool: name.to_owned(),
-            version: tool.version.clone(),
-        }),
-    }
+    verified(lock, name, platform, data)
 }
 
 pub fn install(
@@ -468,17 +547,20 @@ pub fn install(
     if !is_https(&found.url) {
         return Err(ToolsError::NotHttps(found.url.clone()));
     }
-    let binary_name = file_name(&found.binary)?;
-    let expected = found.sha256.to_ascii_lowercase();
-    let dir = version_dir(data, name, &tool.version);
-    if matches!(health(&dir, found, &expected, true), Health::Good) {
-        return Ok(Installed {
-            path: dir.join(binary_name),
-            version: tool.version.clone(),
-            fresh: false,
-        });
+    refuse_links(data, name, &tool.version)?;
+    match verified(lock, name, platform, data) {
+        Ok(path) => {
+            return Ok(Installed {
+                path,
+                version: tool.version.clone(),
+                fresh: false,
+            });
+        }
+        Err(ToolsError::NotInstalled { .. } | ToolsError::Damaged { .. }) => {}
+        Err(other) => return Err(other),
     }
 
+    let expected = found.sha256.to_ascii_lowercase();
     let bytes = fetch.get(&found.url)?;
     let actual = sha256_hex(&bytes);
     if actual != expected {
@@ -489,20 +571,21 @@ pub fn install(
         });
     }
 
+    let dir = version_dir(data, name, &tool.version);
     let parent = dir
         .parent()
         .ok_or_else(|| ToolsError::Io("the install folder has no parent".into()))?;
     fs::create_dir_all(parent).map_err(io_error)?;
+    refuse_links(data, name, &tool.version)?;
     let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
     fs::create_dir(&staging).map_err(io_error)?;
-    let finished =
-        stage(&staging, &bytes, found, binary_name, name).and_then(|()| publish(&staging, &dir));
+    let finished = stage(&staging, &bytes, found, name).and_then(|()| publish(&staging, &dir));
     if let Err(error) = finished {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
     Ok(Installed {
-        path: dir.join(binary_name),
+        path: dir.join(&found.binary),
         version: tool.version.clone(),
         fresh: true,
     })
@@ -518,98 +601,147 @@ fn stage(
     staging: &Path,
     archive_bytes: &[u8],
     found: &Artifact,
-    binary_name: &str,
     tool: &str,
 ) -> Result<(), ToolsError> {
-    let member = found.binary.as_str();
-    let sha256 = found.sha256.to_ascii_lowercase();
-    let target = staging.join(binary_name);
-    let (copied, actual) = match archive_kind(&found.url)? {
-        Kind::Zip => copy_from_zip(archive_bytes, member, &target)?,
-        Kind::TarGz => copy_from_tar_gz(archive_bytes, member, &target)?,
-    };
-    let expected = found.binary_sha256.to_ascii_lowercase();
+    let mut budget = MAX_TOTAL;
+    match archive_kind(&found.url)? {
+        Kind::Zip => extract_zip(archive_bytes, found, staging, &mut budget)?,
+        Kind::TarGz => extract_tar_gz(archive_bytes, found, staging, &mut budget)?,
+    }
+    let binary = staging.join(&found.binary);
+    if !fs::metadata(&binary).is_ok_and(|made| made.is_file()) {
+        return Err(ToolsError::BadArchive(format!(
+            "{} is not in the archive under {:?}",
+            found.binary, found.root
+        )));
+    }
+    set_executable(&binary)?;
+    let actual = content_hash(staging)?;
+    let expected = found.content_sha256.to_ascii_lowercase();
     if actual != expected {
-        return Err(ToolsError::BadBinary {
+        return Err(ToolsError::BadContent {
             tool: tool.to_owned(),
             expected,
             actual,
         });
     }
-    set_executable(&target)?;
-    fs::write(staging.join(MARKER), marker_text(&sha256, copied, &actual)).map_err(io_error)
+    Ok(())
 }
 
 fn bad_archive(error: impl fmt::Display) -> ToolsError {
     ToolsError::BadArchive(error.to_string())
 }
 
-fn copy_from_zip(
-    archive_bytes: &[u8],
-    member: &str,
-    target: &Path,
-) -> Result<(u64, String), ToolsError> {
-    let mut archive = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(bad_archive)?;
-    let entry = archive
-        .by_name(member)
-        .map_err(|error| ToolsError::BadArchive(format!("{member}: {error}")))?;
-    if entry.is_dir() {
-        return Err(ToolsError::BadArchive(format!("{member} is a folder")));
+fn member_path<'a>(found: &Artifact, name: &'a str) -> Result<Option<&'a str>, ToolsError> {
+    let Some(rest) = name.strip_prefix(found.root.as_str()) else {
+        return Ok(None);
+    };
+    let rest = rest.trim_end_matches('/');
+    if rest.is_empty() {
+        return Ok(None);
     }
-    copy_limited(entry, member, target)
+    if parts(rest).is_none() {
+        return Err(ToolsError::BadArchive(format!(
+            "the member {name:?} is not a plain relative path"
+        )));
+    }
+    Ok(Some(rest))
 }
 
-fn copy_from_tar_gz(
-    archive_bytes: &[u8],
-    member: &str,
-    target: &Path,
-) -> Result<(u64, String), ToolsError> {
-    let mut archive =
-        tar::Archive::new(flate2::read::GzDecoder::new(io::Cursor::new(archive_bytes)));
-    for entry in archive.entries().map_err(bad_archive)? {
-        let entry = entry.map_err(bad_archive)?;
-        let named = entry.path().map_err(bad_archive)?.as_ref() == Path::new(member);
-        if !named {
-            continue;
-        }
-        if !entry.header().entry_type().is_file() {
-            return Err(ToolsError::BadArchive(format!(
-                "{member} is not a regular file"
-            )));
-        }
-        return copy_limited(entry, member, target);
-    }
-    Err(ToolsError::BadArchive(format!(
-        "{member} is not in the archive"
-    )))
-}
-
-fn copy_limited(
+fn write_member(
+    staging: &Path,
+    relative: &str,
     entry: impl Read,
-    member: &str,
-    target: &Path,
-) -> Result<(u64, String), ToolsError> {
-    let mut file = fs::File::create(target).map_err(io_error)?;
-    let mut limited = entry.take(MAX_BINARY + 1);
-    let mut hasher = Sha256::new();
+    budget: &mut u64,
+) -> Result<(), ToolsError> {
+    let target = staging.join(relative);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(io_error)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(io_error)?;
+    let mut limited = entry.take(budget.saturating_add(1));
     let mut buffer = vec![0u8; 64 * 1024];
-    let mut copied = 0u64;
     loop {
         let read = limited.read(&mut buffer).map_err(io_error)?;
         if read == 0 {
             break;
         }
-        copied += read as u64;
-        if copied > MAX_BINARY {
+        let read = u64::try_from(read).unwrap_or(u64::MAX);
+        if read > *budget {
             return Err(ToolsError::BadArchive(format!(
-                "{member} is larger than {MAX_BINARY} bytes"
+                "the archive holds more than {MAX_TOTAL} bytes under its root"
             )));
         }
-        hasher.update(&buffer[..read]);
-        file.write_all(&buffer[..read]).map_err(io_error)?;
+        *budget -= read;
+        file.write_all(&buffer[..usize::try_from(read).unwrap_or(0)])
+            .map_err(io_error)?;
     }
-    file.flush().map_err(io_error)?;
-    Ok((copied, hex(&hasher.finalize())))
+    file.flush().map_err(io_error)
+}
+
+fn extract_zip(
+    archive_bytes: &[u8],
+    found: &Artifact,
+    staging: &Path,
+    budget: &mut u64,
+) -> Result<(), ToolsError> {
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(archive_bytes)).map_err(bad_archive)?;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(bad_archive)?;
+        let name = entry.name().map_err(bad_archive)?.into_owned();
+        let Some(relative) = member_path(found, &name)? else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let linked = entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170_000 == 0o120_000);
+        if linked {
+            return Err(ToolsError::BadArchive(format!(
+                "{name} is not a regular file"
+            )));
+        }
+        write_member(staging, relative, entry, budget)?;
+    }
+    Ok(())
+}
+
+fn extract_tar_gz(
+    archive_bytes: &[u8],
+    found: &Artifact,
+    staging: &Path,
+    budget: &mut u64,
+) -> Result<(), ToolsError> {
+    let mut archive =
+        tar::Archive::new(flate2::read::GzDecoder::new(io::Cursor::new(archive_bytes)));
+    for entry in archive.entries().map_err(bad_archive)? {
+        let entry = entry.map_err(bad_archive)?;
+        let path = entry.path().map_err(bad_archive)?.into_owned();
+        let name = path
+            .to_str()
+            .ok_or_else(|| ToolsError::BadArchive("a member name is not text".into()))?
+            .to_owned();
+        let Some(relative) = member_path(found, &name)? else {
+            continue;
+        };
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(ToolsError::BadArchive(format!(
+                "{name} is not a regular file"
+            )));
+        }
+        write_member(staging, relative, entry, budget)?;
+    }
+    Ok(())
 }
 
 enum Kind {
@@ -620,11 +752,11 @@ enum Kind {
 fn archive_kind(url: &str) -> Result<Kind, ToolsError> {
     if url.ends_with(".zip") {
         Ok(Kind::Zip)
-    } else if url.ends_with(".tar.gz") {
+    } else if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
         Ok(Kind::TarGz)
     } else {
         Err(ToolsError::BadLock(format!(
-            "the address {url} ends in neither .zip nor .tar.gz, so the archive kind is not known"
+            "the address {url} ends in .zip, .tar.gz or .tgz in no case, so the archive kind is not known"
         )))
     }
 }
@@ -641,8 +773,13 @@ fn set_executable(_path: &Path) -> Result<(), ToolsError> {
 }
 
 fn publish(staging: &Path, dir: &Path) -> Result<(), ToolsError> {
-    if dir.exists() {
-        fs::remove_dir_all(dir).map_err(io_error)?;
+    if fs::symlink_metadata(dir).is_ok() {
+        match fs::symlink_metadata(dir) {
+            Ok(found) if found.file_type().is_symlink() || !found.is_dir() => {
+                fs::remove_file(dir).map_err(io_error)?;
+            }
+            _ => fs::remove_dir_all(dir).map_err(io_error)?,
+        }
     }
     fs::rename(staging, dir).map_err(io_error)
 }

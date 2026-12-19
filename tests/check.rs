@@ -1,3 +1,4 @@
+mod data;
 mod scratch;
 mod ws;
 
@@ -50,39 +51,6 @@ fn expected() -> Result<Expected, Box<dyn Error>> {
     Ok(serde_json::from_str(&fs::read_to_string(
         Path::new(FIXTURE).join("expected.json"),
     )?)?)
-}
-
-fn data_with(name: &str, tool: &str, script: Option<&str>) -> Result<PathBuf, Box<dyn Error>> {
-    let real = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
-    let real = PathBuf::from(text(&real.stdout).trim());
-    let version_dir = real.parent().ok_or("no version folder")?;
-    let tool_dir = version_dir.parent().ok_or("no tool folder")?;
-    let tools = tool_dir.parent().ok_or("no tools folder")?;
-    let xdg = scratch(name)?.join("xdg");
-    let kept = xdg.join("hard-eng/tools");
-    fs::create_dir_all(&kept)?;
-    for entry in fs::read_dir(tools)? {
-        let entry = entry?;
-        if Some(entry.file_name().as_os_str()) != tool_dir.file_name() {
-            std::os::unix::fs::symlink(entry.path(), kept.join(entry.file_name()))?;
-        }
-    }
-    if let Some(script) = script {
-        let dir = kept
-            .join(tool)
-            .join(version_dir.file_name().ok_or("no version")?);
-        fs::create_dir_all(&dir)?;
-        let binary = dir.join(real.file_name().ok_or("no binary name")?);
-        fs::write(&binary, script)?;
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
-        let marker = fs::read_to_string(version_dir.join("archive.sha256"))?;
-        let archive = marker.lines().next().ok_or("empty marker")?;
-        fs::write(
-            dir.join("archive.sha256"),
-            format!("{archive}\n{}\nplanted\n", script.len()),
-        )?;
-    }
-    Ok(xdg)
 }
 
 fn fake_format_tool(marker: &Path) -> String {
@@ -352,23 +320,36 @@ fn a_strict_check_that_is_off_is_refused() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn tool_path(tool: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
+    Ok(PathBuf::from(text(&found.stdout).trim()))
+}
+
 #[test]
 fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-changing")?;
     repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-    let data = data_with(
-        "check-changing-data",
-        "oxfmt",
-        Some(
-            "#!/bin/sh\n\
-             printf '\\nexport const late = 1;\\n' >> packages/shared/src/clock.ts\n\
-             printf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n",
-        ),
+    let stub = scratch("check-changing-stub")?.join("oxfmt");
+    fs::write(
+        &stub,
+        "#!/bin/sh\n\
+         printf '\\nexport const late = 1;\\n' >> packages/shared/src/clock.ts\n\
+         printf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n",
     )?;
-    let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &data.to_string_lossy())])?;
-    assert_eq!(out.status.code(), Some(1));
-    let errors = text(&out.stderr);
-    assert!(errors.contains("a file changed during the run"), "{errors}");
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let summary = hard_eng::check::run(&hard_eng::check::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::check::Tools {
+            bun: tool_path("bun")?,
+            oxlint: tool_path("oxlint")?,
+            oxfmt: stub,
+        },
+    })?;
+    assert!(!summary.passed, "{summary:?}");
+    let lines = summary.lines.join("\n");
+    assert!(lines.contains("a file changed during the run"), "{lines}");
     assert!(repo.records.exists());
     assert!(repo.records(&JOBS)?.is_empty());
     Ok(())
@@ -429,7 +410,11 @@ fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
     for tool in ["oxfmt", "oxlint"] {
         let repo = ready(&format!("check-no-{tool}"))?;
         repo.append("packages/shared/src/money.ts", CLEAN_ADDITION)?;
-        let data = data_with(&format!("check-no-{tool}-data"), tool, None)?;
+        let kept: Vec<&str> = ["bun", "oxfmt", "oxlint"]
+            .into_iter()
+            .filter(|name| *name != tool)
+            .collect();
+        let data = data::data_with(&format!("check-no-{tool}-data"), &kept)?;
         let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &data.to_string_lossy())])?;
         assert_eq!(out.status.code(), Some(1), "{tool}");
         let errors = text(&out.stderr);
@@ -440,6 +425,43 @@ fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
         assert!(errors.contains("hard-eng tools install"), "{errors}");
         assert!(!repo.records.exists(), "{tool}: a record was written");
     }
+    Ok(())
+}
+
+fn installed_copy(xdg: &Path, tool: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let real = data::real_data()?;
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", tool])?;
+    let path = PathBuf::from(text(&found.stdout).trim());
+    Ok(xdg.join("hard-eng").join(path.strip_prefix(real)?))
+}
+
+#[test]
+fn a_tool_replaced_after_install_is_refused_by_its_content_and_never_started()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-replaced-oxfmt")?;
+    let marker = scratch("check-replaced-oxfmt-marker")?.join("ran");
+    let xdg = data::data_with("check-replaced-oxfmt-data", &["bun", "oxfmt", "oxlint"])?;
+    let installed = installed_copy(&xdg, "oxfmt")?;
+    let size = usize::try_from(fs::metadata(&installed)?.len())?;
+    let mut fake = format!(
+        "#!/bin/sh\ntouch {}\nprintf 'Checking formatting...\\n\\nAll matched files use the correct format.\\nFinished in 0ms on 1 files using 1 threads.\\n'\n#",
+        marker.display()
+    );
+    assert!(fake.len() < size);
+    fake.push_str(&"x".repeat(size - fake.len()));
+    fs::remove_file(&installed)?;
+    fs::write(&installed, &fake)?;
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o755))?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = repo.run_with_env("check", &[("XDG_DATA_HOME", &xdg.to_string_lossy())])?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(errors.contains("oxfmt"), "{errors}");
+    assert!(errors.contains("hard-eng tools install"), "{errors}");
+    assert!(!marker.exists(), "the replaced tool was started");
     Ok(())
 }
 

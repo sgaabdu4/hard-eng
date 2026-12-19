@@ -184,7 +184,8 @@ fn pinned(name: &str) -> Result<String, CheckError> {
     let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
     let platform = tools::platform()
         .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
-    tools::pin(&lock, name, platform).map_err(|error| CheckError(error.to_string()))
+    let pin = tools::pin(&lock, name, platform).map_err(|error| CheckError(error.to_string()))?;
+    Ok(format!("{name} {} {}", pin.version, pin.content_sha256))
 }
 
 fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {

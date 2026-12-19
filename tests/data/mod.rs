@@ -18,7 +18,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn real_data() -> Result<PathBuf, Box<dyn Error>> {
+pub fn real_data() -> Result<PathBuf, Box<dyn Error>> {
     let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
     let path = PathBuf::from(text(&found.stdout).trim());
     let tool = path.ancestors().find(|dir| {

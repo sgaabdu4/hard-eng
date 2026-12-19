@@ -7,14 +7,16 @@
         "linux-x64": {
           "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip",
           "sha256": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb",
-          "binary": "bun-linux-x64/bun",
-          "binary_sha256": "f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083"
+          "root": "bun-linux-x64/",
+          "binary": "bun",
+          "content_sha256": "d61e75fbbac28d556deaa6fe7c7cbc23c18b873a6e957ec85376a49b1c709f8c"
         },
         "darwin-arm64": {
           "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-darwin-aarch64.zip",
           "sha256": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
-          "binary": "bun-darwin-aarch64/bun",
-          "binary_sha256": "e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f"
+          "root": "bun-darwin-aarch64/",
+          "binary": "bun",
+          "content_sha256": "034847162204adab62c252cf489dcbbc177aa5a1395f82e97859ba768eaef875"
         }
       }
     },
@@ -24,14 +26,16 @@
         "linux-x64": {
           "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-x86_64-unknown-linux-gnu.tar.gz",
           "sha256": "a5c76f580e4f57e4a853af57b6d4d8a217b1be25ad1736f5887fd64b62cd7df9",
+          "root": "",
           "binary": "oxfmt-x86_64-unknown-linux-gnu",
-          "binary_sha256": "653d926bd350aa590c48e46f2627871369e54d473bf1cf6925b90c9cdb212491"
+          "content_sha256": "7b748f56f95b640ef2982921181ef88520b401c08dcc145bc790ff554cf9da54"
         },
         "darwin-arm64": {
           "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-aarch64-apple-darwin.tar.gz",
           "sha256": "7586663017faa8b9183e867aeaf9641294131ecca81441b9fce422df06d9d03d",
+          "root": "",
           "binary": "oxfmt-aarch64-apple-darwin",
-          "binary_sha256": "d14f33f41875de4b12e9c57a98c6a565fc00d895e2d58eb641a8f87f72a52c4c"
+          "content_sha256": "704af62b92d74721789c25590b1bea7328db022bdcb96d3457ef850b2818fe08"
         }
       }
     },
@@ -41,14 +45,16 @@
         "linux-x64": {
           "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-x86_64-unknown-linux-gnu.tar.gz",
           "sha256": "d2164b6549c2caf308ea755ca5aeab486fe7a0132e1bdc7f29d5f9423d1c559f",
+          "root": "",
           "binary": "oxlint-x86_64-unknown-linux-gnu",
-          "binary_sha256": "9e5a9fd4119f2b0bb18f0bdd7491b21f41aa80f02b1ee211adb3195120334f67"
+          "content_sha256": "ae8eaad69d4913023586fbf33b7de663b09897035c2897ca2b54ad06cc1e668f"
         },
         "darwin-arm64": {
           "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-aarch64-apple-darwin.tar.gz",
           "sha256": "4502b0981bdcb2baf3742da4a360dd27698e203b71efc40356967bbb5e9297e4",
+          "root": "",
           "binary": "oxlint-aarch64-apple-darwin",
-          "binary_sha256": "c662f91d32f817d0589d5852ad9eb0e6f486f927e07a87f4fd9a28e2dc604b41"
+          "content_sha256": "b85ac66864d4a2cbcdec09d50e1ac835496b2bda341e4dc1332634a8d7821b66"
         }
       }
     }

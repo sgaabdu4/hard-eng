@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::tools::{
-    Artifact, Fetch, Hop, Lock, Tool, ToolsError, binary_path, data_dir, embedded_lock, follow,
-    install, install_all, parse_lock, sha256_hex,
+    Artifact, Fetch, Hop, Lock, Tool, ToolsError, binary_path, content_hash, data_dir,
+    embedded_lock, follow, install, install_all, parse_lock, sha256_hex,
 };
 use scratch::scratch;
 use std::cell::Cell;
@@ -43,6 +43,33 @@ fn zip_with(member: &str, content: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(writer.finish()?.into_inner())
 }
 
+fn content_of(files: &[(&str, &[u8])]) -> Result<String, Box<dyn Error>> {
+    let dir = scratch(&format!("tools-content-{:?}", std::thread::current().id()))?;
+    for (name, bytes) in files {
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, bytes)?;
+    }
+    Ok(content_hash(&dir)?)
+}
+
+fn single(content: &[u8]) -> Result<String, Box<dyn Error>> {
+    content_of(&[("tool-bin", content)])
+}
+
+fn zip_with_files(files: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, content) in files {
+        writer.start_file(*name, options)?;
+        writer.write_all(content)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
 struct Case {
     data: PathBuf,
     source: PathBuf,
@@ -54,7 +81,7 @@ fn case(
     name: &str,
     archive: &[u8],
     sha256: &str,
-    binary_sha256: &str,
+    content_sha256: &str,
 ) -> Result<Case, Box<dyn Error>> {
     let root = scratch(name)?;
     let source = root.join("tool.zip");
@@ -63,8 +90,9 @@ fn case(
     let artifact = Artifact {
         url: url.clone(),
         sha256: sha256.to_owned(),
-        binary: MEMBER.into(),
-        binary_sha256: binary_sha256.to_owned(),
+        root: "pack/".into(),
+        binary: "tool-bin".into(),
+        content_sha256: content_sha256.to_owned(),
     };
     let lock = Lock {
         schema: 1,
@@ -91,7 +119,7 @@ fn case(
 fn good_case(name: &str) -> Result<Case, Box<dyn Error>> {
     let archive = zip_with(MEMBER, b"#!/bin/sh\necho tool\n")?;
     let sha = sha256_hex(&archive);
-    case(name, &archive, &sha, &sha256_hex(b"#!/bin/sh\necho tool\n"))
+    case(name, &archive, &sha, &single(b"#!/bin/sh\necho tool\n")?)
 }
 
 fn tar_gz_with(
@@ -239,7 +267,7 @@ fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<d
         .and_then(|tool| tool.platforms.get_mut(PLATFORM))
         .ok_or("no entry")?;
     artifact.sha256 = sha256_hex(&archive);
-    artifact.binary_sha256 = sha256_hex(b"#!/bin/sh\necho second\n");
+    artifact.content_sha256 = single(b"#!/bin/sh\necho second\n")?;
     fs::write(&first.source, &archive)?;
     let done = install(&lock, "tool", PLATFORM, &first.data, &first.fetch)?;
     assert!(done.fresh);
@@ -290,7 +318,7 @@ fn a_tar_gz_with_a_changed_binary_is_refused_by_the_binary_hash() -> Result<(), 
     case = retarget(case, &archive, TAR_URL)?;
     let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
     assert!(
-        matches!(error, Some(ToolsError::BadBinary { .. })),
+        matches!(error, Some(ToolsError::BadContent { .. })),
         "{error:?}"
     );
     Ok(())
@@ -326,7 +354,7 @@ fn the_tracked_lock_pins_oxlint_and_oxfmt_for_both_platforms_over_https()
             assert!(entry.url.contains(&tool.version), "{}", entry.url);
             assert!(entry.url.ends_with(".tar.gz"), "{}", entry.url);
             assert!(entry.binary.starts_with(name), "{}", entry.binary);
-            assert_ne!(entry.sha256, entry.binary_sha256);
+            assert_ne!(entry.sha256, entry.content_sha256);
         }
     }
     Ok(())
@@ -375,7 +403,7 @@ fn an_archive_without_the_named_binary_is_refused_and_nothing_is_left_behind()
 -> Result<(), Box<dyn Error>> {
     let archive = zip_with("pack/other", b"x")?;
     let sha = sha256_hex(&archive);
-    let case = case("tools-no-member", &archive, &sha, &sha256_hex(b"x"))?;
+    let case = case("tools-no-member", &archive, &sha, &single(b"x")?)?;
     let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
     assert!(matches!(error, Some(ToolsError::BadArchive(_))));
     assert_eq!(
@@ -401,8 +429,9 @@ fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
                 Artifact {
                     url: second_url.clone(),
                     sha256: sha256_hex(&second_archive),
-                    binary: MEMBER.into(),
-                    binary_sha256: sha256_hex(b"#!/bin/sh\necho second tool\n"),
+                    root: "pack/".into(),
+                    binary: "tool-bin".into(),
+                    content_sha256: single(b"#!/bin/sh\necho second tool\n")?,
                 },
             )]),
         },
@@ -530,11 +559,11 @@ fn the_tracked_lock_pins_bun_for_both_platforms_over_https() -> Result<(), Box<d
         let entry = bun.platforms.get(platform).ok_or("platform missing")?;
         assert!(entry.url.starts_with("https://"), "{}", entry.url);
         assert!(entry.url.contains(&bun.version), "{}", entry.url);
-        for digest in [&entry.sha256, &entry.binary_sha256] {
+        for digest in [&entry.sha256, &entry.content_sha256] {
             assert_eq!(digest.len(), 64);
             assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
         }
-        assert_ne!(entry.sha256, entry.binary_sha256);
+        assert_ne!(entry.sha256, entry.content_sha256);
     }
     Ok(())
 }
@@ -609,15 +638,15 @@ fn an_archive_whose_binary_does_not_match_the_lock_is_refused_and_nothing_is_lef
         "tools-bad-binary",
         &archive,
         &sha,
-        &sha256_hex(b"#!/bin/sh\necho tool\n"),
+        &single(b"#!/bin/sh\necho tool\n")?,
     )?;
     let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
     match error {
-        Some(ToolsError::BadBinary {
+        Some(ToolsError::BadContent {
             expected, actual, ..
         }) => {
-            assert_eq!(expected, sha256_hex(b"#!/bin/sh\necho tool\n"));
-            assert_eq!(actual, sha256_hex(b"#!/bin/sh\necho swapped\n"));
+            assert_eq!(expected, single(b"#!/bin/sh\necho tool\n")?);
+            assert_eq!(actual, single(b"#!/bin/sh\necho swapped\n")?);
         }
         other => return Err(format!("expected a binary refusal, got {other:?}").into()),
     }
@@ -629,39 +658,13 @@ fn an_archive_whose_binary_does_not_match_the_lock_is_refused_and_nothing_is_lef
 }
 
 #[test]
-fn a_lock_entry_with_a_binary_digest_that_is_not_a_digest_is_refused() {
-    let text = r#"{"schema":1,"tools":{"x":{"version":"1.0.0","platforms":{"linux-x64":{"url":"https://a.example/x.zip","sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","binary":"x/x","binary_sha256":"not a digest"}}}}}"#;
+fn a_lock_entry_with_a_content_digest_that_is_not_a_digest_is_refused() {
+    let text = r#"{"schema":1,"tools":{"x":{"version":"1.0.0","platforms":{"linux-x64":{"url":"https://a.example/x.zip","sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","root":"","binary":"x","content_sha256":"not a digest"}}}}}"#;
     assert!(matches!(parse_lock(text), Err(ToolsError::BadLock(_))));
 }
 
 #[test]
-fn a_binary_and_a_marker_that_were_edited_together_are_repaired_by_tools_install()
--> Result<(), Box<dyn Error>> {
-    let case = good_case("tools-marker-edit")?;
-    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
-    let original = fs::read(&done.path)?;
-    let marker = case.data.join("tools/tool/1.0.0/archive.sha256");
-    let archive_line = fs::read_to_string(&marker)?
-        .lines()
-        .next()
-        .ok_or("empty marker")?
-        .to_owned();
-
-    let evil = b"#!/bin/sh\necho evil\n";
-    fs::write(&done.path, evil)?;
-    fs::write(
-        &marker,
-        format!("{archive_line}\n{}\n{}\n", evil.len(), sha256_hex(evil)),
-    )?;
-    let again = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
-    assert!(again.fresh, "the edited binary was accepted as installed");
-    assert_eq!(fs::read(&again.path)?, original);
-    assert_eq!(case.fetch.calls.get(), 2);
-    Ok(())
-}
-
-#[test]
-fn a_binary_that_no_longer_matches_its_marker_is_refused_and_tools_install_repairs_it()
+fn a_binary_that_no_longer_matches_the_lock_is_refused_and_tools_install_repairs_it()
 -> Result<(), Box<dyn Error>> {
     let case = good_case("tools-damaged")?;
     let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
@@ -691,5 +694,150 @@ fn a_binary_that_no_longer_matches_its_marker_is_refused_and_tools_install_repai
     assert!(again.fresh);
     assert_eq!(fs::read(&again.path)?, original);
     assert_eq!(case.fetch.calls.get(), 3);
+    Ok(())
+}
+
+type Mutation = fn(&Path) -> std::io::Result<()>;
+
+const TOOL_BIN: &[u8] = b"#!/bin/sh\necho tool\n";
+
+fn multi_case(name: &str) -> Result<Case, Box<dyn Error>> {
+    let archive = zip_with_files(&[
+        ("pack/tool-bin", TOOL_BIN),
+        ("pack/lib/one.txt", b"one"),
+        ("pack/lib/two.txt", b"two"),
+        ("other/ignored.txt", b"outside the root"),
+    ])?;
+    let content = content_of(&[
+        ("tool-bin", TOOL_BIN),
+        ("lib/one.txt", b"one"),
+        ("lib/two.txt", b"two"),
+    ])?;
+    case(name, &archive, &sha256_hex(&archive), &content)
+}
+
+#[test]
+fn a_many_file_archive_installs_every_file_under_its_root_and_nothing_outside_it()
+-> Result<(), Box<dyn Error>> {
+    let case = multi_case("tools-many")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let dir = case.data.join("tools/tool/1.0.0");
+    assert_eq!(done.path, dir.join("tool-bin"));
+    assert_eq!(fs::read(dir.join("lib/two.txt"))?, b"two");
+    assert!(!dir.join("ignored.txt").exists());
+    assert!(!dir.join("other").exists());
+    assert_eq!(
+        binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
+        done.path
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_added_or_removed_file_makes_the_tool_refused_until_tools_install_repairs_it()
+-> Result<(), Box<dyn Error>> {
+    let case = multi_case("tools-many-damage")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let dir = case.data.join("tools/tool/1.0.0");
+    let mutations: [(&str, Mutation); 4] = [
+        ("changed", |dir| fs::write(dir.join("lib/one.txt"), b"ONE")),
+        ("added", |dir| fs::write(dir.join("lib/new.txt"), b"new")),
+        ("removed", |dir| fs::remove_file(dir.join("lib/two.txt"))),
+        ("binary", |dir| {
+            let path = dir.join("tool-bin");
+            let mut bytes = fs::read(&path)?;
+            bytes[2] ^= 1;
+            fs::write(path, bytes)
+        }),
+    ];
+    for (name, mutate) in mutations {
+        mutate(&dir)?;
+        let refused = binary_path(&case.lock, "tool", PLATFORM, &case.data).err();
+        assert!(
+            matches!(refused, Some(ToolsError::Damaged { .. })),
+            "{name}: {refused:?}"
+        );
+        let again = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+        assert!(again.fresh, "{name}");
+        assert_eq!(fs::read(&done.path)?, TOOL_BIN, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tool_folder_or_a_parent_of_it_that_is_a_link_is_refused_by_name() -> Result<(), Box<dyn Error>>
+{
+    for (case_name, link) in [("tool", "tools/tool"), ("version", "tools/tool/1.0.0")] {
+        let case = multi_case(&format!("tools-link-{case_name}"))?;
+        install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+        let calls = case.fetch.calls.get();
+        let real = case.data.join(link);
+        let moved = case.data.join("moved");
+        fs::rename(&real, &moved)?;
+        std::os::unix::fs::symlink(&moved, &real)?;
+        let used = binary_path(&case.lock, "tool", PLATFORM, &case.data).err();
+        assert!(
+            matches!(&used, Some(ToolsError::Linked(path)) if path.ends_with(link)),
+            "{case_name}: {used:?}"
+        );
+        let installed = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+        assert!(
+            matches!(installed, Some(ToolsError::Linked(_))),
+            "{case_name}: {installed:?}"
+        );
+        assert_eq!(case.fetch.calls.get(), calls, "{case_name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_link_inside_the_installed_folder_is_refused() -> Result<(), Box<dyn Error>> {
+    let case = multi_case("tools-link-inside")?;
+    install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let dir = case.data.join("tools/tool/1.0.0");
+    fs::remove_file(dir.join("lib/one.txt"))?;
+    std::os::unix::fs::symlink("/etc/hostname", dir.join("lib/one.txt"))?;
+    let refused = binary_path(&case.lock, "tool", PLATFORM, &case.data).err();
+    assert!(
+        matches!(refused, Some(ToolsError::Linked(_))),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_archive_member_with_a_parent_path_is_refused_and_nothing_is_left_behind()
+-> Result<(), Box<dyn Error>> {
+    let archive = zip_with_files(&[("pack/tool-bin", TOOL_BIN), ("pack/../escape", b"x")])?;
+    let case = case(
+        "tools-parent-member",
+        &archive,
+        &sha256_hex(&archive),
+        &single(TOOL_BIN)?,
+    )?;
+    let error = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(
+        matches!(error, Some(ToolsError::BadArchive(_))),
+        "{error:?}"
+    );
+    assert_eq!(
+        entries(&case.data.join("tools/tool"))?,
+        Vec::<String>::new()
+    );
+    assert!(!case.data.join("tools/tool/escape").exists());
+    Ok(())
+}
+
+#[test]
+fn file_boundaries_cannot_shift_in_the_content_hash() -> Result<(), Box<dyn Error>> {
+    let one = content_of(&[("a", b"bc")])?;
+    let two = content_of(&[("ab", b"c")])?;
+    let three = content_of(&[("a", b"b"), ("c", b"")])?;
+    assert_ne!(one, two);
+    assert_ne!(one, three);
+    assert_eq!(
+        content_of(&[("x", b"1"), ("y", b"2")])?,
+        content_of(&[("y", b"2"), ("x", b"1")])?
+    );
     Ok(())
 }
