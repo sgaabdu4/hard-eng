@@ -1,7 +1,9 @@
 """A state whose click control the base lacks passes the push check only on a recorded failed replay of the same steps at the base, and every finding in it is new."""
 
 import json
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import browser_states
 import pytest
@@ -106,6 +108,54 @@ def test_a_state_absent_at_the_base_passes_the_push_check(
     assert REFUSED in problem(root)
     absent(root, base_of(root))
     assert problem(root) == ""
+
+
+def test_an_absent_click_and_its_anchor_can_count_at_the_update_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, _, first, head = branch(tmp_path, monkeypatch, old_base=False)
+    captures(root, "after", every(WHOLE))
+    look_at(root, head)
+    replayed(root, "after")
+    absent(root, first)
+    assert "the route group has no capture of its start route" in problem(root)
+    anchor(root, first)
+    assert problem(root) == ""
+
+
+def test_a_click_absent_only_after_a_markdown_change_is_not_absent_at_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, base, first, head = branch(
+        tmp_path, monkeypatch, {"content/terms.md": "terms\n"}, old_base=False
+    )
+    captures(root, "after", every(WHOLE))
+    look_at(root, head)
+    replayed(root, "after")
+    anchor(root, base)
+    absent(root, first)
+    assert REFUSED in problem(root)
+
+
+def test_passing_absent_click_stays_within_the_git_process_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = screen(tmp_path, every(WHOLE), None)
+    base = base_of(root)
+    replayed(root, "after")
+    anchor(root, base)
+    absent(root, base)
+    with patch.object(subprocess, "Popen", wraps=subprocess.Popen) as started:
+        assert problem(root) == ""
+    git_calls = [
+        args[0] for args, _ in started.call_args_list if args and args[0][0] == "git"
+    ]
+    assert len(git_calls) <= 17, git_calls
 
 
 LATER_CLICKS = {

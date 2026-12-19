@@ -241,7 +241,7 @@ HAND = {"manual_start": "/orders", "route": "/orders", "width": 1280}
 def test_the_recovery_names_the_noted_steps(
     record: dict[str, object], named: str, again: bool, replay: bool
 ) -> None:
-    from ui_regress import position_replay_recovery
+    from ui_position import position_replay_recovery
 
     text = position_replay_recovery({**record, "viewport_height": 1000}, POSITIONED)
     assert (f"The noted steps {named} block" in text) is bool(named)
@@ -264,4 +264,4 @@ def test_same_bytes_count_as_old_with_noted_steps(element: str, old: bool) -> No
     noted = {**HAND, "viewport_height": 900, "navigation_steps": ["resize", "wait"]}
     capture = {**noted, "sha256": digest, "findings": POSITIONED, "dirty": False}
     head = {**noted, "findings": [{**POSITIONED[0], "element_path": element}]}
-    assert untouched(digest, [{**capture, "commit": commit}], {commit}, head) is old
+    assert untouched(digest, [{**capture, "commit": commit}], head) is old
