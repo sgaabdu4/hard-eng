@@ -28,9 +28,7 @@ from test_join_review_workflow import find_join_error, refreshed_join
 
 type Round = Callable[[Path, Path, pytest.MonkeyPatch, bool], tuple[Path, str]]
 UNPLACED = "`must fix` The cache is never cleared.\n"
-LINE_OPTIONS = (
-    "--no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic"
-)
+LINE_OPTIONS = "--no-ext-diff --no-renames --diff-algorithm=myers"
 
 
 def first_round(
@@ -302,7 +300,7 @@ def test_a_round_from_a_reviewed_base_that_is_no_ancestor_shows_the_lines_that_c
     assert challenge.challenge(branch, first_review, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
     assert (
-        f"`git diff --no-ext-diff --no-textconv --no-renames --diff-algorithm=myers --indent-heuristic {amended} {head}`"
+        f"`git diff --no-ext-diff --no-renames --diff-algorithm=myers {amended} {head}`"
         in prompt
     )
     assert "+line_2 = 2" in prompt
@@ -378,6 +376,18 @@ def test_the_command_of_the_cut_notice_adds_each_counted_line_of_a_moved_file(
     added = {f"moved.py:{number}" for number, _ in changed_lines(shown)[0]["moved.py"]}
     assert "moved.py:44" in (counted_lines or [])
     assert {place for place in counted_lines or [] if "moved.py" in place} <= added
+
+
+def test_each_printed_diff_option_is_a_counted_option(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 2, "line_2 = 22\n")
+    prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
+    task = prompt.split("the change since the last review: `")[1].split("`")[0]
+    printed = shlex.split(task)[2:-2]
+    assert set(printed) <= set(challenge_tree.ZERO_DIFF)
+    assert "--no-renames" in printed
 
 
 def test_a_round_after_a_manifest_and_lock_change_is_a_delta_round(
