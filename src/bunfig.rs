@@ -65,6 +65,33 @@ pub fn test_table_issue(text: &str) -> Result<Option<TestIssue>, String> {
     Ok(None)
 }
 
+pub fn define_names(text: &str) -> Result<Vec<String>, String> {
+    let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
+    let mut names = Vec::new();
+    if let Some((_, value)) = table
+        .get_ref()
+        .iter()
+        .find(|(key, _)| key.get_ref().as_ref() == "define")
+    {
+        join_names(value.get_ref(), "", &mut names);
+    }
+    Ok(names)
+}
+
+fn join_names(value: &DeValue<'_>, prefix: &str, names: &mut Vec<String>) {
+    if let DeValue::Table(inner) = value {
+        for (key, entry) in inner {
+            let name = if prefix.is_empty() {
+                key.get_ref().to_string()
+            } else {
+                format!("{prefix}.{}", key.get_ref())
+            };
+            names.push(name.clone());
+            join_names(entry.get_ref(), &name, names);
+        }
+    }
+}
+
 fn written(text: &str, value: &Spanned<DeValue<'_>>) -> String {
     let own = text.get(value.span());
     match value.get_ref() {

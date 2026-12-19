@@ -219,7 +219,7 @@ fn start_bun(
     };
     let mut command = work::tool_command(&options.tools.bun.fresh_path()?, &cwd);
     command
-        .env("CI", "true")
+        .envs(work::TEST_ENV)
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(flag("--reporter-outfile=", &junit))
         .args(["--coverage", "--coverage-reporter=lcov"])

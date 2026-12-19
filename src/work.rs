@@ -15,6 +15,12 @@ use std::process::Command;
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
 const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
+const TOOL_ENV: [(&str, &str); 3] = [
+    ("DO_NOT_TRACK", "1"),
+    ("BUN_ENABLE_CRASH_REPORTING", "0"),
+    ("NO_COLOR", "1"),
+];
+pub const TEST_ENV: [(&str, &str); 1] = [("CI", "true")];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckError(pub String);
@@ -107,7 +113,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let head_packages = graph::packages(&root);
     let bunfigs = counted_bunfigs(&root, &head_packages)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
-    refuse_unsupported_keys(&root, &bunfigs)?;
+    refuse_unsupported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
@@ -124,7 +130,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     })
 }
 
-fn refuse_unsupported_keys(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
+fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
     for file in bunfigs {
         let text = fs::read_to_string(root.join(file)).map_err(io)?;
         let issue = bunfig::test_table_issue(&text).map_err(|why| {
@@ -150,6 +156,34 @@ fn refuse_unsupported_keys(root: &Path, bunfigs: &[String]) -> Result<(), CheckE
                     "{file} holds a {key} value in its [test] table that is {what}. The value must be one string or an array of strings. Next step: write {key} as one path string or an array of path strings in {file}."
                 )));
             }
+        }
+        refuse_fixed_env_defines(file, &text)?;
+    }
+    Ok(())
+}
+
+fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
+    let names = bunfig::define_names(text).map_err(|why| {
+        CheckError(format!(
+            "{file} cannot be checked: {why}. Next step: fix the file."
+        ))
+    })?;
+    for name in names {
+        let replaced = match name.strip_prefix("process.env.") {
+            Some(rest) => rest.split('.').next().filter(|var| !KEPT_ENV.contains(var)),
+            None => (name == "process.env").then_some("process.env"),
+        };
+        if replaced.is_some() {
+            let sets: Vec<&str> = TOOL_ENV
+                .iter()
+                .chain(TEST_ENV.iter())
+                .map(|(variable, _)| *variable)
+                .collect();
+            return Err(CheckError(format!(
+                "{file} defines {name}. The program fixes the environment of the test run: it sets {} and clears every other variable except {}. A define entry may not replace process.env or process.env.<NAME> for any variable but those kept ones. Next step: remove {name} from the define table of {file}.",
+                sets.join(", "),
+                KEPT_ENV.join(", ")
+            )));
         }
     }
     Ok(())
@@ -402,10 +436,7 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
             command.env(name, value);
         }
     }
-    command
-        .env("DO_NOT_TRACK", "1")
-        .env("BUN_ENABLE_CRASH_REPORTING", "0")
-        .env("NO_COLOR", "1");
+    command.envs(TOOL_ENV);
     command
 }
 

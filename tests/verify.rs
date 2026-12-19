@@ -1364,3 +1364,100 @@ fn a_counted_bunfig_that_is_a_link_is_refused_by_name_and_never_followed()
     }
     Ok(())
 }
+
+#[test]
+fn a_define_entry_that_replaces_the_fixed_test_environment_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        (
+            "[define]\n\"process.env.CI\" = \"\\\"false\\\"\"\n",
+            "process.env.CI",
+        ),
+        (
+            "define.\"process.env.CI\" = \"\\\"false\\\"\"\n",
+            "process.env.CI",
+        ),
+        (
+            "define = { \"process.env.CI\" = \"\\\"false\\\"\" }\n",
+            "process.env.CI",
+        ),
+        (
+            "[define.process.env]\nCI = \"\\\"false\\\"\"\n",
+            "process.env",
+        ),
+        ("[define]\n\"process.env\" = \"{}\"\n", "process.env"),
+        (
+            "[define]\n\"process.env.FOO\" = \"\\\"x\\\"\"\n",
+            "process.env.FOO",
+        ),
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, (form, name)) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-define-env-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(
+            repo.root.join(file),
+            format!("{form}\n[test]\npreload = [\"./setup.ts\"]\n"),
+        )?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(
+                errors.contains(&format!("defines {name}")),
+                "{form}: {errors}"
+            );
+            assert!(errors.contains("DO_NOT_TRACK"), "{form}: {errors}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_define_entry_for_another_name_stays_allowed() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-define-other")?;
+    own_settings_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/app-two/bunfig.toml"),
+        "[test]\npreload = [\"./setup.ts\"]\n\n[define]\n\"FEATURE_FLAG\" = \"true\"\n\"process.env.HOME\" = \"\\\"/tmp\\\"\"\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn pinned_bun_still_refuses_a_focused_test_when_a_define_replaces_the_ci_variable()
+-> Result<(), Box<dyn Error>> {
+    let found = hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?;
+    let bun = text(&found.stdout).trim().to_owned();
+    let dir = scratch("verify-define-focus")?;
+    fs::write(
+        dir.join("bunfig.toml"),
+        "[define]\n\"process.env.CI\" = \"\\\"false\\\"\"\n",
+    )?;
+    fs::write(
+        dir.join("a.test.ts"),
+        "import { expect, test } from \"bun:test\";\ntest.only(\"target\", () => {\n  expect(1).toBe(1);\n});\ntest(\"sibling\", () => {\n  throw new Error(\"boom\");\n});\n",
+    )?;
+    let out = std::process::Command::new(bun)
+        .args(["test", "--no-install", "--", "./a.test.ts"])
+        .current_dir(&dir)
+        .env_clear()
+        .env("CI", "true")
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains(".only is disabled in CI environments"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
