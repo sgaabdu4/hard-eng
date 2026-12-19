@@ -635,10 +635,11 @@ def test_a_head_capture_counts_when_the_diff_only_has_update_paths(
     assert finder(record) is None
 
 
-@pytest.mark.parametrize("old_engine", [False, True])
+@pytest.mark.parametrize("nearer", ["none", "old_engine", "app", "app_then_tool"])
 def test_exact_base_screen_comparison_skips_release_and_formatter(
-    tmp_path: Path, release_revisions: tuple[str, str], old_engine: bool
+    tmp_path: Path, release_revisions: tuple[str, str], nearer: str
 ) -> None:
+    import ci_setup
     import local_ui_proof
     import ui_regress
     import update as updater
@@ -649,12 +650,18 @@ def test_exact_base_screen_comparison_skips_release_and_formatter(
     base = save(root, {SOURCE_FILE: revision_file(old)})
     take(root, "after-base", OLD, every(WHOLE))
     update(root, {**UPDATE, SOURCE_FILE: revision_file(new)})
-    if old_engine:
+    if nearer == "old_engine":
         take(root, "update", OLD, every(WHOLE), old_tool=True)
         save(root, {SETUP: "x = 3\n"})
+    if nearer.startswith("app"):
+        save(root, {"src/App.tsx": "export const App = () => <p>Draft</p>\n"})
+        if nearer == "app_then_tool":
+            update(root, {TAKING: "x = 4\n"})
+        take(root, "draft", OLD, every(WHOLE))
     head = save(root, SCREEN)
     take(root, "after", OLD, every(WHOLE))
     with (
+        patch("ci_setup.base_plan", wraps=ci_setup.base_plan) as plan,
         patch.object(updater, "shared_sources", wraps=updater.shared_sources) as fetch,
         patch.object(
             local_ui_proof, "format_only_names", wraps=local_ui_proof.format_only_names
@@ -666,4 +673,4 @@ def test_exact_base_screen_comparison_skips_release_and_formatter(
             )
             is None
         )
-    assert (fetch.call_count, fmt.call_count) == (0, 0)
+    assert (fetch.call_count, fmt.call_count, plan.call_count) == (0, 0, 0)
