@@ -212,3 +212,21 @@ fn missing_ids_and_malformed_names_are_refused() {
         );
     }
 }
+
+#[test]
+fn duplicate_rule_id_and_language_never_double_the_findings() -> Result<(), String> {
+    let js = SAMPLE.replace("TypeScript", "JavaScript");
+    let engine = Engine::load(&[(NAME, SAMPLE), ("first.javascript.yml", &js)])?;
+    assert_eq!(
+        engine.scan([("a.ts", "bad()"), ("b.js", "bad()")])?.len(),
+        2
+    );
+    let error = Engine::load(&[(NAME, SAMPLE), (NAME, SAMPLE)])
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.contains(NAME) && error.contains("duplicate"),
+        "{error}"
+    );
+    Ok(())
+}

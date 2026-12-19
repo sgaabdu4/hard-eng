@@ -11,11 +11,17 @@ rule:
           has:
             kind: export_specifier
             stopBy: end
+            not:
+              regex: '^type\s'
           not:
             regex: '^export\s+type\b'
       has:
         field: source
         regex: &module '^["''`](lru-cache|quick-lru|memoize-one|mem|p-memoize|node-cache|memoizee|lodash/memoize|lodash\.memoize|fast-memoize|micro-memoize)["''`]$'
+    - kind: import_require_clause
+      has:
+        field: source
+        regex: *module
     - pattern: require($MOD)
 constraints:
   MOD:
@@ -46,6 +52,12 @@ bad:
       export {x as y} from "mem"
       export {default} from "mem"
     lines: [1, 2]
+  - source: 'import Cache = require("lru-cache")'
+    lines: [1]
+  - source: 'import { type Options } from "lru-cache"'
+    lines: [1]
+  - source: 'export { type Options, LRU } from "lru-cache"'
+    lines: [1]
 good:
   - 'import api from "./api"'
   - 'require("lodash")'
@@ -69,3 +81,5 @@ near:
   - 'export * as item from "mem"'
   - 'export {} from "mem"'
   - 'export type {T} from "mem"'
+  - 'import Cache = require("other")'
+  - 'export { type Options } from "lru-cache"'

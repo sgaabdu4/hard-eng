@@ -77,6 +77,15 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
     let (yaml, examples) = schema::documents(name, text)?;
     let mut config: SerializableRuleConfig<Language> = from_str(yaml).map_err(|e| e.to_string())?;
     let examples: Examples = from_str(examples).map_err(|e| e.to_string())?;
+    if rules
+        .iter()
+        .any(|rule| rule.id == config.id && rule.language == config.language)
+    {
+        return Err(format!(
+            "duplicate rule {} for {}",
+            config.id, config.language
+        ));
+    }
     let mut languages = vec![config.language];
     if config.language == Language::TypeScript {
         languages.push(Language::Tsx);
