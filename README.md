@@ -82,7 +82,7 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 
 ## Trust rule
 
-1. No project-controlled program runs before format, lint, the switch-off scan and types. Tests run last, because tests are project code.
+1. Inside one command on one machine, no project-controlled program runs before format, lint, the switch-off scan and types: `check` runs no project code, and `verify` runs the tests, which are project code. CI runs `check` and `verify` as two jobs on separate runners at the same time, so tests in one job cannot touch the tools or the records of the other, and one CI round shows all findings. The program does not order the two jobs.
 2. A tool is trusted only by its content. A command resolves a tool and hashes its folder against the lock the first time the command starts that tool, and nothing is resolved or hashed before that, so a command needs only the tools it really starts. `check` runs no project code, so one hash for each tool is enough there. In `verify` the tests are project code, so Bun is hashed again before the first start that comes after the test run. That start is the coverage probe `bun build --no-bundle` for a changed source file that the LCOV report does not list. A marker file proves nothing.
 3. The compiler is a program tool, like the formatter and the linter. Nothing in the project decides which compiler runs.
 
