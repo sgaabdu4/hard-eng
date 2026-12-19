@@ -420,3 +420,21 @@ def test_a_round_after_a_clean_review_and_new_code_is_a_delta_round(
     outcome, open_places, text = counted(branch)
     assert (outcome, open_places) == ("findings", ["src/a.py:3"])
     assert f"{challenge.NOT_COUNTED}src/a.py:5" in text
+
+
+def test_a_branch_that_merges_its_base_hunts_no_base_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last = reviewed(branch, tmp_path, monkeypatch)
+    on_main(branch, "base_code.py", "from src import a\nbase = a.line_1\n")
+    git(branch, "merge", "-q", "--no-edit", "main")
+    edit(branch, "src/a.py", 3, "line_3 = 33\n")
+    output = "base_code.py:2 `must fix` the base reads a missing name\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "fix after the merge", output)
+    assert DELTA in prompt
+    assert f"since the last review at {last}" in prompt
+    assert "src/a.py:3: line_3 = 33" in prompt
+    assert "base = a.line_1" not in prompt
+    outcome, _, text = counted(branch)
+    assert outcome == "clean"
+    assert f"{challenge.NOT_COUNTED}base_code.py:2" in text
