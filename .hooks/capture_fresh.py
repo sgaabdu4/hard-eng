@@ -291,43 +291,51 @@ def checkout_head(root: Path) -> str:
     return lines[0] if lines else ""
 
 
-def newest_captures(
+def newest_captures[T: Mapping[str, object]](
     root: Path,
     base: str,
     head: str,
-    records: Iterable[dict[str, object]],
+    records: Iterable[T],
     *,
     require_ancestor: bool,
-) -> list[dict[str, object]]:
+    allow_dirty: bool = False,
+) -> list[T]:
     from update import COMMIT_ID
 
-    commits: dict[str, list[dict[str, object]]] = {}
+    ordinary: list[T] = []
+    commits: dict[str, list[T]] = {}
     for record in records:
         commit = record.get("commit")
-        if isinstance(commit, str) and COMMIT_ID.fullmatch(commit):
+        if not isinstance(commit, str) or not COMMIT_ID.fullmatch(commit):
+            continue
+        if capture_current(root, record, base, allow_dirty=allow_dirty) and (
+            not require_ancestor or commit == base or ancestor(root, commit, base)
+        ):
+            ordinary.append(record)
+        else:
             commits.setdefault(commit, []).append(record)
 
-    def distance(commit: str) -> tuple[float, str]:
-        if commit == head or len(commits) == 1:
-            return 0, commit
+    def distance(commit: str) -> float:
+        if commit == head or (len(commits) == 1 and not ordinary):
+            return 0
         lines = keep(
             "records",
             ("capture_distance", str(root), commit, head),
             lambda: git_lines(root, "rev-list", "--count", f"{commit}..{head}"),
         )
-        return (int(lines[0]) if lines else float("inf"), commit)
+        return int(lines[0]) if lines else float("inf")
 
     for commit in sorted(commits, key=distance):
+        if ordinary and distance(commit) >= distance(str(ordinary[0]["commit"])):
+            break
         eligible = [
             record
             for record in commits[commit]
-            if base_capture_counts(
-                root, record, base, head, require_ancestor=require_ancestor
-            )
+            if _update_route_counts(root, record, base, head)
         ]
         if eligible:
             return eligible
-    return []
+    return ordinary
 
 
 def update_chain(root: Path, base: str, head: str) -> list[list[str]]:
@@ -466,11 +474,16 @@ def base_capture_counts(
     require_ancestor: bool = True,
 ) -> bool:
     """Whether a record counts as the capture of the base app: by the rule of `capture_current` at the base, else by the update route."""
-    if capture_current(root, record, base, allow_dirty=allow_dirty):
-        taken = str(record.get("commit"))
-        if not require_ancestor or taken == base or ancestor(root, taken, base):
-            return True
-    return _update_route_counts(root, record, base, head)
+    return bool(
+        newest_captures(
+            root,
+            base,
+            head,
+            (record,),
+            require_ancestor=require_ancestor,
+            allow_dirty=allow_dirty,
+        )
+    )
 
 
 def update_commit(root: Path, base: str, head: str) -> tuple[str, str]:

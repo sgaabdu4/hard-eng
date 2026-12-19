@@ -319,13 +319,14 @@ def _absent_step(
     root: Path, base: str, tip: str, head: Mapping[str, object], evidence: Path
 ) -> int | None:
     """The click step whose control a clean capture at the base recorded as absent, replaying the same steps from the same start at the same size; None when no such record exists."""
-    from capture_fresh import base_capture_counts
+    from capture_fresh import newest_captures
     from ui_position import replay_opening, state_key
 
     opening = replay_opening(head)
     if opening is None or opening[1]:
         return None
     state = state_key(head)
+    matches = []
     for _, record in absent_records(evidence):
         replay = cast(dict[str, object], record.get("replay") or {})
         steps = replay.get("steps")
@@ -343,10 +344,10 @@ def _absent_step(
             )
             and (record.get("start_scripts") or []) == (head.get("start_scripts") or [])
             and record.get("dirty") is False
-            and base_capture_counts(root, record, base, tip)
         ):
-            return step
-    return None
+            matches.append(record)
+    eligible = newest_captures(root, base, tip, matches, require_ancestor=True)
+    return cast(dict[str, int], eligible[0]["absent"])["step"] if eligible else None
 
 
 def _lead_acts(head: Mapping[str, object], step: int) -> bool:
@@ -460,25 +461,13 @@ def _base_record(
     require_ancestor: bool = False,
     phase: tuple[str, str] = ("", ""),
 ) -> dict[str, object] | None:
-    """The matching capture nearest the judged head, with ties broken within its commit."""
+    """The preferred ordinary capture, unless a nearer update capture qualifies."""
     from capture_fresh import newest_captures
     from ui_position import has_position
     from ui_proof import _stem
 
     root, base, tip = commits
     same_screen = _same_positional_screen if positional else _same_screen
-    matching = [
-        (path, record)
-        for path, record in items
-        if record.get("image") != head.get("image") and same_screen(record, head)
-    ]
-    newest = newest_captures(
-        root,
-        base,
-        tip,
-        (record for _, record in matching),
-        require_ancestor=require_ancestor,
-    )
     found = [
         (
             not prefer_cover or same_cover_rule(record, head),
@@ -495,10 +484,14 @@ def _base_record(
             path.stat().st_mtime_ns,
             record,
         )
-        for path, record in matching
-        if record in newest
+        for path, record in items
+        if record.get("image") != head.get("image") and same_screen(record, head)
     ]
-    return max(found, key=lambda item: item[:5])[5] if found else None
+    found.sort(key=lambda item: item[:5], reverse=True)
+    eligible = newest_captures(
+        root, base, tip, (item[5] for item in found), require_ancestor=require_ancestor
+    )
+    return eligible[0] if eligible else None
 
 
 def branch_base(root: Path, base_branch: str, head: str) -> str:
