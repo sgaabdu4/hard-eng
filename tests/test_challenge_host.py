@@ -178,6 +178,48 @@ def test_code_gates_use_the_explicit_base_without_a_default_branch(
     assert finding in run_cli(root, rerun, 1)
 
 
+def generated_project(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    initial: str,
+) -> Path:
+    monkeypatch.delenv("CI", raising=False)
+    generate = gate(
+        "generate", "open('generated.txt', 'w').write('current')", role="lint"
+    )
+    files = {".agents/models.json": (SOURCE / ".agents/models.json").read_text()}
+    Pushed(runner, tmp_path, shipping_policy, [generate], files)
+    with (tmp_path / ".git/info/exclude").open("a") as ignored:
+        ignored.write(".hard-eng/\n")
+    path = tmp_path / "generated.txt"
+    if initial:
+        path.write_text(initial)
+    plan = tmp_path / "PLAN.md"
+    plan.write_text(ready_plan(plan.read_text()))
+    commit(tmp_path, "prepare generation")
+    reviewers(tmp_path, monkeypatch)
+    return path
+
+
+@pytest.mark.parametrize("initial", ["stale", ""])
+def test_host_reports_files_written_by_passing_gates(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    initial: str,
+) -> None:
+    path = generated_project(runner, tmp_path, shipping_policy, monkeypatch, initial)
+    refused = run_cli(tmp_path, challenge_host.COMMAND, 1)
+    assert path.read_text() == "current"
+    assert "generated.txt" in refused and "challenge --task" not in refused, refused
+    assert challenge_host.requests(tmp_path) == []
+    commit(tmp_path, "keep generated output")
+    token_in(run_cli(tmp_path, challenge_host.COMMAND, 1))
+
+
 def asked(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> str:
