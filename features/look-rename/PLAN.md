@@ -11,8 +11,8 @@ Journeys: N/A — `look` is a command-line review step; no screen or message flo
 
 ## Sources + coverage
 
-Sources: issue #1495, the coordinator's rulings for rounds 2 to 5 of 19 Dec 2026 and the second reader's reports for rounds 1 to 5, read in full. The callers of picture identity were checked in `.hooks/look_pictures.py`, `.hooks/look_ends.py` and `.hooks/look_records.py` at 17f491410.
-Reviewer: Round 5 confirmed the round 4 fixes. A retained capture could hide a recheck or revive a closed finding. A carried entry could also copy a link to another file. The next independent read is pending.
+Sources: issue #1495, the coordinator's rulings for rounds 2 to 5 of 19 Dec 2026 and the second reader's reports for rounds 1 to 5, read in full. The callers of picture identity were checked in `.hooks/look_pictures.py`, `.hooks/look_ends.py` and `.hooks/look_records.py` at 17f491410, and again by the round 6 reader on this branch after its rebase onto 4c1d78ca1.
+Reviewer: Round 6 confirmed the round 5 fixes. All 17 round 5 cases and 15 of 18 new chains gave the allowed result. One chain gave a new refusal: a closed Fail returned when a middle name of a family came back with other bytes while the oldest capture record stayed on disk. Its fix has a row here.
 Deliverables: None
 
 - Renamed capture of equal bytes on one known route: In scope — A picture with equal bytes on the same known route under a new file name is a closing read
@@ -32,16 +32,17 @@ Deliverables: None
 
 Owners: `.hooks/look_pictures.py` owns the alias map and picture identity. `look_ends.ends_of` uses `same_picture` for closing reads. `look_records.earlier_findings` uses `best_match` and `matched_name` for rechecks and measured findings. Both use the same mapped name. `look_repair` uses the closing read and earlier findings when deciding which images to keep after a refused answer. `look_passes` and `look_skipped` still use capture digests and keys. Passes and carry can reflect the verdict from the mapped identity.
 Same cause: a picture is `(file name, route)`, so equal bytes on the same route under a new capture file name get no closing read and no earlier points; the measured round 3 run had the closing rule on develop (`look_ends.Ends.reason`, "new in a closing read") and it did not run because the names changed.
-Single source: `look_pictures` groups linked names once per run. The newest real name represents the family for route lookup and matching. This identity exists only in memory.
+Single source: `look_pictures` groups linked names once per run. The newest read name represents the family for route lookup and matching. This identity exists only in memory.
 
 ## Decisions + authorization
 
 Decision: A real name already read on the branch, including at the branch point, keeps its name match. It gets no new alias. Only reads after the branch point can supply links or aliases.
 Decision: Ignore a link if its old name was read in that run or a later run, or appears in the current files. The remaining links join names into families. Each unlinked name stands alone.
 Decision: A new name needs an exact capture with a known route. Every capture of those bytes must give that route. Only one current picture may have those bytes. All earlier reads of the bytes must belong to one family. Its newest read must have those bytes and that stored route. No family member may be present now. Two candidates for one family get no alias.
-Decision: Develop records have no `was`. Their real names stay separate and use develop's matching rules until a rename qualifies. The unshipped `9ee4b5b9c` format gets no special reader. Its embedded identity supplies neither a link nor a stored route.
+Decision: Develop records have no `was`. Their real names stay separate and use develop's matching rules until a rename qualifies. The record format of an earlier, unshipped commit of this branch gets no special reader. Its embedded identity supplies neither a link nor a stored route.
 Decision: Choose aliases from the original captures. For route matching, use only the current file's capture for each family. If the family has no current file, use the capture of its newest read name. Other readers keep the original captures. A carried entry under another file loses its link.
 Decision: Compare counted and dropped items, rechecks and closing frames after one or two renames, after one or two changes to a renamed picture, and after a rename, change and second rename.
+Decision: The owner asked on 19 Dec 2026 to release without the hook-work measure: "can we just skip the timing check and get them released pls". No hook-work measure ran on this branch. Hook work is recorded as not measured, never as passed. Every other check, the independent review and CI stay.
 Limits: A judgement item that quotes a new design rule is dropped on an equal renamed picture, just as on a kept name on develop (#1445).
 Limits: A second run that replaces the rename record at the same head stores no link. The next rename of those bytes gets an open read, as on develop.
 Limits: When an old name returns with equal bytes, its link breaks. A finding under the newer name need not follow it back, as on develop.
@@ -75,9 +76,9 @@ Authority: Autonomous — coordinator ruling of 19 Dec 2026, 10:00Z, under docs/
 
 ## Baseline + execution
 
-Result: The original rename regression reproduced on develop. The round 4 recheck cases failed on `9ee4b5b9c`. The two round 5 command cases failed on `f4d1a9eba` only in the renamed arms.
+Result: The original rename regression reproduced on develop. The round 4 recheck cases failed on the branch head before the round 4 fixes. The two round 5 command cases failed on the head before the round 5 fixes, only in the renamed arms.
 Evidence: The round 4 test run had 19 failures and 36 passes. Its eight command cases passed on develop at `17f491410`. The four round 5 command arms passed with the develop modules at `4c1d78ca1`.
-Execution: Regression test commits preceded the alias fix. Local proof uses focused tests and the rest shard. Hook timing was waived for this release. The coordinator owns the challenge rounds and private replay.
+Execution: Regression test commits preceded the alias fix. Local proof uses focused tests and the rest shard. The coordinator owns the challenge rounds and the private replay.
 
 ## Risks + recovery
 
