@@ -263,11 +263,18 @@ def test_the_recovery_names_the_noted_steps(
     [("main > p", True), ("main > aside", False)],
     ids=["equal-finding-keys", "a-finding-on-another-element"],
 )
-def test_same_bytes_count_as_old_with_noted_steps(element: str, old: bool) -> None:
+def test_same_bytes_count_as_old_with_noted_steps(
+    tmp_path: Path, element: str, old: bool
+) -> None:
     from look_ends import untouched
 
     digest, commit = "f" * 64, "c" * 40
     noted = {**HAND, "viewport_height": 900, "navigation_steps": ["resize", "wait"]}
     capture = {**noted, "sha256": digest, "findings": POSITIONED, "dirty": False}
     head = {**noted, "findings": [{**POSITIONED[0], "element_path": element}]}
-    assert untouched(digest, [{**capture, "commit": commit}], head) is old
+    assert (
+        untouched(
+            digest, [{**capture, "commit": commit}], head, (tmp_path, commit, commit)
+        )
+        is old
+    )

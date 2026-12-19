@@ -267,16 +267,16 @@ def base_records(
 def untouched(
     digest: str,
     base: list[dict[str, object]],
-    found: Mapping[str, object] | None = None,
-    branch: tuple[Path, str, str] | None = None,
+    found: Mapping[str, object] | None,
+    branch: tuple[Path, str, str],
 ) -> bool:
     """Whether an eligible base picture has the same bytes and evidence as this picture."""
     from ui_regress import compare_findings
 
-    if found is None and branch:
+    root, point, head = branch
+    if found is None:
         from capture_fresh import capture_current
 
-        root, _, head = branch
         copies = [r for r in base if r.get("sha256") == digest]
         found = next((r for r in copies if r.get("commit") == head), None)
         if found is None:
@@ -287,45 +287,35 @@ def untouched(
         if found is None:
             return False
 
-    if found is not None:
-        from capture_fresh import ancestor, update_chain
-        from ui_position import same_location, state_key
-        from update import COMMIT_ID
+    from capture_fresh import ancestor, update_chain
+    from ui_position import same_location, state_key
+    from update import COMMIT_ID
 
-        def matches(record: Mapping[str, object]) -> bool:
-            if same_location(record, found) and state_key(record) == state_key(found):
-                return True
-            if (
-                not branch
-                or record.get("sha256") != digest
-                or record.get("dirty") is not False
-            ):
-                return False
-            root, point, head = branch
-            commit = record.get("commit")
-            return isinstance(commit, str) and (
-                commit == point
-                or (
-                    COMMIT_ID.fullmatch(commit) is not None
-                    and commit not in update_chain(root, point, head)
-                    and ancestor(root, commit, point)
-                )
+    def matches(record: Mapping[str, object]) -> bool:
+        if same_location(record, found) and state_key(record) == state_key(found):
+            return True
+        if record.get("sha256") != digest or record.get("dirty") is not False:
+            return False
+        commit = record.get("commit")
+        return isinstance(commit, str) and (
+            commit == point
+            or (
+                COMMIT_ID.fullmatch(commit) is not None
+                and commit not in update_chain(root, point, head)
+                and ancestor(root, commit, point)
             )
+        )
 
-        base = [
-            record
-            for record in base
-            if (not found.get("image") or record.get("image") != found.get("image"))
-            and matches(record)
-        ]
-    else:
-        base = [record for record in base if record.get("sha256") == digest]
-    if branch is not None:
-        root, point, head = branch
-        base = clean_captures(root, point, base, head)
+    base = [
+        record
+        for record in base
+        if (not found.get("image") or record.get("image") != found.get("image"))
+        and matches(record)
+    ]
+    base = clean_captures(root, point, base, head)
     return any(
         record.get("sha256") == digest
-        and not (found and compare_findings(found, record, same_bytes=True)[0])
+        and not compare_findings(found, record, same_bytes=True)[0]
         for record in base
     )
 

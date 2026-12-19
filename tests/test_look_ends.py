@@ -904,6 +904,8 @@ def test_a_renamed_copy_of_the_only_update_capture_keeps_judgement_failures(
 def test_a_dirty_picture_cannot_get_an_untouched_decision_without_a_branch(
     tmp_path: Path,
 ) -> None:
+    from inspect import signature
+
     from look_ends import untouched
     from test_base_capture_counts import head_of, read, take, ui_repo
 
@@ -914,5 +916,5 @@ def test_a_dirty_picture_cannot_get_an_untouched_decision_without_a_branch(
     before = {**read(root, "before"), "dirty": True}
     after = read(root, "after")
     digest = str(after["sha256"])
-    pytest.raises(TypeError, untouched, digest, [before], after)
+    pytest.raises(TypeError, signature(untouched).bind, digest, [before], after)
     assert not untouched(digest, [before], after, (root, base, base))
