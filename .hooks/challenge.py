@@ -127,7 +127,8 @@ DELAY_SECONDS = {
     "timeout": 300,
     "no pictures": 600,
 }
-PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
+PLACE_PATH = r"[\w./][\w./\-\[\]()@]*"
+PLACE = rf"{PLACE_PATH}:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
 
