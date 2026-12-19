@@ -55,7 +55,8 @@ Execution: One builder commits each failing test before the shared client fix an
 
 ## Risks + recovery
 
-Redaction covers raw and JSON-escaped values, the endpoint host and the percent-encoded endpoint regardless of letter case. An agent can transform a value in other ways that this filter cannot identify. SIGKILL of the parent can leave a randomly named settings file with mode `0600`. A service can still refuse a request after preflight. Revert the client and judge changes to recover the previous behavior.
+Redaction covers the full and percent-encoded endpoint in any letter case. Host-only matches exclude localhost and loopback IPs so evidence keeps other local ports, including longer ports with the same prefix.
+Redaction covers raw and JSON-escaped values. An agent can transform a value in other ways that this filter cannot identify. SIGKILL of the parent can leave a randomly named settings file with mode `0600`. A service can still refuse a request after preflight. Revert the client and judge changes to recover the previous behavior.
 
 ## ux_reference
 
