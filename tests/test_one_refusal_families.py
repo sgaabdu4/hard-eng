@@ -1,0 +1,196 @@
+"""One refusal for the check families: drift, library and regress texts join the refusal that names the groups without a clean capture, and the smaller places name every problem."""
+
+import subprocess
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+
+import capture_fresh
+import local_ui_proof
+import pytest
+import ui_drift
+import ui_needs
+import ui_proof
+import ui_regress
+from conftest import commit, git
+from test_capture_freshness import ui_repo
+from test_local_ui_proof import (
+    clear_ci,
+    surface_ux,
+    three_route_plans,
+    write_clean_browser,
+)
+from test_ui_drift import library_repo
+from test_ui_quality import UNCHANGED_UX, write_pair
+
+BASE_CALLS = {
+    "capture_current": 24,
+    "current_records": 3,
+    "git": 11,
+    "new_findings_finder": 1,
+    "off_surface": 8,
+    "on_route": 8,
+    "regress_problem": 1,
+    "screens_problem": 1,
+}
+
+
+def spy_regress(
+    monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> list[Sequence[tuple[Sequence[str], Sequence[str]]]]:
+    seen: list[Sequence[tuple[Sequence[str], Sequence[str]]]] = []
+
+    def regress(
+        root: Path,
+        evidence: Path,
+        groups: Sequence[tuple[Sequence[str], Sequence[str]]],
+        *rest: object,
+    ) -> str | None:
+        seen.append(groups)
+        return answer
+
+    monkeypatch.setattr(ui_regress, "regress_problem", regress)
+    return seen
+
+
+def test_a_failing_group_still_names_the_library_and_regress_problems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = library_repo(tmp_path, monkeypatch, surface_ux("/account and /settings"))
+    commit(root, "library change")
+    seen = spy_regress(monkeypatch, "REGRESS-MARK the head makes a screen worse")
+    write_clean_browser(root, name="account", route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert problem.startswith("3 items")
+    assert "\n1. Route group /settings" in problem
+    assert (
+        "src/ui/Button.tsx is in the shared UI library, but no capture shows the route /settings"
+        in problem
+    )
+    assert "REGRESS-MARK the head makes a screen worse" in problem
+    assert "\n3. A `look` record at" in problem
+    assert [[stems for stems, _ in groups] for groups in seen] == [[["account"]]]
+
+
+def test_regress_reads_only_the_clean_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path)
+    seen = spy_regress(monkeypatch, None)
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is not None
+    assert seen == []
+    write_clean_browser(root, name="account", route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "\n1. Route group /settings" in problem
+    assert [[stems for stems, _ in groups] for groups in seen] == [[["account"]]]
+
+
+def test_screens_problem_joins_drift_and_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui_drift, "current_records", lambda *args, **kwargs: [])
+    monkeypatch.setattr(ui_drift, "drift_problem", lambda records: ["drift one", "two"])
+    problem = ui_drift.screens_problem(
+        tmp_path, "h" * 40, tmp_path, "src/ui/Button.tsx", ["/a", "/b"]
+    )
+    assert problem is not None
+    assert problem.splitlines()[:2] == ["drift one", "two"]
+    assert "no capture shows the route /a" in problem
+    assert "no capture shows the route /b" in problem
+
+
+def test_the_library_rule_names_every_route_without_a_capture() -> None:
+    problem = ui_drift.library_problem(
+        "src/ui/Button.tsx", ["/a", "/b", "/c"], [{"route": "/a"}]
+    )
+    assert problem is not None and problem.startswith("2 problems")
+    assert "no capture shows the route /b;" in problem
+    assert "no capture shows the route /c;" in problem
+
+
+def test_the_unchanged_pair_names_every_failing_width(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    write_pair(root, head, head, after_bytes=b"another-screen")
+    problem = ui_proof.unchanged_problem(root, UNCHANGED_UX, head, head)
+    assert problem is not None and problem.startswith("3 problems")
+    for width in (390, 768, 1280):
+        assert f"the unchanged pair differs at {width} px" in problem
+
+
+def test_the_unchanged_plans_name_every_failing_pair(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    write_pair(root, head, head, after_bytes=b"another-screen")
+    gone = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
+    problem = local_ui_proof._unchanged_plans_problem(
+        root, root, [(UNCHANGED_UX, []), (gone, [])], head, "main", False, 0
+    )
+    assert problem is not None
+    assert "the unchanged pair differs at 390 px" in problem
+    assert "the unchanged pair has no measured record at 390 px" in problem
+
+
+def test_the_plan_problems_of_every_plan_are_named_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path)
+    for folder in ("ui-a", "ui-b"):
+        plan = root / "features" / folder / "PLAN.md"
+        plan.write_text(plan.read_text().replace("Existing — /", "Existing — `/"))
+    commit(root, "unclosed backticks")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("2 problems")
+    for folder in ("ui-a", "ui-b"):
+        assert f"features/{folder}/PLAN.md: the plan's Surface line has an unclosed" in (
+            problem
+        )
+
+
+def counted(
+    monkeypatch: pytest.MonkeyPatch,
+    owner: object,
+    name: str,
+    label: str,
+    calls: Counter[str],
+) -> None:
+    real = getattr(owner, name)
+
+    def wrapper(*args: object, **kwargs: object) -> object:
+        calls[label] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, wrapper)
+
+
+def test_the_passing_path_makes_no_more_calls_than_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path)
+    (root / "features/ui-c/PLAN.md").unlink()
+    commit(root, "two routes")
+    write_clean_browser(root, name="account", route="/account")
+    write_clean_browser(root, name="settings", route="/settings")
+    context = local_ui_proof.local_visible_context(root, "origin/main")
+    assert context is not None
+    counts: Counter[str] = Counter()
+    for owner, name, label in (
+        (ui_proof, "on_route", "on_route"),
+        (ui_proof, "off_surface", "off_surface"),
+        (capture_fresh, "capture_current", "capture_current"),
+        (ui_drift, "current_records", "current_records"),
+        (ui_drift, "screens_problem", "screens_problem"),
+        (ui_regress, "regress_problem", "regress_problem"),
+        (ui_regress, "old_finder", "new_findings_finder"),
+        (subprocess, "run", "git"),
+    ):
+        counted(monkeypatch, owner, name, label, counts)
+    found = ui_needs.ui_evidence(root, "origin/main", context)
+    assert isinstance(found, ui_needs.UiEvidence)
+    assert not any(group.problem for group in found.groups) and found.drift is None
+    for label, limit in BASE_CALLS.items():
+        assert counts[label] <= limit, label
