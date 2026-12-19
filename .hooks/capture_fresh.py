@@ -531,7 +531,10 @@ def _update_route_counts(
     return (
         commit == head
         or TOOL_SETUP not in (tree_changes(root, commit, head) or ())
-        or record.get("engine") == engine_pins()
+        or (
+            record.get("engine") is not None
+            and record["engine"] == committed_engine(root, head)
+        )
     ) and _update_route(root, base, commit, head)
 
 
@@ -601,7 +604,9 @@ def _blocked_update(root: Path, base: str, chain: Chain, tool: str) -> str:
                     return problem
                 return f"{file} changes in commit {commit[:12]}. {problem}"
             return f"The change to {file} in commit {commit[:12]} has no matching capture tool on a straight line from the base. {FIRST_COMMIT}"
-    return f"No straight line from the base includes the changes to {tool}. {FIRST_COMMIT}"
+    return (
+        f"No straight line from the base includes the changes to {tool}. {FIRST_COMMIT}"
+    )
 
 
 def committed_engine(root: Path, commit: str) -> dict[str, str] | None:

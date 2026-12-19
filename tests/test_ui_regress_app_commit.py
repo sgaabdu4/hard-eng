@@ -23,6 +23,7 @@ from test_base_capture_counts import (
     TAKING,
     UPDATE,
     at,
+    browser_setup,
     counts,
     head_of,
     local_releases,
@@ -172,7 +173,7 @@ def test_only_the_nearest_of_two_update_captures_decides(tmp_path: Path) -> None
     base = head_of(root)
     update(root)
     take(root, "after-base", OLD, every(WHOLE))
-    update(root, {".hooks/tool_setup.py": "x = 3\n"})
+    update(root, {".hooks/tool_setup.py": browser_setup()})
     take(root, "updated", {}, every(WHOLE))
     head = save(root, SCREEN)
     take(root, "after", OLD, every(WHOLE))

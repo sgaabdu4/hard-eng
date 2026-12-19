@@ -379,11 +379,15 @@ def test_advice_can_use_an_update_before_a_merge(tmp_path: Path) -> None:
     assert newest_update(root, base, head_of(root)) == (first, "")
 
 
-def test_advice_can_use_an_update_before_a_later_setup_edit(tmp_path: Path) -> None:
+def browser_setup() -> str:
     import tool_setup
 
+    return Path(tool_setup.__file__).read_text()
+
+
+def test_advice_can_use_an_update_before_a_later_setup_edit(tmp_path: Path) -> None:
     root = ui_repo(tmp_path)
-    setup = Path(tool_setup.__file__).read_text()
+    setup = browser_setup()
     base = save(root, {SETUP: setup})
     first = update(root, {TAKING: "x = 2\n"})
     save(root, SCREEN)
@@ -428,8 +432,8 @@ def test_changed_engine_pins_refuse_the_capture_and_name_the_newer_commit(
 
     root = ui_repo(tmp_path)
     base = head_of(root)
-    first = update(root, {**UPDATE, SETUP: "x = 2\n"})
-    second = save(root, {SETUP: "x = 3\n"})
+    first = update(root, {**UPDATE, SETUP: browser_setup()})
+    second = save(root, {SETUP: browser_setup() + "\n"})
     head = save(root, SCREEN)
     at(root, first)
     take(root, "after-base")
