@@ -413,11 +413,9 @@ def _subagent_wrote_spec(actions: tuple[Action, ...], root: Path) -> bool:
 
 
 def _action_reads_installed(action: Action, root: Path, targets: set[Path]) -> bool:
-    if not action.ok:
-        return False
     base = _action_base(action, root)
     if action.kind == "reference":
-        return _resolve_target(base, action.detail) in targets
+        return action.ok and _resolve_target(base, action.detail) in targets
     if action.kind == "command":
         return _command_reads_only_installed(action.detail, base, targets)
     return False
