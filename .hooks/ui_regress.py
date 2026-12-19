@@ -667,7 +667,12 @@ def base_capture_recovery(
 
 
 def _capture_step(
-    head: Mapping[str, object], name: str, positional: bool, lead: int | None = None
+    head: Mapping[str, object],
+    name: str,
+    positional: bool,
+    lead: int | None = None,
+    *,
+    ring: str = "",
 ) -> str:
     import shlex
 
@@ -693,7 +698,7 @@ def _capture_step(
                 f"the same starting route and only the steps before click {lead + 1}"
             )
         return (
-            f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
+            f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>{ring}` "
             f"using a states file entry named {name} with {setup}, "
             "with `--state <file>` when the page needs a sign-in"
         )
@@ -711,10 +716,10 @@ def _capture_step(
         )
         return (
             f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{opened}{actions}, then run "
-            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
+            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}{ring}`"
         )
     return (
-        f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
+        f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}{ring}`, "
         "with `--state <file>` when the page needs a sign-in"
     )
 
@@ -738,7 +743,12 @@ def _base_steps(
     before: bool = False,
 ) -> str:
     """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
-    take = _capture_step(head, stem if before else f"{stem}-base", positional)
+    ring = " --ring '<selector>'" if before and head.get("ring_boxes") else ""
+    take = _capture_step(
+        head, stem if before else f"{stem}-base", positional or before, ring=ring
+    )
+    if ring:
+        take += ", using one `--ring` for each selector from the After command"
     if update:
         return _at_update(update, take)
     if stuck:
