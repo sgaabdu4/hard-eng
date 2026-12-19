@@ -302,6 +302,22 @@ def test_project_content_is_not_an_update_path(
     )
 
 
+def test_a_first_install_points_to_the_base_capture(
+    tmp_path: Path, release_revisions: tuple[str, str]
+) -> None:
+    from ui_regress import old_finder
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    update(root, {**UPDATE, SOURCE_FILE: revision_file(release_revisions[1])})
+    head = save(root, SCREEN)
+    take(root, "after", {390: [{"rule": "type-scale", "count": 9}]})
+    why = old_finder(root, root, lambda: base, head)(read(root, "after")) or ""
+    assert "no Hard Eng installation" in why and "no update route" in why
+    assert "capture at the base" in why and base[:12] in why
+    assert "Check the recorded revisions" not in why
+
+
 @pytest.mark.parametrize("missing", ["revisions", "trees"])
 def test_unreadable_release_gives_a_retry_step(
     tmp_path: Path, release_revisions: tuple[str, str], missing: str
