@@ -498,6 +498,29 @@ def test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round(
     assert record_of(branch)["outcome"] == "findings"
 
 
+@pytest.mark.parametrize("second", [False, True], ids=["alone", "beside-a-finding"])
+@pytest.mark.parametrize("mark", ["", "`"], ids=["bare", "backticks"])
+def test_a_must_fix_in_backticks_after_a_bracketed_changed_place_keeps_the_delta_round_at_findings(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mark: str,
+    second: bool,
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    edit(branch, "src/a.py", 4, "line_4 = drop(4)\n")
+    output = (
+        f"(src/a.py:4) {mark}must fix{mark} the new call drops the result\n"
+        + ("src/a.py:3 worth fixing redundant check\n" if second else "")
+        + "VERDICT: findings"
+    )
+    prompt = run(branch, tmp_path, "a new call", output)
+    assert DELTA in prompt
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert challenge.UNPLACED_MUST_FIX in open_places
+
+
 BASE_LINES = (
     "base_code.py:2 `must fix` the base reads a missing name\n"
     ".hooks/challenge_host.py:1 `must fix` the host value is wrong\n"
