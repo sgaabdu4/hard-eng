@@ -64,7 +64,7 @@ TRACE_FLAGS = f" --trace=retain-on-failure --output={OUTPUT}"
 FLUTTER_REPORT = f"--file-reporter=json:{OUTPUT}/e2e.json"
 FAILURE_CONDITIONS = ("failure()", "always()", "!cancelled()")
 COVERING = "`failure()`, `always()` or `!cancelled()`"
-WORKSPACE_PATHS = frozenset({"", ".", "${{ github.workspace }}"})
+WORKSPACE_PATHS = frozenset({"", "."})
 SECRET_FIX = (
     "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
     "the steps that read it to a job that uploads nothing, then keep the recording of this job"
