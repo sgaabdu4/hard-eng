@@ -233,13 +233,42 @@ def not_accepted(root: Path) -> str:
     )
 
 
+def code_gates(root: Path, revision: str) -> bool:
+    import subprocess
+
+    from process_group import CHECK_CMD
+
+    command = [*CHECK_CMD.split(), "--quick", "--static", "--plan-stage", "Ready"]
+    if point := default_branch_point(root):
+        command.extend(["--base", point])
+    result = subprocess.run(
+        command,
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if result.returncode:
+        for line in result.stdout.splitlines():
+            if not line.startswith(f"Rerun: {CHECK_CMD}"):
+                print(line)
+        print(f"Rerun: {shlex.join(command)}")
+        return False
+    if git_text(root, "rev-parse", "HEAD") != revision:
+        print(f"HEAD moved during the checks. Run `{COMMAND}` again.")
+        return False
+    return True
+
+
 def request_for(
     root: Path,
     revision: str,
     point: tuple[str | None, str | None],
     host: str,
     based: bool,
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str] | None:
     """The token of this session's open request for this revision, a new one when there is none; the agent of the session that took it; and a note about a review that was refused. Asking again never ends a review that is running; only another `--base` starts a new request."""
     path = request_file(root, revision)
     for other, asked in own_requests(root):
@@ -250,6 +279,8 @@ def request_for(
                 reviewer_of(taker, session_marks()) if isinstance(taker, dict) else ""
             )
             return str(asked["token"]), agent, ""
+    if not code_gates(root, revision):
+        return None
     note = not_accepted(root)
     for other, _ in own_requests(root):
         other.unlink()
@@ -351,8 +382,11 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
             f"{not_accepted(root)}Independent review at {revision}: not started: {problem}"
         )
         return 1
+    request = request_for(root, revision, point, current, base is not None)
+    if request is None:
+        return 1
     look_notice(root, base)
-    token, agent, note = request_for(root, revision, point, current, base is not None)
+    token, agent, note = request
     said = {
         "revision": revision,
         "command": COMMAND,
@@ -532,10 +566,14 @@ def host_review(
         revision = git_text(root, "rev-parse", "HEAD")
         if reviews_here(root, revision):
             raise refusal("this session reviews this revision, so it starts no review")
-        for path, _ in own_requests(root):
+        checked = False
+        for path, asked in own_requests(root):
+            checked |= asked.get("revision") == revision and not asked.get("closed")
             path.unlink()
         if at_branch_point(root, base) and shown(root, revision):
             return 0
+        if not checked and not code_gates(root, revision):
+            return 1
         look_notice(root, base)
         return challenge(root, base, host)
     return ask(root, base, host)

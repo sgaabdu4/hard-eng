@@ -33,10 +33,10 @@ Run the combined check at Ready before a new host task or local review, includin
 
 ## Acceptance + steps
 
-- [ ] Regression: A failing head gets all findings before a reviewer or task, with one rerun command and no record. After repair that command passes and review starts. Fix `.hooks/challenge_host.py`, `.hooks/gate_runner.py` and `.hooks/reports.py` → `tests/test_challenge_host.py::test_code_gates_before_review`.
-- [ ] Quick, static and scan gates run together even with CI checks, without suites or measured coverage. A Ready plan suffices → `tests/test_challenge_host.py::test_code_gates_before_review`.
-- [ ] Reading a running or finished round and taking or answering a task start no gate → `tests/test_challenge_host.py::test_code_gates_before_review`.
-- [ ] Hook entries retain their module and process budgets → `tests/test_gate_speed.py::test_stop_after_a_source_edit_starts_few_git_processes`, `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import`, `tests/test_pre_push_challenge_and_speed.py::test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_calls`, `tests/test_worktree_guards.py::test_a_sibling_command_does_not_load_its_hook`.
+- [x] Regression: A failing head gets all findings before a reviewer or task, with one rerun command and no record. After repair that command passes and review starts. Fix `.hooks/challenge_host.py`, `.hooks/gate_runner.py` and `.hooks/reports.py` → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [x] Quick, static and scan gates run together even with CI checks, without suites or measured coverage. A Ready plan suffices → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [x] Reading a running or finished round and taking or answering a task start no gate → `tests/test_challenge_host.py::test_code_gates_before_review`.
+- [x] Hook entries retain their module and process budgets → `tests/test_gate_speed.py::test_stop_after_a_source_edit_starts_few_git_processes`, `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import`, `tests/test_pre_push_challenge_and_speed.py::test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_calls`, `tests/test_worktree_guards.py::test_a_sibling_command_does_not_load_its_hook`.
 - [ ] Hook timing → N/A — coordinator measures all four entries with `hook_work.py`.
 - [ ] Independent review → N/A — coordinator runs `challenge` on the committed change.
 - [ ] Complete → N/A — coordinator verifies the integrated change and closes the plan.
@@ -58,7 +58,8 @@ N/A — command output only.
 ## Verification
 
 Result: Pending
-Evidence: Focused proof and timing pending.
+Evidence: 429 focused tests passed, including both CLI cases that failed before the fix. The seven quick gates passed. The quick command still requires Complete. The hot path scan and 12 performance rules found no issue in the three changed hook files.
+Retro: Late complexity failure → `tests/test_challenge_host.py::test_code_gates_before_review`. Fixture setup errors → use distinct gate commands, the shipped model file and real scan gates. Review-only fixtures use a passing check. Type and file size findings → existing type and file length gates.
 E2E: N/A — no application journey. Tests drive the command with local fixtures.
 Real service: N/A — no change to an outside call. Tests use stand-in reviewers.
 AI calls: N/A — no new model call.
