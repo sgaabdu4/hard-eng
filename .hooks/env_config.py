@@ -623,7 +623,7 @@ class _EnvScanState(NamedTuple):
     dotenv_state: tuple[list[str], list[str]]
     stack_hits: list[str]
     source: SourceScan
-    stack: bool = False
+    backed: bool = False
 
 
 def _empty_env_state(
@@ -710,10 +710,12 @@ def _scan_env_state(
     )
     findings.extend(source_hits)
     stack_hits: list[str] = []
+    backends: list[str] = []
     if stack:
-        from local_stack import local_stack_findings
+        from local_stack import local_stack_findings, project_backends
 
-        stack_hits = local_stack_findings(all_names, all_texts)
+        backends = project_backends(all_names)
+        stack_hits = local_stack_findings(backends, all_names, all_texts)
         findings.extend(stack_hits)
     return _EnvScanState(
         findings,
@@ -725,7 +727,7 @@ def _scan_env_state(
         (dotenv_fixed, dotenv_candidates),
         stack_hits,
         SourceScan(source_facts, live_targets, source_hits, hardcoded),
-        stack,
+        bool(backends),
     )
 
 
@@ -803,7 +805,7 @@ def companion_env_findings(
 
 
 def _recording_hits(state: _EnvScanState) -> list[str]:
-    if not state.stack:
+    if not state.backed:
         return []
     from local_stack import recording_hits
 

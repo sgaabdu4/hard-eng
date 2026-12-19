@@ -518,9 +518,10 @@ def recording_findings(names: list[str], texts: dict[str, str]) -> list[str]:
     return findings
 
 
-def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
-    """Findings for a project whose environments are active; empty when it tracks no backend config."""
-    backends = project_backends(names)
+def local_stack_findings(
+    backends: list[str], names: list[str], texts: dict[str, str]
+) -> list[str]:
+    """Findings for a project whose environments are active; empty when it tracks no backend config (`project_backends`)."""
     if not backends:
         return []
     script = texts.get(SCRIPT)
@@ -554,7 +555,7 @@ def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
 
 
 def recording_hits(names: list[str], texts: dict[str, str]) -> list[str]:
-    """The recording findings of a project with a backend whose CI runs the local stack's E2E mode."""
-    if not project_backends(names) or not runs_local_e2e(names, texts):
+    """The recording findings of a project with a backend, when its CI runs the local stack's E2E mode."""
+    if not runs_local_e2e(names, texts):
         return []
     return recording_findings(names, texts)
