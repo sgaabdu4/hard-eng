@@ -151,20 +151,6 @@ fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn normalized(dir: &str, value: &str) -> Option<String> {
-    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
-    for part in value.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
-    }
-    Some(parts.join("/"))
-}
-
 fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckError> {
     let mut causes: Vec<Cause> = paths
         .iter()
@@ -184,59 +170,59 @@ fn test_setup_causes(root: &Path, paths: &[String]) -> Result<Vec<Cause>, CheckE
             .unwrap_or("")
             .trim_end_matches('/');
         let text = fs::read_to_string(root.join(&file)).map_err(io)?;
-        let wanted = bunfig::preloads(&text).and_then(|named| preload_files(root, dir, &named));
-        match wanted {
-            Some(wanted) => {
-                for name in wanted {
-                    causes.extend(
-                        paths
-                            .iter()
-                            .filter(|path| **path == name)
-                            .map(|path| Cause::TestSetup { path: path.clone() }),
-                    );
+        match bunfig::preloads(&text) {
+            Ok(values) => {
+                for value in values {
+                    match preload_target(root, dir, &value) {
+                        Some(name) => causes.extend(
+                            paths
+                                .iter()
+                                .filter(|path| **path == name)
+                                .map(|path| Cause::TestSetup { path: path.clone() }),
+                        ),
+                        None => causes.push(Cause::UnsupportedPreload {
+                            file: file.clone(),
+                            value,
+                        }),
+                    }
                 }
             }
-            None => causes.push(Cause::TestSetup { path: file }),
+            Err(why) => causes.push(Cause::UnsupportedPreload {
+                file: file.clone(),
+                value: why,
+            }),
         }
     }
     Ok(causes)
 }
 
-fn preload_file(root: &Path, dir: &str, value: &str) -> Option<String> {
-    if !(value.starts_with("./") || value.starts_with("../")) {
-        return None;
-    }
-    let joined = normalized(dir, value)?;
-    let name = joined.rsplit('/').next()?;
-    if !name
-        .rsplit_once('.')
-        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
-    {
-        return None;
-    }
+fn literal_components(value: &str) -> Option<Vec<&str>> {
+    let rest = value.strip_prefix("./")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    parts
+        .iter()
+        .all(|part| !part.is_empty() && *part != "." && *part != ".." && !part.contains('\\'))
+        .then_some(parts)
+}
+
+fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
+    let parts = literal_components(value)?;
+    let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    names.extend(parts);
     let mut walked = root.to_owned();
-    let parts: Vec<&str> = joined.split('/').collect();
-    for (index, part) in parts.iter().enumerate() {
+    for (index, part) in names.iter().enumerate() {
         walked.push(part);
         let found = fs::symlink_metadata(&walked).ok()?;
-        let last = index + 1 == parts.len();
-        let plain = if last {
-            found.is_file()
+        let wanted = if index + 1 == names.len() {
+            found.file_type().is_file()
         } else {
-            found.is_dir()
+            found.file_type().is_dir()
         };
-        if found.file_type().is_symlink() || !plain {
+        if !wanted {
             return None;
         }
     }
-    Some(joined)
-}
-
-fn preload_files(root: &Path, dir: &str, values: &[String]) -> Option<Vec<String>> {
-    values
-        .iter()
-        .map(|value| preload_file(root, dir, value))
-        .collect()
+    Some(names.join("/"))
 }
 
 fn pick_packages(

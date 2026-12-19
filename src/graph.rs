@@ -50,6 +50,10 @@ pub enum Cause {
     UnknownLink {
         name: String,
     },
+    UnsupportedPreload {
+        file: String,
+        value: String,
+    },
     TestSetup {
         path: String,
     },
