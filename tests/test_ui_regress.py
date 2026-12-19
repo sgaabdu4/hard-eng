@@ -558,7 +558,7 @@ def test_the_kept_captures_pick_the_same_base_capture_as_ready(
     for path in folder.glob("b-older-*"):
         os.utime(path, ns=(1, 1))
     record = json.loads((folder / "after-390.json").read_text())
-    judge = old_finder(root, root, lambda: base)
+    judge = old_finder(root, root, lambda: base, head)
     assert judge(record) is None
     pull = SimpleNamespace(body="", head_sha=head)
     keep_captures(root, pull, {look.sha256(after)}, [], "")
@@ -591,7 +591,12 @@ def test_a_dirty_after_capture_keeps_a_clean_base_capture_of_its_own_commit(
         for path in (root / ".hard-eng/browser").glob("*.json")
         if (record := json.loads(path.read_text()))["image"] == "after-390.png"
     )
-    assert old_finder(root, root, lambda: base)({**after, "dirty": True}) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+            {**after, "dirty": True}
+        )
+        is None
+    )
 
 
 def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
@@ -605,7 +610,9 @@ def test_an_old_cover_rule_cannot_excuse_a_new_covered_text_finding(
     captures(root, "after-base", every(WHOLE), commit=base, findings=findings)
     captures(root, "after", every({**WHOLE, "coverRule": 1}), findings=findings)
     record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
-    message = old_finder(root, root, lambda: base)(record)
+    message = old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+        record
+    )
     assert message and "Update Hard Eng on the target branch" in message
 
 
@@ -655,7 +662,10 @@ def test_a_positional_finding_uses_its_own_base_capture(
             "opening": "plain-batch",
         }
         record_path.write_text(json.dumps(record))
-    assert old_finder(root, root, lambda: base)(record) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        is None
+    )
 
 
 def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -> None:
@@ -708,7 +718,10 @@ def test_the_base_capture_of_the_required_state_takes_priority(tmp_path: Path) -
         path = root / f".hard-eng/browser/{name}-390.json"
         record = {**json.loads(path.read_text()), **proof}
         path.write_text(json.dumps(record))
-    assert old_finder(root, root, lambda: base)(record) is None
+    assert (
+        old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(record)
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -792,7 +805,9 @@ def test_manual_structural_findings_get_matching_state_capture_steps(
             record["replay"] = replay
         message = _unchanged_findings_problem(before, record, 390)
     else:
-        message = old_finder(root, root, lambda: base)(record)
+        message = old_finder(root, root, lambda: base, git(root, "rev-parse", "HEAD"))(
+            record
+        )
     if proof == "manual-fill":
         assert (
             message

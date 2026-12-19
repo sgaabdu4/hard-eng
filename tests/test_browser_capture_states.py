@@ -106,6 +106,7 @@ def test_a_real_absent_record_opens_the_exit_and_marks_findings_new(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ui_regress
+    from conftest import git
     from test_local_ui_proof import clear_ci
     from test_ui_regress import WHOLE, every, problem, screen
     from test_ui_regress_absent import STEPS, anchor, base_of, images, replayed
@@ -130,7 +131,9 @@ def test_a_real_absent_record_opens_the_exit_and_marks_findings_new(
     assert problem(root) == ""
     head = json.loads(images(root, "after")[0].with_suffix(".json").read_text())
     head["findings"] = [{"rule": "text-size", "check": "Save"}]
-    found = ui_regress.old_finder(root, root, lambda: base)(head)
+    found = ui_regress.old_finder(
+        root, root, lambda: base, git(root, "rev-parse", "HEAD")
+    )(head)
     assert found is not None and "does not exist at the base" in found
 
 

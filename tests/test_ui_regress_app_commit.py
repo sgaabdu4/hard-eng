@@ -13,6 +13,7 @@ import capture_fresh
 import local_ui_proof
 import look
 import pytest
+import ui_proof
 import ui_regress
 import ui_unchanged
 from conftest import git
@@ -299,9 +300,9 @@ def test_a_screen_file_in_the_update_commit_is_named_as_the_reason(
             "src/theme.ts": "export const gap = 8;\n",
         },
     )
-    save(root, SCREEN)
+    head = save(root, SCREEN)
     take(root, "after", OLD)
-    found = ui_regress.old_finder(root, root, lambda: base)(read(root, "after", 390))
+    found = ui_proof.measured_problem(root, head, [b"after-390"], point=base)
     assert found is not None
     assert "src/theme.ts" in found and first[:12] in found and "first commit" in found
     assert "neither installed by the update nor format-only" in found
@@ -312,9 +313,9 @@ def test_without_a_tool_change_the_refusal_is_the_text_of_today(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files = {".hooks/look.py": "x = 2\n"}
-    root, base, _, _ = branch(tmp_path, monkeypatch, files, old_base=False)
+    root, base, _, head = branch(tmp_path, monkeypatch, files, old_base=False)
     take(root, "after", OLD)
-    found = ui_regress.old_finder(root, root, lambda: base)(read(root, "after", 390))
+    found = old_finder_of(root, base, head)[0]
     assert found is not None
     assert "rebase the branch on the base branch first" in found
     assert "update commit" not in found
@@ -386,7 +387,7 @@ def test_a_frame_rule_finding_is_old_through_the_capture_at_the_update_commit(
     head = save(root, {"src/App.tsx": "export const App = () => <p>New</p>;\n"})
     capture_at(root, first, head, findings={390: [FRAME]})
     take(root, "after", {390: [FRAME]})
-    found = ui_regress.old_finder(root, root, lambda: base)(read(root, "after", 390))
+    found = ui_proof.measured_problem(root, head, [b"after-390"], point=base)
     assert found is None
 
 

@@ -279,16 +279,15 @@ def capture_current(
     return carry_changes(root, record, head) == []
 
 
-def git_lines(root: Path, *arguments: str) -> list[str] | None:
-    done = subprocess.run(
-        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+def capture_distance(root: Path, commit: str, head: str) -> float:
+    if commit == head:
+        return 0
+    count = keep(
+        "records",
+        ("capture_distance", str(root), commit, head),
+        lambda: git_stdout(root, "rev-list", "--count", f"{commit}..{head}"),
     )
-    return done.stdout.splitlines() if done.returncode == 0 else None
-
-
-def checkout_head(root: Path) -> str:
-    lines = git_lines(root, "rev-parse", "HEAD") or []
-    return lines[0] if lines else ""
+    return int(count) if count else float("inf")
 
 
 def newest_captures[T: Mapping[str, object]](
@@ -325,18 +324,20 @@ def newest_captures[T: Mapping[str, object]](
         else:
             commits.setdefault(commit, []).append(record)
 
-    def distance(commit: str) -> float:
-        if commit == head or (len(commits) == 1 and not ordinary):
-            return 0
-        lines = keep(
-            "records",
-            ("capture_distance", str(root), commit, head),
-            lambda: git_lines(root, "rev-list", "--count", f"{commit}..{head}"),
+    cutoff = (
+        capture_distance(root, str(ordinary[0]["commit"]), head)
+        if ordinary and commits
+        else None
+    )
+    ordered = sorted(
+        (
+            capture_distance(root, commit, head) if ordinary or len(commits) > 1 else 0,
+            commit,
         )
-        return int(lines[0]) if lines else float("inf")
-
-    for commit in sorted(commits, key=distance):
-        if ordinary and distance(commit) >= distance(str(ordinary[0]["commit"])):
+        for commit in commits
+    )
+    for distance, commit in ordered:
+        if cutoff is not None and distance >= cutoff:
             break
         eligible = [
             record
