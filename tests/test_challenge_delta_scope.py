@@ -24,7 +24,7 @@ from test_challenge_worth_fixing import first
 from test_join_review_workflow import find_join_error, refreshed_join
 
 type Round = Callable[[Path, Path, pytest.MonkeyPatch, bool], tuple[Path, str]]
-UNPLACED = "The cache is never cleared, so this is a `must fix`.\n"
+UNPLACED = "`must fix` The cache is never cleared.\n"
 
 
 def first_round(
@@ -452,3 +452,32 @@ def test_a_rebased_branch_that_changes_a_file_with_an_uncitable_name_gets_an_ope
     hunkless(branch, "assets/my logo.png", "binary")
     prompt = run(branch, tmp_path, "a new logo", "VERDICT: clean")
     assert "This is a delta round" not in prompt
+
+
+PLACED = "src/a.py:3 `must fix` the list is read while it is empty\n"
+
+
+@pytest.mark.parametrize(
+    ("output", "open_places"),
+    [
+        ("No `must fix` issues remain.\nVERDICT: clean", []),
+        (f"{PLACED}Two must fix findings above.\nVERDICT: findings", ["src/a.py:3"]),
+        (
+            f"{PLACED}  so the reader also needs a must fix guard\nVERDICT: findings",
+            ["src/a.py:3"],
+        ),
+    ],
+    ids=["clean-summary", "findings-summary", "continuation"],
+)
+def test_a_line_that_only_mentions_must_fix_keeps_the_delta_round(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    open_places: list[str],
+) -> None:
+    first_review_of_a(branch, tmp_path, monkeypatch, output)
+    assert counted(branch)[1] == open_places
+    edit(branch, "src/a.py", 4, "line_4 = 44\n")
+    prompt = run(branch, tmp_path, "the fix", "VERDICT: clean")
+    assert "This is a delta round" in prompt
