@@ -15,6 +15,7 @@ from test_look import (
     listed,
     look_project,
     make_images,
+    next_head,
     prompt_text,
     run_look,
 )
@@ -807,3 +808,34 @@ def test_a_design_delta_read_asks_for_each_measured_item(
     note = " ".join(prompt[prompt.index(DELTA_NOTE) :].split())
     assert "Report each item of a measured kind that these pictures show." in note
     assert "may add a new item, but only when" not in note
+
+
+def test_removed_lines_after_an_old_item_of_a_picture_sent_with_a_held_one(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import ui_measure
+    from test_look_old_measured import LEFT, NOT_CENTRED, pictures
+
+    (project / "DESIGN.md").write_text(DESIGN)
+    picture = pictures(project, LEFT, LEFT)[0]
+    wide = picture.with_name("wide.png")
+    wide.write_bytes(PNG + b"wide")
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "claude", [wide])["outcome"] == "clean"
+    next_head(project)
+    recaptured(project, picture)
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    capsys.readouterr()
+    record, _ = next_round(tmp_path, project, [wide, picture], {"Alignment": NOT_CENTRED})
+    assert "sent 1 of 2 pictures to the reviewer; held back 1" in capsys.readouterr().out
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD_MEASURED]
+    edit(project, "DESIGN.md", LABELS, "")
+    recaptured(project, picture)
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    log = install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": NOT_CENTRED}))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", [wide, picture])
+    assert record["outcome"] == "findings"
+    assert log.exists()
+    assert not_counted(record) == []
