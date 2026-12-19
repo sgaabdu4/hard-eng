@@ -322,6 +322,19 @@ fn lcov_uncovered_lines_are_the_findings() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn lcov_partial_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
+    let in_a_line = LCOV_CLEAN.replace("DA:2,3\nLF:2\nLH:2\nend_of_record\n", "DA:2,");
+    invalid_with_exit_zero("lcov-partial", &Format::Lcov, Some(half(LCOV_CLEAN)))?;
+    invalid_with_exit_zero(
+        "lcov-partial-two",
+        &Format::Lcov,
+        Some(half(LCOV_UNCOVERED)),
+    )?;
+    invalid_with_exit_zero("lcov-partial-line", &Format::Lcov, Some(in_a_line.as_str()))?;
+    Ok(())
+}
+
+#[test]
 fn lcov_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
     let no_end = LCOV_CLEAN.replace("end_of_record\n", "");
     let second_without_end = format!("{LCOV_CLEAN}SF:src/b.ts\nDA:1,1\n");
