@@ -37,6 +37,39 @@ pub fn io(error: std::io::Error) -> CheckError {
     CheckError(format!("a file operation failed: {error}"))
 }
 
+pub struct Tool {
+    resolve: Box<dyn Fn() -> Result<PathBuf, String>>,
+    cached: std::cell::RefCell<Option<PathBuf>>,
+}
+
+impl Tool {
+    pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + 'static) -> Tool {
+        Tool {
+            resolve: Box::new(resolve),
+            cached: std::cell::RefCell::new(None),
+        }
+    }
+
+    pub fn path(&self) -> Result<PathBuf, CheckError> {
+        if let Some(path) = self.cached.borrow().as_ref() {
+            return Ok(path.clone());
+        }
+        let path = (self.resolve)().map_err(CheckError)?;
+        *self.cached.borrow_mut() = Some(path.clone());
+        Ok(path)
+    }
+
+    pub fn forget(&self) {
+        *self.cached.borrow_mut() = None;
+    }
+}
+
+impl From<PathBuf> for Tool {
+    fn from(path: PathBuf) -> Tool {
+        Tool::lazy(move || Ok(path.clone()))
+    }
+}
+
 pub struct Options<T> {
     pub root: PathBuf,
     pub base: String,

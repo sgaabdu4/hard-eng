@@ -342,9 +342,9 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
         base: repo.base.clone(),
         records: repo.records.clone(),
         tools: hard_eng::check::Tools {
-            oxlint: tool_path("oxlint")?,
-            oxfmt: stub,
-            tsc: tool_path("typescript")?,
+            oxlint: tool_path("oxlint")?.into(),
+            oxfmt: stub.into(),
+            tsc: tool_path("typescript")?.into(),
         },
     })?;
     assert!(!summary.passed, "{summary:?}");
@@ -517,8 +517,46 @@ fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
             "{errors}"
         );
         assert!(errors.contains("hard-eng tools install"), "{errors}");
-        assert!(!repo.records.exists(), "{tool}: a record was written");
+        let job = match tool {
+            "oxfmt" => "js-format",
+            "oxlint" => "js-lint",
+            _ => "js-types",
+        };
+        assert!(
+            repo.records(&[job])?.is_empty(),
+            "{tool}: a record of {job} was written"
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn a_command_resolves_only_the_tools_it_starts() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-lazy")?;
+    let empty = scratch("check-lazy-empty")?;
+    let out = repo.run_with_env(
+        "check",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&empty)?)],
+    )?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&empty)?)],
+    )?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    let data = data::data_with("check-lazy-data", &["typescript"])?;
+    let out = repo.run_with_env(
+        "check",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)],
+    )?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
     Ok(())
 }
 
@@ -1004,9 +1042,9 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
         base: repo.base.clone(),
         records: repo.records.clone(),
         tools: hard_eng::check::Tools {
-            oxlint: tool_path("oxlint")?,
-            oxfmt: tool_path("oxfmt")?,
-            tsc: stub,
+            oxlint: tool_path("oxlint")?.into(),
+            oxfmt: tool_path("oxfmt")?.into(),
+            tsc: stub.into(),
         },
     })?;
     assert!(!summary.passed, "{summary:?}");

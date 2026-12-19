@@ -63,9 +63,9 @@ const OXFMT_SETTINGS: &str = r#"{
 "#;
 
 pub struct Tools {
-    pub oxlint: PathBuf,
-    pub oxfmt: PathBuf,
-    pub tsc: PathBuf,
+    pub oxlint: work::Tool,
+    pub oxfmt: work::Tool,
+    pub tsc: work::Tool,
 }
 
 pub type Options = work::Options<Tools>;
@@ -76,9 +76,9 @@ struct Context<'a> {
     base: String,
     tree: String,
     dir: PathBuf,
-    tsc: &'a Path,
-    oxlint: &'a Path,
-    oxfmt: &'a Path,
+    tsc: &'a work::Tool,
+    oxlint: &'a work::Tool,
+    oxfmt: &'a work::Tool,
     oxlint_pin: String,
     oxfmt_pin: String,
     tsc_version: String,
@@ -202,7 +202,7 @@ fn pinned(name: &str) -> Result<String, CheckError> {
 }
 
 fn exec(context: &Context<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
-    exec_pinned(context, "tsc", context.tsc, args)
+    exec_pinned(context, "tsc", &context.tsc.path()?, args)
 }
 
 fn exec_pinned(
@@ -268,7 +268,7 @@ fn format_job(context: &Context<'_>) -> Result<Job, CheckError> {
     ]);
     args.push(settings.clone().into_os_string());
     args.extend(file_args(&context.lintable));
-    let run = exec_pinned(context, "oxfmt", context.oxfmt, &args)?;
+    let run = exec_pinned(context, "oxfmt", &context.oxfmt.path()?, &args)?;
     let evidence = context.dir.join("js-format.txt");
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
@@ -301,7 +301,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
     ]);
     args.push(settings.clone().into_os_string());
     args.extend(file_args(&context.lintable));
-    let run = exec_pinned(context, "oxlint", context.oxlint, &args)?;
+    let run = exec_pinned(context, "oxlint", &context.oxlint.path()?, &args)?;
     let evidence = context.dir.join("js-lint.sarif");
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {

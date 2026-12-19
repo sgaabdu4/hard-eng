@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
@@ -392,7 +392,7 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         root: repo.root.clone(),
         base: repo.base.clone(),
         records: repo.records.clone(),
-        tools: Tools { bun: stub },
+        tools: Tools { bun: stub.into() },
     })?;
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
@@ -629,7 +629,7 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
         fs::write(dir.join("lcov.info"), lcov)?;
         let job = covered::job(
             &loaded,
-            Path::new(bun.trim()),
+            &PathBuf::from(bun.trim()).into(),
             &dir,
             &Source::Report(dir.join("lcov.info")),
         )?;
@@ -645,5 +645,51 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
             other => return Err(format!("case {number}: {other:?}").into()),
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-swap")?;
+    let xdg = data::data_with("verify-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/only-types.ts"),
+        "export type Id = number;\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/shared/src/swap.test.ts"),
+        format!(
+            "import {{ test }} from \"bun:test\";\n\
+             import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             test(\"swap\", () => {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+             }});\n"
+        ),
+    )?;
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(errors.contains("bun"), "{errors}");
+    assert!(errors.contains("hard-eng tools install"), "{errors}");
     Ok(())
 }

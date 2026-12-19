@@ -10,6 +10,7 @@ use crate::verify;
 use crate::work;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Duration;
 
 const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check|verify --base <commit> [--root <dir>] [--records <dir>] | jobs|units --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
@@ -106,7 +107,7 @@ fn parse_job_args(words: &[&str], with_records: bool) -> Option<JobArgs> {
 
 fn run_job_command<T>(
     words: &[&str],
-    resolve: fn(&Installed) -> Result<T, String>,
+    resolve: fn(&Rc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, true) else {
@@ -189,38 +190,41 @@ impl Installed {
     }
 }
 
-fn check_tools(installed: &Installed) -> Result<check::Tools, String> {
-    Ok(check::Tools {
-        oxlint: installed.path("oxlint")?,
-        oxfmt: installed.path("oxfmt")?,
-        tsc: installed.path("typescript")?,
-    })
+fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
+    let installed = Rc::clone(installed);
+    work::Tool::lazy(move || installed.path(name))
 }
 
-fn verify_tools(installed: &Installed) -> Result<verify::Tools, String> {
-    Ok(verify::Tools {
-        bun: installed.path("bun").map_err(|error| {
-            format!("{error} Then run bun install --frozen-lockfile in the project.")
-        })?,
-    })
+fn check_tools(installed: &Rc<Installed>) -> check::Tools {
+    check::Tools {
+        oxlint: tool(installed, "oxlint"),
+        oxfmt: tool(installed, "oxfmt"),
+        tsc: tool(installed, "typescript"),
+    }
+}
+
+fn verify_tools(installed: &Rc<Installed>) -> verify::Tools {
+    verify::Tools {
+        bun: tool(installed, "bun"),
+    }
 }
 
 fn prepare_job<T>(
     args: JobArgs,
-    resolve: fn(&Installed) -> Result<T, String>,
+    resolve: fn(&Rc<Installed>) -> T,
 ) -> Result<work::Options<T>, String> {
-    let installed = Installed {
+    let installed = Rc::new(Installed {
         lock: tools::embedded_lock().map_err(|error| error.to_string())?,
         data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
         platform: current_platform().map_err(|error| error.to_string())?,
-    };
+    });
     Ok(work::Options {
         root: args.root,
         base: args.base,
         records: args
             .records
             .unwrap_or_else(|| installed.data.join("records")),
-        tools: resolve(&installed)?,
+        tools: resolve(&installed),
     })
 }
 

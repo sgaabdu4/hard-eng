@@ -94,21 +94,26 @@ fn listed_lines(root: &Path, lcov: &Path) -> Result<BTreeMap<String, BTreeMap<u3
     Ok(listed)
 }
 
-fn has_no_code(bun: &Path, root: &Path, file: &str) -> bool {
+fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckError> {
     if !git::is_project_file(root, file) {
-        return false;
+        return Ok(false);
     }
-    work::tool_command(bun, root)
+    Ok(work::tool_command(&bun.path()?, root)
         .args(["build", "--no-bundle", file])
         .output()
-        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty())
+        .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
 }
 
 fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
     serde_json::json!({ "file": file, "line": line, "rule": rule })
 }
 
-pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<Job, CheckError> {
+pub fn job(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    dir: &Path,
+    source: &Source,
+) -> Result<Job, CheckError> {
     let changed = changed_source(loaded)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
@@ -149,7 +154,7 @@ pub fn job(loaded: &Loaded, bun: &Path, dir: &Path, source: &Source) -> Result<J
                             .filter(|line| hits.get(line) == Some(&0))
                             .map(|line| finding(&item.file, *line, UNCOVERED)),
                     ),
-                    None if has_no_code(bun, &loaded.root, &item.file) => {}
+                    None if has_no_code(bun, &loaded.root, &item.file)? => {}
                     None => {
                         let first = item.lines.first().copied().unwrap_or(1);
                         findings.push(finding(&item.file, first, NOT_LOADED));
