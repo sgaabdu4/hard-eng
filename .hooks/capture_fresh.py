@@ -358,7 +358,8 @@ def update_chain(root: Path, base: str, head: str) -> Chain:
         log = git_stdout(
             root,
             "log",
-            "--first-parent",
+            "--ancestry-path",
+            "--topo-order",
             "--format=%x00%H %P",
             "--name-only",
             "--no-renames",
@@ -376,7 +377,7 @@ def update_chain(root: Path, base: str, head: str) -> Chain:
                 parents,
                 names.removeprefix("\n").split("\0") if names else [],
             )
-        if not rows or rows[next(reversed(rows))][0][:1] != [base]:
+        if not rows or base not in rows[next(reversed(rows))][0]:
             return {}
         return dict(reversed(rows.items()))
 
@@ -561,7 +562,7 @@ def base_capture_counts(
 
 
 def update_commit(root: Path, base: str, head: str) -> tuple[str, str]:
-    """The newest commit on the first-parent line from the base to the head at which a capture shows the base app and the head's capture tool, and the empty text; else no commit and the reason when this branch changes the capture tool, else both empty."""
+    """The newest commit between the base and the head at which a capture shows the base app and the head's capture tool, and the empty text; else no commit and the reason when this branch changes the capture tool, else both empty."""
     key = (str(root), base, head)
     if key not in UPDATES:
         UPDATES[key] = _find_update_commit(root, base, head)
@@ -600,7 +601,7 @@ def _blocked_update(root: Path, base: str, chain: Chain, tool: str) -> str:
                     return problem
                 return f"{file} changes in commit {commit[:12]}. {problem}"
             return f"The change to {file} in commit {commit[:12]} has no matching capture tool on a straight line from the base. {FIRST_COMMIT}"
-    return f"The base is not on the first-parent line of the changes to {tool}. {FIRST_COMMIT}"
+    return f"No straight line from the base includes the changes to {tool}. {FIRST_COMMIT}"
 
 
 def committed_engine(root: Path, commit: str) -> dict[str, str] | None:
