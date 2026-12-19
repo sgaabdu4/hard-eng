@@ -39,39 +39,54 @@ const valueKind = (value, seen) => {
   }
   return "";
 };
-const readStore = async (db, name) => {
+const readStore = (db, name, preceding) => {
   const store = db.transaction(name).objectStore(name);
   const { keyPath, autoIncrement } = store;
   const indexes = Array.from(store.indexNames, (indexName) => {
     const { name, keyPath, unique, multiEntry } = store.index(indexName);
     return { name, keyPath, unique, multiEntry };
   });
-  const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
-  const rows = keys.map((key, index) => [key, values[index]]);
-  for (const row of rows) {
-    const kind = valueKind(row, new WeakSet());
-    if (kind) return { kind };
-  }
-  return { name, keyPath, autoIncrement, indexes, rows };
+  const saved = { name, keyPath, autoIncrement, indexes, rows: [] };
+  if (exceedsLimit(saved, preceding)) return null;
+  return new Promise((resolve, reject) => {
+    const scan = store.openCursor();
+    scan.onerror = () => reject(scan.error);
+    scan.onsuccess = () => {
+      try {
+        const cursor = scan.result;
+        if (!cursor) return resolve(saved);
+        const row = [cursor.key, cursor.value];
+        const kind = valueKind(row, new WeakSet());
+        if (kind) return resolve({ kind });
+        if (exceedsLimit(row, saved.rows.length)) return resolve(null);
+        saved.rows.push(row);
+        cursor.continue();
+      } catch (error) {
+        reject(error);
+      }
+    };
+  });
 };
 const asciiJson = (value) => JSON.stringify(value).replace(/[^\\x20-\\x7e]/g,
   (character) => "\\\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
 const wireSize = (value) => asciiJson(asciiJson(value)).length;
 const databases = [];
 let bytes = wireSize({ origin: location.origin, databases }) + asciiJson(location.origin).length + RESTORE_OVERHEAD;
+const exceedsLimit = (value, preceding) => {
+  bytes += wireSize(value) - 2 + (preceding ? 1 : 0);
+  return bytes > SIZE_LIMIT;
+};
 for (const { name, version } of await indexedDB.databases()) {
-  bytes += wireSize({ name, version, stores: [] });
-  if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name], bytes });
+  if (exceedsLimit({ name, version, stores: [] }, databases.length)) return JSON.stringify({ tooLarge: [name], bytes });
   let db;
   try {
     db = await request(indexedDB.open(name, version));
     const stores = [];
     for (const storeName of db.objectStoreNames) {
       try {
-        const store = await readStore(db, storeName);
+        const store = await readStore(db, storeName, stores.length);
+        if (!store) return JSON.stringify({ tooLarge: [name, storeName], bytes });
         if (store.kind) return JSON.stringify({ error: [name, storeName], kind: store.kind });
-        bytes += wireSize(store);
-        if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name, storeName], bytes });
         stores.push(store);
       } catch {
         return JSON.stringify({ error: [name, storeName] });
@@ -192,12 +207,20 @@ def _place(names: list[str]) -> str:
 
 
 def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
-    problem = "the browser could not read IndexedDB for the signed-in origin"
-    copy = _reply(
-        step, DUMP_JS.replace("RESTORE_OVERHEAD", str(len(RESTORE_JS) + 128)), problem
-    )
+    parse_error = "IndexedDB because the browser reply could not be parsed"
+    script = DUMP_JS.replace("RESTORE_OVERHEAD", str(len(RESTORE_JS) + 128))
+    try:
+        output = step("eval", "--stdin", text=script)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        raise CopyRefused("IndexedDB due to a browser timeout") from None
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        raise CopyRefused("IndexedDB due to a browser eval error") from None
+    try:
+        copy = json.loads(json.loads(output))
+    except (TypeError, ValueError, RecursionError):
+        raise CopyRefused(parse_error) from None
     if not isinstance(copy, dict):
-        raise TypeError(problem)
+        raise CopyRefused(parse_error)
     if "error" in copy:
         kind = copy.get("kind")
         reason = f" contains {kind} and" if isinstance(kind, str) else ""
@@ -209,6 +232,10 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
             f"IndexedDB {_place(copy['tooLarge'])} needs {copy['bytes']} bytes, over the "
             f"{TRANSPORT_BYTES}-byte browser transfer limit"
         )
+    if not isinstance(copy.get("origin"), str) or not isinstance(
+        copy.get("databases"), list
+    ):
+        raise CopyRefused(parse_error)
     return IndexedDB(copy["origin"], copy["databases"])
 
 
