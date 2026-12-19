@@ -176,6 +176,17 @@ def test_a_restored_design_line_keeps_a_quoted_fail_after_a_clean_read(
     assert not_counted(record) == []
 
 
+def test_deleting_lines_from_repeated_guidance_adds_no_line() -> None:
+    from look_ends import design_delta
+
+    rules = ["Always use a label.", "Use the brand colour.", "Use rounded corners."]
+    primary = ["## Primary button", *rules, "Avoid extra icons."]
+    secondary = ["## Secondary button", *rules[:2], "Use sentence case.", rules[2]]
+    old = "\n".join(["# Design", *primary, *secondary, "Avoid extra icons."])
+    new = "\n".join(["# Design", "## Secondary button", *rules, "Avoid extra icons."])
+    assert design_delta([("DESIGN.md", old)], [("DESIGN.md", new)]).lines == ()
+
+
 def test_a_quoted_new_item_is_told_to_count_and_need_a_fix(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
