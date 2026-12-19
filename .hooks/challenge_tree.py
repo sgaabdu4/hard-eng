@@ -247,14 +247,14 @@ def start_moved(root: Path, last: str, cover: str | None) -> bool:
 def new_lines(
     root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
 ) -> list[str] | None:
-    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None when Git cannot give a diff."""
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file of the hunted change has a name that no finding line can cite; a file that only the base changed is never checked."""
     since = _changed_lines(root, last, revision)
     if moved is None:
         moved = start_moved(root, last, cover)
     if since is None or not moved:
         return (
             None
-            if since is None
+            if since is None or _uncitable(since)
             else [
                 f"{name}:{number}"
                 for name, change in since.items()
@@ -265,7 +265,7 @@ def new_lines(
     old = record.get("covers")
     before = _changed_lines(root, old, last) if isinstance(old, str) else None
     after = _changed_lines(root, cover or "", revision)
-    if before is None or after is None:
+    if before is None or after is None or _uncitable(after):
         return None
     places: list[str] = []
     for name, change in after.items():
@@ -278,6 +278,11 @@ def new_lines(
             if number in fresh or _reviewed_line(number, since_review) not in reviewed
         )
     return places
+
+
+def _uncitable(changes: dict[str, Change]) -> bool:
+    """Whether a changed file has a name that no finding line can cite."""
+    return not all(re.fullmatch(PLACE_PATH, name) for name in changes)
 
 
 def _places(change: Change) -> list[int]:
@@ -296,7 +301,7 @@ def _reviewed_line(number: int, since: Change) -> int:
 
 
 def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] | None:
-    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff or a changed file has a name that no finding line can cite."""
+    """Per file, the head-side lines that the diff from `start` adds, the start-side lines it removes and the head-side lines beside its deletions, whatever the user's diff settings; None when Git cannot give the diff."""
     from challenge_carry import SUBMODULES
     from comments import changed_lines
 
@@ -313,8 +318,6 @@ def _changed_lines(root: Path, start: str, revision: str) -> dict[str, Change] |
     beside: dict[str, list[int]] = {}
     added, removed = changed_lines(listed.stdout, beside)
     names = {*added, *removed, *beside}
-    if not all(re.fullmatch(PLACE_PATH, name) for name in names):
-        return None
     return {
         name: (
             [number for number, _ in added.get(name, [])],
