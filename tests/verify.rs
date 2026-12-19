@@ -693,3 +693,53 @@ fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
     assert!(errors.contains("hard-eng tools install"), "{errors}");
     Ok(())
 }
+
+#[test]
+fn a_tool_that_a_probe_replaces_is_refused_at_the_next_probe() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-probe-swap")?;
+    let xdg = data::data_with("verify-probe-swap-data", &["bun"])?;
+    let found = ws::program()
+        .args(["tools", "path", "bun"])
+        .env("XDG_DATA_HOME", &xdg)
+        .output()?;
+    let bun = text(&found.stdout).trim().to_owned();
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let source = repo.root.join("packages/shared/src");
+    fs::write(
+        source.join("macro-swap.ts"),
+        format!(
+            "import {{ renameSync, writeFileSync }} from \"node:fs\";\n\
+             export function swap() {{\n\
+               writeFileSync({bun:?} + \".new\", \"#!/bin/sh\\nexit 0\\n\", {{ mode: 0o755 }});\n\
+               renameSync({bun:?} + \".new\", {bun:?});\n\
+               return 1;\n\
+             }}\n"
+        ),
+    )?;
+    for name in ["macro-a.ts", "macro-b.ts"] {
+        fs::write(
+            source.join(name),
+            "import { swap } from \"./macro-swap.ts\" with { type: \"macro\" };\n\
+             export type Id = number;\n\
+             export const value = swap();\n",
+        )?;
+    }
+    let out = repo.run_with_env(
+        "verify",
+        &[("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)],
+    )?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(errors.contains("bun"), "{errors}");
+    assert!(errors.contains("hard-eng tools install"), "{errors}");
+    Ok(())
+}

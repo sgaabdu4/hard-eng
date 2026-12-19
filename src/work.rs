@@ -59,8 +59,9 @@ impl Tool {
         Ok(path)
     }
 
-    pub fn forget(&self) {
+    pub fn fresh_path(&self) -> Result<PathBuf, CheckError> {
         *self.cached.borrow_mut() = None;
+        self.path()
     }
 }
 

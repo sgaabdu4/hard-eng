@@ -105,9 +105,7 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let ran = if tests.is_empty() {
         None
     } else {
-        let ran = run_tests(options, &loaded, &dir, &tests)?;
-        options.tools.bun.forget();
-        Some(ran)
+        Some(run_tests(options, &loaded, &dir, &tests)?)
     };
 
     let tested = test_job(&loaded, &dir, &scope, ran.as_ref())?;
