@@ -23,14 +23,16 @@ Deliverables: None
 - Brief point 6, a task request into the shipping base: In scope — A GitLab task request or push into the shipping base judges the whole range
 - Brief point 6, a request from another branch into the default branch: In scope — A GitLab request from another branch into the default branch judges its own commits
 - Brief point 6, a fork or another project path: In scope — A GitLab fork, another project path or another host judges the whole range
+- Brief point 6, nothing a project can set weakens the rule (the branch's own policy): In scope — A GitLab branch does not pick the policy it is judged by
+- Brief point 6, nothing a project can set weakens the rule (the policy of the range base): In scope — The GitLab policy comes from the event, not from the range base
 - Brief, no hook gets slower: In scope — No hook gets slower
 
 ## Repository context
 
-Owners: `.hooks/ship_record.py` (`ci_target_branch`, `_ci_repository`, `_policy_commit`, `shipped_scope`, `_scope`) gives the scope; `.hooks/plan_order.py` (`Branch.unshipped`) and `.hooks/branch_cache.py` (`scoped`) read it; `.hooks/forge.py` (`is_github_host`, `parse_remote_url`, `remote_origin_url`) reads the remote.
+Owners: `.hooks/ship_record.py` (`ci_target_branch`, `_ci_repository`, `_policy_commit`, `shipped_scope`, `_scope`) gives the scope; `.hooks/plan_order.py` (`Branch.unshipped`) and `.hooks/branch_cache.py` (`scoped`) read it; `.hooks/forge.py` (`is_github_host`, `parse_remote_url`, `remote_origin_url`) reads the remote and answers which forge a host is.
 Same cause: the shipped scope reads only GitHub Actions data, so a GitLab run judges the whole release range. Searched `.hooks` for readers of `GITHUB_EVENT_PATH`, `GITHUB_REPOSITORY`, `GITHUB_BASE_REF` and `ci_target_branch()`: `ci_target_branch` already reads the GitLab variables; `forge.release_branch` already falls back to `CI_DEFAULT_BRANCH`; `ci_usage.py` reads GitHub Actions minutes, a different question; `ci_setup.py` and `nightly_e2e_workflow.py` check a GitHub checkout. Earlier fixes of this cause: none. Other places: `branch_cache.scoped` and `plan_order_full` read the scope through `shipped_scope` and `Branch.unshipped`, so they need no change.
-Single source: "which project and host this CI run names" → `ship_record._ci_repository` and one host test beside it; the GitHub host test stays `forge.is_github_host`. `forge.is_gitlab_host` is not used, because it matches only host names that hold "gitlab", so a self-hosted host would fail.
-Sizes now: `.hooks/ship_record.py` 560.
+Single source: "is this remote host the forge of this CI run" → new `forge.is_ci_host`, beside `forge.is_github_host`, which it reuses for GitHub; "which project this CI run names" → `ship_record._ci_repository`. `forge.is_gitlab_host` is not used, because it matches only host names that hold "gitlab", so a self-hosted host would fail.
+Sizes now: `.hooks/ship_record.py` 560, `.hooks/forge.py` 565.
 
 ## Decisions + authorization
 
@@ -41,12 +43,13 @@ Decision: GitHub Actions wins when both forges' variables are set, as in `ci_tar
 Decision: the project comes from the event, never from a fallback. With the merge request marker `CI_MERGE_REQUEST_IID` set, only `CI_MERGE_REQUEST_PROJECT_PATH` names it; else `CI_PROJECT_PATH`. A fork's pipeline then names the base project while its origin is the fork, so it gets no scope.
 Decision: the host of the remote, without its port, must equal `CI_SERVER_HOST`. A self-hosted host has its own name there, so it works with no list of host names.
 Decision: the policy commit is `origin/<target>` for a merge request and `CI_COMMIT_BEFORE_SHA` for a push, as GitHub uses the target tip and the event's `before`. A first push has all zeros there, which names no policy, so the whole range is judged.
-Limit: the scope needs `refs/remotes/origin/<target>` and `refs/remotes/origin/<shipping base>` in the GitLab job. The Hard Eng GitLab template sets `GIT_DEPTH: "0"`; which branch refs the runner fetches is not checked here, and the tests set the refs with `update-ref`.
+Decision: the scope needs `refs/remotes/origin/<target>` and `refs/remotes/origin/<shipping base>` in the GitLab job. The Hard Eng GitLab template sets `GIT_DEPTH: "0"` for every job. GitLab's own runner code (`app/presenters/ci/build_runner_presenter.rb`, `refspecs`, read on 19 Dec) then adds `+refs/heads/*:refs/remotes/origin/*`, so the job holds both refs. The tests set the refs with `update-ref`; no real GitLab job ran.
+Limit: of the commit-order rules, only regression first (`plan_order._late_rows`) and pin first (`plan_order_full.row_order_problems`) judge a late row again through `Branch.unshipped`. Plan first and mock first judge the whole range on GitHub and on GitLab alike; this change does not touch them, and the tests run them on the release range with no finding.
 Limit: GitLab lets a job's `variables:` override predefined variables (the documentation page advises against it). `gitlab_ci.FORBIDDEN_VARS` refuses overrides of `CI_PROJECT_PATH` and `CI_COMMIT_BEFORE_SHA`, but not of the merge request target, the merge request project path or the server host. This change does not widen that list; the coordinator decides. The scope only drops commits that `origin/<shipping base>` already holds, so a request's own commits are still judged.
 
 ## Acceptance + steps
 
-Each fix follows a failing test committed first. Commit order: this plan; red `tests/test_plan_order_gitlab_release.py`; the fix.
+Each fix follows a failing test committed first. Commit order: this plan; red `tests/test_plan_order_gitlab_release.py`; the fix; the rows and then the tests for where the policy comes from; the move of the host test to `forge.py`.
 
 - [x] Regression: A GitLab release request from the shipping base into the default branch, after two requests where the second's Regression fix touches a file that the first changed, passes the commit-order rules on a self-hosted host → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_what_the_shipping_base_holds`, after the fix in `.hooks/ship_record.py`.
 - [x] Regression: The GitLab push on the default branch after the release merge passes the commit-order rules → `tests/test_plan_order_gitlab_release.py::test_the_gitlab_push_on_the_default_branch_after_the_release_merge_passes`, after the fix in `.hooks/ship_record.py`.
@@ -54,6 +57,8 @@ Each fix follows a failing test committed first. Commit order: this plan; red `t
 - [x] Logic: A GitLab request from another branch into the default branch judges its own commits → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_request_from_another_branch_into_the_default_branch_judges_its_own_commits`.
 - [x] Logic: A GitLab fork, another project path or another host judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_fork_another_project_or_another_host_judges_the_whole_range`.
 - [x] Logic: A first GitLab push, with no commit before it, judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_first_gitlab_push_judges_the_whole_range`.
+- [ ] Logic: A GitLab branch does not pick the policy it is judged by: a branch that names `preview` as its shipping base, with `origin/preview` at its head, is still late for a merge request and for a push → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_branch_does_not_pick_the_policy_it_is_judged_by`.
+- [ ] Logic: The GitLab policy comes from the event, not from the range base: a range base and head that name `preview` still pass when the event's policy names the shipping base → `tests/test_plan_order_gitlab_release.py::test_the_gitlab_policy_comes_from_the_event_not_the_range_base`.
 - [ ] Logic: No hook gets slower → N/A — the proof is the coordinator's `hook_work.py --base origin/develop` measure (AGENTS.override.md), not a test: a local run returns before it reads any GitLab variable or the remote, as before, and the head may use no more imports, file opens, process starts or pattern compiles than the base.
 - [x] Logic: The GitHub release tests pass unchanged → `tests/test_plan_order_release.py::test_a_release_range_does_not_judge_again_what_the_shipping_base_holds`, `tests/test_plan_order_release.py::test_a_release_pr_checked_out_as_ci_does_judges_only_what_develop_lacks`, `tests/test_plan_order_release.py::test_a_run_whose_origin_is_not_the_base_repository_judges_the_whole_range`, `tests/test_plan_order_release.py::test_the_policy_comes_from_the_event_not_the_range_base`.
 
