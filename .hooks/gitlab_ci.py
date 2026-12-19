@@ -89,7 +89,7 @@ SHADOW_PATTERN = re.compile(
     r"|alias\s+(?:python3?|uv|mise|env)="
     r"|set\s+\+e\b|set\s+\+o\s+errexit\b)"
 )
-TEXT_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)([+:]?=)(?!=)")
+TEXT_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)[+:]?=")
 SETUP_LINES = (
     "set -euo pipefail",
     'TOOL_ROOT="$CI_PROJECT_DIR/.git/hard-eng/tools"',
@@ -610,26 +610,14 @@ def _forbidden(name: str) -> bool:
     return name in FORBIDDEN_VARS or name in GITLAB_RUN_FACTS
 
 
-def _value_after(text: str, at: int) -> str:
-    rest = text[at:]
-    if rest[:1] in ("'", '"'):
-        end = rest.find(rest[0], 1)
-        return rest[1:end] if end > 0 else rest[1:]
-    return next(
-        (rest[:i] for i, char in enumerate(rest) if char.isspace() or char in ";&|"),
-        rest,
+def _allowed_base_text(text: str, at: int) -> bool:
+    return any(
+        text.startswith(form, at)
+        and text[at + len(form) : at + len(form) + 1]
+        in ("", " ", "\t", "\n", ";", "&", "|")
+        for value in ALLOWED_BASE_VARS
+        for form in (f"BASE_SHA={value}", f'BASE_SHA="{value}"')
     )
-
-
-def _reads_itself(var: str, rest: str) -> bool:
-    """Whether the value after `NAME=` is only the read of NAME, so the line changes nothing."""
-    for read in (f"${var}", f"${{{var}}}"):
-        for form in (read, f'"{read}"'):
-            if rest.startswith(form):
-                tail = rest[len(form) :]
-                tail = tail[1:] if tail[:1] in ('"', "'") else tail
-                return not tail or tail[0].isspace() or tail[0] in ";&|"
-    return False
 
 
 def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
@@ -643,19 +631,20 @@ def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
         )
     joined = text.replace("\\\n", "")
     for match in TEXT_ASSIGNMENT.finditer(joined):
-        var, operator = match[1], match[2]
-        rhs = _value_after(joined, match.end())
-        if var == "BASE_SHA" and (operator != "=" or rhs not in ALLOWED_BASE_VARS):
-            hits.append(f"{name}:1 {scope} assigns BASE_SHA to {rhs!r}: {FIX}")
-        elif (
-            _forbidden(var)
-            and var != "PATH"
-            and not (operator == "=" and _reads_itself(var, joined[match.end() :]))
-        ):
+        var = match[1]
+        if var == "BASE_SHA":
+            if not _allowed_base_text(joined, match.start()):
+                hits.append(
+                    f"{name}:1 {scope} assigns BASE_SHA in a form that the check "
+                    f"does not accept; write it as the generated job writes it, "
+                    f"`{SETUP_LINES[-1]}`: {FIX}"
+                )
+        elif _forbidden(var) and var != "PATH":
             hits.append(
                 f"{name}:1 {scope} holds `{var}=`, which sets or prints a variable "
                 f"that the check relies on; remove the assignment, or print the "
-                f"value without the `{var}=` form: {FIX}"
+                f'value without the `{var}=` form, for example `echo "value: ${var}"`: '
+                f"{FIX}"
             )
     return hits
 
