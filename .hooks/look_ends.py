@@ -141,23 +141,26 @@ class Delta:
 
 
 def design_delta(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> Delta:
-    """The new side of a line diff of each design document, (file name, text) each: its inserted and replaced lines with their places in the folded text; blank lines are left out, and a moved line counts as added."""
+    """The new side of a line diff of each design document, (file name, text) each: its inserted and replaced lines with their places in the folded text; blank lines are left out, and a moved line counts as added. A document whose lines all stay in their order, with only some taken out, adds none, since the diff can pair repeated lines so that a kept line looks added."""
     from difflib import SequenceMatcher
 
     before = dict(old)
     lines: list[tuple[str, str]] = []
     texts: list[tuple[str, tuple[tuple[int, int], ...]]] = []
     for name, body in new:
-        rows = body.splitlines()
-        matcher = SequenceMatcher(
-            None, before.get(name, "").splitlines(), rows, autojunk=False
+        rows, earlier = body.splitlines(), before.get(name, "").splitlines()
+        remaining = iter(earlier)
+        matcher = SequenceMatcher(None, earlier, rows, autojunk=False)
+        changed = (
+            set()
+            if all(row in remaining for row in rows)
+            else {
+                index
+                for tag, _, _, low, high in matcher.get_opcodes()
+                if tag in ("insert", "replace")
+                for index in range(low, high)
+            }
         )
-        changed = {
-            index
-            for tag, _, _, low, high in matcher.get_opcodes()
-            if tag in ("insert", "replace")
-            for index in range(low, high)
-        }
         spans: list[tuple[int, int]] = []
         cursor = 0
         for index, words in enumerate(_folded(row) for row in rows):
