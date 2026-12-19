@@ -112,15 +112,14 @@ def set_viewport(
     if close:
         step("close")
     if state:
-        from browser_indexed_db import restore_indexed_db, saved_indexed_db
+        from browser_indexed_db import saved_indexed_db, try_restore
 
         copy = saved_indexed_db(state)
-        if copy is None:
+        if copy is not None and not close:
+            step("close")
+        if copy is None or not try_restore(step, state, copy):
             step("--state", state, *command)
             return False
-        if not close:
-            step("close")
-        restore_indexed_db(step, state, copy)
     step(*command)
     return bool(state)
 

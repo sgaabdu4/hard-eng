@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -122,7 +123,17 @@ def _valid_origin(address: str) -> bool:
     )
 
 
+class CaptureState(str):
+    """The state path shared by the pages and widths of one capture."""
+
+    def __init__(self, path: str) -> None:
+        self.copy = saved_indexed_db(path)
+        self.warned = False
+
+
 def saved_indexed_db(state: str | Path) -> IndexedDB | None:
+    if isinstance(state, CaptureState):
+        return state.copy
     saved = _state_json(state)
     if saved is None or COPY_KEY not in saved:
         return None
@@ -130,40 +141,30 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
     try:
         origin = cast(str, copy["origin"])
         databases = cast(list[Database], copy["databases"])
-        if not _valid_origin(origin) or not databases:
+        if (
+            not isinstance(origin, str)
+            or not _valid_origin(origin)
+            or not isinstance(databases, list)
+            or not databases
+        ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
-        raise ValueError(
-            f"{RESTORE_FAILED}: the saved copy is invalid. {_retry(str(state))}"
-        ) from None
+        print(
+            "browser: skipped IndexedDB because the saved copy is invalid.",
+            file=sys.stderr,
+        )
+        return None
     return IndexedDB(origin=origin, databases=databases)
 
 
-def _retry(state: str) -> str:
-    from browser import ROLE_NAME
-
-    role = Path(state).stem
-    name = role if ROLE_NAME.fullmatch(role) else "<role>"
-    return (
-        f"Run `hard-eng.py browser signin {name} --session <new-name>` again, "
-        f"then retry in a fresh session. If the restore fails again, stop retrying. {GAP}"
-    )
-
-
-def _entries(saved: dict[str, object], key: str) -> list[dict[str, object]]:
-    entries = saved.get(key)
-    return (
-        [entry for entry in entries if isinstance(entry, dict)]
-        if isinstance(entries, list)
-        else []
-    )
-
-
 def _state_origins(saved: dict[str, object]) -> set[str]:
+    entries = saved.get("origins")
+    if not isinstance(entries, list):
+        return set()
     return {
         entry["origin"]
-        for entry in _entries(saved, "origins")
-        if isinstance(entry.get("origin"), str)
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("origin"), str)
     }
 
 
@@ -198,33 +199,49 @@ def restore_indexed_db(
     step: Callable[..., str],
     state: str,
     copy: IndexedDB,
-    *,
-    recovery: str | None = None,
 ) -> None:
     marker = uuid.uuid4().hex
     origin = copy["origin"]
     route = f"{origin}{PLACEHOLDER}{uuid.uuid4().hex}"
-    recovery = recovery if recovery is not None else _retry(state)
-    problem = f"{RESTORE_FAILED}. {recovery}"
+    problem = RESTORE_FAILED
     script = (
         RESTORE_JS.replace("ORIGIN", json.dumps(origin))
         .replace("MARKER", json.dumps(marker))
         .replace("SAVED", json.dumps(json.dumps(copy, separators=(",", ":"))))
     )
     if len(script.encode()) > TRANSPORT_BYTES:
-        raise ValueError(problem)
+        raise ValueError(f"{problem} within the browser transfer limit")
     with ExitStack() as routes:
-        _load_behind_routes(step, state, origin, marker, problem, routes)
+        _load_behind_routes(
+            step, state, origin, marker, f"{problem} during state load", routes
+        )
         safe_step(step, problem, "open", route)
         result = _reply(step, script, problem)
     if result == "already-open":
-        raise ValueError(
-            f"{RESTORE_FAILED}: a start script opened a database first. "
-            "Remove the start script that opens the database and retry in a fresh session."
-        )
+        raise ValueError(f"{problem} because a start script opened a database first")
     if result is not True:
-        place = f": IndexedDB {_place(result)}" if isinstance(result, list) else ""
-        raise ValueError(f"{RESTORE_FAILED}{place}. {recovery}")
+        place = f" in {_place(result)}" if isinstance(result, list) and result else ""
+        raise ValueError(f"{problem}{place}")
+
+
+def try_restore(
+    step: Callable[..., str], state: str, copy: IndexedDB, marker: Path | None = None
+) -> bool:
+    try:
+        restore_indexed_db(step, state, copy)
+        if marker is not None:
+            marker.touch()
+    except (ValueError, OSError) as error:
+        step("close")
+        if isinstance(state, CaptureState):
+            state.copy = None
+        reason = str(error) if isinstance(error, ValueError) else RESTORE_FAILED
+        print(f"browser: {reason}. Using the rest of the state.", file=sys.stderr)
+        return False
+    except BaseException:
+        step("close")
+        raise
+    return True
 
 
 def prepare_plain_state(
@@ -249,27 +266,25 @@ def prepare_plain_state(
             return arguments
         remaining = [*arguments[:index], *arguments[end:]]
         parsed = _session_command(remaining)
-        replacing = any(
-            word.partition("=")[0]
-            in ("--relaunch", "--profile", "--cdp", "--auto-connect")
-            for word in remaining
+        replacing = next(
+            (
+                word.partition("=")[0]
+                for word in remaining
+                if word.partition("=")[0]
+                in ("--relaunch", "--profile", "--cdp", "--auto-connect")
+            ),
+            None,
         )
-        if reused or replacing or not parsed or parsed[1][:2] != ["set", "viewport"]:
-            raise ValueError(
-                "Saved IndexedDB needs a fresh session. Start with "
-                "`hard-eng.py browser --session <new-name> --state <path> set viewport <width> 900`, "
-                "then open the page without --state."
+        if reused or replacing or not parsed:
+            reason = (
+                f"the command uses {replacing}"
+                if replacing
+                else "the session is in use or unnamed"
             )
-        try:
-            restore_indexed_db(step, str(path), copy)
-            restore_marker(folder, parsed[0]).touch()
-        except BaseException:
-            try:
-                step("close")
-            except ValueError:
-                pass
-            raise
-        return remaining
+            print(f"browser: skipped IndexedDB because {reason}.", file=sys.stderr)
+            return arguments
+        marker = restore_marker(folder, parsed[0])
+        return remaining if try_restore(step, str(path), copy, marker) else arguments
     return arguments
 
 
@@ -281,41 +296,20 @@ def _host_group(host: str) -> str:
         return ".".join(host.rsplit(".", 2)[-2:])
 
 
-def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) -> None:
-    saved = _state_json(state)
-    if saved is None:
-        return
-    origins = _state_origins(saved)
-    if copy is not None:
-        origins.add(copy["origin"])
-    domains = {
-        entry["domain"].lower()
-        for entry in _entries(saved, "cookies")
-        if isinstance(entry.get("domain"), str)
-    }
-    hosts = domains | {urlsplit(address).hostname or "" for address in origins}
-    group = _host_group(host)
-    if any(_host_group(domain) == group for domain in hosts):
-        return
-    addresses = ", ".join(
-        sorted(
-            {
-                f"{parts.scheme}://{parts.hostname}"
-                + (f":{parts.port}" if parts.port else "")
-                for address in origins
-                if (parts := urlsplit(address)).hostname
-            }
-            | {urlsplit(f"//{domain.lstrip('.')}").hostname or "" for domain in domains}
-        )
-    )
-    raise ValueError(
-        f"the page opened on {origin}, but the state was saved for {addresses or 'no origin'}. "
-        "Use the same host in the role URL and the capture URL, or capture without --state."
-    )
-
-
 def check_restored(state: str, landed: str) -> bool:
     copy = saved_indexed_db(state)
+    if copy is None:
+        return False
+    if isinstance(state, CaptureState) and state.warned:
+        return True
     parts = urlsplit(landed)
-    _check_origin(state, f"{parts.scheme}://{parts.netloc}", parts.hostname or "", copy)
-    return copy is not None
+    source = urlsplit(copy["origin"])
+    if _host_group(parts.hostname or "") != _host_group(source.hostname or ""):
+        origin = f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}"
+        print(
+            f"browser: the page opened on {origin}. The IndexedDB copy belongs to {copy['origin']}.",
+            file=sys.stderr,
+        )
+        if isinstance(state, CaptureState):
+            state.warned = True
+    return True
