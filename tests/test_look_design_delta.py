@@ -460,6 +460,22 @@ def test_a_new_complaint_about_a_settled_element_counts_when_it_quotes_a_new_lin
     assert not_counted(record) == []
 
 
+def test_changed_dispute_evidence_gives_the_develop_read_after_removed_lines(
+    tmp_path: Path, project: Path
+) -> None:
+    images = settled_round(tmp_path, project)
+    edit(project, PLAN, CHOICE, OTHER_CHOICE)
+    edit(project, "DESIGN.md", "All icons have labels.\n", "")
+    record, prompt = next_round(
+        tmp_path, project, images, {"Alignment": DISPUTED}, ["--plan", PLAN]
+    )
+    assert FULL in prompt and DELTA_NOTE not in prompt
+    assert record["outcome"] == "clean"
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": DISPUTED, "reason": NEW}
+    ]
+
+
 def test_a_second_design_change_reads_only_its_own_lines(
     tmp_path: Path, project: Path
 ) -> None:
