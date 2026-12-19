@@ -5,7 +5,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_checks import Run, Ungraded, calibration, judge_rubric
+from agent_checks import Run, Ungraded, calibration, judge_grade, judge_rubric
+from agent_clients import Agent, Client, Ready
 from judge_cache import Calibrated
 
 CONTROLS = {"approve": ("\nREPORT: right", True), "deny": ("\nREPORT: wrong", False)}
@@ -60,6 +61,38 @@ def test_a_changed_rubric_or_another_judge_asks_the_controls_again(
     other: list[str] = []
     run(tmp_path, other, who=("codex", "model-b", "high"))
     assert other == ["approve", "deny", "report"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (
+            Agent(False, "Not logged in · Please run /login", {}, [], []),
+            "Not logged in · Please run /login",
+        ),
+        (
+            Agent(True, "You've hit your weekly limit", {}, [], []),
+            "You've hit your weekly limit",
+        ),
+        (Agent(False, "", {}, ["Usage limit reached"], []), "Usage limit reached"),
+        (
+            Agent(True, '{"ok":false}', {}, [], []),
+            "the judge misgraded the sound calibration report",
+        ),
+    ],
+)
+def test_judge_blocker_survives_calibration(
+    tmp_path: Path, reply: Agent, reason: str
+) -> None:
+    client = Client("m", lambda: Ready("1", None), lambda *_: reply, "none")
+
+    def grade(prompt: str, name: str) -> dict[str, object] | None:
+        return judge_grade(client, Namespace(), tmp_path, prompt, name)
+
+    fixture = Run(tmp_path, "", "", [], [], grade)
+    with pytest.raises(Ungraded) as blocked:
+        judge_rubric(fixture, "Rubric.", {"sound": ("right", True)}, KEYS, "ok", "it")
+    assert str(blocked.value) == reason
 
 
 def test_a_misgraded_control_is_never_kept(tmp_path: Path) -> None:
