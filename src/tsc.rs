@@ -23,6 +23,98 @@ pub fn is_source(path: &str) -> bool {
         .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
 }
 
+fn base_file(root: &Path, folder: &str, base: &str) -> Result<String, String> {
+    for dir in Path::new(folder).ancestors() {
+        let relative = base.starts_with("./") || base.starts_with("../");
+        let request = if relative {
+            base.to_owned()
+        } else {
+            format!("node_modules/{base}")
+        };
+        let folder = crate::git::path_text(dir).map_err(|e| e.to_string())?;
+        let path =
+            crate::covered::project_path(folder, &request).ok_or("base leaves the project")?;
+        for candidate in [path.clone(), format!("{path}.json")] {
+            if crate::git::is_project_file(root, &candidate) {
+                return Ok(candidate);
+            }
+        }
+        if relative {
+            break;
+        }
+    }
+    Err(format!("cannot resolve settings base {base}"))
+}
+
+pub fn settings(root: &Path, file: &str) -> Result<String, String> {
+    let mut current = file.to_owned();
+    let mut layers = Vec::new();
+    let mut seen = BTreeSet::new();
+    loop {
+        if !seen.insert(current.clone()) {
+            return Err(format!("circular extends at {current}"));
+        }
+        let bytes = crate::git::read_project_file(root, &current)
+            .ok_or_else(|| format!("cannot read {current}"))?;
+        let text = crate::git::strict_text(&bytes, &current).map_err(|e| e.to_string())?;
+        let config: serde_json::Map<String, Value> = jsonc_parser::parse_to_serde_value(
+            text.trim_start_matches('\u{feff}'),
+            &Default::default(),
+        )
+        .map_err(|e| format!("{current}: {e}"))?;
+        let base = config
+            .get("extends")
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or("extends must name a single settings file")
+            })
+            .transpose()?
+            .map(str::to_owned);
+        layers.push(config);
+        let Some(base) = base else { break };
+        if base.starts_with('/') {
+            return Err(format!("absolute settings base {base} is not supported"));
+        }
+        current = base_file(
+            root,
+            current.rsplit_once('/').map_or("", |(dir, _)| dir),
+            &base,
+        )?;
+    }
+    let mut effective = serde_json::Map::new();
+    let mut options = serde_json::Map::new();
+    for mut layer in layers.into_iter().rev() {
+        effective.remove("references");
+        if let Some(flags) = layer.remove("compilerOptions") {
+            options.extend(
+                flags
+                    .as_object()
+                    .ok_or("compilerOptions must be an object")?
+                    .clone(),
+            );
+        }
+        effective.extend(layer);
+    }
+    if let Some(refs) = effective.get("references") {
+        for entry in refs.as_array().ok_or("references must be an array")? {
+            entry["path"]
+                .as_str()
+                .ok_or("a reference needs a text path")?;
+        }
+    }
+    effective.insert("compilerOptions".into(), Value::Object(options));
+    Ok(Value::Object(effective).to_string())
+}
+
+pub fn has_inputs(shown: &str) -> bool {
+    serde_json::from_str::<Value>(shown).is_ok_and(|config| {
+        config.get("files").is_none()
+            || lists_files(shown)
+            || config["include"].as_array().is_some_and(|a| !a.is_empty())
+    })
+}
+
 pub fn major(version: &str) -> Option<u32> {
     version.split('.').next()?.trim().parse().ok()
 }
@@ -105,20 +197,24 @@ pub fn lists_files(show_config: &str) -> bool {
 }
 
 pub fn job_flags(own_report: &str) -> Vec<String> {
-    let mut flags: Vec<String> = ["--noEmit", "--incremental", "false", "--composite", "false"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let declaration = serde_json::from_str::<Value>(own_report)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("compilerOptions")
-                .and_then(|options| options.get("declaration"))
-                .and_then(Value::as_bool)
-        })
-        == Some(true);
-    if declaration {
+    let mut flags: Vec<String> = [
+        "--noEmit",
+        "--incremental",
+        "false",
+        "--composite",
+        "false",
+        "--noUnusedLocals",
+        "--noUnusedParameters",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let options = serde_json::from_str::<Value>(own_report).unwrap_or_default();
+    let flags_in_file = &options["compilerOptions"];
+    if flags_in_file["declaration"]
+        .as_bool()
+        .unwrap_or(flags_in_file["composite"] == true)
+    {
         flags.extend(["--declaration", "true"].map(str::to_owned));
     }
     flags
@@ -152,7 +248,7 @@ pub fn split_listing(output: &str) -> (String, String) {
     let mut files = Vec::new();
     let mut rest = Vec::new();
     for line in output.lines() {
-        if line.starts_with('/') && !is_finding(line) {
+        if (line.starts_with('/') || line.starts_with("bundled:///libs/")) && !is_finding(line) {
             files.push(line);
         } else {
             rest.push(line);

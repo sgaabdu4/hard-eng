@@ -19,63 +19,6 @@
           "content_sha256": "a781ada11e381006051aa76cab55b29bdaba613b265e819edde45cc4c533b23a"
         }
       }
-    },
-    "oxfmt": {
-      "version": "0.83.0",
-      "platforms": {
-        "linux-x64": {
-          "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "a5c76f580e4f57e4a853af57b6d4d8a217b1be25ad1736f5887fd64b62cd7df9",
-          "root": "",
-          "binary": "oxfmt-x86_64-unknown-linux-gnu",
-          "content_sha256": "7b748f56f95b640ef2982921181ef88520b401c08dcc145bc790ff554cf9da54"
-        },
-        "darwin-arm64": {
-          "url": "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.83.0/oxfmt-aarch64-apple-darwin.tar.gz",
-          "sha256": "7586663017faa8b9183e867aeaf9641294131ecca81441b9fce422df06d9d03d",
-          "root": "",
-          "binary": "oxfmt-aarch64-apple-darwin",
-          "content_sha256": "704af62b92d74721789c25590b1bea7328db022bdcb96d3457ef850b2818fe08"
-        }
-      }
-    },
-    "oxlint": {
-      "version": "1.98.0",
-      "platforms": {
-        "linux-x64": {
-          "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "d2164b6549c2caf308ea755ca5aeab486fe7a0132e1bdc7f29d5f9423d1c559f",
-          "root": "",
-          "binary": "oxlint-x86_64-unknown-linux-gnu",
-          "content_sha256": "ae8eaad69d4913023586fbf33b7de663b09897035c2897ca2b54ad06cc1e668f"
-        },
-        "darwin-arm64": {
-          "url": "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.98.0/oxlint-aarch64-apple-darwin.tar.gz",
-          "sha256": "4502b0981bdcb2baf3742da4a360dd27698e203b71efc40356967bbb5e9297e4",
-          "root": "",
-          "binary": "oxlint-aarch64-apple-darwin",
-          "content_sha256": "b85ac66864d4a2cbcdec09d50e1ac835496b2bda341e4dc1332634a8d7821b66"
-        }
-      }
-    },
-    "typescript": {
-      "version": "7.0.2",
-      "platforms": {
-        "linux-x64": {
-          "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
-          "sha256": "7ecad6f67377e831856367ab062ef394f21506a611405bf8ac0ff039348637d3",
-          "root": "package/lib/",
-          "binary": "tsc",
-          "content_sha256": "f5f86cc634e9f4776fae39d6f91765d0da6d36faa2e6e8b3b27955785ee9ae86"
-        },
-        "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.0.2.tgz",
-          "sha256": "902e2fe1cf0799198ef902c6b8c310a450fef629a6baba41d45641ef75c04ebd",
-          "root": "package/lib/",
-          "binary": "tsc",
-          "content_sha256": "90953a5499532386ed5a5a973fb29df0ccbb2b364908209f90fab217c215bbaa"
-        }
-      }
     }
   }
 }

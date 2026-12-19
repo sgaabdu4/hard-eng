@@ -1,6 +1,6 @@
 # Lint rules with no owner yet
 
-This list is data for people. The program's rule list is `src/oxlint-settings.json`; a rule that is not there does not run. Nothing here is a verdict. Oxlint 1.98.0 is the pinned version of the check that made this list.
+This list records the comparison made with Oxlint 1.98.0 before the switch to Bun. The active rules are in `src/lint-settings.json`. The README lists the measured differences.
 
 ## Rules of today's Hard Eng set with no Oxlint owner (58)
 

@@ -35,8 +35,9 @@ pub enum Format {
     Junit { needed: Vec<String> },
     Lcov,
     Json(JsonSpec),
-    Oxfmt,
-    Tsc,
+    BunFmt(usize),
+    BunLint(usize),
+    BunCheck,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +78,9 @@ pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
         Format::Junit { needed } => parse_junit(&text, needed),
         Format::Lcov => parse_lcov(&text),
         Format::Json(spec) => parse_json(&text, spec),
-        Format::Oxfmt => parse_oxfmt(&text),
-        Format::Tsc => parse_tsc(&text),
+        Format::BunFmt(expected) => parse_format(&text, *expected),
+        Format::BunLint(expected) => parse_lint(&text, *expected),
+        Format::BunCheck => parse_check(&text),
     };
     match parsed {
         Err(reason) => Outcome::Invalid(reason),
@@ -340,69 +342,62 @@ fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> 
     })
 }
 
-fn parse_oxfmt(text: &str) -> Result<Parsed, String> {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
+fn parse_lint(text: &str, expected: usize) -> Result<Parsed, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    if expected == 0 || value["number_of_files"] != expected || value["number_of_rules"] != 137 {
+        return Err("bun lint did not check every file with the pinned rules".into());
+    }
+    let mut locations = Vec::new();
+    for item in value["diagnostics"]
+        .as_array()
+        .ok_or("no diagnostics list")?
+    {
+        let file = item["filename"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing lint filename")?;
+        let line = item["labels"][0]["span"]["line"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or("missing lint line")?;
+        let rule = item["code"]
+            .as_str()
+            .or_else(|| item["message"].as_str())
+            .ok_or("missing lint diagnostic")?;
+        locations.push(Location {
+            file: file.to_owned(),
+            line: Some(line),
+            rule: Some(rule.to_owned()),
+        });
+    }
+    Ok(Parsed {
+        count: locations.len(),
+        locations,
+    })
+}
+
+fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
+    let mut lines = text.lines();
+    let summary = lines.next_back().ok_or("missing format summary")?;
+    let locations: Vec<_> = lines
+        .map(|file| Location {
+            file: file.to_owned(),
+            line: None,
+            rule: Some("format".into()),
+        })
         .collect();
-    let (first, last) = match (lines.first(), lines.last()) {
-        (Some(first), Some(last)) if lines.len() >= 3 => (*first, *last),
-        _ => return Err("the report is too short to be a finished check".into()),
+    let count = locations.len();
+    let wanted = match count {
+        0 if expected == 1 => "1 file is formatted.".into(),
+        0 => format!("All {expected} files are formatted."),
+        1 => "1 file needs formatting. Run bun fmt to fix it.".into(),
+        n => format!("{n} files need formatting. Run bun fmt to fix them."),
     };
-    if first != "Checking formatting..." {
-        return Err("the report does not start with the check header".into());
+    if expected == 0 || count > expected || summary != wanted {
+        return Err(format!("incomplete format report: {summary}"));
     }
-    let checked: usize = last
-        .strip_prefix("Finished in ")
-        .and_then(|rest| rest.split_once(" on "))
-        .and_then(|(_, rest)| rest.split_once(" files"))
-        .and_then(|(count, _)| count.trim().parse().ok())
-        .ok_or("the report does not end with a finished line")?;
-    if checked == 0 {
-        return Err("the check covered no file".into());
-    }
-    let mut files = Vec::new();
-    let mut all_clean = false;
-    let mut declared: Option<usize> = None;
-    for line in &lines[1..lines.len() - 1] {
-        if *line == "All matched files use the correct format." {
-            all_clean = true;
-        } else if let Some(rest) = line.strip_prefix("Format issues found in above ") {
-            declared = Some(
-                rest.split_once(" files")
-                    .and_then(|(count, _)| count.trim().parse().ok())
-                    .ok_or_else(|| format!("bad summary line: {line}"))?,
-            );
-        } else if let Some(path) = line
-            .strip_suffix("ms)")
-            .and_then(|rest| rest.rsplit_once(" ("))
-            .map(|(path, _)| path)
-            .filter(|path| !path.is_empty())
-        {
-            files.push(path.to_owned());
-        } else {
-            return Err(format!("unknown line in the report: {line}"));
-        }
-    }
-    match (all_clean, declared) {
-        (true, None) if files.is_empty() => Ok(Parsed {
-            count: 0,
-            locations: Vec::new(),
-        }),
-        (false, Some(count)) if count == files.len() && count > 0 => Ok(Parsed {
-            count,
-            locations: files
-                .into_iter()
-                .map(|file| Location {
-                    file,
-                    line: None,
-                    rule: Some("format".into()),
-                })
-                .collect(),
-        }),
-        _ => Err("the files listed and the summary lines do not agree".into()),
-    }
+    Ok(Parsed { count, locations })
 }
 
 fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String> {
@@ -443,77 +438,96 @@ fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String
     Ok(Some((severity == "error", location)))
 }
 
-fn tsc_statistic(line: &str) -> Option<(&str, bool)> {
-    let (key, value) = line.split_once(':')?;
-    let plain = !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '/' || c == '-');
-    (plain && !value.trim().is_empty()).then(|| (key, is_measure(key, value.trim())))
+fn file_count(text: &str) -> Option<usize> {
+    if text == "1 file" {
+        return Some(1);
+    }
+    text.strip_suffix(" files")?
+        .parse()
+        .ok()
+        .filter(|n: &usize| *n > 1)
 }
 
-fn is_measure(key: &str, value: &str) -> bool {
-    let whole = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
-    if key == "Memory used" {
-        return value.strip_suffix('K').is_some_and(whole);
+fn check_summary(line: &str, errors: usize) -> bool {
+    let Some((summary, time)) = line
+        .strip_suffix(']')
+        .and_then(|line| line.rsplit_once(" ["))
+    else {
+        return false;
+    };
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !time
+        .strip_suffix("ms")
+        .or_else(|| time.strip_suffix('s'))
+        .and_then(|n| n.split_once('.'))
+        .is_some_and(|(a, b)| number(a) && number(b))
+    {
+        return false;
     }
-    if key.ends_with(" time") {
-        return value.strip_suffix('s').is_some_and(|number| {
-            number
-                .split_once('.')
-                .is_some_and(|(units, parts)| whole(units) && whole(parts))
-        });
-    }
-    whole(value)
+    let files = if errors == 0 {
+        summary.strip_prefix("✓ No type errors in ")
+    } else {
+        let Some((found, checked)) = summary.split_once(", checked ") else {
+            return false;
+        };
+        let label = if errors == 1 { "error" } else { "errors" };
+        let (prefix, files) = found
+            .split_once(" in ")
+            .map_or((found, None), |(a, b)| (a, Some(b)));
+        if prefix != format!("Found {errors} {label}")
+            || files.is_some_and(|names| file_count(names).is_none_or(|n| n > errors))
+        {
+            return false;
+        }
+        Some(checked)
+    };
+    files.and_then(file_count).is_some()
 }
 
-fn parse_tsc(text: &str) -> Result<Parsed, String> {
+fn file_summary(line: &str) -> bool {
+    let Some((count, place)) = line.trim_start().split_once("  ") else {
+        return false;
+    };
+    let Some((file, number)) = place.rsplit_once(':') else {
+        return false;
+    };
+    !file.is_empty()
+        && [count, number]
+            .iter()
+            .all(|n| n.parse::<usize>().is_ok_and(|v| v > 0))
+}
+
+fn parse_check(text: &str) -> Result<Parsed, String> {
     let mut parsed = Parsed {
         count: 0,
         locations: Vec::new(),
     };
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    let mut blocks = 0;
-    let mut in_block = false;
-    let mut in_diagnostic = false;
+    let mut seen = BTreeSet::new();
+    let mut errors = 0;
+    let mut complete = false;
+    let mut has_breakdown = false;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        if line.starts_with(char::is_whitespace) {
-            if !in_diagnostic {
-                return Err(format!("a detail line has no diagnostic: {line}"));
-            }
-        } else if let Some((is_error, location)) = tsc_diagnostic(line)? {
-            if in_block {
-                return Err(format!(
-                    "a diagnostic sits inside a statistics block: {line}"
-                ));
-            }
-            in_diagnostic = true;
-            if is_error && seen.insert(line) {
+        if let Some((true, location)) = tsc_diagnostic(line)? {
+            errors += 1;
+            complete = false;
+            if seen.insert(line) {
                 parsed.count += 1;
                 parsed.locations.extend(location);
             }
-        } else if let Some((key, numeric)) = tsc_statistic(line) {
-            if !numeric {
-                return Err(format!("a statistic is not a number: {line}"));
-            }
-            in_diagnostic = false;
-            match (key, in_block) {
-                ("Files", false) => in_block = true,
-                ("Total time", true) => {
-                    in_block = false;
-                    blocks += 1;
-                }
-                ("Files" | "Total time", _) => {
-                    return Err(format!("a statistic is repeated or out of order: {line}"));
-                }
-                _ => {}
-            }
+        } else if line.starts_with(char::is_whitespace)
+            && (errors > 0 || (has_breakdown && file_summary(line)))
+        {
+            continue;
+        } else if check_summary(line, errors) {
+            has_breakdown = errors > 1;
+            errors = 0;
+            complete = true;
         } else {
             return Err(format!("unknown line in the report: {line}"));
         }
     }
-    if blocks == 0 || in_block {
-        return Err("the report has no complete statistics block, so the run is not proven".into());
+    if !complete {
+        return Err("the type check has no complete summary".into());
     }
     Ok(parsed)
 }

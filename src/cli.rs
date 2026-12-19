@@ -25,9 +25,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, true, check_tools, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, true, verify_tools, verify::run),
-        ["format", rest @ ..] => run_job_command(rest, false, format_tools, check::format),
+        ["check", rest @ ..] => run_job_command(rest, true, bun_tools, check::run),
+        ["verify", rest @ ..] => run_job_command(rest, true, bun_tools, verify::run),
+        ["format", rest @ ..] => run_job_command(rest, false, bun_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["decide", rest @ ..] => run_decide(rest),
@@ -203,26 +203,7 @@ impl Installed {
     }
 }
 
-fn tool(installed: &Rc<Installed>, name: &'static str) -> work::Tool {
-    let installed = Rc::clone(installed);
-    work::Tool::lazy(move || installed.path(name))
-}
-
-fn check_tools(installed: &Rc<Installed>) -> check::Tools {
-    check::Tools {
-        oxlint: tool(installed, "oxlint"),
-        oxfmt: tool(installed, "oxfmt"),
-        tsc: tool(installed, "typescript"),
-    }
-}
-
-fn format_tools(installed: &Rc<Installed>) -> check::FormatTools {
-    check::FormatTools {
-        oxfmt: tool(installed, "oxfmt"),
-    }
-}
-
-fn verify_tools(installed: &Rc<Installed>) -> verify::Tools {
+fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
     let pinned = Rc::clone(installed);
     let resolved = Rc::clone(installed);
     verify::Tools {
