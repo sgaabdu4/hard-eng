@@ -291,15 +291,32 @@ def keys_under(
 
 
 def _held_now(root: Path, head: str, wanted: dict[str, str]) -> set[str]:
-    """The digests that a record of this branch already holds under the key of this run, so the match of develop (see `look_records.covering_record`) decides them."""
+    """The digests whose newest record on this branch under the key of this run is of this head or covers them, so the match of develop (see `look_records.covering_record`) decides them; a record that failed the picture leaves it to a design-delta read."""
     from look_records import branch_records
 
-    return {
-        digest
-        for _, record in branch_records(root, head, ("clean", "findings", "partial"))
-        for item in cast(list[dict[str, object]], record.get("images", []))
-        if wanted.get(digest := str(item.get("sha256"))) == item.get("inputs")
-    }
+    decided: set[str] = set()
+    held: set[str] = set()
+    for _, record in branch_records(root, head, ("clean", "findings", "partial")):
+        for item in cast(list[dict[str, object]], record.get("images", [])):
+            digest = str(item.get("sha256"))
+            if digest not in decided and wanted.get(digest) == item.get("inputs"):
+                decided.add(digest)
+                if _covers(record, item, head):
+                    held.add(digest)
+    return held
+
+
+def _covers(record: dict[str, object], item: dict[str, object], head: str) -> bool:
+    """Whether a record that holds this entry under the key of this run decides it as develop does: a record of this head, a clean one, the kept part of an unfinished one, or a findings record whose Fail items name another image."""
+    from look_records import failing_images
+
+    kept = cast(list[str], record.get("kept") or [])
+    if kept:
+        return item.get("name") in kept
+    if record.get("head") == head or record.get("outcome") == "clean":
+        return True
+    failing = failing_images(record)
+    return failing is not None and str(item.get("sha256")) not in failing
 
 
 def _newest_reads(
