@@ -523,6 +523,8 @@ def test_a_playwright_suite_without_the_trace_flags_gets_a_finding(
         ("--trace retain-on-failure --output test-results", False),
         ("--trace=retain-on-failure --output=test-results-ci", True),
         ("--trace=retain-on-failure-x --output=test-results", True),
+        ("# --trace=retain-on-failure --output=test-results", True),
+        ("\\\n    --trace=retain-on-failure \\\n    --output=test-results", False),
     ],
 )
 def test_the_trace_check_reads_whole_arguments_in_any_order(
