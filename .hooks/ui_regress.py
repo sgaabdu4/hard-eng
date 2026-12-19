@@ -13,9 +13,9 @@ KEEP = (
 )
 COVER_RULE_UPGRADE = "Update Hard Eng on the target branch, rebase onto it, and recapture the base and head."
 ABSENT_EXIT = (
-    "If a click step's control does not exist at the base, take the head state with "
+    "If a click step's control does not exist at {point}, take the head state with "
     "`python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>`, "
-    "then run it at the base with an entry named {name}, so the head records stay: "
+    "then run it at {point} with an entry named {name}, so the head records stay: "
     "the capture records the missing control, and this check then counts each finding of that state as new."
 )
 OLD_BASE_TAIL = (
@@ -25,7 +25,7 @@ OLD_BASE_TAIL = (
 DIGEST_TAIL = " Update the base branch to this release, rebase onto it, and take the base capture again."
 HIDDEN_REPLAY = (
     "This state's record keeps no URL, or only the hash of its steps, as its URL or a step holds a secret, "
-    "so no absent record can prove its control missing at the base; capture it with a URL and steps that hold no secret."
+    "so no absent record can prove its control missing at {point}; capture it with a URL and steps that hold no secret."
 )
 NO_START = (
     "The base records the control of click step {step} as absent, but the route group has no capture of {what} "
@@ -666,17 +666,9 @@ def base_capture_recovery(
     return steps
 
 
-def _base_steps(
-    base: str,
-    stem: str,
-    head: Mapping[str, object],
-    *,
-    positional: bool = False,
-    update: str = "",
-    stuck: str = "",
-    before: bool = False,
+def _capture_step(
+    head: Mapping[str, object], name: str, positional: bool, lead: int | None = None
 ) -> str:
-    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
     import shlex
 
     route = head.get("route")
@@ -685,7 +677,7 @@ def _base_steps(
 
         opening = replay_opening(head)
         route = opening[0] if opening else head.get("manual_start") or route
-    name = shlex.quote(stem if before else f"{stem}-base")
+    name = shlex.quote(name)
     same = "the same start scripts as the head capture"
     scripts = bool(head.get("start_scripts"))
     env = ""
@@ -696,12 +688,16 @@ def _base_steps(
     replay = head.get("replay")
     if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
         setup = "the same starting route and steps" if positional else "the same steps"
-        take = (
+        if lead is not None:
+            setup = (
+                f"the same starting route and only the steps before click {lead + 1}"
+            )
+        return (
             f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>` "
             f"using a states file entry named {name} with {setup}, "
             "with `--state <file>` when the page needs a sign-in"
         )
-    elif (
+    if (
         head.get("steps")
         or head.get("viewport_height") not in (None, 900)
         or (positional and head.get("manual_start"))
@@ -713,21 +709,38 @@ def _base_steps(
             if scripts
             else ""
         )
-        take = (
+        return (
             f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{opened}{actions}, then run "
             f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}`"
         )
-    else:
-        take = (
-            f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
-            "with `--state <file>` when the page needs a sign-in"
-        )
+    return (
+        f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}`, "
+        "with `--state <file>` when the page needs a sign-in"
+    )
+
+
+def _at_update(update: str, take: str) -> str:
+    return (
+        f"Commit your work, check out the Hard Eng update commit of this branch with `git switch --detach {update[:12]}` "
+        "(it shows the base app with this branch's capture tool), serve it with the same data and signed-in role, "
+        f"{take}, then switch back with `git switch -` and serve the branch again"
+    )
+
+
+def _base_steps(
+    base: str,
+    stem: str,
+    head: Mapping[str, object],
+    *,
+    positional: bool = False,
+    update: str = "",
+    stuck: str = "",
+    before: bool = False,
+) -> str:
+    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
+    take = _capture_step(head, stem if before else f"{stem}-base", positional)
     if update:
-        return (
-            f"Commit your work, check out the Hard Eng update commit of this branch with `git switch --detach {update[:12]}` "
-            "(it shows the base app with this branch's capture tool), serve it with the same data and signed-in role, "
-            f"{take}, then switch back with `git switch -` and serve the branch again"
-        )
+        return _at_update(update, take)
     if stuck:
         return f"This branch changes the capture tool. {stuck}"
     steps = (
@@ -735,6 +748,46 @@ def _base_steps(
         f"{take}, then switch back to the branch and serve it again"
     )
     return f"{steps}. If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
+
+
+def _update_anchor(
+    head: Mapping[str, object], stem: str, step: int, update: str
+) -> str:
+    from ui_position import replay_opening
+
+    lead = _lead_acts(head, step)
+    opening = replay_opening(head)
+    anchor = (
+        head
+        if lead
+        else {
+            "route": opening[0] if opening else head.get("route"),
+            "start_scripts": head.get("start_scripts"),
+        }
+    )
+    name = f"{stem}-start"
+    here = _capture_step(anchor, name, False, step)
+    there = _capture_step(anchor, f"{name}-base", False, step)
+    what = (LEAD_CAPTURE if lead else START_CAPTURE)["what"]
+    return (
+        f"Click step {step + 1} is absent at the Hard Eng update commit {update[:12]}, "
+        f"but the route group has no capture of {what} at {head['width']} px that matches a capture there. "
+        f"At the head, {here}. {_at_update(update, there)}"
+    )
+
+
+def _absent_advice(
+    head: Mapping[str, object], stem: str, point: str, update: str, advice: str
+) -> str:
+    replay = head.get("replay")
+    if isinstance(replay, dict) and (replay.get("steps_hash") or replay.get("steps")):
+        if not replay.get("url"):
+            return HIDDEN_REPLAY.format(point=point)
+        if update:
+            return f"If a click finds no control at {point}, keep the absent record from that command. Each finding of that state counts as new."
+    return ABSENT_EXIT.format(name=f"{stem}-base", point=point) + (
+        "" if advice else OLD_BASE_TAIL
+    )
 
 
 def _missing_base(
@@ -746,27 +799,29 @@ def _missing_base(
     group: tuple[Sequence[str], Mapping[str, dict[str, object]]],
 ) -> str | None:
     """The refusal for a head capture with no base capture; None when the base records the state as absent, so nothing is there to compare."""
+    from capture_fresh import update_commit
+
     root, base, tip = commits
     route, width = head.get("route"), cast(int, head["width"])
     step = _absent_step(root, base, tip, head, evidence)
     if step is not None and _anchored(commits, head, step, group, items):
         return None
+    update, _ = update_commit(*commits)
+    if update and step is not None:
+        return _update_anchor(head, stem, step, update)
     advice = base_capture_recovery(root, base, tip, stem, head)
     steps = advice or _base_steps(base, stem, head)
     if upgrade := _digest_upgrade(root, base, tip, head, items):
         return f"{upgrade} {steps}" if advice else f"{upgrade}{DIGEST_TAIL}"
-    replay = head.get("replay")
-    exit_text = (
-        HIDDEN_REPLAY
-        if isinstance(replay, dict)
-        and (replay.get("steps_hash") or replay.get("steps"))
-        and not replay.get("url")
-        else _no_start(head, step, width)
-        if step is not None
-        else ABSENT_EXIT.format(name=f"{stem}-base") + ("" if advice else OLD_BASE_TAIL)
-    )
+    point = f"the Hard Eng update commit {update[:12]}" if update else "the base"
+    if step is not None:
+        exit_text = _no_start(head, step, width)
+    else:
+        exit_text = _absent_advice(head, stem, point, update, advice)
+    if not update:
+        point = f"{point} {base[:12]}"
     return (
-        f"the changed screen {route} has no capture of {route} at {width} px taken at the base {base[:12]}, "
+        f"the changed screen {route} has no capture of {route} at {width} px taken at {point}, "
         f"so nothing shows whether the change makes it worse. {steps}. {exit_text}"
     )
 
