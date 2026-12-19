@@ -47,22 +47,23 @@ def pictures(
     *,
     changed: bool = False,
     design: str = "",
-    base_image: str = "before-0.png",
+    base_image: str | None = "before-0.png",
     base_route: str = "/leads",
     base_steps: list[str] | None = None,
     earlier: dict[str, object] | None = None,
     later: bool = False,
 ) -> list[Path]:
-    """The base branch holds the capture `base_image` of a picture; the head holds the same bytes (or other bytes when `changed`) with its own capture. With `design`, that file is committed on the base and rewritten on the branch. With `earlier`, an earlier commit of the branch holds a third capture of the same bytes with these facts. With `later`, one more commit follows the capture."""
+    """With `base_image`, the base branch holds a capture with the head's bytes (or other bytes when `changed`). With `design`, that file is committed on the base and rewritten on the branch. With `earlier`, an earlier commit of the branch holds a third capture of the same bytes with these facts. With `later`, one more commit follows the capture."""
     if design:
         (project / design).write_text("# Design\n\nCards are plain.\n")
     branch_off(project)
     images = make_images(project, 1)
-    before = images[0].with_name(base_image)
-    before.write_bytes(images[0].read_bytes())
-    ui_measure.write_record(
-        project, before, 390, [], base_route, measured=base, steps=base_steps
-    )
+    if base_image is not None:
+        before = images[0].with_name(base_image)
+        before.write_bytes(images[0].read_bytes())
+        ui_measure.write_record(
+            project, before, 390, [], base_route, measured=base, steps=base_steps
+        )
     if design:
         (project / design).write_text("# Design\n\nCards have a rule above them.\n")
     next_head(project)
@@ -197,14 +198,19 @@ def test_recapturing_missing_base_facts_before_or_after_the_first_look(
 
 
 @pytest.mark.parametrize(
-    ("name", "expected"),
-    [("before-0.png", "clean"), ("second-0.png", "findings")],
-    ids=["replace", "tie"],
+    ("base_image", "name", "expected"),
+    [
+        ("before-0.png", "before-0.png", "clean"),
+        ("before-0.png", "second-0.png", "findings"),
+        (None, "new-0.png", "clean"),
+    ],
+    ids=["replace", "tie", "no-base"],
 )
 def test_recapturing_missing_base_facts_then_committing_an_unrelated_change(
-    tmp_path: Path, project: Path, name: str, expected: str
+    tmp_path: Path, project: Path, base_image: str | None, name: str, expected: str
 ) -> None:
-    images = pictures(project, values(radii=[{"at": "Button", "px": 6}]), LEFT)
+    base = values(radii=[{"at": "Button", "px": 6}])
+    images = pictures(project, base, LEFT, base_image=base_image)
     first = read_item(tmp_path, project, images, NOT_CENTRED)
     assert first["outcome"] == "findings"
     assert not_counted(first) == []
