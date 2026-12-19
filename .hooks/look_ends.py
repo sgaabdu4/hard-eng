@@ -86,6 +86,7 @@ class Ends:
     untouched: frozenset[str] = frozenset()
     points: frozenset[tuple[str, str, str]] = field(default_factory=frozenset)
     ids: dict[str, str] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
     measured: dict[str, tuple[dict[str, object], ...]] = field(default_factory=dict)
     design_moved: Callable[[], bool] | None = None
 
@@ -134,6 +135,8 @@ class Ends:
         for entry in entries:
             if picture := self.ids.get(str(entry["name"])):
                 entry["picture"] = picture
+                if old := self.aliases.get(str(entry.get("file"))):
+                    entry["was"] = old
 
     def note(self, unmeasured: bool = False) -> str:
         """The text that tells the reviewer which images are in a closing read and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
@@ -150,7 +153,7 @@ class Ends:
 
 def read_entries(
     root: Path, head: str, point: str, records: list[dict[str, object]]
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+) -> tuple[list[list[dict[str, object]]], set[str]]:
     """Entries read by their own run, divided at the branch point."""
     owners = {str(record["head"]) for record in records}
     if point and owners - {head}:
@@ -159,15 +162,18 @@ def read_entries(
         before = held_by(root, owners, point)
     else:
         before = set()
-    read: list[dict[str, object]] = []
-    base: list[dict[str, object]] = []
+    read: list[list[dict[str, object]]] = []
+    base: set[str] = set()
     for record in records:
-        entries = base if str(record["head"]) in before else read
-        entries.extend(
+        entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
             if item.get("read") is True and "carried_from" not in item
-        )
+        ]
+        if str(record["head"]) in before:
+            base.update(str(item.get("file")) for item in entries)
+        elif entries:
+            read.append(entries)
     return read, base
 
 
@@ -193,7 +199,7 @@ def earlier_ends(
     items, fails = earlier_findings(
         root, head, pictures, judged, frames, known, records=records
     )
-    done = {known.entry(item) for item in read}
+    done = {known.entry(item) for run in read for item in run}
     return items, fails, ends_of(root, head, pictures, items, known, start, done)
 
 
@@ -308,7 +314,8 @@ def ends_of(
         design_moved=lambda: keep(
             "run", ("design moved", str(root), start), lambda: design_moved(root, start)
         ),
-        ids={name: shown_picture(ids[name], file) for name, file, _ in pictures},
+        ids={name: shown_picture((file, ids[name][1])) for name, file, _ in pictures},
+        aliases=known.aliases,
         points=frozenset(
             (label, item.frame, folded(item.element))
             for label, text in earlier
