@@ -48,6 +48,7 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
 - [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
 - [x] Logic: The standalone runner uses the caller's reasoning model for both Codex roles and leaves other caller files outside fixture config → `tests/test_agent_results.py::test_standalone_codex_model_overlay`.
+- [x] Logic: The selected Claude profile supplies the sign-in even when the default profile differs → `tests/test_agent_results.py::test_claude_settings_follow_selected_profile`.
 - [x] Logic: Running the judge tool from the repository root without PYTHONPATH prints help and exits successfully → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`.
 
 ## Baseline + execution

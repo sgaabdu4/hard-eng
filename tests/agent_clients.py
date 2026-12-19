@@ -275,9 +275,9 @@ def claude_access(access: Access) -> tuple[str, str]:
 
 
 def claude_user_settings() -> dict[str, object]:
-    user = Path.home() / ".claude/settings.json"
+    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     try:
-        raw = json.loads(user.read_text())
+        raw = json.loads((user / "settings.json").read_text())
     except (OSError, ValueError):
         return {}
     return raw if isinstance(raw, dict) else {}
