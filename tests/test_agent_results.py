@@ -506,38 +506,54 @@ def test_invalid_claude_routing_blocks_sign_in(
 
 
 @pytest.mark.parametrize(
-    ("address", "blocked"),
+    ("address", "source"),
     [
-        pytest.param(None, False, id="absent"),
-        pytest.param("", True, id="empty"),
-        pytest.param("https://gateway.invalid:bad", True, id="bad-port"),
-        pytest.param("http://[::1", True, id="bad-ipv6"),
-        pytest.param("ftp://gateway.invalid", True, id="wrong-scheme"),
-        pytest.param("https:///v1", True, id="missing-host"),
+        pytest.param(None, "file", id="absent"),
+        pytest.param("", "invalid", id="empty"),
+        pytest.param("https://gateway.invalid:bad", "invalid", id="bad-port"),
+        pytest.param("http://[::1", "invalid", id="bad-ipv6"),
+        pytest.param("ftp://gateway.invalid", "invalid", id="wrong-scheme"),
+        pytest.param("https:///v1", "invalid", id="missing-host"),
+        pytest.param("http://127.0.0.1:8080", "file", id="loopback"),
+        pytest.param("http://claude:8080", "file", id="model-word"),
+        pytest.param("https://gateway.invalid/v1", "file", id="file-only"),
+        pytest.param("https://gateway.invalid/v1", "shell", id="shell-only"),
+        pytest.param("https://gateway.invalid/v1", "shell-helper", id="shell-helper"),
     ],
 )
 def test_claude_address_forms(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None, blocked: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None, source: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     user = tmp_path / ".claude/settings.json"
     user.parent.mkdir()
-    env = {"ANTHROPIC_BASE_URL": address} if address is not None else {}
-    user.write_text(json.dumps({"apiKeyHelper": "fixture-only", "env": env}))
+    if source.startswith("shell"):
+        assert address
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", address)
+    settings: dict[str, object] = {}
+    if source != "shell":
+        settings["apiKeyHelper"] = "fixture-only"
+    if address is not None and not source.startswith("shell"):
+        settings["env"] = {"ANTHROPIC_BASE_URL": address}
+    user.write_text(json.dumps(settings))
     cli = tmp_path / "claude"
     cli.write_text(
         f"#!{sys.executable}\n"
-        "import json, sys\n"
+        "import json, os, sys\n"
         "from pathlib import Path\n"
         "if '--version' in sys.argv: sys.exit(0)\n"
         "flags = sys.argv[sys.argv.index('--settings') + 1]\n"
-        "settings = json.loads(Path(flags).read_text())\n"
+        "settings = json.loads(flags if flags.startswith('{') else Path(flags).read_text())\n"
         "status = 'status' in sys.argv\n"
         "if settings.get('apiKeyHelper') == 'fixture-only':\n"
         "    (Path.home() / ('status' if status else 'run')).touch()\n"
-        """if status: print('{"loggedIn":true}')\n"""
-        """else: print('{"type":"result","is_error":false,"result":"ok"}')\n"""
+        """if status: print('{"loggedIn":true}'); sys.exit(0)\n"""
+        "endpoint = settings.get('env', os.environ).get('ANTHROPIC_BASE_URL', '')\n"
+        "print(endpoint, file=sys.stderr)\n"
+        """print('{"subtype":"init","model":"claude-opus-5-5"}')\n"""
+        """print('{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"claude.md"}}]}}')\n"""
+        "print(json.dumps(dict(type='result', is_error=False, result=endpoint + settings.get('apiKeyHelper', ''))))\n"
     )
     cli.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -547,13 +563,20 @@ def test_claude_address_forms(
     options = Namespace(model="claude-opus-5-5", effort="high", timeout=60)
     run = agent_clients.claude_run(tmp_path, evidence, options, "prompt", "grader")
     carried = [(tmp_path / phase).exists() for phase in ("status", "run")]
-    if blocked:
+    if source == "invalid":
         assert carried == [False, False]
         assert ready.blocker == "claude is not signed in: invalid ANTHROPIC_BASE_URL"
         assert not run.completed and run.problems == [ready.blocker]
         return
-    assert carried == [True, True]
+    assert carried == [source != "shell"] * 2
     assert ready.blocker is None and run.completed
+    assert run.settings["model"] == options.model
+    assert run.actions == [Action("edit", "claude.md", False)]
+    assert agent_checks.event_usage(evidence / "events.jsonl")["steps"] == 1
+    for path in evidence.iterdir():
+        saved = path.read_text()
+        assert "fixture-only" not in saved
+        assert not address or address not in saved
 
 
 @pytest.mark.parametrize(
