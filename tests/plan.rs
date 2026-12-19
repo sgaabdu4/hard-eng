@@ -1357,6 +1357,39 @@ fn bun_loads_the_preload(name: &str, bunfig: &str) -> Result<bool, Box<dyn Error
 }
 
 #[test]
+fn a_table_valued_preload_names_the_key_and_value_lines_that_the_project_wrote()
+-> Result<(), Box<dyn Error>> {
+    let rows = [
+        "[test]\npreload.path = \"./packages/shared/setup.ts\"\n",
+        "[test.preload]\npath = \"./packages/shared/setup.ts\"\n",
+    ];
+    for (number, form) in rows.iter().enumerate() {
+        let mut repo = repo(&format!("setup-preload-table-{number}"), false)?;
+        let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
+        commit_base(&mut repo, &[("bunfig.toml", &format!("{bunfig}\n{form}"))])?;
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        assert_eq!(
+            reached(&repo)?,
+            set(&["app-one", "app-two"]),
+            "row {number}"
+        );
+        assert!(
+            names_the_value(
+                &repo,
+                "test.preload",
+                "path = \"./packages/shared/setup.ts\""
+            )?,
+            "row {number}: {form}: {:?}",
+            causes_of(&repo)?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn pinned_bun_loads_an_inline_test_table_before_every_section_header_and_not_after_install_and_the_pick_follows()
 -> Result<(), Box<dyn Error>> {
     let install = "[install]\nminimumReleaseAge = 259200\n";

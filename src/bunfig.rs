@@ -16,9 +16,28 @@ pub fn preloads(text: &str) -> Result<Vec<Found>, String> {
 }
 
 fn written(text: &str, value: &Spanned<DeValue<'_>>) -> String {
-    text.get(value.span())
-        .unwrap_or_else(|| value.get_ref().type_str())
-        .to_owned()
+    let own = text.get(value.span());
+    match value.get_ref() {
+        DeValue::Table(entries) if own.is_none_or(|shown| !shown.starts_with('{')) => entries
+            .iter()
+            .map(|(key, entry)| {
+                let name = text.get(key.span()).unwrap_or_else(|| key.get_ref());
+                format!("{name} = {}", written(text, entry))
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        DeValue::Array(items)
+            if own.is_some_and(|shown| shown.starts_with("[["))
+                && items.iter().any(|item| item.get_ref().is_table()) =>
+        {
+            items
+                .iter()
+                .map(|item| written(text, item))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        other => own.unwrap_or_else(|| other.type_str()).to_owned(),
+    }
 }
 
 fn collect(text: &str, table: &DeTable<'_>, path: &mut Vec<String>, found: &mut Vec<Found>) {
