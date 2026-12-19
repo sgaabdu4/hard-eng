@@ -492,17 +492,17 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line; a finding line starts with its file:line, which holds no space, so it never starts with `must fix`."""
+    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line."""
     return text.rstrip().endswith("VERDICT: findings") and any(
         map(_placeless_point, text.splitlines())
     )
 
 
 def _placeless_point(line: str) -> bool:
-    """Whether `line`, after its leading characters that are not letters, starts with `must fix` in any case, not followed by a letter, and then holds a word that is no label word; a line with only digits, punctuation and label words after the marker is a heading or a count."""
+    """Whether `line` is no finding line and, after its leading characters that are not letters, starts with `must fix` in any case, not followed by a letter, and then holds a word that is no label word; a line with only digits, punctuation and label words after the marker is a heading or a count."""
     start = next((index for index, char in enumerate(line) if char.isalpha()), 0)
-    after = line[start + 8 :]
-    if line[start : start + 8].lower() != "must fix" or after[:1].isalpha():
+    marker, after = line[start : start + 8].lower(), line[start + 8 :]
+    if FINDING_START.match(line) or marker != "must fix" or after[:1].isalpha():
         return False
     words = "".join(char if char.isalpha() else " " for char in after).lower().split()
     return not set(words) <= LABEL_WORDS
