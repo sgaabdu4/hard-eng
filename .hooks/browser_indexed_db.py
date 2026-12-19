@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import urlsplit
 
+from browser_notes import PLACEHOLDER
+
 COPY_KEY = "hardEngIndexedDB"
-PLACEHOLDER = "/.hard-eng-state-"
 TRANSPORT_BYTES = 1_000_000
 RESTORE_FAILED = "the browser could not restore saved IndexedDB before opening the page"
 REQUEST_JS = """const request = (operation) => new Promise((resolve, reject) => {
@@ -260,7 +261,7 @@ def start_with_state(
 def prepare_plain_state(
     step: Callable[..., str], folder: Path, arguments: list[str], reused: bool
 ) -> list[str]:
-    from browser_notes import _session_command, saved_state_note
+    from browser_notes import _session_command, restore_marker
 
     for index, argument in enumerate(arguments):
         if argument == "--":
@@ -291,7 +292,7 @@ def prepare_plain_state(
             )
         try:
             restore_indexed_db(step, str(path), copy)
-            saved_state_note(folder, parsed[0]).write_text(str(path))
+            restore_marker(folder, parsed[0]).touch()
         except BaseException:
             try:
                 step("close")
@@ -367,28 +368,8 @@ def nonempty_stores(
     raise ValueError(f"{problem}. {recovery}")
 
 
-def check_restored(
-    step: Callable[..., str],
-    state: str | None,
-    landed: str,
-) -> bool:
-    if not state:
-        return False
+def check_restored(state: str, landed: str) -> bool:
     copy = saved_indexed_db(state)
     parts = urlsplit(landed)
-    origin = f"{parts.scheme}://{parts.netloc}"
-    _check_origin(state, origin, parts.hostname or "", copy)
-    if copy is None:
-        return False
-    if copy.origin != origin:
-        return True
-    problem = "the saved IndexedDB could not be verified after the page opened; no image was kept"
-    present = nonempty_stores(step, origin, copy.kept, problem, _retry(state))
-    remaining = {tuple(pair) for pair in present}
-    for pair in copy.kept:
-        if tuple(pair) not in remaining:
-            raise ValueError(
-                f"The app emptied IndexedDB {_place(pair)} that it kept at sign-in. "
-                f"The saved sign-in may have ended. {_retry(state)}"
-            )
-    return True
+    _check_origin(state, f"{parts.scheme}://{parts.netloc}", parts.hostname or "", copy)
+    return copy is not None
