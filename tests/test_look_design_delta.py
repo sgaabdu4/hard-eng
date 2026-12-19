@@ -587,6 +587,26 @@ def test_a_newer_failure_at_the_head_is_kept_as_on_develop(
     assert record["outcome"] == "findings"
 
 
+def test_an_unfinished_mixed_run_is_retried_with_the_full_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images = clean_round(tmp_path, project)
+    store = look.record_path(project, head_of(project), []).parent
+    earlier = {path: path.read_bytes() for path in store.glob("*.json")}
+    assert earlier
+    add_line(project)
+    images[1].write_bytes(PNG + b"second" * 4)
+    refused = {"Design system": "image-2.png: badge [colour] off"}
+    record, prompt = next_round(tmp_path, project, images, refused)
+    assert DELTA_NOTE in prompt and FULL in prompt
+    assert str(record["outcome"]).startswith("not done: `image-2.png: badge [colour]`")
+    assert record["kept"] == ["image-1.png"]
+    record, prompt = next_round(tmp_path, project, images, {})
+    assert FULL in prompt and DELTA_NOTE not in prompt
+    assert record["outcome"] == "clean"
+    assert {path: path.read_bytes() for path in earlier} == earlier
+
+
 def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     tmp_path: Path, project: Path
 ) -> None:
