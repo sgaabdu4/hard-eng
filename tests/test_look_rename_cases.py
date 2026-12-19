@@ -223,6 +223,36 @@ def test_a_read_before_the_branch_point_gives_a_renamed_picture_no_recheck(
     assert head_of(project) != git(project, "rev-parse", "main").strip()
 
 
+def test_a_name_read_at_the_branch_point_keeps_its_earlier_fail(
+    tmp_path: Path, project: Path
+) -> None:
+    git(project, "branch", "-M", "main")
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    write_policy(project)
+    design(project, KEPT, OLD)
+    first, second = make_images(project, 2)
+    original = move(first, project, "s-390.png")
+    install_agent(tmp_path, "claude", 1, answer(1, f"image-1.png: {CARD}"))
+    assert run_look(project, "codex", [original])["outcome"] == "findings"
+    git(project, "update-ref", "refs/remotes/origin/main", "main")
+    git(project, "switch", "-qc", "feature")
+    design(project, KEPT, OLD, "Cards use borders.")
+    clean = move(second, project, "r-390.png")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [clean])["outcome"] == "clean"
+    design(project, KEPT, NEW)
+    reused = move(clean, project, original.name)
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        answer(1, f"image-1.png: {CARD}", f"Recheck R1: still shown. image-1.png: {CARD}"),
+    )
+    record = run_look(project, "codex", [reused])
+    assert record["outcome"] == "findings"
+    assert CARD in "\n".join(counted(record))
+
+
 def test_a_round_of_thirty_three_renamed_pictures_counts_the_thirteen_changed_ones(
     tmp_path: Path, project: Path
 ) -> None:
