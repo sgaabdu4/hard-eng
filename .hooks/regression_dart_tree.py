@@ -290,14 +290,26 @@ def _ignored_outputs(
         unnamed = _unnamed(root, path, home, (known, shown))
         if unnamed is None or default_localization_output(root, rel):
             continue
-        if unnamed:
-            written = _written(root, home, graphs)
-            if written is None and _dots(path) < 2:
-                written = None if _uses_builder(root, tree, home) else set()
-            if not _undriven(root, rel, written, copy, sets):
-                continue
+        if unnamed and not _undriven(
+            root, rel, _decided(root, tree, path, home, graphs), copy, sets
+        ):
+            continue
         make.setdefault(home, []).append(rel)
     return l10n, make, loose, inputs
+
+
+def _decided(
+    root: Path,
+    tree: Path,
+    path: PurePosixPath,
+    home: PurePosixPath,
+    graphs: dict[PurePosixPath, set[str] | None],
+) -> set[str] | None:
+    """What the build record lists for the package of `path`; with no readable record, nothing for a one-dot file of a package that uses no builder, else None."""
+    written = _written(root, home, graphs)
+    if written is None and _dots(path) < 2 and not _uses_builder(root, tree, home):
+        return set()
+    return written
 
 
 def _undriven(
