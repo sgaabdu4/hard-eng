@@ -57,7 +57,12 @@ def optional_command(
     with_copy: bool,
 ) -> None:
     import browser_signin
-    from browser_indexed_db import IndexedDB, check_restored, prepare_plain_state
+    from browser_indexed_db import (
+        CaptureState,
+        IndexedDB,
+        check_restored,
+        prepare_plain_state,
+    )
     from ui_load_frames import set_viewport
 
     state = tmp_path / "admin.json"
@@ -91,7 +96,9 @@ def optional_command(
     elif case.startswith("4-") or case == "5-capture":
         if case == "4-large":
             monkeypatch.setattr("browser_indexed_db.TRANSPORT_BYTES", 1)
-        assert not set_viewport(step, 390, str(state))
+        capture = CaptureState(str(state))
+        set_viewport(step, 390, capture)
+        assert not check_restored(capture, url)
     else:
         option = "--" + case.removeprefix("2-")
         flags = [option] if case.startswith("2-") and case != "2-reused" else []

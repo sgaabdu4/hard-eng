@@ -129,6 +129,7 @@ class CaptureState(str):
     def __init__(self, path: str) -> None:
         self.copy = saved_indexed_db(path)
         self.warned = False
+        self.replaced = False
 
 
 def saved_indexed_db(state: str | Path) -> IndexedDB | None:
