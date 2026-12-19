@@ -29,7 +29,7 @@ const putRows = (store, keyPath, rows) => {
     else store.add(value);
   }
 };
-const results = await Promise.all(saved.databases.map(({ name, version, stores }) => {
+const results = await Promise.all(saved.databases.map(async ({ name, version, stores }) => {
   let place = [name];
   const opening = indexedDB.open(name, version);
   opening.onupgradeneeded = () => {
@@ -40,7 +40,20 @@ const results = await Promise.all(saved.databases.map(({ name, version, stores }
       putRows(store, keyPath, rows);
     }
   };
-  return request(opening).then((db) => { db.close(); return null; }, () => place);
+  let db;
+  try {
+    db = await request(opening);
+    for (const { name: store, rows } of stores) {
+      place = [name, store];
+      const count = await request(db.transaction(store).objectStore(store).count());
+      if (count !== rows.length) return place;
+    }
+    return null;
+  } catch {
+    return place;
+  } finally {
+    db?.close();
+  }
 }));
 return JSON.stringify(results.find(Boolean) || true);
 })(ORIGIN, MARKER)""".replace("REQUEST_JS", REQUEST_JS)
