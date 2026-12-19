@@ -178,20 +178,9 @@ fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
         ))
     })?;
     for name in names {
-        let replaced = match name.strip_prefix("process.env.") {
-            Some(rest) => rest.split('.').next().filter(|var| !KEPT_ENV.contains(var)),
-            None => (name == "process.env").then_some("process.env"),
-        };
-        if replaced.is_some() {
-            let sets: Vec<&str> = TOOL_ENV
-                .iter()
-                .chain(TEST_ENV.iter())
-                .map(|(variable, _)| *variable)
-                .collect();
+        if name == "process.env" || name.starts_with("process.env.") {
             return Err(CheckError(format!(
-                "{file} defines {name}. The program fixes the environment of the test run: it sets {} and clears every other variable except {}. A define entry may not replace process.env or process.env.<NAME> for any variable but those kept ones. Next step: remove {name} from the define table of {file}.",
-                sets.join(", "),
-                KEPT_ENV.join(", ")
+                "{file} defines {name}. The program fixes the environment of the test run, so a define entry may not be named process.env or process.env.<NAME>. Next step: remove {name} from the define table of {file}."
             )));
         }
     }

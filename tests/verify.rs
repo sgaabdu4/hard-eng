@@ -1390,6 +1390,19 @@ fn a_define_entry_that_replaces_the_fixed_test_environment_is_refused_by_name()
             "[define]\n\"process.env.FOO\" = \"\\\"x\\\"\"\n",
             "process.env.FOO",
         ),
+        (
+            "[define]\n\"process.env.PATH\" = \"\\\"x\\\"\"\n",
+            "process.env.PATH",
+        ),
+        ("define.process.env.PATH = \"\\\"x\\\"\"\n", "process.env"),
+        (
+            "[define.process.env]\nHOME = \"\\\"x\\\"\"\n",
+            "process.env",
+        ),
+        (
+            "define = { process.env.TMPDIR = \"\\\"x\\\"\" }\n",
+            "process.env",
+        ),
     ];
     let file = "packages/app-two/bunfig.toml";
     for (number, (form, name)) in forms.iter().enumerate() {
@@ -1408,7 +1421,7 @@ fn a_define_entry_that_replaces_the_fixed_test_environment_is_refused_by_name()
                 errors.contains(&format!("defines {name}")),
                 "{form}: {errors}"
             );
-            assert!(errors.contains("DO_NOT_TRACK"), "{form}: {errors}");
+            assert!(errors.contains("process.env.<NAME>"), "{form}: {errors}");
         }
     }
     Ok(())
@@ -1420,7 +1433,7 @@ fn a_define_entry_for_another_name_stays_allowed() -> Result<(), Box<dyn Error>>
     own_settings_package(&repo)?;
     fs::write(
         repo.root.join("packages/app-two/bunfig.toml"),
-        "[test]\npreload = [\"./setup.ts\"]\n\n[define]\n\"FEATURE_FLAG\" = \"true\"\n\"process.env.HOME\" = \"\\\"/tmp\\\"\"\n",
+        "[test]\npreload = [\"./setup.ts\"]\n\n[define]\n\"FEATURE_FLAG\" = \"true\"\n",
     )?;
     let out = repo.run("verify")?;
     assert_eq!(
