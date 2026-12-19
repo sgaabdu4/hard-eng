@@ -541,6 +541,19 @@ def test_restoring_the_base_design_file_keeps_the_item_old(
     assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "clean"
 
 
+def test_the_full_closing_prompt_limits_only_judgement_items(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_ends import GONE, NEW, closing_read
+
+    prompt = prompt_text(closing_read(tmp_path, project, answer(1, NEW, GONE))[1])
+    assert "Report each item of a measured kind that these pictures show." in prompt
+    assert "a later read may only keep or drop its points" not in prompt
+    assert (
+        "For [judgement] only, a later read may keep or drop earlier points." in prompt
+    )
+
+
 def test_a_closing_read_does_not_contradict_the_untouched_picture_rule() -> None:
     ends = look_ends.Ends(
         closing=frozenset({"image-1.png", "image-2.png"}),
