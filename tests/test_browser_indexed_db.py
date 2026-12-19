@@ -213,3 +213,48 @@ def test_stepped_capture_records_a_fresh_open_after_replacing_a_session(
             assert record["replay"]["opening"] == "fresh"
     finally:
         plain_step(tmp_path, name, "close")
+
+
+@pytest.mark.parametrize(
+    ("source", "host", "related"),
+    [
+        ("api.example.test", "app.example.test", True),
+        ("api.example.test", "example.test", True),
+        (".example.test", "app.example.test", True),
+        ("api.example.test", "app.other.test", False),
+        ("127.0.0.1", "localhost", False),
+        ("127.0.0.1", "10.0.0.1", False),
+        ("localhost", "app.localhost", False),
+        ("127.0.0.1", "127.0.0.1", True),
+    ],
+)
+@pytest.mark.parametrize("kind", ["cookies", "origins", "copy"])
+def test_capture_checks_related_hosts(
+    tmp_path: Path, source: str, host: str, related: bool, kind: str
+) -> None:
+    from browser_indexed_db import check_restored
+
+    state = tmp_path / "admin.json"
+    origin = "https://" + source.lstrip(".")
+    data = {
+        "cookies": {"cookies": [{"domain": source}]},
+        "origins": {"origins": [{"origin": origin}]},
+        "copy": {
+            app.COPY: {
+                "origin": origin,
+                "databases": [{"name": "db", "stores": []}],
+                "kept": [["db", "store"]],
+            }
+        },
+    }
+    state.write_text(json.dumps(data[kind]))
+
+    def counts(*arguments: str, text: str | None = None) -> str:
+        return json.dumps(json.dumps([["db", "store"]]))
+
+    url = f"https://{host}/app"
+    if related:
+        assert check_restored(counts, str(state), url) == (kind == "copy")
+    else:
+        with pytest.raises(ValueError, match="same host"):
+            check_restored(counts, str(state), url)
