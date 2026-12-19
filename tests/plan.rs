@@ -1099,7 +1099,7 @@ fn a_bunfig_in_a_package_that_the_change_adds_widens_the_pick_to_every_package()
     assert_eq!(reached(&repo)?, set(&["app-one"]));
     fs::write(
         repo.root.join("packages/shared/bunfig.toml"),
-        "[test]\ntimeout = 9000\n",
+        "[test]\npreload = [\"./setup.ts\"]\n",
     )?;
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
     Ok(())
@@ -1282,20 +1282,17 @@ fn bun_loads_preload_only_under_test_and_only_a_literal_path_is_followed_so_othe
 }
 
 #[test]
-fn a_preload_that_is_not_a_string_names_each_value_as_written_and_its_place()
+fn a_preload_outside_the_test_table_names_its_value_as_written_and_its_place()
 -> Result<(), Box<dyn Error>> {
     let rows: [(&str, &[(&str, &str)]); 3] = [
         (
-            "[test]\npreload = [\"some-package\", 42]\n",
-            &[
-                ("test.preload[0]", "\"some-package\""),
-                ("test.preload[1]", "42"),
-            ],
+            "[misc]\npreload = [\"some-package\", 42]\n",
+            &[("misc.preload", "[\"some-package\", 42]")],
         ),
-        ("[test]\npreload = 42\n", &[("test.preload", "42")]),
+        ("[misc]\npreload = 42\n", &[("misc.preload", "42")]),
         (
-            "[test]\npreload = [[\"./a.ts\"]]\n",
-            &[("test.preload[0]", "[\"./a.ts\"]")],
+            "[misc]\npreload = [[\"./a.ts\"]]\n",
+            &[("misc.preload", "[[\"./a.ts\"]]")],
         ),
     ];
     for (number, (form, wanted)) in rows.iter().enumerate() {
@@ -1352,13 +1349,19 @@ fn bun_loads_the_preload(name: &str, bunfig: &str) -> Result<bool, Box<dyn Error
 }
 
 #[test]
-fn a_table_valued_preload_names_the_key_and_value_lines_that_the_project_wrote()
+fn a_table_valued_preload_outside_the_test_table_names_the_key_and_value_lines_that_the_project_wrote()
 -> Result<(), Box<dyn Error>> {
     let rows = [
-        "[test]\npreload.path = \"./packages/shared/setup.ts\"\n",
-        "[test.preload]\npath = \"./packages/shared/setup.ts\"\n",
+        (
+            "[preload]\npath = \"./packages/shared/setup.ts\"\n",
+            "preload",
+        ),
+        (
+            "[misc.preload]\npath = \"./packages/shared/setup.ts\"\n",
+            "misc.preload",
+        ),
     ];
-    for (number, form) in rows.iter().enumerate() {
+    for (number, (form, place)) in rows.iter().enumerate() {
         let mut repo = repo(&format!("setup-preload-table-{number}"), false)?;
         let bunfig = fs::read_to_string(repo.root.join("bunfig.toml"))?;
         commit_base(&mut repo, &[("bunfig.toml", &format!("{bunfig}\n{form}"))])?;
@@ -1372,11 +1375,7 @@ fn a_table_valued_preload_names_the_key_and_value_lines_that_the_project_wrote()
             "row {number}"
         );
         assert!(
-            names_the_value(
-                &repo,
-                "test.preload",
-                "path = \"./packages/shared/setup.ts\""
-            )?,
+            names_the_value(&repo, place, "path = \"./packages/shared/setup.ts\"")?,
             "row {number}: {form}: {:?}",
             causes_of(&repo)?
         );
@@ -1505,8 +1504,6 @@ fn a_preload_that_ends_in_a_link_that_cannot_be_followed_widens_the_pick()
 fn a_bunfig_that_holds_a_preload_of_an_unknown_form_widens_the_pick() -> Result<(), Box<dyn Error>>
 {
     let forms = [
-        "[test]\npreload = 7\n",
-        "[test]\npreload = [\"./a.ts\", 7]\n",
         "[test]\npreload = [\"/abs/setup.ts\"]\n",
         "[test]\npreload = [\"~/setup.ts\"]\n",
         "[test]\npreload = [\"file:///setup.ts\"]\n",

@@ -125,21 +125,34 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
 }
 
 fn refuse_unsupported_keys(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
-    let supported = bunfig::TEST_KEYS.join(" and ");
     for file in bunfigs {
         if !git::is_project_file(root, file) {
             continue;
         }
         let text = fs::read_to_string(root.join(file)).map_err(io)?;
-        let keys = bunfig::unsupported_test_keys(&text).map_err(|why| {
+        let issue = bunfig::test_table_issue(&text).map_err(|why| {
             CheckError(format!(
                 "{file} cannot be checked: {why}. The keys of its [test] table must be known. Next step: fix the file."
             ))
         })?;
-        if let Some(key) = keys.first() {
-            return Err(CheckError(format!(
-                "{file} holds the key {key} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only the keys {supported}. Next step: remove {key} from {file}."
-            )));
+        let key = bunfig::TEST_KEY;
+        match issue {
+            None => {}
+            Some(bunfig::TestIssue::Key(name)) => {
+                return Err(CheckError(format!(
+                    "{file} holds the key {name} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove {name} from {file}."
+                )));
+            }
+            Some(bunfig::TestIssue::IgnoredTimeout) => {
+                return Err(CheckError(format!(
+                    "{file} holds the key timeout in its [test] table. The pinned Bun ignores that key, and the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove timeout from {file}."
+                )));
+            }
+            Some(bunfig::TestIssue::PreloadValue(what)) => {
+                return Err(CheckError(format!(
+                    "{file} holds a {key} value in its [test] table that is {what}. The value must be one string or an array of strings. Next step: write {key} as one path string or an array of path strings in {file}."
+                )));
+            }
         }
     }
     Ok(())

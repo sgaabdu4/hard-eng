@@ -15,25 +15,54 @@ pub fn preloads(text: &str) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-pub const TEST_KEYS: [&str; 2] = ["preload", "timeout"];
+pub const TEST_KEY: &str = "preload";
 
-pub fn unsupported_test_keys(text: &str) -> Result<Vec<String>, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestIssue {
+    Key(String),
+    IgnoredTimeout,
+    PreloadValue(String),
+}
+
+fn preload_value_issue(value: &DeValue<'_>) -> Option<TestIssue> {
+    match value {
+        DeValue::String(_) => None,
+        DeValue::Array(items) => items
+            .iter()
+            .find(|item| !matches!(item.get_ref(), DeValue::String(_)))
+            .map(|item| {
+                TestIssue::PreloadValue(format!(
+                    "an array with {} entry",
+                    item.get_ref().type_str()
+                ))
+            }),
+        other => Some(TestIssue::PreloadValue(other.type_str().to_owned())),
+    }
+}
+
+pub fn test_table_issue(text: &str) -> Result<Option<TestIssue>, String> {
     let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
     let Some((_, value)) = table
         .get_ref()
         .iter()
         .find(|(key, _)| key.get_ref().as_ref() == "test")
     else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    match value.get_ref() {
-        DeValue::Table(inner) => Ok(inner
-            .iter()
-            .map(|(key, _)| key.get_ref().to_string())
-            .filter(|name| !TEST_KEYS.contains(&name.as_str()))
-            .collect()),
-        _ => Err("the test setting is not a table".to_owned()),
+    let DeValue::Table(inner) = value.get_ref() else {
+        return Err("the test setting is not a table".to_owned());
+    };
+    for (key, entry) in inner {
+        let issue = match key.get_ref().as_ref() {
+            TEST_KEY => preload_value_issue(entry.get_ref()),
+            "timeout" => Some(TestIssue::IgnoredTimeout),
+            other => Some(TestIssue::Key(other.to_owned())),
+        };
+        if issue.is_some() {
+            return Ok(issue);
+        }
     }
+    Ok(None)
 }
 
 fn written(text: &str, value: &Spanned<DeValue<'_>>) -> String {

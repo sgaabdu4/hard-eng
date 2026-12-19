@@ -1258,10 +1258,7 @@ fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Resul
         ("[test.reporter]\njunit = \"x.xml\"\n", "reporter"),
         ("test.coverage = false\n", "coverage"),
         ("test = { coverage = false }\n", "coverage"),
-        (
-            "[test]\npreload = [\"./setup.ts\"]\ntimeout = 5\nsmol = true\n",
-            "smol",
-        ),
+        ("[test]\npreload = [\"./setup.ts\"]\nsmol = true\n", "smol"),
         ("test = 1\n", "not a table"),
         ("[test]\npreload = [\"./a.ts\"\n", "cannot be checked"),
     ];
@@ -1287,36 +1284,57 @@ fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Resul
         errors.contains("bunfig.toml holds the key coverage"),
         "{errors}"
     );
-    assert!(errors.contains("preload and timeout"), "{errors}");
+    assert!(errors.contains("only the key preload"), "{errors}");
     Ok(())
 }
 
 #[test]
-fn a_timeout_key_is_supported_and_hides_no_test() -> Result<(), Box<dyn Error>> {
+fn a_timeout_key_is_refused_with_the_reason_that_the_pinned_bun_ignores_it()
+-> Result<(), Box<dyn Error>> {
     let repo = ready("verify-timeout-key")?;
     own_settings_package(&repo)?;
     fs::write(
         repo.root.join("packages/app-two/bunfig.toml"),
         "[test]\npreload = [\"./setup.ts\"]\ntimeout = 1\n",
     )?;
-    fs::write(
-        repo.root.join("packages/app-two/src/slow.test.ts"),
-        "import { expect, test } from \"bun:test\";\n\ntest(\"slow\", async () => {\n  await new Promise((done) => setTimeout(done, 200));\n  expect(1).toBe(1);\n});\n",
-    )?;
-    let out = repo.run("verify")?;
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}{}",
-        text(&out.stdout),
-        text(&out.stderr)
-    );
-    let tree = fs::read_dir(&repo.records)?
-        .next()
-        .ok_or("no records folder")??
-        .path();
-    let report = fs::read_to_string(tree.join("js-test.1.junit.xml"))?;
-    assert!(report.contains("name=\"slow\""), "{report}");
-    assert!(!report.contains("<failure"), "{report}");
+    for command in ["verify", "check"] {
+        let out = repo.run(command)?;
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let errors = text(&out.stderr);
+        assert!(errors.contains("packages/app-two/bunfig.toml"), "{errors}");
+        assert!(errors.contains("pinned Bun ignores that key"), "{errors}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_preload_value_that_is_not_a_string_or_an_array_of_strings_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let forms = [
+        "[test.timeout]\ncoverage = false\n",
+        "[test.preload]\npath = \"./setup.ts\"\n",
+        "[test]\npreload = { path = \"./setup.ts\" }\n",
+        "[[test.preload]]\npath = \"./setup.ts\"\n",
+        "[test]\npreload = 7\n",
+        "[test]\npreload = [\"./setup.ts\", 7]\n",
+        "[test]\npreload = [[\"./setup.ts\"]]\n",
+        "[test]\npreload = [{ path = \"./setup.ts\" }]\n",
+    ];
+    let file = "packages/app-two/bunfig.toml";
+    for (number, form) in forms.iter().enumerate() {
+        let repo = ready(&format!("verify-preload-value-{number}"))?;
+        own_settings_package(&repo)?;
+        fs::write(repo.root.join(file), form)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{form} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(file), "{form}: {errors}");
+            assert!(
+                errors.contains("timeout") || errors.contains("one string or an array of strings"),
+                "{form}: {errors}"
+            );
+        }
+    }
     Ok(())
 }
