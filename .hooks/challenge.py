@@ -489,9 +489,9 @@ def finding_lines(text: str) -> list[tuple[str, str, bool]]:
 
 
 def unplaced_must_fix(text: str) -> bool:
-    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line."""
+    """Whether a review that ended with findings has a point with no file:line, as `_placeless_point` reads a line; a line marked as not counted is read without its mark."""
     return text.rstrip().endswith("VERDICT: findings") and any(
-        map(_placeless_point, text.splitlines())
+        map(_placeless_point, text.replace(NOT_COUNTED, "").splitlines())
     )
 
 

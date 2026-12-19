@@ -428,7 +428,11 @@ def test_asking_again_with_no_base_keeps_a_request_that_was_made_with_a_base(
 ) -> None:
     first, _ = reviewed_then_one_more_commit(branch)
     kept_when_asked_again(
-        branch, monkeypatch, capsys, first, "git diff --diff-algorithm=myers"
+        branch,
+        monkeypatch,
+        capsys,
+        first,
+        "git diff --diff-algorithm=myers --indent-heuristic",
     )
 
 
