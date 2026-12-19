@@ -1,6 +1,7 @@
 """A picture whose bytes equal an earlier read's bytes on the same one known route is the same picture under a new file name, so the closing read of develop applies to it."""
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -164,25 +165,49 @@ def rechecks(log: Path) -> list[str]:
     return re.findall(r"^R\d+: .+$", prompt_text(log), re.MULTILINE)
 
 
+def closed_read(tmp_path: Path, project: Path) -> Path:
+    image = first_read(tmp_path, project, answer(1, CRAMPED))
+    design(project, KEPT, NEW)
+    image.write_bytes(image.read_bytes() + b"v2")
+    capture(image, project)
+    gone = "Recheck R1: gone. image-1.png: the card has room"
+    log = install_agent(tmp_path, "claude", 1, answer(1, recheck=gone))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
+    assert len(rechecks(log)) == 1
+    return image
+
+
 def result(
-    tmp_path: Path, project: Path, case: str, *, renamed: bool, linked: bool
+    tmp_path: Path,
+    project: Path,
+    case: str,
+    flow: str,
+    rename: Callable[[Path, Path, str], Path],
+    *,
+    renamed: bool,
 ) -> tuple[
     str, set[tuple[str, str, str]], set[tuple[str, str, str]], list[str], set[str]
 ]:
     first, second, recorded, _, _ = CASES[case]
-    image = first_read(tmp_path, project, first)
-    if linked:
-        design(project, KEPT, OLD, "Cards use borders.")
-        image = move(image, project, "s-390.png")
-        reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
-        install_agent(tmp_path, "claude", 1, reply)
-        previous = run_look(project, "codex", [image])
-        assert listed(previous, "images")[0]["was"] == "r-390.png"
-    design(project, KEPT, NEW)
-    if renamed:
-        image = move(image, project, "t-390.png")
+    if "change" in flow and first == good_answer(1):
+        image = closed_read(tmp_path, project)
     else:
-        capture(image, project)
+        image = first_read(tmp_path, project, first)
+    steps = flow.split()
+    reply = answer(1, CRAMPED, STILL) if first == answer(1, CRAMPED) else first
+    for number, step in enumerate(steps, 1):
+        design(project, KEPT, NEW, f"Cards use {number} borders.")
+        old = image.name if step == "link" or (step == "rename" and renamed) else None
+        if old:
+            image = rename(image, project, f"capture-{number}.png")
+        else:
+            if step == "change":
+                image.write_bytes(image.read_bytes() + b"changed")
+            capture(image, project)
+        if number < len(steps):
+            install_agent(tmp_path, "claude", 1, reply)
+            previous = run_look(project, "codex", [image])
+            assert listed(previous, "images")[0].get("was") == old
     images = [image]
     if not recorded:
         manual = image.with_name("manual.png")
@@ -190,9 +215,7 @@ def result(
         images.append(manual)
     log = install_agent(tmp_path, "claude", len(images), second)
     record = run_look(project, "codex", images)
-    assert listed(record, "images")[0].get("was") == (
-        ("s-390.png" if linked else "r-390.png") if renamed else None
-    )
+    assert listed(record, "images")[0].get("was") == old
     fails = {
         (split_rule_line(line)[0], item.strip(), "")
         for line in cast(list[str], record["rules"])
@@ -216,18 +239,32 @@ def result(
 
 
 @pytest.mark.parametrize("case", list(CASES))
-@pytest.mark.parametrize("linked", [False, True], ids=["first rename", "second rename"])
+@pytest.mark.parametrize("rename", [move, rename_keeping_record])
+@pytest.mark.parametrize(
+    "flow",
+    [
+        "rename",
+        "link rename",
+        "rename change",
+        "rename change change",
+        "rename change rename",
+    ],
+)
 def test_a_renamed_picture_gives_the_items_that_a_kept_name_gives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, linked: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    flow: str,
+    rename: Callable[[Path, Path, str], Path],
 ) -> None:
     kept, renamed = tmp_path / "kept", tmp_path / "renamed"
     kept.mkdir()
     renamed.mkdir()
     baseline = result(
-        kept, look_project(kept, monkeypatch), case, renamed=False, linked=linked
+        kept, look_project(kept, monkeypatch), case, flow, rename, renamed=False
     )
     actual = result(
-        renamed, look_project(renamed, monkeypatch), case, renamed=True, linked=linked
+        renamed, look_project(renamed, monkeypatch), case, flow, rename, renamed=True
     )
     _, _, _, expected, dropped = CASES[case]
     outcome, fails, moved, earlier, closing = baseline
