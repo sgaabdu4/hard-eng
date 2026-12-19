@@ -321,7 +321,8 @@ def test_claude_timeout_keeps_redacted_evidence(
     cli.write_text(
         f"#!{sys.executable}\n"
         "import signal, sys\n"
-        """print('{"message":"partial fixture-only"}', flush=True)\n"""
+        """print('{"message":{"content":[{"type":"tool_use","id":"fixture-only"}]}}', flush=True)\n"""
+        """print('{"unfinished":', end='', flush=True)\n"""
         "print('diagnostic fixture-only', file=sys.stderr, flush=True)\n"
         "signal.pause()\n"
     )
@@ -331,8 +332,9 @@ def test_claude_timeout_keeps_redacted_evidence(
     agent = agent_clients.claude_run(tmp_path, tmp_path, options, "prompt", "grader")
     assert not agent.completed and "exceeded" in agent.problems[0]
     events = (tmp_path / "events.jsonl").read_text()
-    assert events == '{"message":"partial [redacted]"}\n'
+    assert events.endswith('"id":"[redacted]"}]}}\n{"unfinished":')
     assert (tmp_path / "stderr.log").read_text() == "diagnostic [redacted]\n"
+    assert agent_checks.event_usage(tmp_path / "events.jsonl")["steps"] == 1
 
 
 def test_stopping_agent_checks_removes_private_settings(
