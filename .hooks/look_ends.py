@@ -87,6 +87,7 @@ class Ends:
     points: frozenset[tuple[str, str, str]] = field(default_factory=frozenset)
     ids: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
+    previous: dict[tuple[str, str], str] = field(default_factory=dict)
     measured: dict[str, tuple[dict[str, object], ...]] = field(default_factory=dict)
     design_moved: Callable[[], bool] | None = None
 
@@ -135,7 +136,8 @@ class Ends:
         for entry in entries:
             if picture := self.ids.get(str(entry["name"])):
                 entry["picture"] = picture
-                if old := self.aliases.get(str(entry.get("file"))):
+                file, digest = str(entry.get("file")), str(entry.get("sha256"))
+                if old := self.aliases.get(file) or self.previous.get((file, digest)):
                     entry["was"] = old
 
     def note(self, unmeasured: bool = False) -> str:
@@ -198,7 +200,15 @@ def earlier_ends(
     known.set_renames(current + other, read, before)
     items, fails = earlier_findings(pictures, judged, frames, known, records=records)
     done = {known.entry(item) for run in read for item in run}
-    return items, fails, ends_of(root, head, pictures, items, known, start, done)
+    # A clean rerun can replace the only record of a rename at this head.
+    previous = {
+        (str(item.get("file")), str(item.get("sha256"))): old
+        for record in records
+        if record["head"] == head
+        for item in cast(list[dict[str, object]], record.get("images", []))
+        if isinstance(old := item.get("was"), str)
+    }
+    return items, fails, ends_of(root, head, pictures, items, known, start, done, previous)
 
 
 def clean_commits(
@@ -278,6 +288,7 @@ def ends_of(
     known: Pictures,
     start: str,
     done: set[Picture],
+    previous: dict[tuple[str, str], str],
 ) -> Ends:
     """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when a clean capture at `start` (see `look_passes.base_point`) or before it has its bytes."""
     from project_files import keep
@@ -314,6 +325,7 @@ def ends_of(
         ),
         ids={name: shown_picture((file, ids[name][1])) for name, file, _ in pictures},
         aliases=known.aliases,
+        previous=previous,
         points=frozenset(
             (label, item.frame, folded(item.element))
             for label, text in earlier
