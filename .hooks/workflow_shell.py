@@ -493,7 +493,7 @@ def skip_time_flags(tokens: list[str], index: int) -> int:
     return index
 
 
-def skip_launcher_prefix(tokens: list[str]) -> list[str]:
+def skip_launcher_prefix(tokens: list[str], *, wrappers: bool = False) -> list[str]:
     index = 0
     while index < len(tokens):
         word = tokens[index]
@@ -503,9 +503,9 @@ def skip_launcher_prefix(tokens: list[str]) -> list[str]:
             index = skip_time_flags(tokens, index + 1)
         elif base in {"env", "command", "exec", "sudo", "nohup", "bunx", "npx"}:
             index = _skip_flags(tokens, index + 1)
-        elif base == "timeout":
+        elif wrappers and base == "timeout":
             index = _skip_flags(tokens, index + 1, ("-k", "-s")) + 1
-        elif base == "xvfb-run":
+        elif wrappers and base == "xvfb-run":
             index = _skip_flags(tokens, index + 1, ("-e", "-f", "-n", "-p", "-s", "-w"))
         elif (
             index + 1 < len(tokens) and (base, tokens[index + 1]) in TWO_WORD_LAUNCHERS
