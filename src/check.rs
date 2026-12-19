@@ -38,7 +38,9 @@ fn is_switch_off(text: &str) -> bool {
     SWITCH_OFFS.iter().any(|pattern| text.contains(pattern))
         || CONDITIONAL_RUNS.iter().any(|form| {
             text.match_indices(form).any(|(at, _)| {
-                !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+                text.get(..at).is_none_or(|before| {
+                    !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+                })
             })
         })
 }

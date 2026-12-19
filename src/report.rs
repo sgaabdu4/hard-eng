@@ -406,8 +406,8 @@ fn parse_oxfmt(text: &str) -> Result<Parsed, String> {
 }
 
 fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String> {
-    let (place, rest) = match line.find("): ") {
-        Some(at) if line[..at].contains('(') => (Some(&line[..at]), &line[at + 3..]),
+    let (place, rest) = match line.split_once("): ") {
+        Some((before, after)) if before.contains('(') => (Some(before), after),
         _ => (None, line),
     };
     let Some((severity, after)) = rest.split_once(" TS") else {

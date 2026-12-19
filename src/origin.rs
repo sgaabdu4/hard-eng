@@ -94,8 +94,6 @@ fn refuse(name: &str, why: &str) -> CheckError {
 
 pub fn workflow_path(workflow_ref: &str) -> Option<String> {
     let (location, reference) = workflow_ref.split_once('@')?;
-    let (repository, path) = location.split_at(location.len().checked_sub(WORKFLOW.len() + 1)?);
-    let path = path.strip_prefix('/')?;
-    (path == WORKFLOW && !reference.is_empty() && is_repo_name(repository))
-        .then(|| WORKFLOW.to_owned())
+    let repository = location.strip_suffix(WORKFLOW)?.strip_suffix('/')?;
+    (!reference.is_empty() && is_repo_name(repository)).then(|| WORKFLOW.to_owned())
 }

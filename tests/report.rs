@@ -20,7 +20,7 @@ fn outcome(
 }
 
 fn half(text: &str) -> &str {
-    &text[..text.len() / 2]
+    text.get(..text.len() / 2).unwrap_or_default()
 }
 
 fn is_invalid(outcome: &Outcome) -> bool {

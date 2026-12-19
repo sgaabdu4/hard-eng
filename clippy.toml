@@ -2,4 +2,8 @@ disallowed-methods = [
     { path = "std::ffi::OsStr::to_string_lossy", reason = "a lossy decode changes a name; refuse it by name or pass the original value on" },
     { path = "std::path::Path::to_string_lossy", reason = "a lossy decode changes a name; refuse it by name or pass the original value on" },
     { path = "std::string::String::from_utf8_lossy", reason = "a lossy decode changes text; refuse it by name or keep the bytes" },
+    { path = "str::split_at", reason = "a byte offset that is not a character boundary panics; use split_once, strip_prefix or get" },
+    { path = "str::split_at_mut", reason = "a byte offset that is not a character boundary panics; use split_once, strip_prefix or get" },
+    { path = "std::string::String::split_off", reason = "a byte offset that is not a character boundary panics; use split_once, strip_prefix or get" },
+    { path = "std::string::String::truncate", reason = "a byte offset that is not a character boundary panics; use split_once, strip_prefix or get" },
 ]

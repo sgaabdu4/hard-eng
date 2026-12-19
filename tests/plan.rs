@@ -157,8 +157,8 @@ fn a_job_that_the_change_removes_from_the_workflow_stays_in_the_list() -> Result
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
 
     repo.edit(WORKFLOW, |body| {
-        let at = body.find("  js-test:").unwrap_or(body.len());
-        body[..at].to_owned()
+        body.split_once("  js-test:")
+            .map_or_else(|| body.clone(), |(before, _)| before.to_owned())
     })?;
     repo.append(
         "packages/shared/src/text.ts",

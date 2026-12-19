@@ -263,11 +263,13 @@ fn is_https(url: &str) -> bool {
 
 fn resolve(from: &str, location: &str) -> String {
     if location.starts_with('/') && !location.starts_with("//") {
-        let after_scheme = from.find("://").map_or(0, |at| at + 3);
-        let origin_end = from[after_scheme..]
-            .find('/')
-            .map_or(from.len(), |at| after_scheme + at);
-        return format!("{}{location}", &from[..origin_end]);
+        let (scheme, rest) = from
+            .split_once("://")
+            .map_or((String::new(), from), |(scheme, rest)| {
+                (format!("{scheme}://"), rest)
+            });
+        let host = rest.split('/').next().unwrap_or(rest);
+        return format!("{scheme}{host}{location}");
     }
     location.to_owned()
 }

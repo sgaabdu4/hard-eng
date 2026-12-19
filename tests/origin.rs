@@ -231,3 +231,37 @@ fn a_variable_that_is_not_valid_utf8_is_refused_by_name() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn a_workflow_ref_with_a_multi_byte_character_is_refused_by_name_with_no_panic_and_no_records()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("origin-multi-byte", false)?;
+    for (number, value) in [
+        "a/ré/.github/workflows/a.yml@refs/heads/main",
+        "a/b/.github/workflows/cí.yml@refs/heads/main",
+        "é/b/.github/workflows/ci.yml@refs/heads/main",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let records = repo
+            .root
+            .join(format!("../origin-multi-byte-records-{number}"));
+        let mut command = ws::program();
+        for (key, text) in GOOD {
+            command.env(key, text);
+        }
+        let out = command
+            .env("GITHUB_WORKFLOW_REF", value)
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&records)
+            .current_dir(&repo.root)
+            .output()?;
+        let errors = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{value}: {errors}");
+        assert!(!errors.contains("panicked"), "{value}: {errors}");
+        assert!(errors.contains("GITHUB_WORKFLOW_REF"), "{value}: {errors}");
+        assert!(!records.exists(), "{value}");
+    }
+    Ok(())
+}
