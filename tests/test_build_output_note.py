@@ -51,18 +51,26 @@ def run_build(
 StatPath = int | str | bytes | os.PathLike[str] | os.PathLike[bytes]
 
 
-def count_stats(monkeypatch: pytest.MonkeyPatch, names: set[str]) -> list[str]:
-    real_stat = os.stat
+def count_looks(monkeypatch: pytest.MonkeyPatch, names: set[str]) -> list[str]:
+    real_stat, real_listdir = os.stat, os.listdir
     looked: list[str] = []
+
+    def note(call: str, path: StatPath) -> None:
+        if not isinstance(path, int) and Path(os.fsdecode(path)).name in names:
+            looked.append(f"{call} {os.fsdecode(path)}")
 
     def counted(
         path: StatPath, *, dir_fd: int | None = None, follow_symlinks: bool = True
     ) -> os.stat_result:
-        if not isinstance(path, int) and Path(os.fsdecode(path)).name in names:
-            looked.append(os.fsdecode(path))
+        note("stat", path)
         return real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
+    def listed(path: str | os.PathLike[str] = ".") -> list[str]:
+        note("listdir", path)
+        return real_listdir(path)
+
     monkeypatch.setattr(os, "stat", counted)
+    monkeypatch.setattr(os, "listdir", listed)
     return looked
 
 
@@ -81,11 +89,11 @@ def test_a_failed_build_with_an_old_output_folder_names_the_folder(
     path: str,
     prefix: str,
 ) -> None:
-    directory = package(tmp_path, path, ".next")
+    directory = package(tmp_path, path, ".next/server")
     monkeypatch.setattr(time, "time", lambda: NOW)
     three_days_ago = NOW - 3 * 86400 - 60
     os.utime(directory / ".next", (three_days_ago, three_days_ago))
-    looked = count_stats(monkeypatch, OUTPUT_NAMES)
+    looked = count_looks(monkeypatch, OUTPUT_NAMES | {"dev"})
     assert run_build(runner, path) is True
     out = capsys.readouterr().out
     assert out.count(CONDITION) == 1, out
@@ -95,13 +103,14 @@ def test_a_failed_build_with_an_old_output_folder_names_the_folder(
     assert f"\n  rm -rf {prefix}.next\n" in note
     assert note.rstrip("\n").endswith(f"\n  {rerun_line(out)}")
     assert "development server" not in note
-    assert len(looked) == 1, looked
+    folder = directory / ".next"
+    assert looked == [f"listdir {folder}", f"stat {folder}"]
 
 
 def test_the_note_starts_with_its_condition_and_gives_the_remove_command_before_the_rerun_line(
     runner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    package(tmp_path, "web", ".next")
+    package(tmp_path, "web", ".next/server")
     assert run_build(runner, "web") is True
     out = capsys.readouterr().out
     assert CONDITION in out, out
@@ -112,17 +121,42 @@ def test_the_note_starts_with_its_condition_and_gives_the_remove_command_before_
     assert lines[-2:] == ["  rm -rf web/.next", f"  {rerun_line(out)}"]
 
 
+@pytest.mark.parametrize(
+    ("inside", "calls"), [("types", ["listdir"]), ("server", ["listdir", "stat"])]
+)
 def test_a_passing_build_looks_at_one_folder_name(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    inside: str,
+    calls: list[str],
 ) -> None:
-    directory = package(tmp_path, "web", ".next/dev", "build", "target")
-    looked = count_stats(monkeypatch, OUTPUT_NAMES | {"dev", "package.json"})
+    directory = package(tmp_path, "web", f".next/{inside}", "build", "target")
+    looked = count_looks(monkeypatch, OUTPUT_NAMES | {"dev", "package.json", inside})
     assert run_build(runner, "web", "pass") is False
-    assert looked == [str(directory / ".next")]
+    assert looked == [f"{call} {directory / '.next'}" for call in calls]
     assert CONDITION not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("inside", "noted"),
+    [((), False), (("types",), False), (("types", "server"), True)],
+)
+def test_a_folder_that_holds_only_typegen_output_prints_no_note(
+    runner: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    inside: tuple[str, ...],
+    noted: bool,
+) -> None:
+    directory = package(tmp_path, "web", ".next")
+    for entry in inside:
+        (directory / ".next" / entry).mkdir()
+    assert run_build(runner, "web") is True
+    out = capsys.readouterr().out
+    assert "FAIL build" in out
+    assert (CONDITION in out) is noted
 
 
 def test_a_dev_server_folder_inside_asks_to_stop_the_server_first(
@@ -152,7 +186,7 @@ def test_a_failed_build_with_no_output_folder_prints_no_note(
 def test_a_passing_build_prints_no_note(
     runner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    package(tmp_path, "web", ".next")
+    package(tmp_path, "web", ".next/server")
     assert run_build(runner, "web", "pass") is False
     out = capsys.readouterr().out
     assert "PASS build" in out
@@ -172,7 +206,7 @@ def test_a_folder_that_the_failing_build_made_prints_no_note(
 def test_a_failed_gate_of_another_role_prints_no_note(
     runner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    package(tmp_path, "web", ".next")
+    package(tmp_path, "web", ".next/server")
     assert run_build(runner, "web", role="lint") is True
     out = capsys.readouterr().out
     assert "FAIL build" in out
@@ -186,7 +220,7 @@ def test_a_build_stopped_at_its_time_limit_prints_no_note(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(gate_times, "GATE_FLOOR_SECONDS", 1)
-    package(tmp_path, "web", ".next")
+    package(tmp_path, "web", ".next/server")
     assert run_build(runner, "web", "import time; time.sleep(30)", timeout=1) is True
     assert "web/build" in gate_times.STOPPED_AT_LIMIT
     assert CONDITION not in capsys.readouterr().out
@@ -236,12 +270,16 @@ import importlib.util, os, sys
 from pathlib import Path
 hooks, root, base, mode = sys.argv[1:5]
 sys.path.insert(0, hooks)
-names, looked, real = {"build", ".gradle", "target", ".next"}, [], os.stat
+names, looked, real, real_list = {"build", ".gradle", "target", ".next"}, [], os.stat, os.listdir
 def counted(target, *args, **options):
     if Path(os.fspath(target)).name in names:
         looked.append(os.fspath(target))
     return real(target, *args, **options)
-os.stat = counted
+def listed(target="."):
+    if Path(os.fspath(target)).name in names:
+        looked.append(os.fspath(target))
+    return real_list(target)
+os.stat, os.listdir = counted, listed
 spec = importlib.util.spec_from_file_location("runner", hooks + "/gate_runner.py")
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
