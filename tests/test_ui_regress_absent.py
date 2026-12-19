@@ -564,12 +564,13 @@ def test_the_update_click_instructions_reach_a_passing_proof(
 ) -> None:
     from test_browser import page
     from test_ui_regress_app_commit import browser_branch, look_at
+    from ui_capture import PRESS_STYLE
 
     root, _, first, head = browser_branch(tmp_path, monkeypatch)
     page(
         tmp_path,
         "account/index.html",
-        "<main><h1>Account</h1><button id=menu style='width:80px;height:48px;font-size:16px'>Menu</button></main>",
+        f"<style>{PRESS_STYLE}</style><main><h1>Account</h1><button id=menu style='width:80px;height:48px;font-size:16px'>Menu</button></main>",
     )
     steps = LATER_CLICKS["menu"] if case == "lead" else STEPS
     url = f"{site}/account/"
@@ -586,3 +587,24 @@ def test_the_update_click_instructions_reach_a_passing_proof(
     follow_update_steps(root, site, first, refusal, lead, missing=False)
     assert git(root, "rev-parse", "HEAD") == head
     assert problem(root) == ""
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_missing_update_state_never_sends_the_click_to_the_original_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    from test_ui_regress_app_commit import branch, look_at
+
+    root, base, first, head = branch(tmp_path, monkeypatch, old_base=False)
+    captures(root, "after", every(WHOLE))
+    if hidden:
+        for image in images(root, "after"):
+            path = image.with_suffix(".json")
+            data = json.loads(path.read_text())
+            data["replay"] = {"steps_hash": DIGEST, "opening": "fresh"}
+            path.write_text(json.dumps(data))
+    look_at(root, head)
+    refusal = problem(root)
+    assert first[:12] in refusal and base[:12] not in refusal
+    assert "at the base" not in refusal
+    assert (HIDDEN in refusal) is hidden
