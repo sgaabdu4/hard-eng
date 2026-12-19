@@ -621,7 +621,9 @@ WEIGHT_CLAIM = re.compile(
 LINE_CLAIM = re.compile(rf"(?i)\s*{LEAD}(higher|lower|taller|shorter)\s+than\b(.*)")
 
 
-def _named_after(rest: str, keys: Iterable[str], element: str) -> list[str]:
+def _named_after(
+    rest: str, keys: Iterable[str], element: str, *, complete: bool = False
+) -> list[str]:
     """The keys that open the text `rest`, as a list joined by commas, `and` or `or`; the list ends at the first other word, and never holds the element itself."""
     named: list[str] = []
     by_length = sorted(keys, key=len, reverse=True)
@@ -636,7 +638,7 @@ def _named_after(rest: str, keys: Iterable[str], element: str) -> list[str]:
             "",
         )
         if not key:
-            break
+            return [] if complete else named
         named.append(key)
         joined = NAME_JOIN.match(rest[len(key) :])
         if not joined:
@@ -647,19 +649,18 @@ def _named_after(rest: str, keys: Iterable[str], element: str) -> list[str]:
 
 def claim_keys(
     kind: str, element: str, claim: str, measured: dict[str, object]
-) -> set[str]:
-    """The fact keys that a claim of this kind reads: the element, and for a `weight` or `line` claim each element that its note names, found the way the claim check finds them."""
-    keys = {element}
+) -> set[str] | None:
+    """The element and each named comparison key, or None if a comparison cannot be resolved."""
     note = claim.replace("’", "'")
     if kind == "weight" and (found := WEIGHT_CLAIM.match(note)):
         weights = _weights(measured)
-        keys |= {
-            weights[key][0] for key in _named_after(found[2].strip(), weights, element)
-        }
+        named = _named_after(found[2].strip(), weights, element, complete=True)
+        return {element, *(weights[key][0] for key in named)} if named else None
     if kind == "line" and (found := LINE_CLAIM.match(note)):
         rows = dict(_line_rows(measured))
-        keys |= set(_named_after(found[2].strip(), rows, element))
-    return keys
+        named = _named_after(found[2].strip(), rows, element, complete=True)
+        return {element, *named} if named else None
+    return {element}
 
 
 def _line_claim(

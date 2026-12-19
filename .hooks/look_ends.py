@@ -97,9 +97,12 @@ class Ends:
         build = FACTS.get(item.kind)
         if not pair or not build or not self.design_moved:
             return False
-        keys = set().union(
-            *(claim_keys(item.kind, item.element, item.note, values) for values in pair)
-        )
+        keys: set[str] = set()
+        for values in pair:
+            found = claim_keys(item.kind, item.element, item.note, values)
+            if found is None:
+                return False
+            keys.update(found)
         head, *bases = (
             sorted(
                 (fact for fact in build(values) if fact.key in keys),
