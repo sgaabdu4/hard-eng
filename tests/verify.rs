@@ -1003,3 +1003,106 @@ fn a_report_path_is_resolved_against_its_start_folder_and_a_path_outside_the_pro
     assert_eq!(covered::project_path("b", "../../outside.ts"), None);
     assert_eq!(covered::project_path("b", "/etc/outside.ts"), None);
 }
+
+fn lone_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let folder = repo.root.join("packages/lone");
+    fs::create_dir_all(folder.join("src"))?;
+    fs::write(
+        folder.join("package.json"),
+        "{\n  \"name\": \"@fixture/lone\",\n  \"version\": \"1.0.0\",\n  \"private\": true\n}\n",
+    )?;
+    fs::write(folder.join("bunfig.toml"), "[install]\nexact = true\n")?;
+    fs::write(
+        folder.join("src/lone.test.ts"),
+        "import { expect, test } from \"bun:test\";\n\ntest(\"loads no source file\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_start_that_loads_no_source_file_gives_an_empty_coverage_report() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("verify-no-lcov")?;
+    lone_package(&repo)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let tree = fs::read_dir(&repo.records)?
+        .next()
+        .ok_or("no records folder")??
+        .path();
+    assert!(tree.join("js-test.1.junit.xml").is_file());
+    assert!(!tree.join("js-test.1.coverage/lcov.info").exists());
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_that_the_only_start_without_a_coverage_file_would_load_is_not_a_pass()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-no-lcov-line")?;
+    lone_package(&repo)?;
+    fs::write(
+        repo.root.join("packages/lone/src/code.ts"),
+        "export function unused(): number {\n  return 1;\n}\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/lone/src/code.ts:1 no test loads this file"),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missing_one_lists_nothing()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("covered-cut-report")?;
+    append_uncalled_function(&repo)?;
+    let bun = text(&hard_eng(Path::new(FIXTURE), &["tools", "path", "bun"])?.stdout);
+    let loaded = work::load(&repo.root, &repo.base)?;
+    let cases: [(&str, Option<&str>); 3] = [
+        ("cut", Some("SF:packages/shared/src/list.ts\nDA:1,1\n")),
+        ("empty", Some("")),
+        ("missing", None),
+    ];
+    for (name, lcov) in cases {
+        let dir = scratch(&format!("covered-cut-report-{name}"))?;
+        if let Some(body) = lcov {
+            fs::write(dir.join("lcov.info"), body)?;
+        }
+        let job = covered::job(
+            &loaded,
+            &PathBuf::from(bun.trim()).into(),
+            &dir,
+            &Source::Report(vec![(String::new(), dir.join("lcov.info"))]),
+        )?;
+        match (name, &job.outcome) {
+            ("missing", Judged::Findings { locations, .. }) => {
+                assert_eq!(
+                    locations[0].rule.as_deref(),
+                    Some("no test loads this file")
+                );
+            }
+            ("cut" | "empty", Judged::Invalid(_)) => {}
+            (_, other) => return Err(format!("{name}: {other:?}").into()),
+        }
+    }
+    Ok(())
+}

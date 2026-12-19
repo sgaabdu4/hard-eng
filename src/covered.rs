@@ -6,6 +6,7 @@ use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const UNCOVERED: &str = "no test reaches this line";
@@ -102,6 +103,9 @@ fn listed_lines(
 ) -> Result<BTreeMap<String, BTreeMap<u32, u64>>, String> {
     let mut listed: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
     for (folder, lcov) in parts {
+        if matches!(fs::symlink_metadata(lcov), Err(error) if error.kind() == ErrorKind::NotFound) {
+            continue;
+        }
         let records = report::lcov_files(lcov)
             .map_err(|why| format!("the coverage report cannot be trusted: {why}"))?;
         for record in records {
