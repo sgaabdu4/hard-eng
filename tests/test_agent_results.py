@@ -210,16 +210,15 @@ def test_claude_isolates_user_settings_except_sign_in(
         assert command[command.index("--setting-sources") + 1] == "project,local"
         assert "--strict-mcp-config" in command
         settings = command[command.index("--settings") + 1]
-        if helper:
-            assert helper not in settings
-            if not settings.startswith("{"):
-                settings = Path(settings).read_text()
+        if helper or endpoint:
+            assert not settings.startswith("{")
+            settings = Path(settings).read_text()
         assert settings == json.dumps(
             {
                 "enabledPlugins": {"extra": False},
                 "sandbox": {"enabled": False},
                 **login,
-                **({"env": route} if helper and route else {}),
+                **({"env": route} if route else {}),
             }
         )
         return [{"type": "result", "is_error": False, "result": "ok"}]
