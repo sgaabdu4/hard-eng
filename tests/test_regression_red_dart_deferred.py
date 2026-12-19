@@ -111,3 +111,18 @@ def test_a_package_whose_own_pubspec_lacks_build_runner_gets_the_input_at_once(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert (tree / OPTIONS).read_text() == _library(OPTIONS)
     assert _steps(log) == []
+
+
+@pytest.mark.parametrize(
+    "pubspec",
+    ["name: app\nresolution: workspace\n", "name: app\nworkspace:\n  - packages/a\n"],
+)
+def test_a_package_of_a_pub_workspace_gets_no_input_at_once(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pubspec: str
+) -> None:
+    pre_fix, log = _deferred(repository, tmp_path, monkeypatch, pubspec=pubspec)
+    tree = tmp_path / "tree"
+    git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert not (tree / OPTIONS).exists()
+    assert _steps(log) == []
