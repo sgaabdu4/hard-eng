@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 from agent_checks import Run, Ungraded, calibration, judge_grade, judge_rubric
-from agent_clients import Agent, Client, Ready
+from agent_clients import CLIENTS, Agent, Client, Ready
 from judge_cache import Calibrated
+from models import role_config
 
 CONTROLS = {"approve": ("\nREPORT: right", True), "deny": ("\nREPORT: wrong", False)}
 KEYS = ("ok",)
@@ -109,6 +110,11 @@ def test_without_a_cache_every_control_is_asked(tmp_path: Path) -> None:
     for _ in range(2):
         judge_rubric(fixture, "Rubric.", CONTROLS, KEYS, "\nREPORT: right", "it")
     assert asked == ["approve", "deny", "report"] * 2
+
+
+def test_codex_judge_uses_the_reasoning_model() -> None:
+    assert CLIENTS["codex"].model == role_config("codex", "reasoning")["model"]
+    assert CLIENTS["claude"].model == "claude-opus-5-5"
 
 
 def test_the_cache_keys_on_the_model_the_run_reports() -> None:
