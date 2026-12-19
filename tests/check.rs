@@ -1547,7 +1547,13 @@ fn a_build_info_file_that_says_up_to_date_never_shortens_the_compile() -> Result
         "packages/app-two/tsconfig.json",
         "packages/app-two/planted.tsbuildinfo",
     )?;
+    let planted = fs::read(repo.root.join("packages/app-two/planted.tsbuildinfo"))?;
     let out = repo.run("check")?;
+    assert_eq!(
+        planted,
+        fs::read(repo.root.join("packages/app-two/planted.tsbuildinfo"))?,
+        "the job must not write the build-info file"
+    );
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
@@ -1813,6 +1819,131 @@ fn a_build_info_file_beside_a_referenced_project_never_shortens_its_compile()
     assert!(
         errors.contains("packages/app-two/src/counter.test.ts:"),
         "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
+
+const PROBED_ERROR: &str = "\nexport const probed: string = globalThis.probeGlobal;\n";
+const PROBED_CLEAN: &str = "\nexport const probed: number = globalThis.probeGlobal;\n";
+const WITH_PROBE_TYPES: &str = r#""compilerOptions": { "types": ["bun", "@fixture-types/probe"] }"#;
+
+fn plant_type_package(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let folder = repo
+        .root
+        .join("packages/app-two/node_modules/@fixture-types/probe");
+    fs::create_dir_all(&folder)?;
+    fs::write(
+        folder.join("package.json"),
+        "{\"name\":\"@fixture-types/probe\",\"version\":\"1.0.0\",\"types\":\"index.d.ts\"}\n",
+    )?;
+    fs::write(
+        folder.join("index.d.ts"),
+        "declare var probeGlobal: number;\n",
+    )?;
+    assert!(!repo.root.join("node_modules/@fixture-types").exists());
+    Ok(())
+}
+
+fn plain_types_repo(
+    name: &str,
+    probe_line: &str,
+    with_package: bool,
+) -> Result<Repo, Box<dyn Error>> {
+    let repo = ready(name)?;
+    repo.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace("\"include\"", &format!("{WITH_PROBE_TYPES}, \"include\""))
+    })?;
+    if with_package {
+        plant_type_package(&repo)?;
+    }
+    repo.append("packages/app-two/src/words.ts", probe_line)?;
+    Ok(repo)
+}
+
+fn referenced_types_repo(
+    name: &str,
+    probe_line: &str,
+    with_package: bool,
+) -> Result<Repo, Box<dyn Error>> {
+    let src = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "types": ["bun", "@fixture-types/probe"] }, "include": ["src"], "exclude": ["src/**/*.test.ts"] }"#;
+    let tests = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "types": ["bun", "@fixture-types/probe"] }, "include": ["src/**/*.test.ts"] }"#;
+    let repo = references_repo(name, REFERENCING_ROOT, src, tests)?;
+    if with_package {
+        plant_type_package(&repo)?;
+    }
+    repo.append("packages/app-two/src/words.ts", probe_line)?;
+    Ok(repo)
+}
+
+#[test]
+fn a_type_package_in_the_package_own_modules_is_resolved_from_the_settings_file_in_both_forms()
+-> Result<(), Box<dyn Error>> {
+    for (form, repo) in [
+        (
+            "plain",
+            plain_types_repo("check-types-plain", PROBED_ERROR, true)?,
+        ),
+        (
+            "referenced",
+            referenced_types_repo("check-types-ref", PROBED_ERROR, true)?,
+        ),
+    ] {
+        let errors = types_text(&repo)?;
+        assert!(
+            errors.contains("packages/app-two/src/words.ts:"),
+            "{form}: {errors}"
+        );
+        assert!(errors.contains("TS2322"), "{form}: {errors}");
+        assert!(!errors.contains("TS2688"), "{form}: {errors}");
+        refused_only(&repo, "js-types")?;
+    }
+    for (form, repo) in [
+        (
+            "plain",
+            plain_types_repo("check-types-plain-clean", PROBED_CLEAN, true)?,
+        ),
+        (
+            "referenced",
+            referenced_types_repo("check-types-ref-clean", PROBED_CLEAN, true)?,
+        ),
+    ] {
+        let out = repo.run("check")?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{form}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_build_info_file_name_without_incremental_or_composite_is_ignored_by_the_compiler_and_writes_nothing()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-build-info-name-only")?;
+    repo.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace(
+            "\"include\"",
+            "\"compilerOptions\": { \"tsBuildInfoFile\": \"./named.tsbuildinfo\" }, \"include\"",
+        )
+    })?;
+    repo.append(
+        "packages/app-two/src/words.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    let errors = types_text(&repo)?;
+    assert!(
+        errors.contains("packages/app-two/src/words.ts:"),
+        "{errors}"
+    );
+    assert!(errors.contains("TS2322"), "{errors}");
+    assert!(
+        !repo
+            .root
+            .join("packages/app-two/named.tsbuildinfo")
+            .exists()
     );
     refused_only(&repo, "js-types")
 }

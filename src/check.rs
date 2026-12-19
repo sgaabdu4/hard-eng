@@ -1,5 +1,5 @@
 use crate::covered;
-use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
+use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
 use crate::origin;
@@ -447,22 +447,17 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn write_tsconfig(
-    context: &Context<'_>,
-    package: &str,
-    number: usize,
-    project: &str,
-) -> Result<PathBuf, CheckError> {
-    let folder = context.root.join(GENERATED_DIR).join(package);
-    fs::create_dir_all(&folder).map_err(io)?;
-    let path = folder.join(format!("tsconfig.{number}.json"));
-    let depth = GENERATED_DIR.matches('/').count() + 1 + package.matches('/').count() + 1;
-    let body = serde_json::json!({
-        "extends": format!("{}{project}", "../".repeat(depth)),
-        "compilerOptions": { "noEmit": true, "incremental": false, "composite": false }
-    });
-    fs::write(&path, body.to_string()).map_err(io)?;
-    Ok(path)
+fn project_args(context: &Context<'_>, file: &str) -> Vec<OsString> {
+    let mut args = vec![
+        OsString::from("-p"),
+        context.root.join(file).into_os_string(),
+    ];
+    args.extend(
+        ["--noEmit", "--incremental", "false", "--composite", "false"]
+            .into_iter()
+            .map(OsString::from),
+    );
+    args
 }
 
 fn settings_of(context: &Context<'_>, file: &str) -> Result<Option<String>, CheckError> {
@@ -630,16 +625,10 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             continue;
         }
         let mut listed = String::new();
-        for (number, (file, _)) in projects.found.iter().enumerate() {
-            let generated = write_tsconfig(context, package, number, file)?;
-            let listing = exec(
-                context,
-                &[
-                    OsString::from("-p"),
-                    generated.clone().into_os_string(),
-                    OsString::from("--listFilesOnly"),
-                ],
-            )?;
+        for (file, _) in &projects.found {
+            let mut args = project_args(context, file);
+            args.push(OsString::from("--listFilesOnly"));
+            let listing = exec(context, &args)?;
             if listing.code != Some(0) {
                 refusals.push(refusal(
                     file.clone(),
@@ -651,7 +640,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                 "the compiler's file list",
             )?);
             listed.push('\n');
-            configs.push(generated);
+            configs.push(file.clone());
         }
         let sources: Vec<String> = git::tree_files(&context.root, package)?
             .into_iter()
@@ -688,24 +677,21 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
 
     let mut combined = Vec::new();
     let mut code = Some(0);
-    for generated in &configs {
-        let run = exec(
-            context,
-            &[
-                OsString::from("-p"),
-                generated.clone().into_os_string(),
-                OsString::from("--pretty"),
-                OsString::from("false"),
-                OsString::from("--extendedDiagnostics"),
-            ],
-        )?;
+    for file in &configs {
+        let mut args = project_args(context, file);
+        args.extend(
+            ["--pretty", "false", "--extendedDiagnostics"]
+                .into_iter()
+                .map(OsString::from),
+        );
+        let run = exec(context, &args)?;
         let alone = context.dir.join(format!("js-types.{}.txt", unique()));
         fs::write(&alone, &run.stdout).map_err(io)?;
         if let Outcome::Invalid(why) = report::read(&Format::Tsc, run.code, &alone) {
             fs::write(&evidence, &run.stdout).map_err(io)?;
             return Ok(Job {
                 name: NAME,
-                outcome: Outcome::Invalid(format!("{}: {why}", crate::git::shown(generated))),
+                outcome: Outcome::Invalid(format!("{file}: {why}")),
                 skipped: false,
                 inputs: identity(&context.root, NAME, &[version], &identity_files),
                 evidence,

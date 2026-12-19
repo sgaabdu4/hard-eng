@@ -123,21 +123,6 @@ fn an_edit_of_the_same_size_in_the_same_second_as_the_index_still_changes_the_ha
 }
 
 #[test]
-fn the_generated_folder_does_not_change_the_hash() -> Result<(), Box<dyn Error>> {
-    let root = repo("git-generated")?;
-    fs::write(root.join(".gitignore"), "")?;
-    git(&root, &["add", ".gitignore"])?;
-    git(&root, &["commit", "-q", "-m", "no ignore"])?;
-    let hasher = TreeHasher::new(&root);
-    let before = hasher.hash()?;
-    write(&root, "node_modules/.cache/hard-eng/x.tsconfig.json", "{}")?;
-    assert_eq!(hasher.hash()?, before);
-    write(&root, "node_modules/other.js", "x")?;
-    assert_ne!(hasher.hash()?, before);
-    Ok(())
-}
-
-#[test]
 fn changes_list_edited_deleted_and_untracked_files() -> Result<(), Box<dyn Error>> {
     let root = repo("git-changes")?;
     let base = resolve(&root, "HEAD")?;

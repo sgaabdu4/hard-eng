@@ -4,8 +4,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
-pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
-
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
     "--relative",
@@ -592,19 +590,6 @@ impl TreeHasher {
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
         git(&self.root, &["add", "-A", "--", "."], Some(&self.index))?;
-        git(
-            &self.root,
-            &[
-                "rm",
-                "-r",
-                "-q",
-                "--cached",
-                "--ignore-unmatch",
-                "--",
-                GENERATED_DIR,
-            ],
-            Some(&self.index),
-        )?;
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
