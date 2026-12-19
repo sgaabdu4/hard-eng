@@ -16,6 +16,20 @@ VERIFIED: set[str] = set()
 VERIFIED_ENV = "HARD_ENG_VERIFIED_REVISIONS"
 
 
+def release_scaffold(revision: str, previous: str) -> tuple[set[str], Path, Path]:
+    from update import INSTALLED_FILES, scaffold_files, shared_sources
+
+    source, old = shared_sources(revision, previous)
+    allowed = scaffold_files(source) | scaffold_files(old) | INSTALLED_FILES
+    allowed |= {
+        ".claude/skills/" + path.name
+        for tree in (source, old)
+        for path in (tree / ".agents/skills").iterdir()
+        if path.is_dir()
+    }
+    return allowed, source, old
+
+
 def pristine(tree: Path, revision: str) -> bool:
     """Whether the tree still sits on the revision with nothing changed, submodules included."""
     state = [

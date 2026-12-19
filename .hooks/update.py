@@ -12,7 +12,6 @@ from pathlib import Path
 
 import agent_hooks
 import hook_chain
-import release_history
 import source_trees
 from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
 from local_edits import (
@@ -25,7 +24,14 @@ from local_edits import (
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import COMMIT_ID, StaleRelease, recorded_revisions
+from release_history import (
+    COMMIT_ID,
+    StaleRelease,
+    ordered,
+    reached_main,
+    recorded_revisions,
+)
+from source_trees import release_scaffold
 from submodules import update_submodules
 from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
@@ -130,7 +136,7 @@ def verified_revision(revision: str) -> bool:
 
 def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
     """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main."""
-    return release_history.reached_main(
+    return reached_main(
         previous,
         lambda page: github_json(
             f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
@@ -218,7 +224,7 @@ def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, 
         check=True,
         timeout=60,
     )
-    release_history.ordered(source, revision, previous)
+    ordered(source, revision, previous)
     subprocess.run(
         ["git", "worktree", "add", "--quiet", "--detach", str(old), previous],
         cwd=source,
@@ -861,18 +867,6 @@ def update_since(root: Path, base: str) -> tuple[str, str] | None:
     except subprocess.CalledProcessError:
         return None
     return found if repair else None
-
-
-def release_scaffold(revision: str, previous: str) -> tuple[set[str], Path, Path]:
-    source, old = shared_sources(revision, previous)
-    allowed = scaffold_files(source) | scaffold_files(old) | INSTALLED_FILES
-    allowed |= {
-        ".claude/skills/" + path.name
-        for tree in (source, old)
-        for path in (tree / ".agents/skills").iterdir()
-        if path.is_dir()
-    }
-    return allowed, source, old
 
 
 def release_installed(
