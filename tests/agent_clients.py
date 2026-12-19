@@ -22,7 +22,7 @@ from agent_actions import (
     codex_subagent_actions,
 )
 from challenge import without_host_markers
-from models import role_config
+from models import local_override_path, role_config
 from process_group import STOPPED, run_in_group, stop_groups
 from turn_text import REVIEWER
 
@@ -464,6 +464,17 @@ def claude_preflight() -> Ready:
     return Ready(
         version, None if logged_in else "claude is not logged in with isolated settings"
     )
+
+
+def preserve_model_overlay() -> None:
+    """Take only the caller's model settings into the sealed fixture config."""
+    caller = local_override_path()
+    if caller.is_file():
+        from conftest import SEAL
+
+        sealed = SEAL / "config/hard-eng"
+        sealed.mkdir()
+        (sealed / caller.name).write_bytes(caller.read_bytes())
 
 
 CLIENTS = {
