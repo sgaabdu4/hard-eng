@@ -10,7 +10,7 @@ Journeys: N/A — command-line tool change (`look`); no user-facing screen or me
 ## Sources + coverage
 
 Sources: GitHub issue #1443 with its two comments, read in full; the measured-value key problem in GitHub issue #1519, read in full; the owner decision of 2026-12-17 in `docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md`, read in full; the #1443 part of the update flow plan of 2026-12-17, read in full (the design is reviewed; its #1441 and #1442 parts are out of this plan); the coordinator brief of 2026-12-19, read in full.
-Reviewer: Two rounds of independent reading covered the plan, tests and built change. The coordinator accepted the capture selection and key work rulings. The rule reader, judge cases and final review remain pending with the coordinator.
+Reviewer: Two independent readings covered the plan, tests and built change. The rule reader found a change to the judgement rule and gaps in the shipping guidance. The coordinator accepted the corrections and owns the next reading, judge cases and final review.
 Deliverables: None
 
 - #1443 measured item on an untouched picture: In scope — On an untouched picture, a measured item whose key has the same facts in the base capture leaves its Fail line as not counted
@@ -24,6 +24,7 @@ Deliverables: None
 - #1443 printed reason says why and when it counts again: In scope — The not-counted line of an old measured item says why it does not count and when it counts again
 - #1519 measured-value key: In scope — A change to measured inputs invalidates the image key even when the printed summary is unchanged.
 - #1443 into the old-findings record: Proposal — an old measured item on an untouched picture whose base capture holds the same facts goes in no record and gets no 10% cut; it counts again when the picture, DESIGN.md or UI-LIBRARY.md changes; yes — user, docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md: "pass until that page is next changed"
+- #1443 rule review, untouched images: In scope — A clean base capture with equal bytes keeps a `[judgement]` item uncounted. Only an old measured item needs the same route and state.
 - #1443 judgement items when DESIGN.md changed: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); own issue #1445; an untouched `[judgement]` item does not count today even when DESIGN.md changed on the branch (`.hooks/look_ends.py`, `Ends.reason`)
 - Owner exception of 2026-12-17, old screen faults on unchanged pages pass until the page changes, in no record and with no 10% cut: In scope — On an untouched picture, a measured item whose key has the same facts in the base capture leaves its Fail line as not counted
 - Owner rule "Hard eng is hard": no debt exemption, no weakened check, no accepted rise in hook work, part "no debt exemption": In scope — The debt record code is unchanged, so findings of code gates keep the record and its cut
@@ -82,6 +83,7 @@ Decision: the tests of this change go in a new file, `tests/test_look_old_measur
 - [x] Regression: The nearest qualifying base capture decides in either filename order → `tests/test_look_old_measured.py::test_the_nearest_base_capture_decides_whichever_file_sorts_first`, for `.hooks/look_pictures.py` and `.hooks/look_ends.py`.
 - [x] Logic: Tied base captures must agree on the required facts → `tests/test_look_old_measured.py::test_tied_base_captures_with_conflicting_facts_cannot_clear_an_item`.
 - [x] Logic: A different route or state cannot clear a measured item → `tests/test_look_old_measured.py::test_equal_bytes_from_another_route_or_state_cannot_clear_a_measured_item`.
+- [ ] Logic: A clean base capture with equal bytes keeps a `[judgement]` item uncounted. Only an old measured item needs the same route and state. → `tests/test_look_old_measured.py::test_equal_bytes_on_another_route_clear_only_the_judgement_item` checks both items on one image.
 - [x] Logic: Capture commits equally far from a merge stay tied → `tests/test_look_pictures.py::test_captures_at_equal_distances_from_a_merge_stay_tied`.
 - [x] Logic: Restoring either design file to the base text keeps the item old → `tests/test_look_old_measured.py::test_restoring_the_base_design_file_keeps_the_item_old`.
 - [x] Regression: The closing note agrees with the untouched-picture rule → `tests/test_look_old_measured.py::test_a_closing_read_does_not_contradict_the_untouched_picture_rule`, for `.hooks/look_ends.py`.
