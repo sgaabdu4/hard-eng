@@ -181,6 +181,21 @@ def test_a_capture_of_the_sign_in_page_itself_with_a_saved_sign_in_passes(
     assert code == findings_code(tmp_path / ".hard-eng/browser", "in")
 
 
+def test_state_redirect_without_requests_names_signin(
+    tmp_path: Path, site: str, browser: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state = signed_out_state(tmp_path, site)
+    page(
+        tmp_path, "private.html",
+        '<p>Private</p><script>location.replace("/login")</script>',
+    )
+    assert capture(browser, tmp_path, f"{site}/private.html", "out", "--state", str(state)) == 1
+    error = capsys.readouterr().err
+    assert f"the page went to the admin sign-in page {site}/login" in error
+    assert "browser signin admin" in error
+    assert kept(tmp_path, "out") == []
+
+
 def test_a_page_still_busy_at_the_settle_limit_is_marked_in_its_record(
     tmp_path: Path,
     site: str,
