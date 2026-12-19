@@ -26,9 +26,17 @@ from tool_setup import (
     RELEASE_AGE_SECONDS,
     SHELL_SHA256,
     SHELL_VERSION,
-    TOOL_HOLDS,
     TOOL_VERSIONS,
 )
+
+TOOL_HOLDS: list[JsonObject] = [
+    {
+        "package": "semgrep",
+        "version": "1.189.0",
+        "reason": "Semgrep 1.188.0 and 1.189.0 miss 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the hot-path tests",
+        "until": "2026-12-26",
+    }
+]
 
 GITHUB_TOOLS = {"uv": "astral-sh/uv", "deno": "denoland/deno", "bun": "oven-sh/bun"}
 NPM_TOOLS = {
@@ -168,7 +176,7 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
         print(
             "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
             "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256), "
-            "or add a dated hold to TOOL_HOLDS that names the reason."
+            "or add a dated hold to TOOL_HOLDS in .hooks/tool_pins.py that names the reason."
         )
         return 1
     print(

@@ -17,7 +17,7 @@ from typing import IO
 
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command, partial_required_scan
-from gate_config import Gate, Group, JsonObject
+from gate_config import Gate, Group
 from project_files import SANDBOX_UV_TOOLS, parallel_map, shared_tool_folder
 from project_setup import package_script_invocation
 
@@ -97,14 +97,6 @@ SHELL_SHA256 = {
     "mac-arm64": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
     "mac-x64": "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
 }
-TOOL_HOLDS: list[JsonObject] = [
-    {
-        "package": "semgrep",
-        "version": "1.189.0",
-        "reason": "Semgrep 1.188.0 and 1.189.0 miss 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the hot-path tests",
-        "until": "2026-12-26",
-    }
-]
 ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
     "python": {
         "format": ("ruff", "format"),
