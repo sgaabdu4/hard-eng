@@ -1,0 +1,598 @@
+"""An item of a measured kind on a picture that the change did not touch does not count while the base capture holds the same measured value for its key and the design files did not change."""
+
+import re
+from pathlib import Path
+
+import look_ends
+import look_facts
+import look_pictures
+import pytest
+import ui_measure
+from conftest import SOURCE, commit, git
+from test_look import (
+    PNG,
+    good_answer,
+    install_agent,
+    look_project,
+    make_images,
+    next_head,
+    prompt_text,
+    run_look,
+)
+from test_look_ends import branch_off, not_counted
+from test_look_facts import text_fact, values
+from test_look_findings_cover import answer
+
+project = pytest.fixture(look_project)
+
+LEFT = values(texts=[text_fact("Header line", 14, align="start", centred=False)])
+RIGHT = values(texts=[text_fact("Header line", 14, align="end", centred=False)])
+SMALL = values(texts=[text_fact("Hint", 10.5, under=True)])
+NOT_CENTRED = "image-1.png: Header line [align] the header line is not centred"
+TOO_SMALL = "image-1.png: Hint [size] the hint is too small"
+OLD = (
+    "old: the picture is untouched, the base capture has the same measured facts "
+    "for the key and any elements named by a [weight] or [line] claim, and DESIGN.md "
+    "and UI-LIBRARY.md are unchanged. [colour] always counts. This item counts again "
+    "when the picture, those facts, DESIGN.md or UI-LIBRARY.md changes"
+)
+CHECKS = SOURCE / ".agents/skills/he-ship/references/checks.md"
+
+
+def pictures(
+    project: Path,
+    base: dict[str, object] | None,
+    head: dict[str, object] | None,
+    *,
+    changed: bool = False,
+    design: str = "",
+    base_image: str = "before-0.png",
+    base_route: str = "/leads",
+    base_steps: list[str] | None = None,
+    earlier: dict[str, object] | None = None,
+    later: bool = False,
+) -> list[Path]:
+    """The base branch holds the capture `base_image` of a picture; the head holds the same bytes (or other bytes when `changed`) with its own capture. With `design`, that file is committed on the base and rewritten on the branch. With `earlier`, an earlier commit of the branch holds a third capture of the same bytes with these facts. With `later`, one more commit follows the capture."""
+    if design:
+        (project / design).write_text("# Design\n\nCards are plain.\n")
+    branch_off(project)
+    images = make_images(project, 1)
+    before = images[0].with_name(base_image)
+    before.write_bytes(images[0].read_bytes())
+    ui_measure.write_record(
+        project, before, 390, [], base_route, measured=base, steps=base_steps
+    )
+    if design:
+        (project / design).write_text("# Design\n\nCards have a rule above them.\n")
+    next_head(project)
+    if earlier:
+        copy = images[0].with_name("aaa-earlier.png")
+        copy.write_bytes(images[0].read_bytes())
+        ui_measure.write_record(project, copy, 390, [], "/leads", measured=earlier)
+        next_head(project)
+    if changed:
+        images[0].write_bytes(PNG + b"changed" * 4)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=head)
+    if later:
+        (project / "README.md").write_text("a later note\n")
+        commit(project, "later")
+    return images
+
+
+def read_item(
+    tmp_path: Path, project: Path, images: list[Path], item: str
+) -> dict[str, object]:
+    install_agent(tmp_path, "claude", 1, answer(1, item))
+    return run_look(project, "claude", images)
+
+
+def test_a_measured_item_on_an_untouched_picture_with_the_same_base_facts_does_not_count(
+    tmp_path: Path, project: Path
+) -> None:
+    record = read_item(tmp_path, project, pictures(project, LEFT, LEFT), NOT_CENTRED)
+    assert record["outcome"] == "clean"
+    assert [entry["rule"] for entry in not_counted(record)] == ["Alignment"]
+
+
+def test_the_old_measured_line_says_why_and_when_it_counts_again(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    read_item(tmp_path, project, pictures(project, LEFT, LEFT), NOT_CENTRED)
+    line = rf"^- not counted: Alignment: .*{re.escape(NOT_CENTRED)}.* \({re.escape(OLD)}\)$"
+    assert re.search(line, capsys.readouterr().out, re.MULTILINE)
+
+
+def test_a_code_stamped_item_on_an_untouched_picture_with_the_same_base_facts_does_not_count(
+    tmp_path: Path, project: Path
+) -> None:
+    record = read_item(tmp_path, project, pictures(project, SMALL, SMALL), TOO_SMALL)
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD]
+
+
+def prior_size_fail(tmp_path: Path, project: Path) -> list[Path]:
+    images = pictures(project, SMALL, SMALL, changed=True)
+    assert read_item(tmp_path, project, images, TOO_SMALL)["outcome"] == "findings"
+    images[0].write_bytes(PNG + bytes([0]) * 20)
+    next_head(project)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=SMALL)
+    return images
+
+
+def test_an_earlier_measured_fail_on_an_untouched_picture_is_not_added_back(
+    tmp_path: Path, project: Path
+) -> None:
+    images = prior_size_fail(tmp_path, project)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images, extra=["--all"])
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD]
+
+
+def test_a_measured_item_on_a_changed_picture_still_counts(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT, changed=True)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+@pytest.mark.parametrize("base_image", ["aaa-0.png", "zzz-0.png"])
+@pytest.mark.parametrize("base", [RIGHT, None], ids=["differing", "no facts"])
+def test_a_measured_item_whose_base_facts_differ_still_counts(
+    tmp_path: Path,
+    project: Path,
+    base: dict[str, object] | None,
+    base_image: str,
+) -> None:
+    images = pictures(project, base, LEFT, base_image=base_image)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+def ends_for(
+    project: Path,
+    base: dict[str, object] | None,
+    head: dict[str, object] | None,
+    *,
+    dirty: bool = False,
+) -> "look_ends.Ends":
+    """The ends of a run on one picture whose base and head captures have equal bytes and these facts, with no reviewer."""
+    from look_pictures import Pictures
+
+    start = branch_off(project)
+    next_head(project)
+    commit = git(project, "rev-parse", "HEAD").strip()
+    digest = "d" * 64
+    shared: dict[str, object] = {"sha256": digest, "route": "/leads"}
+    captures = [
+        {**shared, "image": "before.png", "commit": start, "dirty": dirty}
+        | ({"measured": base} if base else {}),
+        {**shared, "image": "after.png", "commit": commit, "dirty": False}
+        | ({"measured": head} if head else {}),
+    ]
+    pairs: list[tuple[str, str, str]] = [("image-1.png", "after.png", digest)]
+    return look_ends.ends_of(
+        project, commit, start, pairs, [], Pictures(captures), start
+    )
+
+
+def counted(ends: "look_ends.Ends", line: str) -> bool:
+    """True when the Fail line stays a Fail line after `without_uncounted`."""
+    return look_ends.without_uncounted("findings", [line], ends)[0] == "findings"
+
+
+def test_a_colour_item_on_an_untouched_picture_still_counts(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        look_facts.FACTS,
+        "colour",
+        lambda measured: [look_facts.Fact("Header line", True, 1, "", "pale")],
+    )
+    ends = ends_for(project, LEFT, LEFT)
+    assert ends.untouched == {"image-1.png"}
+    colour = (
+        "Alignment: Fail — image-1.png: Header line [colour] too pale Fix: change it."
+    )
+    assert counted(ends, colour)
+    assert not counted(ends, colour.replace("[colour]", "[align]"))
+
+
+def test_a_base_record_with_facts_for_other_keys_only_still_counts(
+    project: Path,
+) -> None:
+    other = values(texts=[text_fact("Footer", 12, align="start", centred=False)])
+    ends = ends_for(project, other, LEFT)
+    assert ends.untouched == {"image-1.png"}
+    line = f"Alignment: Fail — {NOT_CENTRED} Fix: change it."
+    assert counted(ends, line)
+
+
+def test_a_head_capture_with_no_facts_still_counts(project: Path) -> None:
+    ends = ends_for(project, LEFT, None)
+    assert ends.untouched == {"image-1.png"}
+    assert counted(ends, f"Alignment: Fail — {NOT_CENTRED} Fix: change it.")
+
+
+def test_a_current_capture_does_not_borrow_missing_inputs(
+    project: Path,
+) -> None:
+    images = pictures(project, LEFT, None)
+    digest = look_pictures.capture_records(project)[0]["sha256"]
+    assert look_pictures.image_inputs(
+        project, ["image-1.png"], [str(digest)], [images[0].name]
+    ) == ({}, {}, {})
+
+
+def test_a_dirty_base_capture_leaves_the_picture_touched(project: Path) -> None:
+    assert ends_for(project, LEFT, LEFT, dirty=True).untouched == frozenset()
+
+
+@pytest.mark.parametrize("design", ["DESIGN.md", "UI-LIBRARY.md"])
+def test_a_measured_item_counts_when_the_design_file_changed(
+    tmp_path: Path, project: Path, design: str
+) -> None:
+    images = pictures(project, LEFT, LEFT, design=design)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+def test_the_untouched_note_names_both_design_files(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", images)
+    assert (
+        "Code does not count a [judgement] item on them. An item of a measured kind "
+        "other than [colour] does not count when that capture has the same measured "
+        "value for its key (for a [weight] or [line] item, also for each element its "
+        "note names) and DESIGN.md and UI-LIBRARY.md did not change; else it counts."
+    ) in re.sub(r"\s+", " ", prompt_text(log))
+
+
+def test_the_rule_text_names_the_old_measured_item_rule() -> None:
+    assert (
+        "For an untouched picture, `look` lists each [old measured item]"
+        "(look.md#old-measured-items) under `not counted` with its reason."
+    ) in CHECKS.read_text()
+    rule = CHECKS.with_name("look.md").read_text()
+    for condition in (
+        (
+            "A picture is untouched when its bytes match a clean capture from the branch "
+            "point or earlier."
+        ),
+        "The base capture must show the same route and state.",
+        "A `[colour]` item always counts.",
+        "Both captures must have the same measured facts for the item's key.",
+        (
+            "For a `[weight]` or `[line]` claim, both captures must also have the same "
+            "measured facts for every element the claim names."
+        ),
+        "`DESIGN.md` must be unchanged from the branch point.",
+        "`UI-LIBRARY.md` must be unchanged from the branch point.",
+        "The item counts again if the picture, any required fact, or either design file changes.",
+        "It also counts if either capture lacks a required fact.",
+        "Items stamped by code and earlier measured Fails follow the same rule.",
+    ):
+        assert condition in rule
+
+
+@pytest.mark.parametrize("base_image", ["aaa-0.png", "zzz-0.png"])
+def test_the_current_capture_of_the_frame_decides_whichever_file_sorts_first(
+    tmp_path: Path, project: Path, base_image: str
+) -> None:
+    centred = values(texts=[text_fact("Header line", 14, align="center", centred=True)])
+    images = pictures(project, centred, LEFT, base_image=base_image)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+@pytest.mark.parametrize(
+    ("earlier", "head", "outcome"),
+    [(LEFT, RIGHT, "findings"), (RIGHT, LEFT, "clean")],
+    ids=["earlier equals base", "current equals base"],
+)
+def test_with_three_captures_of_equal_bytes_the_current_capture_decides(
+    tmp_path: Path,
+    project: Path,
+    earlier: dict[str, object],
+    head: dict[str, object],
+    outcome: str,
+) -> None:
+    images = pictures(project, LEFT, head, earlier=earlier)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == outcome
+
+
+def test_a_base_file_reads_the_current_capture_with_equal_bytes(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, RIGHT)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED))
+    record = run_look(project, "claude", [images[0].with_name("before-0.png")])
+    assert record["outcome"] == "findings"
+    assert "align end" in prompt_text(log)
+
+
+def test_an_earlier_branch_file_uses_the_current_capture_with_equal_bytes(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT, earlier=RIGHT)
+    result = read_item(
+        tmp_path, project, [images[0].with_name("aaa-earlier.png")], NOT_CENTRED
+    )
+    assert result["outcome"] == "clean"
+
+
+def test_the_nearest_capture_wins_when_both_carry_to_the_head(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT)
+    newer = images[0].with_name("newer.png")
+    newer.write_bytes(images[0].read_bytes())
+    (project / "README.md").write_text("more notes\n")
+    commit(project, "notes")
+    ui_measure.write_record(project, newer, 390, [], "/leads", measured=RIGHT)
+    (project / "README.md").write_text("last notes\n")
+    commit(project, "last notes")
+    assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "findings"
+
+
+def test_the_only_current_capture_can_also_be_the_base(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images = make_images(project, 1)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=LEFT)
+    (project / "README.md").write_text("more notes\n")
+    commit(project, "notes")
+    assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "clean"
+
+
+@pytest.mark.parametrize("older_name", ["aaa.png", "zzz.png"])
+@pytest.mark.parametrize("matching_base", [True, False], ids=["equal", "different"])
+@pytest.mark.parametrize("at_point", [True, False], ids=["at-point", "before-point"])
+def test_the_nearest_base_capture_decides_whichever_file_sorts_first(
+    tmp_path: Path, project: Path, older_name: str, matching_base: bool, at_point: bool
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "ignore captures")
+    images = make_images(project, 1)
+    older = images[0].with_name(older_name)
+    base = images[0].with_name("before.png")
+    for file in (older, base):
+        file.write_bytes(images[0].read_bytes())
+    ui_measure.write_record(
+        project, older, 390, [], "/leads", measured=RIGHT if matching_base else LEFT
+    )
+    if at_point:
+        branch_off(project)
+    else:
+        next_head(project)
+    ui_measure.write_record(
+        project, base, 390, [], "/leads", measured=LEFT if matching_base else RIGHT
+    )
+    if not at_point:
+        branch_off(project)
+    next_head(project)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=LEFT)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == ("clean" if matching_base else "findings")
+
+
+def test_tied_base_captures_with_conflicting_facts_cannot_clear_an_item(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images = make_images(project, 1)
+    for name, facts in (("aaa.png", LEFT), ("zzz.png", RIGHT)):
+        before = images[0].with_name(name)
+        before.write_bytes(images[0].read_bytes())
+        ui_measure.write_record(project, before, 390, [], "/leads", measured=facts)
+    next_head(project)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=LEFT)
+    assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize(("route", "steps"), [("/other", None), ("/leads", ["click"])])
+def test_equal_bytes_from_another_route_or_state_cannot_clear_a_measured_item(
+    tmp_path: Path, project: Path, route: str, steps: list[str] | None
+) -> None:
+    images = pictures(project, LEFT, LEFT, base_route=route, base_steps=steps)
+    assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize("design", ["DESIGN.md", "UI-LIBRARY.md"])
+def test_restoring_the_base_design_file_keeps_the_item_old(
+    tmp_path: Path, project: Path, design: str
+) -> None:
+    images = pictures(project, LEFT, LEFT, design=design)
+    (project / design).write_text("# Design\n\nCards are plain.\n")
+    commit(project, "restore design")
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=LEFT)
+    assert read_item(tmp_path, project, images, NOT_CENTRED)["outcome"] == "clean"
+
+
+def test_a_closing_read_does_not_contradict_the_untouched_picture_rule() -> None:
+    ends = look_ends.Ends(
+        closing=frozenset({"image-1.png", "image-2.png"}),
+        untouched=frozenset({"image-2.png"}),
+    )
+    note = ends.note()
+    assert "an item of a measured kind still counts" not in note
+    assert "Report each item of a measured kind that these pictures show." in note
+    assert "item of a measured kind other than [colour] does not count" in note
+
+
+WEIGHT = "image-1.png: Price [weight] bolder than Label"
+LINE = "image-1.png: Price [line] higher than Label"
+
+
+def named_facts(kind: str, label: int, footer: int) -> dict[str, object]:
+    if kind == "weight":
+        return values(
+            texts=[
+                text_fact("Price", 14, weight=700),
+                text_fact("Label", 14, weight=label),
+                text_fact("Footer", 12, weight=footer),
+            ]
+        )
+    rows = [
+        {"at": "Price", "base": 20, "top": 10, "bottom": 30},
+        {"at": "Label", "base": label, "top": 30, "bottom": 50},
+        {"at": "Footer", "base": footer, "top": 60, "bottom": 80},
+    ]
+    return values(lines=rows)
+
+
+@pytest.mark.parametrize(
+    ("kind", "item", "base", "head", "outcome"),
+    [
+        ("weight", WEIGHT, (400, 400), (500, 400), "findings"),
+        ("weight", WEIGHT, (400, 400), (400, 500), "clean"),
+        ("line", LINE, (40, 40), (60, 40), "findings"),
+        ("line", LINE, (40, 40), (40, 60), "clean"),
+    ],
+    ids=["weight named", "weight unrelated", "line named", "line unrelated"],
+)
+def test_a_changed_element_counts_only_when_the_claim_names_it(
+    tmp_path: Path,
+    project: Path,
+    kind: str,
+    item: str,
+    base: tuple[int, int],
+    head: tuple[int, int],
+    outcome: str,
+) -> None:
+    images = pictures(project, named_facts(kind, *base), named_facts(kind, *head))
+    record = read_item(tmp_path, project, images, item)
+    assert record["outcome"] == outcome
+
+
+@pytest.mark.parametrize(
+    ("kind", "item", "rows"),
+    [
+        ("weight", WEIGHT, "texts"),
+        ("line", LINE, "lines"),
+    ],
+)
+def test_a_named_element_missing_from_the_head_still_counts(
+    tmp_path: Path, project: Path, kind: str, item: str, rows: str
+) -> None:
+    base = named_facts(kind, 400, 400)
+    facts = base[rows]
+    assert isinstance(facts, list)
+    images = pictures(project, base, {**base, rows: facts[:1]})
+    assert read_item(tmp_path, project, images, item)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize(
+    ("item", "base", "head"),
+    [
+        (
+            "image-1.png: Button [radius] corners are too rounded",
+            values(radii=[{"at": "Button", "px": 6}]),
+            values(radii=[{"at": "Button", "px": 8}]),
+        ),
+        (
+            "image-1.png: Button to Label [gap] too wide",
+            values(gaps=[{"at": "Button", "to": "Label", "px": 6}]),
+            values(gaps=[{"at": "Button", "to": "Label", "px": 8}]),
+        ),
+        (LINE, named_facts("line", 40, 80), named_facts("line", 50, 80)),
+    ],
+    ids=["radius", "gap", "line"],
+)
+def test_a_clean_read_is_not_reused_when_only_hidden_facts_change(
+    tmp_path: Path,
+    project: Path,
+    item: str,
+    base: dict[str, object],
+    head: dict[str, object],
+) -> None:
+    assert look_facts.measured_text(base) == look_facts.measured_text(head)
+    images = pictures(project, base, base)
+    assert read_item(tmp_path, project, images, item)["outcome"] == "clean"
+    next_head(project)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=head)
+    assert read_item(tmp_path, project, images, item)["outcome"] == "findings"
+
+
+def test_a_later_head_with_changed_facts_is_read_again(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT)
+    install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    next_head(project)
+    ui_measure.write_record(project, images[0], 390, [], "/leads", measured=RIGHT)
+    install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED))
+    assert run_look(project, "claude", images)["outcome"] == "findings"
+
+
+def test_a_later_unrelated_commit_keeps_the_item_old(
+    tmp_path: Path, project: Path
+) -> None:
+    images = pictures(project, LEFT, LEFT, later=True)
+    record = read_item(tmp_path, project, images, NOT_CENTRED)
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD]
+
+
+def test_two_widths_follow_their_own_base_capture(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images = make_images(project, 2)
+    for image, base, width in zip(images, (LEFT, RIGHT), (390, 768), strict=True):
+        before = image.with_name(f"before-{image.name}")
+        before.write_bytes(image.read_bytes())
+        ui_measure.write_record(project, before, width, [], "/leads", measured=base)
+    next_head(project)
+    for image, width in zip(images, (390, 768), strict=True):
+        ui_measure.write_record(project, image, width, [], "/leads", measured=LEFT)
+    both = f"{NOT_CENTRED}; {NOT_CENTRED.replace('image-1', 'image-2')}"
+    install_agent(tmp_path, "claude", 2, answer(2, both))
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "findings"
+    items = [str(entry["item"]) for entry in not_counted(record)]
+    assert len(items) == 1 and "image-1" in items[0]
+
+
+def test_an_earlier_fail_that_the_fresh_answer_repeats_is_listed_once(
+    tmp_path: Path, project: Path
+) -> None:
+    images = prior_size_fail(tmp_path, project)
+    install_agent(tmp_path, "claude", 1, answer(1, TOO_SMALL))
+    record = run_look(project, "claude", images, extra=["--all"])
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD]
+
+
+def test_a_refused_answer_keeps_the_frame_of_an_old_earlier_fail(
+    project: Path,
+) -> None:
+    import look_repair
+
+    ends = ends_for(project, SMALL, SMALL)
+    earlier = [
+        (
+            "Alignment",
+            "image-1.png: Hint [size] — code: text is 10.5 px, under the 11 px floor",
+        )
+    ]
+    answer_text = answer(2, "image-2.png: Header line [align] not centred")
+    refusal = "not done: `image-2.png: Header line [align]` names no key"
+    frames: dict[str, dict[str, object] | None] = {
+        "image-1.png": SMALL,
+        "image-2.png": LEFT,
+    }
+    names = ["image-1.png", "image-2.png"]
+    kept = look_repair.kept_frames(refusal, answer_text, names, frames, ends, earlier)
+    assert kept == ["image-1.png"]

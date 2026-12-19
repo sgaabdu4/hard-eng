@@ -139,3 +139,20 @@ def test_look_branch_loads_challenge_tree_only_when_equal_tree_asks_git(
         check=True,
     )
     assert json.loads(done.stdout) == [[older], False]
+
+
+def test_look_ends_does_not_load_look_on_import() -> None:
+    script = (
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import look_ends\n"
+        "print('look' in sys.modules)\n"
+    )
+    hooks = Path(__file__).resolve().parent.parent / ".hooks"
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(hooks)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == "False"

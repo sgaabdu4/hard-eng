@@ -71,6 +71,18 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     return bool(found), "image-1.png" in ends.closing
 
 
+def test_captures_at_equal_distances_from_a_merge_stay_tied(project: Path) -> None:
+    base = git(project, "rev-parse", "HEAD").strip()
+    tree = git(project, "rev-parse", "HEAD^{tree}").strip()
+    left = git(project, "commit-tree", tree, "-p", base, "-m", "left").strip()
+    right = git(project, "commit-tree", tree, "-p", base, "-m", "right").strip()
+    merge = git(
+        project, "commit-tree", tree, "-p", left, "-p", right, "-m", "merge"
+    ).strip()
+    captures: look_pictures.Captures = [{"commit": left}, {"commit": right}]
+    assert look_pictures.nearest_captures(project, merge, captures) == captures
+
+
 @pytest.fixture
 def ignored(project: Path) -> Path:
     (project / ".gitignore").write_text(".hard-eng/\n")
