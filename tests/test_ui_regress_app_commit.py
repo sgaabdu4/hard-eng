@@ -249,7 +249,7 @@ def test_positional_refusal_gives_the_update_step_first(
     found = proof(root)
     command = f"git switch --detach {first[:12]}"
     assert command in found
-    assert "fix the screen" not in found or found.index(command) < found.index(
+    assert "fix the screen" in found and found.index(command) < found.index(
         "fix the screen"
     )
 
@@ -273,13 +273,15 @@ def test_the_refusal_names_the_update_commit_and_prints_no_rebase_advice(
     assert "rebase" not in text and "<that commit>" not in text
 
 
+@pytest.mark.parametrize("old_base", [True, False])
 def test_an_old_base_record_gets_the_update_refusal_before_fix_the_screen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_base: bool
 ) -> None:
-    root, base, first, _ = branch(tmp_path, monkeypatch)
+    root, base, first, head = branch(tmp_path, monkeypatch, old_base=old_base)
     take(root, "after", OLD)
-    found = ui_regress.old_finder(root, root, lambda: base)(read(root, "after", 390))
-    assert found is not None and not found.startswith("fix the screen")
+    found = old_finder_of(root, base, head)[0]
+    assert found is not None and "fix the screen" in found
+    assert found.index("git switch --detach") < found.index("fix the screen")
     assert f"`git switch --detach {first[:12]}`" in found and "rebase" not in found
 
 
