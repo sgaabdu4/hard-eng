@@ -123,3 +123,16 @@ pub fn job_flags(own_report: &str) -> Vec<String> {
     }
     flags
 }
+
+pub fn split_listing(output: &str) -> (String, String) {
+    let mut files = Vec::new();
+    let mut rest = Vec::new();
+    for line in output.lines() {
+        if line.starts_with('/') && !line.contains("error TS") {
+            files.push(line);
+        } else {
+            rest.push(line);
+        }
+    }
+    (files.join("\n"), rest.join("\n") + "\n")
+}

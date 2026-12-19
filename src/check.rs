@@ -501,6 +501,13 @@ fn settings_of(context: &Context<'_>, file: &str) -> Result<Result<String, Said>
     })
 }
 
+struct Compiled {
+    file: String,
+    code: Option<i32>,
+    text: String,
+    verdict: Outcome,
+}
+
 struct Projects {
     found: Vec<(String, String)>,
     refused: bool,
@@ -652,7 +659,7 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
     let mut reports: Vec<String> = vec![version.clone()];
     let mut refusals: Vec<Location> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
-    let mut configs = Vec::new();
+    let mut compiled: Vec<Compiled> = Vec::new();
 
     if packages.is_empty() {
         refusals.push(refusal(
@@ -690,23 +697,41 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
-            args.push(OsString::from("--listFilesOnly"));
-            let listing = exec(context, &args)?;
-            if listing.code != Some(0) {
-                let heard = said(&listing);
-                refusals.push(refusal(
-                    file.clone(),
-                    with_said("the compiler cannot list the compiled files", &heard),
-                ));
-                outputs.push(heard.full);
-                cannot_list = true;
+            args.extend(
+                ["--listFiles", "--pretty", "false", "--extendedDiagnostics"]
+                    .into_iter()
+                    .map(OsString::from),
+            );
+            let run = exec(context, &args)?;
+            let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
+            let (files, rest) = tsc::split_listing(&output);
+            let alone = context.dir.join(format!("js-types.{}.txt", unique()));
+            fs::write(&alone, &rest).map_err(io)?;
+            let verdict = report::read(&Format::Tsc, run.code, &alone);
+            let mut files = files;
+            if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
+                let mut args = project_args(context, file, shown);
+                args.push(OsString::from("--listFilesOnly"));
+                let listing = exec(context, &args)?;
+                if listing.code != Some(0) {
+                    let heard = said(&listing);
+                    refusals.push(refusal(
+                        file.clone(),
+                        with_said("the compiler cannot list the compiled files", &heard),
+                    ));
+                    outputs.push(heard.full);
+                    cannot_list = true;
+                }
+                files = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
             }
-            listed.push_str(git::strict_text(
-                &listing.stdout,
-                "the compiler's file list",
-            )?);
+            listed.push_str(&files);
             listed.push('\n');
-            configs.push((file.clone(), shown.clone()));
+            compiled.push(Compiled {
+                file: file.clone(),
+                code: run.code,
+                text: rest,
+                verdict,
+            });
         }
         if cannot_list {
             continue;
@@ -747,27 +772,18 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
 
     let mut combined = Vec::new();
     let mut code = Some(0);
-    for (file, shown) in &configs {
-        let mut args = project_args(context, file, shown);
-        args.extend(
-            ["--pretty", "false", "--extendedDiagnostics"]
-                .into_iter()
-                .map(OsString::from),
-        );
-        let run = exec(context, &args)?;
-        let alone = context.dir.join(format!("js-types.{}.txt", unique()));
-        fs::write(&alone, &run.stdout).map_err(io)?;
-        if let Outcome::Invalid(why) = report::read(&Format::Tsc, run.code, &alone) {
-            fs::write(&evidence, &run.stdout).map_err(io)?;
+    for run in &compiled {
+        if let Outcome::Invalid(why) = &run.verdict {
+            fs::write(&evidence, &run.text).map_err(io)?;
             return Ok(Job {
                 name: NAME,
-                outcome: Outcome::Invalid(format!("{file}: {why}")),
+                outcome: Outcome::Invalid(format!("{}: {why}", run.file)),
                 skipped: false,
                 inputs: identity(&context.root, NAME, &reports, &identity_files),
                 evidence,
             });
         }
-        combined.extend_from_slice(&run.stdout);
+        combined.extend_from_slice(run.text.as_bytes());
         if code == Some(0) {
             code = run.code;
         }

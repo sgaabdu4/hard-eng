@@ -1,4 +1,4 @@
-use hard_eng::tsc::{is_source, judge, left_out, lists_files, major, references};
+use hard_eng::tsc::{is_source, judge, left_out, lists_files, major, references, split_listing};
 use std::path::Path;
 
 fn options(body: &str) -> String {
@@ -137,5 +137,16 @@ fn a_key_that_writes_a_file_although_no_emit_is_asked_is_named() {
     assert!(
         problems[0].starts_with("generateTrace is set"),
         "{problems:?}"
+    );
+}
+
+#[test]
+fn a_file_list_is_split_from_the_diagnostics_and_the_statistics() {
+    let output = "src/a.ts(1,14): error TS2322: Type 'string' is not assignable.\n  detail line\n/lib/lib.d.ts\n/p/src/a.ts\nFiles: 2\nTotal time: 0.1s\n/abs/outside.ts(1,1): error TS1005: x\n";
+    let (files, rest) = split_listing(output);
+    assert_eq!(files, "/lib/lib.d.ts\n/p/src/a.ts");
+    assert_eq!(
+        rest,
+        "src/a.ts(1,14): error TS2322: Type 'string' is not assignable.\n  detail line\nFiles: 2\nTotal time: 0.1s\n/abs/outside.ts(1,1): error TS1005: x\n"
     );
 }
