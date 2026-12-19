@@ -145,28 +145,50 @@ def test_a_branch_file_that_only_the_base_changed_since_the_review_is_checked(
 
 
 LINES = {
-    "starts": "- **must fix** The plan lacks a test.",
-    "mentions": "Two must fix findings above.",
-    "continuation": "  so the reader also needs a must fix guard",
-    "none": "",
+    "starts": ("- **must fix** The plan lacks a test.", True),
+    "marker-before-place": ("must fix src/a.py:9 is never read", True),
+    "continuation-marker": ("  must fix: the reader also needs a guard", True),
+    "heading": ("## Must fix", False),
+    "none-heading": ("**Must fix:** none", False),
+    "mentions": ("Two must fix findings above.", False),
+    "sentence-blocker": ("The plan lacks a test, so this is a must fix.", False),
+    "continuation": ("  so the reader also needs a must fix guard", False),
+    "none": ("", False),
 }
+CONTINUED = {"continuation", "continuation-marker"}
 POINT_CASES = [
     (outcome, line, placed)
     for outcome, line, placed in itertools.product(
         ("clean", "findings"), LINES, (True, False)
     )
-    if placed or line != "continuation"
+    if placed or line not in CONTINUED
 ]
+WORTH = "src/a.py:3 `worth fixing` a fallback\n"
+
+
+def with_line(point: str, line: str, verdict: str) -> str:
+    text = LINES[line][0]
+    return point + (f"{text}\n" if text else "") + verdict
 
 
 def saved(outcome: str, line: str, placed: bool) -> str:
     point = (
-        f"{challenge.NOT_BLOCKING}\nsrc/a.py:3 `worth fixing` a fallback\n"
+        f"{challenge.NOT_BLOCKING}\n{WORTH}"
         if outcome == "clean"
         else "src/a.py:3 `must fix` the list is read while it is empty\n"
     )
-    body = (point if placed else "") + (f"{LINES[line]}\n" if LINES[line] else "")
-    return f"{body}VERDICT: {outcome}\n"
+    return with_line(point if placed else "", line, f"VERDICT: {outcome}\n")
+
+
+def findings_uses(branch: Path, line: str, placed: bool, text: str) -> tuple[str, bool]:
+    """The outcome a raw findings review with a placed `worth fixing` point gets, and whether the settle rule keeps a placeless point."""
+    raw = with_line(WORTH if placed else "", line, "VERDICT: findings\n")
+    output = branch / ".git/review.txt"
+    output.write_text(text)
+    record = {"output": str(output), "outcome": "findings"}
+    head = git(branch, "rev-parse", "HEAD")
+    settle = challenge.unanswered_findings(branch, record, head)
+    return challenge_bundle.blocking(raw)[1], challenge.UNPLACED_MUST_FIX in settle
 
 
 @pytest.mark.parametrize(
@@ -186,9 +208,33 @@ def test_only_a_findings_line_that_starts_with_must_fix_and_names_no_place_opens
     changed(branch / "src/a.py", "hunk")
     commit(branch, "the fix")
     text = saved(outcome, line, placed)
-    unplaced = outcome == "findings" and line == "starts"
+    unplaced = outcome == "findings" and LINES[line][1]
     no_place = outcome == "findings" and not placed
     assert challenge.unplaced_must_fix(text) == unplaced
     assert round_kind(branch, last, text) == (
         "open" if unplaced or no_place else "delta"
+    )
+
+
+FINDINGS_CASES = [
+    (line, placed) for outcome, line, placed in POINT_CASES if outcome == "findings"
+]
+
+
+@pytest.mark.parametrize(
+    ("line", "placed"),
+    FINDINGS_CASES,
+    ids=[
+        f"{line}-{'placed' if placed else 'no-placed'}"
+        for line, placed in FINDINGS_CASES
+    ],
+)
+def test_the_outcome_and_the_settle_rule_read_a_placeless_point_as_the_round_kind_does(
+    branch: Path, line: str, placed: bool
+) -> None:
+    text = saved("findings", line, placed)
+    unplaced = LINES[line][1]
+    assert findings_uses(branch, line, placed, text) == (
+        "findings" if unplaced or not placed else "clean",
+        unplaced,
     )
