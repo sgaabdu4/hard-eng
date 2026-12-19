@@ -203,8 +203,9 @@ class Pictures:
                 if level == 2:
                     # Hiding a capture cannot promote an older read over a newer fallback.
                     digest = str(item.get("sha256") or "")
-                    if fallback is None or digest not in self._hidden_digests:
-                        return index
+                    if fallback is not None and digest in self._hidden_digests:
+                        return fallback
+                    return index
                 elif level and fallback is None:
                     fallback = index
         return fallback
