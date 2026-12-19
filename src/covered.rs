@@ -26,6 +26,23 @@ pub fn in_folder(folder: &str, file: &str) -> String {
     }
 }
 
+pub fn project_path(folder: &str, file: &str) -> Option<String> {
+    if file.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in folder.split('/').chain(file.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 struct Changed {
     file: String,
     lines: Vec<u32>,
@@ -92,7 +109,10 @@ fn listed_lines(
                 Ok(relative) => git::path_text(relative)
                     .map_err(|error| error.to_string())?
                     .to_owned(),
-                Err(_) => in_folder(folder, record.file.trim_start_matches("./")),
+                Err(_) => match project_path(folder, &record.file) {
+                    Some(name) => name,
+                    None => continue,
+                },
             };
             if record.lines.is_empty() {
                 continue;

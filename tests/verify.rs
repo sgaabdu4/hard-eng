@@ -965,3 +965,41 @@ fn a_tool_that_the_first_start_replaces_is_refused_at_the_second_start()
     assert!(!marker.exists(), "the replaced tool ran");
     Ok(())
 }
+
+#[test]
+fn a_line_that_only_the_start_of_another_package_reaches_counts_as_reached()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-cross-start-line")?;
+    own_settings_package(&repo)?;
+    repo.append(
+        "packages/shared/src/text.ts",
+        "\nexport function crossed(): number {\n  return 5;\n}\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/src/cross.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { crossed } from \"../../shared/src/text\";\n\ntest(\"another package calls it\", () => {\n  expect(crossed()).toBe(5);\n});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_report_path_is_resolved_against_its_start_folder_and_a_path_outside_the_project_is_dropped() {
+    assert_eq!(
+        covered::project_path("packages/b", "../a/lib.ts"),
+        Some("packages/a/lib.ts".to_owned())
+    );
+    assert_eq!(
+        covered::project_path("", "./src/x.ts"),
+        Some("src/x.ts".to_owned())
+    );
+    assert_eq!(covered::project_path("b", "../../outside.ts"), None);
+    assert_eq!(covered::project_path("b", "/etc/outside.ts"), None);
+}
