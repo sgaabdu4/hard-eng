@@ -360,11 +360,11 @@ def nonempty_stores(
         ),
         f"{problem}. {recovery}",
     )
+    if isinstance(result, list):
+        return result
     if isinstance(result, dict) and "error" in result:
         raise ValueError(f"{problem}: IndexedDB {_place(result['error'])}. {recovery}")
-    if not isinstance(result, list):
-        raise ValueError(f"{problem}. {recovery}")
-    return result
+    raise ValueError(f"{problem}. {recovery}")
 
 
 def check_restored(

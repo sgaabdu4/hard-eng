@@ -798,6 +798,7 @@ def refuse_dead_local_server(url: str) -> None:
     """After a failed capture, name the cause with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
     from ipaddress import ip_address
     from socket import create_connection
+
     parts = urlsplit(url)
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https"):
