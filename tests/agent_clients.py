@@ -48,10 +48,15 @@ class Ready(NamedTuple):
 
 
 class Client(NamedTuple):
-    model: str
+    default_model: str | Callable[[], str]
     preflight: Callable[[], Ready]
     run: Callable[[Path, Path, argparse.Namespace, str, Access], Agent]
     isolation: str
+
+    @property
+    def model(self) -> str:
+        default = self.default_model
+        return default() if callable(default) else default
 
 
 @contextmanager
@@ -438,7 +443,7 @@ def claude_preflight() -> Ready:
 
 CLIENTS = {
     "codex": Client(
-        role_config("codex", "reasoning")["model"],
+        lambda: role_config("codex", "reasoning")["model"],
         codex_preflight,
         codex_run,
         "codex exec; workspace-write sandbox plus writable .git; fresh CODEX_HOME sharing only the login; fixture trusted; project hooks run without review; an approved case adds --approve-for-me",

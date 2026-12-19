@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from challenge import common_dir, delayed_reviewers
-from models import role_config, trusted_base_ref
+from models import local_override_path, role_config, trusted_base_ref
 
 
 def other_client(name: str) -> str:
@@ -20,7 +20,12 @@ def other_client(name: str) -> str:
 def quota_blocker(root: Path, client: str) -> str | None:
     """Why the client cannot run now: the live usage-limit record that `challenge` keeps for the same program and the profile it records."""
     trusted = trusted_base_ref(root)
-    profiles = {client: role_config(client, "reasoning", root, trusted_ref=trusted)}
+    try:
+        profiles = {client: role_config(client, "reasoning", root, trusted_ref=trusted)}
+    except (ValueError, TypeError):
+        if client == "claude" and local_override_path().exists():
+            return None
+        raise
     if delayed_reviewers(common_dir(root), (client,), profiles).get(client) == "quota":
         return f"challenge saw {client} at its usage limit in the last 10 minutes; run the case on the other client"
     return None

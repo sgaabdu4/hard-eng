@@ -330,7 +330,8 @@ def test_claude_timeout_keeps_redacted_evidence(
     options = Namespace(model="m", effort="high", timeout=1)
     agent = agent_clients.claude_run(tmp_path, tmp_path, options, "prompt", "grader")
     assert not agent.completed and "exceeded" in agent.problems[0]
-    assert (tmp_path / "events.jsonl").read_text() == '{"message":"partial [redacted]"}\n'
+    events = (tmp_path / "events.jsonl").read_text()
+    assert events == '{"message":"partial [redacted]"}\n'
     assert (tmp_path / "stderr.log").read_text() == "diagnostic [redacted]\n"
 
 
@@ -503,7 +504,9 @@ def test_claude_without_judging_ignores_broken_model_overlay(
     monkeypatch.setattr(agent_checks, "SOURCE", root)
     client = agent_checks.CLIENTS["claude"]._replace(preflight=lambda: Ready("1", None))
     monkeypatch.setitem(agent_checks.CLIENTS, "claude", client)
-    monkeypatch.setattr(sys, "argv", ["agent_checks.py", "--client", "claude", "--case", "review-only"])
+    monkeypatch.setattr(
+        sys, "argv", ["agent_checks.py", "--client", "claude", "--case", "review-only"]
+    )
 
     def execute(*_: object) -> Outcome:
         return Outcome("pass", [])
