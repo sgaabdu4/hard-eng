@@ -823,6 +823,44 @@ def test_a_partial_read_keeps_the_old_item_of_the_held_width(
         assert "- not counted: Alignment: image-2.png: card is cramped" in output
 
 
+def test_fixing_a_skipped_first_width_keeps_the_old_item_of_the_second(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    branch_off(project)
+    images = make_images(project, 2)
+    narrow, wide = images
+    before = wide.with_name("before-wide.png")
+    before.write_bytes(wide.read_bytes())
+    ui_measure.write_record(project, before, 768, [], "/leads", measured=LEFT)
+    next_head(project)
+    ui_measure.write_record(
+        project, narrow, 390, [{"rule": "text-size", "at": "Hint"}], "/leads"
+    )
+    ui_measure.write_record(project, wide, 768, [], "/leads", measured=LEFT)
+    install_agent(tmp_path, "claude", 1, answer(1, NOT_CENTRED))
+    first = run_look(project, "claude", images)
+    assert first["outcome"] == "findings"
+    skipped, reviewed = listed(first, "images")
+    assert skipped["skipped"] == "measure findings"
+    assert reviewed["name"] == "image-1.png"
+    capsys.readouterr()
+
+    (project / "README.md").write_text("more notes\n")
+    commit(project, "notes")
+    narrow.write_bytes(PNG + b"fixed")
+    ui_measure.write_record(project, narrow, 390, [], "/leads")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    result = run_look(project, "claude", images)
+    output = capsys.readouterr().out
+    assert result["outcome"] == "clean"
+    assert "sent 1 of 2 pictures to the reviewer; held back 1" in output
+    assert listed(result, "images")[1]["carried_from"] == first["head"]
+    item = NOT_CENTRED.replace("image-1", "image-2")
+    assert f"- not counted: Alignment: {item} ({OLD})" in output
+    expected = [{"rule": "Alignment", "item": item, "reason": OLD}]
+    assert not_counted(first) == not_counted(result) == expected
+
+
 def test_an_earlier_fail_that_the_fresh_answer_repeats_is_listed_once(
     tmp_path: Path, project: Path
 ) -> None:
