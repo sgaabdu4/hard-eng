@@ -1,6 +1,6 @@
 # Tool pins: move six tools, hold one Appwrite MCP server release, and give the hold list its owner
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -31,12 +31,12 @@ Decision: the Semgrep hold test passes only its own hold to the two checks that 
 
 ## Acceptance + steps
 
-- [ ] Logic: no pinned tool trails its newest stable release without a hold → N/A — the result depends on the live release lists, so no test can hold it; `python3 .hooks/hard-eng.py tool-pins` prints `No pinned tool trails its newest stable release without a hold (31 checked)` and exits 0.
-- [ ] Logic: the parallel install test reads the agent-browser version from the pin table → `tests/test_parallel_installs.py::test_parallel_installs_under_the_install_lock_never_overlap_and_only_the_first_writes` fails with the typed number after the pin moves and passes with the table value.
-- [ ] Logic: a `node` program in a system folder does not change the node stand-in tests → `tests/test_tool_setup.py::test_node_runs_on_bun_except_for_cloudflare_tools` and `tests/test_tool_setup.py::test_react_doctor_runs_on_node_when_node_is_installed` pass on a machine with `/usr/bin/node`; both failed there on `develop`.
-- [ ] Logic: a hold in the list can end after 26 Dec → `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug` passes with a second hold that ends on 31 Dec; before the repair it failed with `A hold ends within 14 days of today`.
-- [ ] Logic: the pin check holds `mcp-server-appwrite` at 3.2.1 when 3.2.3 is old enough → N/A — live release lists; `stale_pins` with the clock one day ahead prints `mcp-server-appwrite: held at 3.2.1 until 2026-12-31` and lists no row for it.
-- [ ] Logic: the tests that read the pin table pass with the six new pins → N/A — the proof is ten whole test files, named in Verification, that pass in one run.
+- [x] Logic: no pinned tool trails its newest stable release without a hold → N/A — the result depends on the live release lists, so no test can hold it; `python3 .hooks/hard-eng.py tool-pins` prints `No pinned tool trails its newest stable release without a hold (31 checked)` and exits 0.
+- [x] Logic: the parallel install test reads the agent-browser version from the pin table → `tests/test_parallel_installs.py::test_parallel_installs_under_the_install_lock_never_overlap_and_only_the_first_writes` fails with the typed number after the pin moves and passes with the table value.
+- [x] Logic: a `node` program in a system folder does not change the node stand-in tests → `tests/test_tool_setup.py::test_node_runs_on_bun_except_for_cloudflare_tools` and `tests/test_tool_setup.py::test_react_doctor_runs_on_node_when_node_is_installed` pass on a machine with `/usr/bin/node`; both failed there on `develop`.
+- [x] Logic: a hold in the list can end after 26 Dec → `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug` passes with a second hold that ends on 31 Dec; before the repair it failed with `A hold ends within 14 days of today`.
+- [x] Logic: the pin check holds `mcp-server-appwrite` at 3.2.1 when 3.2.3 is old enough → N/A — live release lists; `stale_pins` with the clock one day ahead prints `mcp-server-appwrite: held at 3.2.1 until 2026-12-31` and lists no row for it.
+- [x] Logic: the tests that read the pin table pass with the six new pins → N/A — the proof is ten whole test files, named in Verification, that pass in one run.
 
 ## Baseline + execution
 
@@ -56,11 +56,12 @@ N/A — no screen; the change is tool versions, one hold and tests.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — filled at Complete.
+Result: Passed
+Evidence: Linux, Python 3.14. `tool-pins` on the branch exits 0 (31 checked, Semgrep held); `stale_pins` with the clock one day ahead holds `mcp-server-appwrite` at 3.2.1 and lists no row for it. Resolve with no install (`uv pip compile --no-build --python-platform`): 3.2.1 resolves on all five platforms; 3.2.3 fails on Windows x86-64 and on both musl Linux machines, and resolves on glibc Linux and macOS. Red first: after the pin move, `tests/test_parallel_installs.py::test_parallel_installs_under_the_install_lock_never_overlap_and_only_the_first_writes` failed with the typed version; on `develop`, the two node stand-in cases failed on a machine with `/usr/bin/node`; with the second hold in the list, the Semgrep hold test failed with `A hold ends within 14 days of today`. After the repairs, one run of `tests/test_parallel_installs.py`, `tests/test_browser_engine.py`, `tests/test_tool_pins.py`, `tests/test_tool_setup.py`, `tests/test_ci_setup.py`, `tests/test_mise_cache.py`, `tests/test_local_stack_setup.py`, `tests/test_dependency_bump.py`, `tests/test_dependency_versions.py` and `tests/test_freshness_holds.py` gave 370 passed; `tests/test_tool_pins.py` gave 49 passed at the last code commit. `check --shard rest` passed its 22 gates with osv-scanner 2.8.0, skylos 5.12.2 and uv 0.13.17 in use. `hook_work.py` against develop 59a8c22fa5 at the last code commit: guard, guard-sibling, session, stop and pre-push each read counts head <= base: yes on the first take. Independent review, round 1 at aed945fc1e: clean. Not checked here: the whole test suite and macOS; the CI of the pull request runs both.
 E2E: N/A — no user journey; the real tool runs of the full check cover the change.
 Real service: N/A — no outside service called but the public release lists that the pin check reads.
 AI calls: N/A — no AI call.
+Retro: (1) A test held a pinned version as a typed number → `tests/test_parallel_installs.py::test_parallel_installs_under_the_install_lock_never_overlap_and_only_the_first_writes` reads the table. (2) Two tests read the system path → `tests/test_tool_setup.py::test_node_runs_on_bun_except_for_cloudflare_tools` searches only its own folder. (3) One dated test judged every hold → `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug` judges its own hold. (4) A release with fewer platform files than the pin passes this repository's CI → None — a rule in the pin check that reads the file list is a new check and needs its own plan; the hold covers this release. (5) The scheduled job that moves pins with no person did not run for six days → None — the job is a setting of the owner's agent program, outside this repository; it is repaired there on the same day.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
