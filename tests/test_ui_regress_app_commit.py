@@ -33,7 +33,7 @@ from test_base_capture_counts import (
     take,
     update,
 )
-from test_browser import page, serve_pages, session
+from test_browser import page, session
 from test_capture_freshness import WIDTHS, ui_repo
 from test_local_ui_proof import DESIGN, clear_ci, web_change_repo
 from test_ui_quality import REAL_UX, UNCHANGED_UX, write_look
@@ -73,10 +73,11 @@ def branch(
     files: dict[str, str] = FILES,
     *,
     old_base: bool = True,
+    ux: str = REAL_UX,
 ) -> tuple[Path, str, str, str]:
     """A web change whose first commit is the Hard Eng update, with the base's own old-tool captures: no view facts and no `engine` field."""
     clear_ci(monkeypatch)
-    root = web_change_repo(tmp_path, ux=REAL_UX, design=DESIGN)
+    root = web_change_repo(tmp_path, ux=ux, design=DESIGN)
     work, base = head_of(root), git(root, "rev-parse", "origin/main").strip()
     branch_name = git(root, "branch", "--show-current")
     git(root, "reset", "-q", "--hard", base)
@@ -347,61 +348,79 @@ def test_without_a_tool_change_the_refusal_is_the_text_of_today(
     assert "update commit" not in found
 
 
-def test_the_printed_steps_take_a_capture_that_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+BROWSER = "python3 .hooks/hard-eng.py browser capture"
+
+
+def browser_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str = REAL_UX
+) -> tuple[Path, str, str, str]:
     hooks = Path(capture_fresh.__file__).parent
     files = {TAKING: (hooks / "browser.py").read_text() + "\n"}
-    root, base, first, head = branch(tmp_path, monkeypatch, files)
-    take(root, "after", OLD, every(WHOLE))
-    look_at(root, head)
-    branch_name = git(root, "branch", "--show-current")
-    assert branch_name
+    result = branch(tmp_path, monkeypatch, files, old_base=ux == REAL_UX, ux=ux)
+    root = result[0]
     (root / ".git/info/exclude").write_text(
         ".hard-eng/\n.hooks/hard-eng.py\n.hooks/__pycache__/\n"
     )
     shutil.copyfile(hooks / "hard-eng.py", root / ".hooks/hard-eng.py")
+    (tmp_path / "pages/account").mkdir()
+    page(
+        tmp_path,
+        "account/index.html",
+        "<main><h1>Account</h1><p>Account details.</p></main>",
+    )
+    return result
+
+
+def run_printed(root: Path, command: str, site: str) -> None:
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(capture_fresh.__file__).parent),
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+    }
+    args = shlex.split(
+        command.replace("<url>", site).replace("<fresh-name>", session())
+    )
+    done = subprocess.run(
+        args, cwd=root, env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def follow_capture_steps(root: Path, site: str, first: str, name: str) -> None:
+    branch_name = git(root, "branch", "--show-current")
+    assert branch_name
     commands = [
         item
         for item in re.findall(r"`([^`]+)`", proof(root))
-        if item.startswith(
-            (
-                "git switch",
-                "python3 .hooks/hard-eng.py browser capture <url>",
-                "python3 .hooks/hard-eng.py browser capture '<url>",
-            )
-        )
+        if item.startswith(("git switch", f"{BROWSER} <url>", f"{BROWSER} '<url>"))
     ]
     assert len(commands) == 3 and commands[0] == f"git switch --detach {first[:12]}"
-    name = session()
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(hooks),
-        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
-    }
-    server = serve_pages(tmp_path, monkeypatch)
-    url = next(server)
-    try:
-        (tmp_path / "pages/account").mkdir()
-        page(
-            tmp_path,
-            "account/index.html",
-            "<main><h1>Account</h1><p>Account details.</p></main>",
-        )
-        for command in commands:
-            args = shlex.split(
-                command.replace("<url>", url).replace("<fresh-name>", name)
-            )
-            done = subprocess.run(
-                args, cwd=root, env=env, capture_output=True, text=True, check=False
-            )
-            assert done.returncode == 0, done.stdout + done.stderr
-    finally:
-        server.close()
-    assert (
-        head_of(root) == head and git(root, "branch", "--show-current") == branch_name
+    assert f"--name {name}" in commands[1]
+    for command in commands:
+        run_printed(root, command, site)
+    assert git(root, "branch", "--show-current") == branch_name
+
+
+def test_the_printed_steps_take_a_capture_that_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    root, base, first, head = browser_branch(tmp_path, monkeypatch)
+    take(root, "after", OLD, every(WHOLE))
+    look_at(root, head)
+    follow_capture_steps(root, site, first, "after-base")
+    assert head_of(root) == head and counts(root, read(root, "after-base"), base, head)
+
+
+def test_the_missing_before_steps_finish_the_unchanged_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    root, _, first, head = browser_branch(tmp_path, monkeypatch, UNCHANGED_UX)
+    run_printed(
+        root, f"{BROWSER} <url>/account/ --session <fresh-name> --name after", site
     )
-    assert counts(root, read(root, "after-base"), base, head)
+    follow_capture_steps(root, site, first, "before")
+    assert head_of(root) == head
+    assert proof(root) == ""
 
 
 def test_a_frame_rule_finding_is_old_through_the_capture_at_the_update_commit(
