@@ -1,5 +1,6 @@
 """Only a `must fix` point blocks: a round whose open points are all `worth fixing` is clean and prints them as follow-ups (#1533)."""
 
+import json
 from pathlib import Path
 
 import challenge
@@ -10,6 +11,10 @@ from test_challenge_closing_scope import save_checked_review
 from test_challenge_delta_round import counted, edit, reviewed, run
 from test_join_review_workflow import find_join_error
 
+FOLLOW_UP = (
+    "Not blocking: record each `worth fixing` point below as a follow-up after the merge.\n"
+    "src/a.py:3 `worth fixing` a fallback that the outcome does not need"
+)
 WORTH = "src/a.py:3 `worth fixing` a fallback that the outcome does not need\nVERDICT: findings"
 BOTH = (
     "src/a.py:3 `must fix` the list is read while it is empty\n"
@@ -41,8 +46,8 @@ def test_a_round_with_only_worth_fixing_points_is_clean_and_prints_them(
     outcome, open_places, text = counted(branch)
     assert outcome == "clean"
     assert open_places == []
-    assert f"{challenge_bundle.NOT_BLOCKING}\n{WORTH.splitlines()[0]}" in text
-    assert f"{challenge_bundle.NOT_BLOCKING}\n{WORTH.splitlines()[0]}" in shown
+    assert FOLLOW_UP in shown
+    assert text == f"{FOLLOW_UP}\nVERDICT: clean\n"
     assert text.endswith("VERDICT: clean\n")
     big = (False, "a big change")
     assert challenge.shipping_note(branch, head, verdict=big) == (
@@ -84,16 +89,23 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
     tmp_path: Path,
 ) -> None:
     root, app = find_join_error(tmp_path)
+    git(root, "switch", "-q", "develop")
+    (root / "new_develop.py").write_text("newly_carried = True\n")
+    develop = commit(root, "advance develop")
+    git(root, "update-ref", "refs/remotes/origin/develop", develop)
+    git(root, "switch", "-q", "join/main")
+    git(root, "merge", "-q", "--no-ff", "--no-commit", develop)
     app.write_text(app.read_text().replace("needs_fix = True", "fixed = True"))
-    head = commit(root, "fix the finding")
+    head = commit(root, "refresh the join and fix the finding")
+    assert "This is a closing round" in challenge.prompt_for(root, develop, head)
     _, scope = challenge.covered_point(root, None, head)
-    save_checked_review(
-        root,
-        (head, scope),
-        "app.py:1 `worth fixing` the new name reads oddly\nVERDICT: findings",
+    worth = "app.py:1 `worth fixing` the new name reads oddly"
+    save_checked_review(root, (head, scope), f"{worth}\nVERDICT: findings")
+    record = json.loads(challenge.store(root, head).with_suffix(".json").read_text())
+    assert (record["outcome"], record["closing"]) == ("clean", "yes")
+    assert Path(record["output"]).read_text() == (
+        f"{challenge_bundle.NOT_BLOCKING}\n{worth}\nVERDICT: clean\n"
     )
-    record = challenge.store(root, head).with_suffix(".json").read_text()
-    assert '"outcome": "clean"' in record
 
 
 def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
