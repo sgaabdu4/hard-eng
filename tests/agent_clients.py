@@ -19,6 +19,7 @@ from agent_actions import (
     codex_subagent_actions,
 )
 from challenge import without_host_markers
+from models import role_config
 from process_group import run_in_group
 from turn_text import REVIEWER
 
@@ -393,7 +394,7 @@ def claude_preflight() -> Ready:
 
 CLIENTS = {
     "codex": Client(
-        "gpt-6-astra",
+        role_config("codex", "reasoning")["model"],
         codex_preflight,
         codex_run,
         "codex exec; workspace-write sandbox plus writable .git; fresh CODEX_HOME sharing only the login; fixture trusted; project hooks run without review; an approved case adds --approve-for-me",
