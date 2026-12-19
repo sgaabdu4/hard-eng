@@ -186,10 +186,14 @@ def test_state_redirect_without_requests_names_signin(
 ) -> None:
     state = signed_out_state(tmp_path, site)
     page(
-        tmp_path, "private.html",
+        tmp_path,
+        "private.html",
         '<p>Private</p><script>location.replace("/login")</script>',
     )
-    assert capture(browser, tmp_path, f"{site}/private.html", "out", "--state", str(state)) == 1
+    assert (
+        capture(browser, tmp_path, f"{site}/private.html", "out", "--state", str(state))
+        == 1
+    )
     error = capsys.readouterr().err
     assert f"the page went to the admin sign-in page {site}/login" in error
     assert "browser signin admin" in error
