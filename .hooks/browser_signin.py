@@ -26,6 +26,8 @@ from browser_indexed_db import (
     TRANSPORT_BYTES,
     IndexedDB,
     _place,
+    _reply,
+    restore_indexed_db,
     safe_step,
 )
 from gate_config import parse_config
@@ -119,6 +121,36 @@ for (const { name, version } of await indexedDB.databases()) {
 }
 return JSON.stringify({ origin: location.origin, databases });
 })()""".replace("REQUEST_JS", REQUEST_JS).replace("SIZE_LIMIT", str(TRANSPORT_BYTES))
+CHECK_JS = """(async (origin, wanted) => {
+REQUEST_JS
+if (location.origin !== origin) return JSON.stringify(false);
+const present = new Set((await indexedDB.databases()).map(({ name }) => name));
+const kept = [];
+for (const [name, stores] of wanted) {
+  if (!present.has(name) || !stores.length) continue;
+  const opening = indexedDB.open(name);
+  opening.onupgradeneeded = () => opening.transaction.abort();
+  let db;
+  try {
+    db = await request(opening);
+    const found = stores.filter((store) => db.objectStoreNames.contains(store));
+    if (!found.length) continue;
+    const transaction = db.transaction(found);
+    const counts = await Promise.all(found.map(async (store) => {
+      try { return await request(transaction.objectStore(store).count()); }
+      catch { return null; }
+    }));
+    const failed = counts.indexOf(null);
+    if (failed !== -1) return JSON.stringify({ error: [name, found[failed]] });
+    found.forEach((store, i) => { if (counts[i]) kept.push([name, store]); });
+  } catch {
+    return JSON.stringify({ error: [name] });
+  } finally {
+    db?.close();
+  }
+}
+return JSON.stringify(kept);
+})(ORIGIN, WANTED)""".replace("REQUEST_JS", REQUEST_JS)
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
   .some((input) => input.checkVisibility())"""
 GAP = (
@@ -172,7 +204,6 @@ def check_saved(
     login_url: str,
     copy: IndexedDB | None,
 ) -> bool:
-    from browser_indexed_db import nonempty_stores, restore_indexed_db
     from ui_load_frames import settled_after_moves
 
     problem = f"the browser could not reopen the page to check the saved sign-in. {GAP}"
@@ -200,18 +231,29 @@ def check_saved(
             "the saved state can hold cookies, localStorage, sessionStorage and supported IndexedDB; "
             f"this app keeps its sign-in in a place that could not be saved. {GAP}"
         )
-    if copy:
-        wanted = [
-            [db["name"], store["name"]]
-            for db in copy.databases
-            for store in db["stores"]
-        ]
-        copy.kept.extend(
-            nonempty_stores(
-                step, copy.origin, wanted, "the browser could not check IndexedDB", GAP
-            )
-        )
     return not at_login
+
+
+def filter_stores(step: Callable[..., str], copy: IndexedDB) -> bool:
+    wanted = [
+        [db["name"], [store["name"] for store in db["stores"]]]
+        for db in copy["databases"]
+    ]
+    script = CHECK_JS.replace("ORIGIN", json.dumps(copy["origin"])).replace(
+        "WANTED", json.dumps(wanted)
+    )
+    problem = "the browser could not check IndexedDB"
+    result = _reply(step, script, problem)
+    if isinstance(result, dict) and "error" in result:
+        raise ValueError(f"{problem}: {_place(result['error'])}")
+    if not isinstance(result, list):
+        raise ValueError(problem)
+    present = {tuple(pair) for pair in result}
+    for db in copy["databases"]:
+        for store in db["stores"]:
+            if (db["name"], store["name"]) not in present:
+                store["rows"].clear()
+    return bool(present)
 
 
 class CopyRefused(ValueError):
@@ -248,7 +290,7 @@ def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
         copy.get("databases"), list
     ):
         raise CopyRefused(parse_error)
-    return IndexedDB(copy["origin"], copy["databases"])
+    return IndexedDB(origin=copy["origin"], databases=copy["databases"])
 
 
 def save_page_state(
@@ -267,9 +309,9 @@ def save_page_state(
     except CopyRefused as error:
         return None, str(error)
     parts = urlsplit(landing)
-    if copy.origin != f"{parts.scheme}://{parts.netloc}":
+    if copy["origin"] != f"{parts.scheme}://{parts.netloc}":
         raise ValueError("the page moved before the browser could save its IndexedDB")
-    return (copy if copy.databases else None), ""
+    return (copy if copy["databases"] else None), ""
 
 
 def verify_page_state(
@@ -282,11 +324,9 @@ def verify_page_state(
 ) -> None:
     try:
         verified = check_saved(step, state, landing, login_url, copy)
-        if copy and not copy.kept:
-            skipped = (
-                "IndexedDB: the app emptied every saved IndexedDB store when it loaded, so no copy is kept. "
-                "If this app keeps its sign-in in IndexedDB, its captures will be signed out"
-            )
+        if copy and not filter_stores(step, copy):
+            skipped = "IndexedDB because no IndexedDB store held rows after a test load"
+            copy = None
             safe_step(
                 step, "the browser could not close the verification session", "close"
             )
@@ -295,9 +335,9 @@ def verify_page_state(
         if skipped:
             raise ValueError(f"{skipped}. {GAP}") from None
         raise
-    if copy and copy.kept:
+    if copy:
         saved = json.loads(state.read_text())
-        saved[COPY_KEY] = {**copy.payload(), "kept": copy.kept}
+        saved[COPY_KEY] = copy
         state.write_text(json.dumps(saved) + "\n")
     if skipped:
         if not verified:
