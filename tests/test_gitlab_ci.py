@@ -883,3 +883,36 @@ def test_a_project_file_that_sets_a_variable_the_shipped_scope_trusts_is_refused
         for text in files
     ]
     assert found == [True, True, True]
+
+
+def test_every_gitlab_variable_the_shipped_scope_reads_is_refused() -> None:
+    import ast
+    import inspect
+    import re
+
+    import ship_record
+
+    text = inspect.getsource(ship_record) + inspect.getsource(forge.is_ci_host)
+    read = sorted(
+        {
+            node.value
+            for node in ast.walk(ast.parse(text))
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and re.fullmatch(r"(?:CI|GITLAB)_[A-Z0-9_]+", node.value)
+        }
+    )
+    allowed = [
+        name
+        for name in read
+        if not any(
+            f"overrides {name}" in hit
+            for hit in workflow_blocking.workflow_hits(
+                ".gitlab-ci.yml",
+                f"variables:\n  {name}: x\nhard-eng:\n  script:\n"
+                '    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            )
+        )
+    ]
+    assert len(read) >= 8, read
+    assert allowed == []

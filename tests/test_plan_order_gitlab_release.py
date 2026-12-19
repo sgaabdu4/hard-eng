@@ -53,6 +53,7 @@ def gitlab_request(
 ) -> None:
     """A merge request pipeline of `project` into `target`."""
     gitlab_run(monkeypatch, project, host)
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "merge_request_event")
     monkeypatch.delenv("CI_COMMIT_BRANCH", raising=False)
     monkeypatch.setenv("CI_COMMIT_BEFORE_SHA", ZERO)
     for name, value in zip(REQUEST, ("7", target, project), strict=True):
@@ -64,6 +65,7 @@ def gitlab_push(
 ) -> None:
     """A branch pipeline of a push to `branch` whose tip was `before`."""
     gitlab_run(monkeypatch, project)
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "push")
     for name in REQUEST:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CI_COMMIT_BRANCH", branch)
@@ -76,9 +78,10 @@ def test_a_gitlab_release_request_does_not_judge_again_what_the_shipping_base_ho
     main, made = two_requests(repository)
     git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
     found = [late(repository, main, monkeypatch)]
+    found.append([text == "" for text in verdicts(repository, made[1], monkeypatch)])
     gitlab_request(monkeypatch)
     found.append([text == "" for text in verdicts(repository, main, monkeypatch)])
-    assert found == [[True, True], [True, True]]
+    assert found == [[True, True], [True, True], [True, True]]
 
 
 def test_the_gitlab_push_on_the_default_branch_after_the_release_merge_passes(
@@ -131,18 +134,38 @@ def test_a_gitlab_fork_another_project_or_another_host_judges_the_whole_range(
     found.append(late(repository, main, monkeypatch))
     gitlab_request(monkeypatch, host="gitlab.com")
     found.append(late(repository, main, monkeypatch))
+    gitlab_request(monkeypatch)
+    monkeypatch.delenv("CI_MERGE_REQUEST_PROJECT_PATH")
+    found.append(late(repository, main, monkeypatch))
     gitlab_push(monkeypatch, "main", main, "other/example")
     found.append(late(repository, main, monkeypatch))
-    assert found == [[True, True]] * 4
+    assert found == [[True, True]] * 5
 
 
-def test_a_first_gitlab_push_judges_the_whole_range(
+def test_a_parent_pipeline_for_a_fork_request_judges_the_requests_own_commits(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main, made = two_requests(repository)
-    git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
-    gitlab_push(monkeypatch, "main", ZERO)
+    git(repository, "update-ref", "refs/remotes/origin/develop", made[0])
+    gitlab_request(monkeypatch)
+    monkeypatch.setenv("CI_MERGE_REQUEST_SOURCE_PROJECT_PATH", "fork/example")
     assert late(repository, main, monkeypatch) == [True, True]
+
+
+def test_a_first_gitlab_push_gets_no_shipped_scope(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gitlab_ci import gitlab_push_base
+    from ship_record import shipped_scope
+
+    main, made = two_requests(repository)
+    git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
+    gitlab_push(monkeypatch, "main", main)
+    found = [shipped_scope(repository) is not None]
+    gitlab_push(monkeypatch, "main", ZERO)
+    parent = git(repository, "rev-parse", "HEAD^")
+    found += [shipped_scope(repository), gitlab_push_base(repository, ZERO) == parent]
+    assert found == [True, None, True]
 
 
 def test_a_gitlab_branch_does_not_pick_the_policy_it_is_judged_by(
