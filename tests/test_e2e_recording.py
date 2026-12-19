@@ -259,7 +259,8 @@ def test_the_generated_gitlab_job_keeps_no_browser_output_and_names_the_token_co
     (hit,) = local_stack.recording_findings(list(texts), texts)
     assert "the GitLab job that Hard Eng writes" in hit
     assert "$GITHUB_TOKEN" in hit
-    assert "reaches every job" in hit
+    assert "setup asks the owner to store as a GitLab variable" in hit
+    assert "reaches every job" not in hit
 
 
 def test_the_printed_step_of_each_finding_works(tmp_path: Path) -> None:
@@ -324,7 +325,7 @@ def test_no_ci_file_changed_means_no_recording_work(
 
     monkeypatch.setattr(whole_project, "whole_scan", local)
     root = _github(tmp_path, BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results"))
-    whole_project.whole_kinds(root, {"src/app.ts", "package.json", "README.md"})
+    whole_project.whole_kinds(root, {"src/app.ts", "README.md", "e2e/cart.spec.ts"})
     assert calls == []
     whole_project.whole_kinds(root, {".github/workflows/hard-eng.yml"})
     assert len(calls) == 1
@@ -515,3 +516,43 @@ def test_the_rule_for_a_server_only_failure_names_each_step() -> None:
         "Add no retry setting, and never rerun without that issue",
     ):
         assert step in text, step
+
+
+@pytest.mark.parametrize(
+    ("changed", "reads"),
+    [
+        ({"src/app.ts"}, False),
+        ({"scripts/local-stack.sh"}, True),
+        ({"web/package.json"}, True),
+        ({".gitlab-ci.yml"}, True),
+    ],
+)
+def test_a_change_to_a_file_that_a_recording_finding_names_reads_the_recording(
+    changed: set[str], reads: bool
+) -> None:
+    import whole_project
+
+    assert whole_project._recording_needed(changed, False) is reads
+
+
+def test_the_companion_env_compare_sees_the_recording_findings(tmp_path: Path) -> None:
+    root = _github(tmp_path, BARE_WORKFLOW)
+    _git(root, "add", "-A")
+    _git(
+        root,
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=T",
+        "commit",
+        "-qm",
+        "base",
+    )
+    compared = env_config.companion_env_findings(
+        root, "HEAD", set(), has_recorded=True, blocking=lambda hit: False
+    )
+    assert compared is not None
+    live, base_hits, _, _ = compared
+    (recording,) = [hit for hit in live if "keeps no recording" in hit]
+    assert recording in base_hits
+

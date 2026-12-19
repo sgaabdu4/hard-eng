@@ -71,9 +71,10 @@ SECRET_FIX = (
     "the steps that read it to a job that uploads nothing, then keep the recording of this job"
 )
 TOKEN_CONFLICT = (
-    "a GitHub token stored as a GitLab variable reaches every job, so this job may not keep "
-    "browser output (CI secret upload rule) and keeps no recording; the owner of the job decides "
-    "how a failed run keeps its recording with no stored token in the job (#1536)"
+    "`GITHUB_TOKEN` is the GitHub token that setup asks the owner to store as a GitLab variable, "
+    "and the CI secret upload rule refuses browser output in a job that reads it, so this job "
+    "keeps no recording; the owner of the job decides how a failed run keeps one with no stored "
+    "token in the job (#1536)"
 )
 
 
