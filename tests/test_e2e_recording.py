@@ -328,6 +328,29 @@ def test_the_printed_step_of_each_finding_works(tmp_path: Path) -> None:
     assert secret_upload_hits(name, added) == []
 
 
+def test_the_printed_github_step_works_as_written() -> None:
+    import re
+
+    import local_stack
+    import workflow_blocking
+    import yaml
+    from shards import UPLOAD
+
+    name = ".github/workflows/e2e.yml"
+    own = BARE_WORKFLOW.replace("name: Hard Eng", "name: E2E")
+    (hit,) = local_stack.recording_findings([name], {name: own})
+    printed = re.search(r"`(- \{.*?\}\})`", hit)
+    assert printed, hit
+    (step,) = yaml.safe_load(printed.group(1))
+    assert step["uses"] == UPLOAD.split(" #")[0]
+    data = yaml.safe_load(own)
+    data["jobs"]["local-stack"]["steps"].insert(1, step)
+    fixed = yaml.safe_dump(data, sort_keys=False)
+    assert local_stack.recording_findings([name], {name: fixed}) == []
+    assert secret_upload_hits(name, fixed) == []
+    assert workflow_blocking.workflow_hits(name, fixed) == []
+
+
 def test_no_ci_file_changed_means_no_recording_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
