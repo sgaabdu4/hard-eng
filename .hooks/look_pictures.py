@@ -238,35 +238,36 @@ def design_deltas(
     every: bool = False,
 ) -> tuple[dict[str, "Delta"], dict[str, str]]:
     """The design lines added or changed since the newest read on this branch of each picture whose own inputs equal that read (see `_same_inputs`), by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change; every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. With `every` (`look --all`) each picture gets a full read."""
-    from functools import cache, partial
-
     from look_records import unambiguous_keys
 
     wanted = unambiguous_keys(digests, keys)
     single = {digest for digest in digests if digests.count(digest) == 1}
-    single -= _held_now(root, head, wanted)
-    reads: dict[str, Read] = {} if every else _newest_reads(root, head, point, single)
+    reads: dict[str, Read] = (
+        {}
+        if every
+        else _newest_reads(root, head, point, single - _held_now(root, head, wanted))
+    )
     if not reads:
         return {}, wanted
     known = Pictures.read(root)
-    rekeyed = cache(keyed)
-    since = cache(partial(_delta_since, root))
-    deltas: dict[str, Delta] = {}
+    since: dict[tuple[str, str], list[tuple[int, str, dict[str, object]]]] = {}
     for index, (image, digest) in enumerate(zip(images, digests, strict=True)):
         record, item = reads.get(digest, ({}, {}))
         old = str(record.get("design_doc") or "")
-        if (
-            not item
-            or old == design
-            or not _same_inputs(known, image.name, digest, item)
-            or rekeyed(old)[index] != item.get("inputs")
-        ):
-            continue
-        delta = since(str(record["head"]), old)
-        if delta is not None and delta.lines:
-            deltas[digest] = delta
-        elif delta is not None:
-            wanted[digest] = str(item["inputs"])
+        if item and old != design and _same_inputs(known, image.name, digest, item):
+            since.setdefault((str(record["head"]), old), []).append(
+                (index, digest, item)
+            )
+    deltas: dict[str, Delta] = {}
+    for (owner, old), rows in since.items():
+        at_old, delta = keyed(old), _delta_since(root, owner, old)
+        for index, digest, item in rows:
+            if delta is None or at_old[index] != item.get("inputs"):
+                continue
+            if delta.lines:
+                deltas[digest] = delta
+            else:
+                wanted[digest] = str(item["inputs"])
     if deltas:
         print(DELTA_NOTICE.format(count=len(deltas)))
     return deltas, wanted
