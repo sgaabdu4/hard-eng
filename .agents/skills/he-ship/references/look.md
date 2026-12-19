@@ -1,14 +1,15 @@
 # Old measured items
 
-A picture is untouched when its bytes match a clean capture from the branch point or earlier. The base capture must show the same route and state.
+An old measured item does not count. `look` lists it under `not counted`. Leave it: it needs no fix, no dispute and no debt record.
 
-A `[colour]` item always counts. An item of any other measured kind on an untouched picture does not count when all of these conditions hold.
+An item is old when all of these hold:
 
-- Both captures must have the same measured facts for the item's key.
-- For a `[weight]` or `[line]` claim, both captures must also have the same measured facts for every element the claim names.
-- `DESIGN.md` must be unchanged from the branch point.
-- `UI-LIBRARY.md` must be unchanged from the branch point.
+- Its kind is measured, other than `[colour]`.
+- Its image is untouched (checks.md defines this).
+- The capture of its bytes that counts at the head (the head capture) and a clean capture of the same bytes at or before the branch point (the base capture) show the same route and state at the same viewport size. The nearest such base capture decides. When several are equally near, all must agree on the required facts.
+- The head and base captures hold the same facts for the item's element and, for a `[weight]` or `[line]` item, for each element its note names. A fact missing on either side makes the item count.
+- `DESIGN.md` and `UI-LIBRARY.md` have the same content as at the branch point.
 
-When several qualifying base captures are equally near the branch point, all must agree on the required facts.
+This also holds for a measured item whose verdict code wrote (`— code:`), and for a measured Fail of an earlier read. Browser findings follow the rule in checks.md.
 
-The item counts again if the picture, any required fact, or either design file changes. It also counts if either capture lacks a required fact. Items stamped by code and earlier measured Fails follow the same rule.
+Every other measured item counts in every read. You may change the page or either design file. Then fix each item that counts again.
