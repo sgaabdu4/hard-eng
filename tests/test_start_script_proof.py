@@ -245,7 +245,7 @@ def test_the_recovery_names_the_noted_steps(
 
     text = position_replay_recovery({**record, "viewport_height": 1000}, POSITIONED)
     assert (f"The noted steps {named} block" in text) is bool(named)
-    assert ("browser signin" in text) is bool(named)
+    assert ("hard-eng.py browser signin <role> --session <new-name>" in text) is bool(named)
     assert ("capture both revisions again" in text) is again
     assert ("900 px" in text) is replay
 
