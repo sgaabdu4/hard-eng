@@ -16,7 +16,7 @@ Sources: [Issue 1532](https://github.com/sgaabdu4/hard-eng/issues/1532), read in
 - Judge model: In scope — The Codex default uses the reasoning role
 - Fallback choices: Later — user, builder brief of 19 Dec 2026
 The [settings reference](https://code.claude.com/docs/en/settings-reference#apikeyhelper) defines the helper. The [CLI reference](https://code.claude.com/docs/en/cli-reference) gives command line settings precedence over file values for one session.
-Reviewer: N/A — one small issue supplies both reported failures. The CLI references only specify flag behavior.
+Reviewer: N/A — one small issue names the failures and the model mismatch. The CLI references only specify flag behavior.
 Deliverables: None
 
 ## Repository context
@@ -32,20 +32,20 @@ Handoff: Approval
 Authority: Autonomous — the builder brief and rulings J1 to J3 and L1 to L9 of 19 Dec 2026 authorize local edits, commits and checks. The latest round uses only fake clients. Review and delivery stay with the coordinator.
 Decision: Keep project and local sources. Carry only the helper and its endpoint alongside the existing plugin exclusions and sandbox. Keep the fixed isolation description in results.
 Decision: The [Claude settings reference](https://code.claude.com/docs/en/settings-reference#env) establishes that local CLI settings replace a matching shell export. The test checks the private settings file. Only the documentation establishes which value wins. Carry `ANTHROPIC_BASE_URL` even without a helper. A malformed environment or endpoint blocks sign-in.
-Decision: Resolve the Codex default at use through `role_config`. A broken local overlay must not prevent loading tests or running Claude alone.
+Decision: Resolve the Codex default at use through `role_config`. A broken local overlay must not prevent loading tests or running Claude alone. If a local overlay prevents matching a Claude quota record, that record is skipped.
 
 ## Acceptance + steps
 
-- [ ] Regression: The isolated run carries the helper and its endpoint together, preserves an endpoint alone and excludes all other user environment settings → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Regression: Preflight sees the run's sign-in and handles missing or malformed settings in an empty directory → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Regression: A judge login or quota error blocks with its text and a wrong grade still fails calibration → `tests/test_judge_cache.py::test_judge_blocker_survives_calibration` (fails before the fix in `tests/agent_checks.py`).
-- [ ] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
-- [ ] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
+- [x] Regression: The isolated run carries the helper and its endpoint together, preserves an endpoint alone and excludes all other user environment settings → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in` (fails before the fix in `tests/agent_clients.py`).
+- [x] Regression: Preflight sees the run's sign-in and handles missing or malformed settings in an empty directory → `tests/test_agent_results.py::test_claude_preflight_checks_isolated_sign_in` (fails before the fix in `tests/agent_clients.py`).
+- [x] Regression: A judge login or quota error blocks with its text and a wrong grade still fails calibration → `tests/test_judge_cache.py::test_judge_blocker_survives_calibration` (fails before the fix in `tests/agent_checks.py`).
+- [x] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
+- [x] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
 
-- [ ] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in`.
-- [ ] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
-- [ ] Logic: Timeouts preserve redacted partial output → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
-- [ ] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
+- [x] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in`.
+- [x] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
+- [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
+- [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
 
 ## Baseline + execution
 
@@ -64,11 +64,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. Review checks pending.
+Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review round made no live model call.
 E2E: N/A — no application journey. Run the command-line case by hand.
 Real service: Required — Claude: the manual `readme-look-carry` run with `--judge` completed the agent turn. The Codex judge could not sign in.
 AI calls: N/A — no new model call. The existing case uses the same rubric and cache.
-Retro: The first run lost the helper's endpoint → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in`. Echoed diagnostics → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`.
+Retro: The first run lost the helper's endpoint → `tests/test_agent_results.py::test_claude_isolates_user_settings_except_sign_in`. Echoed diagnostics → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence`. The first replay failed to import a new worker pool on the old tree. Resolving it at run time let all four regression tests run and fail by assertion.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
