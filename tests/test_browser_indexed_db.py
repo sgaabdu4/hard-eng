@@ -10,6 +10,116 @@ from test_browser import plain_step, session
 role = app.role
 
 
+@pytest.mark.parametrize(
+    ("case", "cause"),
+    [
+        ("1-open", ""),
+        ("2-reused", "in use"),
+        ("2---relaunch", "relaunch"),
+        ("2---profile", "profile"),
+        ("2---cdp", "cdp"),
+        ("2---auto-connect", "auto-connect"),
+        ("3-plain", "restore"),
+        ("4-large", "limit"),
+        ("4-load", "load"),
+        ("4-start", "start script"),
+        ("4-result", "restore"),
+        ("5-plain", "invalid"),
+        ("5-capture", "invalid"),
+        ("6-host", "app.front.test"),
+        ("7-cookie", ""),
+        ("8-encrypted", "JSON"),
+    ],
+)
+def test_optional_copy_keeps_the_native_step(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    cause: str,
+) -> None:
+    import browser_signin
+    from browser_indexed_db import IndexedDB, check_restored, prepare_plain_state
+    from ui_load_frames import set_viewport
+
+    state = tmp_path / "admin.json"
+    origin = "https://app.front.test"
+    url = origin + "/account"
+    source = "https://api.backend.test"
+    copy = IndexedDB(
+        origin=source if case == "6-host" else origin,
+        databases=[{"name": "cache", "stores": []}],
+    )
+    calls: list[tuple[str, ...]] = []
+    errors: list[str] = []
+
+    def record() -> None:
+        if message := capsys.readouterr().err:
+            errors.append(message)
+            calls.append(("note",))
+
+    def step(*args: str, text: str | None = None) -> str:
+        record()
+        calls.append(args)
+        if args[:3] == ("--json", "state", "load"):
+            if case == "4-load":
+                raise ValueError(app.TOKEN)
+            return json.dumps({"success": True, "data": {}})
+        if args[0] == "eval":
+            result = {"3-plain": False, "4-start": "already-open", "4-result": False}
+            return json.dumps(json.dumps(result.get(case, True)))
+        return ""
+
+    def run(with_copy: bool) -> None:
+        calls.clear()
+        errors.clear()
+        data: dict[str, object] = {"cookies": [{"domain": "api.backend.test"}]}
+        if with_copy and case != "7-cookie":
+            data[app.COPY] = {} if case.startswith("5-") else copy
+        state.write_text(json.dumps(data))
+        if case == "8-encrypted":
+            state.write_bytes(b"\xffencrypted")
+            monkeypatch.setattr(browser_signin, "check_saved", lambda *a, **kw: True)
+            browser_signin.verify_page_state(
+                step, state, url, origin + "/login", copy if with_copy else None, ""
+            )
+            assert state.read_bytes() == b"\xffencrypted"
+        elif case.startswith(("6-", "7-")):
+            check_restored(str(state), url)
+            step("screenshot", "page.png")
+        elif case.startswith("4-") or case == "5-capture":
+            if case == "4-large":
+                monkeypatch.setattr("browser_indexed_db.TRANSPORT_BYTES", 1)
+            assert not set_viewport(step, 390, str(state))
+        else:
+            option = case.removeprefix("2-")
+            flags = [option] if option.startswith("--") else []
+            if option in ("--profile", "--cdp"):
+                flags.append("fixture")
+            args = ["--session", "fresh", *flags, "--state", str(state), "open", url]
+            command = prepare_plain_state(step, tmp_path, args, case == "2-reused")
+            step(*command)
+        record()
+
+    run(False)
+    assert not errors
+    native = calls.copy()
+    run(True)
+    assert app.TOKEN not in "".join(errors)
+    if case == "1-open":
+        assert ("eval", "--stdin") in calls
+        assert calls[-1] == ("--session", "fresh", "open", url)
+        assert not errors
+    elif not cause:
+        assert not errors and calls == native
+    else:
+        assert len(errors) == 1 and "IndexedDB" in errors[0] and cause in errors[0]
+        note = calls.index(("note",))
+        assert calls[note + 1 :] == native
+        if case.startswith(("3-", "4-")):
+            assert calls[note - 1] == ("close",)
+
+
 @pytest.mark.parametrize("old_list", [True, False])
 def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
     from browser_indexed_db import saved_indexed_db
