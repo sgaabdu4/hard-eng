@@ -456,6 +456,46 @@ fn project_code_named_by_a_tool_setting_is_never_run_and_the_faults_are_still_re
 }
 
 #[test]
+fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_compiled()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-same-slug")?;
+    repo.edit("package.json", |text| {
+        text.replace("\"packages/*\"", "\"packages/*\", \"packages/zz/b\"")
+    })?;
+    for (dir, name, body) in [
+        (
+            "packages/zz/b",
+            "zz-b",
+            "export const wrong: number = \"text\";\n",
+        ),
+        ("packages/zz__b", "zz-b-flat", "export const fine = 1;\n"),
+    ] {
+        let depth = dir.matches('/').count() + 1;
+        fs::create_dir_all(repo.root.join(dir).join("src"))?;
+        fs::write(
+            repo.root.join(dir).join("package.json"),
+            format!("{{\"name\":\"@fixture/{name}\",\"version\":\"1.0.0\",\"private\":true}}\n"),
+        )?;
+        fs::write(
+            repo.root.join(dir).join("tsconfig.json"),
+            format!(
+                "{{\"extends\":\"{}tsconfig.base.json\",\"include\":[\"src\"]}}\n",
+                "../".repeat(depth)
+            ),
+        )?;
+        fs::write(repo.root.join(dir).join("src/index.ts"), body)?;
+    }
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    assert!(
+        errors.contains("packages/zz/b/src/index.ts:1 TS2322"),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_program_tool_that_is_not_installed_is_refused_with_the_repair_command()
 -> Result<(), Box<dyn Error>> {
     for tool in ["oxfmt", "oxlint", "typescript"] {

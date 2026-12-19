@@ -370,16 +370,13 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn slug(package: &str) -> String {
-    package.replace('/', "__")
-}
-
 fn write_tsconfig(context: &Context<'_>, package: &str) -> Result<PathBuf, CheckError> {
-    let folder = context.root.join(GENERATED_DIR);
+    let folder = context.root.join(GENERATED_DIR).join(package);
     fs::create_dir_all(&folder).map_err(io)?;
-    let path = folder.join(format!("{}.tsconfig.json", slug(package)));
+    let path = folder.join("tsconfig.json");
+    let depth = GENERATED_DIR.matches('/').count() + 1 + package.matches('/').count() + 1;
     let body = serde_json::json!({
-        "extends": format!("../../../{package}/tsconfig.json"),
+        "extends": format!("{}{package}/tsconfig.json", "../".repeat(depth)),
         "compilerOptions": { "noEmit": true }
     });
     fs::write(&path, body.to_string()).map_err(io)?;
