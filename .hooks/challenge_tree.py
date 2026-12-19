@@ -235,7 +235,7 @@ def start_moved(root: Path, last: str, cover: str | None) -> bool:
 def new_lines(
     root: Path, last: str, revision: str, cover: str | None, moved: bool | None = None
 ) -> list[str] | None:
-    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file of the hunted change has a name that no finding line can cite; a file that only the base changed is never checked."""
+    """The places that a delta round hunts in: each line that the diff from the last reviewed head adds or changes, or that sits beside lines it deletes; after a rebase or a merge of the base, only the lines of the branch's own change that the diff from the reviewed head changed or that were no branch line there, so no line that only the base changed. None, for an open round, when Git cannot give a diff or a file that the branch changed and that changed since the reviewed head has a name that no finding line can cite; no other file is checked."""
     since = _changed_lines(root, last, revision)
     if moved is None:
         moved = start_moved(root, last, cover)
@@ -253,7 +253,7 @@ def new_lines(
     old = record.get("covers")
     before = _changed_lines(root, old, last) if isinstance(old, str) else None
     after = _changed_lines(root, cover or "", revision)
-    if before is None or after is None or _uncitable(after):
+    if before is None or after is None or _uncitable(after.keys() & since.keys()):
         return None
     places: list[str] = []
     for name, change in after.items():
@@ -268,9 +268,9 @@ def new_lines(
     return places
 
 
-def _uncitable(changes: dict[str, Change]) -> bool:
+def _uncitable(names: Iterable[str]) -> bool:
     """Whether a changed file has a name that no finding line can cite."""
-    return not all(re.fullmatch(PLACE_PATH, name) for name in changes)
+    return not all(re.fullmatch(PLACE_PATH, name) for name in names)
 
 
 def _places(change: Change) -> list[int]:

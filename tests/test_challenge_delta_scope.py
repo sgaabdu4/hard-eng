@@ -439,3 +439,16 @@ def test_a_reviewed_file_with_an_uncitable_name_keeps_the_delta_round_after_a_re
     assert "This is a delta round" in prompt
     assert "No branch line is new since that review" in prompt
     assert counted(branch)[0] == "clean"
+
+
+def test_a_rebased_branch_that_changes_a_file_with_an_uncitable_name_gets_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "assets").mkdir()
+    (branch / "assets/my logo.png").write_bytes(b"\0\1 logo")
+    first_review_of_a(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, ".hooks/challenge_host.py", "host = 1\n")
+    git(branch, "rebase", "-q", "main")
+    hunkless(branch, "assets/my logo.png", "binary")
+    prompt = run(branch, tmp_path, "a new logo", "VERDICT: clean")
+    assert "This is a delta round" not in prompt
