@@ -284,6 +284,20 @@ def claude_user_settings() -> dict[str, object]:
     return raw if isinstance(raw, dict) else {}
 
 
+def usable_endpoint(endpoint: str) -> bool:
+    try:
+        parsed = urlsplit(endpoint)
+        return (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and not parsed.netloc.endswith(":")
+            and parsed.port != 0
+            and not any(c.isspace() for c in endpoint)
+        )
+    except ValueError:
+        return False
+
+
 def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     plugins = settings.get("enabledPlugins")
     helper = settings.get("apiKeyHelper")
@@ -295,7 +309,7 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
         raise TypeError("claude is not signed in: invalid env")
     if "ANTHROPIC_BASE_URL" in env:
         endpoint = env["ANTHROPIC_BASE_URL"]
-        if not isinstance(endpoint, str):
+        if not isinstance(endpoint, str) or not usable_endpoint(endpoint):
             raise TypeError("claude is not signed in: invalid ANTHROPIC_BASE_URL")
         login["env"] = {"ANTHROPIC_BASE_URL": endpoint}
     return json.dumps(

@@ -42,7 +42,7 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 - [x] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
 - [x] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
 
-- [ ] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in`.
+- [x] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in` and `tests/test_agent_results.py::test_claude_address_forms`.
 - [ ] Logic: Status and run reject unusable addresses before carrying a helper and preserve parsed event fields while hiding the active address → `tests/test_agent_results.py::test_claude_address_forms`.
 - [ ] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
