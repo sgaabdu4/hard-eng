@@ -157,18 +157,20 @@ def test_signin_learns_which_stores_survive_an_outbox_flush(
     if cookie:
         assert COPY not in saved
         error = capsys.readouterr().err
-        assert "emptied every" in error and "captures will be signed out" in error
+        assert "no IndexedDB store held rows after a test load" in error
     else:
-        assert saved[COPY]["kept"] == [["account", "people"]]
-        assert any(
-            store["name"] == "outbox" and store["rows"]
+        assert "kept" not in saved[COPY]
+        stores = {
+            store["name"]: store["rows"]
             for store in saved[COPY]["databases"][0]["stores"]
-        )
+        }
+        assert stores["people"] and stores["outbox"] == []
     capture(browser, tmp_path, f"{site}/app.html", "flush", "--state", str(role))
     check_images(kept(tmp_path, "flush"))
 
 
-def test_copy_without_kept_list_needs_a_new_signin(tmp_path: Path) -> None:
+@pytest.mark.parametrize("old_list", [True, False])
+def test_copy_needs_no_kept_list(tmp_path: Path, old_list: bool) -> None:
     from browser_indexed_db import saved_indexed_db
 
     state = tmp_path / "admin.json"
@@ -182,8 +184,11 @@ def test_copy_without_kept_list_needs_a_new_signin(tmp_path: Path) -> None:
             }
         )
     )
-    with pytest.raises(ValueError, match="browser signin admin"):
-        saved_indexed_db(state)
+    if old_list:
+        data = json.loads(state.read_text())
+        data[COPY]["kept"] = [["account", "unused"]]
+        state.write_text(json.dumps(data))
+    assert saved_indexed_db(state) is not None
 
 
 def test_local_storage_signin_uses_only_state(
