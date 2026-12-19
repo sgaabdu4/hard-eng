@@ -44,7 +44,7 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 
 - [x] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in` and `tests/test_agent_results.py::test_claude_address_forms`.
 - [x] Logic: Status and run reject unusable addresses before carrying a helper and preserve parsed event fields while hiding the active address → `tests/test_agent_results.py::test_claude_address_forms`.
-- [ ] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
+- [x] Logic: SIGTERM during status or print and a status timeout end the call and remove its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings` and `tests/test_agent_results.py::test_claude_status_timeout_removes_private_settings`.
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
 - [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
 - [x] Logic: The standalone runner uses the caller's reasoning model for both Codex roles and leaves other caller files outside fixture config → `tests/test_agent_results.py::test_standalone_codex_model_overlay`.
