@@ -59,9 +59,9 @@ def test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits(
 def test_a_plain_run_after_a_review_with_findings_reviews_the_whole_branch(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch, FINDING)
+    reviewed = first_review(branch, tmp_path, monkeypatch, FINDING)
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
 
 
 def test_a_plain_run_with_no_review_reviews_the_whole_branch(
@@ -100,21 +100,23 @@ def test_a_rebase_that_changes_a_blob_of_the_branch_change_reviews_the_whole_bra
 ) -> None:
     (branch / "app.py").write_text("value = 1\nextra = 2\n")
     commit(branch, "app")
-    first_review(branch, tmp_path, monkeypatch, CLEAN)
+    reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     on_main(branch, "app.py", "header = 0\nvalue = 1\n")
     git(branch, "rebase", "-q", "main")
     prompt = run_after(branch, tmp_path, "later")
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
+    assert "+header = 0" in prompt
 
 
 def test_a_rebase_with_no_new_commit_onto_a_base_with_a_project_file_runs_a_full_review(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch, CLEAN)
+    reviewed = first_review(branch, tmp_path, monkeypatch, CLEAN)
     on_main(branch, "base.py", "base = 1\n")
     git(branch, "rebase", "-q", "main")
     log = fake_cli(tmp_path / "bin", "codex", CLEAN)
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
     prompt = str(json.loads(log.read_text())["argv"][-1])
-    assert diff_line(point(branch), head(branch)) in prompt
+    assert f"since the last review: `git diff {reviewed} {head(branch)}`" in prompt
+    assert "+base = 1" in prompt

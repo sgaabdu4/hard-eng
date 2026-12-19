@@ -1,9 +1,11 @@
 """A round after a review with findings checks its points again and hunts openly only in the lines changed since that review (#1533)."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import challenge
+import challenge_carry
 import pytest
 from conftest import commit, fake_cli, git
 from test_challenge import record_of
@@ -29,6 +31,11 @@ def reviewed(branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> s
 def run(branch: Path, tmp_path: Path, message: str, output: str) -> str:
     """Commit the work tree and review it with a stand-in reviewer that prints `output`; the prompt it got."""
     commit(branch, message)
+    return review_now(branch, tmp_path, output)
+
+
+def review_now(branch: Path, tmp_path: Path, output: str) -> str:
+    """Review HEAD with a stand-in reviewer that prints `output`; the prompt it got."""
     log = fake_cli(tmp_path / "bin", "codex", output)
     log.unlink(missing_ok=True)
     assert challenge.challenge(branch, None, None) == 0
@@ -162,20 +169,20 @@ def test_a_finding_beside_deleted_lines_counts(
     assert open_places == ["src/a.py:4"]
 
 
-def test_a_round_after_a_rebase_is_open(
+def test_a_round_after_findings_and_a_rebase_is_a_delta_round(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reviewed(branch, tmp_path, monkeypatch)
-    git(branch, "checkout", "-q", "main")
-    (branch / "NOTES.md").write_text("notes\n")
-    commit(branch, "main moves")
-    git(branch, "checkout", "-q", "feature")
+    last = reviewed(branch, tmp_path, monkeypatch)
+    on_main(branch, "NOTES.md", "notes\n")
     git(branch, "rebase", "-q", "main")
     edit(branch, "src/a.py", 3, "line_3 = 33\n")
     prompt = run(branch, tmp_path, "fix", "VERDICT: clean")
-    assert DELTA not in prompt
-    assert "This is a closing round" not in prompt
+    assert DELTA in prompt
+    assert f"`git diff {last} {git(branch, 'rev-parse', 'HEAD')}`" in prompt
     assert "src/a.py:3 `must fix` the list is read while it is empty" in prompt
+    assert "+line_3 = 33" in prompt
+    assert "+notes" in prompt
+    assert WHOLE not in prompt
 
 
 def test_an_open_round_after_a_delta_round_focuses_from_the_last_open_round(
@@ -249,3 +256,120 @@ def test_a_delta_round_names_only_the_diff_since_the_last_review(
     head = git(branch, "rev-parse", "HEAD")
     assert f"the change since the last review: `git diff {last} {head}`" in prompt
     assert f"`git diff {point} " not in prompt
+
+
+SHARED = "".join(f"shared_{number} = {number}\n" for number in range(1, 11))
+
+
+def on_main(branch: Path, name: str, text: str) -> None:
+    git(branch, "checkout", "-q", "main")
+    path = branch / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    commit(branch, f"main changes {name}")
+    git(branch, "checkout", "-q", "feature")
+
+
+def clean_review_of_shared(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str
+) -> str:
+    """A first review of a branch that edits line 2 of a file that the base owns; the reviewed head."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    on_main(branch, "shared.py", SHARED)
+    git(branch, "rebase", "-q", "main")
+    edit(branch, "shared.py", 2, "shared_2 = 'branch'\n")
+    edit(branch, "shared.py", 5, "shared_5 = 'branch'\n")
+    run(branch, tmp_path, "the change", output)
+    return git(branch, "rev-parse", "HEAD")
+
+
+def rebased_onto(branch: Path, number: int, text: str) -> None:
+    """The base changes one line of the shared file, and the branch is rebased onto it; a conflict stays for the test to resolve."""
+    lines = SHARED.splitlines(keepends=True)
+    lines[number - 1] = text
+    on_main(branch, "shared.py", "".join(lines))
+    subprocess.run(
+        ["git", "rebase", "-q", "main"], cwd=branch, capture_output=True, check=False
+    )
+
+
+def test_a_round_after_a_clean_review_and_a_rebase_is_a_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge_carry.carried(branch, head) == {}
+    output = (
+        "shared.py:9 `must fix` the base change breaks the branch's read\n"
+        "shared.py:2 `must fix` an unchanged branch line\n"
+        "VERDICT: findings"
+    )
+    prompt = review_now(branch, tmp_path, output)
+    assert DELTA in prompt
+    assert "+shared_9 = 90" in prompt
+    assert "+shared_2 = 'branch'" not in prompt
+    assert WHOLE not in prompt
+    outcome, open_places, text = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["shared.py:9"]
+    assert f"{challenge.NOT_COUNTED}shared.py:2" in text
+
+
+def test_a_finding_on_a_resolved_conflict_line_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    rebased_onto(branch, 5, "shared_5 = 'base'\n")
+    resolved = SHARED.splitlines(keepends=True)
+    resolved[1] = "shared_2 = 'branch'\n"
+    resolved[4] = "shared_5 = 'both'\n"
+    (branch / "shared.py").write_text("".join(resolved))
+    git(branch, "add", "shared.py")
+    monkeypatch.setenv("GIT_EDITOR", "true")
+    git(branch, "rebase", "--continue")
+    output = (
+        "shared.py:5 `must fix` the resolution drops the base value\nVERDICT: findings"
+    )
+    prompt = review_now(branch, tmp_path, output)
+    assert DELTA in prompt
+    assert "+shared_5 = 'both'" in prompt
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["shared.py:5"]
+
+
+def test_a_rebase_onto_a_review_input_change_gives_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    on_main(branch, "docs/requirements.md", "# Requirements\n")
+    git(branch, "rebase", "-q", "main")
+    prompt = review_now(branch, tmp_path, "VERDICT: clean")
+    assert DELTA not in prompt
+    assert "This is the one open round" in prompt
+
+
+def test_new_code_after_a_clean_delta_round_on_a_rebased_branch_gets_a_delta_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(branch, tmp_path, monkeypatch, "VERDICT: clean")
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    review_now(branch, tmp_path, "VERDICT: clean")
+    (branch / "later.py").write_text("later = 1\n")
+    prompt = run(branch, tmp_path, "new code", "VERDICT: clean")
+    assert DELTA in prompt
+    assert "+later = 1" in prompt
+    assert WHOLE not in prompt
+
+
+def test_a_rebase_after_findings_with_no_place_gives_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_review_of_shared(
+        branch, tmp_path, monkeypatch, "It breaks somewhere.\nVERDICT: findings"
+    )
+    rebased_onto(branch, 9, "shared_9 = 90\n")
+    prompt = review_now(branch, tmp_path, "VERDICT: clean")
+    assert DELTA not in prompt
+    assert "This is the one open round" in prompt
