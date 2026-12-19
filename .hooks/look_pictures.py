@@ -244,6 +244,7 @@ def design_deltas(
 
     wanted = unambiguous_keys(digests, keys)
     single = {digest for digest in digests if digests.count(digest) == 1}
+    single -= _held_now(root, head, wanted)
     reads: dict[str, Read] = {} if every else _newest_reads(root, head, point, single)
     if not reads:
         return {}, wanted
@@ -286,6 +287,18 @@ def keys_under(
     return lambda design: image_keys(
         root, scope, design, digests, unmeasured, decisions, files, head
     )
+
+
+def _held_now(root: Path, head: str, wanted: dict[str, str]) -> set[str]:
+    """The digests that a record of this branch already holds under the key of this run, so the match of develop (see `look_records.covering_record`) decides them."""
+    from look_records import branch_records
+
+    return {
+        digest
+        for _, record in branch_records(root, head, ("clean", "findings", "partial"))
+        for item in cast(list[dict[str, object]], record.get("images", []))
+        if wanted.get(digest := str(item.get("sha256"))) == item.get("inputs")
+    }
 
 
 def _newest_reads(
