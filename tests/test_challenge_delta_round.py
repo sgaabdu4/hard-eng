@@ -536,7 +536,11 @@ def test_a_base_review_input_and_a_conflict_hunt_only_the_resolved_branch_line(
 
 @pytest.mark.parametrize("remade", ["reset", "created again"])
 def test_a_branch_made_again_gets_a_first_open_round(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remade: str
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    remade: str,
 ) -> None:
     reviewed(branch, tmp_path, monkeypatch)
     git(branch, "checkout", "-q", "main")
@@ -548,9 +552,12 @@ def test_a_branch_made_again_gets_a_first_open_round(
     (branch / "src").mkdir(exist_ok=True)
     (branch / "src/again.py").write_text("again = 1\n")
     output = "src/again.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    capsys.readouterr()
     prompt = run(branch, tmp_path, "the branch made again", output)
     assert DELTA not in prompt
     assert "This is the one open round" in prompt
+    assert "the list is read while it is empty" not in prompt
+    assert "Earlier reviews passed: 0;" in capsys.readouterr().out
     assert record_of(branch)["outcome"] == "findings"
 
 
