@@ -126,9 +126,6 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
 
 fn refuse_unsupported_keys(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
     for file in bunfigs {
-        if !git::is_project_file(root, file) {
-            continue;
-        }
         let text = fs::read_to_string(root.join(file)).map_err(io)?;
         let issue = bunfig::test_table_issue(&text).map_err(|why| {
             CheckError(format!(
@@ -197,6 +194,11 @@ fn counted_bunfigs(root: &Path, packages: &BTreeSet<String>) -> Result<Vec<Strin
             Err(error) => return Err(io(error)),
             Ok(kind) if kind.is_dir() => continue,
             Ok(_) => {}
+        }
+        if !git::is_project_file(root, &path) {
+            return Err(CheckError(format!(
+                "{path} is a link, or it lies behind a link, or it is not a regular file. Bun would read it, and the program never follows a link. Next step: replace it with a regular file in the folder, or delete it."
+            )));
         }
         if !listed.contains(&path) {
             return Err(CheckError(format!(
@@ -325,10 +327,6 @@ fn test_setup_causes(
         .collect();
     for file in bunfigs {
         let file = file.clone();
-        if !git::is_project_file(root, &file) {
-            causes.push(Cause::TestSetup { path: file });
-            continue;
-        }
         let dir = file
             .strip_suffix(BUNFIG)
             .unwrap_or("")

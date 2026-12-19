@@ -1338,3 +1338,29 @@ fn a_preload_value_that_is_not_a_string_or_an_array_of_strings_is_refused_by_nam
     }
     Ok(())
 }
+
+#[test]
+fn a_counted_bunfig_that_is_a_link_is_refused_by_name_and_never_followed()
+-> Result<(), Box<dyn Error>> {
+    let target = scratch("verify-linked-bunfig-target")?.join("settings.toml");
+    fs::write(&target, "[test.reporter]\njunit = \"moved.xml\"\n")?;
+    for (number, place) in ["bunfig.toml", "packages/app-two/bunfig.toml"]
+        .into_iter()
+        .enumerate()
+    {
+        let repo = ready(&format!("verify-linked-bunfig-{number}"))?;
+        let path = repo.root.join(place);
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        std::os::unix::fs::symlink(&target, &path)?;
+        for command in ["verify", "check"] {
+            let out = repo.run(command)?;
+            assert_eq!(out.status.code(), Some(1), "{place} {command}");
+            let errors = text(&out.stderr);
+            assert!(errors.contains(place), "{errors}");
+            assert!(errors.contains("never follows a link"), "{errors}");
+        }
+    }
+    Ok(())
+}

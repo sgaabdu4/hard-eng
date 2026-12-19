@@ -261,7 +261,7 @@ fn run_tests(
     let mut plan: Vec<(String, Vec<String>, BTreeSet<String>)> = Vec::new();
     for (package, files) in owned {
         let own_file = format!("{package}/{BUNFIG}");
-        if loaded.bunfigs.contains(&own_file) && git::is_project_file(&loaded.root, &own_file) {
+        if loaded.bunfigs.contains(&own_file) {
             plan.push((package.clone(), vec!["./".to_owned()], files));
         } else {
             shared.0.push(format!("./{package}/"));
