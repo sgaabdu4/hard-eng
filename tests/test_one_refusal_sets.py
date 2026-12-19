@@ -13,6 +13,7 @@ from test_local_ui_proof import (
     write_clean_browser,
 )
 from test_ui_capture_match import HEAD, IMAGE, OLD, WIDTHS, write_set
+from test_ui_regress import WHOLE, captures, every
 
 TAP: list[dict[str, object]] = [{"rule": "tap-size", "at": "btn"}]
 
@@ -216,6 +217,29 @@ def test_distinct_steps_stay_distinct(tmp_path: Path) -> None:
     for width in WIDTHS:
         assert problem.count(f"step {width}") == 1
     assert "step for the lines above" not in problem
+
+
+def test_each_shared_step_names_only_its_own_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path)
+    findings: list[dict[str, object]] = [
+        {"rule": "nested-card", "at": "Details", "element_path": "main > section"}
+    ]
+    captures(root, "opened", every(WHOLE), findings=findings, steps=["click"])
+    captures(root, "typed", every(WHOLE), findings=findings, steps=["fill"])
+    problem = local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "6 problems" in problem
+    for name, step in (
+        ("opened", "browser capture --states"),
+        ("typed", "can replay clicks and waits"),
+    ):
+        assert problem.count(step) == 1
+        line = next(line for line in problem.splitlines() if step in line)
+        assert line.startswith(
+            f"- step for findings at `{name}` 390 px, `{name}` 768 px, `{name}` 1280 px: "
+        )
 
 
 def test_findings_at_three_widths_with_no_base_capture_print_the_base_command_once(
