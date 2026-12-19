@@ -751,7 +751,7 @@ def test_the_installed_hook_modules_keep_their_compiled_files_valid(
     init(clone)
     (clone / "readme.txt").write_text("one\n")
     commit(clone, "one")
-    hook_work.extract_tree(source, base, tree)
+    hook_work_case.extract_tree(source, base, tree)
     hook_work_case.install(clone, tree)
     script = clone / ".hooks/fakework.py"
     compiled = Path(importlib.util.cache_from_source(str(script)))
@@ -771,7 +771,7 @@ def test_a_pre_push_clone_keeps_the_source_marker_of_the_case(
     (case / hook_work.SOURCE_MARKER).write_text(record)
     head = commit(case, "install")
     tree, clone = tmp_path / "tree", tmp_path / "clone"
-    hook_work.extract_tree(source, base, tree)
+    hook_work_case.extract_tree(source, base, tree)
     for skill in ("kept", "left"):
         (tree / ".agents/skills" / skill).mkdir(parents=True)
         (tree / ".agents/skills" / skill / "SKILL.md").write_text(f"# {skill}\n")
@@ -806,7 +806,7 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
             (tree / name).write_text("VALUE = 1\n")
     (head / ".hooks/__pycache__").mkdir()
     (head / ".hooks/__pycache__/kept.cpython.pyc").write_bytes(b"")
-    hook_work.equal_installed_paths(base, head, hook_work.INSTALLED)
+    hook_work_case.equal_installed_paths(base, head, hook_work.INSTALLED)
     assert (base / ".hooks/added.py").read_text() == ""
     assert Path(
         importlib.util.cache_from_source(str(base / ".hooks/added.py"))
@@ -816,9 +816,9 @@ def test_each_tree_gets_an_empty_file_for_an_installed_path_only_the_other_holds
     assert not (base / ".agents/models.json").exists()
     assert not (base / ".hooks/__pycache__/kept.cpython.pyc").exists()
     installed = hook_work.INSTALLED
-    assert hook_work.installed_paths(base, installed) == hook_work.installed_paths(
-        head, installed
-    )
+    assert hook_work_case.installed_paths(
+        base, installed
+    ) == hook_work_case.installed_paths(head, installed)
 
 
 def test_the_session_tree_gets_empty_hook_files_but_no_new_skill_folder(
@@ -844,7 +844,7 @@ def test_a_skill_folder_that_became_a_link_gets_no_empty_file(tmp_path: Path) ->
     (base / ".agents/skills/x/SKILL.md").write_text("# x\n")
     (head / ".agents/skills").mkdir(parents=True)
     (head / ".agents/skills/x").symlink_to("../skill-sources/x")
-    hook_work.equal_installed_paths(base, head, hook_work.INSTALLED)
+    hook_work_case.equal_installed_paths(base, head, hook_work.INSTALLED)
     assert (head / ".agents/skills/x").is_symlink()
     assert not (head / ".agents/skill-sources").exists()
     assert (base / ".agents/skills/x/SKILL.md").read_text() == "# x\n"
@@ -873,7 +873,7 @@ def test_a_submodule_skill_is_filled_from_the_source_checkout(tmp_path: Path) ->
     (source / ".agents/skills/skill").symlink_to("../skill-sources/skill/skills/skill")
     head = commit(source, "a submodule skill")
     tree = tmp_path / "tree"
-    hook_work.extract_tree(source, head, tree)
+    hook_work_case.extract_tree(source, head, tree)
     assert not (tree / ".agents/skills/skill").is_symlink()
     assert (tree / ".agents/skills/skill/SKILL.md").read_text() == "# skill\n"
     assert list(tree.rglob("gate.sh")) == []
@@ -893,7 +893,7 @@ def test_a_missing_submodule_commit_names_the_step_that_gets_it(
         else "git submodule update --init"
     )
     with pytest.raises(ValueError, match=re.escape(step)):
-        hook_work.unpack(folder, f"{missing}:skills/x", [], tmp_path / "tree")
+        hook_work_case.unpack(folder, f"{missing}:skills/x", [], tmp_path / "tree")
 
 
 def temp_folders(folder: Path) -> list[Path]:

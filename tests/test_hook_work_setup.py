@@ -42,7 +42,7 @@ def test_a_clone_remote_borrows_the_clone_objects_and_holds_no_pack(
     source, base, _ = hooks_repository(tmp_path)
     case = case_repository(tmp_path)
     tree, clone = tmp_path / "tree", tmp_path / "clone"
-    hook_work.extract_tree(source, base, tree)
+    hook_work_case.extract_tree(source, base, tree)
     hook_work_case.build_clone(
         case,
         tree,
