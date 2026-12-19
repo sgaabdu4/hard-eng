@@ -402,7 +402,7 @@ def capture_stepped_page(
     folder = output_folder(root)
     reused = (
         args.reused
-        if width == WIDTHS[0]
+        if width == WIDTHS[0] or args.state
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
     if args.state:
