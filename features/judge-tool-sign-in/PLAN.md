@@ -1,6 +1,6 @@
 # Keep the isolated judge tool signed in
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -42,8 +42,9 @@ Decision: Resolve the Codex default at use through `role_config`. A broken local
 - [x] Regression: The Codex default uses the reasoning role → `tests/test_judge_cache.py::test_codex_judge_uses_the_reasoning_model` (fails before the fix in `tests/agent_clients.py`).
 - [x] Logic: No helper or endpoint in saved diagnostics. The private settings file has mode `0600` and disappears after exit, timeout or process group termination → `tests/test_agent_results.py::test_claude_diagnostics_keep_the_helper_out_of_evidence` and `tests/test_agent_results.py::test_claude_private_settings_lifetime`.
 
-- [x] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in`.
-- [x] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
+- [ ] Logic: Invalid sign-in settings stop the run before any credentials are carried → `tests/test_agent_results.py::test_invalid_claude_routing_blocks_sign_in`.
+- [ ] Logic: Status and run reject unusable addresses before carrying a helper and preserve parsed event fields while hiding the active address → `tests/test_agent_results.py::test_claude_address_forms`.
+- [ ] Logic: SIGTERM ends the worker group and removes its settings file → `tests/test_agent_results.py::test_stopping_agent_checks_removes_private_settings`.
 - [x] Logic: Timeouts preserve redacted partial output and count only complete events → `tests/test_agent_results.py::test_claude_timeout_keeps_redacted_evidence`.
 - [x] Logic: A broken local model overlay allows Claude without a judge → `tests/test_agent_results.py::test_claude_without_judging_ignores_broken_model_overlay`.
 - [x] Logic: Running the judge tool from the repository root without PYTHONPATH prints help and exits successfully → `tests/test_agent_results.py::test_agent_checks_help_without_pythonpath`.
@@ -65,7 +66,7 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Passed
+Result: Pending
 The standalone help command failed to import `challenge` before the entry point set up the hook path. With PYTHONPATH absent, the same subprocess printed help and exited successfully after the fix.
 Evidence: Before the latest review fixes, the helper alone produced HTTP 401. With its endpoint in the private settings and absent from the shell, Claude returned the required sentence from `checks.md` in four tool steps. The case then blocked at Codex login. The proof log, results and evidence contained neither sensitive value. Tests verified file mode `0600` and removal after normal exit, timeout and group termination. Each regression failed on its pre-fix tree and passed on the changed code. All 32 review acceptance cases passed with fake clients. They cover SIGTERM cleanup, account routing, address redaction, malformed environment settings, incomplete judge turns, a broken model overlay and a timeout mid-event. The review rounds made no live model call. The coordinator's real run at the final code is in the Real service line.
 E2E: N/A — no application journey. Run the command-line case by hand.
