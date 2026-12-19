@@ -1,6 +1,6 @@
 # Old screen items: a measured look item on an untouched picture does not count
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — command-line tool change (`look`); no user-facing screen or me
 ## Sources + coverage
 
 Sources: GitHub issue #1443 with its two comments, read in full; the measured-value key problem in GitHub issue #1519, read in full; the owner decision of 2026-12-17 in `docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md`, read in full; the #1443 part of the update flow plan of 2026-12-17, read in full (the design is reviewed; its #1441 and #1442 parts are out of this plan); the coordinator brief of 2026-12-19, read in full.
-Reviewer: Two independent readings covered the plan, tests and built change. The rule reader found a change to the judgement rule and gaps in the shipping guidance. The second rule reading raised the missing base facts and per-image cases. The coordinator accepted the clarifications and owns the next reading, judge cases and final review.
+Reviewer: Two independent readings covered the plan, tests and built change. The rule reader found a change to the judgement rule and gaps in the shipping guidance. The second rule reading raised the missing base facts and per-image cases. The coordinator accepted the clarifications. A third rule reading, on the delta, gave the repair sentence its present words. One Claude and one Codex `readme-look-carry` judge case then passed on the text at `b2ffb5161`.
 Deliverables: None
 
 - #1443 measured item on an untouched picture: In scope — On an untouched picture, a measured item whose key has the same facts in the base capture leaves its Fail line as not counted
@@ -44,7 +44,7 @@ Single source: `look_pictures.Pictures` owns the current capture and review inpu
 
 ## Decisions + authorization
 
-Blockers: The coordinator owns the reader of the revised rules, both judge cases and final review. Hook work was measured at `ffec24b4d` with the repaired timing tool: all five entries gave counts head <= base: yes and CPU inside the control band: yes. No hook file changed after that revision.
+Blockers: None. Hook work was measured at `ffec24b4d` with the repaired timing tool: all five entries gave counts head <= base: yes and CPU inside the control band: yes. No hook file changed after that revision.
 Handoff: Clarification
 Authority: Autonomous — the owner decided on 2026-12-17 that an old screen fault on a page that a pull request did not change passes until that page is next changed (`docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md`); the coordinator brief of 2026-12-19 orders this build.
 Decision: the rule is one test in `Ends.reason`: the item's kind is a measured kind other than `colour`, its frame is untouched, the base capture holds a non-empty, equal list of facts for the item's key, and the design files are unchanged. A `weight` or `line` claim also reads the elements that its note names, so those kinds compare the item's element and each element that the note names (`look_facts.claim_keys`, which uses the parse that the claim check uses); a change of any other element does not make the item count.
@@ -107,7 +107,7 @@ Decision: the tests of this change go in a new file, `tests/test_look_old_measur
 - [x] Logic: The decision record excludes `[colour]` and requires the same route, state and viewport size → `tests/test_look_old_measured.py::test_a_colour_item_on_an_untouched_picture_still_counts`, `tests/test_look_old_measured.py::test_equal_bytes_from_another_route_or_state_cannot_clear_a_measured_item` and the viewport case above.
 - [x] Logic: The shipping rule defines measured kinds and names the branch point for capture distance → `tests/test_look_old_measured.py::test_the_rule_text_names_the_old_measured_item_rule` and `tests/test_look_old_measured.py::test_the_nearest_base_capture_decides_whichever_file_sorts_first`.
 - [x] Logic: The shipping reference fits the byte cap and its link resolves → `tests/test_skill_links.py`. Biome also checked the shipping skill.
-- [ ] Logic: Rule reader and judge proof → N/A — coordinator runs the Writing Great Skills Reader and one Claude and one Codex `tests/agent_checks.py --judge` case on the changed text before the first independent review, per AGENTS.override.md.
+- [x] Logic: Rule reader and judge proof → N/A — the coordinator ran the Writing Great Skills Reader three times, and one Claude and one Codex `tests/agent_checks.py --judge` case (`readme-look-carry`, both PASS on the text at `b2ffb5161`) before the first independent review, per AGENTS.override.md. The case proves the carry rule; the reader passes covered the old-measured rule.
 - [x] Logic: The debt record code is unchanged, so findings of code gates keep the record and its cut; old screen faults on unchanged pages are the owner's exception in `docs/adr/0005-old-screen-faults-pass-until-the-page-changes.md` → N/A — a test cannot prove that a file did not change; proof: `git diff --stat origin/develop -- '.hooks/debt*.py'` is empty.
 - [x] Logic: importing `look_ends` does not load `look` → `tests/test_look_branch_lazy.py::test_look_ends_does_not_load_look_on_import` (a guard, green before and after; `look_facts` and `ui_measure` already load there through `look_answer`, and `look` is the one module that the change could add). The timing run at `ffec24b4d` passed both the count and CPU checks for all five entries. No hook file changed since. The separate record-count fixture exercises the capture path.
 
@@ -134,8 +134,8 @@ N/A — no screen changes; these are command-line tool changes, and the exact ne
 
 ## Verification
 
-Result: Pending
-Evidence: The original 73-file run after the order rebuild passed 1,680 tests with a local Liberation Sans configuration. Five guards passed before the first source change. Three tests require interfaces added by the implementation. The regression rows retain only tests with assertion failures on the pre-fix tree. The equal-bytes test on another route failed on the branch because the judgement item still counted. After the fix it passed with the original reason and the measured Fail intact. Both route and state checks and the revised prompt check passed. The shipping wording test failed on the old sentence. The revised wording and link checks passed 18 tests. Biome checked 452 skill files. Six command cases at one head showed that only a same-name, equal-byte replacement before the first read cleared the item. Two more cases changed only README.md in the next commit. The review inputs stayed equal. The replacement cleared the item and the second file name did not. Fourteen width, colour, route, state and nearest-base cases passed. The wording check first showed all three missing sentences. The revised wording and link checks passed 18 tests.
+Result: Passed
+Evidence: The original 73-file run after the order rebuild passed 1,680 tests with a local Liberation Sans configuration. Five guards passed before the first source change. Three tests require interfaces added by the implementation. The regression rows retain only tests with assertion failures on the pre-fix tree. The equal-bytes test on another route failed on the branch because the judgement item still counted. After the fix it passed with the original reason and the measured Fail intact. Both route and state checks and the revised prompt check passed. The shipping wording test failed on the old sentence. The revised wording and link checks passed 18 tests. Biome checked 452 skill files. Six command cases at one head showed that only a same-name, equal-byte replacement before the first read cleared the item. Two more cases changed only README.md in the next commit. The review inputs stayed equal. The replacement cleared the item and the second file name did not. Fourteen width, colour, route, state and nearest-base cases passed. The wording check first showed all three missing sentences. The revised wording and link checks passed 18 tests. At the last text commit, three command cases passed, among them a first clean capture under a new file name that cleared the item at the next commit, and 83 reference and link tests passed.
 E2E: N/A — no user journey; `look` is proved by real-git fixture tests that run the command (`tests/test_look_old_measured.py`).
 Real service: N/A — no outside service; the reviewer is a stand-in program in the tests, and the change adds no model call.
 AI calls: N/A — no new model call; the change removes items from the count by a code comparison of measured facts, and the existing reviewer call changes only its note text.
