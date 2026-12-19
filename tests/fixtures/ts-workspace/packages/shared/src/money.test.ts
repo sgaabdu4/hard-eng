@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { addCents, formatCents, toCents } from "./money";
 
 test("a decimal amount becomes whole cents", () => {
-  expect(toCents(12.34)).toBe(1234 as ReturnType<typeof toCents>);
+  expect(toCents(12.34)).toBe(1234);
 });
 
 test("cents add and format with two digits", () => {
