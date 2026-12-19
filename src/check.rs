@@ -249,10 +249,6 @@ fn run_command(
     })
 }
 
-fn file_args(files: &[String]) -> Vec<OsString> {
-    files.iter().map(OsString::from).collect()
-}
-
 fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, CheckError> {
     let evidence = context.dir.join(format!("{name}.txt"));
     fs::write(&evidence, format!("{why}\n")).map_err(io)?;
@@ -273,7 +269,7 @@ fn oxfmt_args(mode: &str, settings: &Path, files: &[String]) -> Vec<OsString> {
         "-c",
     ]);
     args.push(settings.as_os_str().to_owned());
-    args.extend(file_args(files));
+    args.extend(work::path_args(files));
     args
 }
 
@@ -407,7 +403,7 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
         "-c",
     ]);
     args.push(settings.clone().into_os_string());
-    args.extend(file_args(&context.lintable));
+    args.extend(work::path_args(&context.lintable));
     let run = exec_pinned(context, "oxlint", &context.oxlint.path()?, &args)?;
     let evidence = context.dir.join("js-lint.sarif");
     fs::write(&evidence, &run.stdout).map_err(io)?;

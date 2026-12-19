@@ -688,3 +688,23 @@ fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn
     )?));
     Ok(())
 }
+
+#[test]
+fn an_empty_report_after_a_tool_usage_error_is_never_a_pass_for_format_or_lint()
+-> Result<(), Box<dyn Error>> {
+    for (name, format) in [("oxfmt", Format::Oxfmt), ("sarif", Format::Sarif)] {
+        for (number, exit) in [Some(0), Some(1), Some(2), None].into_iter().enumerate() {
+            let result = outcome(
+                &format!("usage-error-{name}-{number}"),
+                &format,
+                exit,
+                Some(""),
+            )?;
+            assert!(
+                is_invalid(&result),
+                "{name} with exit {exit:?}: expected invalid, got {result:?}"
+            );
+        }
+    }
+    Ok(())
+}

@@ -1309,3 +1309,106 @@ fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_do
     assert!(!errors.contains("TS2322"), "{errors}");
     Ok(())
 }
+
+const DASH_NAMES: [&str; 2] = ["-c.ts", "--foo.ts"];
+
+fn write_dash_files(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    for name in DASH_NAMES {
+        fs::write(
+            repo.root.join(name),
+            "var   untidy  =  {a:1}\nexport { untidy };\n",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_name_that_starts_with_a_dash_is_a_path_for_every_tool_of_check()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-dash-names")?;
+    write_dash_files(&repo)?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const   untidy  =  {a:1}\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for name in DASH_NAMES {
+        let file = name.to_owned();
+        assert!(
+            errors.contains(&format!("{file} format")),
+            "{file}: {errors}"
+        );
+        assert!(
+            errors.contains(&format!("{file}:1 eslint(no-var)")),
+            "{file}: {errors}"
+        );
+    }
+    assert!(
+        errors.contains("packages/shared/src/money.ts format"),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
+fn format_formats_a_file_name_that_starts_with_a_dash() -> Result<(), Box<dyn Error>> {
+    let repo = ready("format-dash-names")?;
+    write_dash_files(&repo)?;
+    let done = format_run(&repo, &repo.base)?;
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    for name in DASH_NAMES {
+        let formatted = fs::read_to_string(repo.root.join(name))?;
+        assert!(
+            formatted.starts_with("var untidy = { a: 1 };"),
+            "{name}: {formatted}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_name_that_starts_with_a_dash_is_a_path_for_the_compiler_the_test_run_and_the_probe()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("dash-package")?;
+    repo.edit("package.json", |text| {
+        text.replace("\"packages/*\"", "\"packages/*\",\n    \"-lib\"")
+    })?;
+    let folder = repo.root.join("-lib");
+    fs::create_dir_all(folder.join("src"))?;
+    fs::write(
+        folder.join("package.json"),
+        "{\n  \"name\": \"@fixture/dash-lib\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n",
+    )?;
+    fs::write(
+        folder.join("tsconfig.json"),
+        "{\n  \"extends\": \"../tsconfig.base.json\",\n  \"include\": [\"src\"]\n}\n",
+    )?;
+    fs::write(folder.join("src/lib.ts"), "export const one = 1;\n")?;
+    fs::write(
+        folder.join("src/lib.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { one } from \"./lib\";\n\ntest(\"one\", () => {\n  expect(one).toBe(1);\n});\n",
+    )?;
+    fs::write(
+        folder.join("src/only-types.ts"),
+        "export type Id = number;\n",
+    )?;
+    let checked = repo.run("check")?;
+    assert_eq!(
+        checked.status.code(),
+        Some(0),
+        "{}{}",
+        text(&checked.stdout),
+        text(&checked.stderr)
+    );
+    let verified = repo.run("verify")?;
+    assert_eq!(
+        verified.status.code(),
+        Some(0),
+        "{}{}",
+        text(&verified.stdout),
+        text(&verified.stderr)
+    );
+    Ok(())
+}

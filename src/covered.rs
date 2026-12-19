@@ -99,7 +99,8 @@ fn has_no_code(bun: &work::Tool, root: &Path, file: &str) -> Result<bool, CheckE
         return Ok(false);
     }
     Ok(work::tool_command(&bun.fresh_path()?, root)
-        .args(["build", "--no-bundle", file])
+        .args(["build", "--no-bundle"])
+        .args(work::path_args(&[file.to_owned()]))
         .output()
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii().is_empty()))
 }

@@ -374,6 +374,16 @@ fn a_link_anywhere_on_the_path_makes_a_file_no_project_file() -> Result<(), Box<
 }
 
 #[test]
+fn a_folder_name_that_starts_with_a_dash_is_a_path_for_git() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-dash-folder")?;
+    write(&root, "--all/c.ts", "x\n")?;
+    write(&root, "-c/d.ts", "x\n")?;
+    assert_eq!(tree_files(&root, "--all")?, vec!["--all/c.ts"]);
+    assert_eq!(tree_files(&root, "-c")?, vec!["-c/d.ts"]);
+    Ok(())
+}
+
+#[test]
 fn a_revision_that_does_not_exist_is_refused() -> Result<(), Box<dyn Error>> {
     let root = repo("git-resolve")?;
     assert!(resolve(&root, "no-such-revision").is_err());

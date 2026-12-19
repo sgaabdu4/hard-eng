@@ -297,6 +297,12 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
     command
 }
 
+pub fn path_args(paths: &[String]) -> Vec<OsString> {
+    let mut args = vec![OsString::from("--")];
+    args.extend(paths.iter().map(OsString::from));
+    args
+}
+
 pub fn os(args: &[&str]) -> Vec<OsString> {
     args.iter().map(OsString::from).collect()
 }

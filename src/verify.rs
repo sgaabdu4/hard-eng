@@ -189,14 +189,18 @@ fn run_tests(
         .arg(flag("--reporter-outfile=", &junit))
         .args(["--coverage", "--coverage-reporter=lcov"])
         .arg(flag("--coverage-dir=", &coverage));
-    for package in loaded.pick.packages() {
-        if tests
-            .iter()
-            .any(|file| file.starts_with(&format!("{package}/")))
-        {
-            command.arg(format!("./{package}/"));
-        }
-    }
+    let folders: Vec<String> = loaded
+        .pick
+        .packages()
+        .into_iter()
+        .filter(|package| {
+            tests
+                .iter()
+                .any(|file| file.starts_with(&format!("{package}/")))
+        })
+        .map(|package| format!("./{package}/"))
+        .collect();
+    command.args(work::path_args(&folders));
     let output = command.output().map_err(|error| {
         CheckError(format!(
             "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
