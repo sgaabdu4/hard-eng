@@ -587,9 +587,11 @@ def shoot_page(
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
     from browser_notes import measure_start, noted_steps, pointer_held, session_actions
+    from browser_indexed_db import check_session_image
     from ui_measure import write_record
 
     folder = output_folder(root)
+    check_session_image(tool, root, session)
     require_readable_document(tool, folder, session)
     held_pointer = pointer_held(folder, session)
     if not held_pointer:
@@ -713,10 +715,10 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    check_restored(step, args.state, landed)
+    restored = check_restored(step, args.state, landed)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
-    opening = "" if args.reused else "plain-batch"
+    opening = "" if args.reused and not restored else "plain-batch"
     image = shoot_page(
         tool,
         root,
@@ -904,6 +906,7 @@ def plain_steps(root: Path, argv: list[str]) -> int:
         record_action,
         record_pointer,
         split_route_scripts,
+        _session_command,
     )
 
     folder = output_folder(root)
@@ -920,6 +923,11 @@ def plain_steps(root: Path, argv: list[str]) -> int:
             return require(run_tool(tool, folder, session, *arguments, text=text))
 
         steps = prepare_plain_state(state_step, folder, steps, reused)
+    parsed = _session_command(steps)
+    if parsed and parsed[1][:1] == ["screenshot"]:
+        from browser_indexed_db import check_session_image
+
+        check_session_image(tool, root, session)
     record_action(folder, steps, reused=reused)
     record_pointer(folder, steps)
     space = checkout_space(folder, session)

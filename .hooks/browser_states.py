@@ -406,7 +406,10 @@ def capture_stepped_page(
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
     step_tool, _, _ = tool_steps(tool, root, args.session)
-    start_with_state(step_tool, args.state, "set", "viewport", str(width), "900")
+    restored = start_with_state(
+        step_tool, args.state, "set", "viewport", str(width), "900"
+    )
+    reused = reused and not restored
     for step in (
         ("open", args.url),
         ("wait", "--load", "load"),

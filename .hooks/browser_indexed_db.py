@@ -26,16 +26,6 @@ const jsonValue = (value, seen) => {
   } else if (Object.getPrototypeOf(value) !== Object.prototype) return false;
   return keys.every((key) => jsonValue(value[key], seen));
 };
-const nextKey = (db, name) => new Promise((resolve, reject) => {
-  const transaction = db.transaction(name, "readwrite");
-  const added = transaction.objectStore(name).add({});
-  added.onsuccess = () => {
-    const next = added.result;
-    transaction.onabort = () => resolve(next);
-    transaction.abort();
-  };
-  added.onerror = () => reject(added.error);
-});
 const readStore = async (db, name) => {
   const store = db.transaction(name).objectStore(name);
   const { keyPath, autoIncrement } = store;
@@ -46,14 +36,16 @@ const readStore = async (db, name) => {
   const [keys, values] = await Promise.all([request(store.getAllKeys()), request(store.getAll())]);
   const rows = keys.map((key, index) => [key, values[index]]);
   if (!rows.every((row) => jsonValue(row, new WeakSet()))) throw new Error();
-  return { name, keyPath, autoIncrement, next: autoIncrement ? await nextKey(db, name) : null, indexes, rows };
+  return { name, keyPath, autoIncrement, indexes, rows };
 };
+const asciiJson = (value) => JSON.stringify(value).replace(/[^\\x20-\\x7e]/g,
+  (character) => "\\\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
+const wireSize = (value) => asciiJson(asciiJson(value)).length;
 const databases = [];
-const encoder = new TextEncoder();
-let bytes = encoder.encode(location.origin).length;
+let bytes = wireSize({ origin: location.origin, databases }) + asciiJson(location.origin).length + RESTORE_OVERHEAD;
 for (const { name, version } of await indexedDB.databases()) {
-  bytes += encoder.encode(JSON.stringify({ name, version, stores: [] })).length;
-  if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name] });
+  bytes += wireSize({ name, version, stores: [] });
+  if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name], bytes });
   let db;
   try {
     db = await request(indexedDB.open(name, version));
@@ -61,8 +53,8 @@ for (const { name, version } of await indexedDB.databases()) {
     for (const storeName of db.objectStoreNames) {
       try {
         const store = await readStore(db, storeName);
-        bytes += encoder.encode(JSON.stringify(store)).length;
-        if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name, storeName] });
+        bytes += wireSize(store);
+        if (bytes > SIZE_LIMIT) return JSON.stringify({ tooLarge: [name, storeName], bytes });
         stores.push(store);
       } catch {
         return JSON.stringify({ error: [name, storeName] });
@@ -80,15 +72,9 @@ return JSON.stringify({ origin: location.origin, databases });
 RESTORE_JS = """(async (origin, marker) => {
 REQUEST_JS
 if (location.origin !== origin || document.body?.innerText !== marker) return false;
-if ((await indexedDB.databases()).length) return false;
+if ((await indexedDB.databases()).length) return JSON.stringify("already-open");
 const saved = JSON.parse(SAVED);
-const putRows = (store, keyPath, next, rows) => {
-  if (next > 1) {
-    const prior = next - 1;
-    if (keyPath === null) store.add({}, prior);
-    else store.add(keyPath.split(".").reduceRight((value, field) => ({[field]: value}), prior));
-    store.delete(prior);
-  }
+const putRows = (store, keyPath, rows) => {
   for (const [key, value] of rows) {
     if (keyPath === null) store.add(value, key);
     else store.add(value);
@@ -98,11 +84,11 @@ const results = await Promise.all(saved.databases.map(({ name, version, stores }
   let place = [name];
   const opening = indexedDB.open(name, version);
   opening.onupgradeneeded = () => {
-    for (const { name: storeName, keyPath, autoIncrement, next, indexes, rows } of stores) {
+    for (const { name: storeName, keyPath, autoIncrement, indexes, rows } of stores) {
       place = [name, storeName];
       const store = opening.result.createObjectStore(storeName, { keyPath, autoIncrement });
       for (const index of indexes) store.createIndex(index.name, index.keyPath, index);
-      putRows(store, keyPath, next, rows);
+      putRows(store, keyPath, rows);
     }
   };
   return request(opening).then((db) => { db.close(); return null; }, () => place);
@@ -150,6 +136,10 @@ class IndexedDB(TypedDict):
     databases: list[Database]
 
 
+class CopyRefused(ValueError):
+    pass
+
+
 def safe_step(
     step: Callable[..., str], problem: str, *arguments: str, text: str | None = None
 ) -> str:
@@ -176,29 +166,36 @@ def _place(names: list[str]) -> str:
 
 def dump_indexed_db(step: Callable[..., str]) -> IndexedDB:
     problem = "the browser could not read IndexedDB for the signed-in origin"
-    copy = _reply(step, DUMP_JS, problem)
+    copy = _reply(
+        step, DUMP_JS.replace("RESTORE_OVERHEAD", str(len(RESTORE_JS) + 128)), problem
+    )
     if not isinstance(copy, dict):
         raise ValueError(problem)
     if "error" in copy:
-        raise ValueError(
+        raise CopyRefused(
             f"IndexedDB {_place(copy['error'])} could not be saved faithfully"
         )
     if "tooLarge" in copy:
-        raise ValueError(
-            f"IndexedDB {_place(copy['tooLarge'])} exceeds the "
+        raise CopyRefused(
+            f"IndexedDB {_place(copy['tooLarge'])} needs {copy['bytes']} bytes, over the "
             f"{TRANSPORT_BYTES}-byte browser transfer limit"
         )
     return cast(IndexedDB, copy)
 
 
-def saved_indexed_db(state: str | Path) -> IndexedDB | None:
+def _state_json(state: str | Path) -> dict[str, object] | None:
     try:
         saved = json.loads(Path(state).read_text())
     except (ValueError, OSError):
         return None
-    if not isinstance(saved, dict) or COPY_KEY not in saved:
+    return saved if isinstance(saved, dict) else None
+
+
+def saved_indexed_db(state: str | Path) -> IndexedDB | None:
+    saved = _state_json(state)
+    if saved is None or COPY_KEY not in saved:
         return None
-    copy = saved[COPY_KEY]
+    copy = cast(IndexedDB, saved[COPY_KEY])
     try:
         origin = urlsplit(copy["origin"])
         if (
@@ -212,41 +209,101 @@ def saved_indexed_db(state: str | Path) -> IndexedDB | None:
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError):
-        raise ValueError(f"{RESTORE_FAILED}: the saved copy is invalid") from None
+        raise ValueError(
+            f"{RESTORE_FAILED}: the saved copy is invalid. {_retry(str(state))}"
+        ) from None
     return copy
+
+
+def _retry(state: str) -> str:
+    from browser import ROLE_NAME
+
+    role = Path(state).stem
+    name = role if ROLE_NAME.fullmatch(role) else "<role>"
+    return (
+        f"Run `browser signin {name} --session <new-name>` again, then capture again."
+    )
+
+
+def _entries(saved: dict[str, object], key: str) -> list[dict[str, object]]:
+    entries = saved.get(key)
+    return (
+        [entry for entry in entries if isinstance(entry, dict)]
+        if isinstance(entries, list)
+        else []
+    )
+
+
+def _state_origins(saved: dict[str, object]) -> set[str]:
+    return {
+        entry["origin"]
+        for entry in _entries(saved, "origins")
+        if isinstance(entry.get("origin"), str)
+    }
+
+
+def _load_behind_routes(
+    step: Callable[..., str], state: str, origin: str, marker: str, problem: str
+) -> list[str]:
+    saved = _state_json(state)
+    if saved is None:
+        raise ValueError(problem)
+    routes: list[str] = []
+    for address in sorted(_state_origins(saved) | {origin}):
+        parts = urlsplit(address)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.username is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError(problem)
+        route = address + "/**"
+        safe_step(step, problem, "network", "route", route, "--body", marker)
+        routes.append(route)
+    try:
+        response = json.loads(
+            safe_step(step, problem, "--json", "state", "load", state)
+        )
+        if not response["success"] or response["data"].get("skippedOrigins"):
+            raise ValueError(problem)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError(problem) from None
+    return routes
 
 
 def restore_indexed_db(step: Callable[..., str], state: str, copy: IndexedDB) -> None:
     marker = uuid.uuid4().hex
     origin = copy["origin"]
     route = f"{origin}/.hard-eng-state-{uuid.uuid4().hex}"
-    safe_step(
-        step,
-        RESTORE_FAILED,
-        "--state",
-        state,
-        "network",
-        "route",
-        route,
-        "--body",
-        marker,
-    )
-    safe_step(step, RESTORE_FAILED, "open", route)
+    problem = f"{RESTORE_FAILED}. {_retry(state)}"
+    routes = _load_behind_routes(step, state, origin, marker, problem)
+    safe_step(step, problem, "open", route)
     script = (
         RESTORE_JS.replace("ORIGIN", json.dumps(origin))
         .replace("MARKER", json.dumps(marker))
-        .replace("SAVED", json.dumps(json.dumps(copy)))
+        .replace("SAVED", json.dumps(json.dumps(copy, separators=(",", ":"))))
     )
-    result = _reply(step, script, RESTORE_FAILED)
+    if len(script.encode()) > TRANSPORT_BYTES:
+        raise ValueError(problem)
+    result = _reply(step, script, problem)
+    if result == "already-open":
+        raise ValueError(
+            f"{RESTORE_FAILED}: a start script or the page opened a database first. "
+            f"Check the session's start scripts. {_retry(state)}"
+        )
     if result is not True:
         place = f": IndexedDB {_place(result)}" if isinstance(result, list) else ""
-        raise ValueError(RESTORE_FAILED + place)
-    safe_step(step, RESTORE_FAILED, "network", "unroute", route)
+        raise ValueError(f"{RESTORE_FAILED}{place}. {_retry(state)}")
+    for pattern in routes:
+        safe_step(step, problem, "network", "unroute", pattern)
 
 
 def start_with_state(
     step: Callable[..., str], state: str | None, *command: str, close: bool = False
-) -> None:
+) -> bool:
     copy = saved_indexed_db(state) if state else None
     if close or copy is not None:
         step("close")
@@ -255,12 +312,13 @@ def start_with_state(
     elif state:
         command = ("--state", state, *command)
     step(*command)
+    return copy is not None
 
 
 def prepare_plain_state(
     step: Callable[..., str], folder: Path, arguments: list[str], reused: bool
 ) -> list[str]:
-    from browser_notes import _session_command
+    from browser_notes import _session_command, saved_state_note
 
     for index, argument in enumerate(arguments):
         if argument == "--":
@@ -297,17 +355,63 @@ def prepare_plain_state(
             except ValueError:
                 pass
             raise
+        saved_state_note(folder, parsed[0]).write_text(str(path))
         return remaining
     return arguments
 
 
-def check_restored(step: Callable[..., str], state: str | None, landed: str) -> None:
-    if not state or (copy := saved_indexed_db(state)) is None:
+def _check_origin(state: str, origin: str, host: str, copy: IndexedDB | None) -> None:
+    saved = _state_json(state)
+    if saved is None:
         return
+    origins = _state_origins(saved)
+    if copy is not None:
+        origins.add(copy["origin"])
+    domains = {
+        entry["domain"].lower()
+        for entry in _entries(saved, "cookies")
+        if isinstance(entry.get("domain"), str)
+    }
+    if origin in origins or any(
+        host == domain.lstrip(".") or (domain.startswith(".") and host.endswith(domain))
+        for domain in domains
+    ):
+        return
+    addresses = ", ".join(
+        sorted(
+            {
+                f"{parts.scheme}://{parts.hostname}"
+                + (f":{parts.port}" if parts.port else "")
+                for address in origins
+                if (parts := urlsplit(address)).hostname
+            }
+            | {urlsplit(f"//{domain.lstrip('.')}").hostname or "" for domain in domains}
+        )
+    )
+    raise ValueError(
+        f"the page opened on {origin}, but the state was saved for {addresses or 'no origin'}. "
+        "Use the same host in the role URL and the capture URL, or capture without --state."
+    )
+
+
+def check_restored(
+    step: Callable[..., str],
+    state: str | None,
+    landed: str,
+    *,
+    check_origin: bool = True,
+) -> bool:
+    if not state:
+        return False
+    copy = saved_indexed_db(state)
     parts = urlsplit(landed)
     origin = f"{parts.scheme}://{parts.netloc}"
+    if check_origin:
+        _check_origin(state, origin, parts.hostname or "", copy)
+    if copy is None:
+        return False
     if copy["origin"] != origin:
-        return
+        return True
     expected = [
         [db["name"], [store["name"] for store in db["stores"] if store["rows"]]]
         for db in copy["databases"]
@@ -318,7 +422,7 @@ def check_restored(step: Callable[..., str], state: str | None, landed: str) -> 
         CHECK_JS.replace("ORIGIN", json.dumps(origin)).replace(
             "WANTED", json.dumps(expected)
         ),
-        problem,
+        f"{problem}. {_retry(state)}",
     )
     if result is not True:
         place = (
@@ -326,4 +430,23 @@ def check_restored(step: Callable[..., str], state: str | None, landed: str) -> 
             if isinstance(result, list)
             else ""
         )
-        raise ValueError(problem + place)
+        raise ValueError(f"{problem}{place}. {_retry(state)}")
+    return True
+
+
+def check_session_image(tool: str, root: Path, session: str) -> None:
+    from browser import output_folder
+    from browser_notes import saved_state_note
+    from ui_load_frames import settled_after_moves, tool_steps
+
+    note = saved_state_note(output_folder(root), session)
+    if not note.is_file():
+        return
+    state = note.read_text()
+    if saved_indexed_db(state) is None:
+        raise ValueError(
+            f"the session's saved IndexedDB is unavailable. {_retry(state)}"
+        )
+    step, _, _ = tool_steps(tool, root, session)
+    _, _, landed, _ = settled_after_moves(step)
+    check_restored(step, state, landed)

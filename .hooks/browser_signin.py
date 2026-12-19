@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -20,8 +21,9 @@ from gate_config import parse_config
 
 LOGIN_FORM = """[...document.querySelectorAll('input[type="password"]')]
   .some((input) => input.checkVisibility())"""
-SIGNIN_INCOMPLETE = (
-    "the sign-in did not complete; check the credentials or let the page finish"
+GAP = (
+    "Hard Eng cannot keep this sign-in. Prove the signed-in pages with the project's own browser "
+    "tests, report the signed-in captures as not checked, and report this as a Hard Eng gap."
 )
 
 
@@ -41,35 +43,34 @@ def login_place(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path.rstrip('/')}"
 
 
-def landing_page(step: Callable[..., str], login_url: str) -> str:
-    from browser_indexed_db import safe_step
+def landing_page(step: Callable[..., str], login_url: str, incomplete: str) -> str:
     from ui_load_frames import settled_after_moves
 
-    login = json.dumps(login_place(login_url))
-    ready = (
-        f"location.origin + location.pathname.replace(/\\/+$/, '') !== {login}"
-        f" || !({LOGIN_FORM})"
-    )
-    safe_step(step, SIGNIN_INCOMPLETE, "wait", "--fn", ready, "--timeout", "6000")
+    login = login_place(login_url)
+    deadline = time.monotonic() + 6
     try:
-        status, _, landed, _ = settled_after_moves(step)
-        parts = urlsplit(landed)
-        if status >= 400 or parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError(SIGNIN_INCOMPLETE)
-        if login_place(landed) == login_place(login_url) and json.loads(
-            step("eval", LOGIN_FORM)
-        ):
-            raise ValueError(SIGNIN_INCOMPLETE)
-        return parts._replace(
-            netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
-        ).geturl()
+        while time.monotonic() < deadline:
+            status, _, landed, _ = settled_after_moves(step)
+            parts = urlsplit(landed)
+            if (
+                status >= 400
+                or parts.scheme not in ("http", "https")
+                or not parts.hostname
+            ):
+                break
+            if login_place(landed) != login or not json.loads(step("eval", LOGIN_FORM)):
+                return parts._replace(
+                    netloc=parts.netloc.rsplit("@", 1)[-1], query="", fragment=""
+                ).geturl()
+            step("wait", "200")
     except (ValueError, TypeError):
-        raise ValueError(SIGNIN_INCOMPLETE) from None
+        raise ValueError(incomplete) from None
+    raise ValueError(incomplete)
 
 
 def check_saved(
     step: Callable[..., str], state: Path, landing: str, login_url: str
-) -> None:
+) -> bool:
     from browser_indexed_db import check_restored, safe_step, start_with_state
     from ui_load_frames import settled_after_moves
 
@@ -86,35 +87,63 @@ def check_saved(
         raise ValueError(problem) from None
     if login_place(where) == login_place(login_url):
         if login_place(landing) == login_place(login_url):
-            print(
-                "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
-                file=sys.stderr,
-            )
-            return
+            return False
         raise ValueError(
             "the saved state can hold cookies, localStorage, sessionStorage and supported IndexedDB; "
-            "this app keeps its sign-in in a place that could not be saved"
+            f"this app keeps its sign-in in a place that could not be saved. {GAP}"
         )
     if status >= 400:
         raise ValueError(f"{problem}; the page answered HTTP {status}")
-    check_restored(step, str(state), where)
+    check_restored(step, str(state), where, check_origin=False)
+    return True
 
 
-def save_page_state(step: Callable[..., str], pending: Path, landing: str) -> None:
-    from browser_indexed_db import COPY_KEY, dump_indexed_db, safe_step
+def save_page_state(step: Callable[..., str], pending: Path, landing: str) -> str:
+    from browser_indexed_db import COPY_KEY, CopyRefused, dump_indexed_db, safe_step
 
-    copy = dump_indexed_db(step)
+    safe_step(
+        step,
+        "the browser could not save the sign-in state",
+        "state",
+        "save",
+        str(pending),
+    )
+    pending.chmod(0o600)
+    try:
+        copy = dump_indexed_db(step)
+    except CopyRefused as error:
+        return str(error)
     parts = urlsplit(landing)
     if copy["origin"] != f"{parts.scheme}://{parts.netloc}":
         raise ValueError("the page moved before the browser could save its IndexedDB")
-    safe_step(
-        step, "the browser could not save the sign-in state", "state", "save", str(pending)
-    )
-    pending.chmod(0o600)
     if copy["databases"]:
         saved = json.loads(pending.read_text())
         saved[COPY_KEY] = copy
         pending.write_text(json.dumps(saved) + "\n")
+    return ""
+
+
+def verify_page_state(
+    step: Callable[..., str], state: Path, landing: str, login_url: str, skipped: str
+) -> None:
+    try:
+        verified = check_saved(step, state, landing, login_url)
+    except ValueError:
+        if skipped:
+            raise ValueError(f"{skipped}. {GAP}") from None
+        raise
+    if skipped:
+        if not verified:
+            raise ValueError(f"{skipped}. {GAP}")
+        print(
+            f"browser: skipped {skipped}; the sign-in worked without it",
+            file=sys.stderr,
+        )
+    elif not verified:
+        print(
+            "browser: the saved sign-in check cannot tell whether the app signed in at its login URL",
+            file=sys.stderr,
+        )
 
 
 def signin(root: Path, argv: list[str]) -> int:
@@ -144,6 +173,11 @@ def signin(root: Path, argv: list[str]) -> int:
     tool = ensure_tool()
     limit_sessions(tool, folder, args.session)
     login = f"{args.role}-{uuid.uuid4().hex[:12]}"
+    incomplete = (
+        "the sign-in did not complete within the wait limit. Check the role URL and credential "
+        f"names {role['username_env']} and {role['password_env']}, then run "
+        f"`browser signin {args.role}` again."
+    )
 
     def step(*arguments: str, text: str | None = None) -> str:
         return require(
@@ -158,7 +192,7 @@ def signin(root: Path, argv: list[str]) -> int:
         try:
             safe_step(
                 step,
-                SIGNIN_INCOMPLETE,
+                incomplete,
                 "auth",
                 "save",
                 login,
@@ -169,9 +203,9 @@ def signin(root: Path, argv: list[str]) -> int:
                 "--password-stdin",
                 text=password,
             )
-            safe_step(step, SIGNIN_INCOMPLETE, "auth", "login", login)
-            landing = landing_page(step, role["url"])
-            save_page_state(step, pending, landing)
+            safe_step(step, incomplete, "auth", "login", login)
+            landing = landing_page(step, role["url"], incomplete)
+            skipped = save_page_state(step, pending, landing)
         finally:
             run_tool(tool, folder, args.session, "auth", "delete", login)
             closed = run_tool(tool, folder, args.session, "close")
@@ -180,7 +214,7 @@ def signin(root: Path, argv: list[str]) -> int:
                 "the browser could not close the sign-in session to check its saved state"
             )
         try:
-            check_saved(step, pending, landing, role["url"])
+            verify_page_state(step, pending, landing, role["url"], skipped)
         finally:
             run_tool(tool, folder, args.session, "close")
         pending.replace(state)
