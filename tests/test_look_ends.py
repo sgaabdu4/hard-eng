@@ -836,11 +836,19 @@ def test_a_current_engine_record_does_not_qualify_other_records_at_its_commit(
     tmp_path: Path,
 ) -> None:
     from look_skipped import old_findings
-    from test_base_capture_counts import SETUP, at, read, save, take, update_branch
+    from test_base_capture_counts import (
+        SETUP,
+        at,
+        browser_setup,
+        read,
+        save,
+        take,
+        update_branch,
+    )
     from test_ui_regress_app_commit import SCALE
 
     root, base, first, _ = update_branch(tmp_path)
-    head = save(root, {SETUP: "x = 3\n"})
+    head = save(root, {SETUP: browser_setup()})
     at(root, first)
     take(root, "qualified", route="/other")
     take(root, "no-pins", {390: [SCALE]}, old_tool=True, shared="same")
