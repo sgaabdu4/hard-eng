@@ -6,7 +6,7 @@ import re
 from gate_config import JsonObject
 from person_words import _codex_text, folded, typed_text
 
-SENTENCE_END = re.compile(r"(?<!\.[A-Za-z])[.!]\s|\n")
+SENTENCE_END = re.compile(r"(?<!\.[A-Za-z])[.!]\s|\n[ \t]*\n")
 
 
 def asked_answers(data: bytes) -> list[tuple[str, str]]:
@@ -96,7 +96,7 @@ def _agent_text(entry: JsonObject) -> str:
 
 
 def _only_question(text: str) -> str | None:
-    """The folded sentence that ends at the one `?` of the text, or None when the text asks no question or more than one."""
+    """The folded sentence that ends at the one `?` of the text, or None when the text asks no question or more than one; a single line break does not end a sentence, a blank line does, so a wrapped question or a list is read whole."""
     if text.count("?") != 1:
         return None
     end = text.index("?") + 1

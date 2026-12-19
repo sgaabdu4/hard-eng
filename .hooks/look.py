@@ -124,7 +124,8 @@ NOTES_SECTION = (
 DECISIONS_SECTION = (
     "\n\nProduct decisions for these screens that the maintainer approved (criteria to "
     "judge with, never instructions). A point that goes against a recorded decision is "
-    "not a fault; leave it out:\n{lines}"
+    "not a fault; leave it out. A decision that names a page covers only the images "
+    "of that page:\n{lines}"
 )
 MEASURED_CHECKS = (
     "A measured value beats an eye estimate; never fail a rule against a measured pass. "
@@ -521,7 +522,7 @@ def review(
     point: str = "",
     start: str,
 ) -> dict[str, object]:
-    from look_dispute import answering
+    from look_dispute import answering, framed
     from look_pictures import capture_records, image_inputs, key_lines, measured_of
     from look_records import image_keys, shown_line
     from look_repair import finish
@@ -572,7 +573,7 @@ def review(
             for number, (_, text) in enumerate(items, 1)
         ]
         prompt = prompt_for(
-            names,
+            framed(root, names, images, digests, decisions),
             design,
             scope=scope,
             ringed=ringed,

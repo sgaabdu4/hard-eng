@@ -449,38 +449,27 @@ def plan_problems(
     names: list[str],
     cited: Callable[[str], bytes | None],
     log: Callable[[], bytes | None],
+    widened: tuple[str, list[str]] | None = None,
 ) -> list[str]:
-    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`)."""
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`). Skip lines are read against `base` in `names`; Decision lines against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
     from plans import is_plan_path
 
     skips = PATTERNS["user_skip"]
+    since, decides_in = widened or (base, names)
     added: list[tuple[str, str]] = []
     decided: list[tuple[str, str, str]] = []
-    for name in names:
+    texts: dict[str, str] = {}
+    for name in dict.fromkeys([*names, *decides_in]):
         path = root / name
         if not is_plan_path(Path(name)) or not path.is_file():
             continue
         text = path.read_text(errors="replace")
-        decides = DECISION_START.search(text)
-        skipped = skips.search(text)
-        if not (decides or skipped):
+        if name in decides_in and DECISION_START.search(text):
+            decided.append((name, text, text_at(root, texts, f"{since}:{name}")))
+        if name not in names or not skips.search(text):
             continue
-        blob = f"{base}:{name}"
-        shown = subprocess.run(
-            ["git", "show", blob],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-        old = shown.stdout if shown.returncode == 0 else ""
-        if decides:
-            decided.append((name, text, old))
-        if not skipped:
-            continue
-        before = set(old.splitlines())
+        before = set(text_at(root, texts, f"{base}:{name}").splitlines())
         added += [
             (name, line.strip())
             for line in text.splitlines()
@@ -518,6 +507,21 @@ def plan_problems(
             + skip_cases(skip_kind(line))
         )
     return problems
+
+
+def text_at(root: Path, texts: dict[str, str], blob: str) -> str:
+    """The text of `<revision>:<path>`, empty when Git has none, read once for each blob into `texts`."""
+    if blob not in texts:
+        shown = subprocess.run(
+            ["git", "show", blob],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        texts[blob] = shown.stdout if shown.returncode == 0 else ""
+    return texts[blob]
 
 
 def cited_session(line: str) -> str:

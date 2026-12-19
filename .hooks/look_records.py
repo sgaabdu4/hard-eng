@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from challenge import store
-from decision_lines import DECISION_ROUTE
+from decision_lines import for_route
 from look_answer import (
     KIND_TAG,
     Item,
@@ -62,7 +62,7 @@ def image_keys(
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image. Per image: its bytes, its ring boxes, measured values and capture notes, and the plan Decision lines and scope lines for its screen (see `_for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
+    """One key for each image. Per image: its bytes, its ring boxes, measured values and capture notes, and the plan Decision lines and scope lines for its screen (see `decision_lines.for_route`). The same for every image: the rule lines that the reviewer judges and the design documents. Prompt wording and scope lines that name no route stay out; a Decision line counts by its words, not by its place in the plan."""
     import look
     from look_answer import judged_lines
     from look_ends import decision_text
@@ -79,8 +79,8 @@ def image_keys(
                 [
                     rules,
                     design_digest,
-                    _for_route(texts, routes.get(digest, ""), True),
-                    _for_route(lines, routes.get(digest, ""), False),
+                    for_route(texts, routes.get(digest, ""), True),
+                    for_route(lines, routes.get(digest, ""), False),
                     digest,
                     ringed.get(name, []),
                     values.get(name, ""),
@@ -93,33 +93,19 @@ def image_keys(
 
 
 def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
-    """The page path of each image that a `.hard-eng/browser` record holds."""
+    """The page path of each image that a `.hard-eng/browser` record holds; bytes that the records hold under more than one route get none, so every line that names a route counts for them (see `decision_lines.for_route`)."""
     if root is None:
         return {}
     from ui_proof import browser_record_files
 
     wanted = set(digests)
+    found: dict[str, set[str]] = {}
+    for _, item in browser_record_files(root):
+        if item["sha256"] in wanted and isinstance(route := item.get("route"), str):
+            found.setdefault(item["sha256"], set()).add(route)
     return {
-        item["sha256"]: route
-        for _, item in browser_record_files(root)
-        if item["sha256"] in wanted and isinstance(route := item.get("route"), str)
+        digest: routes.pop() for digest, routes in found.items() if len(routes) == 1
     }
-
-
-def _for_route(lines: list[str], route: str, unnamed: bool) -> list[str]:
-    """The plan lines for an image taken on `route`: each line that names a route the page is on or below, and, when `unnamed` is true, each line that names no route. An image with no known route keeps every line that names a route, and, when `unnamed` is true, every line that names no route too."""
-    from ui_proof import on_route
-
-    kept = []
-    for line in lines:
-        named = DECISION_ROUTE.findall(line)
-        if (
-            (unnamed and not named)
-            or (named and not route)
-            or any(on_route(route, found) for found in named)
-        ):
-            kept.append(line)
-    return kept
 
 
 def _same(recorded: object, wanted: object) -> bool:
@@ -146,7 +132,7 @@ def carried_record(
     import look
     import look_dispute
 
-    if not look_dispute.cites_hold(root, head, record):
+    if not look_dispute.carries(root, head, record):
         return None
     entries = look.listed_images(record)
     digests = [str(item["sha256"]) for item in entries]
@@ -210,10 +196,10 @@ def branch_records(
     held, void = owners, set()
     if not owners <= {head}:
         from look_branch import branch_commits
-        from look_dispute import rests_on_reuse
+        from look_dispute import reused_records
 
         held = branch_commits(root, owners, head)
-        void = {p for p, r, o in found if o != head and rests_on_reuse(root, head, r)}
+        void = reused_records(root, head, found, held)
     for path, record, owner in found:
         if owner in held and path not in void:
             yield path, record
@@ -479,8 +465,12 @@ def combined(
         for image, digest in zip(images, digests, strict=True)
     ]
     if fresh is None:
+        from look_dispute import explaining
+
         for key in ("plan", "plan_sha256", "disputes"):
             record.pop(key, None)
+        if disputes := explaining(base, covered):
+            record["disputes"] = disputes
     return record
 
 
@@ -993,8 +983,8 @@ def _scope_changed(
         ["git", "show", spec], cwd=root, capture_output=True, check=False
     )
     try:
-        return shown.returncode == 0 and _for_route(
+        return shown.returncode == 0 and for_route(
             look.bounded_scope(shown.stdout, plan).splitlines(), "", False
-        ) != _for_route(scope.splitlines(), "", False)
+        ) != for_route(scope.splitlines(), "", False)
     except ValueError:
         return False

@@ -28,9 +28,10 @@ def nothing_removed(line: str) -> bool:
 
 
 BOUND_END = re.compile(
-    rf"(?i){COUNT_LIST}\s+(?:kept|added)\b|\b(?:kept|added)\s*:?\s*\d|\bkept\s*:"
-    rf"|\b[a-z]+(?:[ -][a-z]+)*:\s*(?:{COUNT_LIST}\s+(?:kept|added|removed)\b|(?:kept|added|removed)\s*:?\s*\d)"
+    rf"(?i){COUNT_LIST}\s+(?:kept|added|removed)\b"
+    r"|\b(?:kept|added|removed)\s*:?\s*\d|\bkept\s*:"
 )
+BRACKETS = re.compile(r"\s*\(([^)]*)\)")
 REMOVED_LABEL = re.compile(r"(?i)\bremoved\s*(?:\([^)]*\)\s*)?:(?!\s*\d)")
 COUNT_WORDS = frozenset(("kept", "removed", "added"))
 
@@ -41,18 +42,17 @@ def plain_words(text: str) -> str:
 
 
 def bound_texts(line: str) -> list[str]:
-    """The text after each removed count above 0 and after a `Removed:` or `Removed (<words>):` label, each up to a kept or added count, a `Kept:` label, a screen label such as `small mobile:` before the next counts (all its words), or the line end."""
+    """The text that names removed elements, in the two taught forms only: the round brackets right after each removed count above 0, and the text after a `Removed:` or `Removed (<words>):` label up to the next kept, added or removed count, a `Kept:` label or the line end. Other text after a count names nothing."""
     counts = [m for m in count_matches(line) if any(map(int, NUMBER.findall(m[1])))]
-    starts = [match.end() for match in (*counts, *REMOVED_LABEL.finditer(line))]
-    ends = [BOUND_END.search(line, start) for start in starts]
-    return [
-        line[start : end.start() if end else len(line)]
-        for start, end in zip(starts, ends, strict=True)
-    ]
+    named = [found[1] for m in counts if (found := BRACKETS.match(line, m.end()))]
+    for label in REMOVED_LABEL.finditer(line):
+        end = BOUND_END.search(line, label.end())
+        named.append(line[label.end() : end.start() if end else len(line)])
+    return named
 
 
 def names_no_removal(line: str) -> bool:
-    """True when the line removes something but no text bound to a removed count or a `Removed:` label holds a word of three letters or more."""
+    """True when the line removes something but no text that names removed elements (see `bound_texts`) holds a word of three letters or more."""
     words = plain_words(" ".join(bound_texts(line))).split()
     return any(removed_counts(line)) and not [
         word for word in words if len(word) > 2 and word not in COUNT_WORDS

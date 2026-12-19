@@ -278,9 +278,8 @@ def test_a_rerun_after_another_plan_quotes_the_disputed_answer_reads_the_image_a
     assert record["outcome"] == "findings"
 
 
-def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reuse(
-    tmp_path: Path, project: Path
-) -> None:
+def approved_clean_review(tmp_path: Path, project: Path) -> list[Path]:
+    """A clean look run on a branch whose plan holds the owner Decision line, which the reviewer reads as approved; returns the images."""
     branch_off(project)
     decision_plan(project)
     images = make_images(project, 1)
@@ -289,6 +288,13 @@ def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reu
         run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"]
         == "clean"
     )
+    return images
+
+
+def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reuse(
+    tmp_path: Path, project: Path
+) -> None:
+    images = approved_clean_review(tmp_path, project)
     reuse_in_menu_plan(project)
     log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
     log.unlink()
@@ -296,6 +302,45 @@ def test_a_clean_review_that_read_a_decision_as_approved_is_read_again_after_reu
     assert log.exists()
     assert "keep it: the close dialog asks for a note" not in prompt_text(log)
     assert record["outcome"] == "findings"
+
+
+def test_a_clean_review_that_read_a_decision_as_approved_backs_no_head_after_reuse(
+    tmp_path: Path, project: Path
+) -> None:
+    import local_ui_proof
+    import look_records
+    import ui_proof
+
+    images = approved_clean_review(tmp_path, project)
+    (project / "notes.txt").write_text("unrelated\n")
+    assert len(look_records.records_for(project, commit(project, "notes"))) == 1
+    reuse_in_menu_plan(project)
+    head = head_of(project)
+    assert look_records.records_for(project, head) == []
+    after = [image.read_bytes() for image in images]
+    problem = ui_proof.look_problem(project, head, "", after)
+    assert problem is not None and "no record" in problem
+    opened = [{ui_measure_sha(image) for image in images}]
+    problem = local_ui_proof._local_look_problem(
+        project, project, head, opened, False, 0, lambda _: None
+    )
+    assert problem is not None and "no record" in problem
+
+
+def test_a_rerun_that_holds_back_a_disputed_image_keeps_the_dispute(
+    tmp_path: Path, project: Path
+) -> None:
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    next_head(project)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert not log.exists()
+    assert record["outcome"] == "clean"
+    held = cast(list[dict[str, object]], record.get("disputes", []))
+    assert [entry.get("relied") for entry in held] == [f"{PLAN}:{line}"]
 
 
 @pytest.mark.parametrize(
@@ -701,3 +746,47 @@ def test_the_dispute_help_names_each_condition_of_a_decision_cite() -> None:
         assert "route of its image in backticks or quotes" in text
     ux = (SOURCE / ".agents/skills/he-plan/references/ux.md").read_text()
     assert "hold each of those names as one phrase" in " ".join(ux.split())
+
+
+@pytest.mark.parametrize("above", [True, False], ids=["above", "below"])
+def test_a_new_line_that_quotes_the_answer_of_a_page_review_stops_its_carry(
+    tmp_path: Path, project: Path, above: bool
+) -> None:
+    import look_records
+    from test_look_decision_placement import capture_record
+    from test_look_facts import values
+
+    branch_off(project)
+    line = decision_plan(project, CHOICE.replace("stays —", "stays on /leads —"))
+    images = make_images(project, 1)
+    capture_record(images[0], "/leads", values(), head_of(project))
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    found = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert found["outcome"] == "clean"
+    orders = CHOICE.replace(
+        "`the close dialog asks for a note` stays", "`site menu` goes on /orders"
+    )
+    text = (project / PLAN).read_text().splitlines()
+    text.insert(line - 1 if above else line, orders)
+    (project / PLAN).write_text("\n".join(text) + "\n")
+    assert look_records.records_for(project, commit(project, "orders line")) == []
+
+
+def test_a_decision_dispute_of_a_carried_finding_reads_the_plans_of_its_commit_once(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_dispute
+
+    branch_off(project)
+    images, line = decision_findings(tmp_path, project)
+    next_head(project)
+    scanned: list[str] = []
+    real = look_dispute._branch_decisions
+
+    def counted(root: Path, head: str) -> list[object]:
+        scanned.append(head)
+        return list(real(root, head))
+
+    monkeypatch.setattr(look_dispute, "_branch_decisions", counted)
+    assert dispute(project, images, NEW, [f"{PLAN}:{line}-{line}"]) == 0
+    assert scanned == [head_of(project)]
