@@ -811,8 +811,7 @@ def test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions(
     role: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from browser_indexed_db import start_with_state
-    from ui_load_frames import tool_steps
+    from ui_load_frames import set_viewport, tool_steps
 
     def sign_in_with_cookie(handler: Site) -> None:
         handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
@@ -860,7 +859,7 @@ def test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions(
         step, _, _ = tool_steps(tool, tmp_path, session())
         try:
             count = len(seen)
-            start_with_state(step, str(role), "set", "viewport", "390", "900")
+            set_viewport(step, 390, str(role))
             assert len(seen) == count
             for path in ("/", "/app.html"):
                 step("open", f"{site}{path}")

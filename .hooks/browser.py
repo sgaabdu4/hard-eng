@@ -686,7 +686,6 @@ def capture_page(
 ) -> tuple[Path, str, str]:
     """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
     import ui_load_frames as load
-    from browser_indexed_db import check_restored
     from browser_notes import pointer_file
     from ui_shell import wait_for_app
 
@@ -727,7 +726,11 @@ def capture_page(
             "its record marks it",
             file=sys.stderr,
         )
-    restored = args.state and check_restored(args.state, landed)
+    restored = False
+    if args.state:
+        from browser_indexed_db import check_restored
+
+        restored = check_restored(args.state, landed)
     frames = load.frame_findings(before, loading, load.page_frame(step))
     pointer_file(folder, args.session).unlink(missing_ok=True)
     opening = "" if args.reused and not restored else "plain-batch"

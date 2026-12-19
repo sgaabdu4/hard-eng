@@ -394,9 +394,8 @@ def capture_stepped_page(
         run_tool,
         shoot_page,
     )
-    from browser_indexed_db import check_restored, start_with_state
     from browser_notes import pointer_file
-    from ui_load_frames import tool_steps
+    from ui_load_frames import set_viewport, tool_steps
     from ui_requests import settle_script
 
     folder = output_folder(root)
@@ -406,9 +405,7 @@ def capture_stepped_page(
         else (run_tool(tool, folder, args.session, "close").returncode != 0)
     )
     step_tool, _, _ = tool_steps(tool, root, args.session)
-    restored = start_with_state(
-        step_tool, args.state, "set", "viewport", str(width), "900"
-    )
+    restored = set_viewport(step_tool, width, args.state)
     reused = reused and not restored
     for step in (
         ("open", args.url),
@@ -442,6 +439,8 @@ def capture_stepped_page(
                 "so no image was kept"
             )
         if args.state:
+            from browser_indexed_db import check_restored
+
             refuse_sign_in_page(root, args, str(landed), width)
             check_restored(args.state, str(landed))
         if busy:
