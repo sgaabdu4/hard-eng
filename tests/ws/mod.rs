@@ -157,7 +157,7 @@ impl Repo {
             "--records",
             hard_eng::git::path_text(&self.records)?,
         ]);
-        if command == "verify" {
+        if matches!(command, "verify" | "check") {
             if !self.xdg.exists() && !env.iter().any(|(key, _)| *key == "XDG_DATA_HOME") {
                 link_tree(
                     &hard_eng::tools::data_dir_from_env()?.join("tools/bun"),

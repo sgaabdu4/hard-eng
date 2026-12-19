@@ -1118,6 +1118,223 @@ fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
     )
 }
 
+const CHECKED: &[&str] = &["js-lint"];
+
+fn check_store(repo: &Repo, hit: bool) -> Fine {
+    if repo.records.exists() {
+        fs::remove_dir_all(&repo.records)?;
+    }
+    let out = repo.run("check")?;
+    assert!(out.status.success(), "{}", say(&out));
+    for name in CHECKED {
+        let record = record_of(repo, name)?;
+        assert_eq!(record.result, Outcome::Success);
+        if hit {
+            let Evidence::StoreHit { path, key } = record.evidence else {
+                return Err(format!("expected a hit for {name}").into());
+            };
+            assert_eq!(key, record.inputs);
+            assert!(Path::new(&path).is_file());
+        } else {
+            assert!(
+                matches!(record.evidence, Evidence::ToolReport { .. }),
+                "{name}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
+    let first = ready("store-check-copy")?;
+    change(&first)?;
+    check_store(&first, false)?;
+    let second = second_worktree(&first, "store-check-copy-two")?;
+    check_store(&second, true)?;
+    for job in CHECKED {
+        let Evidence::ToolReport { path } = record_of(&first, job)?.evidence else {
+            return Err("missing first report".into());
+        };
+        let Evidence::StoreHit { path: other, .. } = record_of(&second, job)?.evidence else {
+            return Err("missing restored report".into());
+        };
+        assert_ne!(path, other);
+        assert_eq!(fs::read(path)?, fs::read(other)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
+    let repo = ready("store-check-inputs")?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let file = repo.root.join(MONEY);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+    check_store(&repo, false)?;
+    let dir = repo.root.join("packages/shared/src");
+    fs::write(dir.join("added.ts"), "export const number = 2;\n")?;
+    check_store(&repo, false)?;
+    fs::rename(dir.join("added.ts"), dir.join("renamed.ts"))?;
+    check_store(&repo, false)?;
+    repo.append("tsconfig.base.json", "\n")?;
+    check_store(&repo, false)?;
+    fs::remove_file(dir.join("renamed.ts"))?;
+    check_store(&repo, false)?;
+    git(
+        &repo.root,
+        &["commit", "-qm", "moved base", "--allow-empty"],
+    )?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let repo = Repo { base, ..repo };
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    Ok(())
+}
+
+#[test]
+fn damaged_or_lost_check_reports_force_a_fresh_run() -> Fine {
+    let repo = ready("store-check-damage")?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    for lost in [false, true] {
+        for job in CHECKED {
+            let key = record_of(&repo, job)?.inputs;
+            let evidence = repo.store().join(key).join("report");
+            if lost {
+                fs::remove_file(evidence)?;
+            } else {
+                fs::write(evidence, "broken")?;
+            }
+        }
+        check_store(&repo, false)?;
+        check_store(&repo, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
+    let repo = ready("store-check-ci")?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    let prior = entries(&repo);
+    let ci = || -> Fine {
+        let out = repo.run_with_env("check", &[("CI", "true")])?;
+        assert!(out.status.success(), "{}", say(&out));
+        for name in CHECKED {
+            assert!(matches!(
+                record_of(&repo, name)?.evidence,
+                Evidence::ToolReport { .. }
+            ));
+        }
+        assert_eq!(entries(&repo), prior);
+        Ok(())
+    };
+    ci()?;
+    repo.append("tsconfig.base.json", "\n")?;
+    ci()?;
+    fs::remove_dir_all(repo.root.join("node_modules"))?;
+    repo.run("check")?;
+    for name in CHECKED {
+        assert!(matches!(
+            record_of(&repo, name)?.evidence,
+            Evidence::ToolReport { .. }
+        ));
+    }
+    assert_eq!(entries(&repo), prior);
+    Ok(())
+}
+
+#[test]
+fn a_failing_lint_job_always_runs_again() -> Fine {
+    let repo = ready("store-lint-failure")?;
+    repo.append(LIST, "\nexport var counter = 1;\n")?;
+    for _ in 0..2 {
+        let out = repo.run("check")?;
+        assert!(!out.status.success());
+        assert!(say(&out).contains("eslint(no-var)"));
+        let record = record_of(&repo, "js-lint")?;
+        assert_eq!(record.result, Outcome::Failure);
+        assert!(!repo.store().join(record.inputs).exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_ignored_setting_and_an_install_link_are_check_inputs() -> Fine {
+    let repo = ready("store-check-ignored")?;
+    repo.append(".gitignore", "\nlocal.json\n")?;
+    let path = "packages/shared/src/jsconfig.json";
+    write(&repo.root, path, r#"{"extends":"../../../local.json"}"#)?;
+    write(&repo.root, "local.json", "{}")?;
+    change(&repo)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    write(&repo.root, "local.json", "{ }")?;
+    check_store(&repo, false)?;
+    let link = repo.root.join("node_modules/@types/bun");
+    let target = fs::read_link(&link)?;
+    fs::remove_file(&link)?;
+    std::os::unix::fs::symlink(Path::new(".").join(target), &link)?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)?;
+    write(&repo.root, path, r#"{"extends":"/outside.json"}"#)?;
+    check_store(&repo, false)?;
+    check_store(&repo, false)?;
+    Ok(())
+}
+
+#[test]
+fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
+    let repo = ready("store-check-moved")?;
+    repo.append(".gitignore", "\nlocal.json\n")?;
+    write(
+        &repo.root,
+        "packages/shared/src/jsconfig.json",
+        r#"{"extends":"../../../local.json"}"#,
+    )?;
+    write(&repo.root, "local.json", "{}")?;
+    change(&repo)?;
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    let stub = scratch("store-check-editor")?.join("bun");
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\nif [ \"$2\" = lint ]; then echo ' ' >> local.json; fi\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let options = hard_eng::check::Options {
+        root: repo.root.clone(),
+        records: repo.records.clone(),
+        base: repo.base.clone(),
+        tools: hard_eng::check::Tools {
+            bun: stub.into(),
+            store: Some(repo.store()),
+        },
+    };
+    let summary = hard_eng::check::run(&options)?;
+    assert!(
+        !summary.passed && summary.lines.join(" ").contains("changed during the run"),
+        "{summary:?}"
+    );
+    assert!(repo.records(CHECKED)?.is_empty());
+    assert!(entries(&repo).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_new_bun_pin_misses_stored_checks() -> Fine {
+    pin_misses("store-check-pin", CHECKED, |options| {
+        hard_eng::check::run_as(options, Writer::DeveloperMachine {}, None)
+    })
+}
+
 const COVER: &str = "changed-lines-covered";
 const EVIDENCE: &str = "changed-lines-covered.evidence.json";
 const TYPES: &str = "packages/shared/src/types.ts";

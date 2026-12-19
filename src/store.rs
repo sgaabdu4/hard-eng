@@ -23,6 +23,7 @@ pub struct Output {
 pub enum Lookup {
     Hit(Vec<Output>),
     Coverage(Vec<u8>),
+    Report(Vec<u8>),
     Miss,
     Damaged(String),
 }
@@ -35,6 +36,8 @@ struct Manifest {
     starts: Vec<Saved>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coverage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    report: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,14 +102,18 @@ impl Store {
     }
 
     pub fn save_coverage(&self, key: &str, evidence: &[u8]) -> Result<(), CheckError> {
-        self.save_entry(key, &[], Some(evidence))
+        self.save_entry(key, &[], Some((COVERAGE, evidence)))
+    }
+
+    pub fn save_report(&self, key: &str, evidence: &[u8]) -> Result<(), CheckError> {
+        self.save_entry(key, &[], Some(("report", evidence)))
     }
 
     fn save_entry(
         &self,
         key: &str,
         outputs: &[Output],
-        evidence: Option<&[u8]>,
+        evidence: Option<(&str, &[u8])>,
     ) -> Result<(), CheckError> {
         if !is_key(key) {
             return Err(CheckError("the store key is not a digest".into()));
@@ -128,7 +135,10 @@ impl Store {
         if fs::rename(temp, &target).is_ok() {
             return Ok(());
         }
-        if matches!(self.lookup(key), Lookup::Hit(_) | Lookup::Coverage(_)) {
+        if matches!(
+            self.lookup(key),
+            Lookup::Hit(_) | Lookup::Coverage(_) | Lookup::Report(_)
+        ) {
             return fs::remove_dir_all(temp).map_err(io);
         }
         fs::remove_dir_all(&target).map_err(io)?;
@@ -140,7 +150,7 @@ fn build(
     temp: &Path,
     key: &str,
     outputs: &[Output],
-    evidence: Option<&[u8]>,
+    evidence: Option<(&str, &[u8])>,
 ) -> Result<(), CheckError> {
     let mut starts = Vec::new();
     for (number, output) in outputs.iter().enumerate() {
@@ -154,14 +164,19 @@ fn build(
             lcov: output.lcov.as_deref().map(sha256_hex),
         });
     }
-    if let Some(bytes) = evidence {
-        fs::write(temp.join(COVERAGE), bytes).map_err(io)?;
+    if let Some((name, bytes)) = evidence {
+        fs::write(temp.join(name), bytes).map_err(io)?;
     }
     let manifest = Manifest {
         format: FORMAT,
         key: key.to_owned(),
         starts,
-        coverage: evidence.map(sha256_hex),
+        coverage: evidence
+            .filter(|(name, _)| *name == COVERAGE)
+            .map(|(_, bytes)| sha256_hex(bytes)),
+        report: evidence
+            .filter(|(name, _)| *name == "report")
+            .map(|(_, bytes)| sha256_hex(bytes)),
     };
     let text = serde_json::to_string(&manifest)
         .map_err(|error| CheckError(format!("a store entry cannot be written: {error}")))?;
@@ -176,6 +191,12 @@ fn read_entry(entry: &Path, key: &str) -> Result<Lookup, String> {
         serde_json::from_str(&text).map_err(|_| "the manifest is not valid".to_owned())?;
     if manifest.format != FORMAT || manifest.key != key {
         return Err("the manifest is for another key or format".into());
+    }
+    if let Some(digest) = manifest.report {
+        if !manifest.starts.is_empty() || manifest.coverage.is_some() {
+            return Err("the entry mixes a check report with other outputs".into());
+        }
+        return read_checked(entry, "report", &digest).map(Lookup::Report);
     }
     if let Some(digest) = manifest.coverage {
         if !manifest.starts.is_empty() {

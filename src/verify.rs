@@ -151,8 +151,7 @@ pub fn run_as(
         owners: &owners,
         left_out: left_out(options, &dir),
     };
-    let in_ci = matches!(writer, Writer::CiRun { .. })
-        || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0");
+    let in_ci = origin::in_ci(&writer, ci);
     let mut reuse = Reuse::open(options, in_ci, &naming)?;
     let ran = if plans.is_empty() {
         None

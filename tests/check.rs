@@ -188,6 +188,7 @@ fn the_same_content_gives_the_same_records() -> Result<(), Box<dyn Error>> {
     assert!(repo.run("check")?.status.success());
     let first = repo.records(&JOBS)?;
     fs::remove_dir_all(&repo.records)?;
+    fs::remove_dir_all(repo.xdg.join("hard-eng/store"))?;
     assert!(repo.run("check")?.status.success());
     assert_eq!(repo.records(&JOBS)?, first);
     Ok(())

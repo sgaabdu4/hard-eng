@@ -150,6 +150,47 @@ pub fn coverage(
     Ok(sha256_hex(text.body.as_bytes()))
 }
 
+pub struct Check<'a> {
+    pub root: &'a Path,
+    pub tree: &'a str,
+    pub base: &'a str,
+    pub bun: &'a str,
+    pub packages: &'a BTreeSet<String>,
+    pub files: &'a [String],
+}
+
+pub fn check(
+    inputs: &Check<'_>,
+    job: &str,
+    flags: &[&str],
+    rules: &str,
+) -> Result<String, Unnamed> {
+    let mut text = Text {
+        body: String::new(),
+        files: 0,
+    };
+    text.line(&[FORMAT, "job", job, "rules", "1", rules]);
+    tool_header(&mut text, inputs.bun, flags, &[]);
+    text.line(&["tree", inputs.tree]);
+    text.line(&["base", inputs.base]);
+    let root = inputs.root;
+    above_root(root)?;
+    let mut dirs = BTreeSet::from([String::new()]);
+    for path in inputs.files {
+        text.line(&["path", path]);
+        for dir in Path::new(path).ancestors().skip(1) {
+            dirs.insert(text_of(dir)?.to_owned());
+        }
+    }
+    let mut wanted = config_paths(root, &dirs, Settings::Probe)?;
+    wanted.extend(env_files(root, "")?);
+    wanted.extend(inputs.files.iter().cloned());
+    wanted.extend(lockfiles(root)?);
+    write_settings(root, &wanted, &mut text)?;
+    installed(root, inputs.packages, &mut text)?;
+    Ok(sha256_hex(text.body.as_bytes()))
+}
+
 fn kept_value(name: &str) -> String {
     match std::env::var_os(name) {
         None => "unset".to_owned(),
@@ -158,20 +199,24 @@ fn kept_value(name: &str) -> String {
     }
 }
 
-fn header(inputs: &Inputs<'_>, text: &mut Text) {
-    text.line(&[FORMAT, "job", jobs::TEST]);
+fn tool_header(text: &mut Text, bun: &str, flags: &[&str], extra: &[(&str, &str)]) {
     text.line(&["program", env!("CARGO_PKG_VERSION")]);
     text.line(&["platform", std::env::consts::OS, std::env::consts::ARCH]);
-    text.line(&["tool", "bun", inputs.bun]);
-    for flag in inputs.flags {
+    text.line(&["tool", "bun", bun]);
+    for flag in flags {
         text.line(&["flag", flag]);
     }
     for name in KEPT_ENV {
         text.line(&["kept", name, &kept_value(name)]);
     }
-    for (name, value) in TOOL_ENV.iter().chain(TEST_ENV.iter()) {
+    for (name, value) in TOOL_ENV.iter().chain(extra) {
         text.line(&["fixed", name, value]);
     }
+}
+
+fn header(inputs: &Inputs<'_>, text: &mut Text) {
+    text.line(&[FORMAT, "job", jobs::TEST]);
+    tool_header(text, inputs.bun, inputs.flags, &TEST_ENV);
     text.line(&["tree", inputs.tree]);
     text.line(&["base", inputs.base]);
     for (number, start) in inputs.starts.iter().enumerate() {
@@ -313,6 +358,11 @@ fn settings(
         wanted.extend(env_files(root, start.folder)?);
         wanted.extend(preloads(root, start.folder)?);
     }
+    wanted.extend(lockfiles(root)?);
+    write_settings(root, &wanted, text)
+}
+
+fn lockfiles(root: &Path) -> Result<Vec<String>, Unnamed> {
     let lock = LOCKFILES
         .iter()
         .filter(|name| fs::symlink_metadata(root.join(name)).is_ok())
@@ -321,8 +371,7 @@ fn settings(
     if lock.is_empty() {
         return Err(unnamed("the project has no bun.lock or bun.lockb"));
     }
-    wanted.extend(lock);
-    write_settings(root, &wanted, text)
+    Ok(lock)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

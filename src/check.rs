@@ -2,9 +2,11 @@ use crate::covered;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
+use crate::key;
 use crate::origin;
-use crate::record::Writer;
+use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::store::{Lookup, Store};
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
@@ -100,7 +102,18 @@ fn with_said(words: &str, said: &Said) -> String {
 }
 
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
-    let writer = origin::current()?;
+    run_as(options, origin::current()?, std::env::var_os("CI"))
+}
+
+pub fn run_as(
+    options: &Options,
+    writer: Writer,
+    ci: Option<OsString>,
+) -> Result<Summary, CheckError> {
+    let store = match &options.tools.store {
+        Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
+        _ => None,
+    };
     let work::Loaded {
         root,
         base,
@@ -139,8 +152,24 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     let mut passed = true;
     let mut ran = 0;
     let mut format_findings = false;
-    for run_job in [format_job, lint_job, switch_off_job, types_job] {
-        let job = run_job(&context)?;
+    let mut finished = Vec::new();
+    type Run = fn(&Context<'_>) -> Result<Job, CheckError>;
+    for (name, run_job) in [
+        (jobs::FORMAT, format_job as Run),
+        (jobs::LINT, lint_job),
+        (jobs::SWITCH_OFFS, switch_off_job),
+        (jobs::TYPES, types_job),
+    ] {
+        let saved = context.reusable(name);
+        let restored = match (&store, &saved) {
+            (Some(store), Some(entry)) => entry.restore(store, name)?,
+            _ => None,
+        };
+        let hit = restored.is_some();
+        let mut job = match restored {
+            Some(job) => job,
+            None => run_job(&context)?,
+        };
         if hasher.hash()? != context.tree {
             lines.push(format!(
                 "{}: a file changed during the run, so no record was written",
@@ -152,13 +181,55 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
                 lines,
             });
         }
-        write_record(&context.stamp(), &job)?;
+        if let Some(entry) = &saved {
+            job.inputs.clone_from(&entry.key);
+        }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
             format_findings |=
                 job.name == jobs::FORMAT && matches!(job.outcome, Outcome::Findings { .. });
             lines.extend(describe(&job));
+        }
+        finished.push((job, hit, saved));
+    }
+    for (job, _, entry) in &finished {
+        if entry.is_some()
+            && context
+                .reusable(job.name)
+                .is_none_or(|new| new.key != job.inputs)
+        {
+            return Ok(Summary {
+                passed: false,
+                lines: vec![
+                    format!(
+                        "{}: a file changed during the run, so no record was written",
+                        job.name
+                    ),
+                    "Next step: finish the edit, then run hard-eng check again.".to_owned(),
+                ],
+            });
+        }
+    }
+    for (job, hit, entry) in finished {
+        if hit {
+            let evidence = Evidence::StoreHit {
+                path: git::shown(&job.evidence),
+                key: job.inputs.clone(),
+            };
+            work::write_record_with(&context.stamp(), &job, evidence)?;
+        } else {
+            if let (Some(store), Some(_)) = (&store, entry)
+                && !job.skipped
+                && job.outcome == Outcome::Pass
+                && let Ok(bytes) = fs::read(&job.evidence)
+                && !bytes
+                    .windows(context.root.as_os_str().len())
+                    .any(|part| part == context.root.as_os_str().as_encoded_bytes())
+            {
+                let _ = store.save_report(&job.inputs, &bytes);
+            }
+            write_record(&context.stamp(), &job)?;
         }
     }
     if passed {
@@ -190,7 +261,61 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
     Ok(Summary { passed, lines })
 }
 
+struct Reusable {
+    key: String,
+    evidence: PathBuf,
+    format: Format,
+}
+
+impl Reusable {
+    fn restore(&self, store: &Store, name: &'static str) -> Result<Option<Job>, CheckError> {
+        let Lookup::Report(bytes) = store.lookup(&self.key) else {
+            return Ok(None);
+        };
+        if name == jobs::LINT {
+            fs::write(self.evidence.with_file_name(LINT_FILE), LINT_SETTINGS).map_err(io)?;
+        }
+        fs::write(&self.evidence, bytes).map_err(io)?;
+        let outcome = report::read(&self.format, Some(0), &self.evidence);
+        Ok((outcome == Outcome::Pass).then(|| Job {
+            name,
+            outcome,
+            skipped: false,
+            evidence: self.evidence.clone(),
+            inputs: self.key.clone(),
+        }))
+    }
+}
+
 impl Context<'_> {
+    fn reusable(&self, name: &str) -> Option<Reusable> {
+        let count = self.lintable.len();
+        let (file, format, flags, rules) = match name {
+            jobs::LINT if count > 0 => (
+                LINT_REPORT,
+                Format::BunLint(count),
+                [LINT_ARGS, &[LINT_FILE], LINT_OUTPUT, &["--"]].concat(),
+                LINT_SETTINGS,
+            ),
+            _ => return None,
+        };
+        let hash = self.bun.content_hash().ok()?;
+        let inputs = key::Check {
+            root: &self.root,
+            tree: &self.tree,
+            base: &self.base,
+            bun: &hash,
+            packages: &self.head_packages,
+            files: &self.lintable,
+        };
+        let key = key::check(&inputs, name, &flags, rules).ok()?;
+        Some(Reusable {
+            key,
+            evidence: self.dir.join(file),
+            format,
+        })
+    }
+
     fn stamp(&self) -> Stamp<'_> {
         Stamp {
             writer: &self.writer,
@@ -255,6 +380,9 @@ const FORMAT_ARGS: &[&str] = &[
     "--end-of-line",
     "lf",
 ];
+const LINT_FILE: &str = "js-lint.settings.json";
+const LINT_REPORT: &str = "js-lint.evidence.json";
+const LINT_OUTPUT: &[&str] = &["--format", "json"];
 pub const LINT_ARGS: &[&str] = &[
     CONFIG,
     "lint",
@@ -349,14 +477,17 @@ fn lint_job(context: &Context<'_>) -> Result<Job, CheckError> {
     if context.lintable.is_empty() {
         return skipped(context, NAME, "no changed JavaScript or TypeScript file");
     }
-    let settings = context.dir.join("js-lint.settings.json");
+    let settings = context.dir.join(LINT_FILE);
     fs::write(&settings, LINT_SETTINGS).map_err(io)?;
     let mut args = os(LINT_ARGS);
     args.push(settings.into_os_string());
-    args.extend(os(&["--format", "json"]));
+    args.extend(os(LINT_OUTPUT));
     args.extend(work::path_args(&context.lintable));
     let run = exec(context, &args)?;
-    let evidence = context.dir.join("js-lint.evidence.json");
+    if fs::read(context.dir.join(LINT_FILE)).map_err(io)? != LINT_SETTINGS.as_bytes() {
+        return Err(CheckError("lint settings changed during the run".into()));
+    }
+    let evidence = context.dir.join(LINT_REPORT);
     fs::write(&evidence, &run.stdout).map_err(io)?;
     Ok(Job {
         name: NAME,
