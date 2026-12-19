@@ -27,10 +27,7 @@ from look_ends import (
     decisions_of,
     ends_of,
 )
-from look_records import (
-    STORE,
-    changed_input,
-)
+from look_records import STORE, changed_input, unambiguous_keys
 from look_reviewer import (
     MEASURED_FILE,
     folder_proof,
@@ -646,15 +643,15 @@ def kept_verdict(
         return None
     if not isinstance(record, dict) or record.get("outcome") not in VERDICT_OUTCOMES:
         return None
-    wanted = dict(zip(digests, keys, strict=True))
     entries = record.get("images")
-    same = isinstance(entries, list) and all(
-        isinstance(item, dict)
-        and item.get("inputs") == wanted.get(str(item.get("sha256")))
-        and not (item.get("skipped") and item.get("sha256") in old)
+    if not isinstance(entries, list) or any(
+        not isinstance(item, dict)
+        or (item.get("skipped") and item.get("sha256") in old)
         for item in entries
-    )
-    return record if same and len(entries) == len(digests) else None
+    ):
+        return None
+    saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
+    return record if saved == sorted(zip(digests, keys, strict=True)) else None
 
 
 def held_from(
@@ -819,9 +816,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
-    base, covered = held_from(
-        root, head, point, kept, dict(zip(digests, keys, strict=True))
-    )
+    base, covered = held_from(root, head, point, kept, unambiguous_keys(digests, keys))
     if kept and (
         kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
     ):
