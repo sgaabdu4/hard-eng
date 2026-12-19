@@ -15,10 +15,10 @@ role = app.role
     [
         ("1-open", ""),
         ("2-reused", "in use"),
-        ("2---relaunch", "relaunch"),
-        ("2---profile", "profile"),
-        ("2---cdp", "cdp"),
-        ("2---auto-connect", "auto-connect"),
+        ("2-relaunch", "relaunch"),
+        ("2-profile", "profile"),
+        ("2-cdp", "cdp"),
+        ("2-auto-connect", "auto-connect"),
         ("3-plain", "restore"),
         ("4-large", "limit"),
         ("4-load", "load"),
@@ -70,30 +70,35 @@ def test_optional_copy_keeps_the_native_step(
             return json.dumps(json.dumps(result.get(case, True)))
         return ""
 
+    def verified(*args: object, **kwargs: object) -> bool:
+        return True
+
     def run(with_copy: bool) -> None:
         calls.clear()
         errors.clear()
-        data: dict[str, object] = {"cookies": [{"domain": "api.backend.test"}]}
+        domain = "api.backend.test" if case == "7-cookie" else "app.front.test"
+        data: dict[str, object] = {"cookies": [{"domain": domain}]}
         if with_copy and case != "7-cookie":
             data[app.COPY] = {} if case.startswith("5-") else copy
         state.write_text(json.dumps(data))
         if case == "8-encrypted":
             state.write_bytes(b"\xffencrypted")
-            monkeypatch.setattr(browser_signin, "check_saved", lambda *a, **kw: True)
+            monkeypatch.setattr(browser_signin, "check_saved", verified)
             browser_signin.verify_page_state(
                 step, state, url, origin + "/login", copy if with_copy else None, ""
             )
             assert state.read_bytes() == b"\xffencrypted"
         elif case.startswith(("6-", "7-")):
-            check_restored(str(state), url)
+            if with_copy:
+                check_restored(str(state), url)
             step("screenshot", "page.png")
         elif case.startswith("4-") or case == "5-capture":
             if case == "4-large":
                 monkeypatch.setattr("browser_indexed_db.TRANSPORT_BYTES", 1)
             assert not set_viewport(step, 390, str(state))
         else:
-            option = case.removeprefix("2-")
-            flags = [option] if option.startswith("--") else []
+            option = "--" + case.removeprefix("2-")
+            flags = [option] if case.startswith("2-") and case != "2-reused" else []
             if option in ("--profile", "--cdp"):
                 flags.append("fixture")
             args = ["--session", "fresh", *flags, "--state", str(state), "open", url]
@@ -104,7 +109,10 @@ def test_optional_copy_keeps_the_native_step(
     run(False)
     assert not errors
     native = calls.copy()
-    run(True)
+    try:
+        run(True)
+    except ValueError as error:
+        raise AssertionError(f"{case} refused the native command") from error
     assert app.TOKEN not in "".join(errors)
     if case == "1-open":
         assert ("eval", "--stdin") in calls
@@ -113,7 +121,12 @@ def test_optional_copy_keeps_the_native_step(
     elif not cause:
         assert not errors and calls == native
     else:
-        assert len(errors) == 1 and "IndexedDB" in errors[0] and cause in errors[0]
+        assert (
+            len(errors) == 1
+            and errors[0].count("IndexedDB") >= 1
+            and cause in errors[0]
+        )
+        assert len(errors[0].splitlines()) == 1
         note = calls.index(("note",))
         assert calls[note + 1 :] == native
         if case.startswith(("3-", "4-")):
