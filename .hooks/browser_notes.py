@@ -326,6 +326,11 @@ def forget_session(folder: Path, session: str) -> None:
     route_file(folder, session).unlink(missing_ok=True)
     pointer_file(folder, session).unlink(missing_ok=True)
     position_file(folder, session).unlink(missing_ok=True)
+    saved_state_note(folder, session).unlink(missing_ok=True)
+
+
+def saved_state_note(folder: Path, session: str) -> Path:
+    return folder / f"saved-state-{session}.txt"
 
 
 def pointer_held(folder: Path, session: str) -> bool:

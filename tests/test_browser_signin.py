@@ -156,7 +156,8 @@ def test_signin_waits_and_distinguishes_the_login_result(
         def late(handler: Site) -> None:
             if handler.path == "/login?working":
                 handler.reply(
-                    200, LOGIN + '<script>setTimeout(() => {'
+                    200,
+                    LOGIN + "<script>setTimeout(() => {"
                     'localStorage.setItem("fixture", "signed");'
                     'location.replace("/app.html");}, 1500)</script>',
                 )
@@ -212,7 +213,10 @@ def test_signin_uses_only_the_landing_path_and_replaces_state(
 
 
 def test_signin_saves_only_landing_origin(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path,
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     landing = site.replace("127.0.0.1", "localhost")
@@ -232,12 +236,27 @@ def test_signin_saves_only_landing_origin(
     capture(browser, tmp_path, f"{landing}/app.html", "landing", "--state", str(role))
     check_images(kept(tmp_path, "landing"))
     capsys.readouterr()
-    assert capture(browser, tmp_path, f"{site}/app.html", "other", "--state", str(role)) == 1
+    assert (
+        capture(browser, tmp_path, f"{site}/app.html", "other", "--state", str(role))
+        == 1
+    )
     error = capsys.readouterr().err
-    assert site in error and landing in error and "use the same host" in error
+    assert site in error and landing in error and "use the same host" in error.lower()
     assert kept(tmp_path, "other") == []
     data = json.loads(role.read_text())
-    data["cookies"] = [{"name": "fixture", "value": "signed", "domain": "127.0.0.1", "path": "/"}]
+    data["cookies"] = [
+        {
+            "name": "fixture",
+            "value": "signed",
+            "domain": "127.0.0.1",
+            "path": "/",
+            "expires": -1,
+            "size": 13,
+            "httpOnly": False,
+            "secure": False,
+            "session": True,
+        }
+    ]
     role.write_text(json.dumps(data))
     account_page(tmp_path, 'show(document.cookie.includes("fixture=signed"));')
     capture(browser, tmp_path, f"{site}/app.html", "cookie", "--state", str(role))
@@ -264,10 +283,13 @@ def test_signin_refuses_unsupported_indexeddb(
 ) -> None:
     writing = write_account(TOKEN, move_to("/app.html"), details)
     login_page(tmp_path, writing.replace("id: 1,", f"id: {key},"))
-    account_page(tmp_path, IDB_READ.replace("show(false);", 'location.replace("/login");').replace(
-        "show(value?.details?.length === 262144 && value?.token.startsWith(\"fixture-\"));",
-        'if (value) show(true); else location.replace("/login");',
-    ))
+    account_page(
+        tmp_path,
+        IDB_READ.replace("show(false);", 'location.replace("/login");').replace(
+            'show(value?.details?.length === 262144 && value?.token.startsWith("fixture-"));',
+            'if (value) show(true); else location.replace("/login");',
+        ),
+    )
     assert signin(browser, tmp_path) == 1
     output = capsys.readouterr()
     assert "account" in output.err and "people" in output.err
@@ -278,15 +300,25 @@ def test_signin_refuses_unsupported_indexeddb(
 
 
 def test_cookie_signin_passes_with_an_unsupported_database(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path,
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    login_page(tmp_path, write_account(
-        TOKEN, 'document.cookie = "fixture=signed; Path=/";' + move_to("/app.html"),
-        'new Blob(["fixture-bytes"])',
-    ))
-    account_page(tmp_path, 'if (document.cookie.includes("fixture=signed")) show(true);'
-                 'else location.replace("/login");')
+    login_page(
+        tmp_path,
+        write_account(
+            TOKEN,
+            'document.cookie = "fixture=signed; Path=/";' + move_to("/app.html"),
+            'new Blob(["fixture-bytes"])',
+        ),
+    )
+    account_page(
+        tmp_path,
+        'if (document.cookie.includes("fixture=signed")) show(true);'
+        'else location.replace("/login");',
+    )
     assert signin(browser, tmp_path) == 0
     assert COPY not in json.loads(role.read_text())
     error = capsys.readouterr().err
@@ -305,12 +337,15 @@ def test_indexeddb_transport_bound(
     size: int,
 ) -> None:
     login_page(
-        tmp_path, write_account(TOKEN, move_to("/app.html"), f'String.fromCharCode(34).repeat({size})')
+        tmp_path,
+        write_account(
+            TOKEN, move_to("/app.html"), f"String.fromCharCode(34).repeat({size})"
+        ),
     )
     account_page(
         tmp_path,
         IDB_READ.replace("262144", str(size)).replace(
-            "if (!db.objectStoreNames.contains(\"people\")) { show(false); return; }",
+            'if (!db.objectStoreNames.contains("people")) { show(false); return; }',
             'if (!db.objectStoreNames.contains("people")) { location.replace("/login"); return; }',
         ),
     )
@@ -570,16 +605,26 @@ def test_indexeddb_restore_failure_keeps_no_image(
 
 
 def test_measure_refuses_after_the_app_empties_the_saved_store(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path,
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     signed_account(tmp_path, browser)
     account_page(tmp_path, CLEAR_STORE)
     name = session()
     try:
-        plain_step(tmp_path, name, "--state", str(role), "set", "viewport", "390", "900")
+        plain_step(
+            tmp_path, name, "--state", str(role), "set", "viewport", "390", "900"
+        )
         plain_step(tmp_path, name, "open", f"{site}/app.html")
-        assert browser.browser_command(tmp_path, ["measure", "--session", name, "--name", "empty"]) == 1
+        assert (
+            browser.browser_command(
+                tmp_path, ["measure", "--session", name, "--name", "empty"]
+            )
+            == 1
+        )
         assert "IndexedDB" in capsys.readouterr().err
         assert kept(tmp_path, "empty") == []
     finally:
@@ -587,26 +632,36 @@ def test_measure_refuses_after_the_app_empties_the_saved_store(
 
 
 def test_signin_refresh_recovers_from_an_app_database_upgrade(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path,
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     signed_account(tmp_path, browser)
     account_page(
-        tmp_path, IDB_READ.replace('open("account", 3)', 'open("account", 4)')
-        .replace("reading.onsuccess", """reading.onupgradeneeded = () => {
+        tmp_path,
+        IDB_READ.replace('open("account", 3)', 'open("account", 4)').replace(
+            "reading.onsuccess",
+            """reading.onupgradeneeded = () => {
           if (reading.result.objectStoreNames.contains("people")) {
             reading.transaction.objectStore("people").clear();
           }
         };
-        reading.onsuccess"""),
+        reading.onsuccess""",
+        ),
     )
-    assert capture(browser, tmp_path, f"{site}/app.html", "stale", "--state", str(role)) == 1
+    assert (
+        capture(browser, tmp_path, f"{site}/app.html", "stale", "--state", str(role))
+        == 1
+    )
     assert kept(tmp_path, "stale") == []
     assert "browser signin admin" in capsys.readouterr().err
     login_page(
-        tmp_path, write_account(TOKEN, move_to("/app.html")).replace(
+        tmp_path,
+        write_account(TOKEN, move_to("/app.html")).replace(
             'open("account", 3)', 'open("account", 4)'
-        )
+        ),
     )
     assert signin(browser, tmp_path) == 0
     capture(browser, tmp_path, f"{site}/app.html", "updated", "--state", str(role))
@@ -621,8 +676,17 @@ def test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session(
     plain_step(tmp_path, name, "open", f"{site}/app.html")
     try:
         browser.browser_command(
-            tmp_path, ["capture", f"{site}/app.html", "--name", "fresh", "--session", name,
-                       "--state", str(role)]
+            tmp_path,
+            [
+                "capture",
+                f"{site}/app.html",
+                "--name",
+                "fresh",
+                "--session",
+                name,
+                "--state",
+                str(role),
+            ],
         )
         images = kept(tmp_path, "fresh")
         check_images(images)
@@ -634,25 +698,53 @@ def test_indexeddb_copy_capture_records_a_fresh_open_for_a_reused_session(
 
 
 def test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions(
-    tmp_path: Path, site: str, browser: ModuleType, role: Path,
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from browser_indexed_db import start_with_state
     from ui_load_frames import tool_steps
 
+    def sign_in_with_cookie(handler: Site) -> None:
+        handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
+        handler.reply(
+            303,
+            "",
+            ("Location", "/finish.html"),
+            ("Set-Cookie", "fixture_http=cookie; HttpOnly; Path=/"),
+        )
+
+    monkeypatch.setattr(Site, "do_POST", sign_in_with_cookie)
     login_page(
-        tmp_path, write_account(TOKEN, 'localStorage.setItem("fixture", "signed");' + move_to("/app.html"))
+        tmp_path,
+        write_account(
+            TOKEN,
+            'localStorage.setItem("fixture", "signed");'
+            'sessionStorage.setItem("fixture", "signed");' + move_to("/app.html"),
+        ),
     )
-    account_page(
-        tmp_path, IDB_READ.replace('show(value?.details?', 'show(localStorage.getItem("fixture") === "signed" && value?.details?')
+    read = IDB_READ.replace(
+        "show(value?.details?",
+        'show(localStorage.getItem("fixture") === "signed" && '
+        'sessionStorage.getItem("fixture") === "signed" && '
+        '!document.cookie.includes("fixture_http") && value?.details?',
     )
+    account_page(tmp_path, read)
     assert signin(browser, tmp_path) == 0
+    page(tmp_path, "index.html", f"{SIGNED_IN}<script>{SHOW_STATE}{read}</script>")
     original = Site.do_GET
-    seen: list[str] = []
+    seen: list[tuple[str, bool]] = []
 
     def observe(handler: Site) -> None:
         if handler.path != "/favicon.ico":
-            seen.append(handler.path)
+            seen.append(
+                (
+                    handler.path,
+                    "fixture_http=cookie" in handler.headers.get("Cookie", ""),
+                )
+            )
         original(handler)
 
     monkeypatch.setattr(Site, "do_GET", observe)
@@ -660,16 +752,39 @@ def test_first_read_sees_local_storage_and_indexeddb_in_twenty_fresh_sessions(
     for _ in range(20):
         step, _, _ = tool_steps(tool, tmp_path, session())
         try:
+            count = len(seen)
             start_with_state(step, str(role), "set", "viewport", "390", "900")
-            step("open", f"{site}/app.html")
-            step("wait", "--fn", "window.fixtureFirstRead !== undefined")
-            assert json.loads(step("eval", "window.fixtureFirstRead")) is True
+            assert len(seen) == count
+            for path in ("/", "/app.html"):
+                step("open", f"{site}{path}")
+                step("wait", "--fn", "window.fixtureFirstRead !== undefined")
+                assert json.loads(step("eval", "window.fixtureFirstRead")) is True
         finally:
             step("close")
-    assert seen == ["/app.html"] * 20
+    assert seen == [("/", True), ("/app.html", True)] * 20
 
 
-@pytest.mark.parametrize("stage", ["dump", "restore", "capture-restore", "plain-restore", "count"])
+def test_session_storage_signin_keeps_signed_in_screenshots_with_wait_steps(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    role: Path,
+) -> None:
+    login_page(
+        tmp_path, 'sessionStorage.setItem("fixture", "signed");' + move_to("/app.html")
+    )
+    account_page(tmp_path, 'show(sessionStorage.getItem("fixture") === "signed");')
+    assert signin(browser, tmp_path) == 0
+    state_capture(
+        tmp_path, browser, role, f"{site}/app.html", "session", [["wait", "#status"]]
+    )
+    check_images(kept(tmp_path, "session"))
+
+
+@pytest.mark.parametrize(
+    "stage",
+    ["dump", "restore", "capture-restore", "plain-restore", "count", "state-load"],
+)
 def test_indexeddb_failures_keep_saved_values_private(
     tmp_path: Path,
     site: str,
@@ -681,7 +796,7 @@ def test_indexeddb_failures_keep_saved_values_private(
 ) -> None:
     import browser_signin
 
-    if stage in ("count", "capture-restore", "plain-restore"):
+    if stage in ("count", "capture-restore", "plain-restore", "state-load"):
         signed_account(tmp_path, browser)
     else:
         login_page(tmp_path, write_account(TOKEN, move_to("/app.html")))
@@ -698,7 +813,9 @@ def test_indexeddb_failures_keep_saved_values_private(
     def fails(
         tool: str, folder: Path, name: str, *arguments: str, text: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        if text and marker[stage] in text:
+        if (stage == "state-load" and arguments[:3] == ("--json", "state", "load")) or (
+            text and marker.get(stage, "") and marker[stage] in text
+        ):
             return subprocess.CompletedProcess(list(arguments), 1, TOKEN, TOKEN)
         return real(tool, folder, name, *arguments, text=text)
 
@@ -711,13 +828,27 @@ def test_indexeddb_failures_keep_saved_values_private(
         tool, name = browser.ensure_tool(), session()
         step, _, _ = tool_steps(tool, tmp_path, name)
         with pytest.raises(ValueError, match="IndexedDB") as error:
-            prepare_plain_state(step, role.parent.parent, [
-                "--session", name, "--state", str(role), "set", "viewport", "390", "900"
-            ], False)
+            prepare_plain_state(
+                step,
+                role.parent.parent,
+                [
+                    "--session",
+                    name,
+                    "--state",
+                    str(role),
+                    "set",
+                    "viewport",
+                    "390",
+                    "900",
+                ],
+                False,
+            )
         assert TOKEN not in str(error.value)
         code = 1
-    elif stage in ("count", "capture-restore"):
-        code = capture(browser, tmp_path, f"{site}/app.html", "private", "--state", str(role))
+    elif stage in ("count", "capture-restore", "state-load"):
+        code = capture(
+            browser, tmp_path, f"{site}/app.html", "private", "--state", str(role)
+        )
     else:
         code = signin(browser, tmp_path)
     assert code == 1
