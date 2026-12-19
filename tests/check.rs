@@ -1982,3 +1982,22 @@ fn a_missing_type_package_is_one_row_for_the_project_with_the_compilers_own_erro
     }
     Ok(())
 }
+
+#[test]
+fn a_compiler_stop_with_no_error_code_line_shows_the_first_line_of_its_output()
+-> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-panic",
+        r#"{ "files": [], "references": [{ "path": 123 }] }"#,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    let errors = types_text(&repo)?;
+    assert!(
+        errors.contains(
+            "packages/app-two/tsconfig.json the compiler cannot read the effective settings: panic:"
+        ),
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}

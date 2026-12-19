@@ -105,6 +105,7 @@ fn said(run: &Exec) -> Said {
         .lines()
         .map(str::trim)
         .find(|line| line.contains("error TS"))
+        .or_else(|| full.lines().map(str::trim).find(|line| !line.is_empty()))
         .map(str::to_owned);
     Said { first, full }
 }
