@@ -1,6 +1,7 @@
 """Start one agent session per client, kept apart from the user's own agent setup."""
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -315,8 +316,19 @@ def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     )
 
 
+def private_host(host: str | None) -> str | None:
+    if not host or host == "localhost":
+        return None
+    try:
+        return None if ipaddress.ip_address(host).is_loopback else host
+    except ValueError:
+        return host
+
+
 def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
-    secrets = (helper, endpoint, urlsplit(endpoint).hostname, quote(endpoint, safe=""))
+    parsed = urlsplit(endpoint)
+    encoded = quote(endpoint, safe="")
+    secrets = (helper, endpoint, private_host(parsed.hostname), encoded)
     values = {
         value
         for secret in secrets
@@ -329,7 +341,14 @@ def private_values(helper: str, endpoint: str) -> re.Pattern[str] | None:
     }
     if not values:
         return None
-    pattern = "|".join(re.escape(s) for s in sorted(values, key=len, reverse=True))
+    boundary = ""
+    if parsed.netloc and endpoint.endswith(parsed.netloc):
+        has_port = re.search(r":[0-9]+$", parsed.netloc)
+        boundary = r"(?![0-9])" if has_port else r"(?!(?::|%3A)[0-9])"
+    pattern = "|".join(
+        re.escape(s) + (boundary if s in (endpoint, encoded) else "")
+        for s in sorted(values, key=len, reverse=True)
+    )
     return re.compile(pattern, re.IGNORECASE)
 
 
