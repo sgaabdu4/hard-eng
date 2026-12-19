@@ -27,23 +27,18 @@ class Pictures:
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
         self._families: dict[str, str] = {}
-        self._hidden_digests: set[str] = set()
-        self._index_captures({})
-
-    def _index_captures(self, current: dict[str, str]) -> None:
+        self._current: dict[str, str] = {}
+        self._family_routes: dict[tuple[str, str], set[str] | None] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
         for record in self.captures:
             file = str(record.get("image"))
-            name = self._families.get(file, file)
-            if file != current.get(name, name):
-                continue
             digest = str(record.get("sha256"))
             route = record.get("route")
             route = route if isinstance(route, str) else ""
-            self._exact.setdefault((name, digest), route)
-            self._named.add(name)
+            self._exact.setdefault((file, digest), route)
+            self._named.add(file)
             routes = self._routes.setdefault(digest, set())
             if route:
                 routes.add(route)
@@ -114,12 +109,13 @@ class Pictures:
 
     def route(self, file: str, digest: str, stored: str = "") -> str:
         """The route of the capture record of this file name and digest. With none: a renamed copy takes the route of its bytes when they name one route; a name that a capture of other bytes took again, or bytes that no capture holds, keep the stored route. Empty when the route is not known."""
-        if (file, digest) in self._exact:
-            return self._exact[(file, digest)]
-        routes = self._routes.get(digest)
+        current = self._current.get(file, file)
+        if (current, digest) in self._exact:
+            return self._exact[(current, digest)]
+        routes = self._family_routes.get((file, digest), self._routes.get(digest))
         if routes is None:
             return stored
-        if file in self._named or len(routes) != 1:
+        if current in self._named or len(routes) != 1:
             return ""
         return next(iter(routes))
 
@@ -187,11 +183,28 @@ class Pictures:
         }
         self._families.update(self.aliases)
         if self._families:
-            raw = self._routes.keys()
-            self._index_captures(
-                {self._families[file]: file for file in files if file in self._families}
+            self._current = {
+                self._families[file]: file for file in files if file in self._families
+            }
+            self._index_family_routes(earlier)
+
+    def _index_family_routes(self, earlier: dict[str, set[str]]) -> None:
+        sources: dict[str, dict[str, str]] = {}
+        hidden: dict[tuple[str, str], set[str]] = {}
+        for (file, digest), route in self._exact.items():
+            sources.setdefault(digest, {})[file] = route
+            family = self._families.get(file, file)
+            current = self._current.get(family, family)
+            if file != current and family in earlier.get(digest, set()):
+                hidden.setdefault((family, digest), set()).add(file)
+        for (family, digest), names in hidden.items():
+            records = sources[digest]
+            visible = records.keys() - names
+            self._family_routes[family, digest] = (
+                {records[name] for name in visible if records[name]}
+                if visible
+                else None
             )
-            self._hidden_digests = raw - self._routes.keys()
 
     def best_match(
         self, picture: Picture, held: list[list[tuple[dict[str, object], Picture]]]
@@ -202,8 +215,12 @@ class Pictures:
                 level = same_picture(earlier, picture)
                 if level == 2:
                     # Hiding a capture cannot promote an older read over a newer fallback.
-                    digest = str(item.get("sha256") or "")
-                    if fallback is not None and digest in self._hidden_digests:
+                    key = earlier[0], str(item.get("sha256") or "")
+                    if (
+                        fallback is not None
+                        and key in self._family_routes
+                        and self._family_routes[key] is None
+                    ):
                         return fallback
                     return index
                 elif level and fallback is None:
