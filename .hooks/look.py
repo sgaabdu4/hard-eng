@@ -21,12 +21,14 @@ from look_answer import (
     judged_names,
 )
 from look_ends import (
+    Delta,
     block_lines,
     decision_text,
     decisions_of,
     earlier_ends,
 )
-from look_records import STORE, changed_input, unambiguous_keys
+from look_pictures import design_deltas, keys_under, stamped
+from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
     folder_proof,
@@ -499,6 +501,7 @@ def review(
     point: str = "",
     start: str,
     other: list[tuple[str, str]],
+    deltas: dict[str, Delta] | None = None,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
     from look_pictures import Pictures, image_inputs, key_lines, measured_of
@@ -548,6 +551,7 @@ def review(
             frames,
             start,
             other,
+            deltas,
         )
         ends.mark(listed)
         earlier = [
@@ -556,7 +560,7 @@ def review(
         ]
         prompt = prompt_for(
             framed(root, names, images, digests, decisions),
-            design,
+            ends.judged(design),
             scope=scope,
             ringed=ringed,
             values=values,
@@ -776,7 +780,6 @@ def look_command(root: Path, argv: list[str]) -> int:
     from look_passes import base_point, branch_point, with_passes
     from look_records import (
         combined,
-        image_keys,
         lacks_record,
         stale_problem,
         with_owner_lines,
@@ -796,31 +799,28 @@ def look_command(root: Path, argv: list[str]) -> int:
     if stale := stale_problem(root, images, digests, head):
         raise ValueError(f"look: {stale}")
     lacking, names = lacks_record(root, digests), [image.name for image in images]
-    keys = image_keys(
-        root, scope, design_digest, digests, lacking, decisions, names, head
-    )
+    keyed = keys_under(root, scope, digests, lacking, decisions, names, head)
+    keys = keyed(design_digest)
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, digests, keys, old)
-    base, covered = held_from(root, head, point, kept, unambiguous_keys(digests, keys))
+    deltas, wanted = design_deltas(
+        root, head, point, images, digests, keys, keyed, design_digest, args.all
+    )
+    base, covered = held_from(root, head, point, kept, wanted)
     if kept and (
         kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
     ):
         return rerun_refusal(root, head, digests, kept)
     covered = set() if args.all else covered
     announce_carry(base, head, tree, covered)
-    pending = [i for i, d in zip(images, digests, strict=True) if d not in covered]
-    if pending and not args.all:
-        notice = changed_input(
-            root,
-            head,
-            [d for d in digests if d not in covered],
-            design_digest,
-            scope,
-        )
-        if notice:
-            print(notice.format(count=len(pending)))
+    if (
+        (rest := [d for d in digests if d not in covered | set(deltas)])
+        and not args.all
+        and (notice := changed_input(root, head, rest, design_digest, scope))
+    ):
+        print(notice.format(count=len(rest)))
     skipped = measured_fails(
         root, head, [d for d in digests if d not in covered], old, same
     )
@@ -843,7 +843,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             design=design,
             design_digest=design_digest,
             head=head,
-            held=len(images) - len(pending),
+            held=sum(digest in covered for digest in digests),
             unmeasured=lacking,
             decisions=decisions,
             point=point,
@@ -853,6 +853,7 @@ def look_command(root: Path, argv: list[str]) -> int:
                 for i, d in zip(images, digests, strict=True)
                 if d in covered or d in skipped
             ],
+            deltas=deltas,
         )
         if sent
         else None
@@ -863,17 +864,11 @@ def look_command(root: Path, argv: list[str]) -> int:
             fresh, images, digests, keys, skipped, judged_names(lacking), reasons
         )
         record = combined(images, digests, base, covered, fresh, root)
+        stamped(record, keys, design_digest, root)
         record["head"] = head
         record["tree"] = tree
         with_plan(record, rel_plan, plan_digest, decisions)
-        with_owner_lines(
-            record,
-            root,
-            head,
-            digests,
-            rules,
-            (old, same),
-        )
+        with_owner_lines(record, root, head, digests, rules, (old, same))
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)

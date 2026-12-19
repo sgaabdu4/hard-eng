@@ -130,7 +130,9 @@ def test_an_added_design_line_counts_only_an_item_that_quotes_it(
     assert record["outcome"] == "findings"
     assert counted in fail_line(record, "Alignment")
     assert dropped not in fail_line(record, "Alignment")
-    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": dropped, "reason": DELTA}
+    ]
     assert f"- not counted: Alignment: {dropped} ({DELTA})" in capsys.readouterr().out
 
 
@@ -147,7 +149,9 @@ def test_an_added_library_line_gives_a_delta_read(
     assert DELTA_NOTE in prompt and LIBRARY_ADDED in prompt
     assert FULL not in prompt
     assert counted in fail_line(record, "Alignment")
-    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": dropped, "reason": DELTA}
+    ]
 
 
 def test_a_reworded_line_counts_its_new_wording_only(
@@ -163,7 +167,9 @@ def test_a_reworded_line_counts_its_new_wording_only(
     assert DELTA_NOTE in prompt and REWORDED in prompt
     assert OLD not in prompt
     assert counted in fail_line(record, "Alignment")
-    assert not_counted(record) == [{"rule": "Alignment", "item": dropped, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": dropped, "reason": DELTA}
+    ]
 
 
 def test_a_quote_across_an_old_and_an_added_line_counts(
@@ -176,7 +182,9 @@ def test_a_quote_across_an_old_and_an_added_line_counts(
         "All icons have labels.\n",
         "All icons have labels.\nExcept the icon on the Search bar.\n",
     )
-    across = item(1, "search icon", "All icons have labels. Except the icon on the Search bar.")
+    across = item(
+        1, "search icon", "All icons have labels. Except the icon on the Search bar."
+    )
     record, _ = next_round(tmp_path, project, images, {"Alignment": across})
     assert record["outcome"] == "findings"
     assert across in fail_line(record, "Alignment")
@@ -197,7 +205,9 @@ def test_an_opening_quote_counts_for_its_own_line_only(
     record, _ = next_round(tmp_path, project, images, fails)
     line = fail_line(record, "Alignment")
     assert first in line and second in line
-    assert not_counted(record) == [{"rule": "Hierarchy", "item": other, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Hierarchy", "item": other, "reason": DELTA}
+    ]
 
 
 def test_removed_lines_only_give_no_read(
@@ -354,7 +364,9 @@ def test_an_open_point_counts_again_in_a_delta_read(
     assert DELTA_NOTE in prompt_text(log)
     assert record["outcome"] == "findings"
     assert point in fail_line(record, "Alignment")
-    assert not_counted(record) == [{"rule": "Alignment", "item": fresh, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": fresh, "reason": DELTA}
+    ]
 
 
 def test_a_settled_dispute_stays_settled_in_a_delta_read(
@@ -402,7 +414,9 @@ def test_a_second_design_change_reads_only_its_own_lines(
     assert DELTA_NOTE in prompt and REWORDED in prompt
     assert ADDED not in prompt
     assert second in fail_line(record, "Alignment")
-    assert not_counted(record) == [{"rule": "Alignment", "item": first, "reason": DELTA}]
+    assert not_counted(record) == [
+        {"rule": "Alignment", "item": first, "reason": DELTA}
+    ]
 
 
 def test_a_mixed_run_checks_each_quote_against_its_own_picture(
