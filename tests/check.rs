@@ -2278,3 +2278,37 @@ fn a_composite_project_with_a_declaration_map_compiles_and_a_planted_error_gives
     }
     Ok(())
 }
+
+#[test]
+fn a_file_named_like_a_finding_part_is_listed_and_compiled_and_its_type_error_is_reported()
+-> Result<(), Box<dyn Error>> {
+    for name in ["error TS.ts", "error TS2322.ts"] {
+        let clean = ready("check-odd-name-clean")?;
+        fs::write(
+            clean.root.join("packages/app-two/src").join(name),
+            "export const a: number = 1;\n",
+        )?;
+        let out = clean.run("check")?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{name}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        let broken = ready("check-odd-name-broken")?;
+        fs::write(
+            broken.root.join("packages/app-two/src").join(name),
+            "export const a: number = \"text\";\n",
+        )?;
+        let errors = types_text(&broken)?;
+        assert!(
+            errors.contains(&format!("packages/app-two/src/{name}:1 TS2322")),
+            "{name}: {errors}"
+        );
+        assert!(!errors.contains("unknown line"), "{name}: {errors}");
+        fs::remove_dir_all(&clean.records)?;
+        fs::remove_dir_all(&broken.records)?;
+    }
+    Ok(())
+}

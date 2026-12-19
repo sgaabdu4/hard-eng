@@ -150,3 +150,17 @@ fn a_file_list_is_split_from_the_diagnostics_and_the_statistics() {
         "src/a.ts(1,14): error TS2322: Type 'string' is not assignable.\n  detail line\nFiles: 2\nTotal time: 0.1s\n/abs/outside.ts(1,1): error TS1005: x\n"
     );
 }
+
+#[test]
+fn a_file_name_that_looks_like_a_finding_part_stays_in_the_file_list() {
+    let output = "/p/src/error TS.ts\n/p/src/error TS2322.ts\n/p/src/a (1,2): error TS.ts\nerror TS2688: Cannot find type definition file for 'x'.\n/p/src/b.ts(3,4): error TS2322: Type 'string' is not assignable.\nFiles: 2\n";
+    let (files, rest) = split_listing(output);
+    assert_eq!(
+        files,
+        "/p/src/error TS.ts\n/p/src/error TS2322.ts\n/p/src/a (1,2): error TS.ts"
+    );
+    assert_eq!(
+        rest,
+        "error TS2688: Cannot find type definition file for 'x'.\n/p/src/b.ts(3,4): error TS2322: Type 'string' is not assignable.\nFiles: 2\n"
+    );
+}

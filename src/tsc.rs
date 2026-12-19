@@ -124,11 +124,35 @@ pub fn job_flags(own_report: &str) -> Vec<String> {
     flags
 }
 
+fn code_follows(text: &str) -> bool {
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && text.chars().nth(digits) == Some(':')
+}
+
+fn is_place(text: &str) -> bool {
+    text.split_once(',').is_some_and(|(line, column)| {
+        let number = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+        number(line) && number(column)
+    })
+}
+
+fn is_finding(line: &str) -> bool {
+    if let Some(rest) = line.strip_prefix("error TS") {
+        return code_follows(rest);
+    }
+    line.split_once("): error TS").is_some_and(|(head, tail)| {
+        code_follows(tail)
+            && head
+                .rsplit_once('(')
+                .is_some_and(|(_, place)| is_place(place))
+    })
+}
+
 pub fn split_listing(output: &str) -> (String, String) {
     let mut files = Vec::new();
     let mut rest = Vec::new();
     for line in output.lines() {
-        if line.starts_with('/') && !line.contains("error TS") {
+        if line.starts_with('/') && !is_finding(line) {
             files.push(line);
         } else {
             rest.push(line);
