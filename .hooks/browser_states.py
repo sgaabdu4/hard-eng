@@ -413,11 +413,8 @@ def capture_stepped_page(
         require(
             run_tool(tool, folder, args.session, "set", "viewport", str(width), "900")
         )
-    for step in (
-        ("open", args.url),
-        ("wait", "--load", "load"),
-    ):
-        require(run_tool(tool, folder, args.session, *step))
+    require(run_tool(tool, folder, args.session, "open", args.url))
+    require(run_tool(tool, folder, args.session, "wait", "--load", "load"))
     limited = False
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
