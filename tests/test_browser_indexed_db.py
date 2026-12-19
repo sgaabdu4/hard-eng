@@ -214,12 +214,13 @@ def test_signin_preserves_the_encrypted_native_state(
     app.cookie_with_cache(tmp_path, browser)
     result = capsys.readouterr()
     assert "skipped IndexedDB" in result.err
-    assert Path(result.out.strip()) == role
-    assert role.stat().st_size > 0
-    assert list(role.parent.iterdir()) == [role]
+    encrypted = role.with_suffix(".json.enc")
+    assert Path(result.out.strip()) == encrypted
+    assert encrypted.stat().st_size > 0
+    assert list(role.parent.iterdir()) == [encrypted]
     name = session()
     try:
-        plain_step(tmp_path, name, "--state", str(role), "open", site + "/app.html")
+        plain_step(tmp_path, name, "--state", str(encrypted), "open", site + "/app.html")
         plain_step(tmp_path, name, "wait", '[data-signed="yes"]')
     finally:
         plain_step(tmp_path, name, "close")
