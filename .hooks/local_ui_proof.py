@@ -31,7 +31,6 @@ from ui_proof import (
     measured_digest_problem,
     merge_base,
     ui_evidence,
-    unchanged_problem,
     visible_files,
 )
 
@@ -451,6 +450,8 @@ def _unchanged_plans_problem(
     dirty_ui: bool,
     min_mtime_ns: int,
 ) -> str | None:
+    from ui_unchanged import unchanged_problem
+
     base_sha = merge_base(root, base_branch, head=head)
     for ref, routes in items:
         if problem := unchanged_problem(
