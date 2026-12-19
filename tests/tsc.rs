@@ -1,4 +1,4 @@
-use hard_eng::tsc::{is_source, judge, left_out, major};
+use hard_eng::tsc::{is_source, judge, left_out, lists_files, major, references};
 use std::path::Path;
 
 fn options(body: &str) -> String {
@@ -109,4 +109,22 @@ fn source_files_and_versions_are_told_apart() {
     }
     assert_eq!(major("7.0.2"), Some(7));
     assert_eq!(major("unknown"), None);
+}
+
+#[test]
+fn the_references_of_a_settings_report_are_read_in_order_and_other_reports_have_none() {
+    let shown = r#"{"compilerOptions":{},"references":[{"path":"./a.json"},{"path":"./lib","circular":true}]}"#;
+    assert_eq!(references(shown), vec!["./a.json", "./lib"]);
+    assert!(references(r#"{"compilerOptions":{},"files":["./a.ts"]}"#).is_empty());
+    assert!(references("not json").is_empty());
+}
+
+#[test]
+fn a_settings_report_lists_files_only_when_its_files_list_is_not_empty() {
+    assert!(lists_files(r#"{"files":["./a.ts"]}"#));
+    assert!(!lists_files(r#"{"files":[]}"#));
+    assert!(!lists_files(
+        r#"{"compilerOptions":{},"references":[{"path":"./a"}]}"#
+    ));
+    assert!(!lists_files("not json"));
 }

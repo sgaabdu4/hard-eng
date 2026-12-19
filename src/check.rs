@@ -1,3 +1,4 @@
+use crate::covered;
 use crate::git::{self, AddedLine, Change, GENERATED_DIR, TreeHasher};
 use crate::graph::Pick;
 use crate::jobs;
@@ -446,17 +447,120 @@ fn switch_off_job(context: &Context<'_>) -> Result<Job, CheckError> {
     })
 }
 
-fn write_tsconfig(context: &Context<'_>, package: &str) -> Result<PathBuf, CheckError> {
+fn write_tsconfig(
+    context: &Context<'_>,
+    package: &str,
+    number: usize,
+    project: &str,
+) -> Result<PathBuf, CheckError> {
     let folder = context.root.join(GENERATED_DIR).join(package);
     fs::create_dir_all(&folder).map_err(io)?;
-    let path = folder.join("tsconfig.json");
+    let path = folder.join(format!("tsconfig.{number}.json"));
     let depth = GENERATED_DIR.matches('/').count() + 1 + package.matches('/').count() + 1;
     let body = serde_json::json!({
-        "extends": format!("{}{package}/tsconfig.json", "../".repeat(depth)),
+        "extends": format!("{}{project}", "../".repeat(depth)),
         "compilerOptions": { "noEmit": true, "incremental": false, "composite": false }
     });
     fs::write(&path, body.to_string()).map_err(io)?;
     Ok(path)
+}
+
+fn settings_of(context: &Context<'_>, file: &str) -> Result<Option<String>, CheckError> {
+    let run = exec(
+        context,
+        &[
+            OsString::from("-p"),
+            context.root.join(file).into_os_string(),
+            OsString::from("--showConfig"),
+        ],
+    )?;
+    let shown = git::strict_text(&run.stdout, "the compiler's settings report")?.to_owned();
+    Ok((run.code == Some(0)).then_some(shown))
+}
+
+struct Projects {
+    found: Vec<(String, String)>,
+    refused: bool,
+}
+
+fn package_projects(
+    context: &Context<'_>,
+    package: &str,
+    identity_files: &mut Vec<String>,
+    refusals: &mut Vec<Location>,
+) -> Result<Projects, CheckError> {
+    let root_file = format!("{package}/tsconfig.json");
+    let mut found = Vec::new();
+    let before = refusals.len();
+    let Some(shown) = settings_of(context, &root_file)? else {
+        refusals.push(refusal(
+            root_file,
+            "the compiler cannot read the effective settings".into(),
+        ));
+        return Ok(Projects {
+            found,
+            refused: true,
+        });
+    };
+    let references = tsc::references(&shown);
+    if tsc::lists_files(&shown) {
+        found.push((root_file.clone(), shown));
+    } else if references.is_empty() {
+        refusals.push(refusal(
+            root_file.clone(),
+            "lists no file and has no reference, so it compiles nothing".into(),
+        ));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for raw in references {
+        let inside = covered::project_path(package, &raw)
+            .filter(|joined| joined.starts_with(&format!("{package}/")))
+            .filter(|joined| owns(&context.head_packages, package, joined));
+        let Some(joined) = inside else {
+            refusals.push(refusal(
+                root_file.clone(),
+                format!("the reference {raw} leaves the package, so it is not supported"),
+            ));
+            continue;
+        };
+        let target = if context.root.join(&joined).is_dir() {
+            format!("{joined}/tsconfig.json")
+        } else {
+            joined
+        };
+        if seen.contains(&target) {
+            continue;
+        }
+        seen.push(target.clone());
+        if !git::is_project_file(&context.root, &target) {
+            refusals.push(refusal(
+                target,
+                "cannot be read, or it is a link, or it is not a regular file".into(),
+            ));
+            continue;
+        }
+        identity_files.push(target.clone());
+        let Some(shown) = settings_of(context, &target)? else {
+            refusals.push(refusal(
+                target,
+                "the compiler cannot read the effective settings".into(),
+            ));
+            continue;
+        };
+        if !tsc::references(&shown).is_empty() {
+            refusals.push(refusal(
+                target,
+                "has references of its own, and this program supports no chain of references"
+                    .into(),
+            ));
+            continue;
+        }
+        found.push((target, shown));
+    }
+    Ok(Projects {
+        found,
+        refused: refusals.len() > before,
+    })
 }
 
 fn refusal(file: String, why: String) -> Location {
@@ -515,43 +619,40 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
             ));
             continue;
         }
-        identity_files.push(project.clone());
-        let generated = write_tsconfig(context, package)?;
-        let settings = exec(
-            context,
-            &[
-                OsString::from("-p"),
-                generated.clone().into_os_string(),
-                OsString::from("--showConfig"),
-            ],
-        )?;
-        let shown =
-            git::strict_text(&settings.stdout, "the compiler's settings report")?.to_owned();
-        if settings.code != Some(0) {
-            refusals.push(refusal(
-                project,
-                "the compiler cannot read the effective settings".into(),
-            ));
+        identity_files.push(project);
+        let mut projects = package_projects(context, package, &mut identity_files, &mut refusals)?;
+        for (file, shown) in &projects.found {
+            let problems = tsc::judge(shown, default_strict);
+            projects.refused |= !problems.is_empty();
+            refusals.extend(problems.into_iter().map(|why| refusal(file.clone(), why)));
+        }
+        if projects.refused {
             continue;
         }
-        let problems = tsc::judge(&shown, default_strict);
-        let had_problems = !problems.is_empty();
-        refusals.extend(
-            problems
-                .into_iter()
-                .map(|why| refusal(project.clone(), why)),
-        );
-        if had_problems {
-            continue;
+        let mut listed = String::new();
+        for (number, (file, _)) in projects.found.iter().enumerate() {
+            let generated = write_tsconfig(context, package, number, file)?;
+            let listing = exec(
+                context,
+                &[
+                    OsString::from("-p"),
+                    generated.clone().into_os_string(),
+                    OsString::from("--listFilesOnly"),
+                ],
+            )?;
+            if listing.code != Some(0) {
+                refusals.push(refusal(
+                    file.clone(),
+                    "the compiler cannot list the compiled files".into(),
+                ));
+            }
+            listed.push_str(git::strict_text(
+                &listing.stdout,
+                "the compiler's file list",
+            )?);
+            listed.push('\n');
+            configs.push(generated);
         }
-        let listing = exec(
-            context,
-            &[
-                OsString::from("-p"),
-                generated.clone().into_os_string(),
-                OsString::from("--listFilesOnly"),
-            ],
-        )?;
         let sources: Vec<String> = git::tree_files(&context.root, package)?
             .into_iter()
             .filter(|file| {
@@ -560,21 +661,11 @@ fn types_job(context: &Context<'_>) -> Result<Job, CheckError> {
                     && owns(&context.head_packages, package, file)
             })
             .collect();
-        let listed = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
-        let missing = tsc::left_out(&context.root, &listed, &sources);
-        let none_listed = listing.code != Some(0);
-        if none_listed {
-            refusals.push(refusal(
-                project.clone(),
-                "the compiler cannot list the compiled files".into(),
-            ));
-        }
         refusals.extend(
-            missing
+            tsc::left_out(&context.root, &listed, &sources)
                 .into_iter()
                 .map(|file| refusal(file, "this source file is not in the compiled set".into())),
         );
-        configs.push(generated);
     }
 
     if !refusals.is_empty() {

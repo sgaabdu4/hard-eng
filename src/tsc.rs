@@ -72,3 +72,25 @@ pub fn left_out(root: &Path, listed: &str, sources: &[String]) -> Vec<String> {
         .cloned()
         .collect()
 }
+
+pub fn references(show_config: &str) -> Vec<String> {
+    serde_json::from_str::<Value>(show_config)
+        .ok()
+        .and_then(|value| value.get("references").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| entry.get("path").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+pub fn lists_files(show_config: &str) -> bool {
+    serde_json::from_str::<Value>(show_config)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|list| !list.is_empty())
+        })
+        .unwrap_or(false)
+}

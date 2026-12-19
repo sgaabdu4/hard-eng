@@ -1557,3 +1557,262 @@ fn a_build_info_file_that_says_up_to_date_never_shortens_the_compile() -> Result
     assert!(errors.contains("TS2322"), "{errors}");
     refused_only(&repo, "js-types")
 }
+
+const REFERENCING_ROOT: &str = r#"{ "files": [], "references": [{ "path": "./tsconfig.src.json" }, { "path": "./tsconfig.tests.json" }] }"#;
+const SRC_PROJECT: &str = r#"{ "extends": "../../tsconfig.base.json", "include": ["src"], "exclude": ["src/**/*.test.ts"] }"#;
+const TESTS_PROJECT: &str =
+    r#"{ "extends": "../../tsconfig.base.json", "include": ["src/**/*.test.ts"] }"#;
+const TWICE: &str = "\nexport function twice(value: number): number {\n  return value * 2;\n}\n";
+
+fn references_repo(name: &str, root: &str, src: &str, tests: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = ready(name)?;
+    let folder = repo.root.join("packages/app-two");
+    fs::write(folder.join("tsconfig.json"), root)?;
+    fs::write(folder.join("tsconfig.src.json"), src)?;
+    fs::write(folder.join("tsconfig.tests.json"), tests)?;
+    repo.append("packages/app-two/src/words.ts", TWICE)?;
+    Ok(repo)
+}
+
+fn types_text(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    let out = repo.run("check")?;
+    Ok(format!("{}{}", text(&out.stdout), text(&out.stderr)))
+}
+
+#[test]
+fn a_root_with_references_compiles_each_project_and_passes_when_all_are_clean()
+-> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-clean",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let found = results(&repo)?;
+    assert_eq!(found.get("js-types"), Some(&Outcome::Success), "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_type_error_in_the_second_referenced_project_is_one_finding_with_file_and_line()
+-> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-second",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    repo.append(
+        "packages/app-two/src/counter.test.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    let errors = types_text(&repo)?;
+    assert_eq!(
+        errors
+            .matches("packages/app-two/src/counter.test.ts:")
+            .count(),
+        1,
+        "{errors}"
+    );
+    assert!(errors.contains("TS2322"), "{errors}");
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_referenced_project_with_check_js_off_is_refused_by_the_name_of_its_file()
+-> Result<(), Box<dyn Error>> {
+    let root = r#"{ "compilerOptions": { "checkJs": true }, "files": [], "references": [{ "path": "./tsconfig.src.json" }, { "path": "./tsconfig.tests.json" }] }"#;
+    let tests = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "checkJs": false }, "include": ["src/**/*.test.ts"] }"#;
+    let repo = references_repo("check-refs-checkjs", root, SRC_PROJECT, tests)?;
+    let errors = types_text(&repo)?;
+    assert_eq!(
+        errors
+            .matches("packages/app-two/tsconfig.tests.json checkJs is not on")
+            .count(),
+        1,
+        "{errors}"
+    );
+    assert!(
+        !errors.contains("packages/app-two/tsconfig.json "),
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_file_that_two_projects_compile_gives_each_finding_once() -> Result<(), Box<dyn Error>> {
+    let wide = r#"{ "extends": "../../tsconfig.base.json", "include": ["src"] }"#;
+    let repo = references_repo("check-refs-twice", REFERENCING_ROOT, SRC_PROJECT, wide)?;
+    repo.append(
+        "packages/app-two/src/counter.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    let errors = types_text(&repo)?;
+    assert_eq!(
+        errors.matches("packages/app-two/src/counter.ts:").count(),
+        1,
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_source_file_in_no_project_of_the_package_is_refused_as_before() -> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-orphan",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/tsconfig.src.json"),
+        r#"{ "extends": "../../tsconfig.base.json", "include": ["src/index.ts", "src/counter.ts"] }"#,
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/src/lonely.ts"),
+        "export const lonely = 1;\n",
+    )?;
+    let errors = types_text(&repo)?;
+    assert!(
+        errors
+            .contains("packages/app-two/src/lonely.ts this source file is not in the compiled set"),
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_root_that_lists_no_file_and_has_no_reference_gives_one_row_that_names_the_cause()
+-> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-empty",
+        r#"{ "files": [] }"#,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    let errors = types_text(&repo)?;
+    assert_eq!(
+        errors
+            .matches("packages/app-two/tsconfig.json lists no file and has no reference")
+            .count(),
+        1,
+        "{errors}"
+    );
+    assert!(!errors.contains("not in the compiled set"), "{errors}");
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_reference_that_leaves_the_package_or_chains_or_cannot_be_read_is_refused_by_name()
+-> Result<(), Box<dyn Error>> {
+    let outside = r#"{ "files": [], "references": [{ "path": "../shared/tsconfig.json" }] }"#;
+    let chained = r#"{ "extends": "../../tsconfig.base.json", "include": ["src"], "references": [{ "path": "./tsconfig.tests.json" }] }"#;
+    let missing = r#"{ "files": [], "references": [{ "path": "./tsconfig.gone.json" }, { "path": "./tsconfig.src.json" }] }"#;
+    let rows = [
+        (
+            outside,
+            SRC_PROJECT,
+            "packages/app-two/tsconfig.json the reference ../shared/tsconfig.json leaves the package",
+        ),
+        (
+            REFERENCING_ROOT,
+            chained,
+            "packages/app-two/tsconfig.src.json has references of its own",
+        ),
+        (
+            missing,
+            SRC_PROJECT,
+            "packages/app-two/tsconfig.gone.json cannot be read, or it is a link, or it is not a regular file",
+        ),
+    ];
+    for (number, (root, src, wanted)) in rows.iter().enumerate() {
+        let repo = references_repo(
+            &format!("check-refs-refused-{number}"),
+            root,
+            src,
+            TESTS_PROJECT,
+        )?;
+        let errors = types_text(&repo)?;
+        assert!(errors.contains(wanted), "row {number}: {errors}");
+        refused_only(&repo, "js-types")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reference_that_is_a_link_is_refused_and_never_followed() -> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-link",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    let folder = repo.root.join("packages/app-two");
+    fs::rename(
+        folder.join("tsconfig.tests.json"),
+        folder.join("tsconfig.real.json"),
+    )?;
+    std::os::unix::fs::symlink("tsconfig.real.json", folder.join("tsconfig.tests.json"))?;
+    let errors = types_text(&repo)?;
+    assert!(
+        errors.contains(
+            "packages/app-two/tsconfig.tests.json cannot be read, or it is a link, or it is not a regular file"
+        ),
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
+
+#[test]
+fn a_change_to_a_referenced_settings_file_changes_the_identity_of_the_job()
+-> Result<(), Box<dyn Error>> {
+    let repo = references_repo(
+        "check-refs-identity",
+        REFERENCING_ROOT,
+        SRC_PROJECT,
+        TESTS_PROJECT,
+    )?;
+    let first = repo.run("check")?;
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let before = repo.records(&["js-types"])?["js-types"].inputs.clone();
+    fs::remove_dir_all(&repo.records)?;
+    fs::write(
+        repo.root.join("packages/app-two/tsconfig.tests.json"),
+        r#"{ "extends": "../../tsconfig.base.json", "include": ["src/**/*.test.ts", "src/index.ts"] }"#,
+    )?;
+    let second = repo.run("check")?;
+    assert_eq!(second.status.code(), Some(0), "{}", text(&second.stderr));
+    let after = repo.records(&["js-types"])?["js-types"].inputs.clone();
+    assert_ne!(before, after);
+    Ok(())
+}
+
+#[test]
+fn a_build_info_file_beside_a_referenced_project_never_shortens_its_compile()
+-> Result<(), Box<dyn Error>> {
+    let tests = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "incremental": true, "tsBuildInfoFile": "./planted.tsbuildinfo" }, "include": ["src/**/*.test.ts"] }"#;
+    let repo = references_repo("check-refs-planted", REFERENCING_ROOT, SRC_PROJECT, tests)?;
+    repo.append(
+        "packages/app-two/src/counter.test.ts",
+        "\nexport const wrong: number = \"text\";\n",
+    )?;
+    plant_up_to_date_build_info(
+        &repo,
+        "packages/app-two/tsconfig.tests.json",
+        "packages/app-two/planted.tsbuildinfo",
+    )?;
+    let errors = types_text(&repo)?;
+    assert!(
+        errors.contains("packages/app-two/src/counter.test.ts:"),
+        "{errors}"
+    );
+    refused_only(&repo, "js-types")
+}
