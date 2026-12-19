@@ -35,6 +35,7 @@ Deliverables: None
 - #1443 review point 4: In scope — A renamed copy of equally current screens cannot clear a measured item
 - #1443 review point 3: In scope — Equal bytes with distinct keys keep a saved findings verdict and require a fresh read when a key changes
 - #1443 review point 9: In scope — A partial read or retry prints the exempt item of the width it held back
+- #1443 review point O1: In scope — Fixing a skipped first width keeps the explanation for the old item on the second width
 - #1443 judgement items when DESIGN.md changed: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); own issue #1445; an untouched `[judgement]` item does not count today even when DESIGN.md changed on the branch (`.hooks/look_ends.py`, `Ends.reason`)
 - Owner exception of 2026-12-17, old screen faults on unchanged pages pass until the page changes, in no record and with no 10% cut: In scope — On an untouched picture, a measured item whose key has the same facts in the base capture leaves its Fail line as not counted
 - Owner rule "Hard eng is hard": no debt exemption, no weakened check, no accepted rise in hook work, part "no debt exemption": In scope — The debt record code is unchanged, so findings of code gates keep the record and its cut
@@ -71,6 +72,7 @@ Review declined: .hooks/look_records.py:90 .hooks/look_records.py:158 .hooks/loo
 Review declined: .hooks/look_pictures.py:179 tests/test_look_pictures.py:74 Unequal branch lengths can break a tie between two merge parents :: This needs conflicting captures on both parents of a merge at the branch point. Normal work captures the task branch.
 Review declined: .hooks/look_dispute.py:253 .hooks/look_critique.py:257 A before file can supply old measurements :: This needs the agent to pass the before file in place of the current capture that the command names.
 Review declined: .hooks/look_repair.py:64 A refused answer can lose the comparison behind a same note :: This needs a refusal, a same note after a comparison and a change to only the second named element on the second width.
+Review declined: .hooks/look.py:648 .hooks/look_skipped.py:109 .hooks/look_skipped.py:141 An unchanged rerun can send a third image to the reviewer again :: This requires two skipped captures with equal bytes and different measurement keys in one run. It costs one extra read without losing a finding or granting a wrong pass.
 Decision: the tests of this change go in a new file, `tests/test_look_old_measured.py`, because `tests/test_look_ends.py` is at 792 lines and gains the near-miss rows too.
 
 ## Acceptance + steps
@@ -125,6 +127,7 @@ Decision: the tests of this change go in a new file, `tests/test_look_old_measur
 - [x] Logic: A renamed copy of equally current screens cannot clear a measured item → `tests/test_look_old_measured.py::test_a_renamed_copy_with_two_current_screens_cannot_clear_an_item`.
 - [x] Logic: Equal bytes with distinct keys keep a saved findings verdict and require a fresh read when a key changes → `tests/test_look_old_measured.py::test_equal_bytes_with_distinct_keys_preserve_the_verdict_and_reread_changes`.
 - [x] Logic: A partial read or retry prints the exempt item of the width it held back → `tests/test_look_old_measured.py::test_a_partial_read_keeps_the_old_item_of_the_held_width`.
+- [x] Logic: Fixing a skipped first width keeps the explanation for the old item on the second width → `tests/test_look_old_measured.py::test_fixing_a_skipped_first_width_keeps_the_old_item_of_the_second`.
 
 ## Baseline + execution
 
@@ -139,6 +142,7 @@ Execution: Plan and decision first, then tests, then implementation. Review corr
 - Limit: After a Hard Eng update adds a measured kind, an old item of that kind counts until a base capture holds the new facts. Replacing the old capture at the branch point can help before the first read or, after a finding, from the next commit onward. It cannot change the verdict at the same head. The new capture must have the head's bytes and matching facts. A second file name leaves the old record tied, and all equally near captures must agree.
 - Limit: Radius equivalence compares only the recorded `px` field.
 - Limit: After the update, a saved review under the old key gets one fresh read if its picture has measurements or rings.
+- Limit: When browser findings skip two captures with equal bytes and different measurement keys, both entries save the last key. An unchanged rerun can send a third image for another read.
 - The coordinator owns the later integrations with #1442 and #1495.
 - The full old measured item rule lives in its own reference. `tests/test_skill_links.py` checks the link and byte limits.
 - File sizes are enforced by the native checks.
@@ -151,6 +155,7 @@ N/A — no screen changes; these are command-line tool changes, and the exact ne
 
 Result: Passed
 Evidence: The original 73-file run after the order rebuild passed 1,680 tests with a local Liberation Sans configuration. Five guards passed before the first source change. Three tests require interfaces added by the implementation. The regression rows retain only tests with assertion failures on the pre-fix tree. The equal-bytes test on another route failed on the branch because the judgement item still counted. After the fix it passed with the original reason and the measured Fail intact. Both route and state checks and the revised prompt check passed. The shipping wording test failed on the old sentence. The revised wording and link checks passed 18 tests. Biome checked 452 skill files. Six command cases at one head showed that only a same-name, equal-byte replacement before the first read cleared the item. Two more cases changed only README.md in the next commit. The review inputs stayed equal. The replacement cleared the item and the second file name did not. Fourteen width, colour, route, state and nearest-base cases passed. The wording check first showed all three missing sentences. The revised wording and link checks passed 18 tests. At the last text commit, three command cases passed, among them a first clean capture under a new file name that cleared the item at the next commit, and 83 reference and link tests passed. Replayed the five review tests on `b15408ead` with the final tests overlaid. Both unresolved comparisons, the full prompt, two of four renamed copies, both equal-byte key cases and all three partial reads failed by assertion. The other two filename orders passed. All twelve cases passed after the fixes.
+The two-width command test first failed because the PR block lost the old alignment item at 768 after the fix at 390. Both records now list the item under `image-2.png`, and the clean rerun prints its reason. All five skipped-width, partial read and retry cases passed.
 E2E: N/A — no user journey; `look` is proved by real-git fixture tests that run the command (`tests/test_look_old_measured.py`).
 Real service: N/A — no outside service; the reviewer is a stand-in program in the tests, and the change adds no model call.
 AI calls: N/A — no new model call; the change removes items from the count by a code comparison of measured facts, and the existing reviewer call changes only its note text.
