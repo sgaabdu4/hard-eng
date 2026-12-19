@@ -316,9 +316,14 @@ def event_usage(path: Path) -> dict[str, object]:
     """Tokens and tool calls the client's event stream records; Codex counts its command, edit and MCP items."""
     tokens: dict[str, int] = {}
     steps = 0
-    lines = path.read_text().splitlines() if path.is_file() else []
+    lines = path.read_text().splitlines(keepends=True) if path.is_file() else []
     for line in lines:
-        event = json.loads(line) if line.startswith("{") else {}
+        try:
+            event = json.loads(line) if line.startswith("{") else {}
+        except json.JSONDecodeError:
+            if line.endswith("\n"):
+                raise
+            break
         usage = event.get("usage")
         if event.get("type") in {"result", "turn.completed"} and isinstance(
             usage, dict
