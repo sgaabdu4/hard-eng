@@ -281,19 +281,6 @@ fn escaped_output(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
-fn unparsed_files(output: &str) -> Vec<String> {
-    let mut files: Vec<String> = output
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix(",-["))
-        .filter_map(|rest| rest.strip_suffix(']'))
-        .filter_map(|place| place.rsplitn(3, ':').nth(2))
-        .map(str::to_owned)
-        .collect();
-    files.sort();
-    files.dedup();
-    files
-}
-
 pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let files = work::lintable(&loaded.root, &loaded.changes);
@@ -331,32 +318,32 @@ pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckErro
             )],
         });
     }
-    let said = format!(
-        "{}\n{}",
-        escaped_output(&output.stdout),
-        escaped_output(&output.stderr)
-    );
-    let named = unparsed_files(&said);
-    let mut lines: Vec<String> = named
-        .iter()
-        .map(|file| format!("{file}: oxfmt cannot parse this file, so it is not formatted"))
-        .collect();
-    if named.is_empty() {
-        lines.push(format!(
-            "oxfmt failed with {} and named no file: {}",
-            output
-                .status
-                .code()
-                .map_or("no exit code".to_owned(), |code| format!(
-                    "exit code {code}"
-                )),
-            said.trim()
-        ));
-    }
-    lines.push(format!(
-        "hard-eng format: {changed} files changed, {} files not formatted. Next step: fix the syntax of the named files, then run hard-eng format again.",
-        named.len()
-    ));
+    let stdout = escaped_output(&output.stdout);
+    let stderr = escaped_output(&output.stderr);
+    let lines = match report::oxfmt_failures(&stderr).filter(|_| stdout.trim().is_empty()) {
+        Some(failures) => {
+            let mut lines: Vec<String> = failures.iter().flatten().cloned().collect();
+            lines.push(format!(
+                "hard-eng format: {changed} files changed. oxfmt reported {} failures, shown above. Next step: fix each failure that oxfmt names above, then run hard-eng format again.",
+                failures.len()
+            ));
+            lines
+        }
+        None => vec![
+            format!(
+                "oxfmt exited with {} and its report cannot be read in full. Its own text follows.",
+                output
+                    .status
+                    .code()
+                    .map_or("no exit code".to_owned(), |code| format!(
+                        "exit code {code}"
+                    ))
+            ),
+            stdout.trim().to_owned(),
+            stderr.trim().to_owned(),
+            "hard-eng format: oxfmt failed. Next step: read the text above.".to_owned(),
+        ],
+    };
     Ok(Summary {
         passed: false,
         lines,

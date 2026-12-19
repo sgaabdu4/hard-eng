@@ -754,3 +754,32 @@ fn parse_junit(text: &str, needed: &[String]) -> Result<Parsed, String> {
     }
     Ok(parsed)
 }
+
+pub fn oxfmt_failures(text: &str) -> Option<Vec<Vec<String>>> {
+    const TRAILER: &str = "Error occurred when checking code style in the above files.";
+    let mut failures: Vec<Vec<String>> = Vec::new();
+    let mut open = false;
+    let mut closed = false;
+    for line in text.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.trim().is_empty() {
+            open = false;
+        } else if trimmed == TRAILER {
+            if closed {
+                return None;
+            }
+            closed = true;
+            open = false;
+        } else if closed {
+            return None;
+        } else if trimmed.starts_with("  x ") {
+            failures.push(vec![trimmed.to_owned()]);
+            open = true;
+        } else if open {
+            failures.last_mut()?.push(trimmed.to_owned());
+        } else {
+            return None;
+        }
+    }
+    (closed && !failures.is_empty()).then_some(failures)
+}

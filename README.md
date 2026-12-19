@@ -16,7 +16,7 @@ The gate runs the format check, the lints as errors, the switch-off scan and the
 
 `hard-eng check --base <commit>` is the turn-end check: format, lint, types and added switch-offs. It never runs a test.
 
-`hard-eng format --base <commit>` writes the format of the files that the format job of `check` judges for that base, with the pinned Oxfmt and the program's own settings, and prints the count of files that it changed. It uses the same file list, the same file rule and the same tool start as the job, and it starts no other tool. It never writes through a link. A file that Oxfmt cannot parse is named, and the exit is 1. `--base` is required, as for `check`.
+`hard-eng format --base <commit>` writes the format of the files that the format job of `check` judges for that base, with the pinned Oxfmt and the program's own settings, and prints the count of files that it changed. It uses the same file list, the same file rule and the same tool start as the job, and it starts no other tool. It never writes through a link. Every failure that Oxfmt reports (a syntax error, a file it cannot save, a file that is not text) is shown as Oxfmt wrote it, with a count of the failures, and the exit is 1. If the report cannot be read in full, the program prints Oxfmt's own text, with no count and no advice. `--base` is required, as for `check`.
 
 `hard-eng verify --base <commit>` runs the tests of the picked packages with the pinned Bun. The program sets the flags and Bun writes a JUnit report and an LCOV report. The result comes only from those reports.
 

@@ -1264,10 +1264,8 @@ fn format_names_a_file_that_oxfmt_cannot_parse_and_exits_1() -> Result<(), Box<d
     let done = format_run(&repo, &repo.base)?;
     assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
     let errors = text(&done.stderr);
-    assert!(
-        errors.contains("packages/shared/src/broken.ts: oxfmt cannot parse this file"),
-        "{errors}"
-    );
+    assert!(errors.contains("packages/shared/src/broken.ts"), "{errors}");
+    assert!(errors.contains("Unexpected token"), "{errors}");
     Ok(())
 }
 
@@ -1410,5 +1408,59 @@ fn a_folder_name_that_starts_with_a_dash_is_a_path_for_the_compiler_the_test_run
         text(&verified.stdout),
         text(&verified.stderr)
     );
+    Ok(())
+}
+
+fn read_only_untidy(repo: &Repo, name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let path = repo.root.join(name);
+    fs::write(&path, "const   untidy  =  1\n")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
+    assert!(
+        fs::OpenOptions::new().write(true).open(&path).is_err(),
+        "this user can still write a read-only file"
+    );
+    Ok(path)
+}
+
+#[test]
+fn format_shows_every_failure_that_oxfmt_reports_and_no_claim_it_cannot_establish()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("format-four-failures")?;
+    fs::write(repo.root.join("syn1.ts"), "const = = ;\n")?;
+    fs::write(repo.root.join("syn2.ts"), "let ;;; = \n")?;
+    fs::write(repo.root.join("bad8.ts"), b"const   u = \"\xff\"\n")?;
+    fs::write(repo.root.join("fine.ts"), "const   fine  =  1\n")?;
+    let locked = read_only_untidy(&repo, "ro.ts")?;
+    let done = format_run(&repo, &repo.base)?;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644))?;
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
+    let errors = text(&done.stderr);
+    for name in ["syn1.ts", "syn2.ts", "bad8.ts", "ro.ts"] {
+        assert!(errors.contains(name), "{name}: {errors}");
+    }
+    assert!(errors.contains("Permission denied"), "{errors}");
+    assert!(errors.contains("oxfmt reported 4 failures"), "{errors}");
+    assert!(errors.contains("1 files changed"), "{errors}");
+    assert!(!errors.contains("syntax"), "{errors}");
+    assert_eq!(
+        fs::read_to_string(repo.root.join("fine.ts"))?,
+        "const fine = 1;\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn format_of_a_read_only_file_alone_names_the_permission_and_not_a_syntax_error()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("format-read-only")?;
+    let locked = read_only_untidy(&repo, "ro.ts")?;
+    let done = format_run(&repo, &repo.base)?;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644))?;
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
+    let errors = text(&done.stderr);
+    assert!(errors.contains("Permission denied"), "{errors}");
+    assert!(errors.contains("oxfmt reported 1 failures"), "{errors}");
+    assert!(!errors.contains("0 files not formatted"), "{errors}");
+    assert!(!errors.contains("syntax"), "{errors}");
     Ok(())
 }
