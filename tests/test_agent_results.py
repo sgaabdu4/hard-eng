@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from argparse import Namespace
@@ -307,6 +308,60 @@ def test_claude_private_settings_lifetime(
     assert not Path(name).exists()
     assert agent.completed == (end == "normal")
     assert ("exceeded" in str(agent.problems)) == (end == "timeout")
+
+
+def test_stopping_agent_checks_removes_private_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    user.write_text('{"apiKeyHelper":"fixture-only"}')
+    cli = tmp_path / "claude"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys\n"
+        "from pathlib import Path\n"
+        "if '--print' in sys.argv:\n"
+        "    settings = sys.argv[sys.argv.index('--settings') + 1]\n"
+        "    Path('observed').write_text(f'{os.getpid()} {settings}')\n"
+        "    signal.alarm(10)\n"
+        "    os.kill(os.getppid(), signal.SIGTERM)\n"
+        "    signal.pause()\n"
+        """print('{"loggedIn":true}')\n"""
+    )
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(map(str, sys.path)))
+    script = """
+from pathlib import Path
+import agent_checks as checks
+checks.SOURCE = Path.cwd()
+checks.quota_blocker = lambda *_: None
+def execute(case, client, options, evidence):
+    evidence.mkdir()
+    client.run(Path.cwd(), evidence, options, case.prompt, case.access)
+    return checks.Outcome('pass', [])
+checks.execute = execute
+raise SystemExit(checks.main())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, "--client", "claude", "--case", "review-only"],
+        cwd=tmp_path,
+        timeout=20,
+    )
+    pid, name = (tmp_path / "observed").read_text().split(" ", 1)
+    try:
+        assert result.returncode == 128 + signal.SIGTERM
+        assert not Path(name).exists()
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid), 0)
+    finally:
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 @pytest.mark.parametrize(
