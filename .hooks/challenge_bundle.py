@@ -167,6 +167,14 @@ def blocking(text: str) -> tuple[str, str]:
     return "\n".join(body) + "\n", "clean"
 
 
+def _in_checkout(root: Path, place: str) -> str:
+    """A cited place as its path in the checkout: the text after a link label, without the checkout folder in front, and as `undotted` reads it."""
+    target = place.rpartition("](")[2]
+    for folder in (root, root.resolve()):
+        target = target.removeprefix(f"{folder}/")
+    return undotted(root, target)
+
+
 def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
     """The text and the outcome of a later round. A finding line counts when its first file:line is one of `places`, or in a delta round when any file:line on it, also in parentheses, brackets or a link, is a point of the last review or a line changed since it; any other is marked as not counted. With none that counts and no `must fix` that names no place, the round is clean."""
     body = text.rstrip().splitlines()
@@ -177,7 +185,7 @@ def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
         cited = [*CITED_LINE.findall(line), *WRAPPED_PLACE.findall(line)]
         if found and (
             found[1] in places
-            or (delta and any(undotted(root, place) in places for place in cited))
+            or (delta and any(_in_checkout(root, place) in places for place in cited))
         ):
             counted += 1
         elif found:
