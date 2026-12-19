@@ -253,6 +253,7 @@ def _ignored_outputs(
     loose: set[str] = set()
     inputs: set[str] = set()
     graphs: dict[PurePosixPath, set[str] | None] = {}
+    sets = (loose, inputs)
     needs, shown = links
     pattern = (own / "*.dart").as_posix()
     ignored = ("--others", "--ignored", "--exclude-standard", "--", pattern)
@@ -274,16 +275,31 @@ def _ignored_outputs(
         unnamed = _unnamed(root, path, home, (known, shown))
         if unnamed is None:
             continue
-        if unnamed:
-            written = _written(root, home, graphs)
-            if written is None or rel not in written:
-                if written is not None and path.name.count(".") < 2:
-                    copy(rel)
-                    continue
-                inputs.add(rel)
-            loose.add(rel)
+        if unnamed and not _undriven(rel, _written(root, home, graphs), copy, sets):
+            continue
         make.setdefault(home, []).append(rel)
     return l10n, make, loose, inputs
+
+
+def _undriven(
+    rel: str, written: set[str] | None, copy: Copy, sets: tuple[set[str], set[str]]
+) -> bool:
+    """Copy a one-dot file that no file drives and that a readable build record does not list, and give False; else add it to the outputs that need a full build, and to the inputs when no readable record lists it, and give True."""
+    loose, inputs = sets
+    listed = written is not None and rel in written
+    if written is not None and not listed and PurePosixPath(rel).name.count(".") < 2:
+        copy(rel)
+        return False
+    loose.add(rel)
+    if not listed:
+        inputs.add(rel)
+    return True
+
+
+def _copy_missing(tree: Path, rels: set[str], copy: Copy) -> None:
+    for rel in sorted(rels):
+        if not (tree / rel).exists():
+            copy(rel)
 
 
 def _build(
@@ -353,8 +369,7 @@ def prepare_generated(
         named = [] if loose.intersection(outputs) else outputs
         if problem := _build(root, tree, home, named, present, timeout, needed):
             return problem
-    for rel in sorted(rel for rel in inputs if not (tree / rel).exists()):
-        copy_listed(rel)
+    _copy_missing(tree, inputs, copy_listed)
     for rel in parts:
         copy(rel)
     copied.extend(parts)
