@@ -159,7 +159,6 @@ class Pictures:
             for item in self.captures
             if not isinstance(route := item.get("route"), str) or not route
         }
-        candidates: dict[str, list[str]] = {}
         for file, digest in current:
             route = self._exact.get((file, digest), "")
             found = earlier.get(digest, set())
@@ -175,12 +174,7 @@ class Pictures:
                 continue
             (family,) = found
             if family not in present and newest[family] == (digest, route):
-                candidates.setdefault(family, []).append(file)
-        self.aliases = {
-            matches[0]: family
-            for family, matches in candidates.items()
-            if len(matches) == 1
-        }
+                self.aliases[file] = family
         self._families.update(self.aliases)
         if self._families:
             self._current = {
