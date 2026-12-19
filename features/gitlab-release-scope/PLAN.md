@@ -48,14 +48,14 @@ Limit: GitLab lets a job's `variables:` override predefined variables (the docum
 
 Each fix follows a failing test committed first. Commit order: this plan; red `tests/test_plan_order_gitlab_release.py`; the fix.
 
-- [ ] Regression: A GitLab release request from the shipping base into the default branch, after two requests where the second's Regression fix touches a file that the first changed, passes the commit-order rules on a self-hosted host → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_what_the_shipping_base_holds`, after the fix in `.hooks/ship_record.py`.
-- [ ] Regression: The GitLab push on the default branch after the release merge passes the commit-order rules → `tests/test_plan_order_gitlab_release.py::test_the_gitlab_push_on_the_default_branch_after_the_release_merge_passes`, after the fix in `.hooks/ship_record.py`.
-- [ ] Logic: A GitLab task request or push into the shipping base judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_task_request_or_push_into_the_shipping_base_judges_the_whole_range`.
-- [ ] Logic: A GitLab request from another branch into the default branch judges its own commits → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_request_from_another_branch_into_the_default_branch_judges_its_own_commits`.
-- [ ] Logic: A GitLab fork, another project path or another host judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_fork_another_project_or_another_host_judges_the_whole_range`.
-- [ ] Logic: A first GitLab push, with no commit before it, judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_first_gitlab_push_judges_the_whole_range`.
+- [x] Regression: A GitLab release request from the shipping base into the default branch, after two requests where the second's Regression fix touches a file that the first changed, passes the commit-order rules on a self-hosted host → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_what_the_shipping_base_holds`, after the fix in `.hooks/ship_record.py`.
+- [x] Regression: The GitLab push on the default branch after the release merge passes the commit-order rules → `tests/test_plan_order_gitlab_release.py::test_the_gitlab_push_on_the_default_branch_after_the_release_merge_passes`, after the fix in `.hooks/ship_record.py`.
+- [x] Logic: A GitLab task request or push into the shipping base judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_task_request_or_push_into_the_shipping_base_judges_the_whole_range`.
+- [x] Logic: A GitLab request from another branch into the default branch judges its own commits → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_request_from_another_branch_into_the_default_branch_judges_its_own_commits`.
+- [x] Logic: A GitLab fork, another project path or another host judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_fork_another_project_or_another_host_judges_the_whole_range`.
+- [x] Logic: A first GitLab push, with no commit before it, judges the whole range → `tests/test_plan_order_gitlab_release.py::test_a_first_gitlab_push_judges_the_whole_range`.
 - [ ] Logic: No hook gets slower → N/A — the proof is the coordinator's `hook_work.py --base origin/develop` measure (AGENTS.override.md), not a test: a local run returns before it reads any GitLab variable or the remote, as before, and the head may use no more imports, file opens, process starts or pattern compiles than the base.
-- [ ] Logic: The GitHub release tests pass unchanged → `tests/test_plan_order_release.py::test_a_release_range_does_not_judge_again_what_the_shipping_base_holds`, `tests/test_plan_order_release.py::test_a_release_pr_checked_out_as_ci_does_judges_only_what_develop_lacks`, `tests/test_plan_order_release.py::test_a_run_whose_origin_is_not_the_base_repository_judges_the_whole_range`, `tests/test_plan_order_release.py::test_the_policy_comes_from_the_event_not_the_range_base`.
+- [x] Logic: The GitHub release tests pass unchanged → `tests/test_plan_order_release.py::test_a_release_range_does_not_judge_again_what_the_shipping_base_holds`, `tests/test_plan_order_release.py::test_a_release_pr_checked_out_as_ci_does_judges_only_what_develop_lacks`, `tests/test_plan_order_release.py::test_a_run_whose_origin_is_not_the_base_repository_judges_the_whole_range`, `tests/test_plan_order_release.py::test_the_policy_comes_from_the_event_not_the_range_base`.
 
 ## Baseline + execution
 
@@ -75,7 +75,7 @@ N/A — no screen; the change is command-line behavior.
 ## Verification
 
 Result: Pending
-Evidence: Pending — focused tests, static and quick checks after each code commit; `--shard rest` at the end.
+Evidence: on the builder's branch (19 Dec, logs kept outside the repository): before the fix, `tests/test_plan_order_gitlab_release.py` gave 2 failed by assertion (the two Regression rows: the GitLab run still found the late row) and 4 passed. After the fix, `tests/test_plan_order_gitlab_release.py`, `tests/test_plan_order_release.py` (unchanged), `tests/test_seal_folders.py`, `tests/test_join_debt_edges.py` and `tests/test_gitlab_merge_guard.py`: 39 passed. `check --base origin/develop --static` and `--quick` on the red-test commit: every gate passed; each exit 1 came only from the second reader line, which the coordinator owns. Pending: the end run of the focused tests and `--shard rest`, the regression replay and the commit-order check.
 E2E: N/A — no user journey; the tests run the real `order_problem` on a fixture Git repository.
 Real service: N/A — no outside service is called; the GitLab CI variables are set in the tests.
 AI calls: N/A — no AI call.
