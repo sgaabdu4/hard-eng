@@ -6,7 +6,7 @@ import dart_test_report
 import pytest
 import regression_dart_tree
 import regression_red
-from conftest import git
+from conftest import commit, git
 from test_plan_order import write
 from test_regression_red_dart_tree import (
     BUILDS_LIKE_BUILD_RUNNER,
@@ -352,3 +352,32 @@ def test_a_one_dot_file_under_a_dot_folder_reads_no_asset_graph(
     assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
     assert read == []
     assert _dart_starts(log) == []
+
+
+def test_the_dart_tree_counts_its_process_starts(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[str] = []
+    real_files = regression_dart_tree._git_files
+
+    def _files(checkout: Path, *args: str) -> list[str]:
+        runs.append("git")
+        return real_files(checkout, *args)
+
+    def _group(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        runs.append(Path(cmd[0]).name)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    tree, pre_fix, _ = _project(repository, tmp_path, monkeypatch, differ=False)
+    monkeypatch.setattr(regression_dart_tree, "_git_files", _files)
+    monkeypatch.setattr(regression_dart_tree, "run_in_group", _group)
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert runs == ["git"] * 2
+    git(repository, "worktree", "remove", "--force", str(tree))
+    write(repository, "app/lib/cart.dart", "part 'cart.freezed.dart';\nint tax = 2;\n")
+    write(repository, "app/lib/l10n/app_en.arb", '{"hi": "Hello"}\n')
+    commit(repository, "fix")
+    git(repository, "worktree", "add", "--detach", "--quiet", str(tree), pre_fix)
+    runs.clear()
+    assert regression_red.prepare_deps(repository, tree, GROUP, GATE, 60.0) is None
+    assert runs == ["git"] * 2 + ["flutter", "dart"]
