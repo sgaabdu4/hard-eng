@@ -36,6 +36,12 @@ FULL = "Brand navy on every header bar."
 DELTA_NOTE = "This is a design-delta read"
 DELTA = "new in a design-delta read and quotes no added or changed design line"
 NEW = "new in a closing read"
+OLD_MEASURED = (
+    "old: the picture is untouched, the base capture has the same measured facts "
+    "for the key and any elements named by a [weight] or [line] claim, and DESIGN.md "
+    "and UI-LIBRARY.md are unchanged. [colour] always counts. This item counts again "
+    "when the picture, those facts, DESIGN.md or UI-LIBRARY.md changes"
+)
 PLAN = "features/leads/PLAN.md"
 CHOICE = 'Decision: `the close dialog asks for a note` stays — the owner said "keep it: the close dialog asks for a note" 2026-12-01'
 OTHER_CHOICE = 'Decision: `the close dialog asks for a reason` stays — the owner said "keep it: the close dialog asks for a reason" 2026-12-02'
@@ -716,3 +722,39 @@ def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     record = run_look(project, "claude", images)
     assert not log.exists()
     assert record["outcome"] == "clean"
+
+
+def old_item_round(tmp_path: Path, project: Path) -> list[Path]:
+    """An untouched picture with a base capture of the same facts, DESIGN.md as at the branch point, and a clean read that lists its measured item as old."""
+    from test_look_old_measured import LEFT, NOT_CENTRED, pictures
+
+    (project / "DESIGN.md").write_text(DESIGN)
+    images = pictures(project, LEFT, LEFT)
+    record, _ = next_round(tmp_path, project, images, {"Alignment": NOT_CENTRED})
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [OLD_MEASURED]
+    return images
+
+
+def recaptured(project: Path, image: Path) -> None:
+    import ui_measure
+    from test_look_old_measured import LEFT
+
+    ui_measure.write_record(project, image, 390, [], "/leads", measured=LEFT)
+
+
+def test_removed_lines_after_an_old_measured_item_give_the_full_read(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_old_measured import NOT_CENTRED
+
+    images = old_item_round(tmp_path, project)
+    edit(project, "DESIGN.md", LABELS, "")
+    recaptured(project, images[0])
+    log = install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": NOT_CENTRED}))
+    log.unlink(missing_ok=True)
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "findings"
+    assert log.exists()
+    assert NOT_CENTRED in fail_line(record, "Alignment")
+    assert not_counted(record) == []
