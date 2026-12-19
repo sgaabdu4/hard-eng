@@ -469,3 +469,20 @@ def test_a_carried_head_is_checked_against_the_actual_rebased_history(
     git(root, "rebase", "--onto", moved, base, work)
     assert capture_fresh.capture_current(root, read(root, "after"), head_of(root))
     assert old_finder_of(root, base, head_of(root))[0] is not None
+
+
+def test_recovery_finds_the_update_on_the_second_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, base, first, work = branch(tmp_path, monkeypatch, old_base=False)
+    git(root, "switch", "-q", "-c", "plan", base)
+    save(root, {"features/a/PLAN.md": "# Plan\n"})
+    git(root, "merge", "-q", "--no-ff", "-m", "merge update", first)
+    git(root, "cherry-pick", work)
+    head = head_of(root)
+    take(root, "after", OLD, every(WHOLE))
+    look_at(root, head)
+    refusal = proof(root)
+    capture_at(root, first, head, OLD, every(WHOLE))
+    assert f"git switch --detach {first[:12]}" in refusal
+    assert proof(root) == ""
