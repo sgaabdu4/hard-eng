@@ -93,7 +93,7 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
         .output()
         .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))?;
     if !output.status.success() {
-        let reason = String::from_utf8_lossy(&output.stderr);
+        let reason = escaped(&output.stderr);
         let advice = if reason.contains("dubious ownership") {
             format!(
                 "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
@@ -107,7 +107,7 @@ fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
             reason.trim()
         )));
     }
-    let top = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    let top = PathBuf::from(utf8(&output.stdout)?.trim());
     if let Ok(mut known) = ACCEPTED.lock() {
         known.insert(canonical, top.clone());
     }
@@ -153,7 +153,7 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     if output.status.success() {
         Ok(output.stdout)
     } else {
-        let reason = String::from_utf8_lossy(&output.stderr);
+        let reason = escaped(&output.stderr);
         Err(GitError(format!(
             "git {} failed: {}",
             args.first().copied().unwrap_or(""),
@@ -162,11 +162,24 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     }
 }
 
-fn split_nul(bytes: &[u8]) -> Vec<String> {
+fn escaped(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
+
+fn utf8(bytes: &[u8]) -> Result<&str, GitError> {
+    std::str::from_utf8(bytes).map_err(|_| {
+        GitError(format!(
+            "the path {} is not valid UTF-8, so the program cannot name it exactly. Next step: rename or remove the file, then run the command again.",
+            bytes.escape_ascii()
+        ))
+    })
+}
+
+fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
     bytes
         .split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
-        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .map(|part| utf8(part).map(str::to_owned))
         .collect()
 }
 
@@ -177,7 +190,7 @@ pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
         &["rev-parse", "--verify", "--end-of-options", &spec],
         None,
     )?;
-    Ok(String::from_utf8_lossy(&out).trim().to_owned())
+    Ok(utf8(&out)?.trim().to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,7 +214,7 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
         &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
         None,
     )?;
-    let words = split_nul(&out);
+    let words = split_nul(&out)?;
     let mut entries = Vec::new();
     for pair in words.chunks(2) {
         let bad = || {
@@ -246,7 +259,7 @@ pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
         })
         .collect();
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
-    for path in split_nul(&untracked) {
+    for path in split_nul(&untracked)? {
         found.insert(Change {
             path,
             deleted: false,
@@ -265,7 +278,7 @@ pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
     let out = git(root, &["ls-files", "-v", "-z"], None)?;
     let mut found = Vec::new();
     for record in out.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
-        let text = String::from_utf8_lossy(record);
+        let text = utf8(record)?;
         let Some((tag, path)) = text.split_once(' ') else {
             return Err(GitError(format!(
                 "git ls-files printed a record that cannot be read: {text}"
@@ -303,7 +316,7 @@ pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
         &["ls-files", "-co", "--exclude-standard", "-z", "--", under],
         None,
     )?;
-    let mut files: Vec<String> = split_nul(&out)
+    let mut files: Vec<String> = split_nul(&out)?
         .into_iter()
         .filter(|path| root.join(path).is_file())
         .collect();
@@ -318,7 +331,7 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
         &["ls-tree", "-r", "-z", "--name-only", rev, "--", under],
         None,
     )?;
-    Ok(split_nul(&out))
+    split_nul(&out)
 }
 
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<(), GitError> {
@@ -327,7 +340,7 @@ pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<(), 
         &["ls-tree", "-r", "-z", "--name-only", base, "--"],
         None,
     )?;
-    for path in split_nul(&listing) {
+    for path in split_nul(&listing)? {
         if path.rsplit('/').next() != Some("package.json") {
             continue;
         }
@@ -415,7 +428,7 @@ pub fn added_lines(root: &Path, base: &str, changes: &[Change]) -> Result<Added,
     }
     let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
     let wanted: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-    for path in split_nul(&untracked) {
+    for path in split_nul(&untracked)? {
         if !wanted.contains(path.as_str()) {
             continue;
         }
@@ -464,7 +477,7 @@ impl TreeHasher {
     pub fn hash(&self) -> Result<String, GitError> {
         refuse_hidden(&self.root)?;
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
-        let real = self.root.join(String::from_utf8_lossy(&named).trim());
+        let real = self.root.join(utf8(&named)?.trim());
         match fs::copy(&real, &self.index) {
             Ok(_) => keep_index_time(&real, &self.index)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
@@ -488,7 +501,7 @@ impl TreeHasher {
             Some(&self.index),
         )?;
         let out = git(&self.root, &["write-tree"], Some(&self.index))?;
-        Ok(String::from_utf8_lossy(&out).trim().to_owned())
+        Ok(utf8(&out)?.trim().to_owned())
     }
 }
 

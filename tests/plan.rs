@@ -1015,6 +1015,39 @@ fn an_untracked_changed_file_that_cannot_be_read_is_refused_by_name() -> Result<
 }
 
 #[test]
+fn a_path_that_is_not_valid_utf8_is_refused_by_its_escaped_bytes_in_every_plan_command()
+-> Result<(), Box<dyn Error>> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    for tracked in [false, true] {
+        let case = if tracked { "tracked" } else { "untracked" };
+        let repo = repo(&format!("plan-non-utf8-{case}"), false)?;
+        let file = repo
+            .root
+            .join(OsStr::from_bytes(b"packages/shared/src/odd\xff.ts"));
+        fs::write(&file, "export const odd = 1;\n")?;
+        let mut base = repo.base.clone();
+        if tracked {
+            git(&repo.root, &["add", "-A"])?;
+            git(&repo.root, &["commit", "-q", "-m", "odd name"])?;
+            base = git(&repo.root, &["rev-parse", "HEAD"])?;
+            fs::write(&file, "export const odd = 2;\n")?;
+        }
+        for command in ["jobs", "units"] {
+            let out = hard_eng(&repo.root, &[command, "--base", &base])?;
+            assert_eq!(out.status.code(), Some(1), "{case} {command}");
+            assert!(out.stdout.is_empty(), "{case} {command}");
+            let errors = text(&out.stderr);
+            assert!(
+                errors.contains("odd\\xff.ts") && errors.contains("not valid UTF-8"),
+                "{case} {command}: {errors}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;
