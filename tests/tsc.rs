@@ -128,3 +128,14 @@ fn a_settings_report_lists_files_only_when_its_files_list_is_not_empty() {
     ));
     assert!(!lists_files("not json"));
 }
+
+#[test]
+fn a_key_that_writes_a_file_although_no_emit_is_asked_is_named() {
+    let shown = options(r#""strict":true,"checkJs":true,"generateTrace":"./trace""#);
+    let problems = judge(&shown, true);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("generateTrace is set"),
+        "{problems:?}"
+    );
+}

@@ -14,6 +14,8 @@ const STRICT_FLAGS: [&str; 9] = [
     "useUnknownInCatchVariables",
 ];
 
+const WRITING_KEYS: [&str; 1] = ["generateTrace"];
+
 const SOURCE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 pub fn is_source(path: &str) -> bool {
@@ -52,6 +54,13 @@ pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
     }
     if flag("noCheck") == Some(true) {
         problems.push("noCheck is on".to_owned());
+    }
+    for key in WRITING_KEYS {
+        if options.contains_key(key) {
+            problems.push(format!(
+                "{key} is set, so the compiler would write files into the project although no emit is asked"
+            ));
+        }
     }
     problems
 }

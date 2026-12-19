@@ -2043,3 +2043,71 @@ fn an_absolute_reference_and_a_reference_to_the_file_itself_are_refused_with_the
     }
     Ok(())
 }
+
+fn snapshot(folder: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next)? {
+            let path = entry?.path();
+            if path
+                .file_name()
+                .is_some_and(|name| name == ".git" || name == "node_modules")
+            {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let relative = path.strip_prefix(folder)?;
+                found.insert(
+                    hard_eng::git::path_text(relative)?.to_owned(),
+                    fs::read(&path)?,
+                );
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn a_setting_that_makes_the_compiler_write_a_file_is_refused_before_any_start_and_the_tree_stays_equal()
+-> Result<(), Box<dyn Error>> {
+    let plain = ready("check-trace-plain")?;
+    plain.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace(
+            "\"include\"",
+            "\"compilerOptions\": { \"generateTrace\": \"./trace\" }, \"include\"",
+        )
+    })?;
+    plain.append("packages/app-two/src/words.ts", TWICE)?;
+    let src = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "generateTrace": "./trace" }, "include": ["src"], "exclude": ["src/**/*.test.ts"] }"#;
+    let referenced = references_repo("check-trace-ref", REFERENCING_ROOT, src, TESTS_PROJECT)?;
+    for (form, repo, file) in [
+        ("plain", plain, "packages/app-two/tsconfig.json"),
+        (
+            "referenced",
+            referenced,
+            "packages/app-two/tsconfig.src.json",
+        ),
+    ] {
+        let kept = repo.root.join("packages/app-two/trace/trace.json");
+        fs::create_dir_all(kept.parent().ok_or("no parent")?)?;
+        fs::write(&kept, "kept\n")?;
+        let before = snapshot(&repo.root)?;
+        let errors = types_text(&repo)?;
+        assert!(
+            errors.contains(&format!(
+                "{file} generateTrace is set, so the compiler would write"
+            )),
+            "{form}: {errors}"
+        );
+        assert_eq!(
+            before,
+            snapshot(&repo.root)?,
+            "{form}: the project tree changed"
+        );
+        refused_only(&repo, "js-types")?;
+    }
+    Ok(())
+}
