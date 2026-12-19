@@ -532,6 +532,7 @@ def test_a_playwright_suite_without_the_trace_flags_gets_a_finding(
 
 FLAGS = "--trace=retain-on-failure --output=test-results"
 RUN = "bun run test:e2e"
+XVFB = "xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24'"
 
 
 @pytest.mark.parametrize(
@@ -585,19 +586,13 @@ RUN = "bun run test:e2e"
         (f"xvfb-run {RUN} {FLAGS}", False),
         (f"xvfb-run -a {RUN} {FLAGS}", False),
         (f'xvfb-run -s "-screen 0 1280x720x24" {RUN} {FLAGS}', False),
-        (
-            f"xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24' {RUN} {FLAGS}",
-            False,
-        ),
+        (f"{XVFB} {RUN} {FLAGS}", False),
         (f"timeout 600 {RUN} {FLAGS}", False),
         (f"timeout -k 5 600 {RUN} {FLAGS}", False),
         (f"timeout --signal=KILL 10m {RUN} {FLAGS}", False),
         (f"timeout 600 xvfb-run -a {RUN} {FLAGS}", False),
         (f"xvfb-run -a {RUN}", True),
-        (
-            f"xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24' {RUN}",
-            True,
-        ),
+        (f"{XVFB} {RUN}", True),
         (f"timeout -k 5 600 {RUN}", True),
         (f"timeout --signal=KILL 10m {RUN}", True),
         (f"log=`{RUN} {FLAGS}` || exit 1", True),
