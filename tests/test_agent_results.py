@@ -329,9 +329,12 @@ def test_claude_preflight_checks_isolated_sign_in(
     monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://shell.invalid")
 
-    def output(command: list[str]) -> subprocess.CompletedProcess[str]:
+    def output(
+        command: list[str], *, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         if "--version" in command:
             return subprocess.CompletedProcess(command, 0, "1")
+        assert cwd is not None and cwd.is_dir() and not any(cwd.iterdir())
         signed_in = True
         if "--setting-sources" in command:
             assert command[command.index("--setting-sources") + 1] == "project,local"
