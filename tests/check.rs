@@ -72,7 +72,7 @@ fn fake_lint_tool(marker: &Path) -> Result<String, Box<dyn Error>> {
 }
 
 const CLEAN_ADDITION: &str =
-    "\nexport function negateCents(value: Cents): Cents {\n  return -value as Cents;\n}\n";
+    "\nexport function negateCents(value: Cents): Cents {\n  return -value;\n}\n";
 
 #[test]
 fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths()
@@ -1091,5 +1091,39 @@ fn an_untracked_link_is_never_opened_by_the_program_or_given_to_a_tool()
         Some(&Outcome::Failure),
         "{found:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_bad_example_of_each_guarded_fault_blocks_in_the_lint_job() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-guarded-faults")?;
+    let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?
+        .lines()
+        .count();
+    let faults = [
+        ("no-var", "var guarded = 1;"),
+        ("no-explicit-any", "export const anything: any = 1;"),
+        ("no-debugger", "debugger;"),
+        ("eqeqeq", "export const same = 1 == 2;"),
+        (
+            "consistent-type-assertions",
+            "export const cast = {} as Record<string, number>;",
+        ),
+        ("no-non-null-assertion", "export const first = [1][0]!;"),
+        ("no-eval", "eval(\"1\");"),
+        ("no-dupe-keys", "export const twice = { a: 1, a: 2 };"),
+    ];
+    let body: String = faults.iter().map(|(_, line)| format!("{line}\n")).collect();
+    repo.append("packages/shared/src/list.ts", &format!("\n{body}"))?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    for (index, (rule, line)) in faults.iter().enumerate() {
+        let prefix = format!("packages/shared/src/list.ts:{} ", before + 2 + index);
+        let found = errors
+            .lines()
+            .any(|shown| shown.starts_with(&prefix) && shown.contains(&format!("({rule})")));
+        assert!(found, "{rule} on {line}: {errors}");
+    }
     Ok(())
 }

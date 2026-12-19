@@ -1,11 +1,11 @@
-export type Cents = number & { readonly __brand: "cents" };
+export type Cents = number;
 
 export function toCents(amount: number): Cents {
-  return Math.round(amount * 100) as Cents;
+  return Math.round(amount * 100);
 }
 
 export function addCents(left: Cents, right: Cents): Cents {
-  return (left + right) as Cents;
+  return left + right;
 }
 
 export function formatCents(value: Cents): string {

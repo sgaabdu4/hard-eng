@@ -45,15 +45,7 @@ fn is_switch_off(text: &str) -> bool {
         })
 }
 
-const OXLINT_SETTINGS: &str = r#"{
-  "categories": { "correctness": "error", "suspicious": "error" },
-  "rules": {
-    "no-var": "error",
-    "typescript/no-explicit-any": "error",
-    "typescript/ban-ts-comment": "error"
-  }
-}
-"#;
+pub const OXLINT_SETTINGS: &str = include_str!("oxlint-settings.json");
 
 const OXFMT_SETTINGS: &str = r#"{
   "useTabs": false,
