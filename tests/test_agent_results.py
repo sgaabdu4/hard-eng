@@ -376,6 +376,7 @@ raise SystemExit(checks.main())
     result = subprocess.run(
         [sys.executable, "-c", script, "--client", "claude", "--case", "review-only"],
         cwd=tmp_path,
+        check=False,
         timeout=20,
     )
     pid, name = (tmp_path / "observed").read_text().split(" ", 1)
