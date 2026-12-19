@@ -21,21 +21,19 @@ class Pictures:
     def __init__(self, captures: list[dict[str, object]]) -> None:
         self.captures = captures
         self.by_digest: dict[str, Captures] = {}
-        for record in captures:
-            self.by_digest.setdefault(str(record.get("sha256")), []).append(record)
         self._inputs: dict[tuple[str, str], CaptureInputs] = {}
         self._current: dict[tuple[Path, str, str, str], Captures] = {}
         self.aliases: dict[str, str] = {}
         self._exact: dict[tuple[str, str], str] = {}
         self._routes: dict[str, set[str]] = {}
         self._named: set[str] = set()
-        for record in self.captures:
-            file = str(record.get("image"))
-            digest = str(record.get("sha256"))
+        for record in captures:
+            name, digest = str(record.get("image")), str(record.get("sha256"))
+            self.by_digest.setdefault(digest, []).append(record)
             route = record.get("route")
             route = route if isinstance(route, str) else ""
-            self._exact.setdefault((file, digest), route)
-            self._named.add(file)
+            self._exact.setdefault((name, digest), route)
+            self._named.add(name)
             routes = self._routes.setdefault(digest, set())
             if route:
                 routes.add(route)
