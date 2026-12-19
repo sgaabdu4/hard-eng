@@ -110,6 +110,7 @@ Limits (stated, not fixed here):
 Review declined: .hooks/capture_fresh.py:393 a setup-only commit after C can still trigger release checks :: the release can write those files in a later setup step, so rejecting by path alone would discard valid captures.
 Review declined: .hooks/ui_regress.py:768 the second anchor can overwrite the first :: this needs a two-click state where different widths lack different clicks at the update commit.
 Review declined: .hooks/capture_fresh.py:599 recovery can blame a plan outside the update history :: this needs an update merged through the second parent, a plan edit on the first parent and unreadable release trees together.
+Review declined: .hooks/challenge_bundle.py:160 .hooks/challenge_bundle.py:176 a `must fix` in backticks after a place that no finding line reads is stored as clean :: this change does not touch the review code; the fault is in the review code on `develop` and is recorded as #1547.
 
 Risks:
 - A capture at C may still show findings that the head repairs; those are compared like any base capture, so nothing is weakened.
