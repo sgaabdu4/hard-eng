@@ -866,3 +866,19 @@ def test_look_keeps_both_clean_ancestor_pictures(tmp_path: Path) -> None:
     head = save(root, SCREEN)
     take(root, "after", shared="same")
     assert untouched_head(root, base, head)
+
+
+def test_ordinary_unchanged_pictures_keep_the_bytes_and_findings_rule(
+    tmp_path: Path,
+) -> None:
+    from test_base_capture_counts import SCREEN, head_of, save, take, ui_repo
+    from test_ui_regress_app_commit import OLD
+
+    root = ui_repo(tmp_path)
+    base = head_of(root)
+    take(root, "earlier", OLD, route="/other", shared="same")
+    head = save(root, SCREEN)
+    take(root, "after", OLD, shared="same")
+    assert untouched_head(root, base, head)
+    take(root, "after", OLD, shared="different")
+    assert not untouched_head(root, base, head)
