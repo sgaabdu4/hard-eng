@@ -7,7 +7,7 @@ import pytest
 import ui_proof
 from local_ui_proof import _local_browser_proof, local_ui_proof_problem
 from test_local_ui_proof import clear_ci, three_route_plans, write_clean_browser
-from test_ui_capture_match import HEAD, IMAGE, OLD, write_set
+from test_ui_capture_match import HEAD, IMAGE, OLD, WIDTHS, write_set
 
 TAP: list[dict[str, object]] = [{"rule": "tap-size", "at": "btn"}]
 
@@ -139,3 +139,23 @@ def test_the_shipped_images_name_the_problem_of_every_set(tmp_path: Path) -> Non
     assert problem.startswith("6 problems")
     assert "a-first-390.png has findings (tap-size)" in problem
     assert "b-later-390.png has findings (contrast)" in problem
+
+
+def test_a_step_that_several_lines_share_is_printed_once(tmp_path: Path) -> None:
+    write_set(tmp_path, "s", HEAD, TAP, "/a")
+    _, problem = judged(tmp_path, ["/a"])
+    assert problem is not None and problem.startswith("3 problems")
+    assert problem.count("fix the screen") == 1
+    for width in WIDTHS:
+        assert f"s-{width}.png has findings (tap-size)" in problem
+
+
+def test_one_finding_prints_its_old_sentence_with_its_step(tmp_path: Path) -> None:
+    write_set(tmp_path, "s", HEAD, TAP, "/a")
+    for width in (390, 768):
+        edit_record(tmp_path, "s", width, findings=[])
+    _, problem = judged(tmp_path, ["/a"])
+    assert (
+        problem
+        == "the measured capture s-1280.png has findings (tap-size); fix the screen"
+    )

@@ -19,8 +19,10 @@ from test_local_ui_proof import (
     clear_ci,
     surface_ux,
     three_route_plans,
+    web_change_repo,
     write_clean_browser,
 )
+from test_one_refusal_sets import TAP, edit_record
 from test_ui_drift import library_repo
 from test_ui_quality import REAL_UX, UNCHANGED_UX, write_pair
 
@@ -148,6 +150,44 @@ def test_the_unchanged_plans_name_every_failing_pair(tmp_path: Path) -> None:
     assert problem is not None
     assert "the unchanged pair differs at 390 px" in problem
     assert "the unchanged pair has no measured record at 390 px" in problem
+
+
+def test_the_unchanged_plans_name_the_surface_problem_of_each() -> None:
+    text = (
+        f"## ux_reference\n\n{UNCHANGED_UX}\nSurface: Existing — `/a, rendered by x\n"
+    )
+    unchanged, problems = ui_needs._unchanged_plans(
+        {"a/PLAN.md": text, "b/PLAN.md": text}
+    )
+    assert unchanged == []
+    assert [problem.split(":")[0] for problem in problems] == ["a/PLAN.md", "b/PLAN.md"]
+
+
+def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD")
+    first = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
+    second = UNCHANGED_UX.replace("before-", "lost-").replace("after-", "nope-")
+    problem = local_ui_proof._unchanged_plans_problem(
+        root, root, [(first, []), (second, [])], head, "main", False, 0
+    )
+    assert problem is not None
+    assert "none-390.png" in problem and "nope-390.png" in problem
+
+
+def test_a_stale_record_with_findings_names_both_through_the_real_finder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path)
+    write_clean_browser(root, name="after", route="/account", findings=TAP)
+    edit_record(root, "after", 768, commit="0" * 40)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert "after-768.png was not taken at the head" in problem
+    assert "after-768.png has findings (tap-size)" in problem
 
 
 def test_the_plan_problems_of_every_plan_are_named_together(
