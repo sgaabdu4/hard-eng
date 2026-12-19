@@ -293,7 +293,7 @@ def test_the_rule_text_names_the_old_measured_item_rule() -> None:
         "Browser findings follow the rule in checks.md.",
         "Every other measured item counts in every read.",
         "You may change the page or either design file.",
-        "Then fix each item that counts again.",
+        "Then fix each item that now counts.",
     ):
         assert condition in rule
 
