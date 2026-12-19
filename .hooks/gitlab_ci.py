@@ -66,14 +66,11 @@ FORBIDDEN_VARS = frozenset(
         "PYTHONPATH",
         "PYTHONSTARTUP",
         "PYTHONHOME",
-        "GITLAB_CI",
         "CI",
         "CI_MERGE_REQUEST_DIFF_BASE_SHA",
-        "CI_COMMIT_BEFORE_SHA",
         "CI_COMMIT_SHA",
         "CI_PIPELINE_SOURCE",
         "CI_PROJECT_DIR",
-        "CI_PROJECT_PATH",
         "CI_NODE_INDEX",
         "CI_NODE_TOTAL",
     )
@@ -609,6 +606,12 @@ def _valid_gitlab_base_arg(command: str) -> bool:
     return True
 
 
+def _forbidden(name: str) -> bool:
+    from ship_record import GITLAB_RUN_FACTS
+
+    return name in FORBIDDEN_VARS or name in GITLAB_RUN_FACTS
+
+
 def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
     from ci_jobs import without_comment
 
@@ -622,7 +625,7 @@ def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
         var, rhs = match.group(1), match.group(2).strip().strip("\"'")
         if var == "BASE_SHA" and rhs not in ALLOWED_BASE_VARS:
             hits.append(f"{name}:1 {scope} assigns BASE_SHA to {rhs!r}: {FIX}")
-        elif var in FORBIDDEN_VARS and var != "PATH":
+        elif _forbidden(var) and var != "PATH":
             hits.append(f"{name}:1 {scope} overrides {var}: {FIX}")
     return hits
 
@@ -663,7 +666,7 @@ def _job_variable_hits(name: str, scope: str, body: dict[object, object]) -> lis
         return [f"{name}:1 {scope} uses unresolved !reference in variables: {FIX}"]
     hits: list[str] = []
     for key, value in variables.items():
-        if key in FORBIDDEN_VARS:
+        if _forbidden(key):
             hits.append(f"{name}:1 {scope} overrides {key}: {FIX}")
         elif key == "BASE_SHA" and str(value).strip() not in ALLOWED_BASE_VARS:
             hits.append(f"{name}:1 {scope} overrides BASE_SHA to {value!r}: {FIX}")
