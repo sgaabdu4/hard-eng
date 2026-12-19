@@ -22,6 +22,7 @@ def write_set(
     stem: str,
     commit: str,
     findings: list[dict[str, object]] | None = None,
+    route: str = "",
 ) -> None:
     folder = root / ".hard-eng/browser"
     folder.mkdir(parents=True, exist_ok=True)
@@ -38,6 +39,7 @@ def write_set(
                     "findings": findings or [],
                     "commit": commit,
                     "dirty": False,
+                    "route": route,
                 }
             )
         )

@@ -1,0 +1,129 @@
+"""One refusal for the capture sets: a route group judges only the sets on its own routes, and a set names every width and test that fails."""
+
+import json
+from pathlib import Path
+
+import pytest
+import ui_proof
+from local_ui_proof import _local_browser_proof, local_ui_proof_problem
+from test_local_ui_proof import clear_ci, three_route_plans, write_clean_browser
+from test_ui_capture_match import HEAD, IMAGE, OLD, write_set
+
+TAP: list[dict[str, object]] = [{"rule": "tap-size", "at": "btn"}]
+
+
+def edit_record(root: Path, name: str, width: int, **changes: object) -> None:
+    path = root / f".hard-eng/browser/{name}-{width}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+
+def group_text(problem: str, number: int) -> str:
+    start = problem.index(f"\n{number}. Route group")
+    end = problem.find(f"\n{number + 1}. ", start + 1)
+    return problem[start : end if end != -1 else len(problem)]
+
+
+def judged(root: Path, routes: list[str]) -> tuple[dict[str, set[str]], str | None]:
+    return _local_browser_proof(
+        root, root, HEAD, routes, False, 0, "s", lambda record: "fix the screen"
+    )
+
+
+def test_a_route_group_names_only_the_problems_of_its_own_capture_sets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path)
+    write_clean_browser(root, name="account", route="/account")
+    edit_record(root, "account", 768, commit="0" * 40)
+    write_clean_browser(root, name="settings", route="/settings", findings=TAP)
+    edit_record(root, "settings", 768, findings=[])
+    problem = local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    first, second = group_text(problem, 1), group_text(problem, 2)
+    assert "account-768.png was not taken at the head" in first
+    assert "settings-390.png has findings (tap-size)" in second
+    assert "settings-1280.png has findings (tap-size)" in second
+    assert "is of the page" not in first and "is of the page" not in second
+    assert "account-" not in second
+
+
+def test_a_group_with_no_set_on_its_routes_names_every_set_that_exists(
+    tmp_path: Path,
+) -> None:
+    write_set(tmp_path, "one", HEAD, route="/one")
+    write_set(tmp_path, "two", HEAD, route="/two")
+    clean, problem = judged(tmp_path, ["/a"])
+    assert clean == {} and problem is not None
+    assert "one-390.png is of the page /one" in problem
+    assert "two-390.png is of the page /two" in problem
+
+
+def test_a_group_with_no_routes_judges_every_set(tmp_path: Path) -> None:
+    write_set(tmp_path, "a-stale", OLD, route="/a")
+    edit_record(tmp_path, "a-stale", 390, commit=HEAD)
+    write_set(tmp_path, "b-clean", HEAD, route="/b")
+    clean, problem = judged(tmp_path, [])
+    assert problem is None and list(clean) == ["b-clean"]
+
+
+def test_a_set_with_no_route_is_not_on_the_routes_of_a_group(tmp_path: Path) -> None:
+    write_set(tmp_path, "plain", HEAD)
+    write_set(tmp_path, "settings", HEAD, TAP, "/settings")
+    clean, problem = judged(tmp_path, ["/settings"])
+    assert clean == {} and problem is not None
+    assert "settings-390.png has findings (tap-size)" in problem
+    assert "plain-" not in problem
+
+
+def test_a_group_is_clean_when_one_of_its_own_sets_is_clean(tmp_path: Path) -> None:
+    write_set(tmp_path, "a-bad", HEAD, TAP, "/a")
+    write_set(tmp_path, "b-good", HEAD, route="/a")
+    clean, problem = judged(tmp_path, ["/a"])
+    assert problem is None and list(clean) == ["b-good"]
+
+
+def test_a_capture_set_names_every_failing_width_and_test(tmp_path: Path) -> None:
+    write_set(tmp_path, "s", HEAD, TAP, "/a")
+    (tmp_path / ".hard-eng/browser/s-768.json").unlink()
+    edit_record(tmp_path, "s", 1280, route="/other", commit=OLD)
+    clean, problem = judged(tmp_path, ["/a"])
+    assert clean == {} and problem is not None
+    assert problem.startswith("5 problems")
+    assert "390 px: " in problem and "768 px: " in problem and "1280 px: " in problem
+    assert "the measured capture s-1280.png has findings (tap-size)" in problem
+    assert "the measured capture s-390.png has findings (tap-size)" in problem
+    assert "the After capture s has no measured record at 768 px" in problem
+    assert "the After capture s-1280.png is of the page /other" in problem
+    assert "the After capture s-1280.png was not taken at the head" in problem
+
+
+def test_a_set_not_taken_at_the_head_also_names_its_findings(tmp_path: Path) -> None:
+    write_set(tmp_path, "s", OLD, TAP, "/a")
+    edit_record(tmp_path, "s", 390, commit=HEAD)
+    _, problem = judged(tmp_path, ["/a"])
+    assert problem is not None
+    for width in (768, 1280):
+        assert f"s-{width}.png was not taken at the head" in problem
+        assert f"s-{width}.png has findings (tap-size)" in problem
+    assert "s-390.png has findings (tap-size)" in problem
+
+
+def test_one_problem_prints_its_old_sentence(tmp_path: Path) -> None:
+    write_set(tmp_path, "s", HEAD, route="/a")
+    (tmp_path / ".hard-eng/browser/s-768.json").unlink()
+    _, problem = judged(tmp_path, ["/a"])
+    assert (
+        problem
+        == "the After capture s has no measured record at 768 px; capture it at every width"
+    )
+
+
+def test_the_shipped_images_name_the_problem_of_every_set(tmp_path: Path) -> None:
+    write_set(tmp_path, "a-first", HEAD, TAP, "/a")
+    write_set(tmp_path, "b-later", HEAD, [{"rule": "contrast"}], "/a")
+    problem = ui_proof.measured_problem(tmp_path, HEAD, [IMAGE])
+    assert problem is not None
+    assert problem.startswith("6 problems")
+    assert "a-first-390.png has findings (tap-size)" in problem
+    assert "b-later-390.png has findings (contrast)" in problem
