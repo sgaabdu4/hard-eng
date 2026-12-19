@@ -739,15 +739,19 @@ fn jobs_with_path(
         .current_dir(&repo.root)
         .env("PATH", std::env::join_paths(parts)?)
         .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg"))
         .output()?)
 }
 
-fn owner_wrapper(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+fn owner_wrapper(name: &str, system: &str) -> Result<PathBuf, Box<dyn Error>> {
     let tools = scratch::scratch(name)?;
+    let system_file = tools.join("system.gitconfig");
+    fs::write(&system_file, system)?;
     script(
         &tools.join("git"),
         &format!(
-            "#!/bin/sh\nGIT_CONFIG_SYSTEM=/dev/null GIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
+            "#!/bin/sh\nGIT_CONFIG_SYSTEM={} GIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec {} \"$@\"\n",
+            system_file.display(),
             real_git()?.display()
         ),
     )?;
@@ -755,14 +759,15 @@ fn owner_wrapper(name: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 #[test]
-fn a_checkout_with_another_owner_is_refused_unless_the_users_own_settings_trust_the_folder()
+fn a_checkout_with_another_owner_is_refused_unless_git_itself_trusts_the_folder()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("plan-owner", false)?;
     repo.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
     )?;
-    let tools = owner_wrapper("plan-owner-bin")?;
+    let tools = owner_wrapper("plan-owner-bin", "")?;
+    let star_tools = owner_wrapper("plan-owner-bin-star", "[safe]\n\tdirectory = *\n")?;
     let root = repo.root.canonicalize()?;
 
     let bare = scratch::scratch("plan-owner-home-none")?;
@@ -772,25 +777,65 @@ fn a_checkout_with_another_owner_is_refused_unless_the_users_own_settings_trust_
     assert!(errors.contains("dubious ownership"), "{errors}");
     assert!(errors.contains("safe.directory"), "{errors}");
 
-    for (case, value, trusted) in [
-        ("exact", root.display().to_string(), true),
-        ("star", "*".to_owned(), true),
-        ("other", "/somewhere/else".to_owned(), false),
+    let included = scratch::scratch("plan-owner-include")?;
+    fs::write(
+        included.join("trusted.gitconfig"),
+        format!("[safe]\n\tdirectory = {}\n", root.display()),
+    )?;
+    let include_text = format!(
+        "[include]\n\tpath = {}\n",
+        included.join("trusted.gitconfig").display()
+    );
+    let other = "/somewhere/else";
+    for (case, wrapper, global, trusted) in [
         (
-            "parent",
-            root.parent()
-                .map_or(String::new(), |p| p.display().to_string()),
+            "exact",
+            &tools,
+            format!("[safe]\n\tdirectory = {}\n", root.display()),
+            true,
+        ),
+        ("star", &tools, "[safe]\n\tdirectory = *\n".to_owned(), true),
+        (
+            "other",
+            &tools,
+            format!("[safe]\n\tdirectory = {other}\n"),
             false,
         ),
-        ("slash-star", format!("{}/*", root.display()), false),
-        ("empty", String::new(), false),
+        (
+            "parent",
+            &tools,
+            format!(
+                "[safe]\n\tdirectory = {}\n",
+                root.parent()
+                    .map_or(String::new(), |p| p.display().to_string())
+            ),
+            false,
+        ),
+        (
+            "slash-star",
+            &tools,
+            format!("[safe]\n\tdirectory = {}/*\n", root.display()),
+            false,
+        ),
+        ("empty", &tools, "[safe]\n\tdirectory =\n".to_owned(), false),
+        ("included", &tools, include_text, true),
+        (
+            "system-star-reset-by-the-user",
+            &star_tools,
+            format!("[safe]\n\tdirectory =\n\tdirectory = {other}\n"),
+            false,
+        ),
+        (
+            "star-then-reset-in-one-file",
+            &tools,
+            "[safe]\n\tdirectory = *\n\tdirectory =\n".to_owned(),
+            false,
+        ),
+        ("system-star-alone", &star_tools, String::new(), true),
     ] {
         let home = scratch::scratch(&format!("plan-owner-home-{case}"))?;
-        fs::write(
-            home.join(".gitconfig"),
-            format!("[safe]\n\tdirectory = {value}\n"),
-        )?;
-        let out = jobs_with_path(&repo, &tools, &home)?;
+        fs::write(home.join(".gitconfig"), global)?;
+        let out = jobs_with_path(&repo, wrapper, &home)?;
         assert_eq!(
             out.status.success(),
             trusted,
@@ -798,6 +843,38 @@ fn a_checkout_with_another_owner_is_refused_unless_the_users_own_settings_trust_
             text(&out.stderr)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_program_named_by_the_repository_settings_never_runs_during_the_trust_probe()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("plan-probe-settings", false)?;
+    let marker = scratch::scratch("plan-probe-settings-marker")?.join("ran");
+    let helper = scratch::scratch("plan-probe-settings-helper")?.join("run.sh");
+    script(&helper, &format!("#!/bin/sh\ntouch {}\n", marker.display()))?;
+    let named = helper.display().to_string();
+    for key in [
+        "core.fsmonitor",
+        "core.hooksPath",
+        "core.pager",
+        "core.sshCommand",
+        "core.editor",
+        "diff.external",
+        "credential.helper",
+    ] {
+        git(&repo.root, &["config", key, &named])?;
+    }
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let home = scratch::scratch("plan-probe-settings-home")?;
+    fs::write(home.join(".gitconfig"), "[safe]\n\tdirectory = *\n")?;
+    let tools = owner_wrapper("plan-probe-settings-bin", "")?;
+    let out = jobs_with_path(&repo, &tools, &home)?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!marker.exists(), "a repository setting started a program");
     Ok(())
 }
 

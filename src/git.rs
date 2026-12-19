@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const GENERATED_DIR: &str = "node_modules/.cache/hard-eng";
 
@@ -63,49 +63,60 @@ fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     Ok(found)
 }
 
-static USER_TRUST: OnceLock<Vec<String>> = OnceLock::new();
+static ACCEPTED: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
 
-fn user_safe_directories(program: &Path) -> &'static [String] {
-    USER_TRUST.get_or_init(|| {
-        let mut found = Vec::new();
-        for scope in ["--global", "--system"] {
-            let mut command = Command::new(program);
-            command
-                .args(["config", scope, "--get-all", "-z", "safe.directory"])
-                .current_dir("/")
-                .env_clear();
-            for name in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
-                if let Some(value) = std::env::var_os(name) {
-                    command.env(name, value);
-                }
-            }
-            if let Ok(output) = command.output()
-                && output.status.success()
-            {
-                found.extend(split_nul_all(&output.stdout));
-            }
+fn accepted_top(program: &Path, root: &Path) -> Result<PathBuf, GitError> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    if let Ok(known) = ACCEPTED.lock()
+        && let Some(top) = known.get(&canonical)
+    {
+        return Ok(top.clone());
+    }
+    let mut command = Command::new(program);
+    command
+        .current_dir(root)
+        .env_clear()
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(["rev-parse", "--show-toplevel"]);
+    for name in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
         }
-        found
-    })
-}
-
-fn split_nul_all(bytes: &[u8]) -> Vec<String> {
-    bytes
-        .split(|byte| *byte == 0)
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect()
-}
-
-fn user_trusts(program: &Path, folder: &Path) -> bool {
-    let wanted = folder.display().to_string();
-    user_safe_directories(program)
-        .iter()
-        .any(|value| value == "*" || *value == wanted)
+    }
+    let output = command
+        .output()
+        .map_err(|error| GitError(format!("git cannot start: {error}. Install git.")))?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        let advice = if reason.contains("dubious ownership") {
+            format!(
+                "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
+                canonical.display()
+            )
+        } else {
+            String::new()
+        };
+        return Err(GitError(format!(
+            "git rev-parse failed: {}{advice}",
+            reason.trim()
+        )));
+    }
+    let top = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    if let Ok(mut known) = ACCEPTED.lock() {
+        known.insert(canonical, top.clone());
+    }
+    Ok(top)
 }
 
 fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     let program = trusted_git(root)?;
-    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let top = accepted_top(&program, root)?;
     let mut command = Command::new(&program);
     command
         .current_dir(root)
@@ -124,11 +135,9 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
             "core.fsmonitor=false",
         ])
         .args(["-c", "core.hooksPath=/dev/null"]);
-    if user_trusts(&program, &canonical) {
-        command
-            .arg("-c")
-            .arg(format!("safe.directory={}", canonical.display()));
-    }
+    command
+        .arg("-c")
+        .arg(format!("safe.directory={}", top.display()));
     command.args(args);
     for name in ["PATH", "HOME"] {
         if let Some(value) = std::env::var_os(name) {
@@ -145,16 +154,8 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
         Ok(output.stdout)
     } else {
         let reason = String::from_utf8_lossy(&output.stderr);
-        let advice = if reason.contains("dubious ownership") {
-            format!(
-                "\nIf you trust this folder, add it: git config --global --add safe.directory {}",
-                canonical.display()
-            )
-        } else {
-            String::new()
-        };
         Err(GitError(format!(
-            "git {} failed: {}{advice}",
+            "git {} failed: {}",
             args.first().copied().unwrap_or(""),
             reason.trim()
         )))
