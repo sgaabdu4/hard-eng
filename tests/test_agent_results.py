@@ -406,6 +406,26 @@ def test_claude_timeout_keeps_redacted_evidence(
     assert agent_checks.event_usage(tmp_path / "events.jsonl")["steps"] == 1
 
 
+def test_claude_status_timeout_removes_private_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user = tmp_path / ".claude/settings.json"
+    user.parent.mkdir()
+    user.write_text('{"apiKeyHelper":"fixture-only"}')
+    monkeypatch.setenv("PATH", str(fake_cli(tmp_path / "bin", "claude").parent))
+    private: list[Path] = []
+
+    def timeout(command: list[str], **kwargs: object) -> None:
+        private.append(Path(command[command.index("--settings") + 1]))
+        assert private[0].is_file() and kwargs["timeout"] == 60
+        raise subprocess.TimeoutExpired(command, 60)
+
+    monkeypatch.setattr(agent_clients, "run_in_group", timeout)
+    assert agent_clients.claude_preflight().blocker == "claude auth status exceeded 60s"
+    assert not private[0].exists()
+
+
 @pytest.mark.parametrize("phase", ["--print", "status"])
 def test_stopping_agent_checks_removes_private_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
@@ -496,7 +516,7 @@ def test_claude_preflight_checks_isolated_sign_in(
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://shell.invalid")
 
     def output(
-        command: list[str], *, cwd: Path | None = None
+        command: list[str], *, cwd: Path | None = None, **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         if "--version" in command:
             return subprocess.CompletedProcess(command, 0, "1")
@@ -516,6 +536,7 @@ def test_claude_preflight_checks_isolated_sign_in(
         )
 
     monkeypatch.setattr(agent_clients, "output", output)
+    monkeypatch.setattr(agent_clients, "run_in_group", output)
     ready = agent_clients.claude_preflight()
     if contents and "apiKeyHelper" in contents:
         assert ready == Ready("1", None)

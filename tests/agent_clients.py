@@ -424,10 +424,8 @@ def claude_run(
     )
 
 
-def output(
-    command: list[str], *, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False)
+def output(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
 def codex_preflight() -> Ready:
@@ -456,9 +454,18 @@ def claude_preflight() -> Ready:
             tempfile.TemporaryDirectory(prefix="hard-eng-status-") as empty,
             claude_flags(isolation) as (flags, _),
         ):
-            login = output(["claude", *flags, "auth", "status"], cwd=Path(empty))
+            login = run_in_group(
+                ["claude", *flags, "auth", "status"],
+                cwd=Path(empty),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60,
+            )
         status = json.loads(login.stdout)
         logged_in = login.returncode == 0 and status.get("loggedIn") is True
+    except subprocess.TimeoutExpired:
+        return Ready(version, "claude auth status exceeded 60s")
     except (json.JSONDecodeError, AttributeError):
         logged_in = False
     return Ready(
