@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import commit, default_policy, git
 from test_plan_order import FIX, PLAN, TEST, fix_plan, plan, write
-from test_plan_order_release import SHIPPING, TAX, late, verdicts
+from test_plan_order_release import TAX, last_release, late, verdicts
 
 HOST = "code.example.org"
 PROJECT = "base/example"
@@ -22,14 +22,7 @@ REQUEST = (
 
 def two_requests(root: Path, *first: tuple[str, str]) -> tuple[str, list[str]]:
     """The last release, any `first` commits, then request A into the shipping base that changes the fixed file, then request B whose Regression test comes before its fix."""
-    write(root, "hard-eng.gates.json", SHIPPING)
-    write(root, FIX, "TOTAL = 0\n")
-    main = commit(root, "the last release")
-    git(root, "remote", "add", "origin", ORIGIN)
-    git(root, "update-ref", "refs/remotes/origin/main", main)
-    for name, text in first:
-        write(root, name, text)
-        commit(root, f"before the range: {name}")
+    main = last_release(root, ORIGIN, *first)
     made = []
     for name, text in (
         ("features/other/PLAN.md", plan()),

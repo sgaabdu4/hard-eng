@@ -26,16 +26,22 @@ def verdicts(root: Path, base: str, monkeypatch: pytest.MonkeyPatch) -> list[str
     return found
 
 
-def interleaved(root: Path, *first: tuple[str, str]) -> tuple[str, list[str]]:
-    """The last release, any `first` commits, then a range where another PR's change to the fixed file lands between this plan and its test."""
+def last_release(root: Path, origin: str, *first: tuple[str, str]) -> str:
+    """The last release on `origin`'s main, then any `first` commits."""
     write(root, "hard-eng.gates.json", SHIPPING)
     write(root, FIX, "TOTAL = 0\n")
     main = commit(root, "the last release")
-    git(root, "remote", "add", "origin", BASE_REPOSITORY)
+    git(root, "remote", "add", "origin", origin)
     git(root, "update-ref", "refs/remotes/origin/main", main)
     for name, text in first:
         write(root, name, text)
         commit(root, f"before the range: {name}")
+    return main
+
+
+def interleaved(root: Path, *first: tuple[str, str]) -> tuple[str, list[str]]:
+    """The last release, any `first` commits, then a range where another PR's change to the fixed file lands between this plan and its test."""
+    main = last_release(root, BASE_REPOSITORY, *first)
     made = []
     for name, text in (
         ("features/other/PLAN.md", plan()),
