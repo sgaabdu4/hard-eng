@@ -553,6 +553,23 @@ def test_colour_items_end_as_in_a_full_read(
         captured(project, images[0])
 
 
+@pytest.mark.parametrize("run", ["both", "one"])
+def test_an_earlier_read_of_equal_bytes_twice_gives_the_full_read(
+    tmp_path: Path, project: Path, run: str
+) -> None:
+    designed(project)
+    images = make_images(project, 2)
+    images[1].write_bytes(images[0].read_bytes())
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    add_line(project)
+    record, prompt = next_round(
+        tmp_path, project, images if run == "both" else images[1:], {}
+    )
+    assert FULL in prompt and DELTA_NOTE not in prompt
+    assert record["outcome"] == "clean"
+
+
 def test_a_design_put_back_matches_the_earlier_read_as_develop_does(
     tmp_path: Path, project: Path
 ) -> None:
