@@ -14,6 +14,7 @@ from conftest import SOURCE, commit, git, init
 from test_hook_work import (
     CONTROL_NOISE,
     case_repository,
+    command_line,
     count_table,
     entry_lines,
     hooks_repository,
@@ -505,6 +506,21 @@ def test_a_real_refused_push_shows_the_refusal_as_each_side_last_line(
     assert len(ends) == 3 and all("has no shipping policy" in line for line in ends), (
         lines
     )
+
+
+def test_zero_timed_passes_give_one_line_of_help(tmp_path: Path) -> None:
+    source, base, head = hooks_repository(tmp_path)
+    words = command_line(
+        source, case_repository(tmp_path), base, head, "--entry", "session", "--runs", "0"
+    )
+    done = subprocess.run(
+        [sys.executable, str(SOURCE / "hook_work.py"), *words],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert done.stderr.splitlines() == ["Hard Eng: --runs must be at least 1"]
 
 
 def test_a_timed_pre_push_that_skips_its_checks_with_the_same_footer_gives_no_verdict(

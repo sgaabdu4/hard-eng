@@ -327,21 +327,6 @@ def count_table(lines: list[str], entry: str) -> dict[str, list[int]]:
     return rows
 
 
-def test_zero_timed_passes_give_one_line_of_help(tmp_path: Path) -> None:
-    source, base, head = hooks_repository(tmp_path)
-    words = command_line(
-        source, case_repository(tmp_path), base, head, "--entry", "session", "--runs", "0"
-    )
-    done = subprocess.run(
-        [sys.executable, str(SOURCE / "hook_work.py"), *words],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 1
-    assert done.stderr.splitlines() == ["Hard Eng: --runs must be at least 1"]
-
-
 def test_a_tree_against_its_own_copy_does_no_more_work(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
