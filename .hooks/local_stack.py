@@ -610,7 +610,8 @@ def _trace_findings(texts: dict[str, str], suite: Suite) -> list[str]:
         return []
     why = (
         f"{SCRIPT}:1 runs `{suite.command}` without `{TRACE_FLAGS.strip()}`, so a failed run "
-        f"keeps no trace; run `{suite.command}{TRACE_FLAGS}` in its `e2e` mode"
+        f"keeps no trace; run `{suite.command}{TRACE_FLAGS}` in its `e2e` mode "
+        "as a direct command or inside `$( )`"
     )
     return [why]
 
