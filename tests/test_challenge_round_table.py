@@ -313,3 +313,54 @@ def test_a_must_fix_right_after_a_place_that_no_finding_line_reads_is_a_placeles
     assert challenge.unplaced_must_fix(text) == unplaced
     assert challenge_bundle.blocking(beside)[1] == outcome
     assert round_kind(branch, last, text) == kind
+
+
+ISSUE_1547 = {
+    "spaced-name": "src/my notes.py:1 `must fix` the value is wrong\n",
+    "bracketed": "(src/a.py:4) `must fix` the new call drops the result\n",
+}
+SECOND = "src/a.py:3 worth fixing redundant check\n"
+
+
+@pytest.mark.parametrize("second", [False, True], ids=["alone", "beside-a-finding"])
+@pytest.mark.parametrize("line", list(ISSUE_1547))
+def test_a_must_fix_in_marks_right_after_a_place_keeps_a_review_with_findings(
+    branch: Path, line: str, second: bool
+) -> None:
+    text = ISSUE_1547[line] + (SECOND if second else "") + "VERDICT: findings\n"
+    output = branch / ".git/review.txt"
+    output.write_text(text)
+    record = {"output": str(output), "outcome": "findings"}
+    settle = challenge.unanswered_findings(
+        branch, record, git(branch, "rev-parse", "HEAD")
+    )
+    assert challenge_bundle.blocking(text)[1] == "findings"
+    assert challenge.UNPLACED_MUST_FIX in settle
+
+
+BARE_LINES = {
+    "spaced-name": ("src/my notes.py:1 must fix the value is wrong", True),
+    "bracketed": ("(src/a.py:4) must fix the new call drops the result", True),
+    "bold-place": ("**src/my notes.py:1** must fix the import is missing", True),
+    "line-start": ("must fix the plan lacks a step", True),
+    "prose-after-place": ("Nothing in src/a.py:3 is a must fix.", False),
+    "prose-mid-sentence": ("Two must fix findings are listed above.", False),
+    "label-after-place": ("(src/a.py:4) must fix: 2", False),
+    "not-counted": (
+        f"{challenge.NOT_COUNTED}src/other.py:2 must fix an old read",
+        False,
+    ),
+    "parsed": ("src/app.py:4 must fix the value is wrong", False),
+}
+MARKS = ["`", "*", "**", "_", "__"]
+
+
+@pytest.mark.parametrize("mark", MARKS)
+@pytest.mark.parametrize("line", list(BARE_LINES))
+def test_marks_around_the_weight_give_the_result_of_the_bare_line(
+    line: str, mark: str
+) -> None:
+    bare, unplaced = BARE_LINES[line]
+    marked = bare.replace("must fix", f"{mark}must fix{mark}")
+    assert challenge.unplaced_must_fix(f"{bare}\nVERDICT: findings\n") == unplaced
+    assert challenge.unplaced_must_fix(f"{marked}\nVERDICT: findings\n") == unplaced
