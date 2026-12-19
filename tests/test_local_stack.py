@@ -40,7 +40,7 @@ COMPOSE = """services:
   redis:
     image: redis:7.4.2-alpine
 """
-WORKFLOW = """name: Hard Eng
+BARE_WORKFLOW = """name: Hard Eng
 on:
   pull_request:
 jobs:
@@ -51,6 +51,15 @@ jobs:
       - if: always()
         run: sh scripts/local-stack.sh stop
 """
+UPLOAD_STEP = (
+    "      - if: failure()\n"
+    "        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n"
+    "        with:\n"
+    "          name: e2e-recording\n"
+    "          path: {path}\n"
+)
+WORKFLOW = BARE_WORKFLOW + UPLOAD_STEP.format(path="test-results")
+KEPT = "  artifacts:\n    when: on_failure\n    paths: [test-results]\n"
 README = (
     "# App\n\n## Run\n\n`sh scripts/local-stack.sh` starts the backend and the app.\n"
 )
@@ -186,7 +195,7 @@ def test_a_gitlab_job_that_runs_the_e2e_mode_counts(tmp_path: Path) -> None:
     _write(
         root,
         ".gitlab-ci.yml",
-        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n",
+        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n" + KEPT,
     )
     assert _findings(root) == [
         "no CI step runs `sh scripts/local-stack.sh stop` after the E2E run; run it in an `if: always()` step so the job removes its stack"
@@ -195,7 +204,7 @@ def test_a_gitlab_job_that_runs_the_e2e_mode_counts(tmp_path: Path) -> None:
         root,
         ".gitlab-ci.yml",
         "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n"
-        "  after_script:\n    - sh scripts/local-stack.sh stop\n",
+        "  after_script:\n    - sh scripts/local-stack.sh stop\n" + KEPT,
     )
     assert env_config.env_config_findings(root) == []
 

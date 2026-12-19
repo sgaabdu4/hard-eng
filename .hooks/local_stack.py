@@ -52,6 +52,22 @@ FIXED_NAME = re.compile(
 STOP_MODE = "= stop"
 CI_FILE = re.compile(r"^(?:\.github/workflows/[^/]+|\.gitlab/.+)\.ya?ml$")
 E2E_SCRIPTS = ("test:e2e", "e2e")
+OUTPUT = "test-results"
+WRITE_RUN = "python3 .hooks/hard-eng.py local-stack write"
+RECORDING_FIX = {
+    "github": (
+        f"run `{WRITE_RUN}` for the job that Hard Eng writes, or add a step after the E2E step with "
+        f"`if: failure()`, `uses: actions/upload-artifact` and `with: path: {OUTPUT}` (the suite's output folder)"
+    ),
+    "gitlab": (
+        f"run `{WRITE_RUN}` for a .gitlab-ci.yml that Hard Eng manages, or give the job "
+        f"`artifacts:` with `when: on_failure` and `paths: [{OUTPUT}]` (the suite's output folder)"
+    ),
+}
+SECRET_FIX = (
+    "a job that reads a secret may not upload browser output (CI secret upload rule), so move "
+    "the steps that read it to a job that uploads nothing, then keep the recording of this job"
+)
 
 
 def project_backends(names: list[str]) -> list[str]:
@@ -300,17 +316,130 @@ def e2e_suite(names: list[str], texts: dict[str, str]) -> tuple[Suite | None, st
     )
 
 
+def ci_file(name: str) -> bool:
+    """A GitHub workflow or a GitLab pipeline file."""
+    return name == ".gitlab-ci.yml" or bool(CI_FILE.match(name))
+
+
 def runs_local_e2e(names: list[str], texts: dict[str, str], line: str = CI_RUN) -> bool:
     """A CI file of either forge holds an uncommented line that runs the local stack's E2E mode (or `line`)."""
     return any(
-        (name == ".gitlab-ci.yml" or CI_FILE.match(name))
-        and line in code_lines(texts.get(name, ""))
-        for name in names
+        ci_file(name) and line in code_lines(texts.get(name, "")) for name in names
     )
 
 
-def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
-    """Findings for a project whose environments are active; empty when it tracks no backend config."""
+def _upload_problem(paths: list[str]) -> str | None:
+    from ci_secret_upload import browser_output
+
+    if not paths:
+        return f"runs `{CI_RUN}` but keeps no recording when it fails"
+    for path in paths:
+        first = browser_output(path)
+        if first is not None and "$" not in first:
+            return None
+    shown = " ".join(paths[0].split())
+    if any("$" in path for path in paths):
+        return f"uploads `{shown}` when it fails, which the check cannot read as a literal folder"
+    return f"uploads `{shown}` when it fails, which holds no E2E output folder such as `{OUTPUT}`"
+
+
+def _github_recording(name: str, text: str) -> list[str]:
+    from ci_cache import step_line, workflow_parts
+    from ci_secret_upload import github_secret_names, uploads_on_failure
+
+    data, jobs = workflow_parts(text)
+    if not jobs:
+        return [
+            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a workflow, so it cannot tell whether the job keeps a recording when it fails"
+        ]
+    hits: list[str] = []
+    for job_name, job in jobs.items():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        if not isinstance(steps, list):
+            continue
+        runs = [
+            index
+            for index, step in enumerate(steps, 1)
+            if isinstance(step, dict) and CI_RUN in code_lines(str(step.get("run", "")))
+        ]
+        if not runs:
+            continue
+        where = f"{name}:{step_line(text, job_name, runs[0], (CI_RUN,))} job {job_name}"
+        if secrets := github_secret_names(data.get("env"), job):
+            hits.append(
+                f"{where} runs `{CI_RUN}` and reads {', '.join(secrets)}; {SECRET_FIX}"
+            )
+            continue
+        paths = [
+            str(step["with"].get("path", ""))
+            if isinstance(step.get("with"), dict)
+            else ""
+            for step in steps[runs[0] :]
+            if isinstance(step, dict)
+            and "upload-artifact" in str(step.get("uses", ""))
+            and uploads_on_failure(str(step.get("if", "")))
+        ]
+        if problem := _upload_problem(paths):
+            hits.append(f"{where} {problem}; {RECORDING_FIX['github']}")
+    return hits
+
+
+def _gitlab_recording(name: str, text: str) -> list[str]:
+    from ci_secret_upload import effective, gitlab_default, gitlab_job_reads, key_line
+    from gitlab_ci import gitlab_pipeline, gitlab_script
+
+    pipeline = gitlab_pipeline(text)
+    if pipeline is None:
+        return [
+            f"{name}:1 holds `{CI_RUN}` but the check cannot read it as a pipeline, so it cannot tell whether the job keeps a recording when it fails"
+        ]
+    data, jobs = pipeline
+    default = gitlab_default(data)
+    hits: list[str] = []
+    for job_name, job in jobs.items():
+        script = gitlab_script(
+            effective(job, default, "before_script"), job.get("script")
+        )
+        if CI_RUN not in code_lines(script):
+            continue
+        where = f"{name}:{key_line(text, job_name)} job {job_name}"
+        if reads := gitlab_job_reads(data, job, default):
+            shown = ", ".join(f"${read}" for read in reads)
+            hits.append(f"{where} runs `{CI_RUN}` and reads {shown}; {SECRET_FIX}")
+            continue
+        artifacts = effective(job, default, "artifacts")
+        kept = isinstance(artifacts, dict) and str(artifacts.get("when")) in {
+            "on_failure",
+            "always",
+        }
+        paths = (
+            [gitlab_script(artifacts.get("paths"))]
+            if kept and isinstance(artifacts, dict)
+            else []
+        )
+        if problem := _upload_problem(paths):
+            hits.append(f"{where} {problem}; {RECORDING_FIX['gitlab']}")
+    return hits
+
+
+def recording_findings(names: list[str], texts: dict[str, str]) -> list[str]:
+    """#1536: each CI job that runs the local stack's E2E mode keeps a readable recording when it fails, and reads no secret."""
+    findings: list[str] = []
+    for name in names:
+        text = texts.get(name, "")
+        if not ci_file(name) or CI_RUN not in code_lines(text):
+            continue
+        gitlab = name == ".gitlab-ci.yml" or name.startswith(".gitlab/")
+        findings.extend(
+            (_gitlab_recording if gitlab else _github_recording)(name, text)
+        )
+    return findings
+
+
+def local_stack_findings(
+    names: list[str], texts: dict[str, str], recording: bool = True
+) -> list[str]:
+    """Findings for a project whose environments are active; empty when it tracks no backend config. `recording` reads the CI jobs' recording on failure."""
     backends = project_backends(names)
     if not backends:
         return []
@@ -337,8 +466,11 @@ def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
         findings.append(
             f"no CI job runs `{CI_RUN}`; it starts the local stack and runs the E2E suite against {LOCAL_FILE}"
         )
-    elif not runs_local_e2e(names, texts, CI_STOP):
+        return findings
+    if not runs_local_e2e(names, texts, CI_STOP):
         findings.append(
             f"no CI step runs `{CI_STOP}` after the E2E run; run it in an `if: always()` step so the job removes its stack"
         )
+    if recording:
+        findings.extend(recording_findings(names, texts))
     return findings

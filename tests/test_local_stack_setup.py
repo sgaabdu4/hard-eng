@@ -85,8 +85,10 @@ def test_setup_adds_the_local_stack_job_once_and_requires_it(tmp_path: Path) -> 
         "changed",
         None,
         None,
+        None,
     ]
-    run, stop = steps[-2], steps[-1]
+    run, keep, stop = steps[-3], steps[-2], steps[-1]
+    assert keep["if"] == "failure()"
     assert run["run"].endswith(" -- sh scripts/local-stack.sh e2e\n")
     assert run["if"] == (
         "steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'"
@@ -149,7 +151,7 @@ def test_a_new_workflow_gets_the_job_too(tmp_path: Path) -> None:
     assert "sh scripts/local-stack.sh e2e" in workflow
     job = yaml.safe_load(workflow)["jobs"]["local-stack"]
     assert job["timeout-minutes"] == 20
-    assert job["steps"][-2]["env"]["SDK_TOOLS"].split()[-1] == "flutter@latest"
+    assert job["steps"][-3]["env"]["SDK_TOOLS"].split()[-1] == "flutter@latest"
 
 
 def test_no_job_runs_a_start_script_that_is_not_there(
@@ -272,7 +274,7 @@ def test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file(
         in script
     )
     assert (
-        "exec flutter test integration_test -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
+        "exec flutter test integration_test --file-reporter=json:test-results/e2e.json -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
         in script
     )
     assert changes[".gitignore"].splitlines()[-2:] == [
@@ -453,6 +455,7 @@ def test_a_playwright_suite_installs_its_browsers_first_and_caches_them(
             "bun install --frozen-lockfile\n"
             "  bun x playwright install ${CI:+--with-deps}\n"
             "  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e"
+            " --trace=retain-on-failure --output=test-results"
         ),
         "",
     )
@@ -471,7 +474,7 @@ def test_a_playwright_suite_installs_its_browsers_first_and_caches_them(
     _git(tmp_path, "add", "-A")
     local_stack_setup.changed_command(tmp_path, "0" * 40)
     assert capsys.readouterr().out.splitlines()[-1] == "playwright=1.57.0"
-    cache = yaml.safe_load(workflow)["jobs"]["local-stack"]["steps"][-3]
+    cache = yaml.safe_load(workflow)["jobs"]["local-stack"]["steps"][-4]
     assert cache["uses"].startswith(
         "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
     )
@@ -501,7 +504,8 @@ def test_nested_and_flutter_drive_suites_get_their_own_lines(tmp_path: Path) -> 
     _git(tmp_path, "add", "-A")
     assert local_stack_setup.e2e_line(tmp_path) == (
         (
-            "flutter drive --driver=test_driver/smoke_test.dart --target=test_driver/smoke.dart "
+            "mkdir -p test-results\n  flutter drive --driver=test_driver/smoke_test.dart "
+            "--target=test_driver/smoke.dart --screenshot=test-results "
             "-d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n  exit 0"
         ),
         "",

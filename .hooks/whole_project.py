@@ -728,6 +728,17 @@ def _mcp_drift_needed(
     )
 
 
+def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
+    if scan_all or changed is None:
+        return True
+    forge = [name for name in changed if name.startswith((".github/", ".gitlab"))]
+    if not forge:
+        return False
+    from local_stack import ci_file
+
+    return any(ci_file(name) for name in forge)
+
+
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,
@@ -755,6 +766,8 @@ def whole_kinds(
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
+    scan_all = changed is None or whole_scan(changed)
+    recording = _recording_needed(changed, scan_all)
     kinds = [
         (
             SWITCH_OFF_HEADER,
@@ -789,7 +802,10 @@ def whole_kinds(
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
-        (ENV_CONFIG_HEADER, env_config_findings(root, names, texts)),
+        (
+            ENV_CONFIG_HEADER,
+            env_config_findings(root, names, texts, recording=recording),
+        ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
     ai_candidates = [
@@ -811,7 +827,6 @@ def whole_kinds(
             kinds.append((AI_RETRY_HEADER, retry_hits))
     from source_scan import reply_candidates
 
-    scan_all = changed is None or whole_scan(changed)
     scanned = (
         sources
         if scan_all
