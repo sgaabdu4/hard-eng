@@ -48,7 +48,7 @@ N/A — no screen; the change is one config value.
 ## Verification
 
 Result: Passed
-Evidence: Linux, Python 3.14. Red first: with the test moved and the config not, `tests/test_models.py` gave 1 failed and 40 passed; the 1 is the test that reads the shipped file. After the config change `tests/test_models.py`, `tests/test_challenge.py`, `tests/test_look.py` and `tests/test_skill_links.py` gave 148 passed. `check --base origin/develop --shard rest` passed its 22 gates; only the plan stage line failed, because the plan was Ready. Hook timing: not run, because no hook code changes; one value in a file that the hooks already read. Not checked: a builder subagent that a Codex host starts with the new value.
+Evidence: Linux, Python 3.12. Red first: with the test moved and the config not, `tests/test_models.py` gave 1 failed and 40 passed; the 1 is the test that reads the shipped file. After the config change `tests/test_models.py`, `tests/test_challenge.py`, `tests/test_look.py` and `tests/test_skill_links.py` gave 148 passed. `check --base origin/develop --shard rest` passed its 22 gates; only the plan stage line failed, because the plan was Ready. Hook timing: not run, because no hook code changes; one value in a file that the hooks already read. Not checked: a builder subagent that a Codex host starts with the new value.
 E2E: N/A — no user journey; the test reads the shipped file through the real loader.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call is added; the change names the model of subagents that a Codex host starts.
