@@ -65,13 +65,13 @@ Evidence: The first diagnostic run had three expected failures and one matching-
 - Pre-fix replay collected the current tests and reproduced nine hook-work failures and two sampler failures. The original permission-fallback case passed. The branch-order check passed after moving the red test commits before the fixes. The rebuilt tree matched the saved tree.
 - The five identical-tree takes had 2,748, 2,746, 2,746, 2,746 and 2,746 strict opens per side. Take four had 17/16/16 sampler scans. Take five had 33/34/34 sampler reads. Each comparison took the shared lock separately while the machine remained in use.
 - All three extra-open takes measured 2,746/2,747/2,746 strict opens. Each named the clone's `.hooks/hard-eng.py` at 2/3/2 opens. The outside-sampler Linux fixture also caught one additional numeric process-stat open.
-- The rest shard passed against the initially assigned base. The native gates also passed against the advancing develop ref. Its plan history check reported a separate plan updated upstream. Verify against the fetched develop tip.
+- The rest shard passed against the initially assigned base. After a plain rebase onto the fetched develop tip, all 170 focused tests passed and the pre-fix replays and commit order passed again. The current rest shard and quick check passed every native gate and returned the Complete-stage requirement. The quick check with Ready selected passed. The plan remains Ready for review.
 - Not checked: the CPU band on a quiet machine.
 
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
 AI calls: N/A — no AI calls.
-Retro: Creating the pytest temporary parent repaired an initial setup error. The branch-order check led to separate red commits and pre-fix replays. The rest shard caught missing proof references and a platform skip marker. The plan now identifies the real-run evidence and the strict stat-open fixture runs on each supported host.
+Retro: Creating the pytest temporary parent repaired an initial setup error. The branch-order check led to separate red commits and pre-fix replays. The rest shard caught missing proof references and a platform skip marker. The plan now identifies the real-run evidence and the strict stat-open fixture runs on each supported host. Rebasing cleared the history check on a separate plan that had changed upstream.
 
 Delivery target: Merge
 Delivery: Pending — PR checks and merge on develop.
