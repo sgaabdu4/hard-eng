@@ -449,3 +449,15 @@ def test_a_must_fix_in_a_file_with_a_non_ascii_name_counts(
     run(branch, tmp_path, "a new file", output)
     outcome, open_places, _ = counted(branch)
     assert (outcome, open_places) == ("findings", ["src/caf\u00e9.py:1"])
+
+
+
+def test_a_changed_file_whose_name_no_finding_can_cite_gives_an_open_round(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reviewed(branch, tmp_path, monkeypatch)
+    (branch / "src/my notes.py").write_text("value = 1\n")
+    output = "src/my notes.py:1 `must fix` the value is wrong\nVERDICT: findings"
+    prompt = run(branch, tmp_path, "a new file", output)
+    assert DELTA not in prompt
+    assert record_of(branch)["outcome"] == "findings"
