@@ -94,3 +94,31 @@ def test_a_join_closing_round_whose_open_point_is_worth_fixing_is_clean(
     )
     record = challenge.store(root, head).with_suffix(".json").read_text()
     assert '"outcome": "clean"' in record
+
+
+def test_a_must_fix_with_no_place_keeps_the_round_at_findings(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = (
+        "The cache is never cleared, so this is a `must fix`.\n"
+        "src/a.py:3 `worth fixing` a fallback that the outcome does not need\n"
+        "VERDICT: findings"
+    )
+    first(branch, tmp_path, monkeypatch, output)
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/a.py:3"]
+
+
+def test_a_finding_line_with_no_weight_blocks(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = (
+        "src/a.py:3 `worth fixing` a fallback that the outcome does not need\n"
+        "src/b.py:9 the list is read while it is empty\n"
+        "VERDICT: findings"
+    )
+    first(branch, tmp_path, monkeypatch, output)
+    outcome, open_places, _ = counted(branch)
+    assert outcome == "findings"
+    assert open_places == ["src/b.py:9"]

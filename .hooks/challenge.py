@@ -69,7 +69,8 @@ HUNT = (
     "finding with its file:line, then `must fix` (it breaks the intended outcome, a "
     "project rule or a security boundary) or `worth fixing` (any other real fault, "
     "and a part that is not needed). Each further place or fault that a finding lists "
-    "starts its own line with its file:line. When one mistake sits in several places and "
+    "starts its own line with its file:line, then its `must fix` or `worth fixing`. "
+    "When one mistake sits in several places and "
     "one kind of fix closes them all, report it as one finding: name the mistake and "
     "list every place. Faults that need different fixes are separate findings. Also report each "
     "part that the change adds and the intended outcome does not need, even when it "
@@ -473,18 +474,16 @@ def newest_decisions(declined: list[str]) -> list[str]:
 
 
 def finding_lines(text: str) -> list[tuple[str, str, bool]]:
-    """Each finding line of a review with its file:line and whether it blocks: a `must fix` line and the place lines after it block; a `worth fixing` line and the place lines after it do not."""
-    found: list[tuple[str, str, bool]] = []
-    blocks = True
-    for line in text.splitlines():
-        if start := FINDING_START.match(line):
-            lowered = line.lower()
-            if "must fix" in lowered:
-                blocks = True
-            elif "worth fixing" in lowered:
-                blocks = False
-            found.append((start[1], line, blocks))
-    return found
+    """Each finding line of a review with its file:line and whether it blocks: only a line that says `worth fixing` and not `must fix` does not block."""
+    return [
+        (
+            start[1],
+            line,
+            "must fix" in line.lower() or "worth fixing" not in line.lower(),
+        )
+        for line in text.splitlines()
+        if (start := FINDING_START.match(line))
+    ]
 
 
 def closed(root: Path, text: str, places: list[str]) -> tuple[str, str]:
@@ -909,7 +908,10 @@ def unanswered_findings(
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
     lines = finding_lines(text)
-    found = dict.fromkeys(undotted(root, place) for place, _, blocks in lines if blocks)
+    weighed = record.get("outcome") != "findings" or any(b for _, _, b in lines)
+    found = dict.fromkeys(
+        undotted(root, place) for place, _, blocks in lines if blocks or not weighed
+    )
     branch_start = default_branch_point(root) if point is None else point
     texts = changed_plan_texts(root, branch_start, revision) if branch_start else []
     declined = declined_in(texts)
