@@ -62,6 +62,7 @@ CLOSING_EXCERPT_BYTES = 12_000
 EXCERPT_RADIUS = 12
 PROMPT_LIMIT_BYTES = 118_000
 CUT_MARK = "\n[diff cut at "
+SHOWN_DIFF = "git diff " + " ".join(DIFF_ALGORITHM)
 DELTA_ROUND = "<delta round>"
 WRAPPED_PLACE = re.compile(
     rf"(?:^|(?<=[\s\]]))[(\[]((?=[^\s:]*[A-Za-z]){PLACE_PATH}:\d+)(?!\d)"
@@ -326,7 +327,7 @@ def closing_prompt(
         if patches is not None
         else f"the branch lines that are new since the last review at {commit}"
         if moved
-        else f"the change since the last review: `git diff {DIFF_ALGORITHM[0]} {commit} {span[1]}`"
+        else f"the change since the last review: `{SHOWN_DIFF} {commit} {span[1]}`"
     )
     task = (TASK + KINDS).format(target=target)
     if any(CUT_MARK in part for part in parts):
@@ -493,7 +494,7 @@ def _cut_note(
     while True:
         note = (
             f"{CUT_MARK}{room} bytes; files it cuts or leaves out in "
-            f"`git diff {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
+            f"`{SHOWN_DIFF} {span[0][:12]} {span[1][:12]}`: {', '.join(names)}]"
         )
         found = [name for name, last in ends if last > room - len(note.encode())]
         if found == names:
