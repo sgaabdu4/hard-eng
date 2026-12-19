@@ -305,19 +305,19 @@ def test_the_rule_text_names_the_old_measured_item_rule() -> None:
         "they fail nothing in `look` or an `N/A — unchanged:` line."
     ) in CHECKS.read_text()
     rule = CHECKS.with_name("look.md").read_text()
-    for condition in (
+    conditions = (
         "An old measured item does not count.",
         "`look` lists it under `not counted`.",
         "Leave it: it needs no fix, no dispute and no debt record.",
         "An item is old when all of these hold:",
-        "Its kind is measured, other than `[colour]`.",
+        "Its kind is measured (every kind but `[judgement]`), other than `[colour]`.",
         "Its image is untouched (checks.md defines this).",
         (
             "The capture of its bytes that counts at the head (the head capture) "
             "and a clean capture of the same bytes at or before the branch point "
             "(the base capture) show the same route and state at the same viewport size."
         ),
-        "The nearest such base capture decides.",
+        "The base capture nearest to the branch point decides.",
         "When several are equally near, all must agree on the required facts.",
         (
             "The head and base captures hold the same facts for the item's element "
@@ -331,10 +331,10 @@ def test_the_rule_text_names_the_old_measured_item_rule() -> None:
         ),
         "Browser findings follow the rule in checks.md.",
         "Every other measured item counts in every read.",
-        "You may change the page or either design file.",
+        "You may change the image or either design file.",
         "Then fix each item that now counts.",
-    ):
-        assert condition in rule
+    )
+    assert [condition for condition in conditions if condition not in rule] == []
 
 
 @pytest.mark.parametrize("base_image", ["aaa-0.png", "zzz-0.png"])
