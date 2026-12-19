@@ -45,10 +45,11 @@ DELTA_NOTE = (
 )
 CLOSING_ADVICE = "or a new one in a closing read, is not counted and needs no fix."
 DELTA_ADVICE = (
-    "a new one in a closing read, or a new one in a design-delta read that quotes no "
-    "added or changed design line, is not counted and needs no fix. A new item in a "
-    "design-delta read that quotes such a line counts: like every counted Fail, it needs "
-    "a fix or a valid dispute."
+    "or a new one in a closing or design-delta read, needs no fix only when the result "
+    "lists it as `not counted`; an item of a measured kind, and an item under a measured "
+    "rule on a screen with no measure record, counts in every read. A new item in a "
+    "design-delta read that quotes an added or changed design line counts: like every "
+    "counted Fail, it needs a fix or a valid dispute."
 )
 
 
