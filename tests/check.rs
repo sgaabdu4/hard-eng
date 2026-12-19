@@ -1457,8 +1457,8 @@ fn format_shows_every_failure_that_oxfmt_reports_and_no_claim_it_cannot_establis
         assert!(errors.contains(name), "{name}: {errors}");
     }
     assert!(errors.contains("Permission denied"), "{errors}");
-    assert!(errors.contains("oxfmt reported 4 failures"), "{errors}");
-    assert!(errors.contains("1 files changed"), "{errors}");
+    assert!(!errors.contains("oxfmt reported"), "{errors}");
+    assert!(!errors.contains("files changed"), "{errors}");
     assert!(!errors.contains("syntax"), "{errors}");
     assert_eq!(
         fs::read_to_string(repo.root.join("fine.ts"))?,
@@ -1477,8 +1477,22 @@ fn format_of_a_read_only_file_alone_names_the_permission_and_not_a_syntax_error(
     assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
     let errors = text(&done.stderr);
     assert!(errors.contains("Permission denied"), "{errors}");
-    assert!(errors.contains("oxfmt reported 1 failures"), "{errors}");
-    assert!(!errors.contains("0 files not formatted"), "{errors}");
+    assert!(!errors.contains("oxfmt reported"), "{errors}");
+    assert!(!errors.contains("files not formatted"), "{errors}");
     assert!(!errors.contains("syntax"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn format_of_a_file_name_that_looks_like_a_failure_line_gives_no_count()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("format-odd-name")?;
+    fs::write(repo.root.join("one\n  x two.ts"), "const = = ;\n")?;
+    let done = format_run(&repo, &repo.base)?;
+    assert_eq!(done.status.code(), Some(1), "{}", text(&done.stdout));
+    let errors = text(&done.stderr);
+    assert!(errors.contains("Unexpected token"), "{errors}");
+    assert!(!errors.contains("failures"), "{errors}");
+    assert!(!errors.contains("files changed"), "{errors}");
     Ok(())
 }

@@ -318,32 +318,12 @@ pub fn format(options: &work::Options<FormatTools>) -> Result<Summary, CheckErro
             )],
         });
     }
-    let stdout = escaped_output(&output.stdout);
-    let stderr = escaped_output(&output.stderr);
-    let lines = match report::oxfmt_failures(&stderr).filter(|_| stdout.trim().is_empty()) {
-        Some(failures) => {
-            let mut lines: Vec<String> = failures.iter().flatten().cloned().collect();
-            lines.push(format!(
-                "hard-eng format: {changed} files changed. oxfmt reported {} failures, shown above. Next step: fix each failure that oxfmt names above, then run hard-eng format again.",
-                failures.len()
-            ));
-            lines
-        }
-        None => vec![
-            format!(
-                "oxfmt exited with {} and its report cannot be read in full. Its own text follows.",
-                output
-                    .status
-                    .code()
-                    .map_or("no exit code".to_owned(), |code| format!(
-                        "exit code {code}"
-                    ))
-            ),
-            stdout.trim().to_owned(),
-            stderr.trim().to_owned(),
-            "hard-eng format: oxfmt failed. Next step: read the text above.".to_owned(),
-        ],
-    };
+    let lines: Vec<String> = [&output.stdout, &output.stderr]
+        .into_iter()
+        .map(|bytes| escaped_output(bytes))
+        .filter(|text| !text.is_empty())
+        .map(|text| text.strip_suffix('\n').unwrap_or(&text).to_owned())
+        .collect();
     Ok(Summary {
         passed: false,
         lines,

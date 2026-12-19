@@ -708,22 +708,3 @@ fn an_empty_report_after_a_tool_usage_error_is_never_a_pass_for_format_or_lint()
     }
     Ok(())
 }
-
-#[test]
-fn an_oxfmt_failure_report_is_read_only_when_every_line_is_accounted_for() {
-    let full = "\n  x Unexpected token\n   ,-[a.ts:1:7]\n 1 | const = = ;\n   :       ^\n   `----\n\n  x Failed to save file: b.ts\n  help: Permission denied (os error 13)\nError occurred when checking code style in the above files.\n";
-    let read = hard_eng::report::oxfmt_failures(full);
-    assert_eq!(read.map(|failures| failures.len()), Some(2));
-    for unread in [
-        "",
-        "Error occurred when checking code style in the above files.\n",
-        "something new\n  x Unexpected token\nError occurred when checking code style in the above files.\n",
-        "  x Unexpected token\n",
-        "  x Unexpected token\nError occurred when checking code style in the above files.\nextra\n",
-    ] {
-        assert!(
-            hard_eng::report::oxfmt_failures(unread).is_none(),
-            "{unread:?}"
-        );
-    }
-}
