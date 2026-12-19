@@ -161,6 +161,43 @@ CPU ms, one line for each run (counts above judge the work; CPU judges the time)
 pre-push: counts head <= base: no; CPU difference inside the control band: yes
 ```
 
+After the sampler verdict changed, all 259 focused tests passed. Replaying the tests on the eight trees before the fixes gave 21 expected assertion failures. All cases collected.
+
+The shipped command ran six more times with `--entry pre-push` and default sample counts. Five comparisons of one commit against itself each measured 2,749 strict opens on all three sides. The extra-open comparison measured 2,749/2,750/2,749. It named only `.hooks/hard-eng.py` at 2/3/2. None of the six verdicts warned about the sampler.
+
+```text
+  count                   base        head     control     noise
+equal-1.log
+  sampler reads             25          25          26         2
+  sampler scans             13          13          13         0
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+
+equal-2.log
+  sampler reads             26          25          26         3
+  sampler scans             13          13          13         1
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+
+equal-3.log
+  sampler reads             26          26          26         6
+  sampler scans             13          13          13         2
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+
+equal-4.log
+  sampler reads             25          26          26         2
+  sampler scans             13          13          13         1
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+
+equal-5.log
+  sampler reads             26          25          25         2
+  sampler scans             13          13          13         1
+pre-push: counts head <= base: yes; CPU difference inside the control band: yes
+
+negative.log
+  sampler reads             26          26          27         4
+  sampler scans             13          13          14         2
+pre-push: counts head <= base: no; CPU difference inside the control band: yes
+```
+
 E2E: N/A — no application journey.
 Real service: N/A — measurement uses an offline case.
 AI calls: N/A — no AI calls.
