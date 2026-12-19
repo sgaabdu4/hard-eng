@@ -250,18 +250,20 @@ def claude_access(access: Access) -> tuple[str, str]:
     """The settings and permission mode; an approved case runs unsandboxed in auto mode."""
     approved = access == "approved"
     return claude_isolation(
-        sandboxed=not approved
+        claude_user_settings(), sandboxed=not approved
     ), "auto" if approved else "acceptEdits"
 
 
-def claude_isolation(*, sandboxed: bool) -> str:
-    """Turn off the user's plugins and keep Bash in a sandbox without network."""
+def claude_user_settings() -> dict[str, object]:
     user = Path.home() / ".claude/settings.json"
     try:
         raw = json.loads(user.read_text())
     except (OSError, ValueError):
-        raw = None
-    settings: dict[str, object] = raw if isinstance(raw, dict) else {}
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def claude_isolation(settings: dict[str, object], *, sandboxed: bool) -> str:
     plugins = settings.get("enabledPlugins")
     helper = settings.get("apiKeyHelper")
     login = (
@@ -367,8 +369,18 @@ def claude_preflight() -> Ready:
     if shutil.which("claude") is None:
         return Ready(None, "claude is not on PATH")
     version = output(["claude", "--version"]).stdout.strip()
+    user = claude_user_settings()
+    env = user.get("env")
+    endpoint = env.get("ANTHROPIC_BASE_URL") if isinstance(env, dict) else None
+    if user.get("apiKeyHelper") and isinstance(endpoint, str) and endpoint:
+        target = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        if endpoint.rstrip("/") != target.rstrip("/"):
+            return Ready(
+                version,
+                "claude sign-in blocked: isolated settings exclude the helper's ANTHROPIC_BASE_URL",
+            )
     try:
-        with claude_flags(claude_isolation(sandboxed=True)) as (flags, _):
+        with claude_flags(claude_isolation(user, sandboxed=True)) as (flags, _):
             login = output(["claude", *flags, "auth", "status"])
         status = json.loads(login.stdout)
         logged_in = login.returncode == 0 and status.get("loggedIn") is True
